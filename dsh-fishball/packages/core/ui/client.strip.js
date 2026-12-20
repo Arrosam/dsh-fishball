@@ -31,6 +31,11 @@
  * target. A lost stream (kit HEALTH) keeps the rows readable, drops the cached states and controls,
  * and shows the kit's notice with Reconnect.
  *
+ * Below the targets, in the same column (wide and rail alike), fishball-page's "Project sessions"
+ * list (docs/design/sidebar-project-sessions): the page owns those sessions, their selection and the
+ * main session's status, and hands its list over through its `fishballPageView` service; this part
+ * owns the slot, so the two halves share one container and the targets are drawn once.
+ *
  * A live change of a target's state (row 12, DESIGN §41.4 Q4, U09) replaces its label once in place
  * with the ask deck's drop-in spring (kit `useStateSwap`): the row's dot and badge, or the rail's
  * dot. Rows are keyed by `targetId`, so the row, its button, its details and the selection stay
@@ -58,6 +63,8 @@ window.__ModuleLoader__.load({
        * back, never the native browser, when it stops (PLAN-MULTI §6.1).
        */
       priority: -2,
+      /** fishball-page's view service and its Project sessions list (fishball-page SIDEBAR.member), restated. */
+      pageView: 'fishballPageView', sessions: 'SessionList',
       // Core's target routes (`SEAM_TARGETS.route`), page-relative; restated: a chunk imports no
       // module. The list's own view is the page stream's `strip` topic (kit `topicStream`).
       route: Object.freeze({
@@ -79,7 +86,7 @@ window.__ModuleLoader__.load({
         line: 'fb-target-line', label: 'fb-target-label', url: 'fb-target-url', actions: 'fb-target-actions', link: 'fb-target-link',
         notice: 'fb-targets-notice', empty: 'fb-targets-empty', rail: 'fb-targets-rail', dot: 'fb-targets-dot', pairing: 'fb-target-pairing', error: 'fb-target-error',
         sessions: 'fb-target-sessions', session: 'fb-target-session', sessionTitle: 'fb-target-session-title', sessionDot: 'fb-target-session-dot',
-        look: 'fb-target-look',
+        look: 'fb-target-look', sidebar: 'fb-sidebar',
       }),
       /**
        * A listed session's StateDot by its state (`SEAM_TARGETS.sessionState`, restated), as DSH's own
@@ -120,6 +127,8 @@ window.__ModuleLoader__.load({
     // DSH's own sidebar geometry (dsh-client-ui-sidebar): 36px rows, md radius, the hover fill, the
     // tertiary section caption; DSH tokens only, so both themes follow.
     const css = [
+      // The targets and the page's Project sessions: two halves of one column, each scrolling on its own.
+      `.${C.sidebar}{display:flex;flex-direction:column;flex:1;min-height:0}`,
       `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0 8px}`,
       `.${C.head}{display:flex;align-items:center;gap:8px;padding:8px 12px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
       `.${C.list}{display:flex;flex-direction:column;gap:2px;flex:none;padding:0 8px 0 4px;margin:0;list-style:none}`,
@@ -328,6 +337,11 @@ window.__ModuleLoader__.load({
       h(IconSlidersTwoOutlineRegular, { size: TARGETS_UI.icon }), label)
 
     function makeList(ctx, stream, kit, selected, presses, cardMotion) {
+      /** The targets view, with fishball-page's Project sessions below it when the page offers them. */
+      function withSessions(targets, props) {
+        const Sessions = ctx.get?.(TARGETS_UI.pageView)?.[TARGETS_UI.sessions]
+        return typeof Sessions === 'function' ? h('div', { className: C.sidebar }, targets, h(Sessions, props)) : targets
+      }
       return function FishballTargets({ wide, expandSidebar }) {
         const lang = kit.useLang(ctx)
         React.useEffect(() => { stream.use(lang) }, [lang])
@@ -340,17 +354,17 @@ window.__ModuleLoader__.load({
         if (!wide) {
           // The rail: one dot per target; pressing one widens the sidebar onto that target. With no
           // target, one dot for the list itself, so the rail still says where targets are.
-          return h('div', { className: C.rail, 'data-fishball-targets': 'rail' },
+          return withSessions(h('div', { className: C.rail, 'data-fishball-targets': 'rail' },
             targets.length === 0 && view?.empty != null
               ? h(RailDot, { kit, labelMotion, target: null, live, label: view.empty, state: TARGETS_UI.tone['not-set'].dot, onClick: () => expandSidebar() }) : null,
             targets.map((target) => h(RailDot, {
               key: target.targetId, kit, labelMotion, target, live,
               label: TARGETS_UI.railLabel(shownName(target), live ? target.badge : staleBadge), state: toneOf(target, live).dot,
               onClick: () => { selected.set(target.targetId); expandSidebar() },
-            })))
+            }))), { wide, expandSidebar })
         }
         const title = view?.title ?? TARGETS_UI.title[lang] ?? TARGETS_UI.title.en
-        return h('section', { className: C.root, 'data-fishball-targets': 'list', 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
+        return withSessions(h('section', { className: C.root, 'data-fishball-targets': 'list', 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
           h('div', { className: C.head }, h('span', null, title)),
           h(kit.StreamNotice, { health, lang }),
           view !== null && view.notices.length > 0 ? h('div', { className: C.notice, role: 'status', 'data-fishball-targets-notices': true },
@@ -363,7 +377,7 @@ window.__ModuleLoader__.load({
             targets.map((target) => h(Target, {
               key: target.targetId, ctx, kit, lang, presses, target, words: view.words, live, staleBadge, labelMotion,
               open: openId === target.targetId, onToggle: () => selected.set(openId === target.targetId ? null : target.targetId),
-            }))))
+            })))), { wide, expandSidebar })
       }
     }
 

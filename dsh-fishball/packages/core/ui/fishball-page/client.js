@@ -32,13 +32,6 @@ window.__ModuleLoader__.load({
       brandName: '[data-slot="sidebar.brand.name"]',
       buttonTag: 'button',
       settingsSlot: 'settings.launcher', settingsButton: 'fishball-settings-launcher',
-      /**
-       * MULTI-3 (PLAN-MULTI §6.4): "Fishball" (back to the manager's conversation) and the page's
-       * status are one entry of DSH's own `sidebar.footer.action` list ("optional actions beside
-       * Settings at the sidebar foot", both SDKs), so they sit in the real sidebar: its wide column,
-       * its rail, its rc.1 drawer and the narrow bottom bar alike. A list slot: the entry needs an id.
-       */
-      footer: Object.freeze({ name: 'sidebar.footer.action', id: 'fishball-page.return' }),
       // DSH's design-system Button for every page control (B4): the page draws no button of its own.
       button: Object.freeze({ size: 'sm', variant: 'ghost' }),
       /**
@@ -65,7 +58,7 @@ window.__ModuleLoader__.load({
        */
       hasSupport: 'selector(:has(a))',
       narrow: Object.freeze({ query: '(max-width: 480px)', clearancePx: 44, sheetGutterPx: 48, layer: 25, instant: 'data-fishball-narrow-instant', settleFrames: 2 }),
-      css: Object.freeze({ iconButton: 'fishball-page-icon-button', rail: 'fishball-page-rail-button', status: 'fishball-page-status', footer: 'fishball-page-footer', row: 'fishball-page-row', hidden: 'fishball-page-visually-hidden', reopenError: 'fishball-page-reopen-error' }),
+      css: Object.freeze({ iconButton: 'fishball-page-icon-button', rail: 'fishball-page-rail-button', status: 'fishball-page-status', row: 'fishball-page-row', hidden: 'fishball-page-visually-hidden', reopenError: 'fishball-page-reopen-error' }),
       // The active-locale prefix that selects TEXT.zh; every other language reads TEXT.en.
       chinese: 'zh',
       main: '[data-slot="main.conversation"]',
@@ -194,8 +187,70 @@ window.__ModuleLoader__.load({
       failed: Object.freeze({ kind: 'failed', dot: 'error', retry: true }),
       pending: Object.freeze({ kind: 'pending', dot: 'ongoing', retry: true }),
     })
-    /** The footer's status parts: the status and its Retry, which enter and leave together. */
+    /** The main session row's status parts: the status and its Retry, which enter and leave together. */
     const STATUS_PARTS = `[${PAGE.statusKind}],[${PAGE.navKind}="${NAV.retry}"]`
+    /**
+     * The sidebar's "Project sessions" list (docs/design/sidebar-project-sessions, approved by the
+     * owner 2026-12-20): the main session, always first, then every openable Project session by its
+     * last message, newest first. It replaces the "Fishball" entry beside Settings; its first row
+     * takes over that return to main with the status and Retry. fishball-ui's targets part owns
+     * `sidebar.workspaces` and draws this list below the DSH targets (one container, no second
+     * target list); the page also occupies the slot itself at `priority` (between that part's -2
+     * and the page's Empty shadow, `PAGE.priority`), so main stays reachable without that part.
+     */
+    const SIDEBAR = Object.freeze({
+      slot: 'sidebar.workspaces',
+      priority: -1.5,
+      /** The member of the page's `fishballPageView` service that is the list component. */
+      member: 'SessionList',
+      /**
+       * The Project records: fishball-taskboard's topic (src/constants/host.js NAMESPACE) on the one
+       * page stream fishball-ui provides (client.js PAGE_STREAM.client), and the frame's `projects`
+       * field (taskboard index.js FRAME_FIELDS), restated: this classic module imports nothing. Read
+       * here, so the list never needs the board open.
+       */
+      pageStream: 'fishballPageStream', topic: 'fishball-taskboard', projects: 'projects',
+      /** Taskboard's Project session states (src/constants/projects.js PROJECT.session.status). */
+      status: Object.freeze({ active: 'active', starting: 'starting', startFailed: 'start-failed' }),
+      /** Taskboard's Project path separator (PROJECT.separator). */
+      pathSeparator: '/',
+      /**
+       * Core's last-message-time projection (src/session/activity.js SESSION_ACTIVITY.key), read
+       * from DSH's session list (`projectionsBySession`; its list rows drop plugin keys). `loaded`:
+       * the states of a finished read (DSH's SessionProjectionSnapshot), after which a session still
+       * without a value has no message.
+       */
+      activityKey: 'fishballLastMessageAt',
+      loaded: Object.freeze(['ready', 'error', 'migration-required']),
+      /** The states of a projection no read has asked for yet (none, or seeded by DSH's live frames only). */
+      unread: Object.freeze([undefined, 'idle']),
+      /** Row kinds and states (`data-fishball-session-kind`, `data-fishball-session-state`). */
+      kind: Object.freeze({ main: 'main', project: 'project' }),
+      unavailable: 'unavailable',
+      /** Same names that even their full paths cannot tell apart are told apart by the id's tail. */
+      shortIdChars: 8,
+      nameJoin: ' · ',
+      icon: Object.freeze({ wide: 16, rail: 18 }),
+      /** Calendar days back that still show a weekday; older times show a date (the design's 周四). */
+      weekdayDays: 6,
+      /** The Intl date formats of a row's time (activityLabel). */
+      format: Object.freeze({
+        clock: Object.freeze({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+        weekday: Object.freeze({ weekday: 'short' }),
+        date: Object.freeze({ month: 'numeric', day: 'numeric' }),
+        fullDate: Object.freeze({ year: 'numeric', month: 'numeric', day: 'numeric' }),
+      }),
+      css: Object.freeze({
+        root: 'fishball-sessions', head: 'fishball-sessions-head', main: 'fishball-sessions-main', list: 'fishball-sessions-list',
+        row: 'fishball-session', icon: 'fishball-session-icon', name: 'fishball-session-name', meta: 'fishball-session-meta',
+        empty: 'fishball-sessions-empty',
+      }),
+      hook: Object.freeze({
+        root: 'data-fishball-sessions', kind: 'data-fishball-session-kind', session: 'data-fishball-session', project: 'data-fishball-project',
+        state: 'data-fishball-session-state', time: 'data-fishball-session-time', empty: 'data-fishball-sessions-empty',
+      }),
+      view: Object.freeze({ list: 'list', rail: 'rail' }),
+    })
     /** The count of live page-copy substitutions (see mountLanguageSwaps). */
     const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
     /** DSH's turn group keeps Fishball's Markdown bubbles outside the process disclosure. */
@@ -220,7 +275,7 @@ window.__ModuleLoader__.load({
      * The live-change spring (DESIGN.md §41.4): damped spring matching the ask deck's surface
      * float-in (client.asks-resources.js MOTION.surface). Shared by the bubble entrance (U02/U03,
      * outer bubble only so Markdown, selection and scroll anchoring stay untouched) and the page's
-     * readiness, removal and drawer/sheet transitions (U04), and the footer's status and language
+     * readiness, removal and drawer/sheet transitions (U04), and the main session row's status and language
      * substitutions (U05).
      */
     const SURFACE = Object.freeze({
@@ -322,7 +377,7 @@ window.__ModuleLoader__.load({
         eye: 'M14.6 7.4 h2 v2 h-2 Z',
         eyeColor: '#EC0A6E',
         bodyColor: 'var(--dsw-alias-label-primary)',
-        // The footer icon's body takes its button's label colour, as DSH's own icons there do.
+        // The main row icon's body takes its button's label colour, as DSH's own icons there do.
         iconColor: 'currentColor',
       }),
       deepseekColor: 'var(--dsw-alias-state-business-primary)',
@@ -404,8 +459,18 @@ window.__ModuleLoader__.load({
       passTypes: Object.freeze(['reload', 'traverse']), primaryButton: 0,
     })
     const TEXT = Object.freeze({
-      en: { back: 'Fishball', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
-      zh: { back: 'Fishball', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
+      en: {
+        settings: 'Settings',
+        // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
+        sessions: 'Project sessions', main: 'Main session', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
+        // A row's state word; the main row's long status stays its live region's text (navStatus).
+        state: { starting: 'Starting', 'start-failed': 'Start failed', unavailable: 'Unavailable', failed: 'Unavailable', pending: 'Preparing' },
+        starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
+      zh: {
+        settings: '设置',
+        sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
+        state: { starting: '启动中', 'start-failed': '启动失败', unavailable: '不可用', failed: '不可用', pending: '准备中' },
+        starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
     })
 
     /**
@@ -413,7 +478,7 @@ window.__ModuleLoader__.load({
      * page and to `PAGE.narrow.query`, without touching the native open drawer, so DSH elsewhere and
      * every wider window look as DSH draws them. Collapsed (the native rail), the column is a fixed
      * 44px row on the bottom edge: the native toggle, every `sidebar.panellist` row with its own
-     * icon and active state, and the foot (this page's Fishball entry, Settings) kept in view at the
+     * icon and active state, and the foot (Settings) kept in view at the
      * row's end while the panels scroll between it and the toggle. Expanded, it is a sheet over
      * the conversation, leaving `sheetGutterPx` of it visible, with the target list.
      */
@@ -456,7 +521,7 @@ window.__ModuleLoader__.load({
         `${sidebar}>${hook.foot}{position:sticky;right:0;margin-left:auto!important;padding:0 8px!important;align-self:stretch;background:var(--dsw-specific-sidebar-fill);box-shadow:-.5px 0 0 var(--dsw-alias-border-l3)}`,
         `${each(`${sidebar} `, hook.regions)}{display:flex!important;flex-direction:row;align-items:center;gap:4px;width:auto!important}`,
         // The rail's toggle shows the brand mark until hovered; in the bar it shows DSH's own
-        // open-sidebar glyph, its sibling, so it is not taken for this page's Fishball button.
+        // open-sidebar glyph, its sibling, so it is not taken for this page's main session row.
         `${rail} button>span:has(>[data-slot="sidebar.brand.mark"]){display:none!important}`,
         `${rail} button>span:has(>[data-slot="sidebar.brand.mark"])~svg{display:inline!important}`,
         // rc.1 retains the wide identity in its drawer; rc.5 retains it until the collapse fade ends.
@@ -573,17 +638,15 @@ window.__ModuleLoader__.load({
         // this page is its own package and loads no chunk of fishball-ui's client.
         `.${PAGE.css.iconButton}{width:28px;padding:0;color:var(--dsw-alias-label-secondary)}`,
         `.${PAGE.css.iconButton}[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}`,
-        `.${PAGE.css.footer}{display:flex;align-items:center;gap:2px;flex-wrap:wrap;min-width:0}`,
-        `.${PAGE.css.footer}:not([data-wide]){flex-direction:column}`,
-        // Every icon-only page control in the rail and the bar (Fishball, Retry, the Settings launcher in
+        // Every icon-only page control in the rail and the bar (Retry, the Settings launcher in
         // DSH's own settings seat) is 36px square, as DSH's own rail rows are.
         `.${PAGE.css.rail}{width:36px;height:36px;border-radius:var(--dsw-radius-md)}`,
         `.${PAGE.css.hidden}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}`,
-        `@media ${PAGE.narrow.query}{.${PAGE.css.footer}:not([data-wide]){flex-direction:row}}`,
         // A wide row: icon and name, as DSH's own panel rows and Settings trigger.
         `.${PAGE.css.row}{width:100%;justify-content:flex-start;gap:8px;height:36px;padding:0 8px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14)}`,
         `.${PAGE.css.status}{display:inline-flex;align-items:center;gap:6px;padding:0 4px;min-width:0;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
         `.${PAGE.css.status}[${PAGE.statusKind}="unavailable"],.${PAGE.css.status}[${PAGE.statusKind}="failed"]{color:var(--dsw-alias-state-error-primary)}`,
+        ...sessionRules(),
         // U13a: the first-message reopen refusal above the composer (kept in the dock, role=alert).
         `.${PAGE.css.reopenError}{margin:0 0 6px;padding:6px 12px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}`,
         // The restyle needs `:has()`; a browser without it keeps DSH's own narrow layout rather than
@@ -876,7 +939,7 @@ window.__ModuleLoader__.load({
     /**
      * Marks <html> with the logo theme the reply avatar follows (AVATAR.brand), read from core's config
      * form and followed live, and keeps `theme` (a cell) on the same value for the React parts (the
-     * footer's Fishball icon). A form that is missing, or a namespace the Host does not serve, reads
+     * main session row's icon). A form that is missing, or a namespace the Host does not serve, reads
      * the default, so a DSH without core's row still shows Fishball's fish.
      */
     function mountBrand(ctx, theme) {
@@ -908,7 +971,7 @@ window.__ModuleLoader__.load({
         h('path', { d: fish.eye, fill: fish.eyeColor }))
     }
     /**
-     * The footer's "Fishball" icon for each logo theme (core's `brandStyle`), so it matches the
+     * The main session row's icon for each logo theme (core's `brandStyle`), so it matches the
      * sidebar logo and the reply avatar: Fishball's fish, or DSH's own mark under the DeepSeek theme.
      */
     const BRAND_ICON = Object.freeze({ [AVATAR.brand.style.fishball]: FishMark, [AVATAR.brand.style.deepseek]: FishLogo })
@@ -1816,7 +1879,7 @@ window.__ModuleLoader__.load({
      * The manager session: lookup/ensure, the one intended selection and explicit return.
      * No drift correction and no archive cleanup (the user rejected both: "这个方案听起来就很不稳定。不要").
      * The assigned manager is opened once when it is known, the shortcut gate is protected and the
-     * session list carries it, and again only when the user asks (Fishball button, Retry). Whatever else the
+     * session list carries it, and again only when the user asks (the main session row, Retry). Whatever else the
      * main view shows is left alone; the conversation surface is simply not marked ready.
      * adapter.current is the public renderer-facing binding source in both versions; key is the ID.
      */
@@ -2671,6 +2734,144 @@ window.__ModuleLoader__.load({
       return null
     }
 
+    /** A non-blank string. */
+    const filled = value => typeof value === 'string' && value.trim() !== ''
+    /**
+     * The Projects that get a row in the Project sessions list (README "界面约定"): a bound session
+     * that opens (`active`, running or idle alike), or one still starting or that failed to start
+     * (drawn disabled). Never Default (main is its root session), an archived Project, a Project
+     * without a session (legacy) or a session state this list does not know.
+     */
+    function sessionRowsOf(projects) {
+      const states = Object.values(SIDEBAR.status)
+      return projects.filter(project => project !== null && typeof project === 'object' && filled(project.id) && project.id !== PROJECT.defaultId
+        && project.archived !== true && filled(project.projectSessionId) && states.includes(project.projectSessionStatus))
+        .map(project => Object.freeze({
+          projectId: project.id, sessionId: project.projectSessionId, status: project.projectSessionStatus, icon: projectIconOf(project.icon),
+          name: typeof project.name === 'string' ? project.name : '',
+          path: filled(project.project_path) ? project.project_path : String(project.name ?? ''),
+        }))
+    }
+    /** A session's last message time from DSH's session list (core's projection), or null. */
+    function activityOf(list, sessionId) {
+      const value = list?.projectionsBySession?.[sessionId]?.values?.[SIDEBAR.activityKey]
+      return Number.isFinite(value) ? value : null
+    }
+    /**
+     * Whether a session's last message time is known: DSH holds the projection's value (null before
+     * any message), or a finished read came back without it.
+     */
+    const activityKnown = (list, sessionId) => {
+      const projection = list?.projectionsBySession?.[sessionId]
+      return Object.hasOwn(projection?.values ?? {}, SIDEBAR.activityKey) || SIDEBAR.loaded.includes(projection?.state)
+    }
+    /**
+     * Rows newest message first. A row without a time is never given one: it goes after every row
+     * with a time; equal times, and the rows without one, keep the board's order.
+     */
+    function byActivity(rows, timeOf) {
+      return rows.map((row, index) => ({ row, index, at: timeOf(row.sessionId) }))
+        .sort((a, b) => Number(a.at === null) - Number(b.at === null) || (b.at ?? 0) - (a.at ?? 0) || a.index - b.index)
+        .map(entry => entry.row)
+    }
+    /**
+     * Each row's shown name by session id: its Project name, or, where another row has the same
+     * name, the shortest tail of its path that no such row shares; a name even the full paths
+     * cannot tell apart gets its Project id's tail.
+     */
+    function shownNamesOf(rows) {
+      const tail = (row, depth) => row.path.split(SIDEBAR.pathSeparator).slice(-depth).join(SIDEBAR.pathSeparator)
+      return new Map(rows.map(row => {
+        const same = rows.filter(other => other !== row && other.name === row.name)
+        if (same.length === 0) return [row.sessionId, row.name]
+        const depths = row.path.split(SIDEBAR.pathSeparator).length
+        for (let depth = 2; depth <= depths; depth += 1) {
+          if (same.every(other => tail(other, depth) !== tail(row, depth))) return [row.sessionId, tail(row, depth)]
+        }
+        return [row.sessionId, row.path + SIDEBAR.nameJoin + row.projectId.slice(-SIDEBAR.shortIdChars)]
+      }))
+    }
+    /** The local midnight `daysBack` days before `ms`'s day, in epoch ms. */
+    function startOfDay(ms, daysBack = 0) {
+      const day = new Date(ms)
+      return new Date(day.getFullYear(), day.getMonth(), day.getDate() - daysBack).getTime()
+    }
+    /**
+     * A row's time as the design dates it: today the clock time, then "Yesterday", a weekday within
+     * the week, a date this year, else a full date; formatted in the page copy's language.
+     */
+    function activityLabel(at, now, text) {
+      const format = (options) => new Intl.DateTimeFormat(text.intl, options).format(new Date(at))
+      if (at >= startOfDay(now)) return format(SIDEBAR.format.clock)
+      if (at >= startOfDay(now, 1)) return text.yesterday
+      if (at >= startOfDay(now, SIDEBAR.weekdayDays)) return format(SIDEBAR.format.weekday)
+      return format(new Date(at).getFullYear() === new Date(now).getFullYear() ? SIDEBAR.format.date : SIDEBAR.format.fullDate)
+    }
+    /**
+     * The board's Project records as one view of fishball-taskboard's page-stream topic (SIDEBAR):
+     * null until the first frame with a `projects` list (loading is never shown as empty), then the
+     * last such list; a malformed frame or a lost stream keeps it (README: a failed read never empties
+     * the list). `stream` is fishball-ui's page stream service, or undefined without it.
+     */
+    function projectFeed(stream) {
+      let projects = null
+      let leave
+      const listeners = new Set()
+      const member = Object.freeze({
+        frame(value) {
+          const list = value?.[SIDEBAR.projects]
+          if (!Array.isArray(list)) return false
+          projects = list
+          for (const listener of [...listeners]) listener()
+          return true
+        },
+        health() {},
+      })
+      return Object.freeze({
+        get: () => projects,
+        subscribe(listener) {
+          listeners.add(listener)
+          leave ??= stream?.subscribe?.(SIDEBAR.topic, member)
+          return () => {
+            listeners.delete(listener)
+            if (listeners.size > 0) return
+            leave?.()
+            leave = undefined
+          }
+        },
+      })
+    }
+    /** The list's style rules (mountStyles), DSH's sidebar geometry as fishball-ui's target list draws it. */
+    function sessionRules() {
+      const C = SIDEBAR.css
+      const rail = `.${C.root}[${SIDEBAR.hook.root}="${SIDEBAR.view.rail}"]`
+      return [
+        // The lower half of the sidebar: it shares the targets' column and scrolls on its own.
+        `.${C.root}{display:flex;flex-direction:column;flex:1 1 0;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3)}`,
+        `${rail}{align-items:center;margin:0;padding-top:4px}`,
+        `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
+        // The main session stays in place; only the Project rows scroll.
+        `.${C.main}{display:flex;align-items:center;gap:2px;flex:none;min-width:0}`,
+        `${rail} .${C.main}{flex-direction:column}`,
+        `.${C.list}{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:2px 0 0;padding:0 0 8px;list-style:none}`,
+        `${rail} .${C.list}{align-items:center}`,
+        `.${C.row}{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:36px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
+        `${rail} .${C.row}{width:36px;height:36px;padding:0;justify-content:center}`,
+        `.${C.row}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}`,
+        `.${C.row}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}`,
+        // The current row: its fill, bold name and accent, beside aria-current.
+        `.${C.row}[aria-current="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-weight:600}`,
+        `.${C.row}:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}`,
+        `.${C.icon}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
+        `.${C.row}[aria-current="true"] .${C.icon}{color:inherit}`,
+        // A long, RTL or Unicode name is cut visually; its full path stays its title.
+        `.${C.name}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
+        `.${C.meta}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
+        `.${C.row}[${SIDEBAR.hook.state}="${SIDEBAR.unavailable}"] .${C.meta}{color:var(--dsw-alias-state-error-primary)}`,
+        `.${C.empty}{margin:0;padding:6px 8px 6px 32px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
+      ]
+    }
+
     /**
      * Run `setup(own)`, where `own(dispose)` records each part's disposer right after the part is
      * mounted. Returns one disposer for every owned part, in reverse order. When setup throws
@@ -2719,7 +2920,7 @@ window.__ModuleLoader__.load({
     // Native conversation rows, composer, header actions and rightbar remain mounted: no
     // replacement chat engine or unsupported readonlySettings prop. Beyond CSS presentation the
     // page adds only the shortcut gate, the frame guard, the manager selection, empty occupants of
-    // the shadowed slots, its Settings launcher and one entry beside Settings in the sidebar's foot.
+    // the shadowed slots, its Settings launcher and the sidebar's Project sessions list (SIDEBAR).
     // Hosted Frame Readiness v1. These classic clients ship separately; the wire values are
     // defined in the connector contract (dsh-fishball/docs/history/connector-contract.md §1.5) and
     // its receiver, dsh-connector's ui/src/client/client.shell.js FRAME_READY, restates them too: no
@@ -2748,7 +2949,7 @@ window.__ModuleLoader__.load({
         const language = mountLanguageSwaps(ctx)
         own(language.dispose)
         own(mountStyles())
-        // Created before the footer that reads it; mountBrand keeps it on the saved logo theme.
+        // Created before the main session row that reads it; mountBrand keeps it on the saved logo theme.
         const brandTheme = createCell(AVATAR.brand.default)
         own(brandTheme.clear)
         own(mountBrand(ctx, brandTheme))
@@ -2806,6 +3007,8 @@ window.__ModuleLoader__.load({
           openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
           openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
           viewTarget: () => session.viewTarget(),
+          // The Project sessions list, for fishball-ui's targets part to draw below the targets.
+          [SIDEBAR.member]: SessionList,
         })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
@@ -2815,6 +3018,12 @@ window.__ModuleLoader__.load({
         }, makeTaskReopenDock(session, locale))))
         const statusLoad = mountStatusLoad(session, manager, gate)
         own(statusLoad.dispose)
+        // The Project rows whose last open was refused; held here, not in a row, so a remount (rail <->
+        // wide column, drawer) keeps the mark.
+        const unopened = createCell(new Set())
+        own(unopened.clear)
+        // DSH's session list, for the rows' last message times; stable, so React subscribes once.
+        const sessionList = { subscribe: listener => ctx.sessions.list.subscribe(listener), get: () => ctx.sessions.list.getSnapshot() }
         own(mountRemovals(ctx))
         own(mountFrameGuard())
         const drawerBar = createCell(false)
@@ -2835,13 +3044,41 @@ window.__ModuleLoader__.load({
           return h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label, shortcutKeys, disabled: wide }, button)
         }
         /**
-         * The page's entry beside Settings (`sidebar.footer.action`): "Fishball", back to the
-         * manager's conversation, and, while the page is not protected, its status and Retry.
+         * One row of the Project sessions list (SIDEBAR), main or Project, drawn as fishball-ui's
+         * target rows: in the wide column its icon, name and time or state word, with its full name
+         * as title; in the rail its icon alone, named by `title` (aria-label) in DSH's Tooltip.
+         * `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function FishballFooter({ wide: ownerWide }) {
-          const bar = useCell(drawerBar)
-          const wide = ownerWide && !bar
-          const text = useText(locale)
+        function SessionRow({ wide, kind, sessionId, projectId, name, title, icon, current, meta, state, disabled, navKind, rowRef, onClick }) {
+          const narrow = useNarrow()
+          const { hook, css } = SIDEBAR
+          const row = h('button', {
+            ref: rowRef, type: 'button', className: css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : title,
+            'aria-current': current ? 'true' : undefined, [hook.kind]: kind, [hook.session]: sessionId ?? undefined, [hook.project]: projectId,
+            [hook.state]: state, [PAGE.navKind]: navKind,
+          },
+          h('span', { className: css.icon, 'aria-hidden': 'true' }, icon),
+          wide ? h('span', { className: css.name }, name) : null,
+          wide ? meta : null)
+          return h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label: title, disabled: wide }, row)
+        }
+        /** A row's trailing time (a `time` element) or state word, or null. */
+        function rowMeta(text, at, now, state) {
+          if (state !== undefined) return h('span', { className: SIDEBAR.css.meta }, text.state[state])
+          if (at === null) return null
+          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: '' }, activityLabel(at, now, text))
+        }
+        /** One Project's built-in icon (PROJECT.shapes), as the conversation's avatar seat draws it. */
+        function ProjectGlyph({ icon, size }) {
+          return h('svg', { width: size, height: size, viewBox: `0 0 ${PROJECT.box.width} ${PROJECT.box.height}`, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
+            h('path', { d: PROJECT.shapes[projectIconOf(icon)] }))
+        }
+        /**
+         * The main session's row, always first and never scrolled away: back to the manager's
+         * conversation (the "Fishball" entry it replaces), and, while the page is not protected,
+         * its status and Retry beside it (in the rail below it).
+         */
+        function MainRow({ wide, text, current, at, now }) {
           // Every hook runs on every render (no short-circuit between them).
           const lookupFailed = useCell(session.lookupFailed)
           const selectFailed = useCell(session.selectFailed)
@@ -2851,9 +3088,9 @@ window.__ModuleLoader__.load({
           const narrow = useNarrow()
           const theme = useCell(brandTheme)
           const settled = useCell(statusLoad.settled)
-          const footer = React.useRef(null)
+          const box = React.useRef(null)
           const status = navStatus(text, { starting: !answered, unavailable: sessionUnavailable({ lookupFailed, selectFailed, assigned }), gate: state })
-          const parts = () => Array.from(footer.current?.querySelectorAll(STATUS_PARTS) ?? [])
+          const parts = () => Array.from(box.current?.querySelectorAll(STATUS_PARTS) ?? [])
           // The footprint of the status the owner last saw, kept while its successor still fades in.
           const seen = React.useRef(null)
           // Row 7: a change of status kind or presence, never of its translated text. The new status
@@ -2872,19 +3109,111 @@ window.__ModuleLoader__.load({
             measure: () => parts().filter(painted).map(part => part.getBoundingClientRect()),
             live: settled,
           })
-          // Row 9: the entry's copy changes as one unit, whatever status it shows. A status change in
-          // the same commit (rare) also plays its own motion on its parts.
-          useLanguageSwap(footer)
-          return h('div', { ref: footer, className: PAGE.css.footer, 'data-wide': wide ? '' : undefined },
-            h(PageControl, { wide, kind: NAV.fishball, label: text.back, Icon: BRAND_ICON[theme], onClick: () => session.back() }),
+          const Mark = BRAND_ICON[theme]
+          return h('div', { ref: box, className: SIDEBAR.css.main },
+            h(SessionRow, {
+              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
+              icon: h(Mark, { size: wide ? SIDEBAR.icon.wide : SIDEBAR.icon.rail }), meta: status === null ? rowMeta(text, at, now) : null,
+              onClick: () => session.back(),
+            }),
             status === null ? null : h(React.Fragment, null,
-              // In the rail and the bar the status is its dot: its text stays in the live region for
-              // assistive technology (visually hidden) and shows in DSH's Tooltip on hover. The region
-              // is not focusable; Retry beside it is the control.
+              // The status's live region holds its whole sentence for assistive technology (visually
+              // hidden); the wide row shows its short word, the rail its dot with the sentence in DSH's
+              // Tooltip. The region is not focusable; Retry beside it is the control.
               h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label: status.text, disabled: wide },
-                h('span', { className: PAGE.css.status, role: 'status', [PAGE.statusKind]: status.kind },
-                  h(StateDot, { state: status.dot }), h('span', { className: wide ? undefined : PAGE.css.hidden }, status.text))),
+                h('span', { className: PAGE.css.status, role: 'status', title: wide ? status.text : undefined, [PAGE.statusKind]: status.kind },
+                  h(StateDot, { state: status.dot }), wide ? h('span', { 'aria-hidden': 'true' }, text.state[status.kind]) : null,
+                  h('span', { className: PAGE.css.hidden }, status.text))),
               status.retry ? h(PageControl, { wide, kind: NAV.retry, label: text.retry, Icon: IconRefreshOutlineRegular, onClick: () => session.retry() }) : null))
+        }
+        /**
+         * One Project session's row. A row whose place changes (a newer message elsewhere) floats in
+         * where it lands (`floatIn`, none under reduced motion); `live` false while the times still
+         * load, so arriving times only set the first order. Pressing it opens that session through the
+         * page's own approval (openProjectSession); a refused open keeps the current view and marks
+         * this row unavailable until it opens.
+         */
+        function ProjectRow({ wide, text, row, name, index, live, current, at, now, unavailable }) {
+          const ref = React.useRef(null)
+          useLiveChange(index, () => floatIn([ref.current]), { live })
+          const active = row.status === SIDEBAR.status.active
+          const state = !active ? row.status : unavailable ? SIDEBAR.unavailable : undefined
+          return h(SessionRow, {
+            wide, kind: SIDEBAR.kind.project, sessionId: row.sessionId, projectId: row.projectId, name, title: row.path, current,
+            icon: h(ProjectGlyph, { icon: row.icon, size: wide ? SIDEBAR.icon.wide : SIDEBAR.icon.rail }), meta: rowMeta(text, at, now, state), state,
+            disabled: !active, rowRef: ref, onClick: () => openProject(row),
+          })
+        }
+        /** Open a Project row's session; a refused or failed open marks the row (`unopened`), a success clears it. */
+        function openProject(row) {
+          const settle = (opened) => {
+            const next = new Set(unopened.get())
+            if (opened) next.delete(row.sessionId)
+            else next.add(row.sessionId)
+            if (next.size !== unopened.get().size) unopened.set(next)
+          }
+          let result
+          try {
+            result = session.openProjectSession({ projectId: row.projectId, sessionId: row.sessionId, name: row.name, icon: row.icon })
+          } catch {
+            result = false
+          }
+          Promise.resolve(result).then(opened => settle(opened === true), () => settle(false))
+        }
+        /**
+         * The board's Project records for the list, followed live (projectFeed); each new list also
+         * reaches the page's own records (syncProjects), so an approved Project conversation follows
+         * a rename or an archive with the board closed. Re-read when fishball-ui's stream service
+         * comes or goes (the page can mount before it).
+         */
+        function useProjects() {
+          const stream = ctx.get?.(SIDEBAR.pageStream)
+          const feed = React.useMemo(() => projectFeed(stream), [stream])
+          const projects = React.useSyncExternalStore(feed.subscribe, feed.get)
+          React.useEffect(() => { if (projects !== null) session.syncProjects(projects) }, [projects])
+          return projects
+        }
+        /**
+         * The Project sessions list (SIDEBAR): fishball-ui's targets part draws it below the DSH
+         * targets (`fishballPageView` SIDEBAR.member), and the page's own sidebar occupant alone.
+         */
+        function SessionList({ wide }) {
+          const text = useText(locale)
+          const list = React.useSyncExternalStore(sessionList.subscribe, sessionList.get)
+          const projects = useProjects()
+          const managerId = useCell(manager)
+          const view = useCell(viewKind)
+          const projectTarget = useCell(approvedProject)
+          const failed = useCell(unopened)
+          // Read at each render, with no timer of its own (the page keeps none): any list change, a new
+          // message or a running state anywhere, redraws the labels against the current day.
+          const now = Date.now()
+          const root = React.useRef(null)
+          useLanguageSwap(root)
+          const rows = projects === null ? [] : sessionRowsOf(projects)
+          const ordered = byActivity(rows, (sessionId) => activityOf(list, sessionId))
+          const names = shownNamesOf(rows)
+          const dated = [managerId, ...rows.filter(row => row.status === SIDEBAR.status.active).map(row => row.sessionId)].filter(filled)
+          // A session's time comes with DSH's live projection frames once it is in memory; a cold one
+          // is read once (DSH keeps the read and its live frames from then on).
+          React.useEffect(() => {
+            for (const sessionId of dated) {
+              if (!activityKnown(list, sessionId) && SIDEBAR.unread.includes(list?.projectionsBySession?.[sessionId]?.state)) {
+                void Promise.resolve(ctx.sessions.refreshProjections?.(sessionId)).catch(() => {})
+              }
+            }
+          }, [list, dated.join()])
+          const live = dated.every(sessionId => activityKnown(list, sessionId))
+          const shown = view === PAGE.view.project ? projectTarget?.sessionId : null
+          return h('section', { ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions },
+            wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
+            h(MainRow, { wide, text, current: view === PAGE.view.main, at: activityOf(list, managerId), now }),
+            wide && projects !== null && rows.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
+            rows.length === 0 ? null : h('ul', { className: SIDEBAR.css.list },
+              ordered.map((row, index) => h('li', { key: row.sessionId }, h(ProjectRow, {
+                wide, text, row, name: names.get(row.sessionId), index, live, current: shown === row.sessionId,
+                at: activityOf(list, row.sessionId), now, unavailable: failed.has(row.sessionId),
+              })))))
         }
         // Consume the native launcher owner callback instead of inventing a global settings API: the
         // launcher draws in DSH's own settings seat in the sidebar's foot (wide row, rail, rc.1
@@ -2906,7 +3235,8 @@ window.__ModuleLoader__.load({
         // Every page occupant (Settings launcher, shadowed slots) takes its single slot's seat at
         // PAGE.priority, through inject so the registration follows the slot's own lifetime.
         own(occupy(PAGE.settingsSlot, SettingsLauncher))
-        own(ctx.slots.inject(PAGE.footer.name, () => ctx.slots.register({ name: PAGE.footer.name, id: PAGE.footer.id }, FishballFooter)))
+        // The Project sessions list on its own, should fishball-ui's targets part (which draws it) be absent.
+        own(ctx.slots.inject(SIDEBAR.slot, () => ctx.slots.register({ name: SIDEBAR.slot, priority: SIDEBAR.priority }, SessionList)))
         announceFrameReady()
       }))
     }
