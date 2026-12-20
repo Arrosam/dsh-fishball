@@ -58,8 +58,11 @@ function pageStream() {
   }
 }
 
-/** One Fishball page: the Logo theme `style`, an optional first strip frame, the Project session listed. */
-async function iconPage(t, { style = THEME.fishball, mainIcon } = {}) {
+/**
+ * One Fishball page: the Logo theme `style`, an optional first strip frame, the Project session listed, plus the
+ * `sessions` ids (e.g. a task session for fishballPageView.openTask). `rootStyle` is <html>'s inline style.
+ */
+export async function iconPage(t, { style = THEME.fishball, mainIcon, sessions = [] } = {}) {
   const stream = pageStream()
   if (mainIcon !== undefined) stream.strip({ on: true, brandStyle: style, mainIcon })
   const style$ = inlineStyle()
@@ -82,9 +85,10 @@ async function iconPage(t, { style = THEME.fishball, mainIcon } = {}) {
         return { dispose() { for (const out of effects.splice(0)) { if (typeof out === 'function') out(); else out?.dispose?.() } } }
       }
       ctx.provide = (name, service) => { provided.set(name, service); return () => { if (provided.get(name) === service) provided.delete(name) } }
-      const list = store(catalog([MAIN, PROJECT.session]))
+      const listed = [MAIN, PROJECT.session, ...sessions]
+      const list = store(catalog(listed))
       // One stable binding per session, as DSH keeps it (a new object per read would re-render without end).
-      const bindings = new Map([MAIN, PROJECT.session].map((id) => [id, { sessionId: id, eventSource: emptyEvents() }]))
+      const bindings = new Map(listed.map((id) => [id, { sessionId: id, eventSource: emptyEvents() }]))
       ctx.sessions = { list, binding: (id) => bindings.get(id), async archive() {}, async fork() {}, async create() {} }
       ctx.uiSession = { adapter: { current } }
       ctx.uiWorkspace = { openSession(id) { current.set({ key: id }) }, async archiveSession() {}, async startSession() {}, async forkSession() {} }
@@ -99,7 +103,7 @@ async function iconPage(t, { style = THEME.fishball, mainIcon } = {}) {
     return buttons[0]
   }
   return {
-    page, stream, html, footer,
+    page, stream, html, footer, rootStyle: style$,
     view: () => provided.get(VIEW_SERVICE),
     root: () => ({ mode: html.getAttribute(HOOK.root), color: html.getAttribute(HOOK.rootColor), revision: html.getAttribute(HOOK.rootRevision) }),
     styleValues: () => [...style$.values.values()],

@@ -34,14 +34,14 @@ const browserRow = (id, row, title, fn) => caseTest(id, row, title, async (c) =>
 })
 
 /** The asks topic connected, then the strip frame with `theme` and `mainIcon` (absent when undefined). */
-async function shown(p, { theme = THEME.fishball, mainIcon, cards = 0 } = {}) {
+export async function shown(p, { theme = THEME.fishball, mainIcon, cards = 0 } = {}) {
   await p.deliver('asks', { managerSessionId: BRAND_FIXTURE.manager, cards: Array.from({ length: cards }, () => ({ state: 'open' })) })
   await strip(p, theme, mainIcon)
   // DSH's sessions list as it is once loaded (phase ready), so the brand has its full state (a later change fades).
   await p.setSessions({ phase: 'ready', byId: { [BRAND_FIXTURE.manager]: { id: BRAND_FIXTURE.manager, running: false, blank: false } } })
 }
 const strip = (p, theme, mainIcon) => p.deliver('strip', { on: true, brandStyle: theme, ...(mainIcon === undefined ? {} : { mainIcon }) })
-const markNodes = (p) => (p.markRoot() ? findAll([p.markRoot()], () => true) : [])
+export const markNodes = (p) => (p.markRoot() ? findAll([p.markRoot()], () => true) : [])
 const artOf = (p) => markNodes(p).map((n) => n.props[HOOK.art]).find((v) => v !== undefined)
 const fishLogos = (p) => markNodes(p).filter((n) => n.props['data-primitive'] === DSH_MARK.primitive)
 const accentOf = (node) => node?.props?.style?.[HOOK.accentVar]
