@@ -201,11 +201,17 @@ export function renameProject(doc, args, field = 'id') {
  * clears a self-drawn icon and its colour (owner decision, docs/project-icon.md), even when the built-in id is unchanged.
  */
 export function changeProjectIcon(doc, id, icon, field = 'projectId') {
-  const nextIcon = projectIconId(icon, 'icon')
   const project = projectById(doc, id, field)
-  if (projectIconOf(project) === nextIcon && project.drawnIcon == null && project.iconColor == null) return { doc, id: project.id }
-  const next = { ...withoutDrawnIcon(project), icon: nextIcon }
+  const next = withBuiltInIcon(project, icon)
+  if (next === project) return { doc, id: project.id }
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, id: project.id }
+}
+
+/** `project` on built-in `icon` with any self-drawn icon and colour cleared (changeProjectIcon), or `project` itself when nothing changes. */
+export function withBuiltInIcon(project, icon) {
+  const nextIcon = projectIconId(icon, 'icon')
+  if (projectIconOf(project) === nextIcon && project.drawnIcon == null && project.iconColor == null) return project
+  return { ...withoutDrawnIcon(project), icon: nextIcon }
 }
 
 /** The deletion's exact scope; its confirm token binds the caller and every member and Project session, so a changed scope is stale even at equal counts. */

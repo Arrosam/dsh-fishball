@@ -208,12 +208,11 @@ export async function apply(ctx, config) {
     disposers.push(() => { if (bound === service) bound = undefined })
     // Main's identity icon (docs/project-icon.md): Default Project's self-drawn icon goes to core, which shows it in
     // Fishball's brand and offers it to connected DSHs. Sent at attach (the board persists it, so a restart sends it
-    // again) and on every change of it; an older core without the member is skipped.
+    // again) and on every change of it; an older core without the member is skipped. Leaving the board clears it
+    // (unversioned null: core and the connectors forget main's icon until the board attaches and sends it again).
     if (typeof instance.mainIcon?.set === 'function') {
       let sent
-      const publishMainIcon = () => {
-        if (!current()) return
-        const value = mainIconOf(store.read())
+      const send = (value) => {
         const key = JSON.stringify(value)
         if (key === sent) return
         sent = key
@@ -222,8 +221,9 @@ export async function apply(ctx, config) {
           logger.warn(LOG.mainIconFailed, error?.code ?? error?.name)
         }
       }
+      const publishMainIcon = () => { if (current()) send(mainIconOf(store.read())) }
       publishMainIcon()
-      disposers.push(onBoard(publishMainIcon))
+      disposers.push(onBoard(publishMainIcon), () => { if (sent !== undefined) send(null) })
     }
     // Watch coordinator hook (slice A owns src/watch/coordinator-hook.js): safe no-op until implemented.
     const watch = attachWatchCoordinator({

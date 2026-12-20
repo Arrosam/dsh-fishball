@@ -26,7 +26,7 @@ import { sessionOut } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import {
-  createProject, changeProjectIcon, claimOf, deletionScope, projectArgs, projectById, projection, renameProject,
+  createProject, changeProjectIcon, withBuiltInIcon, claimOf, deletionScope, projectArgs, projectById, projection, renameProject,
 } from './projects.js'
 import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
@@ -292,9 +292,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         if (!isLegacyProject(current)) return {}
         const brief = buildProjectBrief(args, { projectId: current.id, at, ownerWords, attachments })
         const sessionId = reserveProject({ requestId, position: PROJECT.session.position }).sessionId
-        const icon = args.icon === undefined ? projectIconOf(current) : projectIconId(args.icon, 'icon')
+        // A given built-in icon clears any self-drawn one, as every built-in choice does (withBuiltInIcon).
         const next = {
-          ...current, icon,
+          ...(args.icon === undefined ? { ...current, icon: projectIconOf(current) } : withBuiltInIcon(current, args.icon)),
           projectSessionId: sessionId,
           projectSessionStatus: SESSION_STATUS.starting,
           brief,
@@ -308,13 +308,13 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     for (const key of PROJECT.brief.fields) if (args[key] !== undefined) invalid(key)
     if (args.icon !== undefined) {
       const icon = projectIconId(args.icon, 'icon')
-      if (icon !== projectIconOf(project)) {
-        await board.write((doc) => {
-          if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
-          const result = changeProjectIcon(doc, args.id, icon, field)
-          return result.doc === doc ? {} : { doc: result.doc }
-        })
-      }
+      // Not skipped when the built-in id is unchanged: choosing it still clears a self-drawn icon and its colour
+      // (changeProjectIcon), and leaves an unchanged board unwritten.
+      await board.write((doc) => {
+        if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
+        const result = changeProjectIcon(doc, args.id, icon, field)
+        return result.doc === doc ? {} : { doc: result.doc }
+      })
     }
     return finishHandoff(args.id)
   }

@@ -13,6 +13,9 @@ This file is the implementation contract shared by the taskboard, core, fishball
 - Mounted for main (pinned to `p_default`) and for each Project session (its trusted `identity.projectId`). Never for task sessions. No target-id argument.
 - Success: `{ok:true, projectId, revision, color}` (`color` is the stored key or null).
 - Failure: `{ok:false, code, field}`; codes `invalid_svg`, `too_large`, `invalid_color`, `forbidden`, `write_failed`. The SVG text is never echoed; a refusal changes nothing and publishes nothing.
+- An argument other than `svg` and `color` is refused with the board's shared argument-shape code `invalid-input` (`field` = that
+  argument), as every taskboard tool refuses an unknown argument; it is checked first, before the SVG. This sixth code is intentional:
+  it is not an icon outcome, so it keeps the board's own spelling.
 - Permission: the calling agent must be the setup's agent; the Project must exist, not be claimed by a deletion, and (Project role) its stored `projectSessionId` must still be the caller's session. Otherwise `forbidden`.
 
 ## SVG rules (server, strict)
