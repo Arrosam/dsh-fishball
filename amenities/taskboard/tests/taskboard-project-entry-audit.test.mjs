@@ -1,7 +1,7 @@
 // Project entry audit (taskboard-project-entry, the lead's audit requirements R1-R4), written from the requirements alone
 // (black-box over the rendered Task board tab, reusing the PTE harness): a stale Project-session lookup never switches the
 // page after the owner moved on (Default tile, archived tile, session switch, unmount); one scope rule keeps the
-// procedure library, the editor and a task's flow inside a Project session board's root; blank session ids never
+// procedure library, the editor (gated on its draft's owning Project) and a task's flow inside a Project session board's root; blank session ids never
 // match; a Home tile's Retry start keeps offering itself after a failed retry. EP / BVA / DT / ST.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -11,15 +11,16 @@ import { DIR, FIXTURE, HOME, HOOK, PAGE_STREAM, V3 } from './view/constants.mjs'
 import { boardTab, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { archivedDisclosure, activate, norm, projectEntryNode, show, visibleText } from './view/tbui-readers.mjs'
+import { archivedDisclosure, activate, inputValue, norm, projectEntryNode, show, visibleText } from './view/tbui-readers.mjs'
 import { crumbs, tilesOf, zoneOf } from './view/board-readers.mjs'
 
 /** The requirements' contract (hooks, actions, copy); test data, not read from the client. */
 const AU = Object.freeze({
   hook: Object.freeze({
     foreign: 'data-fishball-foreign', projectLine: 'data-fishball-project-line', editor: 'data-fishball-procedure-editor',
-    step: 'data-fishball-step',
+    step: 'data-fishball-step', field: 'data-fishball-field',
   }),
+  field: Object.freeze({ name: 'name' }),
   action: Object.freeze({ retryStart: 'retry-start', newProcedure: 'new-procedure', saveProcedure: 'save-procedure' }),
   copy: Object.freeze({
     draftLeft: 'Not saved: this procedure\'s Project moved out of this board, so the open draft was closed.',
@@ -296,6 +297,63 @@ export function registerProjectEntryAudit() {
       assert.deepEqual(callsTo(tab, TBUI.route.start).map(callShape), [body, body], 'the same body again')
       retry()
       assert.equal(lookups(tab).length, 0, 'no Project-session lookup')
+    })
+  }
+  // ================================================================ R5: the procedure editor is gated on the draft's owning Project
+  // Alpha → Parent → Deep (plus the separate root Beta) on Alpha's session; one procedure per scope, opened in Deep's library.
+  const sub = tbuiProject('p_au_sub', 'Parent audit', { parent: alpha, icon: 'book' })
+  const deep = tbuiProject('p_au_deep', 'Deep audit', { parent: sub, icon: 'book' })
+  const SUB_PROC = Object.freeze({ global: PROC.global, alpha: PROC.alpha, sub: proc('pr_au_sub', sub), deep: proc('pr_au_deep', deep) })
+  const editedName = 'fbtest audit edited unsaved'
+  const nameField = (tab) => tab.byAttr(AU.hook.field, AU.field.name)[0]
+  /** The frame after re-parenting: `moves` maps a Project id to its new parent; every project_path follows the new chain. */
+  function reparented(tab, moves) {
+    const parentOf = new Map(tab.view.projects.map((p) => [p.id, p.id in moves ? moves[p.id].id : p.parent_project_id]))
+    const nameOf = new Map(tab.view.projects.map((p) => [p.id, p.name]))
+    const pathOf = (id) => (parentOf.get(id) ? pathOf(parentOf.get(id)) + V3.separator : '') + nameOf.get(id)
+    return { ...tab.view, revision: (tab.view.revision ?? 1) + 1, projects: tab.view.projects.map((p) => ({ ...p, parent_project_id: parentOf.get(p.id), project_path: pathOf(p.id) })) }
+  }
+  /** Alpha's session at Deep's library (Deep's own, Parent's, Alpha's and global procedures), with `flow` open and its name edited (unsaved). */
+  async function editInDeep(c, flow) {
+    const { tab } = await mainTab(c, { sessionId: alpha.projectSessionId, frame: tbuiFrame([], [DEFAULT, alpha, beta, sub, deep], { procedures: Object.values(SUB_PROC) }) })
+    await tab.press(tab.folder(sub.id), 'Parent folder')
+    await tab.press(tab.folder(deep.id), 'Deep folder')
+    assert.equal(heading(tab), deep.name, 'Deep\'s place')
+    await openLibrary(tab)
+    assert.deepEqual(procIds(tab).sort(), Object.values(SUB_PROC).map((p) => p.id).sort(), 'Deep\'s library: own, each ancestor\'s and global procedures')
+    const sent = []
+    tab.answer(AU.route.procedure, (call) => { sent.push(call.json()); return { status: TBUI.http.ok, json: { ok: true } } })
+    await tab.press(tab.byAttr(DIR.procedure, flow.id)[0], 'the procedure ' + flow.id)
+    assert.ok(editorShown(tab), 'the editor is open on ' + flow.id)
+    await tab.type(nameField(tab), editedName)
+    assert.equal(inputValue(nameField(tab)), editedName, 'the name is edited')
+    return { tab, sent }
+  }
+  caseTest('PTE-AU-12', 'inherited draft whose owner left closes', 'R5 ST: on Alpha\'s session, Parent\'s procedure opened in Deep\'s library and renamed (unsaved) → a frame makes Deep a direct child of Alpha and moves Parent under Beta: the editor is gone, the library shows (without Parent\'s procedure), the alert line says "' + AU.copy.draftLeft + '", no Save or name field is reachable and nothing was saved', async (c) => {
+    const { tab, sent } = await editInDeep(c, SUB_PROC.sub)
+    await tab.deliver(reparented(tab, { [deep.id]: alpha, [sub.id]: beta }))
+    assert.ok(!editorShown(tab), 'the editor closed')
+    assert.ok(alerts(tab).includes(AU.copy.draftLeft), 'the not-saved line: ' + show(alerts(tab)))
+    assert.ok(tab.action(AU.action.newProcedure).length === 1, 'the library shows')
+    assert.ok(!procIds(tab).includes(SUB_PROC.sub.id), 'Parent\'s procedure is no longer listed: ' + show(procIds(tab)))
+    assert.deepEqual([tab.action(AU.action.saveProcedure).length, nameField(tab)], [0, undefined], 'no Save and no name field')
+    assert.ok(!visibleText(tab).includes(editedName), 'the edited name is not shown')
+    assert.deepEqual(sent, [], 'nothing saved')
+  })
+  // The draft's owner stays in scope while the library's Project (Deep) leaves: the editor keeps the unsaved edit.
+  const STAYS = [
+    ['PTE-AU-13', 'Alpha\'s draft stays when Deep leaves', SUB_PROC.alpha],
+    ['PTE-AU-14', 'global draft stays when Deep leaves', SUB_PROC.global],
+  ]
+  for (const [id, label, flow] of STAYS) {
+    caseTest(id, label, 'R5 ST: on Alpha\'s session, ' + flow.id + ' opened in Deep\'s library and renamed (unsaved) → a frame moves Deep under Beta: the editor stays with the edited name and its Save, no not-saved line, nothing saved', async (c) => {
+      const { tab, sent } = await editInDeep(c, flow)
+      await tab.deliver(reparented(tab, { [deep.id]: beta }))
+      assert.ok(editorShown(tab), 'the editor stays')
+      assert.equal(inputValue(nameField(tab)), editedName, 'the unsaved name is kept')
+      assert.equal(tab.action(AU.action.saveProcedure).length, 1, 'Save is still offered')
+      assert.ok(!alerts(tab).includes(AU.copy.draftLeft), 'no not-saved line: ' + show(alerts(tab)))
+      assert.deepEqual(sent, [], 'nothing saved')
     })
   }
 }
