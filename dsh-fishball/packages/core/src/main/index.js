@@ -302,10 +302,18 @@ export async function apply(ctx, config) {
         if (!isRecord(row) || typeof row[ASK_FRAME.id] !== 'string' || row[ASK_FRAME.id].trim() === '') return []
         const parent = row[ASK_FRAME.parentProjectId]
         const session = row[ASK_FRAME.projectSessionId]
+        const bound = typeof session === 'string' && session.trim() !== '' ? session : null
+        // PS1-WORKER: the card names its Project by name and icon (never its id) and may open its Project session; the
+        // page still validates any open (openProjectSession), these only decide what the card offers.
+        const text = (key) => (typeof row[key] === 'string' && row[key].trim() !== '' ? row[key] : null)
         return [Object.freeze({
           [ASK_FRAME.id]: row[ASK_FRAME.id],
           [ASK_FRAME.parentProjectId]: typeof parent === 'string' && parent.trim() !== '' ? parent : null,
-          [ASK_FRAME.projectSessionId]: typeof session === 'string' && session.trim() !== '' ? session : null,
+          [ASK_FRAME.projectSessionId]: bound,
+          [ASK_FRAME.name]: text(ASK_FRAME.name),
+          [ASK_FRAME.icon]: text(ASK_FRAME.icon),
+          [ASK_FRAME.projectSessionStatus]: text(ASK_FRAME.projectSessionStatus),
+          [ASK_FRAME.archived]: bound !== null && archivedSession(bound),
         })]
       })
       // A Project Session id is committed to at most one Project (the board enforces the 1:1 binding).

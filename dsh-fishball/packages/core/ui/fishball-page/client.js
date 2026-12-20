@@ -2649,6 +2649,14 @@ window.__ModuleLoader__.load({
         approvedProject.set(Object.freeze({ ...current, name, icon, drawn }))
         syncPresentation()
       }
+      /**
+       * PS1-WORKER: the live `{name, icon}` of a Project the board synced (syncProjects), or undefined: the ask deck names
+       * a card's Project with it, so a rename or icon change shows on the chip without a new asks frame.
+       */
+      function projectRecord(projectId) {
+        const record = projectRecords.find((item) => item?.id === projectId)
+        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon) })
+      }
       /** The current approved non-main conversation target (Project or task), or null when none/main. */
       function viewTarget() {
         return approvedProject.get() ?? approved.get()
@@ -2688,6 +2696,7 @@ window.__ModuleLoader__.load({
         syncTasks,
         openProjectSession,
         syncProjects,
+        projectRecord,
         viewTarget,
         reopened,
         dispose() {
@@ -3528,6 +3537,10 @@ window.__ModuleLoader__.load({
           openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
           openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
           viewTarget: () => session.viewTarget(),
+          // PS1-WORKER: the ask deck's Project chip reads the live record and draws the built-in icon from here, so the
+          // icon set stays restated once on the page (PROJECT) rather than again in the deck.
+          projectRecord: projectId => session.projectRecord(projectId),
+          projectIcon: icon => Object.freeze({ d: PROJECT.shapes[projectIconOf(icon)], box: PROJECT.box }),
         })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null

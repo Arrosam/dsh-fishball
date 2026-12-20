@@ -1245,7 +1245,26 @@ window.__ModuleLoader__.load({
       }
 
       /** The open window, drawn in the dock above DSH's composer (no takeover: the composer stays visible). */
+      /**
+       * PS1-WORKER: what a card's Project chip asks of the Fishball page's view service (ASKS_UI.pageView), read on use: the
+       * live Project record the board synced there (its current name and icon), the built-in icon's drawing, and the
+       * open of a Project session, which the page validates before showing it (never a route of the deck's own). Without
+       * the service the chip shows the frame's name and no icon, and offers no open.
+       */
+      function projectPort(ctx) {
+        const view = () => { try { return ctx.get(ASKS_UI.pageView) } catch { return undefined } }
+        return Object.freeze({
+          record: (projectId) => view()?.projectRecord?.(projectId),
+          icon: (icon) => view()?.projectIcon?.(icon),
+          canOpen: () => typeof view()?.openProjectSession === 'function',
+          open(project, name, icon) {
+            try { void Promise.resolve(view()?.openProjectSession?.({ projectId: project.id, sessionId: project.sessionId, ...(name ? { name } : {}), ...(icon ? { icon } : {}) })).catch(() => {}) } catch { /* the page refused: nothing opens */ }
+          },
+        })
+      }
+
       function makeWindow(deck) {
+        const projects = projectPort(deck.ctx)
         /** `composer`: DSH's composer draft and whether DSH would take an edit now, as the pile's interception reads them. */
         return function FishballAskDeck({ sessionId, renderSlot, composer, pileLine }) {
           const { lang, labels, copy, frame, health, state, shown } = useDeckView(deck, sessionId)
@@ -1483,7 +1502,7 @@ window.__ModuleLoader__.load({
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).
                   // After any option click the keyboard is in DSH's composer (focusComposer), whether the pick was
                   // written or only its tooltip shown.
-                  onPick: (index) => { if (composer.editable) { deck.pick(index, text); focusComposer(refs.root.current) } }, onSkip: deck.skip, onZoom: setZoom, renderRow,
+                  onPick: (index) => { if (composer.editable) { deck.pick(index, text); focusComposer(refs.root.current) } }, onSkip: deck.skip, onZoom: setZoom, renderRow, projects,
                 }) : null,
                 h('div', { ref: refs.ghosts, className: C.ghosts })),
               h(ImageViewer, { image: zoom, onClose: () => setZoom(null) })))

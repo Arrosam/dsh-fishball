@@ -19,7 +19,9 @@
  * - sender presentation: live Project name and icon in the existing Fishball avatar/name seat, six built-in
  *   icon ids with distinct rendering and folder fallback, live syncProjects metadata, blank name safely kept,
  *   disappeared project clears and fails closed, main sender preserved and no Project-only layout or guessed
- *   owner-row CSS hiding.
+ *   owner-row CSS hiding;
+ * - PS1-WORKER (owner, 2026-12-20): projectRecord (live {name, icon} from the records last synced) and projectIcon (the
+ *   built-in icon path, folder for an unknown id), which the ask deck's Project chip reads.
  *
  * Browser rows skip where no Chromium binary exists, as the existing contrast/avatar rows do.
  */
@@ -1886,4 +1888,62 @@ caseTest('CUI2-ICONS-BROWSER-01', 'six built-in Project icons and folder fallbac
   assert.equal(avatarSignature(secondMeasured.reply.before), folderSig, 'invalid initial icon renders the folder drawing')
   assert.ok(unquote(secondMeasured.reply.after.content).includes('Second'), 'initial valid name honored in the name seat')
   assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+
+// ============================================================================ 6. PS1-WORKER: projectRecord and projectIcon
+// The owner (2026-12-20): the ask deck's Project chip shows the Project's name and built-in icon, read from this service.
+const recordFields = (record) => (record === undefined ? undefined : { name: record?.name, icon: record?.icon })
+caseTest('CUI2-PS1-RECORD-01', 'live Project records from syncProjects', 'fishballPageView.projectRecord(projectId) answers undefined before any sync and for an unknown id; after syncProjects it answers the live {name, icon} of the records last given: a blank or empty name is null, a missing/unknown/miscased icon is folder; a later sync replaces the records (an id no longer listed answers undefined, a renamed one its new name and icon); it never navigates', async (c) => {
+  const tp = await createPage(c)
+  await settled(tp)
+  const service = tp.view()
+  assert.equal(typeof service?.projectRecord, 'function', 'fishballPageView.projectRecord is a function')
+  assert.equal(service.projectRecord('p_cui2_a'), undefined, 'no record before any sync')
+  await tp.syncProjects([
+    { id: 'p_cui2_a', name: 'Alpha', icon: 'rocket', projectSessionId: PROJECT.a },
+    { id: 'p_cui2_b', name: '   ', icon: 'dragon', projectSessionId: PROJECT.b },
+    { id: 'p_cui2_c', name: 'Gamma', projectSessionId: PROJECT.c },
+    { id: 'p_cui2_d', name: '', icon: 'FLAG', projectSessionId: null },
+    { id: 'p_cui2_e', name: 'Epsilon', icon: 'flask', projectSessionId: PROJECT.d, projectSessionStatus: 'pending' },
+  ])
+  await tp.ui.settle()
+  const DT = [
+    ['named, built-in icon', 'p_cui2_a', { name: 'Alpha', icon: 'rocket' }],
+    ['blank name, unknown icon', 'p_cui2_b', { name: null, icon: 'folder' }],
+    ['no icon', 'p_cui2_c', { name: 'Gamma', icon: 'folder' }],
+    ['empty name, miscased icon', 'p_cui2_d', { name: null, icon: 'folder' }],
+    ['a Project whose session is not active is still a record', 'p_cui2_e', { name: 'Epsilon', icon: 'flask' }],
+  ]
+  for (const [label, id, expected] of DT) assert.deepEqual(recordFields(service.projectRecord(id)), expected, label + ' (' + id + ')')
+  for (const unknown of ['p_cui2_unknown', '', null, undefined]) assert.equal(service.projectRecord(unknown), undefined, 'unknown id ' + JSON.stringify(unknown) + ' answers undefined')
+  await tp.syncProjects([{ id: 'p_cui2_a', name: 'Alpha Renamed', icon: 'book', projectSessionId: PROJECT.a }])
+  await tp.ui.settle()
+  assert.deepEqual(recordFields(service.projectRecord('p_cui2_a')), { name: 'Alpha Renamed', icon: 'book' }, 'a later sync gives the live name and icon')
+  assert.equal(service.projectRecord('p_cui2_c'), undefined, 'an id no longer listed answers undefined')
+  assert.equal(tp.target(), null, 'records change no view target')
+  assert.deepEqual(tp.state.opens, [MAIN], 'records open no session')
+  assert.deepEqual(tp.ui.log.errors, [], 'no page errors')
+})
+
+caseTest('CUI2-PS1-ICON-01', 'built-in Project icon paths', 'fishballPageView.projectIcon(iconId) answers {d, box: {width: 24, height: 24}} for each of the six built-in icon ids folder/flag/rocket/book/wrench/flask, each d a non-empty SVG path and all six distinct; an unknown, empty, miscased or non-string id answers folder\'s path; answers are stable across calls', async (c) => {
+  const tp = await createPage(c)
+  await settled(tp)
+  const service = tp.view()
+  assert.equal(typeof service?.projectIcon, 'function', 'fishballPageView.projectIcon is a function')
+  const paths = {}
+  for (const icon of ICONS) {
+    const drawn = service.projectIcon(icon)
+    assert.equal(typeof drawn?.d, 'string', icon + ': d is a string')
+    assert.ok(drawn.d.trim().length > 0 && /^[Mm]/.test(drawn.d.trim()), icon + ': d is an SVG path: ' + JSON.stringify(drawn.d))
+    assert.deepEqual({ width: drawn.box?.width, height: drawn.box?.height }, { width: 24, height: 24 }, icon + ': box 24 × 24')
+    assert.equal(service.projectIcon(icon).d, drawn.d, icon + ': stable across calls')
+    paths[icon] = drawn.d
+  }
+  assert.equal(new Set(Object.values(paths)).size, ICONS.length, 'six distinct built-in paths')
+  for (const unknown of ['dragon', '', 'Folder', 'ROCKET', 7, null, undefined]) {
+    const drawn = service.projectIcon(unknown)
+    assert.equal(drawn?.d, paths.folder, 'unknown icon ' + JSON.stringify(unknown) + ' draws folder')
+    assert.deepEqual({ width: drawn?.box?.width, height: drawn?.box?.height }, { width: 24, height: 24 }, 'unknown icon ' + JSON.stringify(unknown) + ': box 24 × 24')
+  }
+  assert.deepEqual(tp.ui.log.errors, [], 'no page errors')
 })

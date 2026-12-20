@@ -129,6 +129,11 @@ window.__ModuleLoader__.load({
         `.${C.chip}.${C.shield}{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 16%,transparent);color:var(--dsw-alias-state-warn-label);font-weight:600}`,
         // A Project-issued card's issuer chip (Q10): a quiet tint of the same chip, distinct from a task id chip.
         `.${C.chip}.${C.project}{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-label-secondary)}`,
+        // PS1-WORKER: the same chip as a button (another Project's card opens that Project's session): no native button
+        // chrome, a pointer, and the hover and focus marks of the deck's other controls.
+        `button.${C.chip}.${C.project}{border:0;font:var(--dsw-font-xxs-12);cursor:pointer}`,
+        `button.${C.chip}.${C.project}:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 22%,transparent);color:var(--dsw-alias-label-primary)}`,
+        `button.${C.chip}.${C.project}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);outline-offset:1px}`,
         `.${C.time}{flex:none;margin-inline-start:auto;padding-top:1px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums}`,
         `.${C.context},.${C.detail}{margin:0;padding:10px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-selector);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13);overflow-wrap:anywhere}`,
         // v9 ②: an image is never wider than the card nor taller than the cap; its width/height attributes
