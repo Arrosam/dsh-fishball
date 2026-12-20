@@ -1,0 +1,68 @@
+# Project self-drawn icon and colour (task t_c2c8b057)
+
+Owner-approved design: branch `design/project-icon` @ 6c8460aef, `docs/design/project-icon/README.md`.
+This file is the implementation contract shared by the taskboard, core, fishball-ui/fishball-page and the connector.
+
+## Decisions (owner)
+- Monochrome outline + four-colour palette: `blue | amber | violet | mint`.
+- Replacing the icon without `color` keeps the existing colour; the first call without `color` stores no colour (no custom background).
+- Picking a built-in icon from the board clears the self-drawn icon and its colour.
+- Main's self-drawn icon takes priority over the Logo setting (Fishball fish / DeepSeek whale) without changing that setting; with none, the setting applies again.
+
+## Tool `set_project_icon({svg, color?})`
+- Mounted for main (pinned to `p_default`) and for each Project session (its trusted `identity.projectId`). Never for task sessions. No target-id argument.
+- Success: `{ok:true, projectId, revision, color}` (`color` is the stored key or null).
+- Failure: `{ok:false, code, field}`; codes `invalid_svg`, `too_large`, `invalid_color`, `forbidden`, `write_failed`. The SVG text is never echoed; a refusal changes nothing and publishes nothing.
+- Permission: the calling agent must be the setup's agent; the Project must exist, not be claimed by a deletion, and (Project role) its stored `projectSessionId` must still be the caller's session. Otherwise `forbidden`.
+
+## SVG rules (server, strict)
+- UTF-8 ≤ 16384 bytes (`too_large`). One `<svg>` root, optional leading `<?xml …?>` declaration; no DOCTYPE, entity, comment, CDATA, processing instruction or non-whitespace text.
+- Root attributes: `xmlns` (only `http://www.w3.org/2000/svg`), `viewBox` (required; 4 finite numbers, width = height in 1–512), optional `width`/`height` (finite, 1–512), and the paint attributes.
+- Children: flat `path | circle | rect | line | polyline | polygon` only (no nesting), 1–64 of them, ≤ 512 path segments in total.
+- Paint attributes (root or child): `fill`/`stroke` ∈ `currentColor | none`, `stroke-width` (finite ≥ 0), `stroke-linecap` ∈ `butt|round|square`, `stroke-linejoin` ∈ `miter|round|bevel`, `fill-rule` ∈ `nonzero|evenodd`.
+- Anything else is `invalid_svg`: unknown attribute or namespace, `style`, `class`, `id`, `transform`, `on*`, `href`/`xlink:href`, `url(`, `data:`, `<script>`, `<foreignObject>`, animation elements.
+
+## Stored / published shape
+The Project record gains three optional fields (legacy records have none):
+```
+drawnIcon: { viewBox: [minX, minY, size, size], shapes: [{ tag, attrs }] } | absent
+iconColor: "blue" | "amber" | "violet" | "mint" | absent
+iconRevision: integer ≥ 1 | absent   // +1 per successful set_project_icon; never reset
+```
+`shapes[i].tag` is one of the six tags. `attrs` is a flat string map holding only: the tag's geometry
+(`path: d`; `circle: cx cy r`; `rect: x y width height [rx ry]`; `line: x1 y1 x2 y2`; `polyline|polygon: points`)
+plus always `fill` and `stroke` (resolved from root inheritance; default fill `currentColor`, stroke `none`) and, when given,
+`stroke-width`, `stroke-linecap`, `stroke-linejoin`, `fill-rule`. Numbers are canonical decimal strings; `d` is re-serialised
+from parsed commands (letters `MmLlHhVvCcSsQqTtAaZz`, numbers, spaces). Clients must still whitelist tag, attribute names and
+value characters (numbers / `-.,eE ` / path letters / the keyword sets) before creating SVG nodes and must never inject strings as HTML/CSS.
+
+Board/page frame Project entries (`board.projects[]`, frame `projects`) carry `drawnIcon` (or null), `iconColor` (or null) and
+`iconRevision` (0 when never set) beside the built-in `icon`.
+
+## Palette (mockup `tones`)
+`[seed, lightSurface, lightInk, darkSurface, darkInk]`
+- mint `#009579 #c9f2e6 #006452 #123f38 #7fe4c6`
+- blue `#3974ed #d8e7ff #2253b6 #1d375e #a7caff`
+- amber `#d78017 #ffebca #924700 #513519 #ffce82`
+- violet `#8756cb #eddefd #7136af #412858 #dcb3ff`
+With a colour: rounded tile in the surface colour, glyph in the ink colour at 2/3 of the seat. Without: no custom background, glyph in the
+seat's ordinary label colour. Colour marks identity only (never text, selected rows, bubbles, status or lights).
+
+## Main theme colour
+`themeColor = seed of p_default.iconColor`, else Fishball magenta `#EC0A6E`. It is the hover tint below. The brand tag's hard shadow (and the
+fish eye) uses the main colour's seed when one is set; without one it keeps the Logo theme's own accent (Fishball magenta / DeepSeek blue).
+
+## Hover rule (Projects cards and the same family of buttons)
+Hover draws no new element, pseudo-element, border, outline, ring or box-shadow. It layers the theme colour at 30% onto the button's own
+background: `background-image: linear-gradient(color-mix(in srgb, <themeColor> 30%, transparent), color-mix(in srgb, <themeColor> 30%, transparent))`
+(the button keeps its own background-color, radius and border, so the tint follows its exact shape).
+
+## Main identity to core and the connector
+- taskboard → core: `fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` whenever p_default's three fields change and on
+  attach (the board persists them, so a restart republishes). Optional member: an older core without it is skipped.
+- core keeps the latest value in memory, adds it to the page stream `strip` frame as `mainIcon` (null when none) and offers it to every
+  connected target through embed-UI's contributed tool `embed-ui.identity.set` (args `{icon: {drawnIcon, iconColor, revision} | null}`), sent on
+  connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model.
+- connector (embed-UI tool, state): stored per calling principal key in memory; a call whose `revision` is lower than the stored one is refused
+  `stale` and changes nothing; disconnect keeps it; `null` clears. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`.
+  `FishballIcon` / `FrameChrome` draw the principal's icon when present (whitelisted SVG nodes), else the fish.
