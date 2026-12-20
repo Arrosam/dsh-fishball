@@ -136,8 +136,10 @@ const OPTION = Object.freeze({
   stepPrompt: option((own) => `Unfinished → prompt session ${sessionIds(own)} to continue.`),
   stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then ${START.fresh('its taskId and stepId')} and brief it.`),
   stepAsk: option(`Needs the owner's decision → ${TOOL.step} block with a "${HOOK.feedback}" hook (quiet until they answer).`, undefined, STATUS.blocked),
-  // FIX-WAKELOOP M1-R1: prompting is offered only when the step has a session of its own; without one only a start or an attach is legal.
-  stepResume: option((own) => `Resume it → ${own.length ? 'prompt its session, ' : ''}${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}.`),
+  // FIX-WAKELOOP M1-R1: like stepAttended, a step with a session of its own is resumed only by prompting it (a start or an
+  // attach is refused STEP_ALREADY_STAFFED while that binding stands); without one only a start or an attach is legal.
+  stepResume: option((own) => (own.length ? `Resume it → prompt its session ${sessionIds(own)} to continue.`
+    : `Resume it → ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}.`)),
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} done or skip.`),
   stepReblock: option(`The wait continues → ${TOOL.step} block with a new hook: it replaces the resolved one.`, undefined, STATUS.blocked),
   dropTask: option(`The whole task is no longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),

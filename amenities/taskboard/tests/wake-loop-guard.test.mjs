@@ -715,6 +715,11 @@ function assertStaffOffered(options) {
   assert.ok(options.some((line) => line.includes(STAFF_STEP.fresh)), 'a start of a new session on the step is offered: ' + json(options))
   assert.ok(options.some((line) => line.includes(STAFF_STEP.existing)), 'an attach of an existing session to the step is offered: ' + json(options))
 }
+/** A step that already has a session: a start and an attach are refused STEP_ALREADY_STAFFED, so neither is offered. */
+function assertStaffNotOffered(options) {
+  assert.ok(!options.some((line) => line.includes(STAFF_STEP.fresh)), 'a start of a new session on a staffed step is never offered: ' + json(options))
+  assert.ok(!options.some((line) => line.includes(STAFF_STEP.existing)), 'an attach of an existing session to a staffed step is never offered: ' + json(options))
+}
 /** A step with no session is never sent to prompt a session (the M1-R1 wordings and any "prompt its / a step's session"). */
 function assertNoSessionPrompt(entry) {
   for (const bad of PARENT.unstaffedNever) assert.ok(!entry.includes(bad), 'a step with no session is never offered ' + json(bad) + ': ' + entry)
@@ -726,7 +731,7 @@ const RESOLVED_STEP = Object.freeze([
   Object.freeze({ label: 'one idle attached session', worker: TB2B.worker('wlg-m1-02'), line: 'session ' + TB2B.worker('wlg-m1-02'), prompts: true }),
 ])
 for (const kind of RESOLVED_STEP) {
-  test('WLG-M1-02 (Default Project, procedure step, ' + kind.label + '): a step blocked on a time hook that resolved (unlockedAt set, still blocked), answered by main\'s completed turn without a change, is followed up strengthened with only the moves legal now: a start or an attach' + (kind.prompts ? ', and prompting its idle session' : ', never prompting a session it does not have'), async (t) => {
+  test('WLG-M1-02 (Default Project, procedure step, ' + kind.label + '): a step blocked on a time hook that resolved (unlockedAt set, still blocked), answered by main\'s completed turn without a change, is followed up strengthened with only the moves legal now: ' + (kind.prompts ? 'prompting its idle session, never a start or an attach (refused STEP_ALREADY_STAFFED)' : 'a start or an attach, never prompting a session it does not have'), async (t) => {
     const w = await openTb2b(t)
     const id = await w.add(P_DEFAULT, TB2B.title('wlg resolved step ' + kind.label), { procedure: TEST.procedure })
     await w.tick()
@@ -743,9 +748,13 @@ for (const kind of RESOLVED_STEP) {
     assert.equal(stillLines(entry).length, 1, 'precondition: the strengthened wake: ' + entry)
     assert.ok(entry.includes('(blocked): ' + kind.line), 'precondition: the step line shows ' + json(kind.line) + ': ' + entry)
     const options = optionLines(entry)
-    assertStaffOffered(options)
-    if (kind.prompts) assert.ok(options.some((line) => line.includes(STAFF_STEP.prompt)), 'prompting its idle session is offered: ' + json(options))
-    else assertNoSessionPrompt(entry)
+    if (kind.prompts) {
+      assert.ok(options.some((line) => line.includes(STAFF_STEP.prompt)), 'prompting its idle session is offered: ' + json(options))
+      assertStaffNotOffered(options)
+    } else {
+      assertStaffOffered(options)
+      assertNoSessionPrompt(entry)
+    }
   })
 }
 
