@@ -32,6 +32,7 @@ export const TB2A = Object.freeze({
     project: 'taskboard_project', projectMessage: 'taskboard_project_message', memo: 'taskboard_memo',
     writeWatchHook: 'taskboard_write_watch_hook',
     watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
+    setProjectIcon: 'set_project_icon',
   }),
   status: Object.freeze({
     inProgress: 'in_progress', blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped', watching: 'watching',

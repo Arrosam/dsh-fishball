@@ -95,6 +95,7 @@ const DATA = Object.freeze({
 // ---------------------------------------------------------------------------------------------- system world (R1–R3)
 
 const world = sharedWorld('tb-role-authority', { env: DATA.worldEnv })
+const SET_PROJECT_ICON = 'set_project_icon'
 const visibility = (value) => Object.fromEntries(TOOLS.map((name) => [name, value]))
 const visibleTools = (tb, sessionId) => tb.call('visibleTools', { sessionId, names: TOOLS })
 
@@ -269,11 +270,12 @@ for (const [label, members] of [
   ['taskTools only', { taskSetup: false, taskTools: true }],
   ['neither member', { taskSetup: false, taskTools: false }],
 ]) {
-  test('B01-4 EP core with ' + label + ': the board binds and main\'s setup with the main identity registers exactly the eleven tools', async (t) => {
+  test('B01-4 EP core with ' + label + ': the board binds and main\'s setup with the main identity registers exactly the eleven tools plus set_project_icon', async (t) => {
     const { rec, core } = await boundRow(t, members)
     const main = await runBoardSetups(core.mainSetups, MAIN)
     assert.equal(main.error, undefined, 'main setup: ' + main.error?.stack)
-    assert.deepEqual(main.names, [...TOOLS].sort())
+    // set_project_icon (docs/project-icon.md) is main's own-identity tool beside the board tools; it answers its own codes.
+    assert.deepEqual(main.names, [...TOOLS, SET_PROJECT_ICON].sort())
     if (!(members.taskSetup && members.taskTools)) return
     assert.ok(rec.taskSetups.length > 0 && rec.taskSetups.every(({ pluginId }) => pluginId === PLUGIN_ID), 'task setups under the board\'s id: ' + json(rec.taskSetups.map((s) => s.pluginId)))
     const task = await runBoardSetups(rec.taskSetups, TASK)
