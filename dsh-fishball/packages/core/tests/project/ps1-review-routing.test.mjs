@@ -28,6 +28,14 @@ const acceptAnswer = (card) => ({ id: card.questions[0].id, selected: [labelsOf(
 const sendBackAnswer = (card, feedback) => ({ id: card.questions[0].id, selected: [labelsOf(card)[1]], custom: feedback })
 const feedbackAnswer = (card, text) => ({ id: card.questions[0].id, selected: [], custom: text })
 const cardIdsOf = (frame, viewer, only) => entryCardIds(frame, viewer).filter((id) => only.includes(id))
+/**
+ * The lane woken by an owner answer is first woken by the answer's own delivery to the issuer round; the task's
+ * status change follows asynchronously (a final Accept commits done only after its close is fully recorded, L04/L09),
+ * measured 0.2-1.5 s after that wake on origin/staging and on this branch alike. A fixed quiet() after the wake races
+ * it under load, so each check waits for the committed status (or the delivered text) before its quiet window; the
+ * quiet window then also covers the later completion fact for the "never woke" checks.
+ */
+const statusIs = (w, taskId, status) => async () => (await w.taskOf(taskId))?.status === status
 /** A promise bounded by a timer that is cleared when it settles (no dangling timer keeps the test alive). */
 async function bounded(promise, ms, label) {
   let timer
@@ -114,8 +122,9 @@ test('PS1-W11-ANSWER-ROUTING-01 taskSessions default false: Accept and Send back
     const D = await w.createProject('fbtest D', A.id)
     const E = await w.createProject('fbtest E')
     const counts = () => ({ main: w.requestsOf(w.mainId), A: w.requestsOf(A.sessionId), B: w.requestsOf(B.sessionId), D: w.requestsOf(D.sessionId), E: w.requestsOf(E.sessionId) })
-    const assertOnlyWoke = async (before, expected, label) => {
+    const assertOnlyWoke = async (before, expected, label, settled) => {
       await w.waitRequest(expected !== 'main' ? ({ A, B, D, E })[expected].sessionId : w.mainId, before[expected], label)
+      await waitFor(settled, { label: label + ' settled' })
       await w.quiet()
       const after = counts()
       for (const key of Object.keys(before)) {
@@ -135,7 +144,7 @@ test('PS1-W11-ANSWER-ROUTING-01 taskSessions default false: Accept and Send back
     let before = counts()
     let answered = await w.answer(reviewB, roundOf(frame, B.sessionId).deckId, [acceptAnswer(reviewB)])
     assert.equal(answered.status, 200, 'Accept child review accepted: ' + answered.text)
-    await assertOnlyWoke(before, 'B', 'Accept child review')
+    await assertOnlyWoke(before, 'B', 'Accept child review', statusIs(w, acceptTask.taskId, 'done'))
     assert.equal((await w.taskOf(acceptTask.taskId)).status, 'done', 'Accept final review completes the task')
 
     // 2) Send back on a child-B review, answered from parent A's conversation, wakes owning Project B only (manager-addressed, no task session).
@@ -147,7 +156,7 @@ test('PS1-W11-ANSWER-ROUTING-01 taskSessions default false: Accept and Send back
     before = counts()
     answered = await w.answer(backB, roundOf(frame, B.sessionId).deckId, [sendBackAnswer(backB, 'fbtest send back feedback from parent')])
     assert.equal(answered.status, 200, 'Send back child review accepted: ' + answered.text)
-    await assertOnlyWoke(before, 'B', 'Send back child review')
+    await assertOnlyWoke(before, 'B', 'Send back child review', statusIs(w, backTask.taskId, 'in_progress'))
     assert.equal((await w.taskOf(backTask.taskId)).status, 'in_progress', 'Send back returns the task to work')
     assert.equal((await w.taskOf(backTask.taskId)).taskSessionId ?? null, null, 'default-off task has no task session; Send back is manager-addressed')
 
@@ -161,7 +170,7 @@ test('PS1-W11-ANSWER-ROUTING-01 taskSessions default false: Accept and Send back
     before = counts()
     answered = await w.answer(reviewDefault, roundOf(frame, w.mainId).deckId, [acceptAnswer(reviewDefault)])
     assert.equal(answered.status, 200, 'Default Accept accepted: ' + answered.text)
-    await assertOnlyWoke(before, 'main', 'Default Accept')
+    await assertOnlyWoke(before, 'main', 'Default Accept', statusIs(w, defaultAcceptTask.taskId, 'done'))
     assert.equal((await w.taskOf(defaultAcceptTask.taskId)).status, 'done', 'Default Accept completes the task')
 
     // 4) Default task Send back also routes to main.
@@ -172,7 +181,7 @@ test('PS1-W11-ANSWER-ROUTING-01 taskSessions default false: Accept and Send back
     before = counts()
     answered = await w.answer(backDefault, roundOf(frame, w.mainId).deckId, [sendBackAnswer(backDefault, 'fbtest default send back')])
     assert.equal(answered.status, 200, 'Default Send back accepted: ' + answered.text)
-    await assertOnlyWoke(before, 'main', 'Default Send back')
+    await assertOnlyWoke(before, 'main', 'Default Send back', statusIs(w, defaultBackTask.taskId, 'in_progress'))
     assert.equal((await w.taskOf(defaultBackTask.taskId)).status, 'in_progress', 'Default Send back returns task to work')
   })
 })
@@ -201,6 +210,7 @@ test('PS1-W11-MOVE-ROUTING-01 moving a review or feedback task between Projects 
     const accepted = await w.answer(reviewE, roundOf(frame, E.sessionId).deckId, [acceptAnswer(reviewE)])
     assert.equal(accepted.status, 200, 'moved review Accept accepted: ' + accepted.text)
     await w.waitRequest(E.sessionId, beforeE.E, 'moved review Accept wakes E owner')
+    await waitFor(statusIs(w, reviewTask.taskId, 'done'), { label: 'moved review task completed' })
     await w.quiet()
     assert.deepEqual([w.requestsOf(w.mainId), w.requestsOf(A.sessionId), w.requestsOf(B.sessionId)], [beforeE.main, beforeE.A, beforeE.B], 'moved review Accept wakes only E, never main/A/B')
     assert.equal((await w.taskOf(reviewTask.taskId)).status, 'done', 'moved review task completed')
@@ -239,9 +249,9 @@ test('PS1-W11-OPTOUT-TASKSESSIONS-01 taskSessions true: bound task Accept wakes 
     let answered = await w.answer(reviewAccept, roundOf(frame, A.sessionId).deckId, [acceptAnswer(reviewAccept)])
     assert.equal(answered.status, 200, 'opt-in Accept accepted: ' + answered.text)
     await w.waitRequest(A.sessionId, beforeAccept.A, 'opt-in Accept wakes owning Project A')
+    await waitFor(statusIs(w, acceptTask.taskId, 'done'), { label: 'opt-in bound task completed by Accept' })
     await w.quiet()
     assert.equal(w.requestsOf(w.mainId), beforeAccept.main, 'opt-in non-Default Accept never wakes main')
-    await waitFor(async () => (await w.taskOf(acceptTask.taskId)).status === 'done', { label: 'opt-in bound task completed by Accept' })
     await waitFor(async () => !(await w.frame()).cards.some((card) => card.cardId === reviewAccept.cardId), { label: 'opt-in accept row settled' })
 
     // Send back on a bound task is task-session-owned (L02): the task session logs the instruction; main never wakes.
@@ -257,9 +267,11 @@ test('PS1-W11-OPTOUT-TASKSESSIONS-01 taskSessions true: bound task Accept wakes 
     answered = await w.answer(reviewBack, roundOf(frame, A.sessionId).deckId, [sendBackAnswer(reviewBack, backFeedback)])
     assert.equal(answered.status, 200, 'opt-in Send back accepted: ' + answered.text)
     await w.waitRequest(backTask.taskSessionId, beforeBack.task, 'opt-in Send back wakes the task session')
+    const sendBackWakes = async () => (await w.logOf(backTask.taskSessionId)).filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'fishball-wake')
+    await waitFor(async () => (await sendBackWakes()).some((event) => JSON.stringify(event.data).includes(backFeedback)), { label: 'opt-in Send back instruction delivered' })
     await w.quiet()
     assert.equal(w.requestsOf(w.mainId), beforeBack.main, 'opt-in Send back never lands on main')
-    const taskWakes = (await w.logOf(backTask.taskSessionId)).filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'fishball-wake')
+    const taskWakes = await sendBackWakes()
     assert.ok(taskWakes.some((event) => JSON.stringify(event.data).includes(backFeedback)), 'task session lane received the Send back instruction text')
     await waitFor(async () => (await w.taskOf(backTask.taskId)).status === 'in_progress', { label: 'opt-in Send back returns task to work' })
 
