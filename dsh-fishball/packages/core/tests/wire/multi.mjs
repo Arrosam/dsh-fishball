@@ -521,7 +521,7 @@ export function registerMultiCases() {
   // Re-baselined by NO-DIRECT-TO-USER part 2 (the user, 2026-11-30, R2): the answer route takes {cardId, answers}
   // only, so the removed {handle, choice} body is 400 invalid-arguments, whatever handle it names; nothing is sent.
   // Also MULTI-SVC-EP-01 (the status snapshot with that one connected target), afterwards in the same world.
-  row('MULTI-ASK-SYS-01', 'answer route and unknown', 'POST /api/fishball/asks/answer {handle, choice} (the removed body, a target-qualified handle) → 400 invalid-arguments, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200); then fishballStatus.snapshot() is {fishball, set, targets: {version: 1, targets}, brand: {style}} with no scalar link/connect/line/control/contributedTools, targets equal ui.targets.list(), contributedTools counts zero, an absent stored logo theme is fishball (MULTI-SVC-EP-01 status snapshot)', async () => {
+  row('MULTI-ASK-SYS-01', 'answer route and unknown', 'POST /api/fishball/asks/answer {handle, choice} (the removed body, a target-qualified handle) → 400 invalid-arguments, nothing sent; POST target routes with an unknown targetId → 404 unknown-target; a body without targetId → 400 or 404 (never 200); then fishballStatus.snapshot() is {fishball, set, targets: {version: 1, targets}, brand: {style}, mainIcon: null} with no scalar link/connect/line/control/contributedTools, targets equal ui.targets.list(), contributedTools counts zero, an absent stored logo theme is fishball (MULTI-SVC-EP-01 status snapshot)', async () => {
     const w = await standalone()
     const fa = await w.fake({ name: MULTI.name.office })
     const a = await w.connect(fa)
@@ -548,6 +548,7 @@ export function registerMultiCases() {
     await until(async () => { snap = await w.h.call('snapshot'); return snap?.set != null }, MULTI.budget.connectMs, MULTI.budget.pollMs)
     assert.deepEqual(Object.keys(snap).sort(), [...MULTI.statusMembers].sort())
     assert.deepEqual(snap.brand, { style: 'fishball' }, 'the normalized logo theme')
+    assert.equal(snap.mainIcon, null, 'no main icon was set')
     for (const k of MULTI.withdrawnStatusMembers) assert.equal(Object.hasOwn(snap, k), false, k)
     assert.deepEqual(snap.targets, await w.list())
     assert.equal(snap.targets.targets[0].contributedTools, 0, 'zero contributed tools is not counted as 0')

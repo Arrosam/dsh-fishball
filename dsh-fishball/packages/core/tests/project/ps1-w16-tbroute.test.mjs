@@ -26,7 +26,8 @@ const ROUTE = Object.freeze({
 })
 const BRIEF = Object.freeze({ goal: 'fbtest W16 route goal', criteria: 'fbtest W16 route criteria', background: 'fbtest W16 route background' })
 const UNARCHIVED = 'Project unarchived'
-const PROJECT_ENTRY_KEYS = Object.freeze(['archived', 'direct', 'icon', 'id', 'name', 'parent_project_id', 'projectSessionId', 'projectSessionStatus', 'project_path', 'running', 'subtree'])
+// Project icon (2026-12-20): entries also carry drawnIcon, iconColor and iconRevision beside the built-in icon.
+const PROJECT_ENTRY_KEYS = Object.freeze(['archived', 'direct', 'drawnIcon', 'icon', 'iconColor', 'iconRevision', 'id', 'name', 'parent_project_id', 'projectSessionId', 'projectSessionStatus', 'project_path', 'running', 'subtree'])
 const START_KEYS = Object.freeze(['handoff', 'ok', 'project', 'revision', 'session'])
 const textOf = (event) => (event?.data?.content ?? []).filter((block) => block?.type === P4.textBlock).map((block) => block.text).join('\n')
 /** Exact text of each rendered wake item (message.source.items[].blocks), or each text block for a raw message. */
