@@ -22,6 +22,14 @@ const unattended = (text) => WAKE_ENTRY.unattended(text)
 const json = (value) => JSON.stringify(value)
 
 async function settle() { for (let i = 0; i < SEAM.yields; i += 1) await setImmediate() }
+/**
+ * (updated, FIX-WAKELOOP) Fishball's turn handled task id (its note edited) before the next stop: a manager-lane wake
+ * answered by a completed turn that changes nothing about the task is an ineffective answer and backs off instead of
+ * waking at the next stop (docs/design/wake-loop-guard). Rows about stop timing, hand-off and retries therefore answer
+ * each wake with a handled turn.
+ */
+let handledNotes = 0
+const handled = (fixture, id) => fixture.update(undefined, id, { note: 'fbtest handled ' + ++handledNotes })
 
 /**
  * The fixture's standing unit (A04: an in_progress work task on main's lane, created at START), first woken at stop
@@ -60,9 +68,11 @@ function wakesSoFar(fixture, count, label) {
 test('TBWP-BVA-01 / DT-01: (updated, wake-unified) a stop 1 ms or 29 999 ms after the last wake wakes at once (no gap from the last wake); one wake per stop; time alone is no stop; none while Fishball is busy', async (t) => {
   const { fixture, gate } = await standingTask(t)
   fixture.advance(1)
+  await handled(fixture) // (updated, FIX-WAKELOOP) each stop below follows a handled turn
   await fixture.evaluate('s2')
   assert.ok(unattended(wakesSoFar(fixture, 2, 'a stop 1 ms after the last wake wakes').text))
   fixture.advance(TEST_INTERVAL_MS - 1)
+  await handled(fixture)
   await fixture.evaluate('s3')
   wakesSoFar(fixture, 3, 'a stop 29 999 ms after the last wake wakes')
   await fixture.evaluate('s3')
@@ -72,9 +82,11 @@ test('TBWP-BVA-01 / DT-01: (updated, wake-unified) a stop 1 ms or 29 999 ms afte
   await fixture.evaluate()
   wakesSoFar(fixture, 3, 'at most one wake per stop; time alone is no stop')
   gate.idle = false
+  await handled(fixture)
   await fixture.evaluate('s4')
   wakesSoFar(fixture, 3, 'never while Fishball is busy')
   gate.idle = true
+  await handled(fixture)
   await fixture.evaluate('s5')
   wakesSoFar(fixture, 4, 'the next idle stop wakes')
 })
@@ -85,6 +97,7 @@ test('TBWP-DT-02: (wake-unified) a stop while not settled reserves no hand-off: 
   const gate = { settled: true }
   const { fixture } = await standingTask(t, { settled: () => gate.settled })
   gate.settled = false
+  await handled(fixture) // (updated, FIX-WAKELOOP) the stop follows a handled turn
   await fixture.evaluate('s2')
   wakesSoFar(fixture, 1, 'not handed off while not settled')
   gate.settled = true
@@ -137,6 +150,7 @@ test('TBWP-ST-02: R1 b, R5: a blocked task whose time hook resolved wakes on its
   for (const [stop, count] of [['s2', 2], ['s3', 3]]) {
     fixture.advance(TEST_INTERVAL_MS)
     t.mock.timers.tick(TEST_INTERVAL_MS)
+    if (stop === 's3') await handled(fixture) // (updated, FIX-WAKELOOP) the unlocked wake was answered by a handled turn
     await fixture.evaluate(stop)
     const task = fixture.read()
     assert.ok(task.status === STATUS.blocked && task.block?.unlockedAt, 'the hook resolved in place')
@@ -162,6 +176,7 @@ async function runClock(t, fixture, done) {
 test('TBWP-FACT-RETRY: a refused repeat retries by timer with one identity and retires once admitted', async (t) => {
   const { fixture: f } = await standingTask(t, { refuse: attempt => attempt === 2 })
   f.advance(TEST_INTERVAL_MS)
+  await handled(f) // (updated, FIX-WAKELOOP) the repeat follows a handled turn
   await f.evaluateOnce('s2')
   await settle()
   assert.equal(f.attempts.length, 2)
@@ -194,6 +209,7 @@ test('TBWP-FACT-SIBLING: retry after hold and close admits only the surviving si
   for (const id of f.taskIds) assert.equal(f.read(id).status, STATUS.inProgress, 'precondition: the standing work tasks')
   const before = f.notices.length
   rejectNext = true
+  for (const id of f.taskIds) await handled(f, id) // (updated, FIX-WAKELOOP) both repeats follow a handled turn
   await f.evaluate('s2')
   const batch = structuredClone(f.attempts.at(-1))
   assert.deepEqual(batch.flatMap(event => event.payloadRef.taskIds), f.taskIds)

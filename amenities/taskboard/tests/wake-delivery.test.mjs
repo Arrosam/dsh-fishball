@@ -3,7 +3,7 @@
 // when Fishball is idle after its LATEST turn, with no separate board delay (over a real host:
 // wake-idle); a turn start withdraws it.
 import assert from 'node:assert/strict'
-import { PLUGIN_ID, SESSION_STATE, STATUS, TURN_END, WAKE_ENTRY } from './system/constants.mjs'
+import { PLUGIN_ID, SESSION_STATE, STATUS, TOOL, TURN_END, WAKE_ENTRY } from './system/constants.mjs'
 import { assertWakes, inProgressUnattached, row, sessionOf, unlockedBlocked } from './system/cases.mjs'
 import { assertStepEntry, staff, startedTask } from './system/procedures.mjs'
 import { json, sharedWorld } from './system/world.mjs'
@@ -12,7 +12,7 @@ const world = sharedWorld('tb-wake')
 
 // PW R1–R3 (the owner's bug report of 2026-12-05): the turn that only handled a board wake is a stop too; TBP3 §0: a
 // started procedure task's unstaffed step (v4: in_progress with no session) wakes as its own entry until its session runs.
-row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0, v4) an unattended in_progress task, an unlocked blocked task and a started procedure task whose next step is open with no session (in_progress): the owner turn wakes Fishball with one notice naming all three (each with its entry, the step\'s own); (updated, wake idle trigger) the board-started turn that only handled that wake is a stop too: the board wakes again as soon as Fishball is idle after that turn, with a new key and the same three entries; no third wake without another stop; once that step has a running session, the next stop names the other two only', async (tb) => {
+row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0, v4) an unattended in_progress task, an unlocked blocked task and a started procedure task whose next step is open with no session (in_progress): the owner turn wakes Fishball with one notice naming all three (each with its entry, the step\'s own); (updated, FIX-WAKELOOP) the board-started turn that only took that wake and changed none of them is an ineffective answer: they back off, so no second wake follows it; once that step has a running session and Fishball handled the other two, the next stop names the other two only', async (tb) => {
   const prog = await inProgressUnattached(tb, 'chain')
   const blocked = await unlockedBlocked(tb, 'chain blocked')
   const gate = { id: await startedTask(tb, 'chain step', [['A'], ['B']]) }
@@ -22,22 +22,25 @@ row(world, 'TBW-ST-01', 'notice-run turns', '(updated, §0, v4) an unattended in
   const ends = (await tb.call('turnEnds', { sessionId: tb.manager })).length
   await tb.call('coreBudget', { turns: 1 })
   await tb.ownerTurn()
-  await tb.wakesUntil(prog, mark, 2)
+  await tb.wakesUntil(prog, mark, 1)
   await tb.quiet()
   const [prior, title] = [await tb.task(prog), (await tb.task(blocked)).title]
   const batches = await tb.wakeBatches(mark)
   const naming = (id) => batches.filter((batch) => batch.text.includes(id))
   const wakes = naming(prog)
-  assert.deepEqual([(await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, wakes.map((n) => n.startedTurn)], [2, [true, false]], 'two stops, one wake each: ' + json(wakes.map((n) => n.text)))
-  assert.ok(wakes[1].dedupeKey !== wakes[0].dedupeKey, 'a new key')
+  // (updated, FIX-WAKELOOP) two stops (the owner's turn and the board-started one) but one wake: the second stop judged
+  // the admitted wake ineffective and the three back off (docs/design/wake-loop-guard).
+  assert.deepEqual([(await tb.call('turnEnds', { sessionId: tb.manager })).length - ends, wakes.map((n) => n.startedTurn)], [2, [true]], 'two stops, one wake: ' + json(wakes.map((n) => n.text)))
   for (const n of wakes) {
     assert.ok(n.pluginId === PLUGIN_ID && n.text.includes(WAKE_ENTRY.head(prog, prior.title, STATUS.inProgress)) && WAKE_ENTRY.unattended(WAKE_ENTRY.ofTask(n.text, prog).flat().join('\n')), n.text)
     assert.ok(n.text.includes(WAKE_ENTRY.head(blocked, title, STATUS.blocked)), n.text)
     assertStepEntry(n, gate.task, 'B')
   }
-  assert.deepEqual(naming(gate.id), wakes, 'the gate wakes with the same notices, no third')
+  assert.deepEqual(naming(gate.id), wakes, 'the gate wakes with the same notice, no second')
   const { s } = await staff(tb, gate.id, 'B', { running: true })
   await tb.taskWhen(gate.id, (t) => t.status === STATUS.inProgress && sessionOf(t, s)?.state === SESSION_STATE.running, 'the next step runs')
+  // (updated, FIX-WAKELOOP) Fishball handles the other two (their notes edited), which ends their backoff.
+  for (const id of [prog, blocked]) await tb.ok(TOOL.update, { id, note: 'fbtest handled chain' })
   await tb.quiet()
   const later = await tb.noticeMark()
   await tb.ownerTurn()

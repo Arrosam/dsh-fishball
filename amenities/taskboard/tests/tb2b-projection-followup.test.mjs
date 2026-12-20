@@ -135,7 +135,12 @@ test('TB2b-FOLLOWUP-ST-01 derived follow-ups follow only the owning manager lane
   assert.equal(beforeMain[boundA].owner, undefined, 'precondition: bound task has no owner instruction')
   assert.notEqual(beforeMain[boundA].recipient, 'project', 'precondition: bound task wake stays task-addressed: ' + json(beforeMain[boundA]))
 
+  // (updated, FIX-WAKELOOP) each manager turn below handled its own lane's task (a note edit): a manager-lane wake
+  // answered by a turn that changes nothing backs off instead (docs/design/wake-loop-guard). The other lanes' tasks are
+  // left alone, so a follow-up for them would still show.
+  const handled = (taskId) => w.update({ id: taskId, note: 'fbtest handled ' + taskId })
   // 1) Main's completed turn end: only p_default manager work (defTask) gets a follow-up.
+  await handled(defTask)
   let mark = w.mark()
   await w.stop()
   let since = w.since(mark)
@@ -150,6 +155,7 @@ test('TB2b-FOLLOWUP-ST-01 derived follow-ups follow only the owning manager lane
   assert.deepEqual(since.mainCalls, [], 'manager-level project follow-up never wakes main')
 
   // 2) Project A's completed turn end: only taskA (no task session) gets an A-stamped follow-up; boundA and others get none.
+  await handled(taskA)
   mark = w.mark()
   await w.projectTurn(A)
   since = w.since(mark)
@@ -171,6 +177,7 @@ test('TB2b-FOLLOWUP-ST-01 derived follow-ups follow only the owning manager lane
   assert.ok(wakeA.edge, 'edge preserved: ' + json(wakeA))
 
   // 3) Project B's completed turn end: only taskB gets a B-stamped follow-up.
+  await handled(taskB)
   mark = w.mark()
   await w.projectTurn(B)
   since = w.since(mark)

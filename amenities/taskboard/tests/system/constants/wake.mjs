@@ -38,8 +38,11 @@ export const BOARD_WAKE = Object.freeze({
    * idle rule below and the quiet exit says it outright; the old "does NOT stop it" wording is gone from Clears when.
    */
   notStopped: 'ending it changes nothing',
-  /** The board requests follow-up; core owns the idle handoff. */
-  idleRule: 'The board requests follow-up after every completed turn until the work is handled.',
+  /**
+   * The board requests follow-up; core owns the idle handoff. (updated, FIX-WAKELOOP) A manager lane's follow-ups back
+   * off after a turn that ends without acting (docs/design/wake-loop-guard); a task's own lane (clearsOwn) is unchanged.
+   */
+  idleRule: 'The board requests follow-up after completed turns until the work is handled (less often after a turn that ends without acting).',
   /** The prompt guide's wording of the same rule. */
   guideIdle: 'Ending a turn without acting does not clear the work.',
   /** The retired fixed-wait wordings (PW R3 "at least 30s apart", wake-unified "once you have been idle for 30s"): never shown. */

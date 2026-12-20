@@ -64,6 +64,20 @@ const boardWakeMessage = () => message([{ type: 'text', text: DATA.text.wake }],
 /** An admitted card answer (core's composite wake source, a card-answer item covering its block). */
 const cardAnswerMessage = () => message([{ type: 'text', text: DATA.text.card }], wakeSource([{ seq: 1, origin: WAKE_ORIGIN.cardAnswer, class: wakeClassOf(WAKE_ORIGIN.cardAnswer, false), source: B05.coreSource, key: DATA.key.card, blocks: [0, 1] }]))
 
+/**
+ * (updated, FIX-WAKELOOP) One completed main turn that handled main's own task id (taskboard_update of its note between
+ * the turn's admission of its wake and its end): main's wake answered by a completed turn that changes nothing about the
+ * task backs off instead of following up at the next turn end (docs/design/wake-loop-guard), so main's follow-ups at
+ * every turn end are those of a task main keeps handling.
+ */
+let mainNotes = 0
+async function mainTurnHandling(w, id) {
+  const f = await w.core.mainTurnFact()
+  await w.ok('taskboard_update', { id, note: 'fbtest handled by main ' + ++mainNotes })
+  w.core.emitMain(f)
+  await settle()
+  return f
+}
 /** A quiet bound bystander: blocked on a far time hook, with its own Session. */
 const bystander = (w, name = 'B bystander') => w.add(name, { status: STATUS.blocked, block: BLOCK.time(iso(START + DATA.farMs)) })
 
@@ -401,7 +415,7 @@ test('B05-5 (ST stopped holds): after A\'s own stop nothing restarts A: its comp
   noFollowUp(s, a, 'B\'s turn end')
   await stillStopped(w, a, pending, notice, 'after B\'s turn end')
   m = w.mark()
-  await w.mainTurn()
+  await mainTurnHandling(w, c) // (updated, FIX-WAKELOOP) see mainTurnHandling()
   s = w.since(m)
   assert.ok(s.mainAbout(c).length >= 1, 'main still follows up on its own task C: ' + show(s))
   noFollowUp(s, a, 'main\'s turn end')
@@ -558,7 +572,7 @@ test('B05-main (regression): a card without its own Session keeps main\'s follow
   const keys = new Set()
   for (let i = 0; i < 2; i += 1) {
     const before = w.mark()
-    await w.mainTurn()
+    await mainTurnHandling(w, c) // (updated, FIX-WAKELOOP) see mainTurnHandling()
     const about = w.since(before).mainAbout(c)
     assert.ok(about.length >= 1 && about.every((e) => e.wake === true), 'main follows up on C: ' + show(w.since(before)))
     for (const e of about) keys.add(e.key)

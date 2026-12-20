@@ -513,8 +513,12 @@ test('B04-R7 (EP regression: no own Session): an unbound in_progress task C keep
   assert.ok(s.mainHanded.some((h) => names(h, c)), 'main is handed C: ' + json(s.mainHanded))
   assert.deepEqual(s.laneCalls.filter((call) => call.taskId === c), [], 'never enqueueForTask for C')
   const keys = new Set(cEvents().map((e) => e.key))
-  await w.stop()
-  await w.stop()
+  // (updated, FIX-WAKELOOP) each stop follows a main turn that handled C (its note edited): a manager-lane wake answered
+  // by a completed turn that changes nothing backs off instead of repeating (docs/design/wake-loop-guard).
+  for (let i = 0; i < 2; i += 1) {
+    await w.ok({ id: c, note: 'fbtest handled ' + i })
+    await w.stop()
+  }
   s = since(w, mark)
   const repeated = new Set(cEvents().map((e) => e.key))
   assert.ok(repeated.size >= keys.size + 2, 'main\'s completed stops repeat C with new keys: ' + json([...repeated]))

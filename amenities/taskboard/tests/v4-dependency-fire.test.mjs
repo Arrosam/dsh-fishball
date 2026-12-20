@@ -9,6 +9,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BLOCK, CODE, EVIDENCE, HOOK_DEF, KIND, REVIEW, START, STATUS, WAKE, TEST_INTERVAL_MS, WATCH_CAUSE, WATCH_STATE, answer, json, refused, v4World } from './v4-support.mjs'
 
+/** (updated, FIX-WAKELOOP) The wake-loop guard's first backoff (docs/design/wake-loop-guard: 5 min). */
+const BACKOFF_FIRST_MS = 300_000
 /** A watching task with a dependent blocked on it and a bystander blocked on a far time hook. */
 async function watched(w, hook, extra = {}) {
   const watchId = await w.watching('fbtest df watch', hook, { note: 'fbtest react' }, extra)
@@ -150,6 +152,9 @@ test('TB4-DF-ST-04: a re-arm does not block an unlocked dependent again: it stay
   const mark = w.notices.length
   await w.stop()
   assert.equal(w.task(f.dependent).block.unlockedAt, unlockedAt)
+  // (updated, FIX-WAKELOOP) that stop answered the dependent's wake without changing it, so its next wake comes after
+  // the first backoff (docs/design/wake-loop-guard), not at the stop: it is still due and wakes then.
+  await w.tick(BACKOFF_FIRST_MS + 1)
   assert.equal(w.wakesOf(f.dependent, mark).length, 1, 'it still wakes')
 })
 

@@ -135,7 +135,8 @@ Oracle in system/constants/parallel.mjs and procedures.mjs (`status`, `reviewKin
 view/constants.mjs `PROCEDURE_COPY`. Superseded and deleted: the step gate (next_step), step_review, a hook on the gate,
 a review beside an unstaffed step and the parallel-stage gate rows (TBPF-ST-02, DT-04, ST-13, R3-P2-step-review). The owner's
 correction (2026-12-06): a todo step of a started task wakes under the ordinary persistent rule, with no wake limit and no
-host block (`unstaffed` is gone).
+host block (`unstaffed` is gone). FIX-WAKELOOP (2026-12-20): a wake answered by a completed manager turn that changed
+nothing backs off and is then blocked on an owner card (tests/wake-loop-guard.test.mjs), so these rows hold while the task is handled.
 
 | id | file | case |
 |---|---|---|
@@ -248,7 +249,7 @@ oracle now ends "…need(s) you;" (the headline goes on with the streak); the en
 
 | id | file | technique | case |
 |---|---|---|---|
-| TBWN-UC-01 | wake-notice | UC | one stop, two in_progress tasks (no session / idle session), one notice grouped (the owner's mixed presentation, 2026-12-15): one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (follow-up after every completed turn, no 30 s wording), quiet exit (blocked; ending the turn changes nothing), once each; no numbered entries; each entry: head, age in status (5m), no count on a first wake, "unprocessed for 0s", Why, lettered options with every allowed move, taskboard_attach / the idle session |
+| TBWN-UC-01 | wake-notice | UC | one stop, two in_progress tasks (no session / idle session), one notice grouped (the owner's mixed presentation, 2026-12-15): one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (follow-up after completed turns, less often after one that ends without acting (FIX-WAKELOOP), no 30 s wording), quiet exit (blocked; ending the turn changes nothing), once each; no numbered entries; each entry: head, age in status (5m), no count on a first wake, "unprocessed for 0s", Why, lettered options with every allowed move, taskboard_attach / the idle session |
 | TBWN-DT-01 | wake-notice | DT | one task alone keeps its unchanged notice (no tally): unlocked blocked task: options = the table's blocked targets, never watching; fired watch: the fire is its one sentence, then its follow-up entry names the watch, its moves and taskboard_attach |
 | TBWN-EP-01 | wake-notice | EP | a hostile title is JSON-quoted and never starts a line |
 | TBWN-ST-01 | wake-notice | ST | streak {since, count} per admitted wake: 1, 2 (alone: no tally shown), (restart) 3 with since kept; grouped with a second task: "woken 3×; unprocessed for 1m" beside its own first (no count, 0s); no longer due → removed; due again → 1 |

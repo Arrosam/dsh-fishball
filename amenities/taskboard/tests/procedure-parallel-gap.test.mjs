@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { WORK_BRIEF } from './work-brief.mjs'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
-import { addTasks } from '../src/board.js'
+import { addTasks, updateTask } from '../src/board.js'
 import { stepped } from '../src/procedures.js'
 import { attach, closeBindings, settleProcedure, withChange } from '../src/tasks.js'
 import { emptyDoc } from '../src/store.js'
@@ -50,12 +50,19 @@ function gatedBoard() {
 /** The scheduler over `built`; `states` maps a session id to its state (default idle). */
 const schedulerOf = (t, built, states) => boardScheduler(t, built.doc, { newId: built.newId, states })
 
-test('TBPS-BVA-01: (updated, wake-unified) with A done and B unstaffed (v4: in_progress, no session), B\'s Needs a session wake at a stop 1 ms or 29 999 ms after the last wake comes at once (no gap from the last wake), one wake per stop, each naming only B; a fourth stop wakes B again (no wake limit) with B and the task still in_progress; B staffed idle (in_progress) wakes with the in_progress step\'s options a gap later; B running wakes nothing', async (t) => {
+test('TBPS-BVA-01: (updated, wake-unified; updated, FIX-WAKELOOP: each repeat follows a turn that handled the task) with A done and B unstaffed (v4: in_progress, no session), B\'s Needs a session wake at a stop 1 ms or 29 999 ms after the last wake comes at once (no gap from the last wake), one wake per stop, each naming only B; a fourth stop wakes B again (no wake limit) with B and the task still in_progress; B staffed idle (in_progress) wakes with the in_progress step\'s options a gap later; B running wakes nothing', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const built = gatedBoard()
   const states = {}
   const f = schedulerOf(t, built, states)
   const task = () => f.store.read().tasks[0]
+  /**
+   * (updated, FIX-WAKELOOP) Fishball's turn handled the task (its note edited) before the next stop: a manager-lane wake
+   * answered by a completed turn that changes nothing backs off and, at the second, is blocked on an owner question
+   * (docs/design/wake-loop-guard; wake-loop-guard.test.mjs). The repeats below are of a task Fishball keeps handling.
+   */
+  let notes = 0
+  const handled = () => f.store.change((doc) => ({ doc: updateTask(doc, { id: built.taskId, note: 'fbtest handled ' + ++notes }, f.now(), () => [], { newId: built.newId }).doc }))
   const stepLine = (id) => PARALLEL.stepPrefix(id)
   /** `count` wakes so far, each a new key, the newest naming only B (the task then `status`) with options naming `tools`. */
   const wakes = (count, tools, label, status = STATUS.inProgress) => {
@@ -69,11 +76,13 @@ test('TBPS-BVA-01: (updated, wake-unified) with A done and B unstaffed (v4: in_p
   await f.evaluate('s1')
   wakes(1, PARALLEL.optionTools.unstaffed, 'the first stop')
   f.advance(1)
+  await handled()
   await f.evaluate('s2')
   wakes(2, PARALLEL.optionTools.unstaffed, 'a stop 1 ms after the last wake')
   f.advance(TEST_INTERVAL_MS - 1)
   await settle()
   wakes(2, PARALLEL.optionTools.unstaffed, 'no timer of its own')
+  await handled()
   await f.evaluate('s3')
   wakes(3, PARALLEL.optionTools.unstaffed, 'a stop 29 999 ms after the last wake')
   await f.evaluate('s3')
@@ -81,7 +90,9 @@ test('TBPS-BVA-01: (updated, wake-unified) with A done and B unstaffed (v4: in_p
   await f.evaluate()
   wakes(3, PARALLEL.optionTools.unstaffed, 'one wake per stop; time alone is no stop')
   // The owner's correction (2026-12-06): no wake limit; the step keeps waking and the host never blocks it.
+  // (updated, FIX-WAKELOOP) That holds while Fishball's turns handle the task; unhandled, it backs off and is blocked.
   f.advance(TEST_INTERVAL_MS)
+  await handled()
   await f.evaluate('s3b')
   wakes(4, PARALLEL.optionTools.unstaffed, 'a fourth stop: a fourth wake')
   const still = task().procedure.stages[1].steps.find((s) => s.id === built.steps.b)

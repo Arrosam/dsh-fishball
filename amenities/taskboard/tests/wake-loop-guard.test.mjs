@@ -1,0 +1,596 @@
+// WLG: the wake-loop guard (FIX-WAKELOOP, the owner's decision of 2026-12-20; design docs/design/wake-loop-guard and the
+// lead's requirements 1-8 of 2026-12-20). Black box from those requirements only: a manager lane (main's turn ends for a
+// Default Project task, a Project session's turn ends carrying its projectId for a task of that Project) that answers a
+// unit's admitted wake by changing nothing counts an ineffective answer; the unit then backs off, its next wake is
+// strengthened, and at the block threshold a blockable unit is blocked on a projected owner question card (no waking
+// fact); a watching task that cannot be blocked stops after the hard cap. Subjects: the board's real store, service and
+// scheduler with core faked at its published boundary (./tb2b/world.mjs: wakes are admitted as core hands them over,
+// wakeSource.settle(record, 'admitted'); turn ends are core turn-end facts {sessionId, seq, outcome: 'completed',
+// projectId?}), the feedback questions provider (src/panels.js) and the registered guide sections (src/prompt.js,
+// src/project-prompt.js). ./v4-support.mjs v4World is used where a session's observed state matters (a running worker).
+//
+// | id            | technique                  | subject                                                                           |
+// |---------------|----------------------------|-----------------------------------------------------------------------------------|
+// | WLG-EP-00     | EP (oracle)                | STALL in src/constants/scheduling.js carries the owner-approved values            |
+// | WLG-DT-01..06 | decision table (req 1)     | admitted wake x change between (none / note / attach / handled / other lane)      |
+// | WLG-ST-01     | state transition (req 1)   | a change while a stall stands (note, attach, detach) resets it to 0               |
+// | WLG-BVA-01    | BVA (req 2), both lanes    | follow-up queued only once judged time + firstMs passes; lane turn ends add none  |
+// | WLG-EP-01     | EP (req 2)                 | another eligible task in the same lane keeps its per-turn follow-up               |
+// | WLG-EP-02     | EP (req 3), both lanes     | strengthened line from promptAfter on, options unchanged; none at 0               |
+// | WLG-ST-02     | state transition (req 4)   | blockable partitions (in_progress both lanes, unlocked re-block, step): card,      |
+// |               |                            | no waking fact, one card per stall, answer unlocks and wakes plainly              |
+// | WLG-ST-03     | state transition, BVA (5)  | unarmed watching task: 5/10/20 min backoff, cap at 4, no card, change resumes     |
+// | WLG-EP-03     | EP (req 6)                 | a running attached session keeps the task quiet: no wake, no stall                |
+// | WLG-REG-01    | regression (req 7)         | 'hold off': first wake, one strengthened wake, card; nothing more, ever           |
+// | WLG-PROMPT-01 | EP (req 8)                 | main and Project board guides carry the hold-off rule                             |
+// | WLG-RG-01..03 | decision table (review 1)  | a wake admitted into a turn that ends stopped / interrupted / teardown (main, and  |
+// |               |                            | a Project lane stop) is not counted; the next completed turn wakes normally        |
+// | WLG-RG-04     | state transition (rev. 2)  | restart: a stalled step's backoff queues nothing for its sibling step on non-turn |
+// |               |                            | evaluations (at most the restart's one recovery, never repeated, never S1)        |
+// | WLG-RG-04b    | state transition (rev. 2)  | restart: an inherited admission is not judged at the first completed turn         |
+// | WLG-RG-05     | state transition (rev. 3)  | the owner's Stop pause: an elapsed backoff queues no waking fact until it lifts   |
+// | WLG-RG-06     | EP (review 4)              | a Send back instruction that reaches the auto-block is quoted on the card         |
+// | WLG-EP-02     | EP (review 5)              | the count-1 strengthened line says "if this wake also ends"                       |
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { addTasks } from '../src/board.js'
+import { NAMESPACE } from '../src/constants/host.js'
+import { STALL } from '../src/constants/scheduling.js'
+import { registerPanels } from '../src/panels.js'
+import { registerProjectPrompt } from '../src/project-prompt.js'
+import { registerPrompt } from '../src/prompt.js'
+import { emptyDoc } from '../src/store.js'
+import { attach } from '../src/tasks.js'
+import { LANE, LANE_DATA, laneWorld, settle } from './task-lane/world.mjs'
+import { START as SEAM_START, boardScheduler, ids } from './unit/scheduler.mjs'
+import { seedLegacyWatching } from './watch-seed.mjs'
+import { WORK_BRIEF } from './work-brief.mjs'
+import { TB2B, STATUS, json, openTb2b } from './tb2b/world.mjs'
+import { SESSION_STATE, v4World } from './v4-support.mjs'
+
+/** Oracle: the owner-approved guard values (requirement 2), written out here, not read from the subject. */
+const GUARD = Object.freeze({ promptAfter: 1, blockAfter: 2, maxIneffective: 4, backoff: Object.freeze({ firstMs: 300_000, factor: 2, maxMs: 3_600_000 }) })
+/** Requirement 2: the delay after the n-th ineffective answer. */
+const delayAfter = (n) => Math.min(GUARD.backoff.maxMs, GUARD.backoff.firstMs * GUARD.backoff.factor ** (n - 1))
+/** Requirement 3: the strengthened line's start, and what it names when blocking is valid. */
+const STILL = Object.freeze({ start: 'Still waking you', hook: 'userFeedback', card: 'question card', lastChance: 'if this wake also ends' })
+/** Requirement 8: the hold-off rule's words. */
+const RULE = Object.freeze({ trigger: 'hold off', status: 'blocked', when: 'before ending the turn', hooks: Object.freeze(['userFeedback', 'time', 'dependency']) })
+/** Test data: the clock beyond every backoff, an owner answer, a far time hook and a two-stage procedure. */
+const TEST = Object.freeze({
+  hours: 2 * 3_600_000, answer: 'fbtest go ahead now', far: '2099-01-01T00:00:00Z', hookMs: 60_000,
+  procedure: Object.freeze({ name: 'fbtest wlg procedure', stages: [{ steps: [{ name: 'S1' }] }, { steps: [{ name: 'S2' }] }] }),
+})
+const FEEDBACK_KEY = NAMESPACE + ':feedback'
+const A = TB2B.project.a.id
+const P_DEFAULT = TB2B.defaultProject
+/** Requirement 6: both manager lanes. */
+const LANES = Object.freeze([
+  Object.freeze({ label: 'Default Project (main turn ends)', project: P_DEFAULT }),
+  Object.freeze({ label: 'Project A (its Project session turn ends)', project: A }),
+])
+
+/** One completed turn end of the manager lane of `project` (main for Default, the Project session with its projectId). */
+const turnEnd = (w, project) => (project === P_DEFAULT ? w.stop() : w.projectTurn(project))
+/** The other manager lane (its turn ends never judge this lane's units). */
+const otherLane = (project) => (project === P_DEFAULT ? A : P_DEFAULT)
+const namesTask = (call, event, taskId) => call.taskId === taskId || (event.payloadRef?.taskIds ?? []).includes(taskId)
+/** The facts core received for taskId since mark: waking and non-waking (with the lane they were published to), and main's. */
+function factsFor(w, mark, taskId) {
+  const since = w.since(mark)
+  const events = since.projectCalls.flatMap((call) => call.events.filter((event) => namesTask(call, event, taskId)).map((event) => ({ projectId: call.projectId, event })))
+  return {
+    waking: events.filter(({ event }) => event.wake === true),
+    info: events.filter(({ event }) => event.wake !== true),
+    main: since.mainCalls.flat().filter((event) => (event?.payloadRef?.taskIds ?? []).includes(taskId)),
+  }
+}
+/** The waking records of taskId core handed to its manager since mark, as presented (wakeSource.present). */
+const handedFor = (w, mark, taskId) => w.since(mark).projectHanded.filter((record) => record.taskId === taskId && record.wake === true).map((record) => record.text)
+const stillLines = (text) => String(text).split('\n').map((line) => line.trim()).filter((line) => line.startsWith(STILL.start))
+const optionLines = (text) => String(text).split('\n').filter((line) => /^\s+[A-Z]\. /.test(line)).map((line) => line.trim())
+const stallOf = (w, unitId) => w.doc().wakes?.[unitId]?.stall
+const countOf = (w, unitId) => stallOf(w, unitId)?.count ?? 0
+/** The unit's record: the task itself, or the step unitId of its procedure. */
+const unitOf = (w, taskId, unitId) => (unitId === taskId ? w.task(taskId) : (w.task(taskId)?.procedure?.stages ?? []).flatMap((stage) => stage.steps).find((step) => step.id === unitId))
+
+/** The waiting-deck providers registered by src/panels.js over the world's store (as tb2b-panels.test.mjs wires them). */
+function feedbackProvider(t, w) {
+  const waiting = new Map()
+  const instance = {
+    waiting: { register(key, provider) { waiting.set(key, provider); return () => { if (waiting.get(key) === provider) waiting.delete(key) } } },
+    ui: { targets: { list: () => [] } },
+    bridge: () => ({ call: async () => ({ ok: true }) }),
+  }
+  const disposers = registerPanels({
+    instance, current: () => instance, store: w.store, onBoard: (fn) => w.store.onChange(() => fn()),
+    stateOf: () => 'idle', now: w.now, logger: { warn: () => {} }, owner: () => w.service,
+  })
+  t.after(() => { for (const release of disposers) { try { release?.() } catch { /* disposed */ } } })
+  const feedback = waiting.get(FEEDBACK_KEY)
+  assert.ok(feedback?.questions, 'precondition: the feedback questions provider is registered')
+  return feedback.questions
+}
+
+/**
+ * One world with one unit in `project` whose first wake core admitted: `extra(w)` adds task fields, `ready(w)` brings the
+ * unit due (an unlocked hook), `unit(task)` names it (the task, or a step). Answers the handles and the first wake text.
+ */
+async function unitWorld(t, { project = P_DEFAULT, label = 'unit', extra = () => ({}), ready = async () => {}, unit = (task) => task.id } = {}) {
+  const w = await openTb2b(t)
+  const questions = feedbackProvider(t, w)
+  const mark = w.mark()
+  const id = await w.add(project, TB2B.title('wlg ' + label), extra(w))
+  await w.tick()
+  await ready(w)
+  const first = handedFor(w, mark, id)
+  assert.equal(first.length, 1, 'precondition: the unit\'s first wake was admitted once: ' + json(w.since(mark).projectHanded))
+  return { w, questions, id, unitId: unit(w.task(id)), project, first: first[0] }
+}
+
+/** One lane turn end that changes nothing; answers its time (the judged turn end) and the facts it produced. */
+async function idleTurn(f) {
+  const mark = f.w.mark()
+  await turnEnd(f.w, f.project)
+  return { judgedAt: f.w.now(), facts: factsFor(f.w, mark, f.id) }
+}
+
+/**
+ * Requirement 2 at its boundary: after the n-th ineffective answer judged at judgedAt, an evaluation 1 ms before
+ * judgedAt + delayAfter(n) queues nothing for the unit and one 1 ms after it queues exactly one waking follow-up
+ * (the exact instant is "passes", not pinned here). Answers that follow-up's presented text.
+ */
+async function backoffFollowUp(f, n, judgedAt) {
+  const due = judgedAt + delayAfter(n)
+  const stall = stallOf(f.w, f.unitId)
+  if (stall?.dueAt !== undefined) assert.equal(stall.dueAt, due, 'stall.dueAt after ineffective answer ' + n + ': ' + json(stall))
+  let mark = f.w.mark()
+  await f.w.tick(due - 1 - f.w.now())
+  assert.deepEqual(factsFor(f.w, mark, f.id).waking, [], 'no follow-up 1 ms before the backoff of answer ' + n + ' (' + delayAfter(n) + ' ms) passes')
+  mark = f.w.mark()
+  await f.w.tick(2)
+  const { waking } = factsFor(f.w, mark, f.id)
+  assert.equal(waking.length, 1, 'one follow-up once the backoff of answer ' + n + ' passed: ' + json(f.w.since(mark).projectCalls))
+  assert.equal(waking[0].projectId, f.project, 'the follow-up goes to the unit\'s manager lane')
+  const texts = handedFor(f.w, mark, f.id)
+  assert.equal(texts.length, 1, 'precondition: core admitted the follow-up: ' + json(f.w.since(mark).projectHanded))
+  return texts[0]
+}
+
+test('WLG-EP-00: STALL (src/constants/scheduling.js) carries the owner-approved guard values', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(STALL)), JSON.parse(JSON.stringify(GUARD)))
+})
+
+// Requirement 1, decision table: (admitted wake of the unit before the turn end) x (what happened in between).
+const JUDGE_ROWS = Object.freeze([
+  { row: 'WLG-DT-01', label: 'nothing about the task changed', change: async () => {}, count: 1, followUp: false },
+  { row: 'WLG-DT-02', label: 'its note was edited (a version bump)', change: (f) => f.w.update({ id: f.id, note: 'fbtest owner said later' }), count: 0, followUp: true },
+  { row: 'WLG-DT-03', label: 'an idle session was attached (the active bindings changed)', change: (f) => f.w.attach(f.id, TB2B.worker('wlg-dt-03')), count: 0, followUp: true },
+  { row: 'WLG-DT-04', label: 'it was handled: blocked with a time hook', change: (f) => f.w.update({ id: f.id, status: STATUS.blocked, block: { reason: 'fbtest later', hook: { kind: 'time', at: TEST.far } } }), count: 0, followUp: false, cleared: true },
+  { row: 'WLG-DT-05', label: 'it was handled: blocked on an owner question (userFeedback hook)', change: (f) => f.w.update({ id: f.id, status: STATUS.blocked, block: { reason: 'fbtest ask', hook: { kind: 'userFeedback', question: { question: 'fbtest go?' } } } }), count: 0, followUp: false, cleared: true },
+])
+for (const lane of LANES) {
+  for (const { row, label, change, count, followUp, cleared } of JUDGE_ROWS) {
+    test(row + ' (' + lane.label + '): an admitted wake, then ' + label + ', then the lane\'s completed turn end: ineffective count ' + count + (followUp ? ', ordinary follow-up at that turn end' : ', no waking follow-up at that turn end'), async (t) => {
+      const f = await unitWorld(t, { project: lane.project, label: row })
+      await change(f)
+      const { facts } = await idleTurn(f)
+      assert.equal(countOf(f.w, f.unitId), count, 'stall count: ' + json(f.w.doc().wakes[f.unitId]))
+      assert.equal(facts.waking.length, followUp ? 1 : 0, 'waking follow-ups at the judged turn end: ' + json(facts.waking))
+      assert.deepEqual(facts.main, [], 'no wake through main\'s enqueueWake')
+      if (cleared) {
+        assert.equal(stallOf(f.w, f.unitId), undefined, 'a handled task keeps no stall record')
+        for (let i = 0; i < 3; i += 1) {
+          const mark = f.w.mark()
+          await turnEnd(f.w, f.project)
+          await f.w.tick(TEST.hours)
+          assert.deepEqual(factsFor(f.w, mark, f.id).waking, [], 'a handled task stays quiet, turn ' + (i + 2))
+          assert.equal(stallOf(f.w, f.unitId), undefined, 'no stall arises for a handled task')
+        }
+      }
+    })
+  }
+  test('WLG-DT-06 (' + lane.label + '): a turn end of the other manager lane judges nothing for the unit; its own lane\'s next turn end does', async (t) => {
+    const f = await unitWorld(t, { project: lane.project, label: 'other lane' })
+    const mark = f.w.mark()
+    await turnEnd(f.w, otherLane(f.project))
+    assert.equal(countOf(f.w, f.unitId), 0, 'the other lane\'s turn end judged the unit: ' + json(stallOf(f.w, f.unitId)))
+    assert.deepEqual(factsFor(f.w, mark, f.id).waking, [], 'the other lane\'s turn end follows nothing up for the unit')
+    await idleTurn(f)
+    assert.equal(countOf(f.w, f.unitId), 1, 'its own lane\'s turn end judges the admitted wake')
+  })
+}
+
+test('WLG-ST-01 (Default Project): a change while a stall stands resets it: note edit, then attach, then detach each bring the count back to 0 with an ordinary follow-up at the next turn end; an unchanged answer after that counts 1 again', async (t) => {
+  const f = await unitWorld(t, { label: 'reset' })
+  await idleTurn(f)
+  assert.equal(countOf(f.w, f.unitId), 1, 'precondition: one ineffective answer')
+  let binding
+  const changes = [
+    ['a note edit', () => f.w.update({ id: f.id, note: 'fbtest new detail' })],
+    ['an idle session attached', async () => { binding = await f.w.attach(f.id, TB2B.worker('wlg-st-01')) }],
+    ['that session detached', async () => { const out = await f.w.service.detach({ taskId: f.id, bindingId: binding }); assert.equal(out?.ok, true, 'precondition: detach: ' + json(out)); await f.w.tick() }],
+  ]
+  for (const [label, change] of changes) {
+    await change()
+    assert.equal(countOf(f.w, f.unitId), 0, label + ' (outside a judged turn) resets the stall: ' + json(stallOf(f.w, f.unitId)))
+    const { facts } = await idleTurn(f)
+    assert.equal(facts.waking.length, 1, 'after ' + label + ' the next turn end follows up at once (no backoff): ' + json(facts.waking))
+    assert.equal(countOf(f.w, f.unitId), 0, 'that turn end judged a changed task (no stall): ' + label)
+    const again = await idleTurn(f)
+    assert.equal(countOf(f.w, f.unitId), 1, 'an unchanged answer to that follow-up counts 1 again after ' + label)
+    assert.deepEqual(again.facts.waking, [], 'and backs off: no follow-up at its turn end')
+  }
+})
+
+for (const lane of LANES) {
+  test('WLG-BVA-01 (' + lane.label + '): after the first ineffective answer the unit is not followed up at the lane\'s later turn ends (which judge nothing), and exactly one follow-up is queued only once judged time + ' + GUARD.backoff.firstMs + ' ms passes', async (t) => {
+    const f = await unitWorld(t, { project: lane.project, label: 'backoff' })
+    const { judgedAt, facts } = await idleTurn(f)
+    assert.equal(countOf(f.w, f.unitId), 1, 'precondition: one ineffective answer')
+    assert.deepEqual(facts.waking, [], 'no follow-up at the judging turn end')
+    for (let i = 0; i < 3; i += 1) {
+      const turn = await idleTurn(f)
+      assert.deepEqual(turn.facts.waking, [], 'no follow-up at a later lane turn end ' + (i + 1) + ' during the backoff')
+      assert.equal(countOf(f.w, f.unitId), 1, 'a turn end with no newly admitted wake judges nothing (turn ' + (i + 1) + ')')
+    }
+    await backoffFollowUp(f, 1, judgedAt)
+    assert.equal(countOf(f.w, f.unitId), 1, 'the follow-up itself counts nothing')
+  })
+}
+
+test('WLG-EP-01 (Default Project): the backoff is the stalled unit\'s only: another task of the same lane that is handled each turn keeps its ordinary follow-up at every turn end', async (t) => {
+  const f = await unitWorld(t, { label: 'stalled' })
+  const other = await f.w.add(P_DEFAULT, TB2B.title('wlg handled each turn'))
+  await f.w.tick()
+  await idleTurn(f)
+  assert.equal(countOf(f.w, f.unitId), 1, 'precondition: the stalled unit backs off')
+  for (let i = 0; i < 3; i += 1) {
+    await f.w.update({ id: other, note: 'fbtest progress ' + i })
+    const mark = f.w.mark()
+    await turnEnd(f.w, P_DEFAULT)
+    assert.equal(factsFor(f.w, mark, other).waking.length, 1, 'the other task is followed up at turn end ' + (i + 1) + ': ' + json(f.w.since(mark).projectCalls))
+    assert.deepEqual(factsFor(f.w, mark, f.id).waking, [], 'the stalled unit is not, turn end ' + (i + 1))
+    assert.equal(countOf(f.w, other), 0, 'the handled task has no stall')
+  }
+})
+
+for (const lane of LANES) {
+  test('WLG-EP-02 (' + lane.label + '): from ' + GUARD.promptAfter + ' ineffective answer on the wake carries one line starting "' + STILL.start + '" naming a userFeedback block and the question card, with the same options as before; the first wake (0 answers) has no such line', async (t) => {
+    const f = await unitWorld(t, { project: lane.project, label: 'strengthened' })
+    assert.deepEqual(stillLines(f.first), [], 'a unit with 0 ineffective answers has no strengthened line: ' + f.first)
+    const { judgedAt } = await idleTurn(f)
+    const text = await backoffFollowUp(f, 1, judgedAt)
+    const lines = stillLines(text)
+    assert.equal(lines.length, 1, 'one strengthened line: ' + text)
+    assert.ok(lines[0].includes(STILL.hook), 'it names blocking with a userFeedback hook: ' + lines[0])
+    assert.ok(lines[0].includes(STILL.card), 'it says the board blocks it on a question card: ' + lines[0])
+    assert.ok(lines[0].includes(STILL.lastChance), 'review 5: at count 1 it says "' + STILL.lastChance + '": ' + lines[0])
+    assert.ok(/turn/.test(lines[0]), 'it says the previous turn ended without a clearing action: ' + lines[0])
+    assert.deepEqual(optionLines(text), optionLines(f.first), 'the options stay the currently valid ones: ' + text)
+  })
+}
+
+/** Requirement 4: the blockable partitions (an unattended in_progress task in both lanes, an unlocked blocked task, a step). */
+const BLOCKABLE = Object.freeze([
+  ...LANES.map((lane) => ({ label: 'an unattended in_progress work task in ' + lane.label, project: lane.project })),
+  {
+    label: 'an unlocked blocked task in the Default Project (re-block)', project: P_DEFAULT,
+    extra: (w) => ({ status: STATUS.blocked, block: { reason: 'fbtest wait a minute', hook: { kind: 'time', at: new Date(w.now() + TEST.hookMs).toISOString() } } }),
+    ready: async (w) => { await w.tick(TEST.hookMs + 1) },
+    precondition: (unit) => unit.status === STATUS.blocked && unit.block?.unlockedAt != null,
+  },
+  {
+    label: 'an in-progress procedure step in the Default Project', project: P_DEFAULT,
+    extra: () => ({ procedure: TEST.procedure }),
+    unit: (task) => task.procedure.stages[0].steps[0].id,
+    precondition: (unit) => unit.status === STATUS.inProgress,
+  },
+])
+for (const kind of BLOCKABLE) {
+  test('WLG-ST-02 (' + kind.label + '): wake, ineffective, backoff, strengthened wake, ineffective -> blocked on a projected userFeedback question in that commit with no waking fact (at most one non-waking fact to its manager); one card per stall; answering it unlocks and wakes plainly with count 0', async (t) => {
+    const f = await unitWorld(t, { ...kind, label: 'card' })
+    if (kind.precondition) assert.ok(kind.precondition(unitOf(f.w, f.id, f.unitId)), 'precondition: the unit is due: ' + json(unitOf(f.w, f.id, f.unitId)))
+    const first = await idleTurn(f)
+    assert.equal(countOf(f.w, f.unitId), 1)
+    await backoffFollowUp(f, 1, first.judgedAt)
+    const cardsBefore = f.questions.list().length
+    const second = await idleTurn(f)
+    assert.equal(GUARD.blockAfter, 2, 'oracle: the second ineffective answer blocks')
+    const unit = unitOf(f.w, f.id, f.unitId)
+    assert.equal(unit.status, STATUS.blocked, 'blocked at ' + GUARD.blockAfter + ' ineffective answers: ' + json(unit))
+    const hook = unit.block?.hook
+    assert.equal(hook?.kind, 'userFeedback', 'on a userFeedback hook: ' + json(unit.block))
+    assert.ok(typeof hook.question?.question === 'string' && hook.question.question.trim() !== '', 'with a nonblank projected question: ' + json(hook))
+    assert.ok(typeof hook.requestId === 'string' && hook.requestId !== '', 'with its requestId: ' + json(hook))
+    assert.equal(unit.block.unlockedAt ?? undefined, undefined, 'the question is pending: ' + json(unit.block))
+    assert.deepEqual(second.facts.waking, [], 'no waking fact for the blocked unit: ' + json(second.facts.waking))
+    assert.ok(second.facts.info.length <= 1, 'at most one non-waking fact: ' + json(second.facts.info))
+    for (const { projectId, event } of second.facts.info) assert.deepEqual([projectId, event.wake], [f.w.task(f.id).project_id, false], 'the non-waking fact goes to the owning manager: ' + json(event))
+    assert.deepEqual(second.facts.main, [], 'nothing through main\'s enqueueWake')
+    const cards = () => f.questions.list().filter((card) => card.cardId === hook.requestId)
+    assert.equal(cards().length, 1, 'the card is listed by the feedback provider: ' + json(f.questions.list()))
+    assert.equal(cards()[0].projectId, f.project, 'in the owning Project\'s deck')
+    assert.equal(f.questions.list().length, cardsBefore + 1, 'one new card')
+    // One card per stall: later turn ends and evaluations neither add a card nor replace the pending block.
+    const block = structuredClone(unit.block)
+    const mark = f.w.mark()
+    for (let i = 0; i < 4; i += 1) {
+      await turnEnd(f.w, f.project)
+      await f.w.tick(TEST.hours)
+    }
+    assert.deepEqual(unitOf(f.w, f.id, f.unitId).block, block, 'the pending block is kept as it was')
+    assert.equal(f.questions.list().length, cardsBefore + 1, 'no second card: ' + json(f.questions.list()))
+    assert.deepEqual(factsFor(f.w, mark, f.id).waking, [], 'no waking fact while the question is pending')
+    // The owner answers: an ordinary unlocked block that wakes the manager, with the stall reset.
+    const answered = f.w.mark()
+    await f.questions.onAnswer({ cardId: hook.requestId, questionId: hook.requestId, selected: [TEST.answer] })
+    await f.w.flush()
+    await f.w.tick()
+    assert.ok(unitOf(f.w, f.id, f.unitId).block?.unlockedAt != null, 'the answer unlocks the block: ' + json(unitOf(f.w, f.id, f.unitId).block))
+    const woken = factsFor(f.w, answered, f.id).waking
+    assert.ok(woken.length >= 1 && woken.every(({ projectId }) => projectId === f.project), 'the unlocked unit wakes its manager: ' + json(f.w.since(answered).projectCalls))
+    assert.equal(countOf(f.w, f.unitId), 0, 'stall count back at 0: ' + json(stallOf(f.w, f.unitId)))
+    const texts = handedFor(f.w, answered, f.id)
+    assert.ok(texts.length >= 1, 'precondition: core admitted the unlocked wake')
+    assert.deepEqual(texts.flatMap(stillLines), [], 'the first wake after the answer has no strengthened line: ' + json(texts))
+    assert.equal(f.questions.list().filter((card) => card.cardId === hook.requestId).length, 0, 'the answered card leaves the deck')
+  })
+}
+
+test('WLG-ST-03 (Default Project): an unarmed watching task in main\'s lane cannot be blocked: it backs off 5, 10 and 20 minutes (strengthened, no question card), after ' + GUARD.maxIneffective + ' ineffective answers it is not followed up again, stays watching with no card; a change (attaching a session) resumes its follow-up', async (t) => {
+  const w = await openTb2b(t)
+  const questions = feedbackProvider(t, w)
+  const mark = w.mark()
+  const { result } = await w.store.change((doc) => {
+    const seeded = seedLegacyWatching(doc, { ...WORK_BRIEF, title: TB2B.title('wlg unarmed watching') }, { at: w.now(), newId: w.newId, maxOpen: TB2B.caps.openTasks })
+    return { doc: seeded.doc, task: seeded.task }
+  })
+  const id = result.task.id
+  await w.tick()
+  assert.deepEqual([w.task(id).kind, w.task(id).status, w.task(id).watch?.state === 'armed'], ['watching', STATUS.watching, false], 'precondition: an unarmed watching task')
+  const first = handedFor(w, mark, id)
+  assert.equal(first.length, 1, 'precondition: its first wake was admitted: ' + json(w.since(mark).projectHanded))
+  const f = { w, id, unitId: id, project: P_DEFAULT }
+  for (let n = 1; n < GUARD.maxIneffective; n += 1) {
+    const turn = await idleTurn(f)
+    assert.equal(countOf(w, id), n, 'ineffective answer ' + n)
+    assert.deepEqual(turn.facts.waking, [], 'no follow-up at the judging turn end ' + n)
+    const text = await backoffFollowUp(f, n, turn.judgedAt)
+    const lines = stillLines(text)
+    assert.equal(lines.length, 1, 'strengthened after ' + n + ': ' + text)
+    assert.ok(!lines[0].includes(STILL.card), 'no question card is promised for a unit that cannot be blocked: ' + lines[0])
+    assert.deepEqual(optionLines(text), optionLines(first[0]), 'only the currently valid options: ' + text)
+  }
+  const last = await idleTurn(f)
+  assert.equal(countOf(w, id), GUARD.maxIneffective, 'the hard cap')
+  assert.deepEqual(last.facts.waking, [], 'no follow-up at the capping turn end')
+  const capped = w.mark()
+  for (let i = 0; i < 4; i += 1) {
+    await turnEnd(w, P_DEFAULT)
+    await w.tick(TEST.hours)
+  }
+  assert.deepEqual(factsFor(w, capped, id).waking, [], 'no further follow-up after the cap: ' + json(w.since(capped).projectCalls))
+  assert.deepEqual([w.task(id).status, w.task(id).block], [STATUS.watching, undefined], 'still watching, never blocked')
+  assert.deepEqual(questions.list(), [], 'no card for a watching task')
+  await w.attach(id, TB2B.worker('wlg-st-03'))
+  assert.equal(countOf(w, id), 0, 'the change resets the stall')
+  const resumed = w.mark()
+  await turnEnd(w, P_DEFAULT)
+  assert.equal(factsFor(w, resumed, id).waking.length, 1, 'the changed task is followed up again: ' + json(w.since(resumed).projectCalls))
+})
+
+test('WLG-EP-03 (Default Project): a running attached session keeps the task quiet: no wake and no stall over many turn ends', async (t) => {
+  const w = await v4World(t)
+  const id = await w.addOne('fbtest wlg running')
+  await w.attach(id, { state: SESSION_STATE.running })
+  const mark = w.notices.length
+  for (let i = 0; i < 4; i += 1) {
+    await w.stop()
+    await w.tick(TEST.hours)
+  }
+  assert.deepEqual(w.wakesOf(id, mark), [], 'no wake while its session runs')
+  assert.equal(w.doc().wakes?.[id]?.stall, undefined, 'no stall while its session runs: ' + json(w.doc().wakes?.[id]))
+})
+
+test('WLG-REG-01 (Default Project, the reported loop): the owner said "hold off" and main\'s turns keep ending without touching the task: exactly two waking facts (the first wake and one strengthened wake), then the task is blocked on one card and no waking fact follows over 30 turn ends and clock advances', async (t) => {
+  const w = await openTb2b(t)
+  const questions = feedbackProvider(t, w)
+  const mark = w.mark()
+  const id = await w.add(P_DEFAULT, TB2B.title('wlg hold off'))
+  await w.tick()
+  for (let i = 0; i < 30; i += 1) {
+    await turnEnd(w, P_DEFAULT)
+    await w.tick(10 * 60_000)
+  }
+  const { waking, main } = factsFor(w, mark, id)
+  assert.equal(waking.length, 2, 'bounded: the first wake and one strengthened wake: ' + json(waking.map(({ event }) => event.key)))
+  assert.deepEqual(main, [], 'never through main\'s enqueueWake')
+  const texts = handedFor(w, mark, id)
+  assert.deepEqual(texts.map((text) => stillLines(text).length), [0, 1], 'the second wake is the strengthened one: ' + json(texts))
+  const task = w.task(id)
+  assert.deepEqual([task.status, task.block?.hook?.kind], [STATUS.blocked, 'userFeedback'], 'blocked on an owner question: ' + json(task))
+  assert.equal(questions.list().filter((card) => card.cardId === task.block.hook.requestId).length, 1, 'one card')
+  assert.equal(questions.list().length, 1, 'and no other card')
+})
+
+/** The guide section a registration registers (a fake prompt registry; no live context is assembled). */
+function sectionOf(register) {
+  const sections = []
+  const agentCtx = {
+    systemPrompt: { section: ({ text }) => sections.push(text), context: () => {}, getSectionOrder: () => 0 },
+    on: () => {}, logger: () => ({ warn: () => {} }),
+  }
+  register(agentCtx)
+  assert.equal(sections.length, 1, 'one guide section')
+  return String(sections[0])
+}
+const GUIDES = Object.freeze([
+  ['the main board guide (registerPrompt)', () => sectionOf((ctx) => registerPrompt(ctx, { session: { snapshotEvents: () => [] } }, { read: () => emptyDoc() }))],
+  ['the Project guide (registerProjectPrompt)', () => sectionOf((ctx) => registerProjectPrompt(ctx, { read: () => ({}) }, { projectId: A }))],
+])
+for (const [label, read] of GUIDES) {
+  test('WLG-PROMPT-01: ' + label + ' carries the rule: when the owner says to wait / hold off on a task, or the manager decides not to act on it this turn, set it blocked with a hook (userFeedback, time or dependency) before ending the turn', () => {
+    const text = read()
+    const lines = text.split('\n').filter((line) => line.toLowerCase().includes(RULE.trigger))
+    assert.ok(lines.length >= 1, 'a line names "' + RULE.trigger + '": ' + text)
+    const rule = lines.find((line) => line.includes(RULE.status) && line.includes(RULE.when))
+    assert.ok(rule, 'the hold-off line says "' + RULE.status + '" and "' + RULE.when + '": ' + json(lines))
+    for (const hook of RULE.hooks) assert.ok(rule.includes(hook), 'the rule names the ' + hook + ' hook: ' + rule)
+    assert.ok(/not to act|decide/i.test(rule), 'the rule also covers deciding not to act on it this turn: ' + rule)
+  })
+}
+
+// ------------------------------------------------------------------------------- review regressions (the lead, 2026-12-20)
+
+/** Main's Session id in the lane world. */
+const LANE_MAIN = () => LANE_DATA.main
+/** Test data: the owner typing in main (DSH's typed message: source kind user), which lifts main's Stop pause. */
+const ownerMessage = () => ({ id: 'fbtest-wlg-owner-' + Math.random().toString(36).slice(2), role: 'user', content: [{ type: 'text', text: 'fbtest wlg owner words' }], source: { kind: LANE.ownerKind } })
+/** The lane world's stored stall count of a unit. */
+const storedCount = (w, unitId) => w.domain.stored().wakes?.[unitId]?.stall?.count ?? 0
+/** Waking main events about id since mark (the lane world). */
+const mainWaking = (w, mark, id) => w.since(mark).mainAbout(id).filter((event) => event.wake === true)
+/** One main turn that admits main's handable records and then ends with outcome (core's fact, the outcome replaced). */
+async function mainTurnEndingWith(w, outcome) {
+  const fact = await w.core.mainTurnFact()
+  assert.ok(fact.admitted.length >= 1, 'precondition: the turn admitted the wake: ' + json(fact))
+  w.core.emitMain({ ...fact, outcome })
+  await settle()
+}
+
+for (const [row, outcome, lift] of [['WLG-RG-01', LANE.outcome.stopped, true], ['WLG-RG-02', LANE.outcome.interrupted, false], ['WLG-RG-02', LANE.outcome.teardown, false]]) {
+  test(row + ' (review 1, main): a wake admitted into a main turn that ends ' + outcome + ' is not counted: ' + (lift ? 'after the owner\'s message to main lifts the pause, ' : '') + 'main\'s next completed turn follows the task up normally and its stall count stays 0', async (t) => {
+    const w = await laneWorld(t)
+    const c = await w.add('C wlg ' + outcome, {}, { ownSession: false })
+    await mainTurnEndingWith(w, outcome)
+    assert.equal(storedCount(w, c), 0, 'the ' + outcome + ' turn judged nothing')
+    if (lift) {
+      assert.ok((await w.board()).paused, 'precondition: main\'s Stop pauses the board')
+      await w.say(LANE_MAIN(w), ownerMessage())
+      assert.equal((await w.board()).paused ?? null, null, 'precondition: the owner\'s message to main lifts the pause')
+    }
+    const mark = w.mark()
+    await w.mainTurn()
+    assert.equal(storedCount(w, c), 0, 'the next completed turn does not judge the unanswered wake')
+    assert.equal(mainWaking(w, mark, c).length, 1, 'it wakes normally at that completed turn: ' + json(w.since(mark).mainEvents))
+  })
+}
+
+/** One turn end fact of the tb2b world's lane (sessionId, seq, outcome, projectId), then the host's draining evaluations. */
+async function laneTurnEnd(w, fact) {
+  w.advance(30_000)
+  await w.scheduler.evaluate(fact)
+  await w.tick()
+}
+test('WLG-RG-03 (review 1, Project lane): a wake admitted into a Project session turn that ends stopped (projectId set) is not counted: the Project\'s next completed turn follows the task up and the stall count stays 0', async (t) => {
+  const f = await unitWorld(t, { project: A, label: 'project stop' })
+  const sessionId = TB2B.project.a.sessionId
+  await laneTurnEnd(f.w, { sessionId, seq: 1, outcome: LANE.outcome.stopped, projectId: A })
+  assert.equal(countOf(f.w, f.unitId), 0, 'the stopped Project turn judged nothing')
+  const mark = f.w.mark()
+  await laneTurnEnd(f.w, { sessionId, seq: 2, outcome: 'completed', projectId: A })
+  assert.equal(countOf(f.w, f.unitId), 0, 'the next completed Project turn does not judge the unanswered wake')
+  const { waking } = factsFor(f.w, mark, f.id)
+  assert.equal(waking.length, 1, 'it is followed up normally on its Project lane: ' + json(f.w.since(mark).projectCalls))
+  assert.equal(waking[0].projectId, A)
+})
+
+test('WLG-RG-04 (review 2, restart): step S1 stalled and backing off, sibling step S2 woken and admitted; after a restart over the same store, non-turn evaluations inside S1\'s backoff queue at most the restart\'s one recovery follow-up, for S2 only, never repeated and never for S1; the next completed stop still does not follow S1 up', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const newId = ids()
+  let doc = addTasks(emptyDoc(), { tasks: [{ ...WORK_BRIEF, title: 'fbtest wlg siblings', status: STATUS.inProgress, procedure: { name: 'fbtest wlg two steps', stages: [{ steps: [{ name: 'S1' }, { name: 'S2' }] }] } }] }, SEAM_START, newId).doc
+  const task = doc.tasks[0]
+  const [s1, s2] = task.procedure.stages[0].steps.map(({ id }) => id)
+  const worker = 's-fbtest-wlg-s2'
+  doc = attach(doc, { taskId: task.id, targetId: 't-fbtest-wlg', endpointEpoch: 1, sessionId: worker, title: '', stepId: s2 }, { at: SEAM_START, newId }).doc
+  const states = { [worker]: SESSION_STATE.running }
+  const f = boardScheduler(t, doc, { newId, states })
+  const names = (text, stepId) => String(text).split('\n').some((line) => line.trim().startsWith('· step ' + stepId))
+  await f.evaluate('s1')
+  assert.ok(f.notices.some((n) => names(n.text, s1)) && !f.notices.some((n) => names(n.text, s2)), 'precondition: S1 woke, S2 (running) did not: ' + json(f.notices.map((n) => n.text)))
+  f.advance(30_000)
+  await f.evaluate('s2')
+  const stall = () => f.store.read().wakes?.[s1]?.stall
+  assert.equal(stall()?.count, 1, 'precondition: S1 stalled: ' + json(f.store.read().wakes?.[s1]))
+  const judgedAt = f.now()
+  states[worker] = SESSION_STATE.idle
+  await f.evaluate()
+  assert.ok(f.notices.some((n) => names(n.text, s2)), 'precondition: S2 woke once its worker went idle: ' + json(f.notices.map((n) => n.text)))
+  f.restart()
+  const mark = f.notices.length
+  const ofTask = () => f.notices.slice(mark).filter((n) => n.text.includes(task.id)).map((n) => n.text)
+  f.advance(30_000)
+  await f.evaluate()
+  const recovered = ofTask()
+  assert.ok(recovered.length <= 1, 'at most the restart\'s one recovery follow-up: ' + json(recovered))
+  for (let i = 0; i < 6; i += 1) {
+    f.advance(30_000)
+    await f.evaluate()
+  }
+  assert.ok(f.now() < judgedAt + delayAfter(1), 'test data: still inside S1\'s backoff')
+  assert.deepEqual(ofTask(), recovered, 'later non-turn evaluations after the restart queue nothing more for the task')
+  assert.ok(!recovered.some((text) => names(text, s1)), 'nothing for the stalled S1: ' + json(recovered))
+  f.advance(30_000)
+  await f.evaluate('s3')
+  assert.ok(!ofTask().some((text) => names(text, s1)), 'S1 still backs off at the completed stop: ' + json(ofTask()))
+  assert.equal(stall()?.count, 1, 'S1 keeps its one ineffective answer')
+})
+
+test('WLG-RG-04b (review 2, restart): an admission inherited from before a restart (main\'s wake of a Default task, then a new board over the same stored document) is not judged at the first completed turn after it: with the lane holding the restart\'s new follow-up unadmitted, that turn end leaves the stall count at 0; released, the follow-up reaches main', async (t) => {
+  const newId = ids()
+  const first = await openTb2b(t, { newId })
+  const id = await first.add(P_DEFAULT, TB2B.title('wlg inherited admission'))
+  await first.tick()
+  assert.equal(typeof first.doc().wakes[id]?.admission, 'number', 'precondition: the wake was admitted before the restart: ' + json(first.doc().wakes[id]))
+  const snap = first.snapshot()
+  first.dispose()
+  // The lane is held so that no wake is admitted after the restart: a follow-up admitted then is a new admission, which
+  // the next completed turn does judge (WLG-RG-04); this row is about the inherited one alone.
+  const w = await openTb2b(t, { doc: snap, newId, holdProjects: [P_DEFAULT] })
+  await w.tick()
+  const mark = w.mark()
+  await turnEnd(w, P_DEFAULT)
+  assert.equal(countOf(w, id), 0, 'the inherited admission is not judged: ' + json(w.doc().wakes[id]))
+  w.holdProject(P_DEFAULT, false)
+  await w.tick()
+  assert.ok(handedFor(w, mark, id).length >= 1, 'once the lane is released the task\'s follow-up reaches main: ' + json(w.since(mark).projectHanded))
+})
+
+test('WLG-RG-05 (review 3): while main\'s Stop pauses the board, a stalled task\'s elapsed backoff queues no waking fact; once the owner\'s message lifts the pause, its one follow-up is queued', async (t) => {
+  const w = await laneWorld(t)
+  const c = await w.add('C wlg paused backoff', {}, { ownSession: false })
+  await w.mainTurn()
+  assert.equal(storedCount(w, c), 1, 'precondition: main\'s completed turn answered C\'s wake without a change')
+  await w.mainTurn(LANE.outcome.stopped)
+  assert.ok((await w.board()).paused, 'precondition: main\'s Stop pauses the board')
+  const mark = w.mark()
+  await w.advance(delayAfter(1) + 1_000)
+  await w.advance(TEST.hours)
+  assert.deepEqual(mainWaking(w, mark, c), [], 'no waking fact while paused, although the backoff elapsed')
+  await w.say(LANE_MAIN(w), ownerMessage())
+  await w.advance(1_000)
+  assert.equal((await w.board()).paused ?? null, null, 'precondition: lifted')
+  assert.equal(mainWaking(w, mark, c).length, 1, 'one follow-up once the pause lifts: ' + json(w.since(mark).mainEvents))
+})
+
+test('WLG-RG-06 (review 4): a task sent back with the owner\'s instruction that main keeps not handling is auto-blocked on a card whose question quotes the instruction', async (t) => {
+  const w = await openTb2b(t)
+  const questions = feedbackProvider(t, w)
+  const id = await w.add(P_DEFAULT, TB2B.title('wlg send back'))
+  const reviewId = await w.fileReview(id)
+  const feedback = 'fbtest redo the totals with the March figures'
+  const sent = await w.sendBack(id, reviewId, feedback)
+  assert.equal(sent?.ok, true, 'precondition: sent back: ' + json(sent))
+  await w.tick()
+  const f = { w, id, unitId: id, project: P_DEFAULT }
+  const first = await idleTurn(f)
+  assert.equal(countOf(w, id), 1, 'precondition: the instruction\'s wake was answered without a change')
+  await backoffFollowUp(f, 1, first.judgedAt)
+  await idleTurn(f)
+  const hook = w.task(id).block?.hook
+  assert.deepEqual([w.task(id).status, hook?.kind], [STATUS.blocked, 'userFeedback'], 'precondition: auto-blocked: ' + json(w.task(id)))
+  assert.ok(String(hook.question?.question).includes(feedback), 'the card\'s question quotes the instruction: ' + json(hook.question))
+  assert.equal(questions.list().filter((card) => card.cardId === hook.requestId).length, 1, 'the card is listed')
+})
+

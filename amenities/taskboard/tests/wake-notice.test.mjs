@@ -109,6 +109,18 @@ function assertEntry(notice, task, { status, tally, allowed, refused = [], tools
   for (const part of also) assert.ok(text.includes(part), json(part) + ' in the entry: ' + text)
 }
 const taskOf = (f, id) => f.store.read().tasks.find((task) => task.id === id)
+/**
+ * (updated, FIX-WAKELOOP) Fishball's turn handled tasks `ids` (each note edited) before the next stop: a manager-lane wake
+ * answered by a completed turn that changes nothing about the task backs off instead of waking at the next stop
+ * (docs/design/wake-loop-guard). The rows below are about the notice's text and tallies across stops, so each stop
+ * follows a handled turn.
+ */
+let handledNotes = 0
+const handled = (f, ids) => f.store.change((doc) => {
+  let next = doc
+  for (const id of ids) next = updateTask(next, { id, note: 'fbtest handled ' + ++handledNotes }, f.now(), () => [], { newId: f.newId }).doc
+  return { doc: next }
+})
 
 test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once, grouped: the one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (NOT stopped by ending the turn, back as soon as idle after each turn), the quiet exit, once each, and per task (never numbered) its head, age in status, no count on a first wake, its unprocessed age, Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
   const f = seam(t, [{ title: 'fbtest no session', session: 's-fbtest-gone', kind: 'unattended' }, { title: 'fbtest idle session', session: 's-fbtest-idle', kind: 'attached' }])
@@ -230,6 +242,7 @@ test('TBWN-ADMISSION-AGE: continuous unattended time and admission history survi
       f.restart()
       assert.deepEqual(history(), saved)
     }
+    await handled(f, [id]) // (updated, FIX-WAKELOOP) see handled()
     await f.evaluate(index + 1)
     assert.equal(f.notices.length, index + 1)
     const { text } = f.notices.at(-1)
@@ -247,7 +260,9 @@ test('TBWN-ST-01: the streak: wakes at 0, +30 s, (restart) +60 s count 1, 2, 3 w
   f.states['s-fbtest-late'] = SESSION_STATE.running
   const streak = (id) => f.store.read().wakes?.[id]?.streak
   // entries: [id, tally] (tally undefined: the task woke alone and its entry is unchanged).
-  const step = async (stop, { n, entries }) => {
+  // (updated, FIX-WAKELOOP) handle: the tasks whose earlier wake this stop's turn answered, handled in it (see handled()).
+  const step = async (stop, { n, entries, handle = [] }) => {
+    await handled(f, handle)
     await f.evaluate(stop)
     const notice = parse(f.notices.at(-1).text)
     assertShape(notice, { n })
@@ -258,20 +273,23 @@ test('TBWN-ST-01: the streak: wakes at 0, +30 s, (restart) +60 s count 1, 2, 3 w
   await step('s1', { n: 1, entries: [[a]] })
   assert.deepEqual(streak(a), { since: t0, count: 1 })
   f.advance(TEST_INTERVAL_MS)
-  await step('s2', { n: 1, entries: [[a]] })
+  await step('s2', { n: 1, entries: [[a]], handle: [a] })
   assert.deepEqual(streak(a), { since: t0, count: 2 })
   f.restart()
   f.advance(TEST_INTERVAL_MS)
   f.states['s-fbtest-late'] = SESSION_STATE.idle
-  await step('s3', { n: 2, entries: [[a, { woken: 3, age: AGE.twoGaps }], [b, { woken: 1, age: AGE.zero }]] })
+  await step('s3', { n: 2, handle: [a], entries: [[a, { woken: 3, age: AGE.twoGaps }], [b, { woken: 1, age: AGE.zero }]] })
   assert.deepEqual([streak(a), streak(b)], [{ since: t0, count: 3 }, { since: f.now(), count: 1 }], 'persisted across the restart')
   // A gets a running session: no longer due.
   await f.store.change((doc) => ({ doc: attach(doc, { taskId: a, ...TARGET, sessionId: 's-fbtest-again', title: '' }, { at: f.now(), newId: f.newId }).doc }))
   f.states['s-fbtest-again'] = SESSION_STATE.running
   f.advance(TEST_INTERVAL_MS)
-  const without = await step('s4', { n: 1, entries: [[b]] })
+  const without = await step('s4', { n: 1, entries: [[b]], handle: [b] })
   assert.deepEqual(without.entry(a), [], 'A is not named while its session runs')
   assert.equal(streak(a), undefined, 'A\'s streak is removed once it is no longer due')
+  // (updated, FIX-WAKELOOP) B's wake of s4 is answered by a handled turn; handled before A turns idle, so that commit
+  // does not itself wake A ahead of the stop.
+  await handled(f, [b])
   f.states['s-fbtest-again'] = SESSION_STATE.idle
   f.advance(TEST_INTERVAL_MS)
   await step('s5', { n: 2, entries: [[a, { woken: 1, age: AGE.zero }], [b, { woken: 3, age: AGE.twoGaps }]] })

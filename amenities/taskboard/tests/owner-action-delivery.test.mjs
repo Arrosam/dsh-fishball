@@ -157,6 +157,13 @@ const FLOW = Object.freeze({
   unblockReason: 'Wait for the fixture prerequisite to finish',
 })
 const managerRequests = (tb) => tb.call('requests', { sessionId: tb.manager })
+/**
+ * (updated, FIX-WAKELOOP) Fishball handles the tasks `ids` (their notes edited) after a board turn that admitted their wakes
+ * and changed nothing: such an ineffective answer backs them off (docs/design/wake-loop-guard), so the standing
+ * conditions wake again at the next completed stop only for tasks Fishball keeps handling.
+ */
+let handledNotes = 0
+async function handled(tb, ids) { for (const id of ids) await tb.ok(TOOL.update, { id, note: 'fbtest handled ' + ++handledNotes }) }
 
 /** Exactly one wake since `mark` (after quiet), naming each of `ids` and carrying each of `evidence`. */
 async function assertBatch(tb, mark, ids, evidence = []) {
@@ -190,6 +197,7 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW/L07; v4: no pass
   })
   // Both conditions ride one input as soon as the manager is idle.
   await assertBatch(tb, mark, [reviewing, waiting], [FLOW.feedback])
+  await handled(tb, [reviewing, waiting]) // (updated, FIX-WAKELOOP) see handled()
   const fed = await tb.noticeMark()
   await tb.ownerTurn()
   await assertBatch(tb, fed, [reviewing, waiting], [FLOW.feedback])
@@ -198,6 +206,7 @@ row(world, 'TBPICK-NUDGE-ST', 'busy → settled', '(updated, PW/L07; v4: no pass
   await reopenOnLane(tb, prerequisite, INSTRUCTION.instruction)
   await tb.quiet()
   assert.deepEqual(await tb.wakes(delivered), [], 'a reopened own-Session prerequisite wakes main for nothing')
+  await handled(tb, [reviewing, waiting]) // (updated, FIX-WAKELOOP) see handled()
   const repeated = await tb.noticeMark()
   const from = (await managerRequests(tb)).length
   await tb.ownerTurn()

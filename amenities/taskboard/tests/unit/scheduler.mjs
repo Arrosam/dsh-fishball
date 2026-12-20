@@ -262,11 +262,12 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   /**
    * Fishball's manual change of `id` to `status` (`extra` adds members, e.g. a block). Watching re-arms the saved
    * watch; updated, A02: only the card's own task Session may arm it, so that re-arm is seeded (../watch-seed.mjs).
+   * (updated, FIX-WAKELOOP) status undefined: a change of `extra` alone (e.g. a note edit, a turn that handled it).
    */
   const update = async (status, id = taskIds[0], extra = {}) => {
     await store.change((doc) => (status === FIXTURE_KIND.watching
       ? seedArm(doc, id, { hookId: saved.hook.id }, { at, newId })
-      : updateTask(doc, { id, status, ...extra }, at, () => [], { newId })))
+      : updateTask(doc, { id, ...(status === undefined ? {} : { status }), ...extra }, at, () => [], { newId })))
     return read(id)
   }
   async function evaluate(stop) {

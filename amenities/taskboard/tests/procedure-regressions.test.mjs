@@ -59,6 +59,9 @@ row(world, 'TBPS-R-02', 'decision and sibling', 'P1-B with A (review) awaiting_r
     const input = await tb.boardInput()
     assert.ok(input.keys.includes(first.dedupeKey) && carries(input.text), 'the decision reached the manager')
     assertStepEntry(input, t, 'B')
+    // (updated, FIX-WAKELOOP) that board turn admitted B's wake and changed nothing, an ineffective answer that backs B
+    // off (docs/design/wake-loop-guard); Fishball handles the task (its note edited) so B's next wake is at the next stop.
+    await tb.ok(TOOL.update, { id, note: 'fbtest handled ' + label })
     const later = await tb.noticeMark()
     await tb.ownerTurn()
     const [next] = await tb.wakesOf(id, later)

@@ -14,9 +14,17 @@ function entriesOf(w, id, mark, count) {
   assert.equal(texts.length, count, count + ' wake(s) naming ' + id + ': ' + json(texts))
   return texts.map((text) => WAKE.entryOf(text, id).join('\n'))
 }
-/** Each of two later stops wakes id again (persistent), or none does. */
+/**
+ * (updated, FIX-WAKELOOP) A turn that handled task id (its note edited): a manager-lane wake answered by a turn that
+ * changes nothing about the task is an ineffective answer and backs off (docs/design/wake-loop-guard), so a wake that
+ * repeats at every stop is one whose task the manager touches in between.
+ */
+let handledCount = 0
+const handled = (w, id) => w.ok({ id, note: 'fbtest handled ' + ++handledCount })
+/** Each of two later stops wakes id again (persistent, (updated, FIX-WAKELOOP) each after a handled turn), or none does. */
 async function stopsWake(w, id, wakes, label) {
   for (let i = 0; i < 2; i += 1) {
+    if (wakes) await handled(w, id)
     const mark = w.notices.length
     await w.stop()
     assert.equal(w.wakesOf(id, mark).length, wakes ? 1 : 0, label + ', stop ' + (i + 1) + ': ' + json(w.wakesOf(id, mark)))
@@ -26,6 +34,7 @@ async function stopsWake(w, id, wakes, label) {
 test('TB4-WK-ST-01: a new in_progress task wakes after every stop until a session runs; running, waiting (now blocked) and unknown sessions keep it quiet; an idle one (attended) wakes again', async (t) => {
   const w = await v4World(t)
   const id = await w.addOne('fbtest wk new')
+  await handled(w, id) // (updated, FIX-WAKELOOP) the turn handled it; see handled()
   const mark = w.notices.length
   await w.stop()
   const [entry] = entriesOf(w, id, mark, 1)
@@ -64,9 +73,12 @@ test('TB4-WK-ST-03: README §9: M0 in_progress and M1–M7 blocked on {item: i-1
   const out = await w.add(Array.from({ length: 8 }, (_, i) => (i === 0 ? { title: 'fbtest M0', status: STATUS.inProgress } : { title: 'fbtest M' + i, status: STATUS.blocked, block: BLOCK.item(i - 1) })))
   assert.equal(out.ok, true, json(out))
   const mark = w.notices.length
-  await w.stop()
-  await w.stop()
   const ids = out.created.map((c) => c.id)
+  // (updated, FIX-WAKELOOP) each stop follows a turn that handled M0 (see handled()); M1–M7 are left alone.
+  await handled(w, ids[0])
+  await w.stop()
+  await handled(w, ids[0])
+  await w.stop()
   assert.deepEqual(ids.map((id) => w.wakesOf(id, mark).length), [2, 0, 0, 0, 0, 0, 0, 0])
 })
 
@@ -122,6 +134,7 @@ test('TB4-WK-ST-05 (updated, A04): a fired watching task without a note gets on 
   const work = await w.addOne('fbtest wk work')
   const session = await w.attach(id)
   await w.stop()
+  await handled(w, work) // (updated, FIX-WAKELOOP) main handled the work task in its turn; see handled()
   let mark = w.notices.length
   await w.stop()
   assert.equal(w.task(id).watch.state, WATCH_STATE.fired, 'precondition: the timer fired')
@@ -145,6 +158,7 @@ test('TB4-WK-ST-05 (updated, A04): a fired watching task without a note gets on 
   await stopsWake(w, id, false, 'a running session')
   w.states[session] = SESSION_STATE.idle
   await w.tick()
+  await handled(w, work) // (updated, FIX-WAKELOOP) as above
   mark = w.notices.length
   await w.stop()
   assert.ok(w.wakesOf(work, mark).length >= 1, 'the work task still wakes main: ' + json(w.wakesOf(work, mark)))
@@ -163,6 +177,7 @@ async function ownerInstruction(w, id, instruction, mark) {
   assert.equal(first.length, 1, 'the owner\'s instruction wakes at once: ' + json(w.notices.slice(mark)))
   assert.ok(first[0].includes(JSON.stringify(instruction)), 'it quotes the instruction: ' + first[0])
   for (const k of [1, 2]) {
+    await handled(w, id) // (updated, FIX-WAKELOOP) each repeat follows a turn that handled the task; see handled()
     const at = w.notices.length
     await w.stop()
     const [text] = w.wakesOf(id, at)
@@ -254,6 +269,7 @@ test('TB4-WK-ST-09: a procedure task created in_progress: each stage-1 step with
   const w = await v4World(t)
   const id = await w.addOne('fbtest wk proc', { status: STATUS.inProgress, procedure: PROCEDURE() })
   const [a, b] = ['A', 'B'].map((name) => stepNamed(w.task(id), name))
+  await handled(w, id) // (updated, FIX-WAKELOOP) the turn handled the task; see handled()
   let mark = w.notices.length
   await w.stop()
   let [text] = w.wakesOf(id, mark)
