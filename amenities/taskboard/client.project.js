@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
-      ProjectIcon, projectIconOf, projectStateOf, canOpenProjectSession, projectOpenLine,
+      ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
@@ -91,12 +91,20 @@ window.__ModuleLoader__.load({
         return { open, pickerId, triggerRef, choose, close, toggle }
       }
 
-      /** The six built-in Project icons, under the Project page's avatar (Home tiles only enter their Project). */
+      /**
+       * The six built-in Project icons, under the Project page's avatar (Home tiles only enter their Project). While a
+       * self-drawn icon is set it leads as the current one (not a button: only the model draws it) and no built-in
+       * option is pressed; picking a built-in posts the same route, where the server clears the drawn icon and its colour.
+       */
       function ProjectIconPicker({ t, project, pickerId, busy, onChoose }) {
-        const iconId = projectIconOf(project.icon)
+        const iconId = projectIconKey(project)
+        const drawn = iconId === BOARD.projectIcons.drawn
+          ? h('span', { className: S.projectOption, 'aria-current': true, [HOOK.iconCurrent]: BOARD.projectIcons.drawn },
+            h(ProjectIcon, { project, size: BOARD.projectIcons.pickerPx }), h('span', null, projectIconLabel(t, project)))
+          : null
         return h('div', { id: pickerId, className: classes(S.projectPicker, S.enter), role: 'group', 'aria-label': t('projectIconPicker'), [HOOK.projectPicker]: true },
           h('span', { className: S.subheading }, t('projectIconPicker')),
-          h('div', { className: S.projectOptions }, BOARD.projectIcons.ids.map((id) => native({
+          h('div', { className: S.projectOptions }, drawn, BOARD.projectIcons.ids.map((id) => native({
             key: id, className: S.projectOption, 'aria-label': t('projectIconOption', { name: t('projectIcon.' + id) }),
             'aria-pressed': iconId === id, [HOOK.iconOption]: id, [HOOK.action]: BOARD.action.selectIcon, disabled: busy,
             onClick: () => { onChoose(id) },
@@ -128,8 +136,7 @@ window.__ModuleLoader__.load({
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
-        const iconId = projectIconOf(project.icon)
-        const iconLabel = t('projectIcon.' + iconId)
+        const iconLabel = projectIconLabel(t, project)
         const [menuOpen, setMenuOpen] = React.useState(false)
         const [archiveOpen, setArchiveOpen] = React.useState(false)
         const [editingName, setEditingName] = React.useState(false)
@@ -247,10 +254,10 @@ window.__ModuleLoader__.load({
         }
 
         const avatar = native({
-          ref: iconPicker.triggerRef, className: S.projectAvatar, [HOOK.projectAvatar]: project.id, [HOOK.action]: BOARD.action.changeIcon,
+          ref: iconPicker.triggerRef, className: S.projectAvatar, [HOOK.projectAvatar]: project.id, [HOOK.action]: BOARD.action.changeIcon, ...seatAttrs(project),
           'aria-label': t('changeProjectIcon', { icon: iconLabel }), 'aria-expanded': pickerOpen, 'aria-controls': iconPicker.pickerId,
           onClick: iconPicker.toggle,
-        }, h(ProjectIcon, { icon: project.icon, size: BOARD.projectIcons.avatarPx }))
+        }, h(ProjectIcon, { project, size: BOARD.projectIcons.avatarPx }))
         const nameControl = editingName
           ? h('form', { className: S.projectRename, onSubmit: submitName, noValidate: true },
             h('input', {

@@ -186,6 +186,10 @@ window.__ModuleLoader__.load({
           ids: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
           default: 'folder',
           box: 24, size: 19, avatarPx: 28, pickerPx: 20,
+          /** The seats a Project icon sits in (CSS px): the rounded box of a tile or folder row, the round avatar of the header. */
+          seatPx: Object.freeze({ folder: 30, avatar: 36 }),
+          /** The picker/label key of a Project whose self-drawn icon is shown (no built-in option is pressed then). */
+          drawn: 'drawn',
           shapes: Object.freeze({
             folder: 'M3 6h6l2 2h10v10H3z',
             flag: 'M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z',
@@ -193,6 +197,42 @@ window.__ModuleLoader__.load({
             book: 'M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z',
             wrench: 'M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z',
             flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
+          }),
+        }),
+        /**
+         * Self-drawn Project icons (docs/project-icon.md). The server stores only canonical shapes, but a browser must
+         * still whitelist each tag, attribute name and the characters of each value before creating SVG nodes (never HTML/CSS
+         * text). Restated from amenities/taskboard/src/constants/projects.js PROJECT_DRAWN (geometry, paint) and the
+         * contract's palette (mockup `tones`, also restated by core's fishball-page and the connector): change together.
+         * Canonical numbers are JS String(Number) output, so an exponent may carry "+".
+         */
+        drawnIcon: Object.freeze({
+          geometry: Object.freeze({
+            path: Object.freeze(['d']), circle: Object.freeze(['cx', 'cy', 'r']), rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
+            line: Object.freeze(['x1', 'y1', 'x2', 'y2']), polyline: Object.freeze(['points']), polygon: Object.freeze(['points']),
+          }),
+          paint: Object.freeze({
+            fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
+            'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+            'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+          }),
+          strokeWidth: 'stroke-width',
+          pathData: 'd',
+          /** Value characters: numbers and lists of them; path data adds its command letters. */
+          numberChars: /^[0-9+\-.eE ,]+$/,
+          pathChars: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/,
+          /** The canonical viewBox: [minX, minY, size, size]. */
+          viewBoxLength: 4, viewBoxSeparator: ' ',
+          /** The React names of the hyphenated SVG attributes (React warns on the hyphenated forms). */
+          reactProp: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
+          /** With a colour the glyph takes this share of its seat (contract: 2/3). */
+          glyphShare: 2 / 3,
+          /** The palette: the seed (Main's theme colour) and each theme's seat surface and glyph ink. */
+          palette: Object.freeze({
+            mint: Object.freeze({ seed: '#009579', light: Object.freeze({ surface: '#c9f2e6', ink: '#006452' }), dark: Object.freeze({ surface: '#123f38', ink: '#7fe4c6' }) }),
+            blue: Object.freeze({ seed: '#3974ed', light: Object.freeze({ surface: '#d8e7ff', ink: '#2253b6' }), dark: Object.freeze({ surface: '#1d375e', ink: '#a7caff' }) }),
+            amber: Object.freeze({ seed: '#d78017', light: Object.freeze({ surface: '#ffebca', ink: '#924700' }), dark: Object.freeze({ surface: '#513519', ink: '#ffce82' }) }),
+            violet: Object.freeze({ seed: '#8756cb', light: Object.freeze({ surface: '#eddefd', ink: '#7136af' }), dark: Object.freeze({ surface: '#412858', ink: '#dcb3ff' }) }),
           }),
         }),
         /** Project session lifecycle states the header chip can show (archived wins; active splits into running/idle). */
@@ -231,7 +271,7 @@ window.__ModuleLoader__.load({
           fill: 'currentColor',
         }),
         /** `accentText`: the accent as small text, mixed toward the theme's primary label (mix.accentText) so it stays readable in light and dark. */
-        cssVar: Object.freeze({ accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill' }),
+        cssVar: Object.freeze({ accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill', theme: '--fb-tb-theme', seatSurface: '--fb-tb-seat-surface', seatInk: '--fb-tb-seat-ink' }),
         token: Object.freeze({
           secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
           warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary', error: '--dsw-alias-state-error-primary',
@@ -240,9 +280,10 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:', archived: 'archived-projects', watch: 'watch:' }),
-        // tileHover: a Project tile's hover face, the main session's theme colour at 30% on the tile's own background
-        // (t_c2c8b057); no overlay element is stacked on it.
-        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', tileHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
+        // themeHover: the main session's theme colour (--fb-tb-theme, docs/project-icon.md "Main theme colour") at 30%:
+        // a Project tile's hover face mixed into its own background (t_c2c8b057, no overlay element is stacked on it),
+        // and the tint layered onto the other icon buttons' own background (the hover rule).
+        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', themeHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
         /** The public hooks of the tab's markup (what tests and other parts may read). */
@@ -273,6 +314,10 @@ window.__ModuleLoader__.load({
           projectLine: 'data-fishball-project-line', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
           unarchiveInput: 'data-fishball-unarchive-input', projectMenu: 'data-fishball-project-menu', startBrief: 'data-fishball-start-brief',
           archivedSection: 'data-fishball-archived-projects', archivedToggle: 'data-fishball-archived-toggle', archivedProject: 'data-fishball-archived-project',
+          // Self-drawn icons and the theme: the seat of the icon (the box of a tile or folder row), its palette key, the drawn
+          // SVG (its revision), the picker's current drawn entry and the board root's theme colour.
+          projectSeat: 'data-fishball-project-seat', iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
+          iconCurrent: 'data-fishball-icon-current', theme: 'data-fishball-theme',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -368,7 +413,7 @@ window.__ModuleLoader__.load({
         changeProjectIcon: 'Change Project icon (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
         enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started. Retry start, then open it.',
         enterUnavailable: 'Not done: {name} has no Project session to open.',
-        'projectIcon.folder': 'Folder', 'projectIcon.flag': 'Flag', 'projectIcon.rocket': 'Rocket', 'projectIcon.book': 'Book', 'projectIcon.wrench': 'Wrench', 'projectIcon.flask': 'Flask',
+        'projectIcon.folder': 'Folder', 'projectIcon.flag': 'Flag', 'projectIcon.rocket': 'Rocket', 'projectIcon.book': 'Book', 'projectIcon.wrench': 'Wrench', 'projectIcon.flask': 'Flask', 'projectIcon.drawn': 'Self-drawn',
         'projectState.starting': 'Starting', 'projectState.active': 'Active', 'projectState.start-failed': 'Start failed', 'projectState.running': 'Running', 'projectState.idle': 'Idle', 'projectState.archived': 'Archived', 'projectState.unavailable': 'Unavailable',
         archiveProject: 'Archive project', archiveTitle: 'Archive project “{name}”?', archiveBody: 'Its Project session and its sub-Projects’ Project sessions will be suspended. Tasks, cards, reviews, watches and work sessions keep their existing behavior and records.',
         archivedBanner: 'This Project is archived.', unarchiveProject: 'Unarchive project', unarchiveLabel: 'Optional instruction', unarchivePlaceholder: 'Optional instruction for the resumed session',
@@ -462,7 +507,7 @@ window.__ModuleLoader__.load({
         changeProjectIcon: '更改项目图标（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
         enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动，请重试启动后再进入。',
         enterUnavailable: '未完成：{name} 没有可打开的项目会话。',
-        'projectIcon.folder': '文件夹', 'projectIcon.flag': '旗帜', 'projectIcon.rocket': '火箭', 'projectIcon.book': '书本', 'projectIcon.wrench': '扳手', 'projectIcon.flask': '烧瓶',
+        'projectIcon.folder': '文件夹', 'projectIcon.flag': '旗帜', 'projectIcon.rocket': '火箭', 'projectIcon.book': '书本', 'projectIcon.wrench': '扳手', 'projectIcon.flask': '烧瓶', 'projectIcon.drawn': '自绘',
         'projectState.starting': '启动中', 'projectState.active': '活跃', 'projectState.start-failed': '启动失败', 'projectState.running': '运行中', 'projectState.idle': '空闲', 'projectState.archived': '已归档', 'projectState.unavailable': '不可用',
         archiveProject: '归档项目', archiveTitle: '归档项目“{name}”？', archiveBody: '将挂起此项目及其子项目的项目会话。任务、卡片、复核、观察和工作会话保持现有行为和记录。',
         archivedBanner: '此项目已归档。', unarchiveProject: '取消归档项目', unarchiveLabel: '可选指示', unarchivePlaceholder: '给恢复会话的可选指示',

@@ -96,12 +96,70 @@ window.__ModuleLoader__.load({
       const projectTarget = (view, project) => ({ [HOOK.project]: project.id, onClick: () => view.navigate(project.id) })
       /** The resolved built-in icon id of a Project (missing/unknown old records resolve to folder like the host). */
       const projectIconOf = (icon) => (BOARD.projectIcons.ids.includes(icon) ? icon : BOARD.projectIcons.default)
-      /** A Project's built-in SVG icon: decorative beside its accessible name (avatar button, tile, folder row, picker). */
-      const ProjectIcon = ({ icon, size = BOARD.projectIcons.size }) => {
+      const DRAWN = BOARD.drawnIcon
+      const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value)
+      /** Whether the attribute value of a drawn shape is allowed: a paint keyword of its set, else only number (or path-data) characters. */
+      const drawnValueOk = (name, value) => typeof value === 'string' && (Object.hasOwn(DRAWN.paint, name)
+        ? DRAWN.paint[name].includes(value)
+        : (name === DRAWN.pathData ? DRAWN.pathChars : DRAWN.numberChars).test(value))
+      /** One canonical shape as `{tag, props}` for React.createElement, or null when its tag, any attribute name or value is not whitelisted. */
+      function drawnShapeOf(shape) {
+        const geometry = Object.hasOwn(DRAWN.geometry, shape?.tag) ? DRAWN.geometry[shape.tag] : null
+        const attrs = shape?.attrs
+        if (!geometry || attrs === null || typeof attrs !== 'object') return null
+        const props = {}
+        for (const [name, value] of Object.entries(attrs)) {
+          const known = geometry.includes(name) || Object.hasOwn(DRAWN.paint, name) || name === DRAWN.strokeWidth
+          if (!known || !drawnValueOk(name, value)) return null
+          props[DRAWN.reactProp[name] ?? name] = value
+        }
+        return { tag: shape.tag, props }
+      }
+      /**
+       * The self-drawn icon of a Project as `{viewBox, shapes}` ready to draw, or null (none, or not entirely whitelisted:
+       * one bad part rejects the whole icon, so the built-in icon is drawn rather than a partial drawing).
+       */
+      function drawnIconOf(project) {
+        const drawn = project?.drawnIcon
+        const box = drawn?.viewBox
+        if (!Array.isArray(box) || box.length !== DRAWN.viewBoxLength || !box.every(isFiniteNumber) || !Array.isArray(drawn.shapes) || drawn.shapes.length === 0) return null
+        const shapes = drawn.shapes.map(drawnShapeOf)
+        return shapes.includes(null) ? null : { viewBox: box.join(DRAWN.viewBoxSeparator), shapes }
+      }
+      /** The palette key of the drawn icon colour of a Project (the colour belongs to the drawn icon), else undefined. */
+      const iconColorOf = (project) => (drawnIconOf(project) && Object.hasOwn(DRAWN.palette, project.iconColor) ? project.iconColor : undefined)
+      /** The current icon key of a Project: `drawn` while its drawn icon shows, else its built-in id (picker state, labels). */
+      const projectIconKey = (project) => (drawnIconOf(project) ? BOARD.projectIcons.drawn : projectIconOf(project?.icon))
+      /** The name of the current icon, for an accessible label. */
+      const projectIconLabel = (t, project) => t('projectIcon.' + projectIconKey(project))
+      /** The colour attributes of a seat: with a palette key the CSS paints its surface and ink (client.style.js). */
+      const seatAttrs = (project) => ({ [HOOK.iconColor]: iconColorOf(project) })
+      /**
+       * Main's theme colour (contract "Main theme colour"): the seed of the Default Project's (`p_default`) drawn
+       * icon colour, else Fishball magenta. It is the hover tint of the board.
+       */
+      function themeColorOf(board) {
+        const main = list(board?.projects).find((project) => project.id === board.defaultProjectId)
+        const key = iconColorOf(main)
+        return key ? DRAWN.palette[key].seed : BOARD.accent.fishball
+      }
+      /**
+       * A Project's icon, decorative beside its accessible name (avatar button, tile, folder row, row path, picker):
+       * `project`'s self-drawn icon while it has a valid one, else the built-in `icon` (default: the project's).
+       */
+      const ProjectIcon = ({ project, icon = project?.icon, size = BOARD.projectIcons.size }) => {
+        const drawn = drawnIconOf(project)
+        if (drawn) {
+          const revision = Number.isSafeInteger(project.iconRevision) ? project.iconRevision : 0
+          return h('svg', { className: S.projectIcon, width: size, height: size, viewBox: drawn.viewBox, 'aria-hidden': true, [HOOK.drawnIcon]: revision },
+            drawn.shapes.map(({ tag, props }, index) => h(tag, { key: index, ...props })))
+        }
         const id = projectIconOf(icon)
         return h('svg', { className: S.projectIcon, width: size, height: size, viewBox: `0 0 ${BOARD.projectIcons.box} ${BOARD.projectIcons.box}`, fill: 'currentColor', 'aria-hidden': true, [HOOK.projectGlyph]: id },
           h('path', { d: BOARD.projectIcons.shapes[id] }))
       }
+      /** The icon box of a tile or folder row holding the icon of its Project, coloured when its drawn icon has a colour. */
+      const ProjectSeat = ({ project }) => h('span', { className: S.folderIcon, [HOOK.projectSeat]: project.id, ...seatAttrs(project) }, h(ProjectIcon, { project }))
       /**
        * A non-Default Project's header chip state: archived wins (reflects DSH's archive list), then start status
        * (Starting / Start failed), then an active session is Running/Idle (Active if an older frame omits `running`);
@@ -239,9 +297,9 @@ window.__ModuleLoader__.load({
       const FolderIcon = ({ glyph }) => h('span', { className: S.folderIcon }, h(Glyph, { glyph, size: BOARD.folderGlyph.size }))
       /** A titled list of rows (a Project's child Projects, one scope of the procedure library), `tools` beside its title. */
       const FolderSection = ({ title, tools, children }) => h('div', { className: S.folders }, h('div', { className: S.sectionBar }, h('h3', null, title), tools), children)
-      /** One row that opens what it names: its glyph, its name over `line`, then the chevron; `attrs` are its hooks and press. */
-      const FolderRow = ({ glyph, icon, name, line, attrs }) => h('li', null, native({ className: S.folder, ...attrs },
-        h('span', { className: S.folderIcon }, icon === undefined ? h(Glyph, { glyph }) : h(ProjectIcon, { icon })),
+      /** One row that opens what it names: its glyph (or the icon of `project`), its name over `line`, then the chevron; `attrs` are its hooks and press. */
+      const FolderRow = ({ glyph, project, name, line, attrs }) => h('li', null, native({ className: S.folder, ...attrs },
+        project === undefined ? h('span', { className: S.folderIcon }, h(Glyph, { glyph })) : h(ProjectSeat, { project }),
         h('span', { className: S.grow }, h('strong', null, name), h('span', { className: S.tally }, line)),
         h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon }))))
 
@@ -275,8 +333,11 @@ window.__ModuleLoader__.load({
 
       const marked = (hook) => '[' + hook + ']'
       const attr = (node, hook) => node?.getAttribute(hook)
-      /** The board's root, wearing its mode for the page's own parts and tests. */
-      const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)
+      /** The board's root, wearing its mode for the page's own parts and tests, and Main's theme colour as one custom property (`board`'s, else the default). */
+      const Root = ({ mode, rootRef, board, children }) => {
+        const theme = themeColorOf(board)
+        return h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode, [HOOK.theme]: theme, style: { [BOARD.cssVar.theme]: theme } }, children)
+      }
 
       /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
       const zonePath = (path) => {
@@ -365,6 +426,7 @@ window.__ModuleLoader__.load({
       return {
         statuses, list, nonblank, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted, openStatusesOf, vocabText,
         statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, projectIconOf, ProjectIcon, projectStateOf,
+        projectIconKey, projectIconLabel, seatAttrs, ProjectSeat,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
         SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, useDialogFocus, marked, attr, Root,

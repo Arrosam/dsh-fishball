@@ -304,7 +304,7 @@ window.__ModuleLoader__.load({
           this.playMotion(exit, [S.exit], {}, () => layer.remove())
         }
 
-        render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root }, this.props.children) }
+        render() { return h(Root, { mode: BOARD.mode.view, rootRef: this.root, board: this.props.board }, this.props.children) }
       }
       /**
        * The board's places (screen and location), their scroll offsets, the focus a move hands on and the directory's levels; `onMove` drops what a left place kept.

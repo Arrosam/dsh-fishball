@@ -8,11 +8,31 @@ window.__ModuleLoader__.load({
       const layer = 'var(--dsw-alias-bg-layer-1)'
       /** The pane's own background (DSH paints the sidebar pane with it): darker than `layer` in the dark theme. */
       const page = 'var(--dsw-alias-bg-base)'
-      /** A custom property read as a CSS value: each built `var(...)` comes from here. */
-      const cssVar = (name) => `var(${name})`
+      /** A custom property read as a CSS value (with `fallback` while it is unset): each built `var(...)` comes from here. */
+      const cssVar = (name, fallback) => (fallback === undefined ? `var(${name})` : `var(${name},${fallback})`)
       const accentVar = cssVar(BOARD.cssVar.accent)
       const accentTextVar = cssVar(BOARD.cssVar.accentText)
       const toneVar = cssVar(BOARD.cssVar.tone)
+      // Main's theme colour: the root sets it from the board; Fishball magenta stands in wherever it is unset.
+      const themeVar = cssVar(BOARD.cssVar.theme, BOARD.accent.fishball)
+      /**
+       * The hover rule (docs/project-icon.md): a hovered button draws no new element, border, outline, ring or shadow;
+       * Main's theme colour at 30% is layered onto its own background as an image, so the tint keeps the button's own
+       * background colour, radius and border and therefore its exact shape. A Project tile mixes it into its background
+       * colour instead (its hover rule below), since a tile has no seat colour of its own to keep.
+       */
+      const themeTint = mix(themeVar, BOARD.mix.themeHover)
+      const hoverTint = `background-image:linear-gradient(${themeTint},${themeTint})`
+      const SEAT = BOARD.projectIcons.seatPx
+      const DRAWN = BOARD.drawnIcon
+      /**
+       * The seat of a coloured drawn icon: each palette key sets its surface and ink for the light and dark theme with
+       * `light-dark()`, which follows the root `color-scheme` DSH's theme presenter sets (as DSH's own styles do).
+       */
+      const paletteRules = Object.entries(DRAWN.palette).map(([key, tone]) => `.${S.root} [${HOOK.iconColor}="${key}"]{`
+        + `${BOARD.cssVar.seatSurface}:light-dark(${tone.light.surface},${tone.dark.surface});${BOARD.cssVar.seatInk}:light-dark(${tone.light.ink},${tone.dark.ink})}`)
+      /** With a colour the glyph sits at the share of its seat the contract names. */
+      const seatGlyph = (seat) => `width:${seat * DRAWN.glyphShare}px;height:${seat * DRAWN.glyphShare}px`
       const warnVar = cssVar(BOARD.token.warn)
       const reviewVar = cssVar(BOARD.token.review)
       const secondaryVar = cssVar(BOARD.token.secondary)
@@ -157,7 +177,7 @@ window.__ModuleLoader__.load({
         `.${S.reveal}{padding:3px 6px;border-radius:var(--dsw-radius-xs)}`,
         `:is(.${S.reveal},.${S.zoneToggle})[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${S.folder}{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;text-align:start;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
-        `.${S.folderIcon}{flex:none;display:grid;place-items:center;width:30px;height:30px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}`,
+        `.${S.folderIcon}{flex:none;display:grid;place-items:center;width:${SEAT.folder}px;height:${SEAT.folder}px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}`,
         `.${S.grow}{flex:1;min-width:0;display:grid;gap:1px}`,
         `.${S.grow} strong{font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
         `.${S.ahead}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
@@ -325,7 +345,9 @@ window.__ModuleLoader__.load({
         `.${S.rowState}{flex:none;max-width:${BOARD.rowStateShare};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,
         `.${S.tiles}{display:grid;grid-template-columns:repeat(${BOARD.grid.tiles},minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}`,
         `.${S.tile}{width:100%;height:100%;box-sizing:border-box;display:grid;align-content:start;gap:6px;padding:10px;text-align:start;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:${layer};color:inherit;font:inherit;cursor:pointer}`,
-        `.${S.tile}:hover{background:${mix(accentVar, BOARD.mix.tileHover, layer)}}`,
+        // A tile's hover face (owner decision on t_c2c8b057): Main's theme colour at 30% mixed into the tile's own background
+        // colour, no image layer or overlay element; the brand accent (--fb-tb-accent) stays out of it.
+        `.${S.tile}:hover{background:${mix(themeVar, BOARD.mix.themeHover, layer)}}`,
         `.${S.tile}[${HOOK.completed}]{opacity:.6}`,
         `.${S.tileHead}{display:flex;align-items:center;gap:8px;min-width:0}`,
         `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
@@ -334,8 +356,13 @@ window.__ModuleLoader__.load({
         // PS1 Project header: icon avatar + live name + state chip + session/lifecycle actions, the icon picker, archived banner.
         `.${S.projectHeader}{display:grid;gap:8px;min-width:0}`,
         `.${S.projectStrip},.${S.projectMeta}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
-        `.${S.projectAvatar}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${BOARD.projectIcons.avatarPx + 8}px;height:${BOARD.projectIcons.avatarPx + 8}px;padding:0;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:50%;background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar};cursor:pointer}`,
-        `.${S.projectAvatar}:hover{background:${mix(accentVar, BOARD.mix.chip)}}`,
+        `.${S.projectAvatar}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${SEAT.avatar}px;height:${SEAT.avatar}px;padding:0;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:50%;background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar};cursor:pointer}`,
+        // The avatar is the tile icon's change-icon twin: the same tint, which also keeps a coloured seat's surface under it.
+        `.${S.projectAvatar}:hover{${hoverTint}}`,
+        ...paletteRules,
+        `:is(.${S.folderIcon},.${S.projectAvatar})[${HOOK.iconColor}]{border-color:transparent;background-color:${cssVar(BOARD.cssVar.seatSurface)};color:${cssVar(BOARD.cssVar.seatInk)}}`,
+        `.${S.folderIcon}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.folder)}}`,
+        `.${S.projectAvatar}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.avatar)}}`,
         `.${S.projectIcon}{display:block;flex:none}`,
         `.${S.projectIdentity}{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}`,
         `.${S.projectName}{max-width:100%;padding:0;border:0;background:none;font:var(--dsw-font-xs-strong-13);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}`,
@@ -352,8 +379,10 @@ window.__ModuleLoader__.load({
         `.${S.projectPicker}{flex:1 0 100%;display:grid;gap:6px;min-width:0;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2)}`,
         `.${S.projectOptions}{display:flex;flex-wrap:wrap;gap:4px}`,
         `.${S.projectOption}{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};color:inherit;font:var(--dsw-font-xxs-12);cursor:pointer}`,
-        `.${S.projectOption}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
-        `.${S.projectOption}[aria-pressed="true"]{border-color:${accentVar};background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
+        `.${S.projectOption}:not([aria-current]):hover{background:var(--dsw-alias-interactive-bg-hover)}`,
+        // The current self-drawn icon reads as the pressed choice but is no button.
+        `.${S.projectOption}[aria-current]{cursor:default}`,
+        `.${S.projectOption}:is([aria-pressed="true"],[aria-current]){border-color:${accentVar};background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
         `.${S.projectLine}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;flex:1 0 100%}`,
         `.${S.projectLine} .${S.notice},.${S.projectLine} .${S.error}{flex:1;min-width:0}`,
         `.${S.archivedBanner}{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border:1px solid ${mix(warnVar, BOARD.mix.reviewBorder)};border-radius:var(--dsw-radius-md);background:${mix(warnVar, BOARD.mix.summary, layer)}}`,

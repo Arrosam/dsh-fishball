@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      useProjectWrite, ProjectLine, retryStartOutcome,
+      ProjectSeat, useProjectWrite, ProjectLine, retryStartOutcome,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -65,7 +65,7 @@ window.__ModuleLoader__.load({
             native({ className: S.rowTitle, title: t('quoteTask', { title: task.title }), [HOOK.quote]: task.id, onClick: (event) => view.quote(task, event) }, task.title),
             h('span', { className: S.rowMeta },
               native({ className: S.rowPath, title: joinText(t('projectPath'), task.project_path), onClick: () => view.navigate(task.project_id) },
-                h(ProjectIcon, { icon: view.forest.byId.get(task.project_id)?.icon, size: BOARD.glyphPx.step }), task.project_path),
+                h(ProjectIcon, { project: view.forest.byId.get(task.project_id), size: BOARD.glyphPx.step }), task.project_path),
               state ? h('span', { className: S.rowState }, state) : null)),
           action ?? null)
         return peek
@@ -136,7 +136,7 @@ window.__ModuleLoader__.load({
             [HOOK.project]: project.id, [HOOK.archivedProject]: archived ? project.id : undefined, [HOOK.action]: BOARD.action.enterProject,
             'aria-label': label, onClick: () => { void view.enterProject(project) },
           },
-          h('span', { className: S.tileHead }, h('span', { className: S.folderIcon }, h(ProjectIcon, { icon: project.icon })), h('strong', null, project.name),
+          h('span', { className: S.tileHead }, h(ProjectSeat, { project }), h('strong', null, project.name),
             !archived && needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null),
           archived || totalOf(counts) === 0 ? null : shown.length > 0
             ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))

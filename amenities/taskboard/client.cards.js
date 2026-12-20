@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
       vocabText, statusText, plural, reducedMotion, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
-      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse, projectIconOf,
+      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
       WatchCard, watchViewOf,
     }) {
       const {
@@ -335,7 +335,7 @@ window.__ModuleLoader__.load({
       /** A Project page's child Projects as rows, each with its subtree's counts (Home shows tiles instead). */
       const FolderRows = ({ view, view: { t }, children }) => (children.length === 0 ? null : h(FolderSection, { title: t('projects') },
         h('ul', { className: S.list }, children.map((project) => h(FolderRow, {
-          key: project.id, icon: projectIconOf(project.icon), name: project.name, line: tallyText(t, project.subtree),
+          key: project.id, project, name: project.name, line: tallyText(t, project.subtree),
           attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
         })))))
 
