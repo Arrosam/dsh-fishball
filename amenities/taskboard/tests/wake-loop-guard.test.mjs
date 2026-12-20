@@ -32,6 +32,11 @@
 // | WLG-RG-06/07  | EP (review 4)              | a Send back / Reopen instruction reaching the auto-block: the card quotes the     |
 // |               |                            | owner's own words only, never the notice wording                                  |
 // | WLG-EP-02     | EP (review 5)              | the count-1 strengthened line says "if this wake also ends"                       |
+// | WLG-M1-01     | state transition (M1)      | a reopened running procedure's task: strengthened follow-up keeps the instruction, |
+// |               |                            | offers only step work and drop, never blocked/review/done; never auto-blocked      |
+// | WLG-M2-01     | state transition (M2)      | a passed deadline across a turn-end reschedule before its timer ran still fires;  |
+// |               |                            | a later deadline fires only once it passes                                         |
+// | WLG-M2-02/03  | BVA (M2)                   | paused board / hard cap: no follow-up and no zero-delay timer re-arming           |
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addTasks } from '../src/board.js'
@@ -618,3 +623,189 @@ for (const { row, label, words, notice, instruct } of INSTRUCTED) {
     assert.equal(questions.list().filter((card) => card.cardId === hook.requestId).length, 1, 'the card is listed')
   })
 }
+
+// ------------------------------------------------- FIX-WAKELOOP M1/M2 regressions (the lead's review, 2026-12-20)
+
+/** Test data: the owner's Reopen instruction on a running procedure's task. */
+const REOPEN_WORDS = 'fbtest wlg reopen and finish S1 first'
+/** M1 oracle: the moves legal for a running procedure's own task, and the ones it must never be offered. */
+const PARENT = Object.freeze({
+  step: 'taskboard_step', start: 'taskId and stepId', drop: 'status "dropped"',
+  never: Object.freeze(['status "blocked"', '"awaiting_review"', 'status "done"']),
+  stops: 'stops',
+})
+/** The entry of taskId in a presented notice: its "- Task <id>" line and the indented lines under it. */
+function entryOf(text, taskId) {
+  const lines = String(text).split('\n')
+  const start = lines.findIndex((line) => line.startsWith('- ') && line.includes(taskId))
+  if (start < 0) return ''
+  const end = lines.findIndex((line, i) => i > start && !/^\s/.test(line))
+  return lines.slice(start, end < 0 ? undefined : end).join('\n')
+}
+
+test('WLG-M1-01 (Default Project, procedure parent): a running procedure\'s task the owner closed and reopened with an instruction, answered by main\'s completed turn without a change (count 1), is followed up once its backoff passes with the instruction repeated, the strengthened line with its count, and only the moves legal for it (step work, dropping the whole task; never blocked, awaiting_review or done, no promised question card); a second ineffective answer never blocks the parent', async (t) => {
+  const w = await openTb2b(t)
+  const questions = feedbackProvider(t, w)
+  const id = await w.add(P_DEFAULT, TB2B.title('wlg procedure parent'), { procedure: TEST.procedure })
+  await w.tick()
+  const dropped = await w.drop(id)
+  assert.equal(dropped?.ok, true, 'precondition: the owner closed it: ' + json(dropped))
+  await w.tick()
+  const reopened = await w.reopen(id, REOPEN_WORDS)
+  assert.equal(reopened?.ok, true, 'precondition: the owner reopened it with an instruction: ' + json(reopened))
+  await w.tick()
+  const steps = () => w.task(id).procedure.stages.flatMap((stage) => stage.steps)
+  assert.ok(w.task(id).status === STATUS.inProgress && steps().some((step) => step.status === STATUS.inProgress), 'precondition: a running procedure: ' + json(w.task(id)))
+  const f = { w, id, unitId: id, project: P_DEFAULT }
+  const first = await idleTurn(f)
+  assert.equal(countOf(w, id), 1, 'the task-level unit counts one ineffective answer: ' + json(w.doc().wakes[id]))
+  const text = await backoffFollowUp(f, 1, first.judgedAt)
+  // (a) the standing instruction is still repeated.
+  assert.ok(text.includes(REOPEN_WORDS), '(a) the follow-up repeats the owner\'s instruction: ' + text)
+  // (b) the strengthened line with its count, in the parent's own entry.
+  const entry = entryOf(text, id)
+  const lines = stillLines(entry)
+  assert.equal(lines.length, 1, '(b) the parent\'s entry carries one strengthened line: ' + text)
+  assert.ok(lines[0].includes(' ' + GUARD.promptAfter + ' turn'), '(b) the line names the count ' + GUARD.promptAfter + ': ' + lines[0])
+  // (c) only the moves legal for a running procedure's task.
+  const options = optionLines(entry)
+  assert.ok(options.length >= 2, '(c) the entry lists its options: ' + entry)
+  assert.ok(options.some((line) => line.includes(PARENT.step) && line.includes(PARENT.start)), '(c) step work is offered (taskboard_step, a start with taskId and stepId): ' + json(options))
+  assert.ok(options.some((line) => line.includes(PARENT.drop)), '(c) dropping the whole task is offered: ' + json(options))
+  for (const move of PARENT.never) assert.ok(!entry.includes(move), '(c) the parent is never offered ' + move + ': ' + entry)
+  assert.ok(!lines[0].includes(STILL.card) && !lines[0].includes(STILL.hook), '(c) no promised self-block on a question card: ' + lines[0])
+  assert.ok(lines[0].includes(PARENT.stops), '(c) it says the board wakes less often and then stops: ' + lines[0])
+  // The parent cannot be blocked: a second ineffective answer leaves it unblocked with no card.
+  const second = await idleTurn(f)
+  assert.equal(countOf(w, id), GUARD.blockAfter, 'precondition: the parent\'s second ineffective answer: ' + json(w.doc().wakes[id]))
+  const parentBlocked = () => w.task(id).status === STATUS.blocked || w.task(id).block !== undefined
+  assert.ok(!parentBlocked(), 'the board never blocks the procedure\'s task itself: ' + json(w.task(id)))
+  assert.deepEqual(questions.list(), [], 'no stall question card for the parent: ' + json(questions.list()))
+  assert.ok(!second.facts.info.some(({ event }) => JSON.stringify(event).includes('itself')), 'no "the board blocked it" notice: ' + json(second.facts.info))
+  await w.tick(delayAfter(GUARD.blockAfter) + 1)
+  assert.ok(!parentBlocked(), 'still not blocked once its next backoff passed: ' + json(w.task(id)))
+  assert.deepEqual(questions.list(), [], 'and still no card')
+})
+
+/** Test data: a main turn-end seq above every turn end the world's own stop() numbered; the clock's timer steps (ms). */
+const RACE = Object.freeze({ seq: 1_000, gap: 60_000, step: 10_000, window: 40 })
+/**
+ * M2 harness: node's mock timers stand for the scheduler's setTimeout, so its timers run only when the test ticks them;
+ * w.advance moves the board clock alone. Answers every delay armed through setTimeout from then on.
+ */
+function mockedTimers(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const delays = []
+  const mocked = globalThis.setTimeout
+  globalThis.setTimeout = (fn, ms, ...rest) => { delays.push(ms); return mocked(fn, ms, ...rest) }
+  t.after(() => { globalThis.setTimeout = mocked })
+  return delays
+}
+/** Let ms pass on both clocks in steps, running only the timers that fall due (no evaluation of the test's own). */
+async function elapse(t, w, ms) {
+  for (let left = ms; left > 0; left -= RACE.step) {
+    const step = Math.min(left, RACE.step)
+    w.advance(step)
+    t.mock.timers.tick(step)
+    await w.flush()
+  }
+}
+/** One Default task woken, admitted and answered by main's completed turn without a change; answers its due time. */
+async function stalledDefault(w, label) {
+  const id = await w.add(P_DEFAULT, TB2B.title('wlg ' + label))
+  await w.tick()
+  const f = { w, id, unitId: id, project: P_DEFAULT }
+  const { judgedAt } = await idleTurn(f)
+  assert.equal(countOf(w, id), 1, 'precondition: ' + label + ' backs off: ' + json(w.doc().wakes[id]))
+  const due = judgedAt + delayAfter(1)
+  const stall = stallOf(w, id)
+  if (stall?.dueAt !== undefined) assert.equal(stall.dueAt, due, 'precondition: ' + label + '\'s deadline: ' + json(stall))
+  return { ...f, due }
+}
+/**
+ * The race's interleaving: the board clock moves by ms right after the store's next commit settles, i.e. after a turn
+ * end's derive read the clock and before that evaluation reschedules the timer (wall time passing during its awaits).
+ */
+function advanceAfterNextCommit(w, ms) {
+  let armed = true
+  const stop = w.store.onChange(() => {
+    if (!armed) return
+    armed = false
+    w.advance(ms)
+  })
+  return () => { stop?.(); return !armed }
+}
+/** The zero-delay timers armed since index mark. */
+const zeroDelays = (delays, mark) => delays.slice(mark).filter((ms) => ms === 0 || ms === undefined).length
+
+test('WLG-M2-01 (Default Project, deadline across a reschedule): A and B back off with different deadlines; the clock passes A\'s deadline before A\'s timer ran and a main turn-end fact reschedules: A\'s follow-up is still queued by the scheduler\'s own timer with no other event, B is not followed up before its deadline and is after it', async (t) => {
+  mockedTimers(t)
+  const w = await openTb2b(t)
+  const a = await stalledDefault(w, 'deadline A')
+  await w.tick(RACE.gap)
+  const b = await stalledDefault(w, 'deadline B')
+  assert.ok(b.due > a.due, 'test data: B is due later than A: ' + json([a.due, b.due]))
+  const mark = w.mark()
+  // The race: a main turn-end fact derives 1 ms before A's deadline, the clock passes the deadline before that
+  // evaluation reschedules, and A's pending timer has not run (the mock timers stand still).
+  w.advance(a.due - 1 - w.now())
+  // A third task woken and admitted now gives that turn end something to judge, so its derive commits.
+  const c = await w.add(P_DEFAULT, TB2B.title('wlg deadline C'))
+  await w.flush()
+  assert.equal(handedFor(w, mark, c).length, 1, 'precondition: C\'s wake was admitted: ' + json(w.since(mark).projectHanded))
+  const moved = advanceAfterNextCommit(w, 2)
+  await w.scheduler.evaluate({ sessionId: TB2B.main, seq: RACE.seq, outcome: LANE.outcome.completed })
+  assert.equal(moved(), true, 'precondition: the turn end committed (its derive ran) and the clock moved after it')
+  await w.flush()
+  assert.ok(w.now() > a.due, 'test data: A\'s deadline passed during the reschedule: ' + json([w.now(), a.due]))
+  assert.deepEqual(factsFor(w, mark, a.id).waking, [], 'precondition: the turn end (derived before the deadline) did not follow A up itself')
+  await elapse(t, w, 1)
+  assert.equal(factsFor(w, mark, a.id).waking.length, 1, 'A\'s follow-up was queued by the pending timer: ' + json(w.since(mark).projectCalls))
+  assert.ok(w.now() < b.due, 'test data: still before B\'s deadline')
+  assert.deepEqual(factsFor(w, mark, b.id).waking, [], 'B is not followed up before its deadline')
+  await elapse(t, w, b.due - 1 - w.now())
+  assert.deepEqual(factsFor(w, mark, b.id).waking, [], 'B is not followed up 1 ms before its deadline')
+  await elapse(t, w, 2)
+  assert.equal(factsFor(w, mark, b.id).waking.length, 1, 'B is followed up once its deadline passed: ' + json(w.since(mark).projectCalls))
+  assert.equal(factsFor(w, mark, a.id).waking.length, 1, 'A was followed up once only')
+})
+
+test('WLG-M2-02 (no zero-delay spin while paused): a stalled task whose deadline passes while main\'s Stop pauses the board is not followed up, and over a long window the scheduler arms at most one zero-delay timer', async (t) => {
+  const delays = mockedTimers(t)
+  const w = await openTb2b(t)
+  const a = await stalledDefault(w, 'paused spin')
+  await w.scheduler.evaluate({ sessionId: TB2B.main, seq: RACE.seq, outcome: LANE.outcome.stopped })
+  await w.flush()
+  assert.ok(w.doc().paused, 'precondition: main\'s Stop pauses the board: ' + json(w.doc().paused))
+  const mark = w.mark()
+  const armed = delays.length
+  w.advance(a.due + 1 - w.now())
+  for (let i = 0; i < RACE.window; i += 1) await elapse(t, w, RACE.step)
+  assert.deepEqual(factsFor(w, mark, a.id).waking, [], 'no follow-up while paused')
+  assert.ok(zeroDelays(delays, armed) <= 1, 'no zero-delay re-arming while paused: ' + json(delays.slice(armed)))
+})
+
+test('WLG-M2-03 (no zero-delay spin at the hard cap): an unarmed watching task at ' + GUARD.maxIneffective + ' ineffective answers is not followed up, and over a long window the scheduler arms at most one zero-delay timer', async (t) => {
+  const delays = mockedTimers(t)
+  const w = await openTb2b(t)
+  const { result } = await w.store.change((doc) => {
+    const seeded = seedLegacyWatching(doc, { ...WORK_BRIEF, title: TB2B.title('wlg capped spin') }, { at: w.now(), newId: w.newId, maxOpen: TB2B.caps.openTasks })
+    return { doc: seeded.doc, task: seeded.task }
+  })
+  const id = result.task.id
+  await w.tick()
+  const f = { w, id, unitId: id, project: P_DEFAULT }
+  for (let n = 1; n < GUARD.maxIneffective; n += 1) {
+    const turn = await idleTurn(f)
+    await backoffFollowUp(f, n, turn.judgedAt)
+  }
+  await idleTurn(f)
+  assert.equal(countOf(w, id), GUARD.maxIneffective, 'precondition: the hard cap')
+  const mark = w.mark()
+  const armed = delays.length
+  for (let i = 0; i < RACE.window; i += 1) await elapse(t, w, RACE.step)
+  w.advance(TEST.hours)
+  for (let i = 0; i < RACE.window; i += 1) await elapse(t, w, RACE.step)
+  assert.deepEqual(factsFor(w, mark, id).waking, [], 'no follow-up at the cap')
+  assert.ok(zeroDelays(delays, armed) <= 1, 'no zero-delay re-arming at the cap: ' + json(delays.slice(armed)))
+})
