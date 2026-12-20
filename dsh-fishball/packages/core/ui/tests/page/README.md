@@ -11,7 +11,7 @@ public shape. Rows skip (never fail) where no Chromium can start. Entry file: `.
 | Rows | Technique | What is observed |
 | --- | --- | --- |
 | LITE-UC-01, LITE-EP-01…07, LITE-BVA-01/02, LITE-DT-01…09, LITE-ST-01…03 | UC, EP, BVA, DT, ST | the shortcut reconciliation gate: the session/workspace commands remapped through `ctx.shortcuts.edit` only (current revision, serialized, idempotent, honest on every failure), the protected marker, no timer, no direct storage write, main storage byte-identical; `sidebar.left.toggle` left native (MULTI-3) |
-| LITE-UC-02, LITE-ST-04, B3-* | UC, ST, DT | native Settings stays reachable; the one explicit return to the manager; never corrective navigation; the page's status and Retry (its `sidebar.footer.action` entry) honest about a rejected open |
+| LITE-UC-02, LITE-ST-04, B3-* | UC, ST, DT | native Settings stays reachable; the one explicit return to the manager; never corrective navigation; the page's status and Retry (the Project sessions list's main row, which replaced the `sidebar.footer.action` entry) honest about a rejected open |
 | LITE-EP-08…12, LITE-EP-14 | EP | the launchers that leave the session (label-matched New session, Branch, Choose workspace, the session-hierarchy nav, the hero picker) unreachable by pointer, Tab and keys; the workspace browser occupied; harmless contributions kept; the frame guard on transcript links |
 
 MULTI-3 re-baselines (the old rows asserted the pre-MULTI-3 page): `sidebar.left.toggle` is no longer
