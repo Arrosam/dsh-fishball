@@ -66,9 +66,14 @@ export const TARGET_SESSIONS = Object.freeze({
 })
 
 /**
- * A volatile offer to a target (offer.js): the tool's one argument (K1 `set_access_url({url})`).
+ * A volatile offer to a target (offer.js): each offer's tool takes one argument, named here by the
+ * offer's kind (`runtime.offers`): the quick access URL (K1 `set_access_url({url})`) and main's
+ * self-drawn icon (embed-UI `identity.set({icon})`, amenities/taskboard/docs/project-icon.md).
  */
-export const OFFER = Object.freeze({ argument: 'url' })
+export const OFFER = Object.freeze({
+  kind: Object.freeze({ quickAccess: 'quickAccess', mainIcon: 'mainIcon' }),
+  argument: Object.freeze({ quickAccess: 'url', mainIcon: 'icon' }),
+})
 
 /** The target routes' own HTTP words (the statuses and the unavailable code are `SEAM_TARGETS.http`). */
 export const TARGET_HTTP = Object.freeze({

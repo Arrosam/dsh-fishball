@@ -41,6 +41,8 @@
  *   setup ledger `registerProjectSetup`, `fishballInstance.projectSessions`, the board's Project handoff port, Project card
  *   scope/issuer types and the exact `fishball-project-message` source (below). Runtime values: `constants.js` `PROJECT_SESSION`,
  *   `PROJECT_BRIEF`, `PROJECT_REFUSAL`, `PROJECT_MESSAGE`, `PROJECT_CARD`.
+ * - Main identity (project icon, 2026-12-20; amenities/taskboard/docs/project-icon.md): `fishballInstance.mainIcon`,
+ *   the board's latest p_default self-drawn icon (below).
  */
 export type {
   FishballInstanceEvents, InterceptRegistration, InterceptHandler, InterceptControl, InterceptedEvent,
@@ -122,6 +124,14 @@ export interface FishballInstance extends FishballTargetBound {
    * Project board producer may call it (its traced caller must be the board producer, else `wake-invalid`).
    */
   readonly projectSessions?: FishballProjectSessions
+  /**
+   * Additive in v2 (project icon): the task board sets main's (p_default's) self-drawn icon whenever its
+   * `drawnIcon`, `iconColor` or `iconRevision` change and on attach. Core keeps the latest value in memory,
+   * reports it as the page stream `strip` frame's `mainIcon` (null when none) and offers it to every connected
+   * target through embed-UI's `identity.set({icon: {drawnIcon, iconColor, revision} | null})`, withheld from the
+   * model. A value without `drawnIcon` is none; a malformed value is ignored. Absent on an older core: skip it.
+   */
+  readonly mainIcon?: { set(value: MainIcon | null): void }
   /**
    * Additive in v2 (C04, C07, DESIGN §41.2): the board's task question cards.
    * - `isOpen` (C04): answers whether question `questionId` of card `cardId` still waits in the owner's deck for
@@ -269,6 +279,13 @@ export interface FishballInstance extends FishballTargetBound {
      */
     mountWork(tools: { register(definition: TaskToolDefinition): () => void }): () => void
   }
+}
+
+/** Main's self-drawn icon as the board stores it on p_default (amenities/taskboard/docs/project-icon.md). */
+export interface MainIcon {
+  readonly drawnIcon?: { readonly viewBox: readonly [number, number, number, number]; readonly shapes: readonly { readonly tag: string; readonly attrs: { readonly [name: string]: string } }[] } | null
+  readonly iconColor?: 'blue' | 'amber' | 'violet' | 'mint' | null
+  readonly iconRevision?: number
 }
 
 /** One card's part of `taskCards.withdrawTask`: its question ids by what they are now (as `ask_user_withdraw` reports). */

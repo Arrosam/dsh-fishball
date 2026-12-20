@@ -279,3 +279,13 @@ the target-bound permission `AskCard`, `AskCardAnswer`, `ui.asks`, the answer ro
 `APPROVAL.argumentsStatus`, `APPROVAL.refusal` and `APPROVAL.decision.escalate` are removed; the
 answer route takes `{cardId, answers}` only. See
 [DESIGN](<../../../DESIGN.md#managed-session-questions-and-plan-reviews-stay-with-fishball-2026-11-30>).
+
+## Main identity (project icon, additive, 2026-12-20)
+
+`fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` (`index.d.ts` `MainIcon`): the task
+board's latest self-drawn icon of main (p_default), set on each change and on attach. Core keeps it in
+memory only, reports it as the page stream `strip` frame's `mainIcon` (null when none) and offers it to
+every connected target through embed-UI's contributed `embed-ui.identity.set({icon: {drawnIcon, iconColor,
+revision} | null})`, on connect, on each tools list and on change, like `set_access_url`; the tool is
+withheld from the model and the operation-scoped bridge. A value without `drawnIcon` is none; a malformed
+value is ignored. See [the contract](<../../../../amenities/taskboard/docs/project-icon.md>).

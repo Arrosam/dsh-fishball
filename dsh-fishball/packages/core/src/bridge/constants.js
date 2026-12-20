@@ -38,9 +38,14 @@ const EMBED_UI_NAMESPACE = NAMESPACE.aliases['dsh-connector-ui']
 /**
  * The local names of embed-UI's contributed tools core names (dsh-connector `src/ui/constants.js`
  * `UI_TOOL`): the attention tool X8 calls (§13.6) and the notify tool the persona tells Fishball
- * to use when it is offered (DESIGN §32). Embed-UI registers them under its namespace.
+ * to use when it is offered (DESIGN §32), and the identity tool core offers main's self-drawn icon
+ * through (targets/offer.js; amenities/taskboard/docs/project-icon.md). Embed-UI registers them
+ * under its namespace.
  */
-const EMBED_UI_TOOL = Object.freeze({ attention: 'attention.signal' })
+const EMBED_UI_TOOL = Object.freeze({ attention: 'attention.signal', identity: 'identity.set' })
+
+/** embed-UI's contributed identity tool, as the link lists it (core's own offer, never the model's). */
+const IDENTITY_TOOL = EMBED_UI_NAMESPACE + NAMESPACE.separator + EMBED_UI_TOOL.identity
 
 export const FACADE = Object.freeze({
   /** The link's public members the façade uses (O4: nothing else of `src/link/`). */
@@ -50,10 +55,11 @@ export const FACADE = Object.freeze({
    * pending). `inbox_poll` / `inbox_ack` belong to the link and core's acceptance ledger: a model
    * ack would remove an event the ledger never accepted (R-INT-08). `pair` / `set_name` belong to
    * the pairing module (F-PAIR). `set_access_url` is core's own settings offer
-   * (src/targets/offer.js). The model offer separately excludes light-only attention; these
-   * names are withheld from both the model and the operation-scoped bridge.
+   * (src/targets/offer.js), and so is embed-UI's `identity.set` (main's self-drawn icon). The
+   * model offer separately excludes light-only attention; these names are withheld from both the
+   * model and the operation-scoped bridge.
    */
-  withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName, TOOL.setAccessUrl]),
+  withheld: Object.freeze([TOOL.inboxPoll, TOOL.inboxAck, TOOL.pair, TOOL.setName, TOOL.setAccessUrl, IDENTITY_TOOL]),
   /**
    * The manager→session sends the X19 send gate judges (instance-extension-points §2.5): each
    * connector tool with the operation name the gate is asked with (`X19_OPERATION`).
@@ -67,6 +73,8 @@ export const FACADE = Object.freeze({
   sessionArgument: 'sessionId',
   /** embed-UI's contributed attention tool (design §13.6), as the link lists it. */
   attentionTool: EMBED_UI_NAMESPACE + NAMESPACE.separator + EMBED_UI_TOOL.attention,
+  /** embed-UI's contributed identity tool (main's self-drawn icon offer, targets/offer.js). */
+  identityTool: IDENTITY_TOOL,
   /** embed-UI's contributed notify tool (DESIGN §32), as the link lists it; the façade offers it as any contributed tool. */
   notifyTool: NOTIFY_TOOL,
   /** X8's one input key (§3.1: exactly `{important: boolean}`). */

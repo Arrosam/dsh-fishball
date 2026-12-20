@@ -41,7 +41,8 @@
  * target reconnects the parent; a change of this DSH's default model (`agentDefaultModel`, which
  * Fishball follows instead of keeping a model setting) is applied to the live manager and to every
  * open task Session after its current turn (S07, manager/task-model.js); a change of the quick access
- * URL is offered to every target, the parent included (targets/offer.js).
+ * URL is offered to every target, the parent included (targets/offer.js), and so is each change of
+ * main's self-drawn icon the board sets (`mainIcon`, main-icon/index.js).
  */
 import path from 'node:path'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
@@ -87,8 +88,9 @@ import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-session
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
+import { createMainIcon, MAIN_ICON } from '../main-icon/index.js'
 import { STATUS_MODEL, createStatus } from '../status/index.js'
-import { TARGET_LOG } from '../targets/constants.js'
+import { OFFER, TARGET_LOG } from '../targets/constants.js'
 import { createTargets } from '../targets/index.js'
 import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
@@ -842,11 +844,14 @@ export async function apply(ctx, config) {
   // poll only while a page watches it (targets/sessions.js).
   const page = createPageStream(ctx, logger)
   ctx.effect(() => () => page.dispose())
+  // Main's self-drawn icon, before the targets, which offer it to every connector (main-icon/index.js).
+  const mainIcon = createMainIcon()
   targets = createTargets(ctx, {
-    tables: targetTables, identityRecords: records, events, recovered: recovery.promise, bridgeOptions, watch: page,
+    tables: targetTables, identityRecords: records, events, recovered: recovery.promise, bridgeOptions, watch: page, mainIcon,
     settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl') },
     logger: ctx.logger(TARGET_LOG.name),
   })
+  ctx.effect(() => mainIcon.onChange(() => targets.offerChanged(OFFER.kind.mainIcon)))
   /** W01: a task scope's work-session tools of every target, each registered through the bound-task guard (S02). */
   function mountWork(tools) {
     // Checked here: a later per-tool failure would only be logged, leaving the task scope silently without tools.
@@ -1114,6 +1119,8 @@ export async function apply(ctx, config) {
     attention: targets.targetBound.attention,
     // Additive in apiVersion 2: the page stream's topic registry (SEAM_PAGE_STREAM.member).
     [SEAM_PAGE_STREAM.member]: Object.freeze({ register: page.register }),
+    // Additive in apiVersion 2 (project icon): the board sets main's self-drawn icon (contracts `mainIcon`).
+    [MAIN_ICON.member]: Object.freeze({ set: mainIcon.set }),
     [UI_SEAM.member]: Object.freeze({
       managerSessionId: () => session.sessionId(),
       [SEAM_TARGETS.member]: targets.service,
@@ -1124,7 +1131,7 @@ export async function apply(ctx, config) {
   // Before app ready, converge the parent's epoch so the hosted attach cannot probe a record
   // core is about to retire (the instance waits for childReadiness).
   await targets.settled()
-  const status = createStatus(ctx, { targets: targets.service, brand: () => setting('brandStyle') })
+  const status = createStatus(ctx, { targets: targets.service, brand: () => setting('brandStyle'), mainIcon })
 
   // 6. routes. Without DSH's web listener there is no web callback; Connect then uses the loopback one.
   const webServer = ctx.get(MAIN.webServer)

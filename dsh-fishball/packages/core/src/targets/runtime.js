@@ -36,8 +36,8 @@ const ORIGIN = TARGETS.toolName.origin
  * @param {Promise<void>} options.recovered settles once the ledger's recovery ran
  * @param {object} options.bridgeOptions the façade's shared options (logger, attachments, imagesSupported, toolText, guard, markerKey)
  * @param {(serverName: string) => void} options.onServerName the link discovered a (new) server name
- * @param {Object<string, {tool: string, value: () => string | null}>} [options.offers] this epoch's volatile
- *   offers by kind (offer.js): `quickAccess` to every target
+ * @param {Object<string, {tool: string, argument: string, value: () => unknown}>} [options.offers] this epoch's
+ *   volatile offers by kind (offer.js, `OFFER.kind`): `quickAccess` and `mainIcon` to every target
  * @param {object} [options.watch] whether a Fishball page watches (targets/index.js `deps.watch`)
  */
 export function createTargetRuntime(ctx, options) {
@@ -65,7 +65,7 @@ export function createTargetRuntime(ctx, options) {
   // The volatile offers of this epoch (offer.js), each sent on connect, on a tools list and on its
   // setting's change (`announce`).
   const offers = Object.freeze(Object.fromEntries(Object.entries(offerSpecs)
-    .map(([kind, { tool, value }]) => [kind, createOffer(link, { tool, value, isRetired })])))
+    .map(([kind, { tool, argument, value }]) => [kind, createOffer(link, { tool, argument, value, isRetired })])))
   for (const offer of Object.values(offers)) disposers.push(offer.dispose)
 
   /** The naming of this epoch's façade (bridge/index.js header): target-qualified, binding-checked. */

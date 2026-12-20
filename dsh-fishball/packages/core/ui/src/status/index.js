@@ -98,8 +98,9 @@ function targetView(target, text, lang, timeZone) {
  * @param {string} [lang] `en` or `zh`; any other value draws `en`
  * @param {string} [timeZone] the reader's IANA time zone (pairing last-seen times)
  * @returns {{on: boolean, title: string, empty: string | null, notices: ReadonlyArray<{kind: string, text: string}>,
- *   targets: ReadonlyArray<object>, words: object, brandStyle: string}} `words` holds the sidebar's own
- *   labels in `lang`; `brandStyle` is `SEAM_BRAND`'s normalized logo theme for the brand part
+ *   targets: ReadonlyArray<object>, words: object, brandStyle: string, mainIcon: object | null}} `words` holds the
+ *   sidebar's own labels in `lang`; `brandStyle` is `SEAM_BRAND`'s normalized logo theme for the brand part;
+ *   `mainIcon` is core's `{drawnIcon, iconColor, iconRevision}` of main, or null
  */
 export function targetsView(snapshot, lang = STATUS_DEFAULT_LANG, timeZone = undefined) {
   const text = STATUS_TEXT[lang] ?? STATUS_TEXT[STATUS_DEFAULT_LANG]
@@ -123,5 +124,8 @@ export function targetsView(snapshot, lang = STATUS_DEFAULT_LANG, timeZone = und
     // same strip stream. With Fishball off there is no core setting to report, so the view draws the
     // default; an absent/unknown stored word does too, and the seam's words are the only accepted ones.
     brandStyle: on && Object.values(SEAM_BRAND.style).includes(snapshot?.brand?.style) ? snapshot.brand.style : SEAM_BRAND.default,
+    // Main's self-drawn icon as core reports it (amenities/taskboard/docs/project-icon.md), null when
+    // none or with Fishball off. Passed on as is: every drawer whitelists it before creating SVG nodes.
+    mainIcon: on ? snapshot.mainIcon ?? null : null,
   })
 }

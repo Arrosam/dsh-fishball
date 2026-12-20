@@ -1,0 +1,13 @@
+/**
+ * Values of main's self-drawn icon in core (amenities/taskboard/docs/project-icon.md "Main identity to
+ * core and the connector"). The taskboard owns the icon and its strict SVG rules; core only keeps the
+ * latest value it was given, so these are the shape checks it applies before keeping one.
+ */
+export const MAIN_ICON = Object.freeze({
+  /** `fishballInstance.mainIcon` (contracts index.d.ts `FishballInstance.mainIcon`). */
+  member: 'mainIcon',
+  /** The fields a value may carry (p_default's three); any other key makes it malformed. */
+  fields: Object.freeze(['drawnIcon', 'iconColor', 'iconRevision']),
+  /** A drawn icon's `viewBox`: `[minX, minY, size, size]`. */
+  viewBoxLength: 4,
+})

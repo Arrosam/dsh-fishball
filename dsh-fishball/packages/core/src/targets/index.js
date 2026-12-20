@@ -31,13 +31,14 @@
  */
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { CONNECT, HOSTED_IMPORT, LINK, MCP, TARGETS } from '../../contracts/constants.js'
+import { FACADE } from '../bridge/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { generateToken } from '../identity/identity.js'
 import { checkTarget, emitIsolated, subscribe } from '../link/index.js'
 import { BEGIN_VIA } from '../link/connect.js'
 import { clearStaleParentCredentials, credentialNames, forgetCredentials } from '../link/credentials.js'
 import { stripLine } from '../status/line.js'
-import { TARGET_LOG } from './constants.js'
+import { OFFER, TARGET_LOG } from './constants.js'
 import { allocateSuffix, resolvedName } from './names.js'
 import { createTargetRuntime } from './runtime.js'
 import { createBindings } from './store.js'
@@ -85,12 +86,14 @@ function instanceOf(ctx) {
  * @param {object} deps.events the interception service (events/index.js): `intake`, `retire`, `sweepSoon`
  * @param {Promise<void>} deps.recovered settles once the ledger's recovery ran
  * @param {object} deps.settings `{clientId, clientMetadataUrl, name, quickAccessUrl?}` live reads of core's settings
+ * @param {{offered(): object | null}} [deps.mainIcon] main's self-drawn icon as embed-UI's `identity.set` takes it
+ *   (main-icon/index.js); offered to every target, the parent included. Without it no such offer is made.
  * @param {object} deps.bridgeOptions the façade options every target shares
  * @param {{watching(): boolean, onWatch(fn: (watching: boolean) => void): () => void}} [deps.watch] whether a
  *   Fishball page watches (core's page stream): each target's running sessions poll only then
  * @param {{warn: Function}} [deps.logger]
  */
-export function createTargets(ctx, { tables, identityRecords, events, recovered, settings, bridgeOptions, watch, logger }) {
+export function createTargets(ctx, { tables, identityRecords, events, recovered, settings, mainIcon, bridgeOptions, watch, logger }) {
   const listeners = new Set()
   const runtimes = new Map()
   const mounts = new Set()
@@ -161,11 +164,13 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
 
   /**
    * The volatile offers of one target (offer.js): the quick access URL to every target, the parent
-   * included, whose sidebar Fishball entry frames it (docs/design/single-sidebar-url). An offer whose
-   * setting reader is not given is not made.
+   * included, whose sidebar Fishball entry frames it (docs/design/single-sidebar-url), and main's
+   * self-drawn icon to every target (amenities/taskboard/docs/project-icon.md). An offer whose
+   * reader is not given is not made.
    */
   const offersOf = () => Object.freeze({
-    ...(settings.quickAccessUrl && { quickAccess: { tool: MCP.tools.setAccessUrl, value: () => settings.quickAccessUrl()?.trim() || null } }),
+    ...(settings.quickAccessUrl && { [OFFER.kind.quickAccess]: { tool: MCP.tools.setAccessUrl, argument: OFFER.argument.quickAccess, value: () => settings.quickAccessUrl()?.trim() || null } }),
+    ...(mainIcon && { [OFFER.kind.mainIcon]: { tool: FACADE.identityTool, argument: OFFER.argument.mainIcon, value: mainIcon.offered } }),
   })
 
   function startRuntime(record) {
@@ -468,6 +473,11 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     }
   }
 
+  /** Sends the offer of `kind` (`OFFER.kind`) again to every target whose value changed (offer.js `announce`). */
+  function offerChanged(kind) {
+    for (const runtime of runtimes.values()) runtime.offers[kind]?.announce()
+  }
+
   /**
    * Core's settings changed (main/index.js): `link` (the client metadata URL or `identity.id`)
    * reconnects every link, `name` asks every pairing to send it, `quickAccess` offers
@@ -479,8 +489,8 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     for (const runtime of runtimes.values()) {
       if (link) runtime.reconnect()
       if (name) void runtime.pairing.nameChanged()
-      if (quickAccess) runtime.offers.quickAccess?.announce()
     }
+    if (quickAccess) offerChanged(OFFER.kind.quickAccess)
     refresh()
   }
 
@@ -499,6 +509,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     /** W01: every target's work-session tools into a task scope (bridge `mountWork`); `tools` registers through the S02 guard. */
     mountWork: (tools) => mountWith(tools, (bridge, into) => bridge.mountWork(into)),
     settingsChanged,
+    offerChanged,
     live: (source) => runtimeOf(source) !== undefined,
     callTool,
     toolName,
