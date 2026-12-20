@@ -240,7 +240,9 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:', archived: 'archived-projects', watch: 'watch:' }),
-        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
+        // tileHover: a Project tile's hover face, the main session's theme colour at 30% on the tile's own background
+        // (t_c2c8b057); no overlay element is stacked on it.
+        mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', tileHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
         /** The public hooks of the tab's markup (what tests and other parts may read). */
