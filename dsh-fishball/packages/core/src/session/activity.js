@@ -46,8 +46,11 @@ export function lastMessageProjection() {
     stateSchema: timeSchema,
     stateVersion: SESSION_ACTIVITY.stateVersion,
     init: () => null,
-    // An event that is not a new message keeps the same reference, so DSH does no downstream work.
-    apply: (state, event) => (SESSION_ACTIVITY.messageTypes.includes(event?.type) && event.surfaceOp === SESSION_ACTIVITY.append ? event.time : state),
+    // An event that is not a new message keeps the same reference, so DSH does no downstream work. A
+    // time that is not a finite number is never taken: DSH parses the view inside its event drive
+    // and its Host-wide control baseline, where a throw would break every Session's stream.
+    apply: (state, event) => (SESSION_ACTIVITY.messageTypes.includes(event?.type) && event.surfaceOp === SESSION_ACTIVITY.append
+      && Number.isFinite(event.time) ? event.time : state),
     wire: Object.freeze({ viewSchema: timeSchema, view: (state) => state }),
   })
 }

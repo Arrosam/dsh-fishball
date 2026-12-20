@@ -32,7 +32,8 @@ window.__ModuleLoader__.load({
       brandName: '[data-slot="sidebar.brand.name"]',
       buttonTag: 'button',
       settingsSlot: 'settings.launcher', settingsButton: 'fishball-settings-launcher',
-      // DSH's design-system Button for every page control (B4): the page draws no button of its own.
+      // DSH's design-system Button for every page control (B4). The one exception is the Project
+      // sessions list's rows (SIDEBAR), native buttons drawn as fishball-ui's target rows beside them.
       button: Object.freeze({ size: 'sm', variant: 'ghost' }),
       /**
        * UI-POLISH-F (the user: "我更乐意看到是按钮的图标"): the controls are DSH's own icons with the
@@ -216,9 +217,10 @@ window.__ModuleLoader__.load({
       pathSeparator: '/',
       /**
        * Core's last-message-time projection (src/session/activity.js SESSION_ACTIVITY.key), read
-       * from DSH's session list (`projectionsBySession`; its list rows drop plugin keys). `loaded`:
+       * from DSH's session list (`projectionsBySession`: only it carries each read's state). `loaded`:
        * the states of a finished read (DSH's SessionProjectionSnapshot), after which a session still
-       * without a value has no message.
+       * without a value has no message. A failed read is not asked again here: a read that keeps
+       * failing would otherwise loop with the list change it publishes; DSH reads again on reconnect.
        */
       activityKey: 'fishballLastMessageAt',
       loaded: Object.freeze(['ready', 'error', 'migration-required']),
@@ -230,7 +232,6 @@ window.__ModuleLoader__.load({
       /** Same names that even their full paths cannot tell apart are told apart by the id's tail. */
       shortIdChars: 8,
       nameJoin: ' · ',
-      icon: Object.freeze({ wide: 16, rail: 18 }),
       /** Calendar days back that still show a weekday; older times show a date (the design's 周四). */
       weekdayDays: 6,
       /** The Intl date formats of a row's time (activityLabel). */
@@ -3036,31 +3037,35 @@ window.__ModuleLoader__.load({
          * a row with its icon and name; in the rail and the bar the icon alone, named by `label`
          * (aria-label) and shown in DSH's Tooltip. `kind` is its `data-fishball-nav` hook.
          */
+        /** DSH's Tooltip naming a page control in the rail and the bar; off in the wide column, where the control shows its name. */
+        const railTooltip = (narrow, wide, label, child, props) => h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label, disabled: wide, ...props }, child)
         function PageControl({ wide, kind, label, Icon, shortcutKeys, className, controlRef, ...props }) {
           const narrow = useNarrow()
           const classes = [PAGE.css.iconButton, wide ? PAGE.css.row : PAGE.css.rail, className].filter(Boolean).join(' ')
           const button = h(Button, { ...PAGE.button, type: 'button', ...props, ref: controlRef, className: classes, [PAGE.navKind]: kind, 'aria-label': label },
             h(Icon, { size: wide ? PAGE.icon.wide : PAGE.icon.rail }), wide ? h('span', null, label) : null)
-          return h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label, shortcutKeys, disabled: wide }, button)
+          return railTooltip(narrow, wide, label, button, { shortcutKeys })
         }
         /**
          * One row of the Project sessions list (SIDEBAR), main or Project, drawn as fishball-ui's
          * target rows: in the wide column its icon, name and time or state word, with its full name
-         * as title; in the rail its icon alone, named by `title` (aria-label) in DSH's Tooltip.
+         * as title; in the rail its icon alone, named by `title` and its state word (`stateText`,
+         * aria-label) in DSH's Tooltip, so a disabled or unavailable row says why there too.
          * `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function SessionRow({ wide, kind, sessionId, projectId, name, title, icon, current, meta, state, disabled, navKind, rowRef, onClick }) {
+        function SessionRow({ wide, kind, sessionId, projectId, name, title, stateText, icon, current, meta, state, disabled, navKind, rowRef, onClick }) {
           const narrow = useNarrow()
           const { hook, css } = SIDEBAR
+          const label = stateText === undefined ? title : title + SIDEBAR.nameJoin + stateText
           const row = h('button', {
-            ref: rowRef, type: 'button', className: css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : title,
+            ref: rowRef, type: 'button', className: css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : label,
             'aria-current': current ? 'true' : undefined, [hook.kind]: kind, [hook.session]: sessionId ?? undefined, [hook.project]: projectId,
             [hook.state]: state, [PAGE.navKind]: navKind,
           },
           h('span', { className: css.icon, 'aria-hidden': 'true' }, icon),
           wide ? h('span', { className: css.name }, name) : null,
           wide ? meta : null)
-          return h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label: title, disabled: wide }, row)
+          return railTooltip(narrow, wide, label, row)
         }
         /** A row's trailing time (a `time` element) or state word, or null. */
         function rowMeta(text, at, now, state) {
@@ -3113,34 +3118,35 @@ window.__ModuleLoader__.load({
           return h('div', { ref: box, className: SIDEBAR.css.main },
             h(SessionRow, {
               wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
-              icon: h(Mark, { size: wide ? SIDEBAR.icon.wide : SIDEBAR.icon.rail }), meta: status === null ? rowMeta(text, at, now) : null,
+              icon: h(Mark, { size: wide ? PAGE.icon.wide : PAGE.icon.rail }), meta: status === null ? rowMeta(text, at, now) : null,
               onClick: () => session.back(),
             }),
             status === null ? null : h(React.Fragment, null,
               // The status's live region holds its whole sentence for assistive technology (visually
               // hidden); the wide row shows its short word, the rail its dot with the sentence in DSH's
               // Tooltip. The region is not focusable; Retry beside it is the control.
-              h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label: status.text, disabled: wide },
+              railTooltip(narrow, wide, status.text,
                 h('span', { className: PAGE.css.status, role: 'status', title: wide ? status.text : undefined, [PAGE.statusKind]: status.kind },
                   h(StateDot, { state: status.dot }), wide ? h('span', { 'aria-hidden': 'true' }, text.state[status.kind]) : null,
                   h('span', { className: PAGE.css.hidden }, status.text))),
               status.retry ? h(PageControl, { wide, kind: NAV.retry, label: text.retry, Icon: IconRefreshOutlineRegular, onClick: () => session.retry() }) : null))
         }
         /**
-         * One Project session's row. A row whose place changes (a newer message elsewhere) floats in
-         * where it lands (`floatIn`, none under reduced motion); `live` false while the times still
-         * load, so arriving times only set the first order. Pressing it opens that session through the
+         * One Project session's row. A row that moves up for a new message of its own floats in where
+         * it lands (`floatIn`, none under reduced motion); the rows it passes stay still, and `live`
+         * is false while the times still load, so arriving times only set the first order. Pressing it opens that session through the
          * page's own approval (openProjectSession); a refused open keeps the current view and marks
          * this row unavailable until it opens.
          */
-        function ProjectRow({ wide, text, row, name, index, live, current, at, now, unavailable }) {
+        function ProjectRow({ wide, text, row, name, live, current, at, now, unavailable }) {
           const ref = React.useRef(null)
-          useLiveChange(index, () => floatIn([ref.current]), { live })
+          useLiveChange(at, () => floatIn([ref.current]), { live })
           const active = row.status === SIDEBAR.status.active
           const state = !active ? row.status : unavailable ? SIDEBAR.unavailable : undefined
           return h(SessionRow, {
             wide, kind: SIDEBAR.kind.project, sessionId: row.sessionId, projectId: row.projectId, name, title: row.path, current,
-            icon: h(ProjectGlyph, { icon: row.icon, size: wide ? SIDEBAR.icon.wide : SIDEBAR.icon.rail }), meta: rowMeta(text, at, now, state), state,
+            stateText: state === undefined ? undefined : text.state[state],
+            icon: h(ProjectGlyph, { icon: row.icon, size: wide ? PAGE.icon.wide : PAGE.icon.rail }), meta: rowMeta(text, at, now, state), state,
             disabled: !active, rowRef: ref, onClick: () => openProject(row),
           })
         }
@@ -3186,7 +3192,8 @@ window.__ModuleLoader__.load({
           const projectTarget = useCell(approvedProject)
           const failed = useCell(unopened)
           // Read at each render, with no timer of its own (the page keeps none): any list change, a new
-          // message or a running state anywhere, redraws the labels against the current day.
+          // message or a running state anywhere, redraws the labels against the current day. Known
+          // limit: a sidebar with no change at all keeps a clock time past midnight until the next one.
           const now = Date.now()
           const root = React.useRef(null)
           useLanguageSwap(root)
@@ -3210,8 +3217,8 @@ window.__ModuleLoader__.load({
             h(MainRow, { wide, text, current: view === PAGE.view.main, at: activityOf(list, managerId), now }),
             wide && projects !== null && rows.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
             rows.length === 0 ? null : h('ul', { className: SIDEBAR.css.list },
-              ordered.map((row, index) => h('li', { key: row.sessionId }, h(ProjectRow, {
-                wide, text, row, name: names.get(row.sessionId), index, live, current: shown === row.sessionId,
+              ordered.map(row => h('li', { key: row.sessionId }, h(ProjectRow, {
+                wide, text, row, name: names.get(row.sessionId), live, current: shown === row.sessionId,
                 at: activityOf(list, row.sessionId), now, unavailable: failed.has(row.sessionId),
               })))))
         }

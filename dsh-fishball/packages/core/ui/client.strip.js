@@ -337,10 +337,13 @@ window.__ModuleLoader__.load({
       h(IconSlidersTwoOutlineRegular, { size: TARGETS_UI.icon }), label)
 
     function makeList(ctx, stream, kit, selected, presses, cardMotion) {
-      /** The targets view, with fishball-page's Project sessions below it when the page offers them. */
+      /**
+       * The targets view, with fishball-page's Project sessions below it when the page offers them.
+       * Always inside the same wrapper, so the service coming or going never remounts the targets.
+       */
       function withSessions(targets, props) {
         const Sessions = ctx.get?.(TARGETS_UI.pageView)?.[TARGETS_UI.sessions]
-        return typeof Sessions === 'function' ? h('div', { className: C.sidebar }, targets, h(Sessions, props)) : targets
+        return h('div', { className: C.sidebar }, targets, typeof Sessions === 'function' ? h(Sessions, props) : null)
       }
       return function FishballTargets({ wide, expandSidebar }) {
         const lang = kit.useLang(ctx)
