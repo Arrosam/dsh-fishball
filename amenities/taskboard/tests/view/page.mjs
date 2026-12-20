@@ -6,7 +6,7 @@ import { STAND_IN, iconProps } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3, V4 } from './constants.mjs'
+import { BOUND, FIXTURE, HARNESS, HOME, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, SHARE, TASKBOARD, V3, V4 } from './constants.mjs'
 
 export const project = (id, name, parent = null) => Object.freeze({ id, name, parent })
 export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
@@ -39,6 +39,7 @@ function projectEntries(projects, tasks) {
   const tally = (keep) => Object.fromEntries(V3.order.map((s) => [s, tasks.filter((t) => t.status === s && keep(t)).length]))
   return all.map((p) => ({
     id: p.id, name: p.name, parent_project_id: p.parent?.id ?? null, project_path: pathOf(p),
+    ...(p.projectSessionId ? { projectSessionId: p.projectSessionId, projectSessionStatus: p.projectSessionStatus ?? null } : {}),
     direct: tally((t) => t.project_id === p.id), subtree: tally((t) => within(p, byId.get(t.project_id))),
   }))
 }
@@ -171,6 +172,12 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       await page.settled()
     },
     folder: (id) => tab.byAttr(V3.hook.project, id)[0],
+    /**
+     * Open Project `id`'s board place. A Home tile of an open non-Default Project enters that Project's own Project session
+     * (taskboard-project-entry), so on main the page of such a root is reached in-board through a task row's Project path
+     * (a Home zone row, else its status's listing); when no open task of the chain has a row, its own Project session's
+     * board (rooted at that Project) is mounted instead. Default and archived roots still open from their tile.
+     */
     async openProject(id) {
       const byId = new Map((tab.view?.projects ?? []).map((p) => [p.id, p]))
       const chain = []
@@ -178,8 +185,47 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       if (chain.length === 0) throw new Error('no Project ' + id + ' in the last frame')
       const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
       if (home) await tab.press(home, 'Home')
-      if (!tab.folder(chain[0])) await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
-      for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
+      const root = byId.get(chain[0])
+      if (root.id === (tab.view?.defaultProjectId ?? V3.defaultId) || root.archived === true) {
+        if (!tab.folder(chain[0])) await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
+        for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
+        return
+      }
+      let reached = await tab.viaRowPath(chain)
+      if (reached < 0) {
+        if (typeof root.projectSessionId !== 'string') throw new Error('no in-board way into ' + root.id + ' on main: no open task row and no Project session')
+        await tab.remount(root.projectSessionId)
+        reached = 0
+      }
+      for (const step of chain.slice(reached + 1)) await tab.press(tab.folder(step), 'folder ' + step)
+    },
+    /** Back to main's Home: its crumb on main, else (a Project session's board has no Home) the tab remounted on main. */
+    async goHome() {
+      const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
+      if (home) return tab.press(home, 'Home')
+      if (tab.byAttr(HOME.hook.zone, HOME.zone.projects).length > 0) return undefined
+      return tab.remount(FIXTURE.manager)
+    },
+    /** From Home: press a task row's Project path into the deepest reachable level of `chain`; its index, or -1 when none. */
+    async viaRowPath(chain) {
+      const tasks = tab.view?.tasks ?? []
+      const levelOf = (taskId) => chain.indexOf(tasks.find((t) => t.id === taskId)?.project_id)
+      const pathIn = (row) => findAll([row], (n) => String(n.props?.className ?? '').split(/\s+/).includes(SHARE.css.rowPath))[0]
+      const best = () => tab.byAttr(HOME.hook.row).map((row) => ({ row, level: levelOf(String(row.props[HOME.hook.row])) }))
+        .filter((r) => r.level >= 0 && pathIn(r.row)).sort((a, b) => b.level - a.level)[0]
+      const enter = async (hit) => { await tab.press(pathIn(hit.row), 'row Project path'); return hit.level }
+      const atRest = best()
+      if (atRest) return enter(atRest)
+      const statuses = [...new Set(tasks.filter((t) => levelOf(t.id) >= 0).map((t) => t.status))].filter((s) => HOME.pulse.includes(s))
+      for (const status of statuses) {
+        const numeral = tab.byAttr(HOME.hook.pulse, status)[0]
+        if (!numeral) continue
+        await tab.press(numeral, status + ' numeral')
+        const listed = best()
+        if (listed) return enter(listed)
+        await tab.press(tab.byAttr(HOME.hook.pulse, status)[0], status + ' numeral again')
+      }
+      return -1
     },
     byAttr: (name, value, nodes = tree()) => findAll(nodes, (n) => has(n, name, value)),
     action: (name, nodes = tree()) => tab.byAttr(HOOK.action, name, nodes),

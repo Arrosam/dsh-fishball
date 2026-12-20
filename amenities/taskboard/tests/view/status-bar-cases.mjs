@@ -11,7 +11,9 @@ import { legendOf, motionProbe, norm, reducedMotion, sectionToggle, segments, sh
 const B = BAR.hook
 
 // ------------------------------------------------------------------------------- the fixture (test data)
-const TOP = project('p_bar_top', 'Bar bench')
+// taskboard-project-entry: Bar bench has its own Project session, whose board (rooted at it) shows its page when no
+// open task row leads there on main (the 'no open task' row).
+const TOP = Object.freeze({ ...project('p_bar_top', 'Bar bench'), projectSessionId: 'session-fbtest-bar-top', projectSessionStatus: 'active' })
 const KID = project('p_bar_kid', 'Bar drawer', TOP)
 const PROJECTS = [DEFAULT_PROJECT, TOP, KID]
 /** Tasks from [project, status] pairs, numbered in order. */

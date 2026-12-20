@@ -71,7 +71,8 @@ export function registerProjectCases() {
   })
   caseTest('TBPV-EP-02', 'Project view', '(updated, TBUI) Release kit: the breadcrumb Home / Release kit, the overflow Delete (a primary Archive action, Delete inside the overflow), its child folders (completed Cover artwork included) before the status sections, and only its 8 direct tasks in the fixed section order; the summary counts its 10-task subtree as Project + subprojects', async (c) => {
     const tab = await at(c, null)
-    await tab.press(tab.folder(P.release.id), 'Release kit')
+    // taskboard-project-entry: Release kit's Home tile enters its Project session; on main its page opens from a task row's Project path.
+    await tab.openProject(P.release.id)
     assert.equal(current(tab), P.release.name)
     assert.ok(crumbs(tab).includes(V3.home), 'Home is a jump')
     assert.equal(tab.action(V3.action.deleteProject).length, 0, 'Delete is not a direct corner action')
@@ -188,8 +189,8 @@ export function registerProjectCases() {
       else assert.ok(folders(tab).includes(P.studio.id) && cards(tab).length === 0, 'Home')
     })
   }
-  caseTest('R3-P2-preview', 'answered after a move', 'trash on Studio notes, then Field research opened before the preview answers: the late answer opens no delete dialog and no Delete there; back on Studio notes no dialog either; a fresh trash previews Studio notes again and Delete confirms Studio notes\' token', async (c) => {
-    const [a, b] = [P.studio, P.empty]
+  caseTest('R3-P2-preview', 'answered after a move', '(updated, taskboard-project-entry: the other Project is Release kit, which a task row\'s Project path opens on main) trash on Studio notes, then Release kit opened before the preview answers: the late answer opens no delete dialog and no Delete there; back on Studio notes no dialog either; a fresh trash previews Studio notes again and Delete confirms Studio notes\' token', async (c) => {
+    const [a, b] = [P.studio, P.release]
     const tab = await at(c, a.id)
     const late = deferred()
     const calls = []

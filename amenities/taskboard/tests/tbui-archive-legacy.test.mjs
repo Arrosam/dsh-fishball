@@ -7,7 +7,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { AP, DIR, FIXTURE, HARNESS, HOOK, HOME, Q, V3 } from './view/constants.mjs'
 import { boardTab, session, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, briefFields, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, descriptorsOf, dialogs, ensurePicker, failureRetry, fieldFor, findControls, formFields, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, inputValue, isDisabled, norm, openBrief, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameInput, renameProject, show, stateChips, statusLines, submitBrief, titleActions, truthy, unarchiveInput, visibleIn, visibleText, writeControls } from './view/tbui-readers.mjs'
 import { openCompleted, reducedMotion } from './view/board-readers.mjs'
 
@@ -73,7 +73,9 @@ export function registerTbuiArchiveLegacy() {
     await activate(tab, cancelIn(tab, dialog), 'Cancel archive')
     assert.equal(archiveDialog(tab, alpha.name), undefined, 'Cancel closes the dialog')
     assert.equal(callsTo(tab, TBUI.route.archive).length, callsBefore, 'Cancel sends no request')
-    assert.ok(activeElementIs(tab, [archiveButton(), ...titleActions(tab, alpha.name)].filter(Boolean)) || activeElementIs(tab, [headerScope(tab, alpha.name)].filter(Boolean)), 'focus returns near the trigger after Cancel')
+    // taskboard-project-entry: Alpha's page is its Project session's board root, whose title is a plain h2 (no directory).
+    const titleHeading = visibleIn(tab).filter((n) => n.tag === 'h2' && norm(textOf(n)) === alpha.name)
+    assert.ok(activeElementIs(tab, [archiveButton(), ...titleActions(tab, alpha.name), ...titleHeading].filter(Boolean)) || activeElementIs(tab, [headerScope(tab, alpha.name)].filter(Boolean)), 'focus returns near the trigger after Cancel')
     // Escape closes without a request (native <dialog> cancel, as a browser delivers Escape).
     const trigger2 = archiveButton()
     await activate(tab, trigger2, 'Archive project again')
@@ -348,11 +350,10 @@ export function registerTbuiArchiveLegacy() {
     const legacy = tbuiProject('p_legacy', 'Legacy bay', { icon: 'flag', legacy: true })
     const tab = await boardTab(c, { open: null })
     installPageView(tab)
-    await tab.deliver(frameOf([DEFAULT, legacy], []))
-    const tile = projectEntryNode(tab, legacy)
-    assert.ok(tile, 'legacy Project tile')
-    if (typeof tile.props?.onClick === 'function') await tab.press(tile, legacy.name)
-    else await activate(tab, controlsIn(tab, tile)[0], legacy.name)
+    // taskboard-project-entry: a legacy tile enters nothing; its page opens on main from a task row's Project path.
+    await tab.deliver(frameOf([DEFAULT, legacy], [openTaskIn(1, legacy)]))
+    assert.ok(projectEntryNode(tab, legacy), 'legacy Project tile')
+    await tab.openProject(legacy.id)
     assert.deepEqual(projectStateChip(tab, legacy.name).map((n) => norm(textOf(n))), [TBUI.state.unavailable], 'Unavailable state chip')
     const startAction = findControls(tab, PATTERN.startWithBrief).find((n) => n.tag === 'button')
     assert.ok(startAction && !isDisabled(startAction), 'Start with brief native button')

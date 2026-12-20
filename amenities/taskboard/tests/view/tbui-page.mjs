@@ -1,5 +1,5 @@
 // TBUI view fixtures and page-service doubles (harness only; frames follow the PS1 board view contract).
-import { boardTab, pathOf, project } from './page.mjs'
+import { boardTab, pathOf, project, task } from './page.mjs'
 import { FIXTURE, V3 } from './constants.mjs'
 import { TBUI } from './tbui-constants.mjs'
 
@@ -33,6 +33,13 @@ export function tbuiFrame(tasks, projects, { revision = 1, ...extra } = {}) {
   const home = Object.fromEntries(V3.order.map((s) => [s, tasks.filter((t) => t.status === s).length]))
   return { ok: true, revision, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: TBUI.defaultId, projects: entries, home, procedures: [], ...extra }
 }
+
+/**
+ * An open task in `p` (test data). A legacy root Project has no Project session and its Home tile enters nothing
+ * (taskboard-project-entry), so on main its page opens only from a task row's Project path: fixtures that need a
+ * legacy Project page carry one of these.
+ */
+export const openTaskIn = (n, p) => task(n, { project: p, status: 'in_progress' })
 
 /** Mount the task board tab (Home or a Project page). */
 export function tbuiTab(c, options = {}) {

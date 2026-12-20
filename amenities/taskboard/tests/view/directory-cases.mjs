@@ -180,11 +180,11 @@ export function registerDirectoryCases() {
     await pressBack(inC)
     assert.equal(current(inC), C.name, 'the task flow → Child two')
   })
-  caseTest('TBD-ST-05', 'Back and scroll', 'forward moves (a tile, a folder row) open at the top; Back goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no Back or directory); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
+  caseTest('TBD-ST-05', 'Back and scroll', '(updated, taskboard-project-entry: a root\'s Home tile enters its Project session, so the root is entered through a task row\'s Project path) forward moves (a row\'s Project path, a folder row) open at the top; Back goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no Back or directory); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
     const tab = await at(c, null)
     scrollport(tab).scrollTop = 250
-    await tab.press(tab.folder(R.id), 'tile Root one')
-    await offsetIs(tab, 0, 'a tile opens at the top')
+    await tab.openProject(R.id)
+    await offsetIs(tab, 0, 'a row\'s Project path opens at the top')
     scrollport(tab).scrollTop = 300
     await tab.press(tab.folder(C.id), 'folder Child two')
     await offsetIs(tab, 0, 'a folder row opens at the top')
@@ -195,7 +195,7 @@ export function registerDirectoryCases() {
     await pressBack(tab)
     assert.deepEqual([nav(tab).length, back(tab).length, Boolean(sticky(tab))], [0, 0, true], 'Back → Home')
     await offsetIs(tab, 250, 'Back restores Home')
-    await tab.press(tab.folder(R.id), 'tile Root one again')
+    await tab.openProject(R.id)
     await offsetIs(tab, 0, 'a forward move opens at the top, not at the old offset')
     await tab.press(tab.folder(C.id), 'folder Child two')
     await tab.press(homeCrumb(tab), 'Home crumb')

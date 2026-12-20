@@ -1,4 +1,4 @@
-// TBUI verified Project-session lookup (Project page + Home shortcut), Home icons, the collapsed Archived (N)
+// TBUI verified Project-session lookup (Project page + Home tile), Home icons, the collapsed Archived (N)
 // disclosure, open counts excluding archived tasks and zero-count-free tiles. Written from the requirements.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -133,19 +133,15 @@ export function registerTbuiSessionHome() {
     assertLookupFailure(bare, { label: 'missing page service' })
   })
 
-  caseTest('TBUI-SESSION-HOME-01', 'Home tile session shortcut decision table and lookup', 'Only openable non-Default Projects (active, non-archived, bound session) have a native session shortcut on their Home tile: alpha/beta have one, starting/start-failed/legacy/Default and archived Projects do not; pressing a shortcut GETs project-session for that tile id and opens the verified target; refusals show a failure line and open nothing; Default remains free of any session shortcut or lookup', async (c) => {
+  caseTest('TBUI-SESSION-HOME-01', 'no session shortcut beside a Home tile; the tile itself is the entry', '(rewritten, taskboard-project-entry: was the tile shortcut decision table; the full entry table is project-tile-entry.test.mjs) No open tile (active, starting, start-failed, legacy, Default) nor archived entry has a separate session shortcut beside it; pressing the active Alpha tile itself GETs project-session for alpha only and opens the verified target; a refusal shows a failure line and opens nothing; the Default tile performs no lookup and opens its page', async (c) => {
     const { tab, pageView } = await homePage(c, frameOf([DEFAULT, alpha, beta, starting, failed, legacy, archived]))
     const byId = new Map([alpha, beta, starting, failed, legacy, DEFAULT, archived].map((p) => [p.id, p]))
-    const ids = [alpha.id, beta.id, starting.id, failed.id, legacy.id, DEFAULT.id]
-    for (const id of ids) {
+    for (const id of [alpha.id, beta.id, starting.id, failed.id, legacy.id, DEFAULT.id]) {
       const tile = tileOf(tab, id)
       assert.ok(tile, id + ': open Home tile shown')
-      const shortcut = sessionShortcutFor(tab, byId.get(id), tile)
-      if ([alpha.id, beta.id].includes(id)) assert.ok(shortcut, id + ': openable non-Default tile has a session shortcut')
-      else assert.equal(shortcut, null, id + ': no session shortcut')
+      assert.equal(sessionShortcutFor(tab, byId.get(id), tile), null, id + ': no session shortcut beside the tile')
     }
     const toggle = archivedDisclosure(tab, 1)
-    assert.ok(toggle, 'Archived (1) disclosure')
     await activate(tab, toggle, 'Archived disclosure')
     const archivedEntry = projectEntryNode(tab, archived)
     assert.ok(archivedEntry, 'archived entry shown when expanded')
@@ -153,32 +149,22 @@ export function registerTbuiSessionHome() {
     await activate(tab, toggle, 'collapse archived')
 
     const sidA = 'session-fishball-project-alpha-home'
-    tab.answer(TBUI.route.session, (call) => {
-      const pid = new URL(call.url).searchParams.get('projectId')
-      return { status: 200, json: { ok: true, projectId: pid, sessionId: pid === alpha.id ? sidA : 'session-fishball-project-beta-home' } }
-    })
-    const aShortcut = sessionShortcutFor(tab, alpha, tileOf(tab, alpha.id))
+    tab.answer(TBUI.route.session, (call) => ({ status: 200, json: { ok: true, projectId: new URL(call.url).searchParams.get('projectId'), sessionId: sidA } }))
     const from = tab.fetches().length
-    await activate(tab, aShortcut, 'Alpha shortcut')
+    await tab.press(tileOf(tab, alpha.id), 'Alpha tile')
     const calls = callsTo(tab, TBUI.route.session, from)
-    assert.equal(calls.length, 1, 'one lookup from the shortcut')
-    assert.equal(calls[0].method, 'GET', 'shortcut lookup is GET')
-    assert.equal(new URL(calls[0].url).search, '?projectId=' + encodeURIComponent(alpha.id), 'shortcut names its Project id only')
+    assert.deepEqual(calls.map((call) => [call.method, new URL(call.url).search]), [['GET', '?projectId=' + encodeURIComponent(alpha.id)]], 'one GET lookup naming the tile id only')
     assert.deepEqual(pageView.openCalls, [{ projectId: alpha.id, sessionId: sidA, name: alpha.name, icon: alpha.icon }], 'verified target opened')
-    const bShortcut = sessionShortcutFor(tab, beta, tileOf(tab, beta.id))
-    await activate(tab, bShortcut, 'Beta shortcut')
-    assert.equal(new URL(callsTo(tab, TBUI.route.session, from).at(-1).url).searchParams.get('projectId'), beta.id, 'Beta shortcut asks for beta')
-    assert.deepEqual(pageView.openCalls.at(-1), { projectId: beta.id, sessionId: 'session-fishball-project-beta-home', name: beta.name, icon: beta.icon }, 'Beta target opened')
 
     tab.answer(TBUI.route.session, () => refused(TBUI.code.sessionUnavailable))
     const opens = pageView.openCalls.length
-    await activate(tab, sessionShortcutFor(tab, alpha, tileOf(tab, alpha.id)), 'Alpha shortcut refused')
-    assert.equal(pageView.openCalls.length, opens, 'refused shortcut opens nothing')
-    assertLookupFailure(tab, { code: TBUI.code.sessionUnavailable, label: 'Home shortcut refusal' })
+    await tab.press(tileOf(tab, alpha.id), 'Alpha tile refused')
+    assert.equal(pageView.openCalls.length, opens, 'a refused lookup opens nothing')
+    assertLookupFailure(tab, { code: TBUI.code.sessionUnavailable, label: 'Home tile refusal' })
 
-    const sessionFetches = tab.fetches().filter((call) => call.path === TBUI.route.session).length
+    const sessionFetches = callsTo(tab, TBUI.route.session).length
     await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
-    assert.equal(tab.fetches().filter((call) => call.path === TBUI.route.session).length, sessionFetches, 'Default tile performs no project-session lookup')
+    assert.equal(callsTo(tab, TBUI.route.session).length, sessionFetches, 'Default tile performs no project-session lookup')
     assert.equal(pageView.openCalls.length, opens, 'Default opens no Project session')
     assert.ok(visibleText(tab).includes(DEFAULT.name), 'Default page opened')
   })
@@ -188,8 +174,7 @@ export function registerTbuiSessionHome() {
     await ensurePicker(tab)
     const shapes = iconShapesFromPicker(tab)
     assert.equal(Object.keys(shapes).length, TBUI.icons.length, 'six picker shapes')
-    const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
-    await tab.press(home, 'Home')
+    await tab.goHome()
     const aTile = tileOf(tab, alpha.id)
     const bTile = tileOf(tab, beta.id)
     const dTile = tileOf(tab, DEFAULT.id)

@@ -6,7 +6,7 @@ import { textOf } from 'fishball-test-helpers/react-shim'
 import { V3 } from './view/constants.mjs'
 import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { installPageView, okJson, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { installPageView, okJson, openTaskIn, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, accessibleName, activate, archivedDisclosure, briefFields, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, descriptorsOf, dialogs, ensurePicker, failureRetry, findControls, formFields, headerIconTrigger, headerScope, iconOptions, isDisabled, norm, openBrief, optionForIcon, parentMap, projectEntryNode, projectStateChip, show, truthy, unarchiveInput, visibleIn, visibleText } from './view/tbui-readers.mjs'
 
 const HAN = /\p{Script=Han}/u
@@ -48,7 +48,8 @@ async function pairPages(c, project, projects, { archivedOpen = false, options =
   const make = async (lang) => {
     const tab = await boardTab(c, { open: null, lang, ...options })
     const pageView = installPageView(tab)
-    await tab.deliver(tbuiFrame([], projects))
+    // A legacy root's page opens on main only from a task row's Project path (taskboard-project-entry).
+    await tab.deliver(tbuiFrame(project.projectSessionId === null && project.id !== TBUI.defaultId && !project.archived ? [openTaskIn(1, project)] : [], projects))
     if (archivedOpen) {
       const toggle = archivedDisclosure(tab, 1)
       assert.ok(toggle, lang + ': Archived disclosure')

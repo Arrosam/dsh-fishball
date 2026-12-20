@@ -9,7 +9,7 @@ import { textOf } from 'fishball-test-helpers/react-shim'
 import { BOUND, FIXTURE, HOME, HOOK, MOTION, THEME, V3 } from './view/constants.mjs'
 import { boardTab, inChromium } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { installPageView, openTaskIn, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, accessibleName, activate, archivedDisclosure, buttonsIn, cancelIn, changeIconTextButtons, dialogs, ensurePicker, findControls, formFields, headerIconTrigger, headerScope, iconOptions, isDisabled, norm, openBrief, overflowControl, projectEntryNode, projectStateChip, show, truthy, visibleText } from './view/tbui-readers.mjs'
 import { reducedMotion, tr } from './view/board-readers.mjs'
 
@@ -40,7 +40,7 @@ async function openArched(c) {
 
 export function registerTbuiA11yMotion() {
   after(stopBrowser)
-  caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, the icon avatar trigger, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief, Home Archived (N) disclosure and session shortcut; the header renders no separate Change icon text button; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
+  caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, the icon avatar trigger, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief, Home Archived (N) disclosure and (updated, taskboard-project-entry) each Home Project tile, itself one native button; the header renders no separate Change icon text button; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
     const tab = await boardTab(c, { open: null })
     installPageView(tab)
     await tab.deliver(frame([DEFAULT, alpha, archived, legacy]))
@@ -77,10 +77,11 @@ export function registerTbuiA11yMotion() {
     // Legacy page controls and brief fields.
     const legacyTab = await boardTab(c, { open: null })
     installPageView(legacyTab)
-    await legacyTab.deliver(frame([DEFAULT, legacy]))
-    const legacyTile = projectEntryNode(legacyTab, legacy)
-    if (typeof legacyTile.props?.onClick === 'function') await legacyTab.press(legacyTile, legacy.name)
-    else await activate(legacyTab, buttonsIn(legacyTab, legacyTile)[0], legacy.name)
+    // taskboard-project-entry: the legacy tile is a named native button that enters nothing; its page opens on main from a
+    // task row's Project path.
+    await legacyTab.deliver(tbuiFrame([openTaskIn(1, legacy)], [DEFAULT, legacy]))
+    assertNamedNativeButtons(legacyTab, [projectEntryNode(legacyTab, legacy)], 'Home Project tile')
+    await legacyTab.openProject(legacy.id)
     assertNamedNativeButtons(legacyTab, [findControls(legacyTab, PATTERN.startWithBrief).find((n) => n.tag === 'button')], 'Start with brief')
     assert.equal(norm(textOf(projectStateChip(legacyTab, legacy.name)[0])), TBUI.state.unavailable, 'Unavailable chip is text')
     await openBrief(legacyTab)

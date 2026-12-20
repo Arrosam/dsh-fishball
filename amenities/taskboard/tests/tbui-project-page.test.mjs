@@ -6,7 +6,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { FIXTURE, HOOK, V3 } from './view/constants.mjs'
 import { boardTab, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, dialogs, emptyHeaderPlaceholders, ensurePicker, failureRetry, findControls, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, isDisabled, norm, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameProject, show, stateChips, statusLines, titleActions, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
 
 const alpha = tbuiProject('p_alpha', 'Alpha lab', { icon: 'rocket', running: true })
@@ -169,9 +169,8 @@ export function registerTbuiProjectPage() {
     assert.deepEqual(pressedOptions(tab).map((n) => n === optionForIcon(tab, 'flag')), [true], 'flag is pressed after the frame')
     assert.ok(containsShape(tab, headerScope(tab, alpha.name), shapes.flag), 'header avatar updates to flag from the frame')
     assert.deepEqual(pageView.syncCalls.at(-1), changed.projects, 'syncProjects gets the new board.projects')
-    const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
-    assert.ok(home, 'Home crumb')
-    await tab.press(home, 'Home')
+    // taskboard-project-entry: Alpha's page is on its own Project session's board (rooted there, no Home); main shows the tile.
+    await tab.goHome()
     const tile = projectEntryNode(tab, alpha)
     assert.ok(tile, 'Alpha Home tile')
     assert.ok(containsShape(tab, tile, shapes.flag), 'Home tile shows the live flag icon')
@@ -190,7 +189,8 @@ export function registerTbuiProjectPage() {
       const projects = [DEFAULT, project]
       const tab = await boardTab(c, { open: null })
       const pageView = installPageView(tab)
-      await tab.deliver(frame(projects, []))
+      // A legacy root's page opens on main only from a task row's Project path (taskboard-project-entry).
+      await tab.deliver(frame(projects, project.id !== TBUI.defaultId && project.projectSessionId === null ? [openTaskIn(1, project)] : []))
       const archived = Boolean(project.archived)
       if (project.id === TBUI.defaultId) await tab.openProject(project.id)
       else if (archived) await openArchivedPage(tab, project, 1)
@@ -243,8 +243,7 @@ export function registerTbuiProjectPage() {
     assert.ok(visibleText(tab).includes(newName), 'page shows the live name')
     assert.ok(!visibleText(tab).includes(alpha.name), 'old name gone from the page')
     assert.deepEqual(pageView.syncCalls.at(-1), renamed.projects, 'syncProjects gets renamed board.projects for the conversation header')
-    const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
-    await tab.press(home, 'Home')
+    await tab.goHome()
     const tile = projectEntryNode(tab, { ...alpha, name: newName })
     assert.ok(tile && visibleText(tab, tile).includes(newName), 'Home tile shows the live renamed Project')
     assert.ok(!visibleText(tab, tile).includes(alpha.name), 'Home tile no longer shows the old name')
