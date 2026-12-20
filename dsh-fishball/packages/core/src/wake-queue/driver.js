@@ -1184,6 +1184,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         endedAtMs: event.time,
         outcome: turnOutcomeOf(event.data?.reason),
         admitted: Object.freeze([...(lane.turn?.admitted ?? [])]),
+        // A crash-repair end is `interrupted` too; marking it lets the board leave it to continuation and S05
+        // recovery instead of routing it to the task's Project session as a live interrupted turn.
+        ...(crashRepair ? { repaired: true } : {}),
       }))
       lane.turn = undefined
       lane.withdrawn.clear()
