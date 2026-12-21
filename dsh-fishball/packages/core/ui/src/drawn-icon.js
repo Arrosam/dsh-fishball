@@ -77,6 +77,11 @@ function drawnShapeOf(shape) {
   return Object.freeze({ tag: shape.tag, attrs: Object.freeze(Object.fromEntries(entries)) })
 }
 /**
+ * A record's `iconColor` when it names a palette colour, else null. On its own (no drawn glyph) it colours
+ * the tile behind a caller's built-in glyph; drawnIconOf reads the same check for a drawn icon's colour.
+ */
+const drawnColorOf = (source) => (isDrawnRecord(source) && typeof source.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, source.iconColor) ? source.iconColor : null)
+/**
  * `{drawnIcon, iconColor, iconRevision}` (a Project record or core's `mainIcon`) as the normalised
  * `{viewBox: [minX, minY, size, size], shapes, color, revision}`, or null: no icon, or one Fishball will not draw.
  */
@@ -90,7 +95,7 @@ function drawnIconOf(source) {
   if (shapes.includes(null)) return null
   return Object.freeze({
     viewBox: Object.freeze([...icon.viewBox]), shapes: Object.freeze(shapes),
-    color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, source.iconColor) ? source.iconColor : null,
+    color: drawnColorOf(source),
     revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > DRAWN_ICON.noRevision ? source.iconRevision : DRAWN_ICON.noRevision,
   })
 }
@@ -128,4 +133,4 @@ function drawnIconView(h, { tileClass, toneClass, tileAttr }) {
 }
 // #endregion drawn-icon
 
-export { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnTileRules, drawnIconView }
+export { DRAWN_ICON, drawnColorOf, drawnIconOf, drawnKey, drawnSeedOf, drawnTileRules, drawnIconView }
