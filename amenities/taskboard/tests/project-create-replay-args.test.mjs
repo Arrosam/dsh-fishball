@@ -20,7 +20,8 @@ const ROOT = pid(1)
 const OWN = pid(2)
 const SIB = pid(3)
 const FIELD = Object.freeze({ parent: 'parent_project_id', goal: 'goal', criteria: 'criteria', background: 'background', name: 'name', icon: 'icon' })
-const ICON = Object.freeze({ a: 'rocket', b: 'flag' })
+/** a/b: non-default icons; fallback: the icon an omitted (undefined) icon defaults to. */
+const ICON = Object.freeze({ a: 'rocket', b: 'flag', fallback: 'folder' })
 const ENSURE_FAILURE = 'project-session-unavailable'
 const OWNER_WORDS = Object.freeze([{ type: 'text', text: 'fbtest RPL owner words' }])
 const TURN = 3
@@ -211,3 +212,23 @@ for (const [label, id] of [['whitespace-only', BLANK_CALL_ID], ['missing', null]
     assert.equal(w.projectCalls.reserve.length, reserve + 2, 'two reserves')
   })
 }
+
+// EP of the replay icon against an original that omitted it (stored with the default icon): null is not "omitted" (a
+// fresh create with icon null is refused invalid-input), so it is a changed icon (R3); undefined is the same argument (R2).
+test('RPL-R3 main same call id, original icon omitted (default), replay icon explicit null: invalid-input naming icon; no Project returned, the unfinished handoff is not continued, nothing written; replay with icon omitted still returns the same Project', async (t) => {
+  const w = await world(t)
+  const id = callId('icon-null')
+  const a = args({ icon: undefined })
+  const stored = await original(w, viaMain(w), a, id, HANDOFF.unfinished)
+  assert.equal(stored.icon, ICON.fallback, 'precondition: an omitted icon is stored as the default icon: ' + json(stored))
+  const before = snapshot(w, stored.id)
+  const nullIcon = await viaMain(w)({ ...a, icon: null }, id)
+  refusedAndNothingWritten(w, nullIcon, before, stored.id, C.invalidInput, FIELD.icon, 'icon omitted -> null')
+  const replay = await viaMain(w)(a, id)
+  assert.equal(replay?.ok, true, 'icon omitted replay: ' + json(replay))
+  assert.equal(replay.project?.id, stored.id, 'the same Project')
+  assert.equal(replay.project?.projectSessionId, stored.projectSessionId, 'the same reserved session id')
+  assert.equal(ensuresFor(w, stored.id).length, before.ensureFor + 1, 'the unfinished handoff is retried once')
+  assert.equal(w.projectCalls.reserve.length, before.reserve, 'no second reserve')
+  assert.equal(w.doc().projects.length, JSON.parse(before.ids).length, 'no second Project')
+})

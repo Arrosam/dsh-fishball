@@ -272,7 +272,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   function checkReplayArgs(args, existing) {
     if (projectName(args.name, 'name') !== existing.name) invalid('name')
     if ((args.parent_project_id ?? null) !== existing.parent_project_id) invalid(PROJECT.parentField)
-    if ((args.icon ?? PROJECT.defaultIcon) !== projectIconOf(existing)) invalid('icon')
+    // Only an omitted icon takes the default, as createProject does: an explicit null is a different argument
+    // (a fresh create refuses it), so `??` here would let a null replay return and resume the committed Project.
+    if ((args.icon === undefined ? PROJECT.defaultIcon : args.icon) !== projectIconOf(existing)) invalid('icon')
     for (const key of PROJECT.brief.fields) if (args[key] !== existing.brief?.[key]) invalid(key)
   }
 
