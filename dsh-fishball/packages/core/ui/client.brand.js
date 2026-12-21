@@ -59,6 +59,8 @@ window.__ModuleLoader__.load({
       tag: 'Deepseek Harness',
       accessibleName: 'Fishball',
       settings: 'fishball-core',
+      /** DSH's ConfigFormSnapshot `status` words the brand reads (as core's settings kit FORM). */
+      form: Object.freeze({ loading: 'loading', unavailable: 'unavailable' }),
       state: Object.freeze({ idle: 'idle', working: 'working', offline: 'offline', attention: 'attention' }),
       /** DSH's sessions list `phase` once its first pull has landed (SessionListPhase, monotone). */
       listReady: 'ready',
@@ -295,8 +297,8 @@ window.__ModuleLoader__.load({
       defaultColor: 'magenta',
       custom: 'custom',
       hex: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i,
-      /** A short hex's digit count (each digit doubles), and a channel's two digits in base 16. */
-      shortHex: 3, channelDigits: 2, radix: 16, channelMax: 255,
+      /** A short hex's digit count (each digit doubles), the red, green and blue channels' order, and a channel's two digits in base 16. */
+      shortHex: 3, channels: Object.freeze([0, 1, 2]), channelDigits: 2, radix: 16,
       scheme: Object.freeze({
         light: Object.freeze({ paper: '#ffffff', ink: '#1c2028' }),
         dark: Object.freeze({ paper: '#202226', ink: '#f2f4fa' }),
@@ -335,9 +337,9 @@ window.__ModuleLoader__.load({
     }
     /** `a` mixed into `b` by `share` of `a`, channel by channel in sRGB (CSS color-mix in srgb); both `#rrggbb`. */
     function appearanceMix(a, b, share) {
-      const channels = (hex) => [0, 1, 2].map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
+      const channels = (hex) => MAIN_APPEARANCE.channels.map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
       const [from, to] = [channels(a), channels(b)]
-      return '#' + from.map((value, index) => Math.min(MAIN_APPEARANCE.channelMax, Math.round(value * share + to[index] * (1 - share)))
+      return '#' + from.map((value, index) => Math.round(value * share + to[index] * (1 - share))
         .toString(MAIN_APPEARANCE.radix).padStart(MAIN_APPEARANCE.channelDigits, '0')).join('')
     }
     /**
@@ -504,7 +506,7 @@ window.__ModuleLoader__.load({
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
       // The main session's chosen icon and theme colour; main's drawing is only its candidate icon.
       const drawn = drawnIconOf(strip.frame[DRAWN.field])
-      const look = appearanceLookOf(appearanceChoiceOf(settings, drawn), drawn)
+      const look = appearanceLookOf(appearanceChoiceOf(settings.value, drawn), drawn)
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
       // answered with its first frame, or with a non-live health: a stream that fails at load has
@@ -514,7 +516,7 @@ window.__ModuleLoader__.load({
       // topic that never sends, or a list whose first pull never lands, leaves the brand still: no
       // replacement is better than replaying idle -> working once a late list arrives.
       const answered = (topic, initial) => topic.frame !== initial || topic.health !== kit.HEALTH.live
-      const ready = answered(asks, INITIAL.asks) && answered(strip, INITIAL.strip) && sessions?.phase === BRAND.listReady
+      const ready = answered(asks, INITIAL.asks) && answered(strip, INITIAL.strip) && settings.answered && sessions?.phase === BRAND.listReady
       return Object.freeze({
         state, working, listed, ready, count: attention ? open : 0, managerId, lang, drawn, look,
         status: statusText(lang, state, open),
@@ -522,13 +524,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Core's settings (BRAND.settings) as DSH's config form holds them, followed live; undefined while the form
-     * is missing or not served (the owner's current look then applies, appearanceChoiceOf).
+     * Core's settings (BRAND.settings) as DSH's config form holds them, followed live: `value` (undefined while the
+     * form is missing, loading or not served: the owner's current look then applies, appearanceChoiceOf) and
+     * `answered`, whether the form has settled (so the first look counts as the loaded baseline, not a change).
      */
     function useCoreSettings(ctx) {
       const form = React.useMemo(() => { try { return ctx.configForms?.get?.(BRAND.settings) } catch { return undefined } }, [])
       const subscribe = React.useCallback((listener) => (typeof form?.subscribe === 'function' ? form.subscribe(listener) : () => {}), [form])
-      return React.useSyncExternalStore(subscribe, () => form?.getSnapshot?.()?.value)
+      const snapshot = React.useSyncExternalStore(subscribe, () => form?.getSnapshot?.())
+      const answered = snapshot === undefined || snapshot === null
+        || (snapshot.status !== BRAND.form.loading && (snapshot.value !== undefined || snapshot.status === BRAND.form.unavailable))
+      return { value: snapshot?.value, answered }
     }
 
     /** The theme colour as the accent the tag's hard shadow reads (BRAND.accentVar). */

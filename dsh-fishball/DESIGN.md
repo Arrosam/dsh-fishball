@@ -37,13 +37,14 @@ or focuses the one manager session and never creates one or triggers New Session
 `fishball-page` keeps hidden on this page. The label and status description are restored after
 DSH's re-renders by a MutationObserver scoped to that button. State reuses the page's facts: the
 asks stream (connection, manager id, open approval/question cards with V1's 99+ badge), the session
-list (working), and the strip view (core on/off). Working animates (fish wag / whale swim); reduced
-motion is static. Two themes, Fishball's fish or DSH's own whale mark (`FishLogo`), default Fishball;
+list (working), and the strip view (core on/off). Working animates (the icon wags); reduced
+motion is static. ~~Two themes, Fishball's fish or DSH's own whale mark (`FishLogo`), default Fishball;
 both keep the FISHBALL wordmark and tag; the DeepSeek theme's accent (tag shadow, count pill) is
 DeepSeek blue instead of magenta (user, 2026-11-20); the page's main session row (§42.9; first the "Fishball" footer entry) draws the
 same theme's mark (the fish, or `FishLogo` under DeepSeek), followed live (user, 2026-12-09);
 core's settings page owns `brandStyle` (`SEAM_BRAND`), applied live through core's status and the
-strip stream. The rail mark stays inside DSH's collapse control (which keeps expand/collapse); the
+strip stream.~~ (Superseded by the main session appearance amendment below; `brandStyle` is now read only
+for the look of an owner who has not saved one.) The rail mark stays inside DSH's collapse control (which keeps expand/collapse); the
 expanded brand row is Fishball's control. `fishball-page`'s 44px narrow bar has no brand row on either SDK;
 rc.5's expanded sheet and rc.1's open drawer show the brand row.
 

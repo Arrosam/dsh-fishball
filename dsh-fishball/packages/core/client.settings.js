@@ -171,8 +171,8 @@ window.__ModuleLoader__.load({
       defaultColor: 'magenta',
       custom: 'custom',
       hex: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i,
-      /** A short hex's digit count (each digit doubles), and a channel's two digits in base 16. */
-      shortHex: 3, channelDigits: 2, radix: 16, channelMax: 255,
+      /** A short hex's digit count (each digit doubles), the red, green and blue channels' order, and a channel's two digits in base 16. */
+      shortHex: 3, channels: Object.freeze([0, 1, 2]), channelDigits: 2, radix: 16,
       scheme: Object.freeze({
         light: Object.freeze({ paper: '#ffffff', ink: '#1c2028' }),
         dark: Object.freeze({ paper: '#202226', ink: '#f2f4fa' }),
@@ -211,9 +211,9 @@ window.__ModuleLoader__.load({
     }
     /** `a` mixed into `b` by `share` of `a`, channel by channel in sRGB (CSS color-mix in srgb); both `#rrggbb`. */
     function appearanceMix(a, b, share) {
-      const channels = (hex) => [0, 1, 2].map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
+      const channels = (hex) => MAIN_APPEARANCE.channels.map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
       const [from, to] = [channels(a), channels(b)]
-      return '#' + from.map((value, index) => Math.min(MAIN_APPEARANCE.channelMax, Math.round(value * share + to[index] * (1 - share)))
+      return '#' + from.map((value, index) => Math.round(value * share + to[index] * (1 - share))
         .toString(MAIN_APPEARANCE.radix).padStart(MAIN_APPEARANCE.channelDigits, '0')).join('')
     }
     /**
@@ -704,7 +704,7 @@ window.__ModuleLoader__.load({
     /**
      * The card's own values. \`stream\`: fishball-ui's page stream service and core's strip topic and field
      * (fishball-ui client.js PAGE_STREAM \`client\` / \`topic.strip\`; core's strip frame \`mainIcon\`), restated: the
-     * card reads main's latest drawing from it while mounted, so it adds no connection. \`brand\`: fishball-ui's
+     * card reads main's latest drawing from it while mounted (opening the page's one stream if no Fishball page has). \`brand\`: fishball-ui's
      * wordmark and tag (client.brand.js BRAND \`name\` / \`tag\`), restated for the preview. \`narrowPx\`: the
      * card width at and below which the pickers and the preview stack (the design's 665px). \`sample\`: the
      * preview's other Project rows (the mockup's), whose icons never follow the draft.
@@ -717,10 +717,12 @@ window.__ModuleLoader__.load({
       status: Object.freeze({ clean: 'clean', dirty: 'dirty', saving: 'saving', saved: 'saved', failed: 'failed', stale: 'stale' }),
       /** Glyphs of the card's own marks: the chosen tick, the preview's sidebar toggle and a choice's glyph size. */
       tick: 'M5 12l5 5L20 6', panel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
-      choicePx: 26, rowPx: 18, tickPx: 10, panelPx: 16,
+      choicePx: 26, rowPx: 18, tickPx: 10, swatchTickPx: 16, panelPx: 16,
+      /** The mockup's stroke weights of the tick and the sidebar toggle, and the tick's ink on a filled swatch. */
+      stroke: Object.freeze({ tick: 3, panel: 1.8 }), swatchInk: '#fff',
       css: Object.freeze({
         root: 'fb-ap', columns: 'fb-ap-columns', group: 'fb-ap-group', legend: 'fb-ap-legend', icons: 'fb-ap-icons', palette: 'fb-ap-palette',
-        radio: 'fb-ap-radio', choice: 'fb-ap-choice', wide: 'fb-ap-wide', swatch: 'fb-ap-swatch', dot: 'fb-ap-dot', tick: 'fb-ap-tick',
+        pickers: 'fb-ap-pickers', radio: 'fb-ap-radio', choice: 'fb-ap-choice', wide: 'fb-ap-wide', wideCell: 'fb-ap-wide-cell', swatch: 'fb-ap-swatch', dot: 'fb-ap-dot', tick: 'fb-ap-tick',
         editor: 'fb-ap-editor', hex: 'fb-ap-hex', error: 'fb-ap-error', figure: 'fb-ap-figure', caption: 'fb-ap-caption', summary: 'fb-ap-summary',
         stage: 'fb-ap-stage', sidebar: 'fb-ap-sidebar', brand: 'fb-ap-brand', word: 'fb-ap-word', tag: 'fb-ap-tag', panel: 'fb-ap-panel',
         head: 'fb-ap-head', row: 'fb-ap-row', main: 'fb-ap-main', name: 'fb-ap-name', time: 'fb-ap-time', tile: 'fb-ap-tile',
@@ -742,8 +744,9 @@ window.__ModuleLoader__.load({
       const focus = 'outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px'
       return [
         '.' + K.root + '{container-type:inline-size;' + V.surface + ':var(' + V.light.surface + ');' + V.ink + ':var(' + V.light.ink + ')}',
-        'body[data-ds-dark-theme] .' + K.root + '{' + V.surface + ':var(' + V.dark.surface + ');' + V.ink + ':var(' + V.dark.ink + ')}',
+        DRAWN_ICON.dark + ' .' + K.root + '{' + V.surface + ':var(' + V.dark.surface + ');' + V.ink + ':var(' + V.dark.ink + ')}',
         '.' + K.columns + '{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;min-width:0}',
+        '.' + K.pickers + '{min-width:0}',
         '.' + K.group + '{min-width:0;margin:0;padding:0;border:0}',
         '.' + K.group + '+.' + K.group + '{margin-top:20px}',
         '.' + K.legend + '{margin-bottom:10px;padding:0;font:var(--dsw-font-xs-strong-13)}',
@@ -757,7 +760,8 @@ window.__ModuleLoader__.load({
         '.' + K.choice + '{flex-direction:column;justify-content:center;gap:5px;min-height:68px;padding:8px 2px;text-align:center}',
         '.' + K.choice + '>svg{color:var(--dsw-alias-label-primary)}',
         '.' + K.choice + '>span{max-width:100%;overflow-wrap:anywhere}',
-        '.' + K.wide + '{grid-column:1/-1;flex-direction:row;justify-content:flex-start;gap:12px;min-height:48px;padding:8px 30px 8px 14px;text-align:left;font:var(--dsw-font-xs-strong-13)}',
+        '.' + K.wideCell + '{grid-column:1/-1}',
+        '.' + K.wide + '{flex-direction:row;justify-content:flex-start;gap:12px;min-height:48px;padding:8px 30px 8px 14px;text-align:left;font:var(--dsw-font-xs-strong-13)}',
         '.' + K.swatch + '{gap:8px;min-height:40px;padding:6px 10px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}',
         'label:hover>.' + K.choice + ',label:hover>.' + K.swatch + '{background:var(--dsw-alias-interactive-bg-hover)}',
         // Chosen: the text, the outline and the tick together, never colour alone.
@@ -767,7 +771,7 @@ window.__ModuleLoader__.load({
         '.' + K.tick + '{display:none;position:absolute;top:6px;right:6px;padding:2px;border-radius:50%;background:var(' + V.ink + ');color:var(--dsw-alias-settings-card-fill);line-height:0}',
         '.' + K.wide + '>.' + K.tick + '{top:calc(50% - 7px);right:12px}',
         '.' + K.radio + ':checked+.' + K.choice + '>.' + K.tick + '{display:block}',
-        '.' + K.dot + '{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);color:#fff}',
+        '.' + K.dot + '{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);color:' + LOOK.swatchInk + '}',
         '.' + K.dot + '>svg{display:none}',
         '.' + K.radio + ':checked+.' + K.swatch + '>.' + K.dot + '>svg{display:block}',
         '.' + K.editor + '{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px}',
@@ -804,7 +808,7 @@ window.__ModuleLoader__.load({
     const AppearanceTile = appearanceTileView(h, { tileClass: LOOK.css.tile, vars: LOOK.vars })
     const presetGlyph = (icon) => ({ viewBox: MAIN_APPEARANCE.viewBox, shapes: MAIN_APPEARANCE.glyphs[icon] })
     const Tick = ({ size }) => h('svg', { width: size, height: size, viewBox: MAIN_APPEARANCE.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
-      h('path', { d: LOOK.tick, fill: 'none', stroke: 'currentColor', strokeWidth: 3, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+      h('path', { d: LOOK.tick, fill: 'none', stroke: 'currentColor', strokeWidth: LOOK.stroke.tick, strokeLinecap: 'round', strokeLinejoin: 'round' }))
 
     /**
      * Main's latest valid drawing (the candidate), read from core's strip frame while the card is mounted; null
@@ -892,13 +896,15 @@ window.__ModuleLoader__.load({
       const busy = card.disabled || status === LOOK.status.saving
       const name = React.useId()
       const hexId = React.useId()
+      const hexErrorId = hexId + '-error'
       const K = LOOK.css
       const icons = [...MAIN_APPEARANCE.icons, ...(drawn ? [MAIN_APPEARANCE.drawing] : [])]
-      const radio = (group, value, checked, onChange, hook) => h('input', { type: 'radio', className: K.radio, name: name + group, value, checked, disabled: card.disabled, onChange, ...hook })
+      // Locked while a save runs, so no edit can land between the write and the saved value it is compared with.
+      const radio = (group, value, checked, onChange, hook) => h('input', { type: 'radio', className: K.radio, name: name + group, value, checked, disabled: busy, onChange, ...hook })
       const iconOption = (icon) => {
         const wide = icon === MAIN_APPEARANCE.drawing
         const glyph = appearanceGlyphOf(appearanceLookOf({ icon, color: lastValid.current }, drawn), drawn)
-        return h('label', { key: icon, style: wide ? { gridColumn: '1/-1' } : undefined },
+        return h('label', { key: icon, className: wide ? K.wideCell : undefined },
           radio('icon', icon, draft.icon === icon, () => edit({ icon }), { 'data-fishball-appearance-icon': icon }),
           h('span', { className: wide ? K.choice + ' ' + K.wide : K.choice },
             appearanceGlyphSvg(h, glyph, LOOK.choicePx), h('span', null, iconName(icon)), h('i', { className: K.tick }, h(Tick, { size: LOOK.tickPx }))))
@@ -911,8 +917,8 @@ window.__ModuleLoader__.load({
         const custom = swatch === MAIN_APPEARANCE.custom
         const fill = custom ? (draft.swatch === swatch ? look.accent : 'conic-gradient(' + Object.values(MAIN_APPEARANCE.colors).join(',') + ')') : MAIN_APPEARANCE.colors[swatch]
         return h('label', { key: swatch },
-          radio('color', swatch, draft.swatch === swatch, () => pickSwatch(swatch), { 'data-fishball-appearance-color': swatch, 'aria-controls': custom ? hexId : undefined }),
-          h('span', { className: K.swatch }, h('i', { className: K.dot, style: { background: fill } }, h(Tick, { size: LOOK.panelPx })), t('appearance.color.' + swatch)))
+          radio('color', swatch, draft.swatch === swatch, () => pickSwatch(swatch), { 'data-fishball-appearance-color': swatch, 'aria-controls': custom && draft.swatch === swatch ? hexId : undefined }),
+          h('span', { className: K.swatch }, h('i', { className: K.dot, style: { background: fill } }, h(Tick, { size: LOOK.swatchTickPx })), t('appearance.color.' + swatch)))
       }
       const hexError = invalid ? t('appearance.hexInvalid') : null
       const sampleRow = ({ icon, key }) => h('div', { key, className: K.row, 'data-fishball-appearance-preview-row': icon },
@@ -930,7 +936,7 @@ window.__ModuleLoader__.load({
       h('div', { className: K.root, style: { [LOOK.vars.accent]: look.accent, ...appearanceTileStyle(look, LOOK.vars) } },
       h('style', null, LOOK_CSS),
       h('div', { className: K.columns },
-        h('div', { style: { minWidth: 0 } },
+        h('div', { className: K.pickers },
           h('fieldset', { className: K.group, 'data-fishball-appearance-icons': true },
             h('legend', { className: K.legend }, t('appearance.iconLegend')),
             h('div', { className: K.icons }, icons.map(iconOption))),
@@ -939,9 +945,9 @@ window.__ModuleLoader__.load({
             h('div', { className: K.palette }, swatches.map(swatchOption)),
             draft.swatch !== MAIN_APPEARANCE.custom ? null : h('div', { className: K.editor },
               h('label', { htmlFor: hexId }, t('appearance.hex')),
-              h(kit.TextInput, { id: hexId, className: K.hex, value: draft.hex, invalid, errorId: hexId + '-error', disabled: card.disabled, autoComplete: 'off', spellCheck: false,
+              h(kit.TextInput, { id: hexId, className: K.hex, value: draft.hex, invalid, errorId: hexErrorId, disabled: busy, autoComplete: 'off', spellCheck: false,
                 onChange: (event) => { typedHex.current = true; edit({ hex: event.target.value }) }, 'data-fishball-appearance-hex': true }),
-              hexError === null ? null : h('p', { id: hexId + '-error', className: K.error, role: 'alert', 'data-fishball-appearance-hex-error': true }, hexError)))),
+              hexError === null ? null : h('p', { id: hexErrorId, className: K.error, role: 'alert', 'data-fishball-appearance-hex-error': true }, hexError)))),
         h('figure', { className: K.figure },
           h('figcaption', { className: K.caption }, t('appearance.preview'),
             h('span', { className: K.summary, 'aria-live': 'polite', 'data-fishball-appearance-summary': true }, iconName(look.icon) + ' · ' + colorName(lastValid.current))),
@@ -951,7 +957,7 @@ window.__ModuleLoader__.load({
                 h(AppearanceTile, { look, drawn, 'data-fishball-appearance-preview-mark': true }),
                 h('span', { className: K.word }, LOOK.brand.name, h('span', { className: K.tag, 'data-fishball-appearance-preview-tag': true }, LOOK.brand.tag)),
                 h('svg', { className: K.panel, width: LOOK.panelPx, height: LOOK.panelPx, viewBox: MAIN_APPEARANCE.viewBox.join(' '), 'aria-hidden': 'true' },
-                  h('path', { d: LOOK.panel, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round' }))),
+                  h('path', { d: LOOK.panel, fill: 'none', stroke: 'currentColor', strokeWidth: LOOK.stroke.panel, strokeLinejoin: 'round' }))),
               h('div', { className: K.head }, t('appearance.projectSessions')),
               h('div', { className: K.row + ' ' + K.main, 'data-fishball-appearance-preview-main': true },
                 h(AppearanceTile, { look, drawn }), h('span', { className: K.name }, t('appearance.mainSession')), h('span', { className: K.time }, t('appearance.mainTime'))),

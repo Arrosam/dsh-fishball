@@ -437,8 +437,8 @@ window.__ModuleLoader__.load({
       defaultColor: 'magenta',
       custom: 'custom',
       hex: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i,
-      /** A short hex's digit count (each digit doubles), and a channel's two digits in base 16. */
-      shortHex: 3, channelDigits: 2, radix: 16, channelMax: 255,
+      /** A short hex's digit count (each digit doubles), the red, green and blue channels' order, and a channel's two digits in base 16. */
+      shortHex: 3, channels: Object.freeze([0, 1, 2]), channelDigits: 2, radix: 16,
       scheme: Object.freeze({
         light: Object.freeze({ paper: '#ffffff', ink: '#1c2028' }),
         dark: Object.freeze({ paper: '#202226', ink: '#f2f4fa' }),
@@ -477,9 +477,9 @@ window.__ModuleLoader__.load({
     }
     /** `a` mixed into `b` by `share` of `a`, channel by channel in sRGB (CSS color-mix in srgb); both `#rrggbb`. */
     function appearanceMix(a, b, share) {
-      const channels = (hex) => [0, 1, 2].map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
+      const channels = (hex) => MAIN_APPEARANCE.channels.map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
       const [from, to] = [channels(a), channels(b)]
-      return '#' + from.map((value, index) => Math.min(MAIN_APPEARANCE.channelMax, Math.round(value * share + to[index] * (1 - share)))
+      return '#' + from.map((value, index) => Math.round(value * share + to[index] * (1 - share))
         .toString(MAIN_APPEARANCE.radix).padStart(MAIN_APPEARANCE.channelDigits, '0')).join('')
     }
     /**
