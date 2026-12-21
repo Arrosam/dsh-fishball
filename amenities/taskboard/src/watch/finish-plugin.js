@@ -28,7 +28,7 @@ const TEXT = Object.freeze({
   description: 'Finish this scheduled Watch check and report the outcome. Call exactly once. Identity (watch id, run, session, occurrence) comes from the host schedule message; spoofed identity arguments are ignored. found reports a reply from one selected source and coverage of every selected source; none requires complete coverage of every selected source; unavailable reports an error run, never silence.',
   status: 'Required: "found" with reply and coverage, "none" with coverage, or "unavailable" with unavailable sources and reason.',
   reply: 'For found: {source, conversation, sender, receivedAt?, excerpt (<=1000 chars), evidence}; source must be one of this Watch\'s selected sources.',
-  coverage: 'Required for found and none: complete list of every selected source searched (for example ["gmail:personal"]); no omitted or unselected sources.',
+  coverage: 'Required for found and none: complete list of every selected source searched (for example ["slack:workspace"]); no omitted or unselected sources.',
   unavailableDescription: 'For unavailable: non-empty list of selected sources that could not be checked, plus reason.',
   reason: 'For unavailable: why the check could not complete (bounded text).',
   invalidResult: (field = 'result') => ({ ok: false, code: WATCH_FINISH_REFUSAL.invalid, field }),

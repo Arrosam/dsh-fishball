@@ -56,7 +56,7 @@ export function sourceHealthOf(source, options = {}) {
   })
 }
 
-const KIND_LABEL = Object.freeze({ gmail: 'Gmail', slack: 'Slack', calendar: 'Calendar' })
+const KIND_LABEL = Object.freeze({ slack: 'Slack', calendar: 'Calendar' })
 export function sourceLabelOf(source) {
   const index = source.indexOf(':')
   if (index < 0) return source
@@ -67,7 +67,7 @@ export function sourceLabelOf(source) {
 
 /** Validate one selected source ref and return its health; throws a typed refusal when unusable. */
 export function checkSource(source, field, options = {}) {
-  if (typeof source !== 'string' || !SOURCE_REF.test(source)) throw invalidWatch(field, 'Use a stable source reference such as gmail:personal.')
+  if (typeof source !== 'string' || !SOURCE_REF.test(source)) throw invalidWatch(field, 'Use a stable source reference such as slack:workspace.')
   const health = sourceHealthOf(source, options)
   if (health !== 'available') {
     throw invalidWatch(field, 'Select a connected read-only source whose tools are available in this profile.', CODE.watchSourceUnavailable, { source, health })
@@ -153,7 +153,7 @@ export function validateWatchInput(input, context = {}) {
   const seen = new Set()
   const sources = input.lookIn.sources.map((source, index) => {
     const field = `${lookField}.sources[${index}]`
-    if (typeof source !== 'string' || !SOURCE_REF.test(source)) throw invalidWatch(field, 'Use a stable source reference such as gmail:personal.')
+    if (typeof source !== 'string' || !SOURCE_REF.test(source)) throw invalidWatch(field, 'Use a stable source reference such as slack:workspace.')
     if (seen.has(source)) throw invalidWatch(field, 'Each source may be selected once.')
     seen.add(source)
     return checkSource(source, field, context)

@@ -18,11 +18,10 @@ export const TRUSTED_ID = Object.freeze({
   idFields: Object.freeze({
     messageId: Object.freeze(['message_id', 'messageId', 'provider_message_id', 'providerMessageId']),
     threadId: Object.freeze(['thread_id', 'threadId', 'provider_thread_id', 'providerThreadId']),
-    emailId: Object.freeze(['email_id', 'emailId']),
   }),
-  // One provider message may expose message/email/thread ids together. The per-message id is the
+  // One provider message may expose message and thread ids together. The per-message id is the
   // preferred stable identity; thread_id is conversation-scoped, so it is only a fallback/alias.
-  idPreference: Object.freeze(['messageId', 'emailId', 'threadId']),
+  idPreference: Object.freeze(['messageId', 'threadId']),
   metaFields: Object.freeze(['subject', 'sender', 'from', 'date', 'received_at', 'receivedAt', 'conversation', 'channel']),
   metaFieldLabels: Object.freeze({
     sender: 'sender',
@@ -39,9 +38,9 @@ export const TRUSTED_ID = Object.freeze({
   subjectPrefix: /^\s*(?:(?:re|fwd?|aw|sv|vs|tr|wg)(?:\s*\[\d+\])?\s*:\s*)+/iu,
   senderAngle: /^(.*)<([^<>]+)>\s*$/su,
   senderQuotes: /^["']+|["']+$/gu,
-  // Only an explicitly keyed provider-id claim counts. Bare "<addr@example.com>" is an ordinary
-  // email display/address string in prose (for example "Mia <mia@example.com>"), not a claim.
-  keyedClaim: /(?:message[-_ ]?id|message_id|thread[-_ ]?id|thread_id|provider[-_ ]?id|email[-_ ]?id)\s*[:=]\s*<?([^\s>,;]+)>?/iu,
+  // Only an explicitly keyed provider-id claim counts. A bare "<addr@example.com>" is an ordinary
+  // sender display/address string in prose (for example "Mia <mia@example.com>"), not a claim.
+  keyedClaim: /(?:message[-_ ]?id|message_id|thread[-_ ]?id|thread_id|provider[-_ ]?id)\s*[:=]\s*<?([^\s>,;]+)>?/iu,
 })
 
 /** Trim, NFC and collapse whitespace. */
@@ -248,7 +247,7 @@ function mergeCandidates(candidates) {
     }
     mergeGroups(merged, { ids: candidate.ids, meta: candidate.meta })
   }
-  // Across separate tool results, a lower-precedence alias record (thread/email id) with the same
+  // Across separate tool results, a lower-precedence alias record (thread id) with the same
   // metadata as a higher-precedence per-message record is folded into that canonical record.
   let mergedAny = true
   while (mergedAny) {

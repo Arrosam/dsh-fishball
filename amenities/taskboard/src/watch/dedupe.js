@@ -13,7 +13,7 @@ const REPLY_FINGERPRINT = Object.freeze({
 /** Trim, NFC and collapse whitespace. */
 export const normalizeText = (value) => (typeof value === 'string' ? value.normalize('NFC').trim().replace(REPLY_FINGERPRINT.whitespace, ' ') : '')
 export const normalizeConversation = normalizeText
-/** Lowercase the email address inside a sender string while preserving a display name. */
+/** Lowercase the address inside a sender string (`Name <address>` or a bare `@` address) while preserving a display name. */
 export function normalizeSender(value) {
   const text = normalizeText(value)
   const angle = /<([^<>]+)>/u.exec(text)

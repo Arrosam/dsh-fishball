@@ -61,8 +61,8 @@ export const WATCH_READ_MODEL_SHAPE = Object.freeze({
  * @property {WatchPendingView|null} pending - safe pending-intent summary; null for legacy
  *
  * @typedef {Object} WatchSourceHealthView
- * @property {string} id - stable source reference (`gmail:personal`)
- * @property {'gmail'|'slack'|'calendar'} kind
+ * @property {string} id - stable source reference (`slack:workspace`)
+ * @property {'slack'|'calendar'} kind
  * @property {string} label
  * @property {'available'|'unavailable'|'unclassified'|'missing'} health
  * @property {boolean} selected - chosen by this Watch
