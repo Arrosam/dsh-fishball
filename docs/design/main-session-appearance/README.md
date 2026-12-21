@@ -4,7 +4,7 @@
 
 ## 设置 → 常规：替换 Sidebar logo
 
-- **图标**：取消独立品牌开关。两行四列展示 Fishball、DeepSeek、文件夹、旗帜、火箭、书、扳手、烧瓶；另有一行显示主会话用 `set_project_icon` 绘制的最近一张有效图（稿中为行星示例）。无图时隐藏该行。不提供上传或绘图编辑。
+- **图标**：取消独立品牌开关。两行四列展示 Fishball、对话气泡（Chat）、文件夹、旗帜、火箭、书、扳手、烧瓶。对话气泡能直接表达“主会话”，不指向任何厂商，缩到侧栏的 16px 仍能看清轮廓。另有一行显示主会话用 `set_project_icon` 绘制的最近一张有效图（稿中为行星示例）。无图时隐藏该行。不提供上传或绘图编辑。
 - **主题色**：3×3 单选，8 个固定色加最后一格 Custom。用可独立选择的洋红取代 Auto，不再让颜色跟着图标变。选择任何颜色也不改变图标。
 - **预览**：只更新卡内侧栏的品牌图标、标签硬阴影、鱼眼和主会话行。保留 FISHBALL 字标，其他项目图标不变。指定色使用 24px 色块、16px 图形。预览外的点阵是展示背景，不是产品主题。保存后主会话回复头像也同步；主题色沿用任务板悬停强调用途，不改全局界面配色。
 - **提交**：现有品牌切换即时生效；建议改用设置卡的 Save / Discard，便于先比较组合。未修改禁用两键；Save 一次应用两项，Discard 恢复上次保存。正式版沿用离开脏表单确认；保存失败保留草稿、提示重试，不部分应用。原型不模拟离开、失败和外部更新。
@@ -18,7 +18,7 @@
 | 3 · Amber 琥珀 | `#D78017` | 保留原稿的金橙色，比亮黄在白底上更容易辨认。 |
 | 4 · Leaf 叶绿 | `#579538` | 带黄调的自然绿，与偏青的薄荷色拉开距离。 |
 | 5 · Mint 薄荷 | `#009579` | 沿用原稿的青绿，给冷色系提供比蓝色柔和的选择。 |
-| 6 · Blue 蓝 | `#3974ED` | 沿用原稿的清晰中蓝，小尺寸下也易认，不与鲸鱼图标绑定。 |
+| 6 · Blue 蓝 | `#3974ED` | 沿用原稿的清晰中蓝，小尺寸下也易认。 |
 | 7 · Violet 紫罗兰 | `#8756CB` | 沿用原稿的蓝紫，填补蓝与洋红之间的色相。 |
 | 8 · Slate 岩灰 | `#697991` | 低饱和的蓝灰，适合希望弱化装饰、突出会话文字的人。 |
 | 9 · Custom 自定义 | 示例 `#0891B2` | 用蓝绿之间的湖青演示预设之外的颜色；实际色值由用户输入。 |
@@ -36,6 +36,6 @@
 
 宽版左选右看；容器 ≤665px 改上下排，预览只留品牌和主会话。项目长名省略并保留完整文本及悬停提示；九色仍为三行三列。两组原生单选，Tab 跨组、方向键切换、空格选择。选中 Custom 后可按 Tab 进入输入框。文字、轮廓和勾号共同表示选择，摘要与保存结果由读屏播报。无动画；产品跟随宿主明暗。
 
-依据：`dsh-fishball/packages/core/` 下的 `client.settings.js`、`client.settings-kit.js`、`ui/client.brand.js`、`ui/fishball-page/client.js`；`amenities/taskboard/` 下的 `client.resources.js`、`src/constants/projects.js`、`src/projects.js`、`docs/project-icon.md`。鲸鱼沿用原设置预览简图，正式侧栏用宿主 FishLogo。
+依据：`dsh-fishball/packages/core/` 下的 `client.settings.js`、`client.settings-kit.js`、`ui/client.brand.js`、`ui/fishball-page/client.js`；`amenities/taskboard/` 下的 `client.resources.js`、`src/constants/projects.js`、`src/projects.js`、`docs/project-icon.md`。
 
 [浅色](light.png) · [深色](dark.png) · [390px 容器](narrow.png) · [自定义色](custom-hex.png)
