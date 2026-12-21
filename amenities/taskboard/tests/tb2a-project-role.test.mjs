@@ -69,12 +69,14 @@ function fixtureDoc({ withTasks = true } = {}) {
   })
 }
 
+// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project is now a Project tool (create only); only
+// taskboard_write_watch_hook stays a refusal entry.
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
-  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon,
+  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project,
 ].sort())
-const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.project, T.writeWatchHook])
+const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.writeWatchHook])
 
-test('TB2A-PROJ-SETUP-EP/DT: manager.registerProjectSetup mounts the Project role tools and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; optional project/write_watch_hook refusals answer project-not-allowed; no memo/project_message tool', async (t) => {
+test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetup mounts the Project role tools (taskboard_project included) and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; an optional write_watch_hook refusal and every non-create taskboard_project action answer project-not-allowed; no memo/project_message tool', async (t) => {
   const w = await indexWorld(t, { doc: fixtureDoc() })
   assert.ok(w.state.projectSetups.length >= 1, 'index registers manager.registerProjectSetup')
   const info = await w.projectInfo(OWN)
@@ -113,11 +115,16 @@ test('TB2A-PROJ-SETUP-EP/DT: manager.registerProjectSetup mounts the Project rol
     unchanged(w, before, 'wrong caller ' + name)
   }
 
-  // If project/write_watch_hook are exposed as refusal entries, they answer project-not-allowed.
+  // If write_watch_hook is exposed as a refusal entry, it answers project-not-allowed.
   for (const name of OPTIONAL_PROJECT_REFUSALS) {
     if (!info.tools.has(name)) continue
-    const args = name === T.project ? { action: 'create', name: 'fbtest hijack', ...BRIEF } : { instruction: 'fbtest' }
-    refusal(await w.callProject(info, name, args, { callId: 'call-project-refuse-' + name }), C.projectNotAllowed)
+    refusal(await w.callProject(info, name, { instruction: 'fbtest' }, { callId: 'call-project-refuse-' + name }), C.projectNotAllowed)
+  }
+  // taskboard_project: any action but create is project-not-allowed (the create rows are tb2a-project-create.test.mjs).
+  for (const action of ['start', 'rename', 'list', 'delete']) {
+    const before = snapshot(w)
+    refusal(await w.callProject(info, T.project, { action }, { callId: 'call-project-refuse-' + action }), C.projectNotAllowed)
+    unchanged(w, before, 'taskboard_project ' + action)
   }
 })
 

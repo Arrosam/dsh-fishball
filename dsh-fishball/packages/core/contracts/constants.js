@@ -636,6 +636,34 @@ export const PROJECT_REFUSAL = Object.freeze({
 })
 
 /**
+ * A Project session's work-session tools (index.d.ts `fishballInstance` Project work mount; owner, 2026-12-21): the
+ * connector tools every Project session, nested ones included, is offered on each target for its own direct tasks.
+ * - `tools`: both guarded starts (`TASK_START`), the follow-ups on a worker one of its tasks already holds (message,
+ *   redirect, read, stop, release) and `sessions_list` filtered to one task's workers. Every call names `taskId`, a
+ *   direct task of the caller's own Project, which the board re-checks inside its check, attach and binding read.
+ *   No answer tool: a worker's permission and question requests still route as before (main for a task without its
+ *   own Session), so a Project has none to answer;
+ * - `discovery`: the read-only listings a start's `folder`, `model` and `preset` come from, as root has them. They
+ *   name no task (they read the DSH, not a session), so only the caller's own Project is checked;
+ * - `refusal`: `notProject` when the caller is not a non-Default Project's bound session now; `notInProject` for a
+ *   task that is not a direct task of the caller's Project (missing, foreign, Default's and moved away alike).
+ */
+export const PROJECT_WORK = Object.freeze({
+  tools: Object.freeze({
+    sessionStart: TASK_START.tools.sessionStart,
+    watchdogSessionStart: TASK_START.tools.watchdogSessionStart,
+    sessionMessage: MCP.tools.sessionMessage,
+    sessionRedirect: MCP.tools.sessionRedirect,
+    sessionRead: MCP.tools.sessionRead,
+    sessionStop: MCP.tools.sessionStop,
+    sessionRelease: MCP.tools.sessionRelease,
+    sessionsList: MCP.tools.sessionsList,
+  }),
+  discovery: Object.freeze({ workspacesList: MCP.tools.workspacesList, modelsList: MCP.tools.modelsList, presetsList: MCP.tools.presetsList }),
+  refusal: Object.freeze({ notProject: PROJECT_REFUSAL.projectNotOwned, notInProject: PROJECT_REFUSAL.taskNotInProject }),
+})
+
+/**
  * Main's coordinator message to a non-Default Project session (design §3.2, Q4): its exact source
  * `{kind: sourceKind, projectId, fromSessionId}` is coordinator input, never owner input, and its
  * guard refusals are lowercase Project codes.

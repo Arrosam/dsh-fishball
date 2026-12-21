@@ -87,6 +87,8 @@ export const PROJECT = Object.freeze({
   normalForm: 'NFC',
   idSpelling: /^p_(?:default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
   action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete' }),
+  /** The create argument naming the new Project's parent (a Project session's create must give it). */
+  parentField: 'parent_project_id',
   /** Who asked for a deletion preview; a confirm token is valid only for the same caller. */
   caller: Object.freeze({ owner: 'owner', manager: 'manager' }),
   token: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),

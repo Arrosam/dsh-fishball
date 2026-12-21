@@ -15,7 +15,8 @@
  */
 import { NOTIFY_TOOL } from 'fishball-shared/notify-transport'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
-import { LINK, MCP, TASK_START, TASK_WORK } from '../../contracts/constants.js'
+import { LINK, MCP, PROJECT_WORK, TASK_START, TASK_WORK } from '../../contracts/constants.js'
+import { TARGET_SESSIONS } from '../targets/constants.js'
 
 const TOOL = MCP.tools
 const NAMESPACE = MCP.namespace
@@ -180,6 +181,29 @@ export const WORK = Object.freeze({
   }),
 })
 
+/**
+ * A Project scope's work-session tools (contracts `PROJECT_WORK`; bridge/index.js `mountProject`): `offered`, the listed
+ * tools a Project scope is offered (`discovery`: the task-free listings a start's arguments come from). The starts keep `TASK`'s policy, the follow-ups `WORK`'s (`workTask`), and every
+ * call first names a direct task of the caller's Project (`projectTask`), whose id the board's port also receives as
+ * `projectArgument` to re-check inside its own reads and writes. `list` is filtered to that task's workers: it asks the
+ * connector for `listLimit` sessions (its own maximum, so the filter sees every managed one it can) and keeps the
+ * caller's own `limitArgument` after filtering. `text`: refusals' reasons by code (PROPOSED wording).
+ */
+export const PROJECT = Object.freeze({
+  offered: Object.freeze([...Object.values(PROJECT_WORK.tools), ...Object.values(PROJECT_WORK.discovery)]),
+  discovery: Object.freeze(Object.values(PROJECT_WORK.discovery)),
+  list: PROJECT_WORK.tools.sessionsList,
+  listField: 'sessions',
+  limitArgument: TARGET_SESSIONS.limitArgument,
+  listLimit: TARGET_SESSIONS.listLimit,
+  projectArgument: 'projectId',
+  refusal: PROJECT_WORK.refusal,
+  text: Object.freeze({
+    [PROJECT_WORK.refusal.notProject]: 'Only a Project session can use these work-session tools, for direct tasks of its own Project. Nothing was sent.',
+    [PROJECT_WORK.refusal.notInProject]: 'taskId is not a direct task of your own Project (or it moved away). Nothing was sent.',
+  }),
+})
+
 /** Model-facing texts the façade adds (PROPOSED wording). */
 export const TEXT = Object.freeze({
   /** A call that failed after it was sent: it may have reached the connector (link.js callTool). */
@@ -247,6 +271,7 @@ export const MISUSE = Object.freeze({
   markerKey: 'fishball bridge: markerKey must be a non-empty string',
   taskStart: 'fishball bridge: taskStart must have port() and needs target {targetId, endpointEpoch}',
   workAnswers: 'fishball bridge: workAnswers must have check(request) and answered(key)',
+  projectOf: 'fishball bridge: mountProject needs projectOf(exec), a function answering the caller\'s Project id',
 })
 
 /** The background log: names and codes only, never arguments or results (R-SEC-02). */
@@ -271,6 +296,9 @@ export const LOG = Object.freeze({
   portCheck: 'check',
   portAttach: 'attach',
   portWork: 'workSession',
+  /** A Project scope's reads: the caller's Project (core's wiring) or the task's (`taskProjectId`), and a worker's owner (`workOwner`). */
+  portProject: 'project',
+  portOwner: 'workOwner',
   /** W03: a task's answer check failed (code); nothing was sent. */
   answerCheckFailed: 'a task answer could not be checked (%s); nothing was sent',
   /** W03: a task's answer was accepted, but recording it as answered failed (code); the connector still refuses a repeat. */

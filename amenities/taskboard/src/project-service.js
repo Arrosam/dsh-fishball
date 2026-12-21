@@ -26,7 +26,7 @@ import { sessionOut } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import {
-  createProject, changeProjectIcon, withBuiltInIcon, claimOf, deletionScope, projectArgs, projectById, projection, renameProject,
+  createProject, changeProjectIcon, withBuiltInIcon, claimOf, deletionScope, projectArgs, projectById, projection, projectName, renameProject,
 } from './projects.js'
 import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
@@ -250,15 +250,52 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return work
   }
 
-  /** One new Project: validate everything, reserve its Session id in the same commit, then ensure. */
+  /**
+   * A scoped creator's parent rule: `parents` lists the only parents it may name (a Project session: its own
+   * Project or Default Project). A missing parent is invalid-input and any other is project-not-owned, both
+   * before the reserve, so a refused call creates no Project, Session id or brief. Main passes no list.
+   */
+  function checkParent(args, parents) {
+    if (parents === undefined) return
+    if (args.parent_project_id === undefined || args.parent_project_id === null) invalid(PROJECT.parentField)
+    if (!parents.includes(args.parent_project_id)) throw refusal(CODE.projectNotOwned, PROJECT.parentField)
+  }
+
+  /**
+   * A replayed create must carry the arguments its request id committed: each one is compared with the committed
+   * record (name as createProject normalizes it, an omitted parent/icon as createProject defaults it, the brief's
+   * exact strings), and the first that differs is invalid-input, so a reused call id never returns or resumes
+   * another request's Project. The record's name and icon are compared as they are now: an owner rename or icon
+   * change since the create also refuses a later replay, which stays fail-closed (restart recovery still finishes
+   * an unfinished handoff) rather than storing a second copy of the create arguments.
+   */
+  function checkReplayArgs(args, existing) {
+    if (projectName(args.name, 'name') !== existing.name) invalid('name')
+    if ((args.parent_project_id ?? null) !== existing.parent_project_id) invalid(PROJECT.parentField)
+    // Only an omitted icon takes the default, as createProject does: an explicit null is a different argument
+    // (a fresh create refuses it), so `??` here would let a null replay return and resume the committed Project.
+    if ((args.icon === undefined ? PROJECT.defaultIcon : args.icon) !== projectIconOf(existing)) invalid('icon')
+    for (const key of PROJECT.brief.fields) if (args[key] !== existing.brief?.[key]) invalid(key)
+  }
+
+  /**
+   * One new Project: validate everything, reserve its Session id in the same commit, then ensure.
+   * `options.parents`: see `checkParent` (omitted for main, whose parent may be any Project or Home).
+   */
   async function createProjectWithBrief(args, options = {}) {
     const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
     const done = await board.write((doc, at) => {
-      // S04a idempotent replay: the same host request identity finds its committed Project (if any)
-      // and retries only its handoff; it never creates a second Project, Session id or brief.
+      // The caller's parent rule comes first, so a replay never answers a Project its caller may not create.
+      checkParent(args, options?.parents)
+      // S04a idempotent replay: the same host request identity with the same arguments finds its committed
+      // Project (if any) and retries only its handoff; it never creates a second Project, Session id or brief.
+      // Changed arguments are refused inside this write, so nothing is written and no handoff is resumed.
       if (nonblank(options?.requestId)) {
         const existing = doc.projects.find((project) => project.projectHandoff?.requestId === requestId)
-        if (existing !== undefined) return { id: existing.id }
+        if (existing !== undefined) {
+          checkReplayArgs(args, existing)
+          return { id: existing.id }
+        }
       }
       const result = createProject(doc, args, newId, {
         at,

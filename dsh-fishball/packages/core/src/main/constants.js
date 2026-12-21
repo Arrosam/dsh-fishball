@@ -88,6 +88,8 @@ export const MAIN = Object.freeze({
     projectPersona: 'fishball-core-project-persona',
     /** The Project-role setup that installs direct replies (message_user bubbles and the final-reply fallback). */
     projectReplies: 'fishball-core-project-direct-replies',
+    /** The Project-role setup that mounts each Project Session's work-session tools for its own direct tasks. */
+    projectWork: 'fishball-core-project-work-sessions',
     /** The Project-role setup that mounts message_user in each Project Session. */
     projectMessage: 'fishball-core-project-message-user',
     /** The Project-role setup that mounts the Project session's own Fishball card tools. */

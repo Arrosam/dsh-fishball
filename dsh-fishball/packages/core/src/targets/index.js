@@ -508,6 +508,8 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     mount: (tools) => mountWith(tools, (bridge, into) => bridge.mount(into)),
     /** W01: every target's work-session tools into a task scope (bridge `mountWork`); `tools` registers through the S02 guard. */
     mountWork: (tools) => mountWith(tools, (bridge, into) => bridge.mountWork(into)),
+    /** Every target's Project work-session tools into a Project scope (bridge `mountProject`), for the caller `projectOf` reads. */
+    mountProject: (tools, projectOf) => mountWith(tools, (bridge, into) => bridge.mountProject(into, projectOf)),
     settingsChanged,
     offerChanged,
     live: (source) => runtimeOf(source) !== undefined,

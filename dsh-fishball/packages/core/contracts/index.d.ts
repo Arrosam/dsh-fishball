@@ -358,6 +358,12 @@ export type TaskStartRefusal = 'board-not-loaded' | 'not-found' | 'TASK_CLOSED' 
 export interface TaskStartArgs {
   readonly taskId: string
   readonly stepId?: string
+  /**
+   * `PROJECT_WORK` (owner, 2026-12-21): present only on a Project session's call, its own non-Default Project. The task
+   * must then be a direct task of exactly that Project, read inside the check and the attach write, else
+   * `task-not-in-project` (field `taskId`) and nothing is written. Absent on main's and a task's calls: unscoped.
+   */
+  readonly projectId?: string
 }
 
 /** The attach after a start: the task and step of the pre-check, and the session the start created. */
@@ -515,6 +521,8 @@ export interface TaskWorkTarget {
   readonly targetId: TargetId
   readonly endpointEpoch: EndpointEpoch
   readonly sessionId: string
+  /** As `TaskStartArgs.projectId`: a Project session's follow-up names its Project, checked before the binding read. */
+  readonly projectId?: string
 }
 
 /** `TASK_WORK.refusal`: the board's code for a worker that is not the task's own. */

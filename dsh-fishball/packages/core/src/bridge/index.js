@@ -8,6 +8,7 @@
  *   (R-EXT-14) under a local DSH tool name, never a raw `mcp__…` one (names.js), re-offered after
  *   every `tools/list` the link makes (`list_changed`, reconnect; design §13.4);
  * - `mountWork(tools)`: a task scope's work-session tools only (W01; see below), named and re-offered alike;
+ * - `mountProject(tools, projectOf)`: a Project scope's work-session tools only (`PROJECT`, `projectTask`), alike;
  * - `bridge(pluginId, operations)`: X12, a scoped client for feature plugins;
  * - `attention.signal(pluginId, {important})`: X8 over embed-UI's contributed tool (Q-14);
  * - `contributedCount()` / `onChange`: the number of contributed tools on offer, for F-STATUS;
@@ -57,7 +58,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MARKER, MISUSE, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
+import { CODE, FACADE, LOG, MARKER, MISUSE, PROJECT, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 import { withProperties, withRequired } from '../tool-schema.js'
@@ -143,6 +144,13 @@ const withoutTaskArguments = ({ [TASK.args.taskId]: _taskId, [TASK.args.stepId]:
 const isTaskPort = (port) => typeof port?.check === 'function' && typeof port?.attach === 'function'
 /** A port that can answer a task's follow-up on a worker (contracts `FishballTaskSessionPort.workSession`). */
 const isWorkPort = (port) => typeof port?.workSession === 'function'
+/** A port that can name a task's Project (contracts `taskProjectId`): a Project scope's calls need it. */
+const isProjectPort = (port) => typeof port?.taskProjectId === 'function'
+/** A port that can name a worker's task (contracts `workOwner`): a Project scope's list filters by it. */
+const isOwnerPort = (port) => typeof port?.workOwner === 'function'
+
+/** `schema` with only the task id a Project scope's list names (`TASK.schema`'s `taskId`, required; no step). */
+const withTaskIdArgument = (schema) => withRequired(schema, { [TASK.args.taskId]: TASK.schema.properties[TASK.args.taskId] }, TASK.schema.required)
 
 /** A façade of one link with no namespace (a single-link caller): the façade names, all admitted, no label. */
 const BARE_NAMING = Object.freeze({ finalName: undefined, admit: () => true, label: () => undefined })
@@ -338,9 +346,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * the connector is then unknown, so the caller must check before repeating it).
    * @param {object} [exec] the DSH tool execution, present only for the model's own calls
    */
-  function call(name, args, exec, caller = baseCaller) {
+  function call(name, args, exec, caller = baseCaller, projectId) {
     const guarded = (sent) => (guard?.tools.includes(name) ? guard.guard(name, sent, (out) => send(name, out, exec), caller) : send(name, sent, exec))
-    return TASK.tools.includes(name) ? startTask(args, guarded) : guarded(args)
+    return TASK.tools.includes(name) ? startTask(args, guarded, projectId) : guarded(args)
   }
 
   /** The task port held now when `usable`, or undefined (none, unusable, or a lookup that failed: all refuse the call). */
@@ -373,16 +381,18 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
 
   /**
    * Steps 1–2 of `startTask`, shared by `workTask`: `{refused}`, or the `task` the call names (`taskId`, and `stepId`
-   * when given) with the `usable` port to ask about it.
+   * when given) with the `usable` port to ask about it. A Project scope's call adds its Project (`projectId`), which
+   * every port method it reaches re-checks the task against; main's and a task's calls never carry one.
    */
-  function taskRequest(args, usable) {
+  function taskRequest(args, usable, projectId) {
     const taskId = args?.[TASK.args.taskId]
     if (typeof taskId !== 'string' || taskId.trim() === '') {
       return { refused: refusal(CODE.invalidArguments, { field: TASK.args.taskId, message: TASK.text.taskIdRequired }) }
     }
     const port = taskPort(usable)
     if (port === undefined) return { refused: refusal(TASK.refusal.boardNotLoaded, { message: TASK.text.boardNotLoaded }) }
-    return { port, task: args[TASK.args.stepId] === undefined ? { taskId } : { taskId, stepId: args[TASK.args.stepId] } }
+    const task = args[TASK.args.stepId] === undefined ? { taskId } : { taskId, stepId: args[TASK.args.stepId] }
+    return { port, task: projectId === undefined ? task : { ...task, [PROJECT.projectArgument]: projectId } }
   }
 
   /**
@@ -401,8 +411,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * what the check let pass. Known limit: a start the turn stopped waiting for (`raced`) answers without a
    * session id, so a session it still creates is neither attached nor undone.
    */
-  async function startTask(args, send) {
-    const { refused, port, task } = taskRequest(args, isTaskPort)
+  async function startTask(args, send, projectId) {
+    const { refused, port, task } = taskRequest(args, isTaskPort, projectId)
     if (refused !== undefined) return refused
     const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
     if (checked.ok !== true) return checked
@@ -455,8 +465,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * Nothing leaves the process before step 4: the board answers from its own record of the task's bindings, so a
    * worker that is not the task's own is refused without any connector call, a query included.
    */
-  async function workTask(name, args, exec) {
-    const { refused, port, task } = taskRequest(args, isWorkPort)
+  async function workTask(name, args, exec, projectId) {
+    const { refused, port, task } = taskRequest(args, isWorkPort, projectId)
     if (refused !== undefined) return refused
     const worker = { ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args[FACADE.sessionArgument] }
     const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
@@ -504,6 +514,62 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       try { await workAnswers.answered(checked.key) } catch (error) { logger?.warn(LOG.answerRecordFailed, codeOf(error)) }
     }
     return result
+  }
+
+  /**
+   * A Project scope's call (`PROJECT`, `mountProject`; owner, 2026-12-21), in this order; the first refusal ends it and
+   * nothing is sent before it:
+   * 1. the calling Agent's Project now (`projectOf(exec)`, core's wiring) → `notProject` without one;
+   * 2. a discovery listing (`PROJECT.discovery`) names no task and is sent now. Any other call needs `taskId`, and the
+   *    held port's `taskProjectId` must name exactly that Project → `notInProject` (another Project's, Default's, an
+   *    unknown or a moved-away task alike), so a foreign task is refused before the port's own check or any connector call;
+   * 3. a start: `startTask`; the list: `listProject`; any other follow-up: `workTask`. Each hands the Project to the
+   *    port, which re-checks the task against it inside its check, attach write and binding read, so a task moved away
+   *    between steps 2 and 3 is still refused.
+   * The identity is core's reading of the caller, never an argument: `projectOf` sees only DSH's execution.
+   */
+  async function projectTask(name, args, exec, projectOf) {
+    let projectId
+    try { projectId = projectOf(exec) } catch (error) { logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error)) }
+    if (typeof projectId !== 'string' || projectId === '') return projectRefusal(PROJECT.refusal.notProject)
+    if (PROJECT.discovery.includes(name)) return call(name, args, exec)
+    const { refused, port, task } = taskRequest(args, isProjectPort, projectId)
+    if (refused !== undefined) return refused
+    let owner
+    try { owner = port.taskProjectId(task.taskId) } catch (error) {
+      logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error))
+      return refusal(CODE.failed, { message: TEXT.notSent })
+    }
+    if (owner !== projectId) return projectRefusal(PROJECT.refusal.notInProject)
+    if (TASK.tools.includes(name)) return call(name, args, exec, baseCaller, projectId)
+    if (name === PROJECT.list) return listProject(name, args, exec, projectId)
+    return workTask(name, args, exec, projectId)
+  }
+
+  const projectRefusal = (code) => refusal(code, { message: PROJECT.text[code] })
+
+  /**
+   * A Project scope's `sessions_list` for one of its tasks: the connector's list at its maximum (`PROJECT.listLimit`),
+   * kept only where the board's `workOwner` names that task as the worker's owner on this façade's target epoch, then cut
+   * to the caller's own limit when it gave one. Another task's or Project's sessions, and unbound ones, never show; a
+   * worker whose owner cannot be read is left out. A refusal or an answer of another shape is returned as it is.
+   */
+  async function listProject(name, args, exec, projectId) {
+    const { refused, port, task } = taskRequest(args, isOwnerPort, projectId)
+    if (refused !== undefined) return refused
+    const { [PROJECT.limitArgument]: limit, ...rest } = withoutTaskArguments(args)
+    if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 0)) return refusal(CODE.invalidArguments, { field: PROJECT.limitArgument })
+    const result = await call(name, { ...rest, [PROJECT.limitArgument]: PROJECT.listLimit }, exec)
+    const listed = result?.[PROJECT.listField]
+    if (result?.ok !== true || !Array.isArray(listed)) return result
+    const ownerOf = (session) => {
+      try {
+        return port.workOwner({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: session?.[FACADE.sessionArgument] })?.taskId
+      } catch (error) { logger?.warn(LOG.portFailed, LOG.portOwner, codeOf(error)) }
+      return undefined
+    }
+    const own = listed.filter((session) => ownerOf(session) === task.taskId)
+    return { ...result, [PROJECT.listField]: limit === undefined ? own : own.slice(0, limit) }
   }
 
   /** `call` past the guard. */
@@ -556,12 +622,30 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   }
 
   /**
+   * A Project scope's definition of a `PROJECT.offered` tool: every call runs `projectTask` for the caller `projectOf`
+   * reads. The starts keep their declared task arguments, a discovery listing its own (it names no task), the list
+   * declares only `taskId` (it has no step), and a follow-up declares the task arguments as in a task scope. Replacing `execute` is sound only while no offered tool is
+   * an image tool (`FACADE.imageTools`), as for `workDefinitionOf`.
+   */
+  function projectDefinitionOf(entry, projectOf) {
+    const definition = definitionOf(entry)
+    const parameters = TASK.tools.includes(entry.name) || PROJECT.discovery.includes(entry.name) ? definition.parameters
+      : entry.name === PROJECT.list ? withTaskIdArgument(definition.parameters) : withTaskArguments(definition.parameters)
+    return { ...definition, parameters, execute: (args, exec) => projectTask(entry.name, args, exec, projectOf) }
+  }
+
+  /**
    * What one mount offers: `offers(entry)`, whether a listed tool is offered there, and `define(entry)`, its DSH
-   * definition. Main's scope gets every offered tool; a task scope only its work tools (`mountWork`).
+   * definition. Main's scope gets every offered tool; a task scope only its work tools (`mountWork`); a Project scope
+   * only its Project work tools (`projectKind`, one per mount since it carries that mount's `projectOf`).
    */
   const MOUNT_KIND = Object.freeze({
     main: Object.freeze({ offers: () => true, define: definitionOf }),
     work: Object.freeze({ offers: (entry) => WORK.offered.includes(entry.name), define: workDefinitionOf }),
+  })
+  const projectKind = (projectOf) => Object.freeze({
+    offers: (entry) => PROJECT.offered.includes(entry.name),
+    define: (entry) => projectDefinitionOf(entry, projectOf),
   })
 
   /**
@@ -730,6 +814,14 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
      * `tools` must register through core's task-tool guard (S02), which binds each call to the caller's own task.
      */
     mountWork: (tools) => mountAs(tools, MOUNT_KIND.work),
+    /**
+     * Offer a Project scope's work-session tools (`PROJECT.offered`, as listed) into `tools`; returns its disposer.
+     * `projectOf(exec)` answers the calling Agent's own non-Default Project now, or nothing (every call is then refused).
+     */
+    mountProject(tools, projectOf) {
+      if (typeof projectOf !== 'function') throw new TypeError(MISUSE.projectOf)
+      return mountAs(tools, projectKind(projectOf))
+    },
     bridge,
     attention,
     /** The Fishball branch's content of one event (`presentEvent`, the delivery list's port, Q-11). */
