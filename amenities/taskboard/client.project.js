@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
+      const { IconChevronLeftOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
       const BRIEF_FIELDS = Object.freeze([
         Object.freeze({ key: 'goal', label: 'briefGoal', area: false }),
@@ -65,6 +66,17 @@ window.__ModuleLoader__.load({
       const RETRY_START = Object.freeze({ retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })
       /** That line's retry: the Project's Retry start request wearing RETRY_START, sent through `write`. */
       const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, RETRY_START)) } })
+      /**
+       * Why a Project's session cannot be entered now, per its state (never created or started here: the design's
+       * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start through `write`;
+       * any other state (archived, legacy, unavailable) has no session to open. One rule for a Home tile and Back.
+       */
+      const entryRefusalOf = (t, project, defaultProjectId, write) => {
+        const state = projectStateOf(project, defaultProjectId)
+        if (state === BOARD.projectState.starting) return { text: t('enterStarting', { name: project.name }) }
+        if (state === BOARD.projectState.startFailed) return { text: t('enterStartFailed', { name: project.name }), error: true, ...retryStartOutcome(write, project.id) }
+        return { text: t('enterUnavailable', { name: project.name }), error: true }
+      }
 
       /** The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own. */
       const ProjectLine = ({ t, outcome, disabled }) => (outcome
@@ -131,8 +143,12 @@ window.__ModuleLoader__.load({
        * A Project page's header: Default gets only its editable icon/name metadata (no strip, Open, Archive or
        * Delete); a non-Default Project gets the session strip, lifecycle actions, icon picker and archived banner.
        * Every write posts to the owner route by canonical projectId; live board frames repaint name/icon/state.
+       * `own`: the header is the board's root on that Project's own session (docs/design/taskboard-child-persistence):
+       * there is no Open of itself; in its place a non-root Project (`parent`, its parent_project_id's record) returns
+       * to its direct parent's session, one level per press, never by history; `toMain` asks the page for main (the
+       * session of a Default parent) and answers whether it could.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef }) {
+      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
@@ -161,7 +177,8 @@ window.__ModuleLoader__.load({
         const over = overChars(nameDraft, BOARD.projectNameChars)
         const nameReady = sendable(nameDraft, BOARD.projectNameChars)
         const briefReady = BRIEF_FIELDS.every((field) => brief[field.key].trim() !== '')
-        const canOpen = canOpenProjectSession(project, defaultId)
+        const canOpen = !own && canOpenProjectSession(project, defaultId)
+        const backTo = own ? parent : undefined
         const canArchive = !archived && project.projectSessionStatus === BOARD.projectState.active
 
         // Focus returns to the Project title action once the editor/dialog has closed (archive/unarchive/rename).
@@ -209,13 +226,29 @@ window.__ModuleLoader__.load({
             after: () => { pendingFocus.current = true; setEditingName(false) },
           })
         }
-        const openSession = async () => {
+        /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
+        const openSession = async (target) => {
           if (opening) return
           setOpening(true)
-          const line = await projectOpenLine(t, project, page)
+          const line = await projectOpenLine(t, target, page)
           setOpening(false)
-          if (line) write.say({ ...line, retry: () => { void openSession() } })
+          if (line) write.say({ ...line, retry: () => { void openSession(target) } })
           else write.clear()
+        }
+        /**
+         * Back to the direct parent's session. A Default parent is main; any other parent goes through the same verified
+         * lookup as Open. A parent that cannot be opened keeps this session and board, with the reason in the line:
+         * nothing is started, no level is skipped and main is never a fallback.
+         */
+        const goBack = () => {
+          if (opening) return
+          if (backTo.id === defaultId) {
+            if (toMain?.() === true) write.clear()
+            else write.say({ text: t('openProjectUnavailable'), error: true, retry: goBack })
+            return
+          }
+          if (!canOpenProjectSession(backTo, defaultId)) { write.say(entryRefusalOf(t, backTo, defaultId, write)); return }
+          void openSession(backTo)
         }
         const retryStart = async () => {
           await write.send(projectStartRequest(project.id, { after: () => { titleRef.current?.focus?.({ preventScroll: true }) } }))
@@ -280,6 +313,8 @@ window.__ModuleLoader__.load({
           ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
         const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy })
+        // Back's label names its target: main for a Default parent, else the parent; the full text stays readable on hover.
+        const backLabel = backTo ? t('backTo', { name: backTo.id === defaultId ? t('mainSession') : backTo.name }) : undefined
 
         if (isDefault) {
           // Default Project has no separate Project session: only its editable icon/name metadata is shown.
@@ -324,7 +359,11 @@ window.__ModuleLoader__.load({
               h(IconTrashOutlineRegular, { size: BOARD.smallIcon }), t('deleteProject')))
           : null
         const actions = [
-          canOpen ? button(t('openProjectSession'), () => { void openSession() }, { key: 'open-session', variant: BOARD.variant.primary, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
+          canOpen ? button(t('openProjectSession'), () => { void openSession(project) }, { key: 'open-session', variant: BOARD.variant.primary, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
+          backTo ? button(h(React.Fragment, null, h(IconChevronLeftOutlineRegular, { size: BOARD.smallIcon }), h('span', { className: S.backLabel }, backLabel)), goBack, {
+            key: 'back-session', variant: BOARD.variant.primary, className: S.backSession, title: backLabel, 'aria-label': backLabel,
+            disabled: opening, [HOOK.action]: BOARD.action.backSession, [HOOK.backTarget]: backTo.id,
+          }) : null,
           state === BOARD.projectState.unavailable ? button(t('startWithBrief'), () => setBriefOpen((open) => !open), {
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
           }) : null,
@@ -344,7 +383,7 @@ window.__ModuleLoader__.load({
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, retryStartOutcome }
+      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, retryStartOutcome, entryRefusalOf }
     }
     return { part }
   },

@@ -370,6 +370,9 @@ window.__ModuleLoader__.load({
         `.${S.projectState}{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
         `.${S.projectState}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.projectActions}{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-inline-start:auto;min-width:0}`,
+        // Back to the parent's session sits in Open's place; a long parent name ellipsizes inside it (its title holds the whole).
+        `.${S.backSession}{max-width:100%;min-width:0;overflow:hidden}`,
+        `.${S.backLabel}{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.projectMore}{position:relative;display:inline-flex}`,
         `.${S.projectMenu}{position:absolute;top:100%;inset-inline-end:0;z-index:4;display:grid;gap:2px;min-width:150px;margin:2px 0 0;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.menuItem}{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:none;font:inherit;color:var(--dsw-alias-state-error-primary);text-align:start;cursor:pointer}`,

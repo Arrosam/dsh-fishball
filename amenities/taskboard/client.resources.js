@@ -318,6 +318,7 @@ window.__ModuleLoader__.load({
           // SVG (its revision), the picker's current drawn entry and the board root's theme colour.
           projectSeat: 'data-fishball-project-seat', iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
           iconCurrent: 'data-fishball-icon-current', theme: 'data-fishball-theme',
+          backTarget: 'data-fishball-back-target',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -325,7 +326,7 @@ window.__ModuleLoader__.load({
         action: Object.freeze({
           resume: 'resume', settings: 'settings', back: 'back',
           toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
-          openProjectSession: 'open-project-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
+          openProjectSession: 'open-project-session', backSession: 'back-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
           saveProjectName: 'save-project-name', cancelProjectName: 'cancel-project-name', archiveProject: 'archive-project',
           confirmArchive: 'confirm-archive-project', unarchiveProject: 'unarchive-project', moreProject: 'more-project',
           startWithBrief: 'start-with-brief', confirmStartBrief: 'confirm-start-brief', retryStart: 'retry-start', retryProject: 'retry-project',
@@ -383,6 +384,7 @@ window.__ModuleLoader__.load({
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area', dialogText: 'fb-tb-dialog-text',
           tileWrap: 'fb-tb-tile-wrap', tileArchived: 'fb-tb-tile-archived',
+          backSession: 'fb-tb-back-session', backLabel: 'fb-tb-back-label',
           archivedSection: 'fb-tb-archived-projects', archivedToggle: 'fb-tb-archived-toggle', archivedTiles: 'fb-tb-archived-tiles', archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
           watchCard: 'fb-tb-watch-card', watchTop: 'fb-tb-watch-top', watchTitleRow: 'fb-tb-watch-title-row', watchLine: 'fb-tb-watch-line', watchSub: 'fb-tb-watch-sub', watchPending: 'fb-tb-watch-pending',
           watchActions: 'fb-tb-watch-actions', watchChip: 'fb-tb-watch-chip', watchMuted: 'fb-tb-watch-muted', watchPanelWrap: 'fb-tb-watch-panel-wrap',
@@ -410,6 +412,7 @@ window.__ModuleLoader__.load({
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. A notice is queued for Fishball.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
         // PS1 Project header, icons, lifecycle and Home archived list.
         projectSession: 'Project session', openProjectSession: 'Open Project session', openProjectSessionOf: 'Open Project session: {name}',
+        backTo: 'Back to {name}', mainSession: 'Main session',
         changeProjectIcon: 'Change Project icon (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
         enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started. Retry start, then open it.',
         enterUnavailable: 'Not done: {name} has no Project session to open.',
@@ -504,6 +507,7 @@ window.__ModuleLoader__.load({
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         projectSession: '项目会话', openProjectSession: '打开项目会话', openProjectSessionOf: '打开项目会话：{name}',
+        backTo: '返回{name}', mainSession: '主会话',
         changeProjectIcon: '更改项目图标（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
         enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动，请重试启动后再进入。',
         enterUnavailable: '未完成：{name} 没有可打开的项目会话。',

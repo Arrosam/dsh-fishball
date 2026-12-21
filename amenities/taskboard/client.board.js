@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      ProjectSeat, useProjectWrite, ProjectLine, retryStartOutcome,
+      ProjectSeat, useProjectWrite, ProjectLine, retryStartOutcome, entryRefusalOf,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -276,8 +276,9 @@ window.__ModuleLoader__.load({
        * The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does.
        * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
        * headed by Default's name), or the Project whose own Project session shows it.
+       * `arrivals` (`createArrivals`) keeps the board open on the session a Back leads to.
        */
-      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root }) {
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
@@ -426,14 +427,6 @@ window.__ModuleLoader__.load({
           })
         }
         /**
-         * Why a tile's Project session cannot be entered now, per its state (never created here: the design's
-         * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start.
-         */
-        const entryRefusal = {
-          [BOARD.projectState.starting]: (project) => ({ text: t('enterStarting', { name: project.name }) }),
-          [BOARD.projectState.startFailed]: (project) => ({ text: t('enterStartFailed', { name: project.name }), error: true, ...retryStartOutcome(entry, project.id) }),
-        }
-        /**
          * A top tile's press: an archived Project opens its read-only board place; Default is main's own root, where
          * its tile is drawn, so its press stays there (no breadcrumb, no Back, never a drill into a Default place) and
          * only clears the entry line. It deliberately does not call the page's back(): main is already shown, and
@@ -450,10 +443,8 @@ window.__ModuleLoader__.load({
           }
           if (entering.current || entry.busy) return undefined
           if (!canOpenProjectSession(project, board.defaultProjectId)) {
-            const state = projectStateOf(project, board.defaultProjectId)
-            const refusal = entryRefusal[state]
-            refusedFor.current = { id: project.id, state }
-            return entry.say(refusal ? refusal(project) : { text: t('enterUnavailable', { name: project.name }), error: true })
+            refusedFor.current = { id: project.id, state: projectStateOf(project, board.defaultProjectId) }
+            return entry.say(entryRefusalOf(t, project, board.defaultProjectId, entry))
           }
           refusedFor.current = null
           const attempt = ++entryAttempt.current
@@ -466,6 +457,17 @@ window.__ModuleLoader__.load({
             else entry.clear()
           } finally { if (current()) entering.current = false }
           return undefined
+        }
+        /**
+         * Back from a Project whose parent is Default: the page's own return to main (its main row's press), with the
+         * board kept open there. Answers whether the page took it (an older page offers no return: nothing happens).
+         */
+        const toMain = () => {
+          const back = page.get(BOARD.pageView.client)?.back
+          if (typeof back !== 'function') return false
+          arrivals?.expect(board.managerSessionId)
+          try { back() } catch { arrivals?.expect(undefined); return false }
+          return true
         }
         const view = {
           t, clock, pending, busy: write.busy, quote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
@@ -494,9 +496,11 @@ window.__ModuleLoader__.load({
         const direct = board.tasks.filter((task) => task.project_id === here)
         const children = forest.children(here)
         const project = forest.byId.get(here)
+        // The root of a Project session's board is that session's own Project: its header returns to the parent instead of opening itself.
+        const own = here === places.root
         // A Project's title bar: Back to its parent level, its directory; its header strip owns lifecycle actions.
         // The root of a Project session's board has no level above it: no Back and no directory.
-        const parentPlace = here === places.root ? null : {
+        const parentPlace = own ? null : {
           trail: trailTo(project.parent_project_id ?? BOARD.home),
           // The directory's current level quotes this Project, as a card's title quotes its task.
           quote: { id: project.id, onClick: (event) => quoteProject(project, event) },
@@ -505,7 +509,10 @@ window.__ModuleLoader__.load({
         return framed(h(Screen, {
           ...frame, title: project.name, ...parentPlace,
           band: h(React.Fragment, null,
-            h(ProjectHeader, { key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef }),
+            h(ProjectHeader, {
+              key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
+              own, parent: forest.byId.get(project.parent_project_id), toMain,
+            }),
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
         },
@@ -529,7 +536,7 @@ window.__ModuleLoader__.load({
       }
 
       /** The tab on one session: the board on main and on a Project session (rooted at its Project), a short note on any other (no board data there). */
-      const makeTab = (ctx, feed, t) => function TaskboardTab({ sessionId, inputActions }) {
+      const makeTab = (ctx, feed, t, arrivals) => function TaskboardTab({ sessionId, inputActions }) {
         const language = useLanguage(ctx)
         const { board, lost, closed, recovered, unavailable } = useFeed(feed)
         // Without the board, the tab holds one line in the board's root.
@@ -538,24 +545,68 @@ window.__ModuleLoader__.load({
         const root = boardRootOf(board, sessionId)
         if (root === undefined) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
         // Keyed by its root: another session's board starts at its own top, never at a place the last one left.
-        return h(ManagerBoard, { key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root })
+        return h(ManagerBoard, { key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals })
       }
 
-      /** The checklist button, on the sessions that show a board (`boardRootOf`): it holds the feed as a tab does. */
-      const makeHeaderEntry = (ctx, feed, t) => function TaskboardEntry({ sessionId }) {
+      /** Nothing on screen: the session `mounted` reads where DSH offers none. */
+      const OFF_SCREEN = Object.freeze({ subscribe: () => () => {}, getSnapshot: () => undefined })
+      /**
+       * Scheme B of docs/design/taskboard-child-persistence (the owner's choice): every entry into a Project session opens
+       * its board, rooted at that Project, in that session's right column; once per entry, so a board the owner collapses
+       * stays collapsed until the next entry, and the column's own expand or the header checklist reopens it in place.
+       * DSH keeps one right column per session and a pane holds one tab of a page kind, so the open reveals that
+       * session's one board rather than adding a second. Main is entered as before (its board is not forced open)
+       * unless a Back led there (`expect`), so the board stays open all the way up the Project tree.
+       */
+      function createArrivals(ctx, showBoard) {
+        const source = ctx.sidebarRight.mounted
+        // Bound once: React subscribes with these as plain functions, and DSH's snapshot methods may need their receiver.
+        const mounted = source ? { subscribe: (listener) => source.subscribe(listener), getSnapshot: () => source.getSnapshot() } : OFF_SCREEN
+        // The on-screen session whose current entry has been served (opened, or left as it was); cleared on leaving it.
+        let served
+        // A session whose next entry opens its board whatever its root (Back's target).
+        let expected
+        ctx.effect(() => mounted.subscribe(() => { if (mounted.getSnapshot() !== served) served = undefined }), BOARD.name + ': arrivals')
+        return {
+          mounted,
+          expect: (sessionId) => { expected = sessionId },
+          /** Session `sessionId`, whose board is rooted at `root`, is drawn: serve its entry once while it is on screen. */
+          enter(sessionId, root) {
+            if (mounted.getSnapshot() !== sessionId || served === sessionId) return
+            served = sessionId
+            const asked = expected === sessionId
+            if (asked) expected = undefined
+            if (root !== BOARD.home || asked) showBoard()
+          },
+        }
+      }
+
+      /**
+       * The checklist button, on the sessions that show a board (`boardRootOf`): it holds the feed as a tab does, and
+       * serves each entry into its session (`createArrivals`) once the board names that session's root.
+       */
+      const makeHeaderEntry = (ctx, feed, t, arrivals, showBoard) => function TaskboardEntry({ sessionId }) {
         useLanguage(ctx)
         const { board } = useFeed(feed)
+        const onScreen = React.useSyncExternalStore(arrivals.mounted.subscribe, arrivals.mounted.getSnapshot)
+        const root = board === undefined ? undefined : boardRootOf(board, sessionId)
+        React.useEffect(() => {
+          if (root !== undefined && onScreen === sessionId) arrivals.enter(sessionId, root)
+        }, [root, onScreen, sessionId])
         // Keep any open Fishball Project conversation's live name/icon in step while the header entry is mounted.
         React.useEffect(() => {
           if (board !== undefined) ctx.get(BOARD.pageView.client)?.syncProjects?.(list(board.projects))
         }, [board?.projects, ctx])
-        if (board === undefined || boardRootOf(board, sessionId) === undefined) return null
-        return iconButton(t('open'), IconChecklistOutlineRegular, () => ctx.sidebarRight.openTab(BOARD.kind))
+        if (root === undefined) return null
+        return iconButton(t('open'), IconChecklistOutlineRegular, showBoard)
       }
 
       function apply(ctx) {
         const t = ctx.locale.bind(BOARD.locale)
         const feed = createFeed(ctx)
+        // The header's checklist and an entry's open alike: the board page in the on-screen session's column.
+        const showBoard = () => ctx.sidebarRight.openTab(BOARD.kind)
+        const arrivals = createArrivals(ctx, showBoard)
         ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
         ctx.effect(() => {
           const style = document.createElement('style')
@@ -572,8 +623,8 @@ window.__ModuleLoader__.load({
         }), BOARD.name + ': tab type')
         // Each slot entry: its registration and the maker of the component it draws (made at each injection).
         const slot = (name, registration, make, label) => ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: BOARD.locale, ...registration }, make())), BOARD.name + ': ' + label)
-        slot(BOARD.tabSlot, { key: BOARD.name }, () => makeTab(ctx, feed, t), 'tab body')
-        slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, () => makeHeaderEntry(ctx, feed, t), 'header entry')
+        slot(BOARD.tabSlot, { key: BOARD.name }, () => makeTab(ctx, feed, t, arrivals), 'tab body')
+        slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, () => makeHeaderEntry(ctx, feed, t, arrivals, showBoard), 'header entry')
       }
       return { apply }
     }
