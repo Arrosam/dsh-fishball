@@ -13,7 +13,8 @@ window.__ModuleLoader__.load({
       const accentVar = cssVar(BOARD.cssVar.accent)
       const accentTextVar = cssVar(BOARD.cssVar.accentText)
       const toneVar = cssVar(BOARD.cssVar.tone)
-      // Main's theme colour: the root sets it from the board; Fishball magenta stands in wherever it is unset.
+      // Main's theme colour: the root takes the one fishball-page publishes on <html> (the owner's choice in core's
+      // settings, docs/project-icon.md "Main theme colour"); Fishball magenta stands in wherever none is published.
       const themeVar = cssVar(BOARD.cssVar.theme, BOARD.accent.fishball)
       /**
        * The hover rule (docs/project-icon.md): a hovered button draws no new element, border, outline, ring or shadow;
@@ -107,8 +108,7 @@ window.__ModuleLoader__.load({
       ]
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
-        `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
-        `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
+        `.${S.root}{${BOARD.cssVar.theme}:${cssVar(BOARD.cssVar.pageTheme)};${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
         ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries([...statuses, BOARD.fired].map((status) => [status, TONE[status]]))),
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),

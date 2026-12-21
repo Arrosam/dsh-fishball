@@ -135,15 +135,6 @@ window.__ModuleLoader__.load({
       /** The colour attributes of a seat: with a palette key the CSS paints its surface and ink (client.style.js). */
       const seatAttrs = (project) => ({ [HOOK.iconColor]: iconColorOf(project) })
       /**
-       * Main's theme colour (contract "Main theme colour"): the seed of the Default Project's (`p_default`) drawn
-       * icon colour, else Fishball magenta. It is the hover tint of the board.
-       */
-      function themeColorOf(board) {
-        const main = list(board?.projects).find((project) => project.id === board.defaultProjectId)
-        const key = iconColorOf(main)
-        return key ? DRAWN.palette[key].seed : BOARD.accent.fishball
-      }
-      /**
        * A Project's icon, decorative beside its accessible name (avatar button, tile, folder row, row path, picker):
        * `project`'s self-drawn icon while it has a valid one, else the built-in `icon` (default: the project's).
        */
@@ -333,11 +324,8 @@ window.__ModuleLoader__.load({
 
       const marked = (hook) => '[' + hook + ']'
       const attr = (node, hook) => node?.getAttribute(hook)
-      /** The board's root, wearing its mode for the page's own parts and tests, and Main's theme colour as one custom property (`board`'s, else the default). */
-      const Root = ({ mode, rootRef, board, children }) => {
-        const theme = themeColorOf(board)
-        return h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode, [HOOK.theme]: theme, style: { [BOARD.cssVar.theme]: theme } }, children)
-      }
+      /** The board's root, wearing its mode for the page's own parts and tests (Main's theme colour comes from the page, client.style.js). */
+      const Root = ({ mode, rootRef, children }) => h('div', { ref: rootRef, className: S.root, [HOOK.root]: mode }, children)
 
       /** The browser's IANA zone, sent on each read so the board's day is the owner's (§6). */
       const zonePath = (path) => {

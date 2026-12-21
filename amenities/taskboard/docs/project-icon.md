@@ -7,7 +7,10 @@ This file is the implementation contract shared by the taskboard, core, fishball
 - Monochrome outline + four-colour palette: `blue | amber | violet | mint`.
 - Replacing the icon without `color` keeps the existing colour; the first call without `color` stores no colour (no custom background).
 - Picking a built-in icon from the board clears the self-drawn icon and its colour.
-- Main's self-drawn icon takes priority over the Logo setting (Fishball fish / DeepSeek whale) without changing that setting; with none, the setting applies again.
+- Main's self-drawn icon is a candidate for the main session's appearance (core's Settings → General, `docs/design/main-session-appearance`):
+  it shows only while the owner's chosen icon is the drawing (or, before the owner has saved a choice, while one exists). A later
+  drawing only updates the candidate; it never changes a chosen icon or theme colour. (Superseded: the drawing taking priority over
+  the retired Logo setting.)
 
 ## Tool `set_project_icon({svg, color?})`
 - Mounted for main (pinned to `p_default`) and for each Project session (its trusted `identity.projectId`). Never for task sessions. No target-id argument.
@@ -66,8 +69,10 @@ With a colour: rounded tile in the surface colour, glyph in the ink colour at 2/
 seat's ordinary label colour. Colour marks identity only (never text, selected rows, bubbles, status or lights).
 
 ## Main theme colour
-`themeColor = seed of p_default.iconColor`, else Fishball magenta `#EC0A6E`. It is the hover tint below. The brand tag's hard shadow (and the
-fish eye) uses the main colour's seed when one is set; without one it keeps the Logo theme's own accent (Fishball magenta / DeepSeek blue).
+The theme colour is the owner's choice in core's settings (`appearance.color`: Magenta `#EC0A6E`, Coral, Amber, Leaf, Mint, Blue, Violet, Slate
+or a Custom hex), independent of the icon. Before the owner saves one it is the current look: the seed of main's drawing colour
+(`p_default.iconColor`) when there is one, else Fishball magenta (an owner of the retired DeepSeek logo keeps its blue `#4D6BFE` as a Custom colour). fishball-page publishes it on `<html>` as `--fishball-theme`; it is the
+hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow and the fish eye.
 
 ## Clearing (versioned)
 - Picking a built-in icon over a drawing (or `set_project_icon` with `svg: null`) clears the drawing and its colour and advances `iconRevision` by one (every drawing and every
