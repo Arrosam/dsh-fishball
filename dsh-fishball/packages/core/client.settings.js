@@ -842,7 +842,8 @@ window.__ModuleLoader__.load({
      * The main session's icon and theme colour (README "设置 → 常规"): two native radio groups, Custom's hex field,
      * and a sidebar preview of the draft; Save writes both in one form op, so a failure applies neither and keeps
      * the draft. The saved choice is appearanceChoiceOf (an owner who never saved sees the current look). An
-     * untouched draft follows the saved choice; a touched one is never replaced, only flagged when it changes.
+     * clean draft (its values equal the saved choice's) follows the saved choice; a dirty one is never replaced, only
+     * flagged when the saved choice changes. Clean is always that comparison, never whether the owner has edited.
      */
     function AppearanceCard({ card }) {
       const { ctx, kit, t } = card
@@ -850,7 +851,8 @@ window.__ModuleLoader__.load({
       const saved = appearanceChoiceOf(card.value, drawn)
       const [draft, setDraft] = React.useState(() => draftOf(saved))
       const [status, setStatus] = React.useState(LOOK.status.clean)
-      const touched = React.useRef(false)
+      // The saved choice the draft was last compared with: a draft equal to it was clean before the saved choice moved.
+      const basis = React.useRef(saved)
       // Whether the owner typed in the hex field since the draft was last reset (then Custom keeps that text).
       const typedHex = React.useRef(false)
       const lastValid = React.useRef(saved.color)
@@ -859,8 +861,9 @@ window.__ModuleLoader__.load({
       const dirty = !sameChoice(choice, saved)
       const invalid = draft.swatch === MAIN_APPEARANCE.custom && !isAppearanceHex(draft.hex)
       React.useEffect(() => {
-        if (!touched.current || sameChoice(choiceOfDraft(draft), saved)) {
-          touched.current = false
+        const was = basis.current
+        basis.current = saved
+        if (sameChoice(choiceOfDraft(draft), was) || sameChoice(choiceOfDraft(draft), saved)) {
           typedHex.current = false
           setDraft(draftOf(saved))
         } else setStatus(LOOK.status.stale)
@@ -868,23 +871,22 @@ window.__ModuleLoader__.load({
       if (!invalid) lastValid.current = choice.color
       const look = appearanceLookOf({ icon: choice.icon, color: lastValid.current }, drawn)
       const discard = () => {
-        touched.current = false
         typedHex.current = false
         setDraft(draftOf(saved))
         setStatus(LOOK.status.clean)
       }
       kit.useDirtyReport('fb.card.appearance', dirty, discard)
       const edit = (change) => {
-        touched.current = true
-        setDraft((current) => ({ ...current, ...change }))
-        setStatus((current) => (current === LOOK.status.stale ? current : LOOK.status.dirty))
+        const next = { ...draft, ...change }
+        setDraft(next)
+        // Back to the saved values is clean again: a stale notice no longer applies to a draft that changes nothing.
+        setStatus((current) => (sameChoice(choiceOfDraft(next), saved) ? LOOK.status.clean : current === LOOK.status.stale ? current : LOOK.status.dirty))
       }
       const announce = (next) => { setStatus(next); statusRef.current?.focus() }
       const save = async () => {
         if (!dirty || invalid) return
         setStatus(LOOK.status.saving)
         const ok = await card.write([op(SHARED.path.appearance, { [MAIN_APPEARANCE.field.icon]: choice.icon, [MAIN_APPEARANCE.field.color]: choice.color })])
-        if (ok) touched.current = false
         announce(ok ? LOOK.status.saved : LOOK.status.failed)
       }
       const statusText = status === LOOK.status.saving ? kit.copy.word('saving')
