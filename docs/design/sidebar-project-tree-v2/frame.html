@@ -767,7 +767,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
     indentBudgetPx: 36, stepMaxPx: 12, stepMinPx: 4,
     /**
      * Row geometry: start padding, the status lane (DSH's leading status cell, the same column at every level),
-     * the triangle column (a parent's line drops from its centre) and the gap after it.
+     * the triangle column (a parent's line drops from under it) and the gap after it.
      */
     padPx: 4, lanePx: 12, laneGapPx: 0, twistiePx: 10, twistieGapPx: 2,
     /**
@@ -1114,7 +1114,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
   let step = TREE.stepMaxPx
   /** The indent of a level (0 = top). */
   const indentOf = (level) => level * step
-  /** Where a row's own content starts, and where the line of a parent at that level drops (its triangle's centre). */
+  /** Where a row's own content starts, and where the line of a parent at that level drops (under its triangle's left half). */
   const startOf = (level) => TREE.padPx + TREE.lanePx + TREE.laneGapPx + indentOf(level)
   const dropOf = (level) => startOf(level) + TREE.dropInsetPx
   /**
