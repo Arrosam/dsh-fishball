@@ -33,7 +33,6 @@ export const WAKE_ORIGIN = Object.freeze({
   board: 'board',
   pendingRequest: 'pending-request',
   schedule: 'schedule',
-  mail: 'mail',
   heartbeat: 'heartbeat',
   owner: 'owner',
   channel: 'channel',
@@ -62,16 +61,12 @@ const rule = ({ wake, context, work = WORK.never, release = R.withNext, rendered
  *   a second model input (ARCH close step 4);
  * - `extension`: reachable from an extension's `manager.enqueueWake` through its producer id
  *   (`originOfProducer`). The others are core's own producers or trusted adapters only.
- * Mail triage is removed without replacement (DESIGN §41.3): its origin stays only so stored
- * records and old history keep their meaning, and it is not `extension`, so its producer is refused
- * instead of passing as an ordinary plugin notice.
  */
 export const WAKE_ORIGIN_RULE = Object.freeze({
   [O.connector]: rule({ wake: K.ordinary, context: K.context, work: WORK.waking }),
   [O.board]: rule({ wake: K.ordinary, context: K.context, extension: true }),
   [O.pendingRequest]: rule({ wake: K.ordinary }),
   [O.schedule]: rule({ wake: K.ordinary, work: WORK.always }),
-  [O.mail]: rule({ wake: K.ordinary }),
   [O.heartbeat]: rule({ wake: K.immediate, extension: true }),
   [O.owner]: rule({ wake: K.immediate, work: WORK.always, rendered: false }),
   [O.channel]: rule({ wake: K.immediate, work: WORK.always }),
@@ -87,15 +82,12 @@ export const WAKE_ORIGIN_RULE = Object.freeze({
 /**
  * The plugin ids whose notices have an origin of their own. The taskboard's id is restated from
  * fishball-taskboard's `NAMESPACE` because this library imports no V3 package; change both together.
- * Heartbeat's `NAMESPACE` and core's `PENDING_REQUESTS.pluginId` are read from here. This map owns the
- * retired fishball-mail-triage's id (design §41.3, F08), kept so its stored notices still decode;
- * the Fishball page's `HIDDEN_INPUT` restates it.
+ * Heartbeat's `NAMESPACE` and core's `PENDING_REQUESTS.pluginId` are read from here.
  * Any other plugin id is `WAKE_ORIGIN.plugin`.
  */
 export const WAKE_PRODUCER = Object.freeze({
   'fishball-taskboard': O.board,
   'fishball-heartbeat': O.heartbeat,
-  'fishball-mail-triage': O.mail,
   'fishball-core-pending-requests': O.pendingRequest,
 })
 

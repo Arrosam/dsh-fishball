@@ -289,18 +289,6 @@ for (const seconds of [0, 10]) {
   }, seconds)
 }
 
-// F02 (DESIGN §41.3): no source view exists for a stored mail-origin record; it never reaches the model.
-scenario('D5: a stored mail-origin record without a source view is never exposed and cannot withhold a direct input', async (w) => {
-  await w.queue.enqueue([occurrence('mail', 'mail'), occurrence('work')])
-  const owner = w.direct()
-  await w.turns(1)
-  assert.deepEqual(w.inputs().at(-1), owner)
-  assert.deepEqual(w.wakes().map(keys), [['work']])
-  await w.tick(WINDOW)
-  await w.turns(1)
-  assert.ok(!JSON.stringify(w.requests).includes('wake-marker:mail'))
-})
-
 scenario('D6: an atomic close releases only that round and joins later work at exclusive idle', async (w) => {
   const reply = (key, deckId) => ({ ...occurrence(key, 'card-answer', false), payloadRef: { sessionId: w.manager.id, deckId } })
   const first = reply('one', 'closed')

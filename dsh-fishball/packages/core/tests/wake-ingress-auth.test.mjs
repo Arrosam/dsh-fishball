@@ -6,13 +6,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { callerHost, rejectedCalls } from './manager/traced-receiver.mjs'
-import { NOTICE_WORLD } from './manager/notice-fixture.mjs'
 import { coreModule } from './manager/inproc.mjs'
 
 // Bound to the installed DSH SDK (fishball-test-helpers/bind), as the other in-process cases load core.
@@ -25,15 +24,13 @@ const OTHER = 'another-plugin'
 const heartbeat = Object.freeze({ source: 'fishball-heartbeat', key: 'tick-1', wake: true, summary: 'tick' })
 const notice = Object.freeze({ pluginId: 'example-plugin', dedupeKey: 'n-1', text: 'hello', wake: true })
 
-async function world(t, seed, ready = true, beforeCore) {
+async function world(t, ready = true, beforeCore) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'wq-ingress-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const enqueued = []
   const host = await callerHost(t)
   host.ctx.provide('profileContext', { home })
   await beforeCore?.(host.ctx)
-  const journal = path.join(home, NOTICE_WORLD.journal)
-  if (seed) await writeFile(journal, JSON.stringify(seed) + '\n')
   const queue = { enqueue: async (events) => { enqueued.push(events) } }
   const recheck = t.mock.fn()
   const listeners = new Set()
@@ -44,7 +41,7 @@ async function world(t, seed, ready = true, beforeCore) {
   if (ready) service.markReady()
   t.after(() => service.close())
   const producer = async (name) => (await host.load(name)).instance.manager
-  return { host, service, manager: service.manager, producer, enqueued, queue, journal, recheck, listeners }
+  return { host, service, manager: service.manager, producer, enqueued, queue, recheck, listeners }
 }
 
 const ENABLED = Object.freeze({ intervalSeconds: 60, maxConsecutive: 1 })
@@ -62,7 +59,7 @@ for (const coreFirst of [true, false]) {
       entry = loader.resolve(id)
       assert.equal(entry.fiber.state, ACTIVE)
     }
-    const { host: { ctx }, service } = await world(t, undefined, true, coreFirst ? undefined : install)
+    const { host: { ctx }, service } = await world(t, true, coreFirst ? undefined : install)
     if (coreFirst) await install(ctx)
     const tools = []
     ctx.provide('tools', { register: (tool) => { tools.push(tool.name) } })
@@ -133,14 +130,6 @@ test('ING-EP-02 wakeInputOf needs a caller equal to the source; coreWakeInputOf 
   assert.throws(() => coreWakeInputOf({ ...pending, extra: 1 }, member), (error) => error.code === INVALID)
 })
 
-// F02 (DESIGN §41.3, R4): mail triage is removed without replacement. Its producer is refused like any input its
-// origin's rule does not admit (wake-invalid), never rerouted as an ordinary plugin notice, and nothing is recorded.
-const MAIL = NOTICE_WORLD.mail
-const stop = Object.freeze({ kind: MAIL.stopKind, locked: true, sessionId: 'manager', seq: 1 })
-const mail = Object.freeze({ ...notice, pluginId: MAIL.pluginId, dedupeKey: MAIL.pluginId + ':held' })
-const mailFact = Object.freeze({ source: MAIL.pluginId, key: 'mail-1', wake: true, summary: 'mail' })
-const journalText = async (journal) => { try { return await readFile(journal, 'utf8') } catch (error) { if (error.code === 'ENOENT') return null; throw error } }
-
 for (const [method, name, input] of [
   ['enqueueWake', heartbeat.source, heartbeat],
   ['enqueueWake', heartbeat.source, []],
@@ -156,34 +145,6 @@ for (const [method, name, input] of [
     else assert.equal(result, undefined)
     assert.equal(enqueued.flat().length, Array.isArray(input) ? 0 : 1)
   })
-}
-
-test('F02-R1-EP-01 the manager service exposes no mail member', async (t) => {
-  const { manager, producer } = await world(t)
-  for (const target of [manager, await producer(MAIL.pluginId), await producer(OTHER)]) {
-    for (const member of MAIL.members) assert.equal(target[member], undefined, member)
-  }
-})
-
-// Decision table: method (enqueueWake, notify) x wake (true, false) x journal (none, a stored owner-Stop record).
-for (const seed of [undefined, stop]) {
-  for (const wake of [true, false]) {
-    test('F02-R4-DT-01 the mail producer is refused wake-invalid and records nothing: wake=' + wake + ', journal ' + (seed ? 'with a mail-owner-stop record' : 'absent'), async (t) => {
-      const { manager, producer, enqueued, journal } = await world(t, seed)
-      const before = await journalText(journal)
-      const own = await producer(MAIL.pluginId)
-      await refused(own.enqueueWake({ ...mailFact, wake }))
-      await refused(own.notify({ ...mail, wake }))
-      // Other callers fare no better: the untraced service and another plugin naming the mail producer.
-      await refused(manager.notify({ ...mail, wake }))
-      await refused((await producer(OTHER)).notify({ ...mail, wake }))
-      assert.deepEqual(enqueued, [], 'a mail submission reached the queue')
-      assert.equal(await journalText(journal), before, 'a mail submission wrote the journal')
-      // Control: the same service still accepts an ordinary plugin's notice of the same shape.
-      assert.deepEqual(await (await producer(notice.pluginId)).notify({ ...notice, wake }), { status: wake ? 'queued' : 'held' })
-      assert.deepEqual(enqueued.flat().map(({ source, origin }) => [source, origin]), [[notice.pluginId, 'plugin']])
-    })
-  }
 }
 
 const integrity = 'ING integrity among trusted plugins: '
@@ -308,7 +269,7 @@ test('ING ensureSession accepts any live plugin, refuses invalid receivers befor
 })
 
 for (const ready of [false, true]) test('ING ensureSession drops an unloaded waiter: ready=' + ready, async (t) => {
-  const { host, service } = await world(t, undefined, ready)
+  const { host, service } = await world(t, ready)
   const row = await host.load(OTHER)
   const started = Promise.withResolvers(), attached = Promise.withResolvers()
   const activateAttached = t.mock.fn(() => { started.resolve(); return attached.promise })

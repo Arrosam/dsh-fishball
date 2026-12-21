@@ -67,7 +67,6 @@ export function registerWireCases() {
     assert.equal(f.apiVersion, MULTI.apiVersion)
     for (const key of C.members) assert.ok(f.shape[key], key)
     for (const key of C.managerMembers) assert.equal(f.shape.manager[key], 'function', key)
-    for (const key of C.withdrawnManagerMembers) assert.equal(f.shape.manager[key], undefined, 'withdrawn manager.' + key)
     for (const key of MULTI.uiMembers) assert.ok(f.shape.ui[key], key)
     for (const key of MULTI.withdrawnUiMembers) assert.equal(f.shape.ui[key], undefined, 'withdrawn ui.' + key)
     for (const key of MULTI.targetsMembers) assert.equal(f.shape.ui.targets[key], 'function', 'ui.targets.' + key)

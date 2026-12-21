@@ -15,7 +15,7 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { open, rename, writeFile } from 'node:fs/promises'
-import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
+import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, WakeRefusal, callerOf, coreWakeInputOf, journalImports, mapInputs, noticeEventOf, noticeInputOf, ownedRegistration, wakeInputOf } from '../wake-queue/notices.js'
 import { PENDING_REQUESTS, reminderKeyOfLegacy } from './pending-requests.js'
 import { journalLimits } from './journal-limits.js'
@@ -72,17 +72,6 @@ const MANAGER_SERVICE = Object.freeze({
   /** Why a pre-queue pending-request reminder is quarantined: its historical key is malformed or names another session. */
   unownedReminder: 'pending-request-key-unowned',
   tooLarge: 'notice journal %s is %s bytes, over its %s-byte start-up bound (noticeJournal.maxMiB); notices are unavailable until a restart with a smaller file or a higher noticeJournal.maxMiB',
-})
-
-/**
- * The retired mail triage (DESIGN §41.3: removed without replacement, no migration): its producer id
- * and its owner-Stop journal record. Start-up skips its journal rows as it skips the retired status
- * notices, so none is imported, replayed or kept for dedupe, and compaction drops them; the session's
- * restored-input housekeeping drops its parked pre-queue notices (main/index.js).
- */
-export const RETIRED_MAIL = Object.freeze({
-  pluginId: Object.keys(WAKE_PRODUCER).find((id) => WAKE_PRODUCER[id] === WAKE_ORIGIN.mail),
-  stopKind: 'mail-owner-stop',
 })
 
 export class ExtensionError extends Error {
@@ -278,7 +267,6 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
       // Skip retired notices without rewriting the queue during a live reload. Messages already
       // delivered remain in session history; normal compaction can drop the skipped rows later.
       if (entry.pluginId === retired.pluginId && retired.key.test(entry.dedupeKey)) continue
-      if (entry.kind === RETIRED_MAIL.stopKind || entry.pluginId === RETIRED_MAIL.pluginId) continue
       // A pending v2 board wake required its scheduler guard. Preserve the dedupe receipt,
       // but never replay the notice without that guard. Do not alter admitted notices.
       if (entry.pluginId === MANAGER_SERVICE.retiredGuardedNoticePlugin && entry.wake === true && entry.guarded === true && entry.state === STATE.pending) {

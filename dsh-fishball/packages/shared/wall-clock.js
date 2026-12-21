@@ -1,4 +1,4 @@
-/** Calendar arithmetic shared by reminders and mail digests; no timer or profile state. */
+/** Calendar arithmetic over IANA zones; no timer or profile state. */
 const CLOCK = Object.freeze({ dayMs: 86_400_000, offsetProbeMs: 172_800_000, millisecondDigits: 3 })
 /** Build a UTC instant without Date.UTC's 1900 offset for years below 100. */
 export function utcTime(parts) {

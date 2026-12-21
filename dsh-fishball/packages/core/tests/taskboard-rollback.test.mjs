@@ -14,8 +14,8 @@ const BOARD = Object.freeze({ pluginId: 'fishball-taskboard', types: ['work-life
 const FIXTURE = Object.freeze({
   eventNumbers: { mailbox: 9200, pending: 9210, message: 9220 },
   home: 'fbtest-taskboard-rollback', extension: path.join(import.meta.dirname, 'manager', 'notice-world.mjs'),
-  guarded: 'guarded-v2', unguarded: 'unguarded-v1', mail: 'pending-mail',
-  receipt: { duplicate: 'duplicate', queued: 'queued' },
+  guarded: 'guarded-v2', unguarded: 'unguarded-v1',
+  receipt: { duplicate: 'duplicate' },
 })
 const options = { timeout: WAIT.testMs }
 const receiptOf = ({ eventId, payloadDigest }) => ({ eventId, payloadDigest })
@@ -86,7 +86,6 @@ test('Task Board rollback: retired mailbox and previously quiet ledger events ar
 const notice = (pluginId, label) => ({ pluginId, dedupeKey: pluginId + ':' + label, text: 'FBTEST notice ' + label, wake: true })
 const guarded = notice(BOARD.pluginId, FIXTURE.guarded)
 const unguarded = notice(BOARD.pluginId, FIXTURE.unguarded)
-const mail = notice(NOTICES.mail.pluginId, FIXTURE.mail)
 
 const pendingNotice = (input, fields = {}) => ({ notice: { ...input, ...fields }, id: randomUUID() })
 
@@ -104,9 +103,7 @@ async function noticeWorld(t, rows) {
   assert.ok(sessionId, 'manager session was not created')
   return {
     call: (op, args) => child.call(op, args),
-    async restartWith(...rows) {
-      // Seed pending journal rows only: the crash cut before any inbox handoff.
-      for (const row of rows) await child.call('seedJournalNotice', { ...row, sessionId, cut: NOTICES.cut.journalOnly })
+    async restart() {
       await child.kill()
       assert.equal(child.exited?.signal, 'SIGKILL')
       assert.equal(await boot(), sessionId, 'restart opened a different manager session')
@@ -126,21 +123,14 @@ function assertNoticeDelivery({ turns, admissions, pending, insertions }, expect
   assert.deepEqual(pending, [], 'a notice was left in the manager inbox')
 }
 
-// F02 (DESIGN §41.3): a pending pre-queue mail row is a trace of the removed mail triage, not a policy-gated notice:
-// it is never handed off at recovery, and its producer cannot submit it again (wake-invalid, R4).
-test('Task Board rollback: guarded pending v2 notices never hand off; unguarded recovers as before; a pending mail row never recovers', options, async (t) => {
+test('Task Board rollback: guarded pending v2 notices never hand off; unguarded recovers as before', options, async (t) => {
   const retired = pendingNotice(guarded, { guarded: true })
-  const pendingMail = pendingNotice(mail)
   // All pre-queue rows must exist before the one-time journal import.
   const legacy = pendingNotice(unguarded)
   const world = await noticeWorld(t, [retired, legacy])
-  await world.restartWith(pendingMail)
   assertNoticeDelivery(await world.snapshot(), 0)
 
-  await assert.rejects(world.call('managerNotify', mail), (error) => error.info?.code === NOTICES.refusal.invalid)
-  assertNoticeDelivery(await world.snapshot(), 0)
-
-  await world.restartWith()
+  await world.restart()
   await world.call('registerBoardSource', BOARD)
   await eventually(async () => (await world.snapshot()).turns === 1, 'board source recovers unguarded wake')
   const recovered = await world.snapshot()

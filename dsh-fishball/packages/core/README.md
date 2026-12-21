@@ -202,8 +202,7 @@ an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `dup
 
 A mixed input has non-owner source `{kind: 'fishball-wake', version: 1, items}`. Use
 `decodeWakeSource` from `fishball-shared/wake-source` for ordered origins and content ranges,
-including legacy history. Mail triage is removed (DESIGN §41.3): its producer is refused, and stored
-mail records and journal rows are never delivered or imported.
+including legacy history.
 
 ### Programmatic tool calling
 
@@ -303,8 +302,7 @@ Core runs normally without `fishball-ui` (no page, no strip) and reports nothing
 status's set check has no member (its one member, fishball-board, was removed on 2026-11-30), so it
 always reports the set `ok`. Core's code and fishball-ui name the amenities nowhere: core only depends on and bundles
 `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` and its patch inserts their rows;
-they bind to `fishballInstance` themselves, and none of them imports core. The former `fishball-mail-triage`
-pilot was removed without replacement (design §41.3, F08).
+they bind to `fishballInstance` themselves, and none of them imports core.
 
 ## Structure
 

@@ -83,20 +83,6 @@ test('F01 cold recovery retires only privately marked pending reminders in the D
   assert.deepEqual(recovered, { step, turn, starts: 0, history: [admitted] })
 })
 
-// F02 (DESIGN §41.3): mail traces an earlier version left in the journal. Start-up ignores them: the ordinary
-// pre-queue import below is unchanged, and none of them is imported, quarantined or queued.
-const MAIL_KEY = F.mail.pluginId + ':fbtest-recovery-'
-function mailTraces(sessionId) {
-  const row = (suffix, fields) => ({ pluginId: F.mail.pluginId, dedupeKey: MAIL_KEY + suffix, text: MAIL_KEY + suffix, wake: true, ...fields })
-  const message = (suffix) => ({ id: MAIL_KEY + suffix + '-id', role: 'user', content: [{ type: 'text', text: MAIL_KEY + suffix }], source: { kind: F.noticeKind, form: F.noticeForm, pluginId: F.mail.pluginId } })
-  return [
-    row('pending', { state: F.state.pending }),
-    row('pre-queue', { state: F.state.pending, message: message('pre-queue') }),
-    row('accepted', { state: F.state.accepted, message: message('accepted'), textHash: 'a'.repeat(64), sessionId }),
-    { kind: F.mail.stopKind, sessionId, seq: 1, locked: true },
-  ]
-}
-
 function legacy(id) {
   const source = { kind: F.noticeKind, form: 'plugin', pluginId: F.legacyId }
   const message = input(id, source)
@@ -115,7 +101,7 @@ async function cutover(t, wake) {
     target: wake ? F.inbox : FIXTURE.step })
   await child.kill()
   const file = await preQueueDisk(home)
-  await writeFile(journal, [...rows, ...mailTraces(sessionId)].map((entry) => JSON.stringify(entry) + '\n').join(''))
+  await writeFile(journal, rows.map((entry) => JSON.stringify(entry) + '\n').join(''))
   const restarted = await boot()
   assert.equal((await restarted.call('ensure')).id, sessionId)
   const readQueue = async () => JSON.parse(await readFile(file, 'utf8')).global
@@ -123,7 +109,6 @@ async function cutover(t, wake) {
   const { mapping, quarantined } = state.migration.sources['notice-journal']
   assert.deepEqual(quarantined, [])
   assert.deepEqual(mapping.map(({ legacyId }) => legacyId), ['interrupted'])
-  assert.equal(JSON.stringify(state).includes(MAIL_KEY), false, 'a mail journal trace was imported, quarantined or queued')
   return { boot, restarted, state, readQueue }
 }
 

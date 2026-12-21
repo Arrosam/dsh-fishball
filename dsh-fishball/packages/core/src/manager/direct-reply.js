@@ -60,7 +60,6 @@ function reportable(message, items) {
       case O.connector: return isWorkItem(item)
       case O.schedule: return !item.legacy || isLegacyScheduleItem(item)
       case O.pendingRequest: return !item.legacy || isPendingRequestReplyNotice(message)
-      case O.mail: return true
       case O.projectMessage: return false
       default: return false
     }

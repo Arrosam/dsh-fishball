@@ -65,8 +65,6 @@ export const RETIRE_F01 = Object.freeze({
     WAKE_ORIGIN.heartbeat,
   ]),
   retiredWakeOrigin: WAKE_ORIGIN.schedule,
-  /** F02 (DESIGN §41.3): mail triage is removed without replacement, so no mail wake source registers either. */
-  retiredMailWakeOrigin: WAKE_ORIGIN.mail,
   /** The source word the retired engine wrote on its queue records (its legacy message kind). */
   retiredWakeSource: WAKE_SOURCE.legacy.schedule,
   route: Object.freeze({
