@@ -224,7 +224,9 @@ test('ICON-DT-01 invalid_svg partitions: each refused with field svg, never echo
     refusedIcon(await draw({ svg: text }), ICON.code.svg, ICON.field.svg, label)
     assert.deepEqual(snap(ICON.defaultId), before, label + ': drawing, colour, revisions unchanged and nothing published')
   }
-  for (const [label, value] of [['missing svg', undefined], ['null svg', null], ['number svg', 42], ['object svg', { svg: svg() }]]) {
+  // svg: null is no longer an invalid_svg partition: it clears the drawing (task t_1b0af88f), see
+  // tests/project-icon-clear.test.mjs (ICON-CLR-*), which also keeps every other non-string svg invalid_svg.
+  for (const [label, value] of [['missing svg', undefined], ['number svg', 42], ['object svg', { svg: svg() }]]) {
     const out = await draw(value === undefined ? {} : { svg: value })
     assert.equal(out?.ok, false, label + ': ' + json(out))
     assert.equal(out.field, ICON.field.svg, label + ': field svg: ' + json(out))
