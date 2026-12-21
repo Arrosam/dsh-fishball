@@ -47,6 +47,18 @@ strip stream. The rail mark stays inside DSH's collapse control (which keeps exp
 expanded brand row is Fishball's control. `fishball-page`'s 44px narrow bar has no brand row on either SDK;
 rc.5's expanded sheet and rc.1's open drawer show the brand row.
 
+**Main session appearance (user, 2026-12-21; design branch `design-main-session-appearance` @ a62f03d2,
+`docs/design/main-session-appearance`).** Supersedes the two logo themes above: the DeepSeek whale and its blue accent
+are gone. Core's settings card (Settings → General) saves `appearance: {icon, color}` in one form op, with Save and
+Discard: eight preset icons (Fishball, Chat, Folder, Flag, Rocket, Book, Wrench, Flask) plus main's latest valid
+drawing (`set_project_icon`, a candidate shown only while it exists), and eight theme colours (Magenta `#EC0A6E`,
+fishball-ui's `BRAND.accent.fishball.color`; Coral, Amber, Leaf, Mint, Blue, Violet, Slate) plus a Custom `#RGB` /
+`#RRGGBB`. Icon and colour are independent; a redraw only updates the candidate. An owner who never saved sees the
+current look (the drawing and its colour, else the fish in magenta, a DeepSeek-logo owner's blue as Custom). The
+brand mark, the main session row and the main reply avatar draw the icon on a 24px tile of the colour; the tag's hard
+shadow and the fish eye take the colour; fishball-page publishes it on `<html>` as `--fishball-theme` for the task
+board's 30% hover tint. Nothing else is recoloured. The shared rules live in fishball-ui's `src/main-appearance.js`.
+
 ## Private Skills: the one exception to "never writes local files" (SK, 2026-11-10)
 
 the only exception to §7's "never writes local files". Fishball keeps its own skills (lessons about the user's preferences and ways of working) in `<child DSH home>/skills/<name>/SKILL.md`, and writes them, new or updated, on its own or when asked, with no approval. Six tools (`private_skill_list/read/create/update/remove/reload`) and one native skill provider are registered through `fishballInstance.manager.registerSetup` in the manager's own agent scope, so no worker, preset or main DSH sees them (since K01, §41.3, each task scope also gets read-only `private_skill_list` and `private_skill_read`; writes and reload stay main's); workers get skill text in Fishball's messages. The provider is the public native `FileSystemSkillProvider` over that single root, with the host watcher off and a confined reader that refuses links (and multiply linked files) before reading; writes go through a trusted storage service (name grammar first, native-format validation, serialized, complete publication by same-directory rename, typed `committed` outcomes including committed-but-refresh-failed). Ordinary write/edit/shell stay read-only, and the standard child skill provider no longer lists `<child home>/skills`. Refresh affects later loads (and, outside Fishball scopes, which drop it under §41.3, the next model catalog) only; no slash-menu refresh is claimed. See [SK-SEAM](<docs/history/planning/v2-sk-seam.md>), [T-SK cases](<docs/history/test-design/private-skills.md>) and fishball-core's `src/manager/skills.js` and `src/manager/skills-store.js`.

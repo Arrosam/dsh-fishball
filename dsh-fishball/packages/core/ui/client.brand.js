@@ -10,15 +10,17 @@
  *
  * State (no new server state):
  * - the page stream's `strip` topic (fishball-ui's status view, kit `topicStream`): core on/off and
- *   the saved logo theme;
+ *   main's latest drawing (a candidate icon);
+ * - core's settings form (`configForms`): the main session's chosen icon and theme colour
+ *   (MAIN_APPEARANCE, docs/design/main-session-appearance), followed live;
  * - its `asks` topic (core's cards): the one manager session id and the open cards;
  *   both on the page's one connection, which the sidebar targets and the ask dock read too;
  * - `ctx.sessions.list`: the manager's live `running` flag (working or idle).
  * A lost asks stream, core off, or no manager session yet is offline (the strip only carries
  * presentation, so its own health does not claim a disconnection). An open card is "needs
- * attention": the V1 count pill, 99+. Working is what animates: the fish wags, the whale swims
- * (the DeepSeek theme is DSH's own whale mark beside Fishball's wordmark, its accent DeepSeek blue,
- * so the button still reads as Fishball). `prefers-reduced-motion` keeps the still
+ * attention": the V1 count pill, 99+. Working is what animates: the icon wags. The mark is the
+ * chosen icon on a tile of the theme colour; the wordmark and its tag stay Fishball's, the tag's hard
+ * shadow in the theme colour. `prefers-reduced-motion` keeps the still
  * state. The wide button's accessible name is "Fishball"; the status is its description and a
  * visually hidden text node. The rail renders only the mark, inside the shell's collapse/expand
  * button: that button keeps its own label and click, so the rail still expands, and only the
@@ -39,14 +41,14 @@ window.__ModuleLoader__.load({
   chunk: 'client.brand.js',
   factory(require) {
     const React = require('react')
-    const { StateDot, FishLogo } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { StateDot } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
     /**
-     * The brand's public values. `theme` / `themes` are `fishball-shared/ui-seam`'s `SEAM_BRAND`
-     * `style` and `default`, and `controlAttribute` is fishball-page's `PAGE.brandControl`; both are
-     * restated because a browser chunk can import no package module (and Q-G2: fishball-ui imports
-     * nothing of core). The root `tests/client-constants-parity.test.mjs` checks them against their owners; the page's
+     * The brand's public values. `controlAttribute` is fishball-page's `PAGE.brandControl` and `settings`
+     * core's settings namespace, restated because a browser chunk can import no package module (and Q-G2:
+     * fishball-ui imports nothing of core; it only reads core's settings form by name). The root
+     * `tests/client-constants-parity.test.mjs` checks them against their owners; the page's
      * own mark (`PAGE.root`) comes from the kit (`kit.pageRoot`, `kit.whilePage`).
      */
     const BRAND = Object.freeze({
@@ -56,8 +58,7 @@ window.__ModuleLoader__.load({
       name: 'FISHBALL',
       tag: 'Deepseek Harness',
       accessibleName: 'Fishball',
-      theme: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek', default: 'fishball' }),
-      themes: Object.freeze(['fishball', 'deepseek']),
+      settings: 'fishball-core',
       state: Object.freeze({ idle: 'idle', working: 'working', offline: 'offline', attention: 'attention' }),
       /** DSH's sessions list `phase` once its first pull has landed (SessionListPhase, monotone). */
       listReady: 'ready',
@@ -70,15 +71,14 @@ window.__ModuleLoader__.load({
       /** The attention copy's one placeholder (`text.attention`). */
       countPlaceholder: '{count}',
       /**
-       * Each theme's one accent colour (the fish's eye, the tag's hard shadow) and its count pill's
-       * fill. The pill is the accent darkened to reach 4.5:1 with its white count: V1's magenta
-       * #EC0A6E is 4.36:1 and DeepSeek's brand blue #4D6BFE is 4.33:1.
+       * Fishball's accent (the fish's eye, the tag's hard shadow: MAIN_APPEARANCE `colors.magenta`, the
+       * default theme colour) and its count pill's fill, which stays this darker magenta whatever the theme
+       * colour: the pill reaches 4.5:1 with its white count, V1's magenta #EC0A6E only 4.36:1.
        */
       accent: Object.freeze({
         fishball: Object.freeze({ color: '#EC0A6E', badge: '#D40063' }),
-        deepseek: Object.freeze({ color: '#4D6BFE', badge: '#4161F5' }),
       }),
-      /** The custom properties the theme classes set, so one tag/badge rule serves both themes. */
+      /** The custom properties the tag, the eye and the pill read; the mark and the name set the accent to the theme colour. */
       accentVar: '--fb-brand-accent',
       badgeVar: '--fb-brand-badge-fill',
       size: 24,
@@ -99,22 +99,15 @@ window.__ModuleLoader__.load({
       /** How many ancestors above the name to search for the shell's clipping box (V1's bound). */
       clipDepth: 4,
       css: Object.freeze({
-        id: 'fishball-brand-style', mark: 'fb-brand-mark', art: 'fb-brand-art', wag: 'fb-brand-wag', swim: 'fb-brand-swim',
+        id: 'fishball-brand-style', mark: 'fb-brand-mark', art: 'fb-brand-art', wag: 'fb-brand-wag',
         light: 'fb-brand-light', badge: 'fb-brand-badge', name: 'fb-brand-name', word: 'fb-brand-word', tag: 'fb-brand-tag',
-        hidden: 'fb-brand-hidden', theme: 'fb-brand-theme-',
-        face: 'fb-brand-face', fade: 'fb-brand-fade', tile: 'fb-brand-tile', tone: 'fb-brand-tone-',
+        hidden: 'fb-brand-hidden',
+        face: 'fb-brand-face', fade: 'fb-brand-fade', tile: 'fb-brand-tile',
       }),
       classPrefix: 'fb-brand',
       animation: Object.freeze({
-        wag: 'fb-brand-wag', swim: 'fb-brand-swim', seconds: 2.2, origin: '70% 40%',
+        wag: 'fb-brand-wag', seconds: 2.2, origin: '70% 40%',
         wagKeyframes: Object.freeze([[0, 'none'], [55, 'none'], [62, 'rotate(-14deg)'], [70, 'rotate(12deg)'], [78, 'rotate(-9deg)'], [86, 'rotate(5deg)'], [100, 'none']]),
-        swimKeyframes: Object.freeze([[0, 'none'], [55, 'none'], [64, 'rotate(-5deg) translate(-.4px,-1px)'], [74, 'rotate(4deg) translate(.3px,.4px)'], [86, 'rotate(-2deg)'], [100, 'none']]),
-      }),
-      /** V1's FishMark (the owner's app): body and eye on a 24-unit grid. */
-      fish: Object.freeze({
-        viewBox: '0 0 24 24',
-        body: 'M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z',
-        eye: 'M14.6 7.4 h2 v2 h-2 Z',
       }),
       /**
        * V1's word logo and "Deepseek Harness" tag, restored exactly (V1 client.js WORDMARK and
@@ -142,19 +135,19 @@ window.__ModuleLoader__.load({
     /**
      * Main's self-drawn icon (task t_c2c8b057; contract amenities/taskboard/docs/project-icon.md): core's
      * strip frame `mainIcon` (`{drawnIcon, iconColor, iconRevision}` or null), validated by drawnIconOf
-     * (the shared region below). It replaces the Art in the mark whatever the Logo theme (the setting
-     * itself is untouched), and its colour's seed replaces the theme accent: the tag's hard shadow and
-     * the fish's eye both read the accent variable (a colour comes only with a drawn icon, so the fish
-     * is not shown then, but the eye never keeps a colour of its own). DRAWN holds only the brand's
-     * presentation of it.
+     * (the shared region below). It is a candidate only: the mark draws it while the main session's chosen
+     * icon is the drawing (appearanceChoiceOf), and its own colour never colours the mark once a theme colour
+     * is chosen. DRAWN holds only the brand's presentation of the mark's face.
      */
     const DRAWN = Object.freeze({
       field: 'mainIcon',
-      /** The art's key for a drawn icon (its revision and colour), beside the theme names. */
-      artKind: 'drawn',
-      /** A changed icon fades in briefly (the design's 短淡入); reduced motion shows it at once. */
+      /** A changed face fades in briefly (the design's 短淡入); reduced motion shows it at once. */
       fade: Object.freeze({ name: 'fb-brand-fade', ms: 180 }),
-      surfaceVar: '--fb-brand-tile-surface', inkVar: '--fb-brand-tile-ink',
+      /** The tile's colours per mode (appearanceTileRules). */
+      vars: Object.freeze({
+        light: Object.freeze({ surface: '--fb-brand-light-surface', ink: '--fb-brand-light-ink' }),
+        dark: Object.freeze({ surface: '--fb-brand-dark-surface', ink: '--fb-brand-dark-ink' }),
+      }),
     })
     // Copied from src/drawn-icon.js by scripts/client-stamps.mjs: edit it there.
     // #region drawn-icon
@@ -414,7 +407,7 @@ window.__ModuleLoader__.load({
      * (frozen) object, so identity tells "not heard yet" from a frame with the same values.
      */
     const INITIAL = Object.freeze({
-      strip: Object.freeze({ on: null, brandStyle: BRAND.theme.default, [DRAWN.field]: null }),
+      strip: Object.freeze({ on: null, [DRAWN.field]: null }),
       asks: Object.freeze({ managerSessionId: null, cards: Object.freeze([]) }),
     })
 
@@ -431,11 +424,10 @@ window.__ModuleLoader__.load({
       `.${C.mark}{position:relative;display:inline-flex;align-items:center;justify-content:center;width:${BRAND.size}px;height:${BRAND.size}px;flex:none;color:currentColor}`,
       `.${C.art}{display:inline-flex;line-height:0;transform-origin:${BRAND.animation.origin}}`,
       `.${C.art}.${C.wag}{animation:${BRAND.animation.wag} ${BRAND.animation.seconds}s ease-in-out infinite}`,
-      `.${C.art}.${C.swim}{animation:${BRAND.animation.swim} ${BRAND.animation.seconds}s ease-in-out infinite}`,
       // The light sits on the mark's corner, in a ring of the sidebar's ground so it separates on both themes.
       `.${C.light}{position:absolute;right:-2px;bottom:-2px;display:inline-flex;padding:1px;border-radius:999px;background:var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-layer-1))}`,
-      // Each theme class sets the accent variables; the tag and the pill read them.
-      ...BRAND.themes.map((theme) => `.${C.theme}${theme}{${BRAND.accentVar}:${BRAND.accent[theme].color};${BRAND.badgeVar}:${BRAND.accent[theme].badge}}`),
+      // The tag and the pill read these; the mark and the name set the accent to the theme colour inline.
+      `.${C.mark},.${C.name}{${BRAND.accentVar}:${BRAND.accent.fishball.color};${BRAND.badgeVar}:${BRAND.accent.fishball.badge}}`,
       `.${C.badge}{position:absolute;top:-6px;right:-8px;min-width:16px;height:16px;box-sizing:border-box;padding:0 4px;border-radius:8px;background:var(${BRAND.badgeVar});color:#fff;font:800 10px/16px sans-serif;text-align:center;box-shadow:0 0 0 2px var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-layer-1))}`,
       // V1's word logo (BRAND.wordmark): the shell's name size, lifted; the tag is placed against it.
       // The face sits on the name, as in V1, so the tag inherits the word's tracking instead of the
@@ -446,37 +438,21 @@ window.__ModuleLoader__.load({
       `.${C.tag}{position:absolute;right:${BRAND.sticker.right};bottom:${BRAND.sticker.bottom};padding:0 ${BRAND.sticker.paddingX};border-radius:${BRAND.sticker.radius};background:${BRAND.sticker.fill};color:${BRAND.sticker.textColor};font:${BRAND.sticker.fontWeight} ${BRAND.sticker.fontSize}/${BRAND.sticker.lineHeight} ${BRAND.latinFont};box-shadow:${BRAND.sticker.ring},${BRAND.sticker.shadowOffset} var(${BRAND.accentVar});white-space:nowrap;pointer-events:none}`,
       `.${C.hidden}{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}`,
       keyframes(BRAND.animation.wag, BRAND.animation.wagKeyframes),
-      keyframes(BRAND.animation.swim, BRAND.animation.swimKeyframes),
-      // The art's face (the theme's Art or main's drawn icon) inside the animated wrapper, so a fade
-      // and the wag/swim never share one element's animation.
+      // The art's face (the chosen icon's tile) inside the animated wrapper, so a fade
+      // and the wag never share one element's animation.
       `.${C.face}{display:inline-flex;line-height:0}`,
       `.${C.face}.${C.fade}{animation:${DRAWN.fade.name} ${DRAWN.fade.ms}ms ease-out}`,
       `@keyframes ${DRAWN.fade.name}{from{opacity:0}}`,
-      // Main's drawn icon with a colour: the palette tile, its light or dark pair by DSH's palette.
-      ...drawnTileRules({ tileClass: C.tile, toneClass: C.tone, surfaceVar: DRAWN.surfaceVar, inkVar: DRAWN.inkVar }),
-      `@media ${BRAND.reducedMotionQuery}{.${C.art}.${C.wag},.${C.art}.${C.swim},.${C.face}.${C.fade}{animation:none}}`,
+      // The chosen icon on its theme-colour tile, its light or dark pair by DSH's palette.
+      ...appearanceTileRules({ tileClass: C.tile, vars: DRAWN.vars }),
+      `@media ${BRAND.reducedMotionQuery}{.${C.art}.${C.wag},.${C.face}.${C.fade}{animation:none}}`,
     ].join('')
 
     /**
-     * The fish (Fishball theme), its eye the accent (magenta, or main's colour); or DeepSeek's whale (DeepSeek theme):
-     * DSH's own `FishLogo`, the mark DSH's official brand plugin puts in this slot, in the sidebar's
-     * label colour as DSH draws it. The name stays Fishball's wordmark in both themes (the user,
-     * 2026-11-20), so the button still reads as Fishball; only the accent turns DeepSeek blue.
+     * The mark's face: the chosen icon on its theme-colour tile (the main-appearance region), the fish's eye in
+     * the theme colour. A drawing's nodes come only from drawnIconOf.
      */
-    function Art({ theme, size }) {
-      if (theme === BRAND.theme.deepseek) return h(FishLogo, { size })
-      return h('svg', { width: size, height: size, viewBox: BRAND.fish.viewBox, 'aria-hidden': 'true', focusable: 'false' },
-        h('path', { d: BRAND.fish.body, fill: 'currentColor' }),
-        // The accent variable (a style: an SVG presentation attribute takes no var()): the theme class's
-        // magenta, or main's colour seed (accentStyle).
-        h('path', { d: BRAND.fish.eye, fill: BRAND.accent.fishball.color, style: { fill: `var(${BRAND.accentVar},${BRAND.accent.fishball.color})` } }))
-    }
-
-    /**
-     * Main's drawn icon in the mark's seat: the glyph in the label colour (currentColor), or with a
-     * colour the palette tile with the glyph in its ink at 2/3. Nodes come only from drawnIconOf.
-     */
-    const DrawnArt = drawnIconView(h, { tileClass: C.tile, toneClass: C.tone })
+    const AppearanceTile = appearanceTileView(h, { tileClass: C.tile, vars: DRAWN.vars })
 
     /**
      * The shell clips the brand row to a 24px box; V1 opened the nearest clipping ancestor so the
@@ -504,6 +480,7 @@ window.__ModuleLoader__.load({
      */
     function useBrandState(kit, ctx, sources) {
       const lang = kit.useLang(ctx)
+      const settings = useCoreSettings(ctx)
       // The page stream in the page's language (the strip view is drawn in it).
       React.useEffect(() => { sources.strip.use(lang) }, [lang])
       const strip = React.useSyncExternalStore(sources.strip.subscribe, sources.strip.get)
@@ -516,7 +493,7 @@ window.__ModuleLoader__.load({
       const cards = asks.frame.cards ?? []
       const open = cards.filter((card) => card.state === BRAND.card.open).length
       // The asks stream is the page's live link to core: its loss is the disconnection. The strip
-      // only carries presentation (the theme and core's on/off), so a stale strip while asks still
+      // only carries presentation (main's drawing and core's on/off), so a stale strip while asks still
       // answers does not make the session unreachable; only an explicit `on:false` (core reported
       // off) does, never merely a frame that has not arrived yet.
       const offline = asks.health !== kit.HEALTH.live || strip.frame.on === false || managerId === null
@@ -525,10 +502,9 @@ window.__ModuleLoader__.load({
       const listed = managerRow !== undefined
       const attention = !offline && open > 0
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
-      const theme = BRAND.themes.includes(strip.frame.brandStyle) ? strip.frame.brandStyle : BRAND.theme.default
-      // Main's drawn icon (over the theme's Art) and, with its colour, the accent that replaces the theme's.
+      // The main session's chosen icon and theme colour; main's drawing is only its candidate icon.
       const drawn = drawnIconOf(strip.frame[DRAWN.field])
-      const accent = drawnSeedOf(drawn)
+      const look = appearanceLookOf(appearanceChoiceOf(settings, drawn), drawn)
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
       // answered with its first frame, or with a non-live health: a stream that fails at load has
@@ -540,13 +516,23 @@ window.__ModuleLoader__.load({
       const answered = (topic, initial) => topic.frame !== initial || topic.health !== kit.HEALTH.live
       const ready = answered(asks, INITIAL.asks) && answered(strip, INITIAL.strip) && sessions?.phase === BRAND.listReady
       return Object.freeze({
-        state, theme, working, listed, ready, count: attention ? open : 0, managerId, lang, drawn, accent,
+        state, working, listed, ready, count: attention ? open : 0, managerId, lang, drawn, look,
         status: statusText(lang, state, open),
       })
     }
 
-    /** The tag's accent: main's colour seed over the theme class's own (BRAND.accentVar); none keeps the theme's. */
-    const accentStyle = (mark) => (mark.accent === null ? undefined : { [BRAND.accentVar]: mark.accent })
+    /**
+     * Core's settings (BRAND.settings) as DSH's config form holds them, followed live; undefined while the form
+     * is missing or not served (the owner's current look then applies, appearanceChoiceOf).
+     */
+    function useCoreSettings(ctx) {
+      const form = React.useMemo(() => { try { return ctx.configForms?.get?.(BRAND.settings) } catch { return undefined } }, [])
+      const subscribe = React.useCallback((listener) => (typeof form?.subscribe === 'function' ? form.subscribe(listener) : () => {}), [form])
+      return React.useSyncExternalStore(subscribe, () => form?.getSnapshot?.()?.value)
+    }
+
+    /** The theme colour as the accent the tag's hard shadow reads (BRAND.accentVar). */
+    const accentStyle = (mark) => ({ [BRAND.accentVar]: mark.look.accent })
 
     /** The mark: art, status light and the V1 count pill; the animation follows the running turn. */
     function makeMark(kit, ctx, sources, cardMotion) {
@@ -558,30 +544,30 @@ window.__ModuleLoader__.load({
         React.useEffect(() => releaseClip(ref.current), [])
         // Row 11 (U08): one light replacement per live change of the computed state, never a new
         // priority of its own; `ready` makes the first loaded state the baseline. A re-published
-        // snapshot, a count change within attention, a language or theme change and the wag's cycles
+        // snapshot, a count change within attention, a language or appearance change and the wag's cycles
         // leave `state` as it is and play nothing.
         kit.useStateSwap({ value: mark.state, ready: mark.ready, allowed: motion, cardMotion, marker: light, moving: [light], attribute: BRAND.swap.attribute })
         const animated = mark.working && motion
-        const art = [C.art, animated ? (mark.theme === BRAND.theme.deepseek ? C.swim : C.wag) : null].filter(Boolean).join(' ')
-        // The face's identity: the theme's Art, or main's drawn icon by revision and colour. A changed
+        const art = [C.art, animated ? C.wag : null].filter(Boolean).join(' ')
+        // The face's identity: the chosen icon and theme colour, and a shown drawing's revision. A changed
         // face remounts (its key) and fades in; the first face seen once the state is ready is the
         // baseline, so loading and a remounted mark show what they find without a fade.
-        const face = mark.drawn === null ? mark.theme : `${DRAWN.artKind}:${drawnKey(mark.drawn)}`
+        const drawing = mark.look.icon === MAIN_APPEARANCE.drawing
+        const face = `${mark.look.icon}:${mark.look.accent}:${drawing ? drawnKey(mark.drawn) : ''}`
         const baseline = React.useRef(null)
         if (!mark.ready) baseline.current = null
         else baseline.current ??= face
         const fading = baseline.current !== null && face !== baseline.current
         const seat = size ?? BRAND.size
         return h('span', {
-          className: `${C.mark} ${C.theme}${mark.theme}`, ref, style: accentStyle(mark),
-          'data-fishball-logo-mark': true, 'data-fishball-logo-state': mark.state, 'data-fishball-logo-theme': mark.theme,
-          'data-fishball-logo-art': mark.drawn === null ? mark.theme : DRAWN.artKind,
-          'data-fishball-logo-icon-color': mark.drawn?.color ?? undefined,
-          'data-fishball-logo-icon-revision': mark.drawn === null ? undefined : mark.drawn.revision,
+          className: C.mark, ref, style: accentStyle(mark),
+          'data-fishball-logo-mark': true, 'data-fishball-logo-state': mark.state,
+          'data-fishball-logo-art': mark.look.icon, 'data-fishball-logo-accent': mark.look.accent,
+          'data-fishball-logo-icon-revision': drawing ? mark.drawn.revision : undefined,
         },
         h('span', { className: art },
           h('span', { key: face, className: fading ? `${C.face} ${C.fade}` : C.face, 'data-fishball-logo-art-fade': fading ? '' : undefined },
-            mark.drawn === null ? h(Art, { theme: mark.theme, size: seat }) : h(DrawnArt, { icon: mark.drawn, size: seat }))),
+            h(AppearanceTile, { look: mark.look, drawn: mark.drawn, size: seat, 'data-fishball-logo-tile': true }))),
         h('span', { ref: light, className: C.light, 'aria-hidden': 'true', 'data-fishball-logo-light': mark.state }, h(StateDot, { state: BRAND.light[mark.state] })),
         mark.count > 0 ? h('span', { className: C.badge, 'data-fishball-logo-badge': true }, badgeWord(mark.count)) : null)
       }
@@ -705,7 +691,7 @@ window.__ModuleLoader__.load({
             if (ok) pendingOpen.current = null
           })
         }, [mark.listed, mark.managerId])
-        return h('span', { ref, className: `${C.name} ${C.theme}${mark.theme}`, style: accentStyle(mark), 'data-fishball-logo-name': true, 'data-fishball-logo-state': mark.state, 'data-fishball-logo-icon-color': mark.drawn?.color ?? undefined },
+        return h('span', { ref, className: C.name, style: accentStyle(mark), 'data-fishball-logo-name': true, 'data-fishball-logo-state': mark.state },
           h('span', { className: C.word, 'data-fishball-logo-word': true }, BRAND.name),
           h('span', { className: C.tag, 'data-fishball-logo-tag': true }, BRAND.tag),
           h('span', { className: C.hidden, 'data-fishball-logo-status': mark.state }, mark.status))
@@ -757,7 +743,7 @@ window.__ModuleLoader__.load({
           }
         }, error => ctx.logger?.warn?.(BRAND.classPrefix, error)), BRAND.classPrefix + ': brand slots')
       }
-      return Object.freeze({ name: 'fishball-ui: brand', inject: ['slots', 'locale', 'sessions', 'uiSession', 'uiWorkspace', 'layout'], apply })
+      return Object.freeze({ name: 'fishball-ui: brand', inject: ['slots', 'locale', 'sessions', 'uiSession', 'uiWorkspace', 'layout', 'configForms'], apply })
     }
 
     return { brandPart }
