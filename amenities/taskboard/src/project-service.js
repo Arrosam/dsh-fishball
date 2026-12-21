@@ -409,10 +409,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const extra = Object.keys(args).find((key) => !Object.values(PROJECT_DRAWN.fields).includes(key))
     if (extra !== undefined) invalid(extra)
     const clearing = args.svg === null
-    if (clearing && Object.hasOwn(args, PROJECT_DRAWN.fields.color)) throw refusal(CODE.invalidColor, PROJECT_DRAWN.fields.color)
+    if (clearing && args.color !== undefined) throw refusal(CODE.invalidColor, PROJECT_DRAWN.fields.color)
     const drawnIcon = clearing ? null : parseProjectSvg(args.svg)
     const color = args.color === undefined ? undefined : projectIconColor(args.color)
-    const change = (project) => (clearing ? withoutDrawnIcon(project) : withDrawnIcon(project, drawnIcon, color))
     const forbidden = () => refusal(CODE.iconForbidden)
     const liveCaller = (project) => (scope.role === HOST.role.main
       ? nonblank(sessionId) && core()?.manager?.sessionId?.() === sessionId
@@ -423,7 +422,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         const project = doc.projects.find((item) => item.id === scope.projectId)
         if (project === undefined || claimOf(doc)?.projects.has(project.id) || !liveCaller(project)) throw forbidden()
         if (clearing && project.drawnIcon == null) return { project }
-        const next = change(project)
+        const next = clearing ? withoutDrawnIcon(project) : withDrawnIcon(project, drawnIcon, color)
         return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, project: next }
       })
     } catch (error) {

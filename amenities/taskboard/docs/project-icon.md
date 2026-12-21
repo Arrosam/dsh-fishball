@@ -35,7 +35,7 @@ The Project record gains three optional fields (legacy records have none):
 ```
 drawnIcon: { viewBox: [minX, minY, size, size], shapes: [{ tag, attrs }] } | absent
 iconColor: "blue" | "amber" | "violet" | "mint" | absent
-iconRevision: integer ≥ 1 | absent   // +1 per successful set_project_icon; never reset
+iconRevision: integer ≥ 1 | absent   // +1 per drawing and per clear of one; never reset
 ```
 `shapes[i].tag` is one of the six tags. `attrs` is a flat string map holding only: the tag's geometry
 (`path: d`; `circle: cx cy r`; `rect: x y width height [rx ry]`; `line: x1 y1 x2 y2`; `polyline|polygon: points`)
@@ -70,7 +70,7 @@ seat's ordinary label colour. Colour marks identity only (never text, selected r
 fish eye) uses the main colour's seed when one is set; without one it keeps the Logo theme's own accent (Fishball magenta / DeepSeek blue).
 
 ## Clearing (versioned)
-- Picking a built-in icon over a drawing clears the drawing and its colour and advances `iconRevision` by one (every drawing and every
+- Picking a built-in icon over a drawing (or `set_project_icon` with `svg: null`) clears the drawing and its colour and advances `iconRevision` by one (every drawing and every
   clear takes the next revision; a Project without a drawing keeps its revision).
 - The board then publishes main's clear with its revision: `mainIcon.set({drawnIcon: null, iconColor: null, iconRevision})`; core keeps
   and offers it as `identity.set({icon: {drawnIcon: null, iconColor: null, revision}})` and its strip `mainIcon` carries it (drawers
