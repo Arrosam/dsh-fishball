@@ -779,7 +779,8 @@ window.__ModuleLoader__.load({
         '.' + K.dot + '>svg{display:none}',
         '.' + K.radio + ':checked+.' + K.swatch + '>.' + K.dot + '>svg{display:block}',
         // Custom's dot is any colour, white included, so its tick sits on the card's paper in the primary ink (the mockup's).
-        '.' + K.radio + ':checked+.' + K.custom + '>.' + K.dot + '>svg{padding:2px;border-radius:50%;background:var(--dsw-alias-settings-card-fill);color:var(--dsw-alias-label-primary)}',
+        // border-box keeps that backing inside the swatchTickPx box: content-box would add the padding and cover the compact dot.
+        '.' + K.radio + ':checked+.' + K.custom + '>.' + K.dot + '>svg{box-sizing:border-box;padding:2px;border-radius:50%;background:var(--dsw-alias-settings-card-fill);color:var(--dsw-alias-label-primary)}',
         '.' + K.editor + '{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px}',
         '.' + K.hex + '{width:112px;font-family:var(--dsw-font-markdown-code-font-family,ui-monospace,monospace)}',
         '.' + K.error + '{margin:0;color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}',
