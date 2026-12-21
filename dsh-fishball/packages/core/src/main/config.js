@@ -62,7 +62,7 @@ export const Config = Schema.object({
   [APPEARANCE.setting]: Schema.object({
     [APPEARANCE.field.icon]: Schema.string().loose().volatile(),
     [APPEARANCE.field.color]: Schema.string().loose().volatile(),
-  }),
+  }).loose(),
   // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails
   // closed, and a bad value never stops core's startup.
   [HIGH_RISK.setting[0]]: Schema.object({

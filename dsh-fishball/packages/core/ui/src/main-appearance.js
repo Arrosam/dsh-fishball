@@ -138,19 +138,19 @@ function appearanceTileRules({ tileClass, vars }) {
 const appearanceTileStyle = (look, vars) => ({
   [vars.light.surface]: look.light.surface, [vars.light.ink]: look.light.ink, [vars.dark.surface]: look.dark.surface, [vars.dark.ink]: look.dark.ink,
 })
+/** A glyph (`{viewBox, shapes}`) as a decorative React svg of `side` px, painted in its seat's colour (`h` is React.createElement). */
+const appearanceGlyphSvg = (h, glyph, side) => h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+  glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
 /**
- * The React tile (`h` is React.createElement): a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass`
- * with the glyph at DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes.
+ * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
+ * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes.
  */
 function appearanceTileView(h, { tileClass, vars }) {
   return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
-    const glyph = appearanceGlyphOf(look, drawn)
-    const side = size * DRAWN_ICON.tile.glyph
     return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
-      h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
-        glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) }))))
+      appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
   }
 }
 // #endregion main-appearance
 
-export { MAIN_APPEARANCE, isAppearanceHex, appearanceHexOf, appearanceMix, appearanceChoiceOf, appearanceLookOf, appearanceGlyphOf, appearanceTileRules, appearanceTileStyle, appearanceTileView }
+export { MAIN_APPEARANCE, isAppearanceHex, appearanceHexOf, appearanceMix, appearanceChoiceOf, appearanceLookOf, appearanceGlyphOf, appearanceTileRules, appearanceTileStyle, appearanceGlyphSvg, appearanceTileView }

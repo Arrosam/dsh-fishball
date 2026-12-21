@@ -88,17 +88,22 @@ function regionOf(text, name, file) {
 }
 
 function pendingRegions(root) {
-  return REGION_COPIES.flatMap(({ from, region, to }) => to.flatMap((target) => {
-    const source = path.join(ROOT, from)
-    const client = path.join(ROOT, target)
-    if (![source, client].some((file) => file.startsWith(root + path.sep)) || !fs.existsSync(source) || !fs.existsSync(client)) return []
-    const shared = regionOf(fs.readFileSync(source, 'utf8'), region, from)
-    const text = fs.readFileSync(client, 'utf8')
-    const own = regionOf(text, region, target)
-    const copied = shared.lines.slice(shared.start, shared.end + 1).map((line) => (line === '' ? line : own.indent + line.slice(shared.indent.length)))
-    const next = [...own.lines.slice(0, own.start), ...copied, ...own.lines.slice(own.end + 1)].join(STAMP.eol)
-    return next === text ? [] : [{ client, next }]
-  }))
+  // A target may carry several regions: each one is applied to the text the previous ones produced, so one run
+  // writes them all.
+  const texts = new Map()
+  for (const { from, region, to } of REGION_COPIES) {
+    for (const target of to) {
+      const source = path.join(ROOT, from)
+      const client = path.join(ROOT, target)
+      if (![source, client].some((file) => file.startsWith(root + path.sep)) || !fs.existsSync(source) || !fs.existsSync(client)) continue
+      const shared = regionOf(fs.readFileSync(source, 'utf8'), region, from)
+      const text = texts.get(client) ?? fs.readFileSync(client, 'utf8')
+      const own = regionOf(text, region, target)
+      const copied = shared.lines.slice(shared.start, shared.end + 1).map((line) => (line === '' ? line : own.indent + line.slice(shared.indent.length)))
+      texts.set(client, [...own.lines.slice(0, own.start), ...copied, ...own.lines.slice(own.end + 1)].join(STAMP.eol))
+    }
+  }
+  return [...texts].filter(([client, next]) => next !== fs.readFileSync(client, 'utf8')).map(([client, next]) => ({ client, next }))
 }
 
 function pendingCopies(root) {
