@@ -21,6 +21,7 @@
   <div class="group" id="themes"><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div>
   <div class="group" id="sizes"><button data-size="1280x960">1280</button><button data-size="440x900">440</button><button data-size="320x720">320</button></div>
   <div class="group" id="widths"><button data-width="280">侧栏 280</button><button data-width="264">侧栏 264</button></div>
+  <div class="group" id="mains"><button data-main="">主题色 品红</button><button data-main="blue">主题色 蓝</button></div>
   <div class="group"><select id="project" aria-label="项目"></select><button data-act="receive">新消息</button><button data-act="later">3 秒后新消息</button><button data-act="open">从看板打开</button></div>
   <div class="group" id="icons"><button data-icon="both">自绘 + 颜色</button><button data-icon="drawn">仅自绘</button><button data-icon="color">仅颜色</button><button data-icon="none">都清除</button></div>
 </header>
@@ -30,7 +31,7 @@
   const send = (message) => frame.contentWindow.postMessage({ type: 'fb-tree', ...message }, '*')
   const pressed = (group, pick) => { for (const b of document.querySelectorAll('#' + group + ' button')) b.setAttribute('aria-pressed', String(pick(b))) }
   const project = document.getElementById('project')
-  const shown = { scene: 'shallow', theme: 'light', width: '280' }
+  const shown = { scene: 'shallow', theme: 'light', width: '280', main: '' }
   window.addEventListener('message', ({ data }) => {
     if (data?.type === 'fb-tree:ready' && !document.querySelector('#scenes button')) {
       for (const { id, label } of data.scenes) {
@@ -64,6 +65,13 @@
     pressed('widths', (x) => x === b)
   }
   pressed('widths', (b) => b.dataset.width === '280')
+  // Main's colour is the theme colour the hover mixes in (project-icon.md): the frame reloads with it.
+  for (const b of document.querySelectorAll('#mains button')) b.onclick = () => {
+    shown.main = b.dataset.main
+    frame.src = 'frame.html?' + new URLSearchParams(shown)
+    pressed('mains', (x) => x === b)
+  }
+  pressed('mains', (b) => b.dataset.main === '')
   for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => {
     const id = project.value
     if (b.dataset.act === 'receive') send({ receive: id })
