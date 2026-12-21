@@ -283,9 +283,9 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:', archived: 'archived-projects', watch: 'watch:' }),
-        // themeHover: the main session's theme colour (--fb-tb-theme, docs/project-icon.md "Main theme colour") at 30%:
-        // a Project tile's hover face mixed into its own background (t_c2c8b057, no overlay element is stacked on it),
-        // and the tint layered onto the other icon buttons' own background (the hover rule).
+        // themeHover: the main session's theme colour (--fb-tb-theme, docs/project-icon.md "Main theme colour") at 30%,
+        // mixed into the hovered button's own background colour: a Project tile's (t_c2c8b057) and the Project page
+        // avatar's; no overlay element or image layer is stacked on either (the hover rule).
         mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', themeHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),

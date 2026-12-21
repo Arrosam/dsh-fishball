@@ -85,13 +85,14 @@ hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow
   cleared by `null` (the removed icon's revision r stays admissible, below r stale), so a restart that republishes the same icon recovers.
 
 ## Hover rule (Projects cards and the same family of buttons)
-Hover draws no new element, pseudo-element, border, outline, ring or box-shadow. It layers the theme colour at 30% onto the button's own
-background: `background-image: linear-gradient(color-mix(in srgb, <themeColor> 30%, transparent), color-mix(in srgb, <themeColor> 30%, transparent))`
-(the button keeps its own background-color, radius and border, so the tint follows its exact shape).
+Hover draws no new element, pseudo-element, border, outline, ring, box-shadow or background-image. It mixes the theme colour at 30% into
+the button's own background colour: `color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its own background>)` (the button keeps its
+radius and border, so the tint follows its exact shape). The Project page avatar's own background is its accent tint, or a coloured
+seat's surface (`--fb-tb-seat-surface`).
 
 A Home Project tile is one whole-card button (docs/design/taskboard-project-entry: no in-card change-icon control; the icon is
 changed only from the Project page avatar). Its hover face (owner decision, 2026-12-21) mixes the theme colour into its own
-background colour instead: `background: color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <tile background>)`, with no
+background colour: `background: color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <tile background>)`, with no
 background-image, overlay or other change; the brand accent (`--fb-tb-accent`) is not used for it.
 
 ## Main identity to core and the connector
