@@ -13,8 +13,7 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
-      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
-      const { IconChevronLeftOutlineRegular } = ui
+      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
       const BRIEF_FIELDS = Object.freeze([
         Object.freeze({ key: 'goal', label: 'briefGoal', area: false }),
@@ -383,7 +382,7 @@ window.__ModuleLoader__.load({
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, retryStartOutcome, entryRefusalOf }
+      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, entryRefusalOf }
     }
     return { part }
   },

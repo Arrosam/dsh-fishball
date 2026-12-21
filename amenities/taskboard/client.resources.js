@@ -261,6 +261,8 @@ window.__ModuleLoader__.load({
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
         styleId: 'fishball-taskboard-style',
+        /** Log lines of the board's own failures (never shown to the owner). */
+        log: Object.freeze({ entryOpen: 'fishball-taskboard: open on entry failed' }),
         /** Fishball's magenta (fishball-ui's brand), or DSH's accent under the DeepSeek brand. Fills and marks only: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum. */
         accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
         /** The onboarding welcome's smiling fish (dsh-instance client.onboarding.js `FISH_MARK`, hero view box, `smileEye`), restated: change both together. */

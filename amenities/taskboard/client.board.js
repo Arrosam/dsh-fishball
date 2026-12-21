@@ -566,7 +566,12 @@ window.__ModuleLoader__.load({
         let served
         // A session whose next entry opens its board whatever its root (Back's target).
         let expected
-        ctx.effect(() => mounted.subscribe(() => { if (mounted.getSnapshot() !== served) served = undefined }), BOARD.name + ': arrivals')
+        ctx.effect(() => mounted.subscribe(() => {
+          const now = mounted.getSnapshot()
+          if (now !== served) served = undefined
+          // An expectation lasts only until the next arrival: a Back that never reached main must not force a later plain entry open.
+          if (now !== undefined && now !== expected) expected = undefined
+        }), BOARD.name + ': arrivals')
         return {
           mounted,
           expect: (sessionId) => { expected = sessionId },
@@ -576,7 +581,11 @@ window.__ModuleLoader__.load({
             served = sessionId
             const asked = expected === sessionId
             if (asked) expected = undefined
-            if (root !== BOARD.home || asked) showBoard()
+            if (root !== BOARD.home || asked) {
+              // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
+              // rather than taking the header (and its checklist) down from inside an effect.
+              try { showBoard() } catch (error) { ctx.logger?.warn?.(BOARD.log.entryOpen, error) }
+            }
           },
         }
       }
