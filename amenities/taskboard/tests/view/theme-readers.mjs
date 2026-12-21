@@ -18,7 +18,23 @@ export const MAIN_THEME = Object.freeze({
   retired: Object.freeze({ themeAttr: 'data-fishball-theme', pageBrand: 'data-fishball-page-brand', deepseek: 'deepseek' }),
   /** One 8-bit step and a half per channel and alpha: rounding of a computed colour. */
   tolerance: 1.5 / 255,
+  /**
+   * The Project page avatar (lead's defect list D3, 2026-12-21): its hover mixes the theme into its own background, as
+   * the Home tile's does; a coloured seat's own background is the seat surface property.
+   */
+  avatar: Object.freeze({ cls: 'fb-tb-project-avatar', colored: 'data-fishball-icon-color', seatSurface: 'var(--fb-tb-seat-surface)' }),
 })
+
+/** A regular-expression source matching `text` literally. */
+export const esc = (text) => text.replace(/[.*+?^${}()|[\]\\#-]/g, '\\$&')
+/** var(--fb-tb-theme, #EC0A6E): the hover's theme reference with its magenta fallback. */
+const THEME_REF = String.raw`var\(\s*` + esc(MAIN_THEME.boardVar) + String.raw`\s*,\s*` + esc(MAIN_THEME.fallback) + String.raw`\s*\)`
+/** The hover overlay's head as a regular-expression source: `color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%,`. */
+export const OVERLAY = String.raw`color-mix\(\s*in\s+srgb\s*,\s*` + THEME_REF + String.raw`\s+30%\s*,`
+/** The whole overlay over `own` (a background's CSS text): color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, own). */
+export const overlayOver = (own) => 'color-mix(in srgb, var(' + MAIN_THEME.boardVar + ', ' + MAIN_THEME.fallback + ') 30%, ' + own + ')'
+/** Two CSS value texts are the same up to white space and letter case. */
+export const sameCss = (a, b) => [a, b].map((text) => String(text ?? '').replace(/\s+/g, '').toLowerCase()).reduce((x, y) => x === y)
 
 /**
  * Publish (`hex`) or withdraw (`null`) the main theme the way fishball-page does: an inline custom property on <html>.

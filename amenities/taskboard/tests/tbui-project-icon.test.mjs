@@ -3,7 +3,8 @@
 // seat colours and glyph size; picker state with a drawn icon (the Project header avatar is the only icon-change entry:
 // no tile picker, overlay or session shortcut); the board root no longer derives a theme colour from the Default
 // Project (main-session appearance: the theme is the page's published --fishball-theme, main-theme.test.mjs); and the
-// avatar hover rule (no new element/pseudo content/border/outline/shadow, a 30% theme layer on its own background). The
+// avatar hover rule (no new element/pseudo content/border/outline/shadow/image layer; the theme mixed 30% into its own
+// background, lead's D3). The
 // Home tile's own hover face (a 30% theme background mix) is project-tile-entry PTE-EP-06.
 // Written from the requirements (boundary values, equivalence partitions, decision tables, state transitions), not
 // from client internals.
@@ -18,7 +19,8 @@ import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { activate, ensurePicker, headerIconTrigger, iconOptions, optionForIcon, parentMap, show, truthy, visibleIn } from './view/tbui-readers.mjs'
 import { tilesOf, tr } from './view/board-readers.mjs'
-import { MAIN_THEME, publishTheme, sheetRules, splitTop, subjectOf } from './view/theme-readers.mjs'
+import { parseColour } from 'fishball-test-helpers/wcag'
+import { MAIN_THEME, near, overlayOver, publishTheme, sameCss, sheetRules, splitTop, srgbMix, subjectOf } from './view/theme-readers.mjs'
 
 // Contract data (docs/project-icon.md and the lead's requirements); test data only.
 const ICON = Object.freeze({
@@ -37,7 +39,6 @@ const ICON = Object.freeze({
     amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
     violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
   }),
-  tint: 0.3,
   seatPx: 30, seatGlyphPx: 20, avatarPx: 36, avatarGlyphPx: 24,
   maxShapes: 64,
   hostileTags: Object.freeze(['script', 'foreignObject', 'foreignobject', 'image', 'use', 'iframe', 'a', 'g', 'animate', 'set']),
@@ -184,13 +185,6 @@ function assertColor(text, hex, alpha, label) {
   got.slice(0, 3).forEach((v, i) => assert.ok(Math.abs(v - want[i]) <= TOL.channel, label + ': ' + show(text) + ' is ' + hex))
   assert.ok(Math.abs(got[3] - alpha) <= TOL.alpha, label + ': alpha of ' + show(text) + ' is ' + alpha)
 }
-/** Every colour a background-image gradient uses equals the theme at 30%. */
-function assertTint(image, themeHex, label) {
-  assert.match(String(image), /gradient/i, label + ': background-image layers a gradient, got ' + show(image))
-  const stops = String(image).match(/(rgba?\([^)]*\)|color\([^)]*\))/g) ?? []
-  assert.ok(stops.length > 0, label + ': gradient colour stops in ' + show(image))
-  for (const stop of stops) assertColor(stop, themeHex, ICON.tint, label + ' gradient stop')
-}
 // Self-contained page function: computed styles of every element, with ::before/::after content.
 const SNAP = () => {
   const P = ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'outline-style', 'outline-width', 'outline-color', 'box-shadow', 'background-color', 'background-image', 'color', 'border-radius']
@@ -241,15 +235,22 @@ const describe = (b, a, keys) => show(keys.map((k) => [k, b[k], a[k]]))
 function assertHoverClean(diff, label) {
   assert.equal(diff.after.length, diff.before.length, label + ': hover adds or removes no element')
   diff.before.forEach((b, i) => {
-    const bad = changedProps(b, diff.after[i], PROHIBITED)
+    // The hovered control's own background-color is its hover face (D3); assertOnlyBackground reads it.
+    const bad = changedProps(b, diff.after[i], PROHIBITED.filter((k) => !(b.mark === 'hover-target' && k === 'background-color')))
     assert.deepEqual(bad, [], label + ': hover changes no border/outline/box-shadow/background-color/radius/pseudo content on <' + b.tag + (b.mark ? ' ' + b.mark : '') + '>: ' + describe(b, diff.after[i], bad))
   })
 }
-/** The hovered control's own visible changes are exactly the background-image layer. */
-function assertOnlyImage(diff, label) {
+/**
+ * The hovered control's only visible change is its background-color, now the theme at 30% mixed into its resting
+ * background (srgbMix), with no background-image layer (lead's D3: no gradient overlay).
+ */
+function assertOnlyBackground(diff, themeHex, label) {
   const b = byMark(diff.before, 'hover-target'); const a = byMark(diff.after, 'hover-target')
   const changed = changedProps(b, a, STYLE_KEYS)
-  assert.deepEqual(changed, ['background-image'], label + ': hover only adds background-image (changed: ' + describe(b, a, changed) + ')')
+  assert.deepEqual(changed, ['background-color'], label + ': hover only changes background-color (changed: ' + describe(b, a, changed) + ')')
+  const want = srgbMix(parseColour(themeHex), parseColour(b['background-color']), MAIN_THEME.share)
+  assert.ok(near(parseColour(a['background-color']), want), label + ': hovered ' + a['background-color'] + ' is ' + themeHex + ' at 30% over ' + b['background-color'] + ' ' + show(want))
+  assert.equal(a['background-image'], 'none', label + ': no background-image on hover')
 }
 
 const byMark = (snap, m) => snap.find((s) => s.mark === m)
@@ -270,12 +271,12 @@ function hoverRules(tab, node) {
   }
   return own
 }
-// <themeColor> (main-session appearance): var(--fb-tb-theme, #EC0A6E). The root binds --fb-tb-theme to the page's published
-// --fishball-theme, so with nothing published the hover falls back to Fishball magenta through this fallback.
-const THEME_REF = String.raw`var\(\s*--fb-tb-theme\s*,\s*` + MAIN_THEME.fallback + String.raw`\s*\)`
-const TINT_STOP = String.raw`color-mix\(\s*in\s+srgb\s*,\s*` + THEME_REF + String.raw`\s+30%\s*,\s*transparent\s*\)`
-const TINT_RE = new RegExp(String.raw`linear-gradient\(\s*` + TINT_STOP + String.raw`\s*,\s*` + TINT_STOP + String.raw`\s*\)`, 'i')
-const FORBIDDEN_DECL = /^(content|border|border-.*|outline|outline-.*|box-shadow|background|background-color)$/
+/** Declarations an avatar hover rule must not carry: no extra paint (pseudo content, border, outline, ring, shadow, image layer). */
+const FORBIDDEN_DECL = /^(content|border|border-.*|outline|outline-.*|box-shadow|background-image)$/
+/** The background a rule paints (the longhand, else the shorthand), or undefined. */
+const backgroundOf = (decls) => decls['background-color'] ?? decls.background
+/** A selector's subject names the coloured-seat attribute ([data-fishball-icon-color…]). */
+const coloredSubject = (selector) => subjectOf(selector).includes('[' + MAIN_THEME.avatar.colored)
 
 export function registerTbuiProjectIcon() {
   after(stopBrowser)
@@ -499,31 +500,41 @@ export function registerTbuiProjectIcon() {
   // tint must follow the published --fishball-theme: neither a fixed magenta nor the Default Project's drawing colour.
   const HOVER_ICONS = Object.freeze({ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: 'mint', iconRevision: 1 }, [alpha.id]: { drawnIcon: VALID, iconColor: 'violet', iconRevision: 1 } })
   const THEME_HEX = '#0891b2'
+  /** The avatar's two seats (D3): coloured (Alpha drawn violet: its palette surface) and plain (Alpha undrawn: its accent tint). */
+  const HOVER_SEATS = Object.freeze([['coloured seat (Alpha drawn violet)', alpha, HOVER_ICONS], ['plain seat (Alpha without a drawing)', alpha, { [TBUI.defaultId]: HOVER_ICONS[TBUI.defaultId] }]])
 
-  caseTest('TBUI-ICON-HOVER-CSS-01', 'generated avatar hover rule only layers the 30% theme gradient', '(narrowed: the tile session shortcut and icon-change overlay are retired; the tile\'s own hover face is project-tile-entry PTE-EP-06) In the generated board stylesheet, the :hover rules whose subject is the Project header avatar declare background-image: linear-gradient(color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, transparent) x2) and nothing else (no content, border, outline, box-shadow, background or background-color); no ::before/::after rule is tied to its hover', async (c) => {
+  caseTest('TBUI-ICON-HOVER-CSS-01', 'generated avatar hover rule mixes the 30% theme into its own background', '(lead\'s D3, 2026-12-21; the tile\'s own hover face is project-tile-entry PTE-EP-06 and main-theme MT-CSS-02) In the generated board stylesheet the Project page avatar carries class ' + MAIN_THEME.avatar.cls + '; its :hover rules declare no background-image and no gradient, and no content, border, outline or box-shadow, and no ::before/::after rule is tied to its hover; the plain avatar\'s :hover background is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its resting background, the accent tint>) and the coloured seat\'s ([' + MAIN_THEME.avatar.colored + ']) is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, ' + MAIN_THEME.avatar.seatSurface + '), the same 30% mix as the tile', async (c) => {
     const { tab } = await onHome(c, HOVER_ICONS)
     await tab.openProject(alpha.id)
-    const own = hoverRules(tab, avatar(tab, alpha.id, 'css'))
+    const node = avatar(tab, alpha.id, 'css')
+    assert.ok(classesOf(node).includes(MAIN_THEME.avatar.cls), 'the avatar carries class ' + MAIN_THEME.avatar.cls + ': ' + show(node.props.className))
+    const own = hoverRules(tab, node)
+    // The avatar's resting background: rules whose subject is its class alone (no pseudo-class, no attribute).
+    const resting = sheetRules(tab).filter((r) => splitTop(r.selector, /,/).some((sel) => subjectOf(sel) === '.' + MAIN_THEME.avatar.cls) && backgroundOf(r.decls) !== undefined).map((r) => backgroundOf(r.decls))
     const errors = []
-    if (!own.some((r) => TINT_RE.test(r.decls['background-image'] ?? ''))) errors.push('avatar: no :hover rule layers the 30% theme gradient: ' + show(own))
+    if (resting.length !== 1) errors.push('avatar: one resting background, got ' + show(resting))
+    const plain = own.filter((r) => !coloredSubject(r.selector))
+    const colored = own.filter((r) => coloredSubject(r.selector))
+    const paints = (rules, under) => rules.some((r) => sameCss(backgroundOf(r.decls), overlayOver(under)))
+    if (!paints(plain, resting[0])) errors.push('plain avatar: no :hover rule paints ' + overlayOver(resting[0]) + ': ' + show(plain))
+    if (!paints(colored, MAIN_THEME.avatar.seatSurface)) errors.push('coloured seat: no :hover rule paints ' + overlayOver(MAIN_THEME.avatar.seatSurface) + ': ' + show(colored))
     for (const r of own) {
       if (/::?(before|after)\b/.test(r.selector)) errors.push('avatar: hover pseudo-element rule ' + r.selector)
-      const extra = Object.keys(r.decls).filter((k) => k !== 'background-image')
-      if (extra.length) errors.push('avatar: ' + r.selector + ' declares more than background-image: ' + show(extra.map((k) => [k, r.decls[k]])) + (extra.some((k) => FORBIDDEN_DECL.test(k)) ? ' (forbidden)' : ''))
+      const bad = Object.keys(r.decls).filter((k) => FORBIDDEN_DECL.test(k) || /gradient/i.test(r.decls[k]))
+      if (bad.length) errors.push('avatar: ' + r.selector + ' declares ' + show(bad.map((k) => [k, r.decls[k]])))
     }
     assert.deepEqual(errors, [], 'hover stylesheet rule violations')
   })
 
-  tr('TBUI-ICON-HOVER-04', 'hovering the Project header avatar tints only its own background', 'Rendered with :hover forced on the 36px header avatar (coloured; Default drawn mint, the page publishing --fishball-theme ' + THEME_HEX + ' on <html>): no element/border/outline/box-shadow/background-color/pseudo change anywhere; its palette background-color stays and a 30% gradient of the published theme is layered on it; nothing else changes on it', async (c) => {
-    const { tab } = await onHome(c, HOVER_ICONS)
-    await tab.openProject(alpha.id)
-    const diff = await hoverDiff(tab, markHoverChain(tab, avatar(tab, alpha.id, 'hover')), THEME_HEX)
-    assertHoverClean(diff, 'avatar')
-    const a = byMark(diff.after, 'hover-target')
-    assertColor(a['background-color'], ICON.palette.violet[1], 1, 'avatar keeps its palette surface on hover')
-    assertTint(a['background-image'], THEME_HEX, 'avatar')
-    assertOnlyImage(diff, 'avatar')
-  })
+  for (const [seat, project, icons] of HOVER_SEATS) {
+    tr('TBUI-ICON-HOVER-04', seat, 'Rendered with :hover forced on the 36px header avatar (' + seat + '; Default drawn mint, the page publishing --fishball-theme ' + THEME_HEX + ' on <html>): no element/border/outline/box-shadow/pseudo change anywhere and no other background change; the avatar\'s background-color becomes the published theme at 30% over its resting background, with no background-image; nothing else changes on it', async (c) => {
+      const { tab } = await onHome(c, icons)
+      await tab.openProject(project.id)
+      const diff = await hoverDiff(tab, markHoverChain(tab, avatar(tab, project.id, 'hover')), THEME_HEX)
+      assertHoverClean(diff, 'avatar')
+      assertOnlyBackground(diff, THEME_HEX, 'avatar')
+    })
+  }
 }
 
 registerTbuiProjectIcon()

@@ -261,6 +261,12 @@ export const APPEARANCE = Object.freeze({
   separator: ' · ',
   /** The status words: a save announces saved; a failure asks to retry (“retry” or “try again”). */
   status: Object.freeze({ saved: /saved/i, retry: /retry|try again/i }),
+  /**
+   * The stale notice (lead’s defect list D1/D2, 2026-12-21): the status line’s data-fishball-appearance-status value and
+   * its words when the source changed under an unsaved draft (a new drawing under a dirty Session drawing draft, or the
+   * saved value changed elsewhere).
+   */
+  stale: Object.freeze({ kind: 'stale', text: 'Changed elsewhere. Check before saving.' }),
   /** The container width at and below which pickers and preview stack. */
   stackPx: 665,
   mark: Object.freeze({
@@ -287,6 +293,49 @@ export const APPEARANCE = Object.freeze({
   stream: Object.freeze({ service: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
   /** DSH's whale primitive, which the card never draws. */
   whale: 'FishLogo',
+})
+
+/**
+ * The chosen colour's check mark and the narrow layout (lead's defect list D5/D6, 2026-12-21), restated from the
+ * approved prototype docs/design/main-session-appearance/index.html: line 76 (the chosen Custom's tick: primary ink on
+ * the card's paper, 2px padding, round; preset ticks white with no backing) and lines 114-137 (the 665px and 380px
+ * container tiers). A probe is [part, computed property, value]; 'shown' is whether the part is laid out at all.
+ */
+const probes = (part, properties, value) => properties.map((property) => Object.freeze([part, property, value]))
+const SIDES = Object.freeze(['top', 'right', 'bottom', 'left'])
+const sides = (prefix) => SIDES.map((side) => prefix + '-' + side)
+export const APPEARANCE_LOOK = Object.freeze({
+  tick: Object.freeze({
+    preset: Object.freeze({ color: 'rgb(255, 255, 255)', background: 'rgba(0, 0, 0, 0)', padding: '0px' }),
+    custom: Object.freeze({ padding: '2px', radius: '50%' }),
+    /** Custom hexes at both ends of the lightness range: white (the reported white tick on a white dot) and black. */
+    hexes: Object.freeze(['#fff', '#000']),
+  }),
+  widths: Object.freeze({ wide: 666, stack: 665, aboveTiny: 381, tiny: 380, smallest: 256 }),
+  /** ≤665px (index.html 114-137). */
+  stack: Object.freeze([
+    ...probes('swatch', ['padding-left', 'padding-right'], '7px'), ...probes('swatch', ['column-gap'], '6px'), ...probes('swatch', ['font-size'], '12px'),
+    ...probes('choice', ['padding-top', 'padding-bottom'], '6px'), ...probes('choice', ['padding-left', 'padding-right'], '0px'),
+    ...probes('glyph', ['width', 'height'], '22px'),
+    ...probes('tick', ['top', 'right'], '3px'),
+    ...probes('colors', ['margin-top'], '16px'),
+    ...probes('sidebar', ['padding-top'], '13px'), ...probes('sidebar', ['padding-right', 'padding-bottom', 'padding-left'], '8px'),
+    ...probes('brand', ['padding-bottom'], '18px'),
+  ]),
+  /** ≤380px, over the 665px tier (index.html 126-137). */
+  tiny: Object.freeze([
+    ...probes('choice', ['font-size'], '11px'),
+    ...probes('palette', ['row-gap', 'column-gap'], '6px'),
+    ...probes('swatch', sides('padding'), '5px'), ...probes('swatch', ['column-gap'], '5px'), ...probes('swatch', ['font-size'], '11px'),
+    ...probes('dot', ['width', 'height'], '18px'),
+    ...probes('stage', sides('padding'), '10px'),
+    ...probes('tick', sides('padding'), '1px'),
+    ...probes('toggle', ['shown'], false),
+  ]),
+  /** DSH's two themes as documentOf draws them (dark: body[data-ds-dark-theme]). */
+  themes: Object.freeze([Object.freeze({ id: 'light', dark: false }), Object.freeze({ id: 'dark', dark: true })]),
+  /** The swatch, icon and checked icon the probes read (any unchecked swatch / icon would do). */
+  keys: Object.freeze({ swatch: 'coral', icon: 'folder' }),
 })
 
 /** Main's drawing as the strip frame carries it ({drawnIcon, iconColor, iconRevision}; test data). */

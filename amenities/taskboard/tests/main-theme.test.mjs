@@ -16,7 +16,7 @@ import { TBUI } from './view/tbui-constants.mjs'
 import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { show } from './view/tbui-readers.mjs'
 import { tilesOf, tr } from './view/board-readers.mjs'
-import { MAIN_THEME, gradientStops, near, publishTheme, sheetRules, splitTop, srgbMix, subjectOf } from './view/theme-readers.mjs'
+import { MAIN_THEME, OVERLAY, esc, near, publishTheme, sheetRules, splitTop, srgbMix, subjectOf } from './view/theme-readers.mjs'
 
 // ------------------------------------------------------------------------------- contract data (test data only)
 const MT = Object.freeze({
@@ -39,11 +39,6 @@ const MT = Object.freeze({
   /** Computed paint compared at rest (the theme only shows on hover). */
   paint: Object.freeze(['color', 'background-color', 'background-image', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'outline-color', 'box-shadow', 'fill', 'stroke', 'text-decoration-color']),
 })
-const esc = (text) => text.replace(/[.*+?^${}()|[\]\\#-]/g, '\\$&')
-/** var(--fb-tb-theme, #EC0A6E): the hover's theme reference with its magenta fallback. */
-const THEME_REF = String.raw`var\(\s*` + esc(MAIN_THEME.boardVar) + String.raw`\s*,\s*` + esc(MAIN_THEME.fallback) + String.raw`\s*\)`
-/** color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <the button's own background>). */
-const OVERLAY = String.raw`color-mix\(\s*in\s+srgb\s*,\s*` + THEME_REF + String.raw`\s+30%\s*,`
 /** The root's binding: var(--fishball-theme) (an equivalent #EC0A6E fallback inside it is tolerated). */
 const BINDING = new RegExp(String.raw`^var\(\s*` + esc(MAIN_THEME.pageVar) + String.raw`\s*(?:,\s*` + esc(MAIN_THEME.fallback) + String.raw`\s*)?\)$`, 'i')
 const anyThemeUse = () => new RegExp(String.raw`var\(\s*` + esc(MAIN_THEME.boardVar) + String.raw`\b`, 'gi')
@@ -98,6 +93,8 @@ const SET_ATTR = ({ name, value }) => { if (value === null) document.documentEle
 
 /** The overlay oracle: `theme` (hex or null → the fallback) at 30% over the resting background. */
 const overlayOf = (theme, rest) => srgbMix(parseColour(theme ?? MAIN_THEME.fallback), parseColour(rest), MAIN_THEME.share)
+/** The Project page avatar's two seats (D3): a coloured seat (Alpha drawn violet) and a plain one (Kid, no drawing). */
+const AVATARS = Object.freeze([['coloured seat, Alpha drawn violet', alpha], ['plain seat, Kid without a drawing', kid]])
 /** The live sequence: unpublished, every partition, unpublished again (an ST over one mounted page). */
 const SEQUENCE = Object.freeze([['unpublished', null], ...MT.published, ['unpublished again', null]])
 
@@ -200,32 +197,33 @@ export function registerMainTheme() {
       assert.deepEqual(errors, [], 'tile hover over the published theme')
     })
 
-    tr('MT-AVATAR-ST-01', theme.id, '(' + theme.id + ') EP x ST on Alpha\'s Project page (Alpha drawn violet, Default drawn ' + MT.defaultDrawing.key + '), :hover forced on the header avatar while <html> --fishball-theme goes unpublished -> ' + MT.published.map(([, hex]) => hex).join(' -> ') + ' -> unpublished: the avatar keeps its resting background-color and every stop of its hover background-image is <published or #EC0A6E> at 30% alpha, following each change live', async (c) => {
-      const tab = await home(c)
-      await tab.openProject(alpha.id)
-      const avatar = tab.byAttr(MT.hook.avatar)[0]
-      assert.ok(avatar, 'the Project header avatar')
-      avatar.props = { ...avatar.props, [MT.hook.mark]: 'avatar' }
-      const arg = { selector: '[' + MT.hook.mark + '="avatar"]', vars: [MAIN_THEME.boardVar] }
-      const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
-        const rest = await page.evaluate(READ, arg)
-        await page.forcePseudo(arg.selector, [MT.hoverState])
-        const hovers = []
-        for (const [, hex] of SEQUENCE) { await publishTheme(page, hex); hovers.push(await page.evaluate(READ, arg)) }
-        return { rest, hovers }
+    for (const [seat, project] of AVATARS) {
+      tr('MT-AVATAR-ST-01', theme.id + ', ' + seat, '(' + theme.id + ') EP x ST on ' + project.name + '\'s Project page (' + seat + '; Default drawn ' + MT.defaultDrawing.key + '), :hover forced on the header avatar while <html> --fishball-theme goes unpublished -> ' + MT.published.map(([, hex]) => hex).join(' -> ') + ' -> unpublished: the avatar\'s hovered background-color is color-mix(in srgb, <published or #EC0A6E> 30%, <its own resting background-color>), following each change live, the same mix as the Home tile; no background-image at rest or on hover (lead\'s D3: no gradient overlay)', async (c) => {
+        const tab = await home(c)
+        await tab.openProject(project.id)
+        const avatar = tab.byAttr(MT.hook.avatar)[0]
+        assert.ok(avatar, 'the Project header avatar')
+        avatar.props = { ...avatar.props, [MT.hook.mark]: 'avatar' }
+        const arg = { selector: '[' + MT.hook.mark + '="avatar"]', vars: [MAIN_THEME.boardVar] }
+        const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
+          const rest = await page.evaluate(READ, arg)
+          await page.forcePseudo(arg.selector, [MT.hoverState])
+          const hovers = []
+          for (const [, hex] of SEQUENCE) { await publishTheme(page, hex); hovers.push(await page.evaluate(READ, arg)) }
+          return { rest, hovers }
+        })
+        assert.ok(reads.rest, 'the avatar in the document')
+        const errors = []
+        if (reads.rest.image !== 'none') errors.push('background-image at rest: ' + reads.rest.image)
+        SEQUENCE.forEach(([label, hex], i) => {
+          const h = reads.hovers[i]
+          const want = overlayOf(hex, reads.rest.background)
+          if (!near(parseColour(h.background), want)) errors.push(label + ': hovered ' + h.background + ' is not ' + (hex ?? MAIN_THEME.fallback) + ' at 30% over ' + reads.rest.background + ' ' + show(want))
+          if (h.image !== 'none') errors.push(label + ': background-image on hover: ' + h.image)
+        })
+        assert.deepEqual(errors, [], 'avatar hover over the published theme')
       })
-      assert.ok(reads.rest, 'the avatar in the document')
-      const errors = []
-      SEQUENCE.forEach(([label, hex], i) => {
-        const h = reads.hovers[i]
-        if (h.background !== reads.rest.background) errors.push(label + ': hover changed the avatar\'s own background-color ' + reads.rest.background + ' -> ' + h.background)
-        const stops = gradientStops(h.image)
-        const want = { ...parseColour(hex ?? MAIN_THEME.fallback), a: MAIN_THEME.share }
-        if (stops.length === 0) errors.push(label + ': no theme layer on hover: ' + h.image)
-        for (const stop of stops) if (!near(stop, want)) errors.push(label + ': hover layer stop ' + show(stop) + ' is not ' + (hex ?? MAIN_THEME.fallback) + ' at 30%')
-      })
-      assert.deepEqual(errors, [], 'avatar hover over the published theme')
-    })
+    }
 
     tr('MT-REST-EP-01', theme.id, '(' + theme.id + ') EP over <html> state (nothing | --fishball-theme custom #0891b2 | blue #3974ed | the retired data-fishball-page-brand="deepseek" with a theme): on Home and on Alpha\'s Project page, nothing at rest is recoloured (every element\'s colour, background, border, outline, shadow, fill, stroke and pseudo content identical to the unpublished render) and the root\'s --fb-tb-accent stays #EC0A6E', async (c) => {
       const tab = await home(c)

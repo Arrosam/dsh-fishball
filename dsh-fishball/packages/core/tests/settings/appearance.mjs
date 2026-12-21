@@ -10,12 +10,17 @@
  * custom hex rule and its boundaries (the preview keeps the last valid colour); one mutate on Save; a failure keeps
  * the draft and asks to retry; Discard restores a saved custom hex; a redraw never changes a saved choice; nothing
  * is written for the drawing; an untouched draft follows external changes, a touched one is kept; leaving a dirty
- * General tab asks “Discard changes?”; the stacking container query.
+ * General tab asks “Discard changes?”; the stacking container query. Defect fixes D1/D2 (lead, 2026-12-21): a new
+ * drawing under an unsaved Session drawing draft, or a saved value changed elsewhere under any unsaved draft, shows the
+ * stale notice and keeps the draft (the preview draws the new drawing); a clean draft (its values equal the saved ones,
+ * however it got there) follows both silently; a later edit shows the ordinary dirty status, never a stale notice left
+ * from earlier.
  *
  * Techniques: DT (stored appearance × legacy brandStyle × candidate → initial draft), EP / BVA (hex texts:
  * accepted and refused partitions, lengths 2 3 4 5 6 7 8, case, spaces, non-hex), ST (clean → dirty → saved /
- * discarded / failed → retried; candidate arrives / changes / leaves; external value changes), UC (choose →
- * preview → Save).
+ * discarded / failed → retried; candidate arrives / changes / leaves; external value changes; clean → dirty → clean
+ * again → external change; dirty → stale → clean → dirty), UC (choose → preview → Save), DT (D1: draft icon × clean or
+ * dirty × source event → stale notice or not).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -65,7 +70,7 @@ function stripStream(candidate) {
 }
 
 /** A loaded settings page on General (the first tab) with the appearance card and its finders. */
-async function openAppearance(t, { core = {}, candidate, stream = true } = {}) {
+export async function openAppearance(t, { core = {}, candidate, stream = true } = {}) {
   const strip = stripStream(candidate)
   const page = await settingsPage(t, { core, services: stream ? { [A.stream.service]: strip.service } : {} })
   await page.settled()
@@ -123,6 +128,8 @@ function cardOf(page, strip) {
     preview: () => first(M.preview),
     summary: () => normal(textOf(first(M.summary))),
     status: () => normal(textOf(first(M.status))),
+    /** The status line as [its data-fishball-appearance-status value, its text]. */
+    statusLine: () => [first(M.status)?.props[M.status], handle.status()],
     save: () => first(M.save),
     discard: () => first(M.discard),
     async press(mark) { await page.press(first(mark)) },
@@ -213,6 +220,8 @@ export function registerAppearanceCases() {
   registerSaveFailureCases()
   registerCandidateCases()
   registerExternalCases()
+  registerStaleCases()
+  registerCleanAgainCases()
   registerLeaveCases()
 }
 
@@ -566,6 +575,108 @@ function registerExternalCases() {
     assert.equal(c.buttons().save, true)
     assert.deepEqual(c.writes(), [])
   })
+}
+
+// ------------------------------------------------------------------------------- D1 / D2: the stale notice
+const STALE = Object.freeze([A.stale.kind, A.stale.text])
+/** Draft edits in order, each [group, value]: an icon radio, a colour radio, or a hex text (Custom checked). */
+async function edit(c, steps) {
+  const by = { icon: (v) => c.pickIcon(v), color: (v) => c.pickColor(v), hex: (v) => c.typeHex(v) }
+  for (const [group, value] of steps) await by[group](value)
+}
+/** Source events: main redraws (a new revision), the strip re-delivers the same drawing, the saved value changes elsewhere. */
+const SOURCE = Object.freeze({
+  redraw: Object.freeze({ label: 'a new drawing (revision ' + DRAWING.redraw.iconRevision + ')', run: (c) => c.push(DRAWING.redraw), drawing: DRAWING.redraw }),
+  again: Object.freeze({ label: 'the same drawing again (revision ' + DRAWING.mint.iconRevision + ')', run: (c) => c.push(DRAWING.mint), drawing: DRAWING.mint }),
+  elsewhere: Object.freeze({ label: 'the saved value changed elsewhere to Book · Coral', run: (c) => c.serve(stored('book', 'coral')), drawing: DRAWING.mint }),
+})
+/** The status line expected after the source event: the stale notice, the line of the clean card, or the line before it. */
+const OUTCOME = Object.freeze({ stale: 'stale', clean: 'clean', dirty: 'dirty' })
+// D1's decision table: draft icon (Session drawing | preset) × draft (clean | dirty, by icon or colour) × source event.
+const STALE_TABLE = Object.freeze([
+  ['drawing chosen over a saved preset', stored('rocket', 'violet'), [['icon', A.drawing]], 'redraw', OUTCOME.stale, looks(A.drawing, 'violet')],
+  ['drawing saved, its colour changed', stored(A.drawing, 'leaf'), [['color', 'blue']], 'redraw', OUTCOME.stale, looks(A.drawing, 'blue')],
+  ['drawing saved, untouched', stored(A.drawing, 'leaf'), [], 'redraw', OUTCOME.clean, looks(A.drawing, 'leaf')],
+  ['drawing saved, Rocket then the drawing again', stored(A.drawing, 'leaf'), [['icon', 'rocket'], ['icon', A.drawing]], 'redraw', OUTCOME.clean, looks(A.drawing, 'leaf')],
+  ['a preset chosen over the saved drawing', stored(A.drawing, 'leaf'), [['icon', 'rocket']], 'redraw', OUTCOME.dirty, looks('rocket', 'leaf')],
+  ['a preset chosen over a saved preset', stored('rocket', 'violet'), [['icon', 'flag']], 'redraw', OUTCOME.dirty, looks('flag', 'violet')],
+  ['drawing chosen, no new revision', stored('rocket', 'violet'), [['icon', A.drawing]], 'again', OUTCOME.dirty, looks(A.drawing, 'violet')],
+  ['a preset chosen, changed elsewhere', stored('rocket', 'violet'), [['icon', 'flag']], 'elsewhere', OUTCOME.stale, looks('flag', 'violet')],
+  ['drawing chosen, changed elsewhere', stored('rocket', 'violet'), [['icon', A.drawing]], 'elsewhere', OUTCOME.stale, looks(A.drawing, 'violet')],
+])
+
+function registerStaleCases() {
+  for (const [part, core, steps, source, outcome, draft] of STALE_TABLE) {
+    const event = SOURCE[source]
+    caseTest('APPEAR-STALE-DT-01', part, 'saved ' + show(core[A.setting]) + ', candidate Mint, edits ' + show(steps) + ', then ' + event.label + ' → ' + (outcome === OUTCOME.stale ? 'the stale notice (' + A.stale.kind + ': “' + A.stale.text + '”)' : 'no stale notice (the ' + outcome + ' status line)') + '; the draft stays ' + show(draft.summary) + (draft.icon === A.drawing ? ' and the preview draws the latest drawing' : '') + '; nothing written', async (t) => {
+      const c = await openAppearance(t, { core, candidate: DRAWING.mint })
+      const clean = c.statusLine()
+      assert.notEqual(clean[0], A.stale.kind, 'a fresh card shows the stale notice')
+      await edit(c, steps)
+      const before = c.statusLine()
+      assert.notEqual(before[0], A.stale.kind, 'the stale notice before the source changed')
+      if (outcome === OUTCOME.clean) assert.deepEqual(before, clean, 'the draft equals the saved values: the clean status')
+      await event.run(c)
+      assertShows(c, draft, outcome === OUTCOME.clean ? CLEAN : DIRTY, 'after the event:')
+      assert.deepEqual(c.statusLine(), { [OUTCOME.stale]: STALE, [OUTCOME.clean]: clean, [OUTCOME.dirty]: before }[outcome], 'the status line [kind, text]')
+      assert.equal(c.drawsInMain(event.drawing), draft.icon === A.drawing, 'the preview main row draws the latest drawing only for a Session drawing draft')
+      assert.deepEqual(c.writes(), [])
+    })
+  }
+}
+
+// D2: a draft is clean when its values equal the saved ones, however it got there.
+const BACK = Object.freeze([
+  ['an icon', stored('book', 'leaf'), [['icon', 'flag'], ['icon', 'book']], looks('book', 'leaf')],
+  ['a colour', stored('book', 'leaf'), [['color', 'coral'], ['color', 'leaf']], looks('book', 'leaf')],
+  ['both', stored('book', 'leaf'), [['icon', 'flag'], ['color', 'coral'], ['icon', 'book'], ['color', 'leaf']], looks('book', 'leaf')],
+  ['a custom hex', stored('flask', '#0891B2'), [['hex', '#123'], ['hex', '#0891B2']], looks('flask', '#0891B2')],
+])
+// A stale notice, then back to the saved values, then another edit.
+const CLEARED = Object.freeze([
+  ['changed elsewhere', stored('book', 'leaf'), undefined, [['icon', 'flag']], (c) => c.serve(stored('chat', 'slate')), [['icon', 'chat'], ['color', 'slate']], looks('chat', 'slate')],
+  ['a new drawing under the drawing', stored('rocket', 'violet'), DRAWING.mint, [['icon', A.drawing]], SOURCE.redraw.run, [['icon', 'rocket']], looks('rocket', 'violet')],
+])
+
+function registerCleanAgainCases() {
+  for (const [part, core, steps, saved] of BACK) {
+    caseTest('APPEAR-CLEAN-ST-01', part, 'saved ' + show(core[A.setting]) + ': ' + show(steps) + ' ends on the saved values → clean (Save and Discard disabled, the clean status); a change elsewhere to Chat · Slate is then followed (clean, no stale notice); a later edit shows the ordinary dirty status', async (t) => {
+      const c = await openAppearance(t, { core })
+      const clean = c.statusLine()
+      await edit(c, steps.slice(0, 1))
+      const dirty = c.statusLine()
+      await edit(c, steps.slice(1, -1))
+      assert.deepEqual(c.buttons(), DIRTY, 'before the last step')
+      await edit(c, steps.slice(-1))
+      assertShows(c, saved, CLEAN, 'back to saved:')
+      assert.deepEqual(c.statusLine(), clean, 'back to saved: the clean status')
+      await c.serve(stored('chat', 'slate'))
+      assertShows(c, looks('chat', 'slate'), CLEAN, 'after the change elsewhere:')
+      assert.deepEqual(c.statusLine(), clean, 'after the change elsewhere: the clean status, no stale notice')
+      await c.pickIcon('rocket')
+      assert.deepEqual(c.buttons(), DIRTY)
+      assert.deepEqual(c.statusLine(), dirty, 'a later edit: the ordinary dirty status')
+      assert.deepEqual(c.writes(), [])
+    })
+  }
+  for (const [part, core, candidate, first, source, back, saved] of CLEARED) {
+    caseTest('APPEAR-CLEAN-ST-02', part, 'dirty → stale notice (' + part + ') → back to the saved values ' + show(saved.summary) + ': clean with the clean status; a later edit (Wrench) shows the ordinary dirty status, not the earlier stale notice', async (t) => {
+      const c = await openAppearance(t, { core, candidate })
+      const clean = c.statusLine()
+      await edit(c, first)
+      const dirty = c.statusLine()
+      assert.notEqual(dirty[0], A.stale.kind, 'an ordinary edit shows the stale notice')
+      await source(c)
+      assert.deepEqual(c.statusLine(), STALE, 'the stale notice')
+      await edit(c, back)
+      assertShows(c, saved, CLEAN, 'back to saved:')
+      assert.deepEqual(c.statusLine(), clean, 'back to saved: the clean status')
+      await c.pickIcon('wrench')
+      assert.deepEqual(c.buttons(), DIRTY)
+      assert.deepEqual(c.statusLine(), dirty, 'a later edit: the ordinary dirty status')
+      assert.deepEqual(c.writes(), [])
+    })
+  }
 }
 
 function registerLeaveCases() {

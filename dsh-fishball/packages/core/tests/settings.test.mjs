@@ -10,6 +10,7 @@ import { registerHostedCases } from './settings/hosted.mjs'
 import { registerAddonCases } from './settings/addons.mjs'
 import { registerConfigCases } from './settings/config.mjs'
 import { registerAppearanceCases } from './settings/appearance.mjs'
+import { registerAppearanceLayoutCases } from './settings/appearance-layout.mjs'
 
 registerTabCases()
 registerImmediateCases()
@@ -21,3 +22,4 @@ registerHostedCases()
 registerAddonCases()
 registerConfigCases()
 registerAppearanceCases()
+registerAppearanceLayoutCases()
