@@ -3858,6 +3858,19 @@ window.__ModuleLoader__.load({
           folds.set(next)
         }
         /**
+         * Drop for good each manual fold whose branch is gone or whose activity has flipped since it was
+         * set (README "折叠"). The sidebar runs it at every draw, the rail's too, so a flip there is not
+         * missed while the tree is not drawn.
+         */
+        function lapseFolds(tree) {
+          const manual = folds.get()
+          const stale = [...manual].filter(([id, override]) => !tree.has(id) || override.basis !== tree.below(id).active)
+          if (stale.length === 0) return
+          const next = new Map(manual)
+          for (const [id] of stale) next.delete(id)
+          folds.set(next)
+        }
+        /**
          * The tree list (README "规则"). While the list is held (useHold) a parent keeps the order and the
          * folds the owner last saw: rows that arrive join its end, rows that go leave; the newest order,
          * folds and step apply once at release. The step follows the deepest visible level.
@@ -3880,14 +3893,6 @@ window.__ModuleLoader__.load({
           // The step follows the deepest row drawn, except while held: then it waits too, even for the user's own fold.
           seen.step = held && kept.current ? kept.current.step : stepFor(Math.max(0, ...rows.map(row => row.level)))
           React.useLayoutEffect(() => { if (!held || kept.current === null) kept.current = seen })
-          // A manual fold lapses for good once its branch's activity flips (README "折叠").
-          React.useEffect(() => {
-            const stale = [...manual].filter(([id, override]) => !tree.has(id) || override.basis !== tree.below(id).active)
-            if (stale.length === 0) return
-            const next = new Map(manual)
-            for (const [id] of stale) next.delete(id)
-            folds.set(next)
-          })
           // A session opened from elsewhere (the board, a link) inside folded branches: open its folded ancestors.
           const currentId = rows.find(row => tree.facts(row.id).current)?.id ?? null
           const shownProject = current === null ? null : recordsOf(tree).find(record => record.projectSessionId === current)?.id ?? null
@@ -3993,6 +3998,9 @@ window.__ModuleLoader__.load({
             }
           }, [list, dated.join()])
           const live = dated.every(sessionId => activityKnown(list, sessionId))
+          // Manual folds lapse here, in the wide list and the rail alike; only once the Projects are known,
+          // since a list not yet read is no sign that a branch has gone.
+          React.useEffect(() => { if (projects !== null) lapseFolds(tree) })
           // Main's theme colour (the hover tint): Default's palette colour's seed, else the Fishball accent.
           const theme = drawnSeedOf({ color: drawnColorOf(forest.record(PROJECT.defaultId)) }) ?? AVATAR.fish.eyeColor
           return h('section', {
