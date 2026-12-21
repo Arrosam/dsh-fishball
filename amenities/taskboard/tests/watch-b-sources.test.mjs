@@ -88,9 +88,9 @@ const FOUND_REPLY = Object.freeze({
 })
 const FOUND_SINGLE = Object.freeze({ status: 'found', reply: FOUND_REPLY, coverage: Object.freeze(['slack:fixture']) })
 
-test('sources: the package ships no source manifest, so the removed mail ref is unclassified and refused and no read-only tool is vetted', () => {
+test('sources: the package ships no source manifest, so an unknown-kind ref is unclassified and refused and no read-only tool is vetted', () => {
   const { WATCH_SOURCE_MANIFESTS, WATCH_VETTED_READ_ONLY_TOOL_NAMES, sourceHealth, listWatchSources, vettedReadOnlyToolEntries } = sources
-  const REMOVED = Object.freeze({ kind: 'gmail', ref: 'gmail:personal', serverKey: 'gmail-imap' })
+  const UNKNOWN = Object.freeze({ kind: 'unlisted', ref: 'unlisted:personal', serverKey: 'unlisted-server' })
   assert.ok(Array.isArray(WATCH_SOURCE_MANIFESTS), 'WATCH_SOURCE_MANIFESTS is an array')
   assert.equal(Object.isFrozen(WATCH_SOURCE_MANIFESTS), true, 'WATCH_SOURCE_MANIFESTS is frozen')
   assert.deepEqual(WATCH_SOURCE_MANIFESTS, [], 'no default source manifest')
@@ -98,13 +98,13 @@ test('sources: the package ships no source manifest, so the removed mail ref is 
   assert.deepEqual(vettedReadOnlyToolEntries(), [], 'no default vetted tool entry')
   assert.deepEqual(listWatchSources({ profile: CONNECTED_FIXTURE_PROFILE, tools: pinnedFixtureDefinitions() }), [],
     'the default listing has no source even with a connected server and its tools')
-  assert.equal(Object.hasOwn(WATCH_SOURCE_KINDS, REMOVED.kind), false, 'the removed kind is no Watch source kind')
-  for (const options of [undefined, { profile: { connectedMcpServerKeys: [REMOVED.serverKey] }, tools: [] }]) {
-    assert.equal(sourceHealth(REMOVED.ref, options), WATCH_SOURCE_HEALTH.unclassified, 'the removed ref is unclassified')
+  assert.equal(Object.hasOwn(WATCH_SOURCE_KINDS, UNKNOWN.kind), false, 'the unknown kind is no Watch source kind')
+  for (const options of [undefined, { profile: { connectedMcpServerKeys: [UNKNOWN.serverKey] }, tools: [] }]) {
+    assert.equal(sourceHealth(UNKNOWN.ref, options), WATCH_SOURCE_HEALTH.unclassified, 'the unknown ref is unclassified')
   }
-  assert.throws(() => checkSource(REMOVED.ref, 'watch.lookIn.sources[0]'),
+  assert.throws(() => checkSource(UNKNOWN.ref, 'watch.lookIn.sources[0]'),
     (error) => error?.code === 'watch-source-unavailable' && error.details?.health === WATCH_SOURCE_HEALTH.unclassified,
-    'the removed ref is refused as a Watch source')
+    'the unknown ref is refused as a Watch source')
 })
 
 test('sources: a fixture manifest is the exact vetted read-only allowlist with pinned schemas, account and switch guards', () => {
