@@ -218,7 +218,10 @@ export async function apply(ctx, config) {
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
   // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
-  const taskPorts = taskPortHolder(() => { driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers() }, () => questions.bindingsChanged())
+  // PS1: a Project Session DSH opened before the port could name its Project is composed once a port can (composeRunningProjects).
+  const taskPorts = taskPortHolder(() => {
+    driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers(); composeRunningProjects()
+  }, () => questions.bindingsChanged())
   // L00: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
   const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
   /**
@@ -644,6 +647,75 @@ export async function apply(ctx, config) {
     // driver cannot hand the resumed Project work before the copy record joins its next natural step.
     void Promise.resolve(answerCopies.recover(live)).catch(() => {}).finally(() => recipients.publishProject(live))
   }
+  /** Whether `sessionId` is under the id prefix core reserves for Project Sessions (project-session.js). */
+  const isProjectSessionId = (sessionId) => typeof sessionId === 'string' && sessionId.startsWith(PROJECT_SESSION.sessionPrefix)
+  /**
+   * Reply safety net for a live Project-prefixed Agent: install its direct replies (the final-reply fallback that
+   * selects a completed turn's last assistant text when no message_user was sent) on its own, without its board
+   * binding. The Fishball page hides a Project Session's assistant text until that turn's direct-reply marker
+   * exists, so an Agent its role setup has not (yet) composed would otherwise show an endless spinner. The later
+   * role setup's direct-reply mount reuses this one presentation (composeProjectDirectReplies is per Agent).
+   * The scope is a child of the Agent's context that this row owns, so unloading the row withdraws it like a role
+   * mount. Never throws: a log the reducer refuses (e.g. read mid-turn) is warned and leaves the Agent as it was.
+   */
+  async function ensureProjectReplyFallback(live) {
+    if (projectReplies.has(live)) return
+    try {
+      const fiber = live.ctx.plugin({ apply() {} })
+      const { ctx: scope } = await fiber
+      const release = ctx.effect(() => () => fiber.dispose())
+      // Wrapped, never returned as is: an effect returning another effect's disposer nests that effect in Cordis
+      // (effect inertia), which kept the Agent from settling idle after its next turn.
+      scope.effect(() => () => { void release() })
+      await composeProjectDirectReplies(scope, live, logger)
+    } catch (error) { logger.warn(MAIN.text.failed, MAIN.text.projectReplyFallback, codeOf(error)) }
+  }
+  /**
+   * PS1: make sure a live Agent bound to a non-Default Project runs as that Project's Agent, whichever path opened
+   * it (core's factory, DSH's own session controller, or a native open before the board port was registered):
+   * resolve its Project through the held board port, run the Project role setup once and publish its lane. A
+   * Project-prefixed Agent always gets the reply safety net first. Resolves whether the Agent is composed; a
+   * Project-prefixed Agent left uncomposed is warned (never a silent return), and a setup failure is warned and
+   * rethrown to the caller, as the role setup's own failure always was.
+   * @param {object} live - the live Agent.
+   * @param {AbortSignal} [signal] - agent/created's initialisation signal: an aborted open is not published.
+   * @returns {Promise<boolean>}
+   */
+  async function ensureProjectComposed(live, signal) {
+    if (typeof live?.id !== 'string') return false
+    const prefixed = isProjectSessionId(live.id)
+    if (prefixed) await ensureProjectReplyFallback(live)
+    const running = projectCompositions.get(live)
+    if (running !== undefined) { await running; return true }
+    const projectId = projectIdOfSession(live.id)
+    if (projectId === null) {
+      if (prefixed) logger.warn(MAIN.text.projectUnbound, live.id, portState())
+      return false
+    }
+    try { await composeProjectSession(live.ctx, live, { projectId }) } catch (error) {
+      logger.warn(MAIN.text.projectComposeFailed, live.id, codeOf(error))
+      throw error
+    }
+    if (signal?.aborted) return false
+    publishProjectSession(live)
+    return true
+  }
+  /** Diagnostic word for whether a board port is held now (MAIN.text.port). */
+  const portState = () => (taskPorts.port() === undefined ? MAIN.text.port.missing : MAIN.text.port.held)
+  /**
+   * PS1: compose every live Agent no role setup has composed yet: Project Sessions DSH opened before this row
+   * listened for agent/created, or before a board port could name their Project. An archived Project stays
+   * suspended (as its lane does). Each failure is already warned by ensureProjectComposed.
+   */
+  function composeRunningProjects() {
+    let agents
+    try { agents = ctx.get(QUESTION_CARD.services.agents)?.list?.() } catch { return }
+    if (!Array.isArray(agents)) return
+    for (const live of agents) {
+      if (projectCompositions.has(live) || archivedSession(live.id)) continue
+      void ensureProjectComposed(live).catch(() => {})
+    }
+  }
   const projectSessionOptions = {
     model: () => session.currentModel(),
     setup: (agentCtx, live, request) => composeProjectSession(agentCtx, live, request),
@@ -667,17 +739,21 @@ export async function apply(ctx, config) {
   // agent/created hook still runs before restored input is released: detect the committed Project binding from the
   // held board port and apply the same Project role setup here, without creating a Session, resending the brief or
   // appending history. Core's own factory already composed its Agent, so the WeakMap makes this a no-op for it.
+  // A native open that comes before the board port is registered cannot name its Project yet: it keeps the reply
+  // safety net and is composed when the port registers (taskPorts above). The info line records, per Project-
+  // prefixed open, that the event arrived and what it resolved to, since Fishball's own logs are not persisted.
   ctx.effect(() => {
-    const off = ctx.on(HOST.agentCreated, async ({ agent: live, signal } = {}) => {
+    const off = ctx.on(HOST.agentCreated, async ({ agent: live, source, signal } = {}) => {
       if (live === undefined || projectCompositions.has(live)) return
-      const projectId = live.id === undefined ? null : projectIdOfSession(live.id)
-      if (projectId === null) return
-      await composeProjectSession(live.ctx, live, { projectId })
-      if (signal?.aborted) return
-      publishProjectSession(live)
+      if (isProjectSessionId(live.id)) {
+        logger.info(MAIN.text.projectCreated, live.id, source, projectIdOfSession(live.id) ?? MAIN.text.unresolved, portState())
+      }
+      await ensureProjectComposed(live, signal)
     })
     return () => { off?.() }
   })
+  // Agents DSH opened before the listener above existed never raise agent/created for this row.
+  composeRunningProjects()
   ctx.effect(() => () => { projectBriefGate.close(); briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -980,7 +1056,9 @@ export async function apply(ctx, config) {
     // A Project archived in DSH stays suspended: its lane cannot activate or compose a session until unarchive.
     if (archivedSession(target.sessionId)) return WAKE_DRIVER.awaitBinding
     const live = await projectHandoff.resumeForProject({ projectId, sessionId: target.sessionId })
-    if (live === undefined || !recipients.isProjectAgent(live)) return WAKE_DRIVER.awaitBinding
+    // resumeForProject hands back an Agent that is already running as it is: one DSH opened natively before its
+    // Project could be named was never composed, and waiting for its publication would wait forever.
+    if (live === undefined || !(await ensureProjectComposed(live)) || !recipients.isProjectAgent(live)) return WAKE_DRIVER.awaitBinding
     return live
   }
   /** PS1: a Project Session's own Agent for an answer's attachments, resuming its bound Original Session when cold. */
@@ -991,7 +1069,10 @@ export async function apply(ctx, config) {
     // the archived Project Agent (the card stays open and answerable without attachments; unarchive resumes it).
     try { if (archivedSession(sessionId) === true) return undefined } catch { return undefined }
     try {
-      return await projectHandoff.resumeForProject({ projectId, sessionId })
+      const live = await projectHandoff.resumeForProject({ projectId, sessionId })
+      // As for the lane: an already-running Agent DSH opened natively may still need its Project role setup.
+      if (live !== undefined) await ensureProjectComposed(live)
+      return live
     } catch (error) {
       logger.warn(MAIN.text.failed, MAIN.text.projectResume, codeOf(error))
       return undefined

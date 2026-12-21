@@ -113,6 +113,13 @@ export const MAIN = Object.freeze({
     taskResume: 'resuming a task session',
     projectTurnEnd: 'publishing a project turn end',
     projectResume: 'resuming a project session for an answer',
+    /** PS1 diagnostics of a Project Session's composition (main/index.js ensureProjectComposed). */
+    projectReplyFallback: 'installing a project session\'s reply fallback',
+    projectCreated: 'agent/created for project session %s (source %s): project %s, board port %s',
+    projectUnbound: 'project session %s is not composed: no board Project binding (board port %s); only its reply fallback runs',
+    projectComposeFailed: 'composing project session %s failed (%s)',
+    unresolved: 'unresolved',
+    port: Object.freeze({ held: 'held', missing: 'missing' }),
     taskWakeRetire: 'retiring a closing task session\'s wakes',
     questionRecovery: 'recovering pending question replies',
     model: 'applying Fishball\'s model',
