@@ -85,7 +85,7 @@ test('dedupe normalization: whitespace/NFC text, sender address lowercase, conve
 
 test('fingerprintReply trusts only a host-supplied provider id; free-form evidence is ignored and the fallback uses normalized reply content', () => {
   const base = {
-    source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia <mia@example.com>',
+    source: 'slack:fixture', conversation: 'Re: venue', sender: 'Mia <mia@example.com>',
     receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Hello', evidence: 'message-id:<abc@example>',
   }
   assert.equal(trustedMessageId('message-id:<abc@example>'), 'abc@example')
@@ -109,7 +109,7 @@ test('fingerprintReply trusts only a host-supplied provider id; free-form eviden
   assert.notEqual(fallbackFp, fingerprintReply({ ...fallback, excerpt: 'Hello!' }))
   assert.notEqual(fallbackFp, fingerprintReply({ ...fallback, receivedAt: '2026-12-24T08:13:00Z' }))
   assert.notEqual(fallbackFp, fingerprintReply({ ...fallback, sender: 'Other <mia@example.com>' }))
-  assert.notEqual(fallbackFp, fingerprintReply({ ...fallback, source: 'gmail:work' }))
+  assert.notEqual(fallbackFp, fingerprintReply({ ...fallback, source: 'slack:second' }))
 })
 
 test('dedupe ledger: isDuplicateFingerprint, runForFingerprint and bounded notifyFingerprint (latest 100)', () => {

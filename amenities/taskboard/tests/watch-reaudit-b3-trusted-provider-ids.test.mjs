@@ -16,6 +16,7 @@ import {
   WATCH_TOOL,
 } from '../src/watch/contract.js'
 import { claimedProviderId, collectTrustedProviderRecords, resolveProviderId } from '../src/watch/trusted-provider-ids.js'
+import { FIXTURE_MANIFESTS } from './watch-source-fixture.mjs'
 
 const WATCH_DIR = path.join(import.meta.dirname, '..', 'src', 'watch')
 let finishPlugin
@@ -24,12 +25,12 @@ before(async () => {
   finishPlugin = await importBound(path.join(WATCH_DIR, 'finish-plugin.js'))
 })
 
-const SOURCE = 'gmail:personal'
-const GMAIL_METADATA_TOOL = 'mcp__gmail-imap__list_emails_metadata'
+const SOURCE = 'slack:fixture'
+const FIXTURE_METADATA_TOOL = 'mcp__watch-fixture__list_items_metadata'
 const MIA = Object.freeze({
   message_id: 'msg-1',
   thread_id: 'thread-1',
-  email_id: 'email-1',
+  provider_message_id: 'alt-1',
   subject: 'Re: Offsite venue options',
   from: 'Mia Chen <mia@example.com>',
   date: '2026-12-19T08:12:00.000Z',
@@ -38,7 +39,7 @@ const MIA = Object.freeze({
 const NEWSLETTER = Object.freeze({
   message_id: 'other-msg-2',
   thread_id: 'other-thread-2',
-  email_id: 'other-email-2',
+  provider_message_id: 'other-alt-2',
   subject: 'Weekly newsletter',
   from: 'News Bot <news@example.com>',
   received_at: '2026-12-18T06:00:00.000Z',
@@ -50,7 +51,7 @@ const MIA_REPLY = Object.freeze({
   sender: 'Mia Chen <mia@example.com>',
   receivedAt: '2026-12-19T08:12:00.000Z',
   excerpt: 'The Harbour Room is available on 14 March; I have placed a hold.',
-  evidence: 'Seen in the mailbox',
+  evidence: 'Seen in the source',
 })
 const NEWSLETTER_REPLY = Object.freeze({
   source: SOURCE,
@@ -58,14 +59,14 @@ const NEWSLETTER_REPLY = Object.freeze({
   sender: 'News Bot <news@example.com>',
   receivedAt: '2026-12-18T06:00:00.000Z',
   excerpt: 'This week in the neighbourhood.',
-  evidence: 'Seen in the mailbox',
+  evidence: 'Seen in the source',
 })
 
 const miaReply = (overrides = {}) => ({ ...MIA_REPLY, ...overrides })
 const newsletterReply = (overrides = {}) => ({ ...NEWSLETTER_REPLY, ...overrides })
 
-function toolCallEvent(callId, name = GMAIL_METADATA_TOOL) {
-  return { type: 'tool/call', data: { callId, name, arguments: { account_name: 'personal' } } }
+function toolCallEvent(callId, name = FIXTURE_METADATA_TOOL) {
+  return { type: 'tool/call', data: { callId, name, arguments: { account_name: 'fixture' } } }
 }
 
 function toolResultEvent(callId, payload) {
@@ -82,15 +83,15 @@ function toolResultEvent(callId, payload) {
   }
 }
 
-function metadataEvents(messages, { callId = 'call-gmail-1', name = GMAIL_METADATA_TOOL } = {}) {
+function metadataEvents(messages, { callId = 'call-fixture-1', name = FIXTURE_METADATA_TOOL } = {}) {
   return [
     toolCallEvent(callId, name),
-    toolResultEvent(callId, { account: 'personal', mailbox: 'INBOX', messages }),
+    toolResultEvent(callId, { account: 'fixture', messages }),
   ]
 }
 
 function recordsFor(messages) {
-  return collectTrustedProviderRecords(metadataEvents(messages))
+  return collectTrustedProviderRecords(metadataEvents(messages), FIXTURE_MANIFESTS)
 }
 
 function recordById(records, id) {
@@ -160,16 +161,16 @@ async function invoke(tool, args, exec) {
 test('B3 trusted provider ids: collectTrustedProviderRecords reads real-shaped DSH tool/call and tool/result events and collapses aliases to one canonical record with metadata', () => {
   const events = metadataEvents([MIA])
   assert.equal(events[0].type, 'tool/call')
-  assert.equal(events[0].data.name, 'mcp__gmail-imap__list_emails_metadata')
+  assert.equal(events[0].data.name, 'mcp__watch-fixture__list_items_metadata')
   assert.equal(events[1].type, 'tool/result')
   assert.equal(events[1].data.message.role, 'tool')
   assert.equal(events[1].data.message.toolCallId, events[0].data.callId)
 
-  const records = collectTrustedProviderRecords(events)
-  assert.equal(records.length, 1, 'message_id/email_id/thread_id on one object collapse to one record: ' + JSON.stringify(records))
+  const records = collectTrustedProviderRecords(events, FIXTURE_MANIFESTS)
+  assert.equal(records.length, 1, 'message_id/provider_message_id/thread_id on one object collapse to one record: ' + JSON.stringify(records))
   assertRecord(records[0], {
     id: 'msg-1',
-    aliases: ['email-1', 'thread-1'],
+    aliases: ['alt-1', 'thread-1'],
     subject: 'Re: Offsite venue options',
     sender: 'Mia Chen <mia@example.com>',
     date: '2026-12-19T08:12:00.000Z',
@@ -179,12 +180,12 @@ test('B3 trusted provider ids: collectTrustedProviderRecords reads real-shaped D
 
 test('B3 trusted provider ids: collectTrustedProviderRecords ignores unknown tools, raw names, other servers, orphan results, malformed JSON and unsupported result payloads', () => {
   const ignored = [
-    ...metadataEvents([MIA], { callId: 'call-unknown-tool', name: 'mcp__gmail-imap__send_email' }),
-    ...metadataEvents([MIA], { callId: 'call-other-server', name: 'mcp__slack__list_emails_metadata' }),
-    ...metadataEvents([MIA], { callId: 'call-raw-name', name: 'list_emails_metadata' }),
-    toolCallEvent('call-malformed', GMAIL_METADATA_TOOL),
+    ...metadataEvents([MIA], { callId: 'call-unknown-tool', name: 'mcp__watch-fixture__send_item' }),
+    ...metadataEvents([MIA], { callId: 'call-other-server', name: 'mcp__slack__list_items_metadata' }),
+    ...metadataEvents([MIA], { callId: 'call-raw-name', name: 'list_items_metadata' }),
+    toolCallEvent('call-malformed', FIXTURE_METADATA_TOOL),
     toolResultEvent('call-malformed', 'not-json{'),
-    toolCallEvent('call-non-object', GMAIL_METADATA_TOOL),
+    toolCallEvent('call-non-object', FIXTURE_METADATA_TOOL),
     toolResultEvent('call-non-object', '42'),
     toolResultEvent('call-orphan', { messages: [MIA] }),
     {
@@ -197,9 +198,9 @@ test('B3 trusted provider ids: collectTrustedProviderRecords ignores unknown too
         },
       },
     },
-    toolCallEvent('call-image-only', GMAIL_METADATA_TOOL),
+    toolCallEvent('call-image-only', FIXTURE_METADATA_TOOL),
   ]
-  assert.deepEqual(collectTrustedProviderRecords(ignored), [])
+  assert.deepEqual(collectTrustedProviderRecords(ignored, FIXTURE_MANIFESTS), [])
 })
 
 test('B3 trusted provider ids: multiple messages produce distinct canonical records and every alias resolves to its own message', () => {
@@ -207,7 +208,7 @@ test('B3 trusted provider ids: multiple messages produce distinct canonical reco
   assert.equal(records.length, 2, 'two messages produce two records, not six: ' + JSON.stringify(records))
   assertRecord(recordById(records, 'msg-1'), {
     id: 'msg-1',
-    aliases: ['email-1', 'thread-1'],
+    aliases: ['alt-1', 'thread-1'],
     subject: 'Re: Offsite venue options',
     sender: 'Mia Chen <mia@example.com>',
     date: '2026-12-19T08:12:00.000Z',
@@ -215,19 +216,19 @@ test('B3 trusted provider ids: multiple messages produce distinct canonical reco
   })
   assertRecord(recordById(records, 'other-msg-2'), {
     id: 'other-msg-2',
-    aliases: ['other-email-2', 'other-thread-2'],
+    aliases: ['other-alt-2', 'other-thread-2'],
     subject: 'Weekly newsletter',
     sender: 'News Bot <news@example.com>',
     date: '2026-12-18T06:00:00.000Z',
     conversation: 'Weekly newsletter',
   })
 
-  for (const claim of ['message id: msg-1', 'email-id: email-1', 'thread_id=thread-1']) {
+  for (const claim of ['message id: msg-1', 'provider-id: alt-1', 'thread_id=thread-1']) {
     const resolved = resolveProviderId(miaReply({ evidence: claim }), records)
     assert.equal(resolved.reject, undefined, 'alias claim must not reject: ' + claim + ' -> ' + JSON.stringify(resolved))
     assert.equal(resolved.id, 'msg-1', 'alias claim resolves to canonical id: ' + claim)
   }
-  const newsletterResolved = resolveProviderId(newsletterReply({ evidence: 'email-id: other-email-2' }), records)
+  const newsletterResolved = resolveProviderId(newsletterReply({ evidence: 'provider-id: other-alt-2' }), records)
   assert.equal(newsletterResolved.reject, undefined, 'newsletter alias must not reject')
   assert.equal(newsletterResolved.id, 'other-msg-2', 'newsletter alias resolves to its canonical id')
 })
@@ -251,7 +252,7 @@ test('B3 trusted provider ids: claiming a recorded id resolves only with matchin
     ['date', { receivedAt: '2026-12-20T08:13:00.000Z' }],
   ]
   for (const [label, overrides] of mismatches) {
-    for (const claim of ['message id: msg-1', 'email-id: email-1']) {
+    for (const claim of ['message id: msg-1', 'provider-id: alt-1']) {
       const rejected = resolveProviderId(miaReply({ ...overrides, evidence: claim }), records)
       assert.equal(rejected.reject, true, label + ' mismatch with ' + claim + ' must reject: ' + JSON.stringify(rejected))
     }
@@ -299,7 +300,7 @@ test('B3 trusted provider ids: omitted id uses a single canonical record or a un
 
   const ambiguous = recordsFor([
     MIA,
-    { ...MIA, message_id: 'msg-1-copy', thread_id: 'thread-1-copy', email_id: 'email-1-copy' },
+    { ...MIA, message_id: 'msg-1-copy', thread_id: 'thread-1-copy', provider_message_id: 'alt-1-copy' },
   ])
   const ambiguousResult = resolveProviderId(miaReply(), ambiguous)
   assert.equal(ambiguousResult.reject, true, 'ambiguous metadata match must reject: ' + JSON.stringify(ambiguousResult))
@@ -313,18 +314,18 @@ test('B3 trusted provider ids: omitted id uses a single canonical record or a un
 
   const bare = recordsFor([
     { message_id: 'bare-1' },
-    { message_id: 'bare-2', email_id: 'bare-2-email', thread_id: 'bare-2-thread' },
+    { message_id: 'bare-2', provider_message_id: 'bare-2-alt', thread_id: 'bare-2-thread' },
   ])
   const bareResult = resolveProviderId(miaReply(), bare)
   assert.equal(bareResult.reject, true, 'omitted id with multiple metadata-free records must not rotate arbitrarily: ' + JSON.stringify(bareResult))
 })
 
-test('B3 trusted provider ids: claimed-id parsing recognizes only explicitly keyed provider ids, not display names or bare email addresses', () => {
+test('B3 trusted provider ids: claimed-id parsing recognizes only explicitly keyed provider ids, not display names or bare addresses', () => {
   const keyed = [
     ['message id: abc', 'abc'],
     ['Message-ID: <abc@example.com>', 'abc@example.com'],
     ['thread_id=xyz', 'xyz'],
-    ['email-id: 123', '123'],
+    ['provider-id: 123', '123'],
     ['provider id: p', 'p'],
     ['message_id: <venue-1@example.com>', 'venue-1@example.com'],
   ]
@@ -340,7 +341,7 @@ test('B3 trusted provider ids: claimed-id parsing recognizes only explicitly key
     'No identifier here',
   ]
   for (const evidence of notClaims) {
-    assert.equal(claimedProviderId(evidence), '', 'display name or bare email must not parse as a claim: ' + evidence)
+    assert.equal(claimedProviderId(evidence), '', 'display name or bare address must not parse as a claim: ' + evidence)
   }
 
   const records = recordsFor([MIA])
@@ -358,7 +359,10 @@ test('B3 trusted provider ids: claimed-id parsing recognizes only explicitly key
 // Requirement 6: finish-plugin and Host-port forwarding
 // ---------------------------------------------------------------------------
 
-test('B3 finish-plugin: watch_finish sends canonical providerRecords with aliases and metadata to the Host port', async () => {
+// The package ships no source manifest, so the plugin vets no tool and forwards no record; record
+// capture and alias collapse are covered above through collectTrustedProviderRecords with the
+// injected fixture manifest.
+test('B3 finish-plugin: with no shipped source manifest watch_finish forwards empty providerRecords to the Host port', async () => {
   const events = [
     scheduleMessageEvent({
       scheduleId: WATCH_SCHEDULE_MESSAGE_FIXTURES.scheduleId,
@@ -374,7 +378,7 @@ test('B3 finish-plugin: watch_finish sends canonical providerRecords with aliase
       return {
         ok: true,
         detail: {
-          sources: [{ id: SOURCE, kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true }],
+          sources: [{ id: SOURCE, kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true }],
         },
       }
     },
@@ -408,24 +412,7 @@ test('B3 finish-plugin: watch_finish sends canonical providerRecords with aliase
   assert.equal(request.messageId, WATCH_SCHEDULE_MESSAGE_FIXTURES.messageId)
   assert.equal(request.sessionId, WATCH_SCHEDULE_MESSAGE_FIXTURES.sessionId)
   assert.equal(request.result.reply.evidence, 'message id: msg-1')
-  assert.ok(Array.isArray(request.providerRecords), 'providerRecords forwarded as an array')
-  assert.equal(request.providerRecords.length, 2, 'two messages forwarded as two canonical records: ' + JSON.stringify(request.providerRecords))
-  assertRecord(recordById(request.providerRecords, 'msg-1'), {
-    id: 'msg-1',
-    aliases: ['email-1', 'thread-1'],
-    subject: 'Re: Offsite venue options',
-    sender: 'Mia Chen <mia@example.com>',
-    date: '2026-12-19T08:12:00.000Z',
-    conversation: 'Re: Offsite venue options',
-  })
-  assertRecord(recordById(request.providerRecords, 'other-msg-2'), {
-    id: 'other-msg-2',
-    aliases: ['other-email-2', 'other-thread-2'],
-    subject: 'Weekly newsletter',
-    sender: 'News Bot <news@example.com>',
-    date: '2026-12-18T06:00:00.000Z',
-    conversation: 'Weekly newsletter',
-  })
+  assert.deepEqual(request.providerRecords, [], 'no shipped manifest vets the tool, so no record is forwarded')
   if (typeof disposer === 'function') disposer()
 })
 
@@ -456,7 +443,7 @@ test('B3 host-port: normalization preserves provider record aliases and conversa
   const inputRecord = {
     source: SOURCE,
     id: 'msg-1',
-    aliases: ['email-1', 'thread-1'],
+    aliases: ['alt-1', 'thread-1'],
     subject: 'Re: Offsite venue options',
     sender: 'Mia Chen <mia@example.com>',
     date: '2026-12-19T08:12:00.000Z',
@@ -485,7 +472,7 @@ test('B3 host-port: normalization preserves provider record aliases and conversa
   assert.equal(forwarded.providerRecords?.length, 1, 'provider record count preserved: ' + JSON.stringify(forwarded.providerRecords))
   assertRecord(forwarded.providerRecords[0], {
     id: 'msg-1',
-    aliases: ['email-1', 'thread-1'],
+    aliases: ['alt-1', 'thread-1'],
     subject: 'Re: Offsite venue options',
     sender: 'Mia Chen <mia@example.com>',
     date: '2026-12-19T08:12:00.000Z',
@@ -493,7 +480,7 @@ test('B3 host-port: normalization preserves provider record aliases and conversa
   })
 })
 
-test('B3 finish path: watch_finish through Host port and real coordinator rejects evidence claiming another message id with invalid/result.reply.evidence and no notification', async (t) => {
+test('B3 finish path: the Host port and real coordinator reject evidence claiming another message id with invalid/result.reply.evidence and no notification', async (t) => {
   const h = await coordinatorHarness(t)
   const input = makeWatchInput({ stop: { notAfter: { date: '2026-12-31' } } })
   const delivery = await activeWatch(h, {
@@ -502,32 +489,18 @@ test('B3 finish path: watch_finish through Host port and real coordinator reject
     messageId: 'msg-schedule-b3',
     sessionId: 'sess-schedule-b3',
   })
-  const events = [
-    scheduleMessageEvent({
-      scheduleId: delivery.scheduleId,
-      occurrenceAt: delivery.occurrenceAt,
-      messageId: delivery.receipt.messageId,
-    }),
-    WATCH_SCHEDULE_MESSAGE_FIXTURES.runtimeContextEvent,
-    ...metadataEvents([MIA, NEWSLETTER]),
-  ]
   const hostCtx = { get(name) { return name === 'schedule' ? h.schedule : undefined } }
   const port = createWatchHostPort(hostCtx, { service: () => h.service })
-  const registered = []
-  const finishCtx = {
-    get(name) { if (name === WATCH_HOST_PORT.service) return port; if (name === 'schedule') return h.schedule; return undefined },
-    tools: { register(definition) { registered.push(definition); return () => {} } },
-  }
-  finishPlugin.apply(finishCtx)
-  assert.equal(registered.length, 1)
   const outcome = await invoke(
-    registered[0],
+    { execute: (request) => port.finish(request) },
     {
-      status: 'found',
-      reply: miaReply({ evidence: 'message id: other-msg-2' }),
-      coverage: [SOURCE],
+      ...delivery.request({
+        status: 'found',
+        reply: miaReply({ evidence: 'message id: other-msg-2' }),
+        coverage: [SOURCE],
+      }),
+      providerRecords: recordsFor([MIA, NEWSLETTER]),
     },
-    makeExec(events, delivery.receipt.targetSessionId),
   )
   assert.equal(outcome.threw, false, 'finish refusal must be returned, not thrown: ' + String(outcome.value))
   assert.equal(outcome.value?.ok, false, 'misattributed evidence refuses: ' + JSON.stringify(outcome.value))
@@ -583,7 +556,7 @@ test('B3 coordinator dedupe: canonical id then alias resolve to one fingerprint 
   assert.equal(h.delivered.length, 1, 'first find delivers one notification')
 
   const second = await h.coordinator.finish({
-    ...delivery.request(found('email-id: email-1'), {
+    ...delivery.request(found('provider-id: alt-1'), {
       occurrenceAt: occ2,
       messageId: receipt2.messageId,
       sessionId: receipt2.targetSessionId,

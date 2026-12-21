@@ -26,12 +26,12 @@ const cadence = (overrides = {}) => ({ label: 'Every hour', everyMinutes: 60, wi
 
 const BASE_INSTRUCTIONS = Object.freeze({
   waitFor: 'fbtest wait for Mia about the venue',
-  lookIn: { sources: ['gmail:personal', 'slack:workspace'], guidance: 'fbtest look in mail and chat for venue topics' },
+  lookIn: { sources: ['slack:fixture', 'slack:workspace'], guidance: 'fbtest look in both sources for venue topics' },
   replyCriteria: 'fbtest reply criteria from Mia about the venue',
   note: 'fbtest note keep the forwarded thread',
 })
 const BASE_SOURCES = Object.freeze([
-  Object.freeze({ id: 'gmail:personal', kind: 'gmail', label: 'Gmail · personal', health: 'available', selected: true }),
+  Object.freeze({ id: 'slack:fixture', kind: 'slack', label: 'Slack · fixture', health: 'available', selected: true }),
   Object.freeze({ id: 'slack:workspace', kind: 'slack', label: 'Slack · workspace', health: 'unavailable', selected: false }),
   Object.freeze({ id: 'calendar:primary', kind: 'calendar', label: 'Calendar · primary', health: 'missing', selected: false }),
   Object.freeze({ id: 'slack:mystery', kind: 'slack', label: 'Slack · mystery', health: 'unclassified', selected: false }),
@@ -285,7 +285,7 @@ export function registerWatchCSliceUiTests() {
       const marker = [props['aria-label'], props.className, readable(node)].filter((value) => typeof value === 'string').join(' ')
       return /(?:^|[^a-z])selected(?![a-z])/i.test(marker)
     })
-    assert.ok(selectedMarked('Gmail · personal'), 'selected source shows its selected state')
+    assert.ok(selectedMarked('Slack · fixture'), 'selected source shows its selected state')
     assert.ok(!selectedMarked('Slack · workspace'), 'unselected source does not show selected state')
     assert.ok(text.includes('Recent checks'), 'Recent checks heading')
     assert.match(text, /read-only display/i, 'footer read-only note')
@@ -422,7 +422,7 @@ export function registerWatchCSliceUiTests() {
 
   caseTest('WATCH-C-LEGACY-PANEL', 'legacy panel', 'the legacy panel shows Legacy explanation, old trigger hook title/kind/state/due time, why conversion is manual, what stays on conversion, watch-convert quote action and Drop confirmation, with no Pause/Resume and no inline editor', async (c) => {
     const legacy = legacyWatch({ legacy: { hookTitle: 'fbtest old dispatch hook', hookKind: 'timer', state: 'armed', dueAt: LEGACY_DUE, firedAt: null } })
-    const title = 'fbtest dispatch mail'
+    const title = 'fbtest dispatch notice'
     const t = watchTask(50, legacy, { title, version: 4 })
     const tab = await onBoard(c, [t])
     const panel = await openPanel(tab, 50)
@@ -478,7 +478,7 @@ export function registerWatchCSliceUiTests() {
       const at = CHECK_AT - (N - 1 - i) * 3600000
       return {
         runId: 'wr_cap_' + i, occurrenceAt: new Date(at).toISOString(), checkedAt: at, state: 'succeeded', outcome: 'found', reason: null,
-        reply: { source: 'gmail:personal', conversation: 'fbtest thread ' + i, sender: 'fbtest sender ' + i, receivedAt: new Date(at).toISOString(), excerpt: 'fbtest reply marker ' + String(i).padStart(2, '0'), evidence: 'message-id: fbtest-' + i },
+        reply: { source: 'slack:fixture', conversation: 'fbtest thread ' + i, sender: 'fbtest sender ' + i, receivedAt: new Date(at).toISOString(), excerpt: 'fbtest reply marker ' + String(i).padStart(2, '0'), evidence: 'message-id: fbtest-' + i },
       }
     })
     const order = Array.from({ length: N }, (_, i) => (i * 7 + 5) % N)
@@ -507,7 +507,7 @@ export function registerWatchCSliceUiTests() {
   caseTest('WATCH-C-RECENT-FOUND', 'recent found row', 'a found recent check shows Reply found, reply excerpt, source, conversation/sender, and links only http(s) evidence (never a javascript: href)', async (c) => {
     const at = CHECK_AT
     const iso = new Date(at).toISOString()
-    const baseReply = { source: 'gmail:personal', conversation: 'Re: fbtest venue options', sender: 'fbtest Mia <mia@example.test>', receivedAt: iso, excerpt: 'fbtest harbour room excerpt', evidence: 'https://evidence.example.test/message/1' }
+    const baseReply = { source: 'slack:fixture', conversation: 'Re: fbtest venue options', sender: 'fbtest Mia <mia@example.test>', receivedAt: iso, excerpt: 'fbtest harbour room excerpt', evidence: 'https://evidence.example.test/message/1' }
     const checks = [
       { runId: 'wr_found_1', occurrenceAt: iso, checkedAt: at, state: 'succeeded', outcome: 'found', reason: null, reply: baseReply },
       { runId: 'wr_found_2', occurrenceAt: iso, checkedAt: at, state: 'succeeded', outcome: 'found', reason: null, reply: { ...baseReply, conversation: 'fbtest http evidence conversation', excerpt: 'fbtest http evidence excerpt', evidence: 'http://evidence.example.test/message/2' } },
@@ -520,7 +520,7 @@ export function registerWatchCSliceUiTests() {
     assert.ok(text.includes('fbtest harbour room excerpt'), 'found row shows reply excerpt')
     assert.ok(text.includes('Re: fbtest venue options'), 'found row shows conversation')
     assert.ok(text.includes('fbtest Mia <mia@example.test>'), 'found row shows sender')
-    assert.ok(text.includes('gmail:personal') || text.includes('Gmail · personal'), 'found row shows source')
+    assert.ok(text.includes('slack:fixture') || text.includes('Slack · fixture'), 'found row shows source')
     const anchors = findAll([panel], (n) => n.tag === 'a')
     const hrefs = anchors.map((node) => String(node.props?.href ?? ''))
     assert.ok(hrefs.includes('https://evidence.example.test/message/1'), 'https evidence is a link: ' + show(hrefs))
@@ -548,7 +548,7 @@ export function registerWatchCSliceUiTests() {
   caseTest('WATCH-C-RECENT-DUPLICATE', 'recent duplicate row', 'a duplicate recent check is labelled duplicate and is not shown as Reply found or No reply', async (c) => {
     const check = {
       runId: 'wr_duplicate', occurrenceAt: new Date(CHECK_AT).toISOString(), checkedAt: CHECK_AT, state: 'succeeded', outcome: 'duplicate', reason: 'fbtest duplicate reason',
-      reply: { source: 'gmail:personal', conversation: 'fbtest duplicate conversation', sender: 'fbtest duplicate sender', receivedAt: new Date(CHECK_AT).toISOString(), excerpt: 'fbtest duplicate excerpt', evidence: 'message-id: fbtest-duplicate' },
+      reply: { source: 'slack:fixture', conversation: 'fbtest duplicate conversation', sender: 'fbtest duplicate sender', receivedAt: new Date(CHECK_AT).toISOString(), excerpt: 'fbtest duplicate excerpt', evidence: 'message-id: fbtest-duplicate' },
     }
     const tab = await onBoard(c, [watchTask(64, watchDetail({ recentChecks: [check] }))])
     const panel = await openPanel(tab, 64)

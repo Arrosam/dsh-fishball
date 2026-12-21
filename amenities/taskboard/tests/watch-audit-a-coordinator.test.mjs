@@ -2,7 +2,7 @@
 // B5 conversion crash/cleanup, B6 pending notification queue, M1-M5, M10 and minor 4-6.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { activeWatch, clone, coordinatorHarness, foundResult, gmailLiveToolDefinitions, makeWatchInput, NOW, SCHEDULED_AT } from './watch-slice-a/helpers.mjs'
+import { activeWatch, clone, coordinatorHarness, FIXTURE_MANIFESTS, foundResult, fixtureLiveToolDefinitions, makeWatchInput, NOW, SCHEDULED_AT } from './watch-slice-a/helpers.mjs'
 import { WATCH_LIMITS } from '../src/watch/constants.js'
 import { WATCH_FINISH_REFUSAL } from '../src/watch/finish-contract.js'
 import { validateWatchInput } from '../src/watch/validation.js'
@@ -390,7 +390,7 @@ test('B6 exact fingerprint resolution only: pending intent never falls back to a
     runId: 'wr_unrelated', occurrenceAt: Date.parse(SCHEDULED_AT) - 3_600_000,
     deliveredAt: Date.parse(SCHEDULED_AT) - 3_595_000, sessionId: 'sess-other', completedAt: NOW,
     state: 'succeeded', outcome: 'found', reason: null,
-    reply: { fingerprint: 'sha256:' + 'f'.repeat(64), source: 'gmail:personal', conversation: 'Unrelated', sender: 'Other', receivedAt: '', excerpt: 'UNRELATED EXCERPT', evidence: 'message-id:<unrelated@example>' },
+    reply: { fingerprint: 'sha256:' + 'f'.repeat(64), source: 'slack:fixture', conversation: 'Unrelated', sender: 'Other', receivedAt: '', excerpt: 'UNRELATED EXCERPT', evidence: 'message-id:<unrelated@example>' },
   }
   await h.seedDocChange((doc) => ({
     ...doc,
@@ -845,9 +845,10 @@ test('minor 4: validateWatchInput refuses a schedule with no remaining strictly 
   const context = {
     task: { id: 't_self' },
     doc: { tasks: [{ id: 't_self', kind: 'watching', status: 'watching' }] },
-    connectedMcpServerKeys: ['gmail-imap'],
+    manifests: FIXTURE_MANIFESTS,
+    connectedMcpServerKeys: ['watch-fixture'],
     absentSourceKinds: ['slack', 'calendar'],
-    tools: gmailLiveToolDefinitions(),
+    tools: fixtureLiveToolDefinitions(),
   }
   const atLocal = (hhmmss) => Date.parse('2026-12-24T' + hhmmss + '+13:00')
   assert.equal(validateWatchInput(input, { ...context, now: atLocal('19:59:59') }).stop.notAfter.date, '2026-12-24')

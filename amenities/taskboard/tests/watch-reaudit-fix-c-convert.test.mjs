@@ -10,7 +10,7 @@ const NEW_NOTE = 'new scheduled note'
 const NEW_INPUT = () => makeWatchInput({
   schedule: { frequency: { everyMinutes: 30 }, window: { start: '09:00', end: '17:00' }, timeZone: 'Pacific/Auckland' },
   waitFor: 'NEW waitFor: a reply from Sam about the new contract',
-  lookIn: { sources: ['gmail:personal'], guidance: 'NEW search guidance for the new definition' },
+  lookIn: { sources: ['slack:fixture'], guidance: 'NEW search guidance for the new definition' },
   replyCriteria: 'NEW reply criteria for the new definition',
   stop: { whenReplyReceived: true },
 })

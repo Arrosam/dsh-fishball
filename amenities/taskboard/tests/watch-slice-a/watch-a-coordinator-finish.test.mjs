@@ -95,7 +95,7 @@ test('finish found new reply: ignores spoofed ids, stores run/reply/firstReplyAt
   assert.equal(event.payloadRef.reportId, reportId)
   assert.deepEqual(event.payloadRef.taskIds, [a.taskId])
   assert.equal(event.payloadRef.projectId, 'p_default')
-  for (const part of ['Reply from Mia about the venue', 'gmail:personal', 'Subject: Re: Offsite venue options', 'Mia Chen <mia@example.com>', 'The Harbour Room is available', 'message-id:<venue-1@example.com>']) {
+  for (const part of ['Reply from Mia about the venue', 'slack:fixture', 'Subject: Re: Offsite venue options', 'Mia Chen <mia@example.com>', 'The Harbour Room is available', 'message-id:<venue-1@example.com>']) {
     assert.ok(String(event.summary).includes(part), 'report summary includes ' + part + ': ' + event.summary)
   }
   assert.match(String(event.summary), /reply_received|stopped/i, 'report says the watch stopped')
@@ -164,7 +164,7 @@ test('finish none is silent: run none recorded, no notification, no dependency/f
   const h = await coordinatorHarness(t)
   const a = await activeWatch(h)
   h.clearCalls()
-  const ack = await h.coordinator.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+  const ack = await h.coordinator.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
   assert.equal(ack.ok, true, JSON.stringify(ack))
   assert.equal(ack.outcome, 'none')
   assert.equal(ack.stop, null)
@@ -185,7 +185,7 @@ test('finish unavailable is an error run: no notification, no firstReplyAt, life
   const h = await coordinatorHarness(t)
   const a = await activeWatch(h)
   h.clearCalls()
-  const ack = await h.coordinator.finish(a.request({ status: 'unavailable', unavailable: ['gmail:personal'], reason: 'search tool unavailable' }))
+  const ack = await h.coordinator.finish(a.request({ status: 'unavailable', unavailable: ['slack:fixture'], reason: 'search tool unavailable' }))
   assert.equal(ack.ok, true, JSON.stringify(ack))
   assert.equal(ack.outcome, 'error')
   assert.equal(ack.stop, null)
@@ -204,17 +204,17 @@ test('finish unavailable is an error run: no notification, no firstReplyAt, life
 
 test('finish refuses source-not-selected, coverage-incomplete, invalid, unknown-watch, paused and stopped states without committing a run', async (t) => {
   {
-    const h = await coordinatorHarness(t, { coordinatorOptions: { sourceHealth: (id) => (id.startsWith('gmail:') ? 'available' : 'unavailable') } })
-    const a = await activeWatch(h, { input: makeWatchInput({ lookIn: { sources: ['gmail:personal', 'gmail:work'], guidance: 'Search both' } }) })
+    const h = await coordinatorHarness(t, { coordinatorOptions: { sourceHealth: (id) => (id.startsWith('slack:') ? 'available' : 'unavailable') } })
+    const a = await activeWatch(h, { input: makeWatchInput({ lookIn: { sources: ['slack:fixture', 'slack:second'], guidance: 'Search both' } }) })
     const sourceRefused = await h.coordinator.finish(a.request(foundResult({ source: 'slack:workspace' })))
     assert.equal(sourceRefused.ok, false)
     assert.equal(sourceRefused.code, 'source-not-selected')
     assert.equal(sourceRefused.field, 'result.reply.source')
-    const coverageRefused = await h.coordinator.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+    const coverageRefused = await h.coordinator.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
     assert.equal(coverageRefused.ok, false)
     assert.equal(coverageRefused.code, 'coverage-incomplete')
     assert.equal(coverageRefused.field, 'result.coverage')
-    const extraCoverage = await h.coordinator.finish(a.request({ status: 'none', coverage: ['gmail:personal', 'gmail:work', 'slack:workspace'] }))
+    const extraCoverage = await h.coordinator.finish(a.request({ status: 'none', coverage: ['slack:fixture', 'slack:second', 'slack:workspace'] }))
     assert.equal(extraCoverage.ok, false)
     assert.equal(extraCoverage.code, 'source-not-selected')
     for (const malformed of [{ status: 'bogus' }, { status: 'none', coverage: [] }]) {
@@ -240,7 +240,7 @@ test('finish refuses source-not-selected, coverage-incomplete, invalid, unknown-
       assert.equal(stopAck.ok, true, JSON.stringify(stopAck))
       const nextOccurrence = '2026-12-24T21:00:00.000Z'
       h.setHistory({ records: [{ scheduledAt: nextOccurrence, deliveredAt: '2026-12-24T21:00:05.000Z', messageId: 'msg-2', targetSessionId: 'sess-2' }] })
-      const refused = await h.coordinator.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }, { occurrenceAt: nextOccurrence, messageId: 'msg-2', sessionId: 'sess-2' }))
+      const refused = await h.coordinator.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }, { occurrenceAt: nextOccurrence, messageId: 'msg-2', sessionId: 'sess-2' }))
       assert.equal(refused.ok, false, label)
       assert.equal(refused.code, expectedCode, label)
       assert.equal(h.watch(a.taskId).runs.length, 1, 'stopped finish adds no run')
