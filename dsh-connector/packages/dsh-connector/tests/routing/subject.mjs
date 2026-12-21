@@ -118,7 +118,7 @@ function routingDriver(routing) {
  * the DSH services the session domain needs). Cleaned up by `t`.
  */
 export async function routeWorld(t, sdk, { hints = recordingHints(), port = mailboxPort, prepare = () => {}, sessions = new FakeSessions() } = {}) {
-  const [route, mail] = await Promise.all([
+  const [route, mailboxModule] = await Promise.all([
     moduleOf(sdk, SUBJECT.entry, [SUBJECT.open], 'C-ROUTE "Owns" packages/dsh-connector/src/routing/'),
     moduleOf(sdk, SUBJECT.mailboxEntry, [SUBJECT.mailboxOpen, SUBJECT.mailboxCreate], 'C-MAILBOX, merged in W2'),
   ])
@@ -131,10 +131,10 @@ export async function routeWorld(t, sdk, { hints = recordingHints(), port = mail
   const start = async () => {
     const { ctx, helpers } = await storageContext(sdk, root)
     prepare(ctx)
-    const tables = await mail[SUBJECT.mailboxOpen](ctx, helpers)
+    const tables = await mailboxModule[SUBJECT.mailboxOpen](ctx, helpers)
     // C-WIRE-2 (relayed 2026-11-17): the bound is the mailbox's own, read at each commit, as C-WIRE passes
     // `() => limits().maxQueuedInputs`; here the live FakeSettings value (unset = the K1 default).
-    const real = mail[SUBJECT.mailboxCreate]({ tables: tables.tables, hints, now: ports.clock.now, maxQueuedInputs: () => ports.settings.get().maxQueuedInputs ?? QUEUE.maxQueuedInputs })
+    const real = mailboxModule[SUBJECT.mailboxCreate]({ tables: tables.tables, hints, now: ports.clock.now, maxQueuedInputs: () => ports.settings.get().maxQueuedInputs ?? QUEUE.maxQueuedInputs })
     const mailbox = port(real)
     const routing = await route[SUBJECT.open](ctx, helpers, {
       mailbox, pairs: ports.pairs, tokens: ports.tokens, presence: ports.presence, settings: ports.settings,
@@ -193,7 +193,7 @@ export async function routeWorld(t, sdk, { hints = recordingHints(), port = mail
       const entryKey = ports.tokens.add(id)
       const key = FIXTURE.principal(id)
       // `keys` names mailboxes, so it keeps the principal key even while unpaired: that is where
-      // mail lands once the entry is bound later (as ROUTE-EP-01 row 7 does).
+      // its events land once the entry is bound later (as ROUTE-EP-01 row 7 does).
       keys.add(key)
       if (paired) ports.pairs.bind(id, name)
       if (connected) ports.presence.connect(key)

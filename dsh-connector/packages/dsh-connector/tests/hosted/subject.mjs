@@ -63,7 +63,7 @@ const modules = (sdk) => Promise.all([
   moduleOf(sdk, ROUTING.mailboxEntry, [ROUTING.mailboxOpen, ROUTING.mailboxCreate], 'C-MAILBOX packages/dsh-connector/src/mailbox/'),
   moduleOf(sdk, PAIRS.entry, [PAIRS.open], 'C-PAIR packages/dsh-connector/src/pairs/'),
   moduleOf(sdk, TOKENS.entry, [TOKENS.factory, TOKENS.syncReason], 'C-TOKENS packages/dsh-connector/src/tokens/'),
-]).then(([hosted, route, mail, pairs, tokens]) => ({ hosted, route, mail, pairs, tokens }))
+]).then(([hosted, route, mailboxModule, pairs, tokens]) => ({ hosted, route, mailboxModule, pairs, tokens }))
 
 /** A recording HintSink. */
 const recordingHints = () => {
@@ -94,8 +94,8 @@ export async function succeedWorld(t, sdk) {
     const { ctx, helpers } = await storageContext(sdk, root)
     seamStorage(ctx, seam)
     const pairs = await mods.pairs[PAIRS.open](ctx, helpers, {})
-    const tables = await mods.mail[ROUTING.mailboxOpen](ctx, helpers)
-    const real = mods.mail[ROUTING.mailboxCreate]({ tables: tables.tables, hints: ports.hints, now: ports.clock.now })
+    const tables = await mods.mailboxModule[ROUTING.mailboxOpen](ctx, helpers)
+    const real = mods.mailboxModule[ROUTING.mailboxCreate]({ tables: tables.tables, hints: ports.hints, now: ports.clock.now })
     assert.equal(typeof real[SUBJECT.stagedTransfer], 'function', `the C-MAILBOX mailbox has no ${SUBJECT.stagedTransfer}() (phase 3)`)
     const base = mailboxPort(real)
     base[SUBJECT.stagedTransfer] = (...a) => real[SUBJECT.stagedTransfer](...a)
