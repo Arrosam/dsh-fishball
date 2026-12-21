@@ -44,9 +44,9 @@ const TABLE = Object.freeze({
 })
 /**
  * A native en/zh label from one DSH client bundle. The page hides controls by the localized label DSH
- * itself shows, so the label is DSH's own.
+ * itself shows, so the label is DSH's own. Exported for rows that need DSH's own words (support/tree-page.mjs).
  */
-function nativeDictionary(pkg, key) {
+export function nativeDictionary(pkg, key) {
   const source = readFileSync(path.join(DSH_RUNTIME, '@deepseek-ai', pkg, 'lib', 'client.js'), 'utf8')
   const pick = (lang) => {
     const open = TABLE.open(lang).exec(source)

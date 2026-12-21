@@ -17,6 +17,12 @@
  *   rules are read as text in the sandbox (incl. a browser without :has()), and measured in a real Chromium over
  *   DSH's real sidebar sheets (package/frame-layout.mjs's frame).
  *
+ * Sidebar Project tree (owner requirements, 2026-12-21; the tree's own rows are sidebar-project-tree / -state /
+ * -icons.test.mjs): Project rows are li[role=treeitem] (roving tabindex, aria-disabled) inside ul[role=tree]; the shown
+ * name is the bare name (title the project_path); order is the per-parent branch-time sort; the rail shows main and
+ * first-level Projects only. Rows here that contradicted those were changed (SPS-ELIG-DT-01/02, SPS-ATTR-EP-01,
+ * SPS-NAME-BVA-01, SPS-RAIL-EP-01, SPS-KEY-EP-01); the page's sessionStatus service is a scripted empty table.
+ *
  * Techniques:
  * - EP: slot registrations (footer entry id, no -1.5 occupant, no SessionList service member); CSS support of :has()
  *   (supported / not); foot content (the list / none) and page mark (on / off) for the 50% split; list root (wide / rail, en / zh); row attributes; names and titles; rail rows;
@@ -53,7 +59,9 @@ const H = Object.freeze({
   targets: 'data-fishball-targets', target: 'data-fishball-target',
 })
 const VIEW = Object.freeze({ list: 'list', rail: 'rail' })
-const KIND = Object.freeze({ main: 'main', project: 'project' })
+const KIND = Object.freeze({ main: 'main', project: 'project', group: 'group' })
+/** The tree's roles and hooks (Sidebar Project tree DOM contract). */
+const TREE_DOM = Object.freeze({ tree: 'tree', item: 'treeitem', li: 'li', ul: 'ul', disabled: 'aria-disabled', twistie: 'data-fishball-twistie' })
 const NAV_WORD = Object.freeze({ fishball: 'fishball', retry: 'retry' })
 const STATE = Object.freeze({ starting: 'starting', startFailed: 'start-failed', unavailable: 'unavailable' })
 const SLOT = Object.freeze({
@@ -138,6 +146,16 @@ const never = () => new Promise(() => {})
 const texts = (node) => (typeof node === 'string' ? [node.trim()].filter(Boolean) : (node?.children ?? []).flatMap(texts))
 const below = (node) => (node ? findAll([node], () => true) : [])
 const truthy = (value) => value !== undefined && value !== null && value !== false
+/** A row of the list: main's (or a rail) button, or a tree item, carrying the kind hook. */
+const isRow = (n) => n.props?.[H.kind] !== undefined && (n.tag === 'button' || (n.tag === TREE_DOM.li && n.props.role === TREE_DOM.item))
+/** A row a user cannot activate: a native disabled button or an aria-disabled tree item. */
+const isDisabled = (row) => row.props.disabled === true || String(row.props[TREE_DOM.disabled]) === 'true'
+/** The node a click on the row reaches: the row's own handler, else the first one inside it outside the triangle. */
+function clickTarget(row) {
+  if (typeof row.props.onClick === 'function') return row
+  const twisties = below(row).filter((n) => n.props?.[TREE_DOM.twistie] !== undefined).flatMap(below)
+  return below(row).find((n) => typeof n.props?.onClick === 'function' && !twisties.includes(n)) ?? row
+}
 
 /**
  * One Fishball page with the sidebar list mounted (owner props {wide, expandSidebar}). Options: lang, wide,
@@ -149,6 +167,8 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
   const state = {
     opens: [], provided: new Map(), current: store({ key: null }), listed: [...listed], activity: { ...activity },
     refreshes: [], subs: [], expands: 0, bindings: new Map(), lastFrame: {}, health: HEALTH.live, React: null, openHandler: openHandler ?? null,
+    /** DSH's Session status table (ctx.uiSession.sessionStatus): empty here. */
+    status: store(new Map()),
   }
   state.list = store(catalog(state.listed, state.activity))
   const defaultOpen = (id, own) => {
@@ -182,7 +202,7 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
         refreshProjections(id) { state.refreshes.push(id); return Promise.resolve() },
         async archive() {}, async fork() {}, async create() {},
       }
-      ctx.uiSession = { adapter: { current: state.current } }
+      ctx.uiSession = { adapter: { current: state.current }, sessionStatus: { getSnapshot: state.status.getSnapshot, subscribe: state.status.subscribe, async mark() {} } }
       ctx.uiWorkspace = {
         openSession(id) { state.opens.push(id); return (state.openHandler ?? defaultOpen)(id, state) },
         async archiveSession() {}, async startSession() {}, async forkSession() {},
@@ -203,7 +223,7 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
     roots: (all = page.nodes()) => all.filter((n) => n.props?.[H.list] !== undefined),
     root(all = page.nodes()) { const found = tp.roots(all); assert.equal(found.length, 1, 'one Project sessions list is drawn: ' + found.length); return found[0] },
     /** Rows of the list in order. */
-    rows: () => below(tp.root()).filter((n) => n.tag === 'button' && n.props[H.kind] !== undefined),
+    rows: () => below(tp.root()).filter(isRow),
     keyOf: (row) => (row.props[H.kind] === KIND.main ? KIND.main : row.props[H.project]),
     order: () => tp.rows().map(tp.keyOf),
     row: (key) => tp.rows().find((r) => tp.keyOf(r) === key),
@@ -228,7 +248,7 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
     /** A new message: the session's projection value changes in DSH's sessions list. */
     async setActivity(id, value) { state.activity[id] = value; state.list.set(catalog(state.listed, state.activity)); await page.settle() },
     async setListed(ids) { state.listed = [...ids]; state.list.set(catalog(state.listed, state.activity)); await page.settle() },
-    async press(node) { assert.ok(node, 'nothing to press'); await page.press(node); await page.settle() },
+    async press(node) { assert.ok(node, 'nothing to press'); await page.press(isRow(node) ? clickTarget(node) : node); await page.settle() },
     async setWide(isWide) { await page.setOwner(SLOT.footer, { wide: isWide }) },
     /** The nodes one registration drew (nav-page.mjs keys each mounted root name:(id ?? mounts so far)). */
     drawnBy(name, predicate = () => true) {
@@ -281,7 +301,7 @@ for (const [label, wide, word] of [['wide', true, VIEW.list], ['rail', false, VI
     const fromFooter = tp.drawnBy(SLOT.footer, (r) => r.id === SLOT.listId)
     const roots = fromFooter.filter((n) => n.props?.[H.list] !== undefined)
     assert.deepEqual(roots.map((n) => n.props[H.list]), [word], 'the footer entry draws the list')
-    assert.deepEqual(below(roots[0]).filter((n) => n.tag === 'button' && n.props[H.kind] !== undefined).map(tp.keyOf), [KIND.main, 'p_sps_a'], 'its rows')
+    assert.deepEqual(below(roots[0]).filter(isRow).map(tp.keyOf), [KIND.main, 'p_sps_a'], 'its rows')
     const fromWorkspaces = tp.drawnBy(SLOT.workspaces)
     assert.deepEqual(fromWorkspaces.filter((n) => n.props?.[H.list] !== undefined || n.props?.[H.kind] !== undefined || n.tag === 'button').map((n) => n.tag), [], 'sidebar.workspaces draws a list part')
     assert.equal(tp.roots().length, 1, 'one list in the whole page')
@@ -400,7 +420,7 @@ caseTest('SPS-MAIN-ST-02', 'starting -> known', 'while the first lookup is pendi
 })
 
 // ------------------------------------------------------------------------------------------------ B: which Projects
-caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived never, session id null / empty / blank never, active (running or idle) clickable, starting and start-failed disabled, any other status none; parent and child flat; frame order kept without times', async (c) => {
+caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived never, session id null / empty / blank never (no descendant shown), active (running or idle) clickable, starting and start-failed disabled, any other status none; a child nests under its parent (the tree requirement, 2026-12-21: its recent message keeps the branch open and lifts it); rows without times keep the frame order', async (c) => {
   const parent = project('idle', 'Idle')
   const projects = [
     project('default', 'Default', { id: DEFAULT_PROJECT }),
@@ -419,46 +439,52 @@ caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived neve
     project('child', 'Child', { parent_project_id: parent.id, project_path: 'Idle/Child' }),
     project('archstart', 'ArchivedStarting', { archived: true, projectSessionStatus: PROJECT_STATUS.starting }),
   ]
-  const tp = await readyPage(c, projects)
-  assert.deepEqual(tp.order(), [KIND.main, 'p_sps_running', 'p_sps_idle', 'p_sps_starting', 'p_sps_failed', 'p_sps_child'])
+  const tp = await readyPage(c, projects, { activity: { [sid('child')]: NOW - 10 * MINUTE } })
+  assert.deepEqual(tp.order(), [KIND.main, 'p_sps_idle', 'p_sps_child', 'p_sps_running', 'p_sps_starting', 'p_sps_failed'])
   for (const key of ['running', 'idle', 'child']) {
     const row = tp.row('p_sps_' + key)
     assert.equal(row.props[H.kind], KIND.project, key + ' kind')
     assert.equal(row.props[H.session], sid(key), key + ' session')
-    assert.ok(!truthy(row.props.disabled), key + ' is clickable')
+    assert.ok(!isDisabled(row), key + ' is clickable')
     assert.equal(row.props[H.state], undefined, key + ' carries no state')
   }
   assert.equal(tp.rows().filter((r) => r.props[H.session] === TASK.sessionId).length, 0, 'no task session row')
 })
 
 for (const lang of LANGS) {
-  caseTest('SPS-ELIG-DT-02', lang, '(' + lang + ') starting and start-failed rows are disabled, carry their state and read ' + show(COPY[lang].starting) + ' / ' + show(COPY[lang].failed) + '; none of them was opened', async (c) => {
+  caseTest('SPS-ELIG-DT-02', lang, '(' + lang + ') starting and start-failed rows are disabled (aria-disabled tree items), carry their state and read ' + show(COPY[lang].starting) + ' / ' + show(COPY[lang].failed) + '; none of them was opened', async (c) => {
     const s = project('starting', 'Booting', { projectSessionStatus: PROJECT_STATUS.starting })
     const f = project('failed', 'Broken', { projectSessionStatus: PROJECT_STATUS.failed })
     const tp = await readyPage(c, [s, f], { lang })
     const starting = tp.projectRow(s)
     const failed = tp.projectRow(f)
-    assert.equal(starting.props.disabled, true, 'starting disabled')
+    assert.equal(String(starting.props[TREE_DOM.disabled]), 'true', 'starting aria-disabled')
     assert.equal(starting.props[H.state], STATE.starting)
     assert.ok(textOf(starting).includes(COPY[lang].starting), 'starting text: ' + show(texts(starting)))
-    assert.equal(failed.props.disabled, true, 'start-failed disabled')
+    assert.equal(String(failed.props[TREE_DOM.disabled]), 'true', 'start-failed aria-disabled')
     assert.equal(failed.props[H.state], STATE.startFailed)
     assert.ok(textOf(failed).includes(COPY[lang].failed), 'start-failed text: ' + show(texts(failed)))
     assert.ok(!tp.state.opens.includes(s.projectSessionId) && !tp.state.opens.includes(f.projectSessionId), 'a disabled row was opened')
   })
 }
 
-caseTest('SPS-ATTR-EP-01', 'project row attributes', 'a project row is a <button> with kind project, data-fishball-session=<projectSessionId>, data-fishball-project=<projectId>, the Project name as text and the full project_path as title', async (c) => {
-  const p = project('docs', 'Docs', { parent_project_id: 'p_sps_parent', project_path: 'Handbook/Docs' })
-  const tp = await readyPage(c, [p])
+caseTest('SPS-ATTR-EP-01', 'project row attributes', 'a project row is a tree item (li[role=treeitem] inside ul[role=tree]) with kind project, data-fishball-session=<projectSessionId>, data-fishball-project=<projectId>, the bare Project name as text and the full project_path as title (changed for the tree, 2026-12-21: no longer a <button>)', async (c) => {
+  const parent = project('handbook', 'Handbook')
+  const p = project('docs', 'Docs', { parent_project_id: parent.id, project_path: 'Handbook/Docs' })
+  const tp = await readyPage(c, [parent, p], { activity: { [sid('docs')]: NOW - MINUTE } })
   const row = tp.projectRow(p)
-  assert.equal(row.tag, 'button')
+  assert.ok(row, 'the child row is shown (its branch is active)')
+  assert.equal(row.tag, TREE_DOM.li)
+  assert.equal(row.props.role, TREE_DOM.item)
+  // One snapshot: page.nodes() composes fresh nodes on each call.
+  const tree = below(tp.root(tp.page.nodes())).find((n) => n.tag === TREE_DOM.ul && n.props.role === TREE_DOM.tree)
+  assert.ok(tree && below(tree).some((n) => isRow(n) && n.props[H.project] === p.id), 'the row is inside ul[role=tree]')
   assert.equal(row.props[H.kind], KIND.project)
   assert.equal(row.props[H.session], p.projectSessionId)
   assert.equal(row.props[H.project], p.id)
   assert.equal(row.props[H.title], p.project_path, 'title is the full path')
   assert.ok(textOf(row).includes('Docs'), 'name shown: ' + show(texts(row)))
-  assert.ok(!textOf(row).includes('Handbook/Docs'), 'a unique name is not prefixed with its path')
+  assert.ok(!textOf(row).includes('Handbook/Docs'), 'the name is not prefixed with its path')
 })
 
 // ------------------------------------------------------------------------------------------------ B: order and activity
@@ -609,7 +635,7 @@ for (const lang of LANGS) {
       let mark = tp.projectRow(b)
       assert.equal(mark.props[H.state], STATE.unavailable, 'Beta marked unavailable')
       assert.ok(textOf(mark).includes(COPY[lang].unavailable), 'Unavailable text: ' + show(texts(mark)))
-      assert.ok(!truthy(mark.props.disabled), 'still clickable')
+      assert.ok(!isDisabled(mark), 'still clickable')
       assert.equal(tp.projectRow(a).props[H.state], undefined, 'Alpha not marked')
       // From a shown Project: the failure keeps that Project shown and current.
       await tp.press(tp.projectRow(a))
@@ -678,38 +704,34 @@ caseTest('SPS-LOAD-ST-02', 'stale, closed, malformed keep rows', 'stream health 
 })
 
 // ------------------------------------------------------------------------------------------------ B: names
-caseTest('SPS-NAME-BVA-01', 'duplicate names', 'equal names get the shortest distinguishing parent-path suffix (Alpha/Docs vs Beta/Docs; A/X/Notes vs B/X/Notes); unique names stay plain, an archived namesake does not count; title is always the full path', async (c) => {
+caseTest('SPS-NAME-BVA-01', 'duplicate names', 'equal names show just the name (changed for the tree, 2026-12-21: no path-tail disambiguation; the parent row above tells them apart); title is always the full path', async (c) => {
+  const parents = ['Alpha', 'Beta'].map((n) => project(n.toLowerCase(), n))
   const ps = [
-    project('adocs', 'Docs', { project_path: 'Alpha/Docs', parent_project_id: 'p_alpha' }),
-    project('bdocs', 'Docs', { project_path: 'Beta/Docs', parent_project_id: 'p_beta' }),
-    project('axnotes', 'Notes', { project_path: 'A/X/Notes', parent_project_id: 'p_ax' }),
-    project('bxnotes', 'Notes', { project_path: 'B/X/Notes', parent_project_id: 'p_bx' }),
-    project('solo', 'Solo', { project_path: 'Gamma/Solo', parent_project_id: 'p_gamma' }),
-    project('unique', 'Unique', { project_path: 'New/Unique', parent_project_id: 'p_new' }),
-    project('oldunique', 'Unique', { project_path: 'Old/Unique', parent_project_id: 'p_old', archived: true }),
+    ...parents,
+    project('adocs', 'Docs', { project_path: 'Alpha/Docs', parent_project_id: parents[0].id }),
+    project('bdocs', 'Docs', { project_path: 'Beta/Docs', parent_project_id: parents[1].id }),
   ]
-  const tp = await readyPage(c, ps)
-  const expected = { adocs: 'Alpha/Docs', bdocs: 'Beta/Docs', axnotes: 'A/X/Notes', bxnotes: 'B/X/Notes' }
-  for (const [key, name] of Object.entries(expected)) {
+  const tp = await readyPage(c, ps, { activity: { [sid('adocs')]: NOW - MINUTE, [sid('bdocs')]: NOW - 2 * MINUTE } })
+  for (const key of ['adocs', 'bdocs']) {
     const row = tp.row('p_sps_' + key)
-    assert.ok(textOf(row).includes(name), key + ' shows ' + name + ': ' + show(textOf(row)))
+    assert.ok(row, key + ' shown')
+    assert.ok(textOf(row).includes('Docs'), key + ' shows its name')
+    assert.ok(!textOf(row).includes('/'), key + ' shows no path: ' + show(textOf(row)))
   }
-  assert.ok(!textOf(tp.row('p_sps_solo')).includes('Gamma/'), 'a unique name has no prefix')
-  assert.ok(textOf(tp.row('p_sps_solo')).includes('Solo'))
-  assert.ok(textOf(tp.row('p_sps_unique')).includes('Unique'))
-  assert.ok(!textOf(tp.row('p_sps_unique')).includes('New/'), 'an archived namesake does not force a prefix')
-  for (const p of ps.filter((x) => !x.archived)) assert.equal(tp.projectRow(p).props[H.title], p.project_path, p.id + ' title')
+  for (const p of ps) assert.equal(tp.projectRow(p).props[H.title], p.project_path, p.id + ' title')
 })
 
 // ------------------------------------------------------------------------------------------------ B: rail and keyboard
 for (const lang of LANGS) {
-  caseTest('SPS-RAIL-EP-01', lang, '(' + lang + ') rail: the same rows in the same order as icon-only buttons (no text) named by aria-label (main ' + show(COPY[lang].main) + '), with the same data attributes and aria-current', async (c) => {
+  caseTest('SPS-RAIL-EP-01', lang, '(' + lang + ') rail: main and the first-level rows only (changed for the tree, 2026-12-21: a child row is not in the rail), in the list order, as icon-only buttons (no text) named by aria-label (main ' + show(COPY[lang].main) + '), with the same data attributes and aria-current', async (c) => {
     const ps = [project('a', 'Alpha'), project('b', 'Beta'), project('s', 'Booting', { projectSessionStatus: PROJECT_STATUS.starting })]
-    const tp = await readyPage(c, ps, { lang, activity: { [sid('b')]: NOW - MINUTE, [sid('a')]: NOW - 2 * MINUTE } })
+    const child = project('k', 'Kid', { parent_project_id: ps[1].id, project_path: 'Beta/Kid' })
+    const tp = await readyPage(c, [...ps, child], { lang, activity: { [sid('b')]: NOW - MINUTE, [sid('a')]: NOW - 2 * MINUTE, [sid('k')]: NOW - 3 * MINUTE } })
     const wideOrder = tp.order()
+    assert.ok(wideOrder.includes(child.id), 'precondition: the child is shown in the list')
     await tp.setWide(false)
     assert.equal(tp.root().props[H.list], VIEW.rail)
-    assert.deepEqual(tp.order(), wideOrder, 'same rows, same order')
+    assert.deepEqual(tp.order(), wideOrder.filter((k) => k !== child.id), 'main and first-level rows, same order')
     const main = tp.mainRow()
     assert.equal(main.props[H.label], COPY[lang].main, 'main aria-label')
     assert.equal(main.props[H.nav], NAV_WORD.fishball)
@@ -723,7 +745,7 @@ for (const lang of LANGS) {
       assert.equal(row.props[H.project], p.id)
       assert.equal(row.props[H.kind], KIND.project)
     }
-    assert.equal(tp.projectRow(ps[2]).props.disabled, true, 'starting stays disabled in the rail')
+    assert.ok(isDisabled(tp.projectRow(ps[2])), 'starting stays disabled in the rail')
     assert.deepEqual(tp.currentKeys(), [KIND.main])
     await tp.press(tp.projectRow(ps[0]))
     assert.equal(tp.current(), ps[0].projectSessionId, 'a rail row opens its session')
@@ -731,14 +753,15 @@ for (const lang of LANGS) {
   })
 }
 
-caseTest('SPS-KEY-EP-01', 'native buttons', 'every row is a native <button> (Tab focus, Enter / Space activate): none removed from the tab order (tabIndex -1)', async (c) => {
-  const tp = await readyPage(c, [project('a', 'Alpha'), project('s', 'Booting', { projectSessionStatus: PROJECT_STATUS.starting })])
-  const rowish = below(tp.root()).filter((n) => n.props?.[H.kind] !== undefined)
-  assert.ok(rowish.length >= 3, 'rows drawn')
-  for (const row of rowish) {
-    assert.equal(row.tag, 'button', tp.keyOf(row) + ' is a button')
-    assert.notEqual(Number(row.props.tabIndex ?? 0), -1, tp.keyOf(row) + ' tabIndex')
-  }
+caseTest('SPS-KEY-EP-01', 'roving tabindex', 'main is a native <button>; the Project rows are tree items with a roving tabindex: exactly one has tabIndex 0, every other -1 (changed for the tree, 2026-12-21: no longer native buttons)', async (c) => {
+  const tp = await readyPage(c, [project('a', 'Alpha'), project('b', 'Beta'), project('s', 'Booting', { projectSessionStatus: PROJECT_STATUS.starting })])
+  assert.equal(tp.mainRow().tag, 'button', 'main is a button')
+  const items = tp.rows().filter((r) => r.props[H.kind] !== KIND.main)
+  assert.equal(items.length, 3, 'rows drawn')
+  for (const row of items) assert.equal(row.props.role, TREE_DOM.item, tp.keyOf(row) + ' is a tree item')
+  const tabbable = items.filter((r) => Number(r.props.tabIndex) === 0)
+  assert.equal(tabbable.length, 1, 'one row in the tab order: ' + show(items.map((r) => r.props.tabIndex)))
+  for (const row of items.filter((r) => r !== tabbable[0])) assert.equal(Number(row.props.tabIndex), -1, tp.keyOf(row) + ' tabIndex')
 })
 
 // ------------------------------------------------------------------------------------------------ B: syncProjects from frames

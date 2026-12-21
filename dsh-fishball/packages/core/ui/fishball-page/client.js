@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button, Tooltip, StateDot, FishLogo, FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconSettingsOutlineRegular, IconRefreshOutlineRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Tooltip, StateDot, FishLogo, FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconSettingsOutlineRegular, IconRefreshOutlineRegular, IconTriangleRightFillRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
     const PAGE = Object.freeze({
       name: 'fishball-page', route: 'api/fishball/session', read: 'GET', ensure: 'POST',
       requestFailed: 'FISHBALL_SESSION_REQUEST_FAILED', invalidSession: 'FISHBALL_SESSION_INVALID',
@@ -221,8 +221,6 @@ window.__ModuleLoader__.load({
       pageStream: 'fishballPageStream', topic: 'fishball-taskboard', projects: 'projects',
       /** Taskboard's Project session states (src/constants/projects.js PROJECT.session.status). */
       status: Object.freeze({ active: 'active', starting: 'starting', startFailed: 'start-failed' }),
-      /** Taskboard's Project path separator (PROJECT.separator). */
-      pathSeparator: '/',
       /**
        * Core's last-message-time projection (src/session/activity.js SESSION_ACTIVITY.key), read
        * from DSH's session list (`projectionsBySession`: only it carries each read's state). `loaded`:
@@ -237,8 +235,7 @@ window.__ModuleLoader__.load({
       /** Row kinds and states (`data-fishball-session-kind`, `data-fishball-session-state`). */
       kind: Object.freeze({ main: 'main', project: 'project' }),
       unavailable: 'unavailable',
-      /** Same names that even their full paths cannot tell apart are told apart by the id's tail. */
-      shortIdChars: 8,
+      /** A rail row's accessible name: its title, then its state word. */
       nameJoin: ' · ',
       /** Calendar days back that still show a weekday; older times show a date (the design's 周四). */
       weekdayDays: 6,
@@ -253,12 +250,92 @@ window.__ModuleLoader__.load({
         root: 'fishball-sessions', head: 'fishball-sessions-head', main: 'fishball-sessions-main', list: 'fishball-sessions-list',
         row: 'fishball-session', icon: 'fishball-session-icon', name: 'fishball-session-name', meta: 'fishball-session-meta',
         empty: 'fishball-sessions-empty',
+        // The tree (TREE).
+        treeRow: 'fishball-tree-row', lines: 'fishball-tree-lines', line: 'fishball-tree-line', hook: 'fishball-tree-hook',
+        lane: 'fishball-tree-lane', twistie: 'fishball-tree-twistie', seat: 'fishball-tree-seat', face: 'fishball-tree-face',
+        activity: 'fishball-tree-activity', wait: 'fishball-tree-wait', held: 'fishball-tree-held', heldRun: 'fishball-tree-held-run',
+        heldCount: 'fishball-tree-held-count', badge: 'fishball-tree-badge',
       }),
       hook: Object.freeze({
         root: 'data-fishball-sessions', kind: 'data-fishball-session-kind', session: 'data-fishball-session', project: 'data-fishball-project',
         state: 'data-fishball-session-state', time: 'data-fishball-session-time', empty: 'data-fishball-sessions-empty',
+        // The tree (TREE).
+        step: 'data-fishball-tree-step', level: 'data-fishball-session-level', signal: 'data-fishball-session-signal',
+        lane: 'data-fishball-session-lane', unread: 'data-fishball-session-unread', twistie: 'data-fishball-twistie',
+        waiting: 'data-fishball-session-waiting', held: 'data-fishball-session-held', heldRunning: 'data-fishball-held-running',
+        heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside', lines: 'data-fishball-tree-lines',
+        line: 'data-fishball-tree-line', hookLine: 'data-fishball-tree-hook', icon: 'data-fishball-session-icon',
+        preset: 'data-fishball-preset', badge: 'data-fishball-session-badge', seatBadge: 'data-fishball-seat-badge', dotState: 'data-state',
       }),
       view: Object.freeze({ list: 'list', rail: 'rail' }),
+      /** A time that is a visible descendant's message (an expanded row's branch time), not the row's own. */
+      inherited: 'inherited',
+      /** A Project row with no session of its own, shown for a descendant's (pressing it only folds or unfolds). */
+      groupKind: 'group',
+      twistie: Object.freeze({ open: 'open', closed: 'closed', none: 'none' }),
+      /** The four icon looks (iconLookOf): a drawn glyph and/or a palette colour over the built-in glyph. */
+      icon: Object.freeze({ drawnColor: 'drawn-color', drawn: 'drawn', color: 'color', preset: 'preset' }),
+    })
+    /**
+     * The sidebar's Project tree, scheme 2 "hanging lines" (docs/design/sidebar-project-tree-v2, approved
+     * by the owner 2026-12-21; its README is the rule book this follows): the Project sessions list drawn as
+     * a tree in place, every child hung from its parent's triangle by one neutral line, each session's own
+     * state in one leading column, and siblings ordered by their whole branch's last message.
+     */
+    const TREE = Object.freeze({
+      /** The forest's root key: Home (`parent_project_id` null) and Default's children share the first level. */
+      home: '',
+      /**
+       * Indent: one step for every level on screen, as wide as the budget allows for the deepest visible
+       * level (12px down to four levels, then 9, 7, 6, 5 and from nine levels on 4px), so the deepest name
+       * never gives up more than the budget whatever the depth.
+       */
+      indentBudgetPx: 36, stepMaxPx: 12, stepMinPx: 4,
+      /**
+       * Row geometry, px: start padding, the state lane (the same column at every level), the triangle
+       * column and its gap; the triangle at DSH's workspace-tree size, its visible edge, and where a parent's
+       * line drops under it (a hook ends 1px short of a triangle, so a 5px step still leaves a 4px corner).
+       * Rows keep the list's 36px height and 2px gap: the lines run through the gap and join.
+       */
+      padPx: 4, lanePx: 12, twistiePx: 10, twistieGapPx: 2, triPx: 14, triEdgePx: 3, dropInsetPx: 3,
+      rowPx: 36, gapPx: 2, elbowRadiusPx: 6, elbowEndGapPx: 2, hookShortPx: 1,
+      /** Icon seat: a palette tile, or a bare glyph centred in it; the rail's are larger, as its other icons. */
+      seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18,
+      /** The spinner a folded row shows for a hidden running session. */
+      heldSpinPx: 12,
+      /** A session counts as active for this long after its last message (owner, 2026-12-21). */
+      activeWindowMs: 24 * 60 * 60 * 1000,
+      /** A changed icon fades in (the design's redraw). */
+      iconFadeMs: 180,
+      /** Hover: this share of main's theme colour mixed into the row's own background (no second layer). */
+      hoverMixPercent: 30,
+      /** DSH StateDot states: what each session signal draws. */
+      signal: Object.freeze({ waiting: 'warning', running: 'ongoing', unread: 'done', failed: 'error' }),
+      /** Which signal is most urgent in a branch (a folded row's count, the rail badge): what needs the owner first. */
+      urgency: Object.freeze({ warning: 4, error: 3, done: 2, ongoing: 1 }),
+      /**
+       * DSH's own words for a session's state (dsh-client-ui-workspace `workspace` dictionary): `compact` the
+       * trailing word of a session waiting for the owner by its pending kind (DSH shows only these kinds),
+       * `spoken` what a screen reader hears for each signal.
+       */
+      words: Object.freeze({
+        namespace: 'workspace',
+        compact: Object.freeze({ approval: 'status.compact.approval', 'plan-review': 'status.compact.planReview', question: 'status.compact.answer' }),
+        waiting: Object.freeze({ approval: 'status.waitingApproval', 'plan-review': 'status.planReview', question: 'status.waitingAnswer' }),
+        spoken: Object.freeze({ ongoing: 'status.running', done: 'status.unread', error: 'status.failed' }),
+      }),
+      /** The page's own hold (rule "上浮"): the native events that mark the pointer or the keyboard inside the list. */
+      event: Object.freeze({ enter: 'pointerenter', leave: 'pointerleave', focusIn: 'focusin', focusOut: 'focusout', key: 'keydown' }),
+      /** role=tree keys (the design's keyboard rules). */
+      key: Object.freeze({ down: 'ArrowDown', up: 'ArrowUp', right: 'ArrowRight', left: 'ArrowLeft', home: 'Home', end: 'End', enter: 'Enter', space: ' ' }),
+      role: Object.freeze({ tree: 'tree', item: 'treeitem' }),
+      tabbable: 0, untabbable: -1,
+      /** The list's custom properties: main's theme colour, a row's own background, a row's content start, the line colour. */
+      var: Object.freeze({ theme: '--fishball-theme', rowBg: '--fishball-row-bg', start: '--fishball-tree-start', line: '--fishball-tree-line' }),
+      /** The rail badge's centre on the 24px seat (a dot; the spinner's sits 1px in), where the face is cut around it. */
+      badgeCut: Object.freeze({ dot: 'circle at 24px 1px,transparent 6.5px,#000 7px', spinner: 'circle at 23px 2px,transparent 7.5px,#000 8px' }),
+      /** Narrow lists give up the time before the name (the 240px drawer), first on a folded row that shows what it hides. */
+      narrow: Object.freeze({ heldPx: 230, allPx: 200 }),
     })
     /** The count of live page-copy substitutions (see mountLanguageSwaps). */
     const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
@@ -420,6 +497,8 @@ window.__ModuleLoader__.load({
         flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
       }),
       box: Object.freeze({ width: 24, height: 24 }),
+      /** A built-in icon drawn as a drawn-icon shape (the sidebar's iconLookOf): one path in the seat's colour. */
+      presetShape: Object.freeze({ tag: 'path', paint: Object.freeze({ fill: 'currentColor', stroke: 'none' }) }),
       /** Root hooks for the Project sender name/icon (inherited by the shared Fishball row seat). */
       senderAttr: 'data-fishball-sender-name',
       iconAttr: 'data-fishball-project-icon',
@@ -660,12 +739,15 @@ window.__ModuleLoader__.load({
         settings: 'Settings',
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
         sessions: 'Project sessions', main: 'Main session', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
+        // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
+        inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects', listJoin: ', ',
         // A row's state word; the main row's long status stays its live region's text (navStatus).
         state: { starting: 'Starting', 'start-failed': 'Start failed', unavailable: 'Unavailable', failed: 'Unavailable', pending: 'Preparing' },
         starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
       zh: {
         settings: '设置',
         sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
+        inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话', listJoin: '，',
         state: { starting: '启动中', 'start-failed': '启动失败', unavailable: '不可用', failed: '不可用', pending: '准备中' },
         starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
     })
@@ -2980,20 +3062,170 @@ window.__ModuleLoader__.load({
     /** A non-blank string. */
     const filled = value => typeof value === 'string' && value.trim() !== ''
     /**
-     * The Projects that get a row in the Project sessions list (README "界面约定"): a bound session
-     * that opens (`active`, running or idle alike), or one still starting or that failed to start
-     * (drawn disabled). Never Default (main is its root session), an archived Project, a Project
-     * without a session (legacy) or a session state this list does not know.
+     * A Project's own session state when it has a session this list draws (README "结构"): one that
+     * opens (`active`), or one still starting or that failed to start (drawn disabled); else null, and the
+     * Project shows only as a grouping row above a descendant's session, if at all.
      */
-    function sessionRowsOf(projects) {
-      const states = Object.values(SIDEBAR.status)
-      return projects.filter(project => project !== null && typeof project === 'object' && filled(project.id) && project.id !== PROJECT.defaultId
-        && project.archived !== true && filled(project.projectSessionId) && states.includes(project.projectSessionStatus))
-        .map(project => Object.freeze({
-          projectId: project.id, sessionId: project.projectSessionId, status: project.projectSessionStatus, icon: projectIconOf(project.icon),
-          name: typeof project.name === 'string' ? project.name : '',
-          path: filled(project.project_path) ? project.project_path : String(project.name ?? ''),
-        }))
+    const sessionStateOf = project => (filled(project.projectSessionId) && Object.values(SIDEBAR.status).includes(project.projectSessionStatus) ? project.projectSessionStatus : null)
+    /**
+     * The Project forest of the board's records (README "结构"): first level = Home's and Default's
+     * children (Default itself is the main session's row); an archived Project is hidden with its whole
+     * subtree; a Project shows when it has a session or a shown descendant. Walked from Home only, so a
+     * record whose parent chain never reaches it (none from the board) shows nowhere and no cycle loops.
+     * `children(key)` lists the shown children in board order; `record(id)`, `parentOf(id)`.
+     */
+    function projectForest(projects) {
+      const records = new Map((projects ?? []).filter(project => project !== null && typeof project === 'object' && filled(project.id)).map(project => [project.id, project]))
+      const parentOf = id => {
+        const parent = records.get(id)?.parent_project_id
+        return filled(parent) && parent !== PROJECT.defaultId && records.has(parent) ? parent : TREE.home
+      }
+      const kids = new Map()
+      for (const id of records.keys()) {
+        if (id === PROJECT.defaultId) continue
+        const key = parentOf(id)
+        kids.set(key, [...(kids.get(key) ?? []), id])
+      }
+      const shown = new Map()
+      const visit = key => (kids.get(key) ?? []).filter(id => {
+        if (records.get(id).archived === true) return false
+        const own = visit(id)
+        shown.set(id, own)
+        return own.length > 0 || sessionStateOf(records.get(id)) !== null
+      })
+      shown.set(TREE.home, visit(TREE.home))
+      return Object.freeze({ children: key => shown.get(key) ?? [], record: id => records.get(id), parentOf, has: id => shown.has(id) && id !== TREE.home })
+    }
+    /** The more urgent of two signals (TREE.urgency), either possibly null. */
+    const urgent = (a, b) => (b !== null && (a === null || TREE.urgency[b] > TREE.urgency[a]) ? b : a)
+    /** The later of two times, either possibly null. */
+    const later = (a, b) => (b !== null && (a === null || b > a) ? b : a)
+    /** A session's pending kind when DSH shows it as waiting for the owner (TREE.words.compact), else null. */
+    const waitingOf = status => (Object.hasOwn(TREE.words.compact, status?.pendingInteraction?.kind ?? '') ? status.pendingInteraction.kind : null)
+    /**
+     * One session's facts, read as DSH's own session rows read them (dsh-client-ui-workspace): running from
+     * the status table, else the session list; `signal` the leading mark by DSH's precedence (waiting, then
+     * running, then an unread reply, red when its run failed); `attention` what asks for the owner
+     * (waiting or unread); `active` (README "折叠"): any signal, a message within TREE.activeWindowMs, or on
+     * screen now. `null` session: a grouping row's empty facts.
+     */
+    function sessionFacts(sessionId, { list, statuses, now, shown }) {
+      if (sessionId === null) return NO_FACTS
+      const status = statuses?.get?.(sessionId)
+      const running = (status?.running ?? list?.byId?.[sessionId]?.running) === true
+      const waiting = waitingOf(status)
+      const unread = status?.completionUnread === true
+      const attention = waiting !== null ? TREE.signal.waiting : unread ? (status.completionFailed === true ? TREE.signal.failed : TREE.signal.unread) : null
+      const signal = waiting !== null ? attention : running ? TREE.signal.running : attention
+      const at = activityOf(list, sessionId)
+      const current = sessionId === shown
+      return Object.freeze({ at, waiting, unread, running, attention, signal, current,
+        active: signal !== null || current || (at !== null && now - at < TREE.activeWindowMs) })
+    }
+    const NO_FACTS = Object.freeze({ at: null, waiting: null, unread: false, running: false, attention: null, signal: null, current: false, active: false })
+    /**
+     * What a branch holds (the Project's own session with every descendant's, or the descendants' alone):
+     * its latest message, whether anything is active or on screen, how many sessions run, how many ask for
+     * the owner and the most urgent of those asks.
+     */
+    const EMPTY_BRANCH = Object.freeze({ latest: null, active: false, current: false, running: 0, asks: 0, tone: null })
+    const branchOfFacts = facts => ({ latest: facts.at, active: facts.active, current: facts.current, running: Number(facts.running), asks: Number(facts.attention !== null), tone: facts.attention })
+    const mergeBranches = (a, b) => ({ latest: later(a.latest, b.latest), active: a.active || b.active, current: a.current || b.current,
+      running: a.running + b.running, asks: a.asks + b.asks, tone: urgent(a.tone, b.tone) })
+    /**
+     * The forest with each Project's facts: `facts(id)` its own session's, `below(id)` its descendants'
+     * branch, `branch(id)` both (the time its siblings are sorted by, README "时间与排序"), and `sorted(key)`
+     * the shown children newest branch first, no time last, equal times in board order.
+     */
+    function projectTree(forest, read) {
+      const memo = fn => { const seen = new Map(); return id => { if (!seen.has(id)) seen.set(id, fn(id)); return seen.get(id) } }
+      const facts = memo(id => { const record = forest.record(id); return sessionFacts(sessionStateOf(record) === null ? null : record.projectSessionId, read) })
+      const below = memo(id => forest.children(id).map(child => branch(child)).reduce(mergeBranches, EMPTY_BRANCH))
+      const branch = memo(id => mergeBranches(branchOfFacts(facts(id)), below(id)))
+      const sorted = memo(key => forest.children(key).map((id, index) => ({ id, index, at: branch(id).latest }))
+        .sort((a, b) => Number(a.at === null) - Number(b.at === null) || (b.at ?? 0) - (a.at ?? 0) || a.index - b.index).map(entry => entry.id))
+      const ancestors = id => { const chain = []; for (let up = forest.parentOf(id); up !== TREE.home; up = forest.parentOf(up)) chain.unshift(up); return chain }
+      return Object.freeze({ ...forest, facts, below, branch, sorted, ancestors })
+    }
+    /** The indent step of a tree whose deepest visible row is at `deepest` (0 = first level): TREE's budget shared by its levels, within bounds. */
+    const stepFor = deepest => (deepest < 1 ? TREE.stepMaxPx : Math.max(TREE.stepMinPx, Math.min(TREE.stepMaxPx, Math.floor(TREE.indentBudgetPx / deepest))))
+    /**
+     * Every visible row, depth first: `order(key)` gives a parent's children in their shown order,
+     * `isOpen(id)` whether a parent is unfolded. `rails[k]` says whether the ancestor at level k still has
+     * siblings below this row, i.e. whether its parent's line keeps running through it.
+     */
+    function treeRows(tree, order, isOpen) {
+      const rows = []
+      const walk = (key, level, rails) => {
+        const ids = order(key)
+        ids.forEach((id, index) => {
+          const has = tree.children(id).length > 0
+          const open = has && isOpen(id)
+          const last = index === ids.length - 1
+          rows.push(Object.freeze({ id, level, has, open, last, rails, rank: index }))
+          if (open) walk(id, level + 1, [...rails, !last])
+        })
+      }
+      walk(TREE.home, 0, [])
+      return rows
+    }
+    /** Every shown Project record of the tree, depth first (folded branches included). */
+    function recordsOf(tree) {
+      const records = []
+      const walk = key => { for (const id of tree.children(key)) { records.push(tree.record(id)); walk(id) } }
+      walk(TREE.home)
+      return records
+    }
+    /** Where a row's own content starts at `level` (after the lane and the level's indent), px. */
+    const startOf = (level, step) => TREE.padPx + TREE.lanePx + level * step
+    /**
+     * A tree row's lines as `{hook, style}` boxes in the row's own box (README "连线"): the lines of the
+     * ancestors that still have siblings below it, its own hook from its parent's line (a corner into its
+     * triangle, or across the empty triangle column to its icon), the parent's line on past it unless it
+     * is the last child, and, when open, the start of its own line under its triangle. Every line runs
+     * through the gap between rows, so the lines of consecutive rows join.
+     */
+    function treeLines(row, step) {
+      const half = TREE.gapPx / 2
+      const mid = TREE.rowPx / 2
+      const drop = level => startOf(level, step) + TREE.dropInsetPx
+      const line = (left, top) => ({ hook: false, style: { left, top, bottom: -half } })
+      const lines = []
+      for (let level = 0; level < row.level - 1; level += 1) if (row.rails[level + 1]) lines.push(line(drop(level), -half))
+      if (row.level > 0) {
+        const x = drop(row.level - 1)
+        const end = startOf(row.level, step) + (row.has ? TREE.triEdgePx - TREE.hookShortPx : TREE.twistiePx + TREE.twistieGapPx - TREE.elbowEndGapPx)
+        lines.push({ hook: true, style: { left: x, top: -half, height: mid + half, width: end - x, borderEndStartRadius: Math.min(TREE.elbowRadiusPx, end - x) } })
+        if (!row.last) lines.push(line(x, mid))
+      }
+      if (row.open) lines.push(line(drop(row.level), mid + TREE.triPx / 2))
+      return lines
+    }
+    /** Each built-in icon (PROJECT.shapes) as a drawn icon, so one view draws it alone or on a palette tile. */
+    const PRESET_ICONS = Object.freeze(Object.fromEntries(PROJECT_ICONS.map(id => [id, Object.freeze({
+      viewBox: Object.freeze([0, 0, PROJECT.box.width, PROJECT.box.height]),
+      shapes: Object.freeze([Object.freeze({ tag: PROJECT.presetShape.tag, attrs: Object.freeze({ d: PROJECT.shapes[id], ...PROJECT.presetShape.paint }) })]),
+    })])))
+    /**
+     * A Project's icon look (README "自定义图标"; contract amenities/taskboard/docs/project-icon.md), read
+     * through the shared drawn-icon checks: drawn + colour = the palette tile (`seat`) with the drawn glyph
+     * in its ink; drawn only = the drawn glyph (`glyph`), no tile; colour only = the tile with the built-in
+     * glyph; neither = the built-in glyph. `key` changes with any of drawnIcon, iconColor, iconRevision or
+     * the built-in icon, so the face redraws and fades in.
+     */
+    function iconLookOf(record, seat, glyph) {
+      const drawn = drawnIconOf(record)
+      const color = drawnColorOf(record)
+      const preset = drawn === null ? projectIconOf(record.icon) : undefined
+      const icon = drawn ?? Object.freeze({ ...PRESET_ICONS[preset], color, revision: DRAWN_ICON.noRevision })
+      const I = SIDEBAR.icon
+      const kind = drawn !== null ? (color !== null ? I.drawnColor : I.drawn) : (color !== null ? I.color : I.preset)
+      return Object.freeze({ icon, kind, preset, size: color !== null ? seat : glyph, key: kind + ':' + drawnKey(icon) + ':' + (preset ?? '') })
+    }
+    /** The icon's fade on a redraw (TREE.iconFadeMs), through Web Animations as floatIn; returns its stopper. */
+    function fadeIn(element) {
+      const animation = element?.animate?.(FLOAT_IN.fade, { duration: TREE.iconFadeMs, easing: SURFACE.fadeEasing })
+      return () => animation?.cancel()
     }
     /** A session's last message time from DSH's session list (core's projection), or null. */
     function activityOf(list, sessionId) {
@@ -3007,32 +3239,6 @@ window.__ModuleLoader__.load({
     const activityKnown = (list, sessionId) => {
       const projection = list?.projectionsBySession?.[sessionId]
       return Object.hasOwn(projection?.values ?? {}, SIDEBAR.activityKey) || SIDEBAR.loaded.includes(projection?.state)
-    }
-    /**
-     * Rows newest message first. A row without a time is never given one: it goes after every row
-     * with a time; equal times, and the rows without one, keep the board's order.
-     */
-    function byActivity(rows, timeOf) {
-      return rows.map((row, index) => ({ row, index, at: timeOf(row.sessionId) }))
-        .sort((a, b) => Number(a.at === null) - Number(b.at === null) || (b.at ?? 0) - (a.at ?? 0) || a.index - b.index)
-        .map(entry => entry.row)
-    }
-    /**
-     * Each row's shown name by session id: its Project name, or, where another row has the same
-     * name, the shortest tail of its path that no such row shares; a name even the full paths
-     * cannot tell apart gets its Project id's tail.
-     */
-    function shownNamesOf(rows) {
-      const tail = (row, depth) => row.path.split(SIDEBAR.pathSeparator).slice(-depth).join(SIDEBAR.pathSeparator)
-      return new Map(rows.map(row => {
-        const same = rows.filter(other => other !== row && other.name === row.name)
-        if (same.length === 0) return [row.sessionId, row.name]
-        const depths = row.path.split(SIDEBAR.pathSeparator).length
-        for (let depth = 2; depth <= depths; depth += 1) {
-          if (same.every(other => tail(other, depth) !== tail(row, depth))) return [row.sessionId, tail(row, depth)]
-        }
-        return [row.sessionId, row.path + SIDEBAR.nameJoin + row.projectId.slice(-SIDEBAR.shortIdChars)]
-      }))
     }
     /** The local midnight `daysBack` days before `ms`'s day, in epoch ms. */
     function startOfDay(ms, daysBack = 0) {
@@ -3101,35 +3307,90 @@ window.__ModuleLoader__.load({
       ]
     }
 
-    /** The list's style rules (mountStyles), DSH's sidebar geometry as fishball-ui's target list draws it. */
+    /** The list's style rules (mountStyles), DSH's sidebar geometry as fishball-ui's target list draws it, and the tree (TREE). */
     function sessionRules() {
       const C = SIDEBAR.css
-      const rail = `.${C.root}[${SIDEBAR.hook.root}="${SIDEBAR.view.rail}"]`
+      const H = SIDEBAR.hook
+      const V = TREE.var
+      const rail = `.${C.root}[${H.root}="${SIDEBAR.view.rail}"]`
+      const disabled = `:is(:disabled,[aria-disabled="true"])`
+      const spinner = `[${H.dotState}="${TREE.signal.running}"]`
       return [
         // The lower half of the sidebar: it fills the foot's actions region above Settings
-        // (sessionFootRules) and scrolls its Project rows on its own.
-        `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3)}`,
+        // (sessionFootRules) and scrolls its Project rows on its own. The line is a neutral grey at every
+        // level: a Project's colour marks identity only (amenities/taskboard/docs/project-icon.md).
+        `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3);${V.line}:color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent)}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
         `.${C.main}{display:flex;align-items:center;gap:2px;flex:none;min-width:0}`,
         `${rail} .${C.main}{flex-direction:column}`,
-        `.${C.list}{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:2px 0 0;padding:0 0 8px;list-style:none}`,
+        `.${C.list}{display:flex;flex-direction:column;gap:${TREE.gapPx}px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:2px 0 0;padding:0 0 8px;list-style:none}`,
         `${rail} .${C.list}{align-items:center}`,
-        `.${C.row}{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:36px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
+        `.${C.row}{${V.rowBg}:transparent;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:${TREE.rowPx}px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:var(${V.rowBg});color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
         `${rail} .${C.row}{width:36px;height:36px;padding:0;justify-content:center}`,
-        `.${C.row}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}`,
+        // Hover: the row's own background with main's theme colour mixed in, never a second layer.
+        `@media (hover:hover){.${C.row}:hover:not(${disabled}){background:color-mix(in srgb,var(${V.theme}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}}`,
         `.${C.row}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}`,
         // The current row: its fill, bold name and accent, beside aria-current.
-        `.${C.row}[aria-current="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-weight:600}`,
-        `.${C.row}:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}`,
+        `.${C.row}[aria-current="true"]{${V.rowBg}:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-weight:600}`,
+        `.${C.row}${disabled}{cursor:default;color:var(--dsw-alias-label-tertiary)}`,
         `.${C.icon}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
         `.${C.row}[aria-current="true"] .${C.icon}{color:inherit}`,
         // A long, RTL or Unicode name is cut visually; its full path stays its title.
         `.${C.name}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
         `.${C.meta}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
-        `.${C.row}[${SIDEBAR.hook.state}="${SIDEBAR.unavailable}"] .${C.meta}{color:var(--dsw-alias-state-error-primary)}`,
+        `.${C.row}[${H.state}="${SIDEBAR.unavailable}"] .${C.meta}{color:var(--dsw-alias-state-error-primary)}`,
         `.${C.empty}{margin:0;padding:6px 8px 6px 32px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
+        // Tree rows: [state lane][indent][triangle][gap][seat][name][time]; the start padding (set inline) is
+        // the lane plus the level's indent.
+        `.${C.list}[role="${TREE.role.tree}"]{container-type:inline-size}`,
+        `.${C.treeRow}{position:relative;gap:0;height:${TREE.rowPx}px;padding-inline-start:var(${V.start})}`,
+        `.${C.lines}{position:absolute;inset:0;pointer-events:none}`,
+        `.${C.line}{position:absolute;width:0;border-inline-start:1px solid var(${V.line})}`,
+        `.${C.hook}{position:absolute;box-sizing:border-box;border-inline-start:1px solid var(${V.line});border-block-end:1px solid var(${V.line})}`,
+        // The state lane: DSH's leading status cell at the same x on every level. Running reads as a solid
+        // mark (owner, 2026-12-21): DSH's loader with a 2px stroke, one step dimmer than the label colour,
+        // where DSH's own 1px tertiary ring reads as an empty circle beside the dots. Marked important to
+        // outrank the custom properties StateDot writes inline.
+        `.${C.lane}{position:absolute;inset-inline-start:${TREE.padPx}px;top:0;bottom:0;width:${TREE.lanePx}px;display:inline-flex;align-items:center;justify-content:center;pointer-events:none}`,
+        `:is(.${C.lane},.${C.heldRun},.${C.badge}) ${spinner}{color:var(--dsw-alias-label-secondary);--dsh-state-dot-stroke:2px!important;--dsh-state-dot-inset:1px!important}`,
+        // The triangle: DSH's workspace-tree triangle, a quarter turn when open; its hit area reaches past
+        // the glyph without moving the layout. A folded branch holding the open session wears DSH's active tint.
+        `.${C.twistie}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:${TREE.twistiePx}px;height:20px;margin-inline-end:${TREE.twistieGapPx}px;color:var(--dsw-alias-label-tertiary)}`,
+        `.${C.twistie} svg{flex:none;transition:transform 150ms var(--ds-ease-in-out)}`,
+        `.${C.twistie}:not([${H.twistie}="${SIDEBAR.twistie.none}"]){cursor:pointer}`,
+        `.${C.twistie}:not([${H.twistie}="${SIDEBAR.twistie.none}"])::before{content:"";position:absolute;inset:-8px -8px -8px -10px}`,
+        `.${C.twistie}[${H.twistie}="${SIDEBAR.twistie.open}"] svg{transform:rotate(90deg)}`,
+        `@media (hover:hover){.${C.twistie}:not([${H.twistie}="${SIDEBAR.twistie.none}"]):hover{color:var(--dsw-alias-label-primary)}}`,
+        `.${C.row}[${H.currentInside}] .${C.twistie}{color:var(--dsw-alias-state-business-primary)}`,
+        // The icon seat: the palette tile or a bare glyph centred in it, so every name starts at one place.
+        `.${C.seat}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:8px}`,
+        `${rail} .${C.seat}{margin:0}`,
+        `.${C.face}{display:inline-flex;align-items:center;justify-content:center;line-height:0}`,
+        // Unread: the name in bold (the lane holds the dot), and the time when it is the row's own.
+        `.${C.row}[${H.unread}] .${C.name}{font-weight:600}`,
+        `.${C.activity}{flex:none;display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}`,
+        `.${C.row}[${H.unread}] [${H.time}]:not([${H.time}="${SIDEBAR.inherited}"]){color:var(--dsw-alias-label-primary);font-weight:600}`,
+        `[${H.time}="${SIDEBAR.inherited}"]{color:var(--dsw-alias-label-caption)}`,
+        `.${C.wait}{color:var(--dsw-alias-state-warn-primary);font-weight:600}`,
+        `.${C.row}[aria-current="true"] .${C.activity}{color:inherit}`,
+        // What a folded branch hides: a spinner while a hidden session runs, and how many ask for the owner.
+        `.${C.heldRun}{display:inline-flex;line-height:0}`,
+        `.${C.heldCount}{--fishball-tone:var(--dsw-alias-state-success-primary);display:inline-flex;align-items:center;gap:4px;height:16px;padding:0 6px;border-radius:8px;box-sizing:border-box;font:600 11px/16px var(--dsw-font-family);color:var(--fishball-tone);background:color-mix(in srgb,var(--fishball-tone) 14%,transparent)}`,
+        `.${C.heldCount}::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}`,
+        `.${C.heldCount}[${H.dotState}="${TREE.signal.waiting}"]{--fishball-tone:var(--dsw-alias-state-warn-primary)}`,
+        `.${C.heldCount}[${H.dotState}="${TREE.signal.failed}"]{--fishball-tone:var(--dsw-alias-state-error-primary)}`,
+        // The rail: each icon's corner badge (the rail has no time column), the face cut around it so nothing
+        // shows behind it on any fill; a first-level icon whose branch holds the open session wears DSH's fill.
+        `.${C.badge}{position:absolute;top:-4px;right:-5px;display:inline-flex;line-height:0}`,
+        `${rail} .${C.face}{width:${TREE.railSeatPx}px;height:${TREE.railSeatPx}px}`,
+        `.${C.seat}[${H.seatBadge}] .${C.face}{-webkit-mask:radial-gradient(${TREE.badgeCut.dot});mask:radial-gradient(${TREE.badgeCut.dot})}`,
+        `.${C.seat}[${H.seatBadge}="${TREE.signal.running}"] .${C.face}{-webkit-mask:radial-gradient(${TREE.badgeCut.spinner});mask:radial-gradient(${TREE.badgeCut.spinner})}`,
+        `${rail} .${C.row}[${H.currentInside}]:not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}`,
+        `@container (max-width:${TREE.narrow.heldPx}px){[${H.held}]~[${H.time}]{display:none}}`,
+        `@container (max-width:${TREE.narrow.allPx}px){.${C.treeRow} [${H.time}]{display:none}}`,
+        `@media ${SURFACE.reducedQuery}{.${C.twistie} svg{transition:none}}`,
       ]
     }
 
@@ -3287,6 +3548,12 @@ window.__ModuleLoader__.load({
         own(unopened.clear)
         // DSH's session list, for the rows' last message times; stable, so React subscribes once.
         const sessionList = { subscribe: listener => ctx.sessions.list.subscribe(listener), get: () => ctx.sessions.list.getSnapshot() }
+        // DSH's session status table (running, waiting, unread) for the tree's state lane; stable likewise.
+        const sessionStatus = { subscribe: listener => ctx.uiSession.sessionStatus.subscribe(listener), get: () => ctx.uiSession.sessionStatus.getSnapshot() }
+        // The tree's manual folds (README "折叠"): Project id -> {expanded, basis}, page memory only (never
+        // persisted), held here so a remount (rail <-> wide column, drawer) keeps them.
+        const folds = createCell(new Map())
+        own(folds.clear)
         own(mountRemovals(ctx))
         own(mountFrameGuard())
         const drawerBar = createCell(false)
@@ -3309,43 +3576,109 @@ window.__ModuleLoader__.load({
           return railTooltip(narrow, wide, label, button, { shortcutKeys })
         }
         /**
-         * One row of the Project sessions list (SIDEBAR), main or Project, drawn as fishball-ui's
-         * target rows: in the wide column its icon, name and time or state word, with its full name
-         * as title; in the rail its icon alone, named by `title` and its state word (`stateText`,
-         * aria-label) in DSH's Tooltip, so a disabled or unavailable row says why there too.
-         * `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
+         * One row of the Project sessions list (SIDEBAR) drawn as a native button: the main session,
+         * and in the rail each first-level Project. In the wide column: the state lane, an empty
+         * triangle column (so main's icon and name line up with the tree's first level), the icon, name
+         * and time or state word, with its full name as title; in the rail its icon alone, with its
+         * branch's most urgent state on the corner (`badge`), named by `title` and its state word
+         * (`stateText`, aria-label) in DSH's Tooltip, so a disabled or unavailable row says why there
+         * too. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function SessionRow({ wide, kind, sessionId, projectId, name, title, stateText, icon, current, meta, state, disabled, navKind, navDrawn, rowRef, onClick }) {
+        function SessionRow({ wide, kind, sessionId, projectId, name, title, stateText, icon, current, meta, state, disabled, navKind, navDrawn, rowRef, onClick, signal, unread, currentInside, badge, spoken }) {
           const narrow = useNarrow()
           const { hook, css } = SIDEBAR
           const label = stateText === undefined ? title : title + SIDEBAR.nameJoin + stateText
           const row = h('button', {
-            ref: rowRef, type: 'button', className: css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : label,
+            ref: rowRef, type: 'button', className: wide ? css.row + ' ' + css.treeRow : css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : label,
             'aria-current': current ? 'true' : undefined, [hook.kind]: kind, [hook.session]: sessionId ?? undefined, [hook.project]: projectId,
             [hook.state]: state, [PAGE.navKind]: navKind, [DRAWN.navAttr]: navDrawn,
+            [hook.signal]: signal ?? undefined, [hook.unread]: unread ? '' : undefined, [hook.currentInside]: currentInside ? '' : undefined,
+            style: wide ? { [TREE.var.start]: startOf(0, TREE.stepMaxPx) + 'px' } : undefined,
           },
-          h('span', { className: css.icon, 'aria-hidden': 'true' }, icon),
+          wide ? h(Lane, { signal }) : null,
+          wide ? h(Twistie, { state: SIDEBAR.twistie.none }) : null,
+          h(Seat, { size: wide ? TREE.seatPx : TREE.railSeatPx, badge }, icon),
           wide ? h('span', { className: css.name }, name) : null,
-          wide ? meta : null)
+          wide ? meta : null,
+          wide && spoken ? h('span', { className: PAGE.css.hidden }, spoken) : null)
           return railTooltip(narrow, wide, label, row)
         }
-        /** A row's trailing time (a `time` element) or state word, or null. */
-        function rowMeta(text, at, now, state) {
-          if (state !== undefined) return h('span', { className: SIDEBAR.css.meta }, text.state[state])
+        /** A state word in place of the time (starting, start failed, unavailable). */
+        const stateWord = (text, state) => h('span', { className: SIDEBAR.css.meta }, text.state[state])
+        /** A row's time (a `time` element), dimmed when it is a visible descendant's message, or null. */
+        function timeOf(text, at, now, inherited) {
           if (at === null) return null
-          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: '' }, activityLabel(at, now, text))
+          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: inherited ? SIDEBAR.inherited : '' }, activityLabel(at, now, text))
         }
-        /** One Project's built-in icon (PROJECT.shapes), as the conversation's avatar seat draws it. */
-        function ProjectGlyph({ icon, size }) {
-          return h('svg', { width: size, height: size, viewBox: `0 0 ${PROJECT.box.width} ${PROJECT.box.height}`, fill: 'currentColor', 'aria-hidden': 'true', focusable: 'false' },
-            h('path', { d: PROJECT.shapes[projectIconOf(icon)] }))
+        /**
+         * The right edge (README "状态"): on a folded row first what it hides (a spinner while a hidden
+         * session runs, the count of hidden sessions that ask for the owner in the most urgent colour),
+         * then DSH's compact word while the row's own session waits for the owner, else the time.
+         */
+        function Activity({ text, words, facts, hidden, time }) {
+          const { css, hook } = SIDEBAR
+          const held = hidden !== null && (hidden.running > 0 || hidden.asks > 0)
+          return h('span', { className: css.activity },
+            held ? h('span', { [hook.held]: '' },
+              hidden.running > 0 ? h('span', { className: css.heldRun, [hook.heldRunning]: '' }, h(StateDot, { state: TREE.signal.running, size: TREE.heldSpinPx })) : null,
+              hidden.asks > 0 ? h('span', { className: css.heldCount, [hook.heldCount]: '', [hook.dotState]: hidden.tone }, String(hidden.asks)) : null) : null,
+            facts.waiting !== null
+              ? h('span', { className: css.wait, [hook.waiting]: facts.waiting }, words(TREE.words.compact[facts.waiting]))
+              : time)
+        }
+        /** What a screen reader hears for a row's marks (the row shows only the marks). */
+        function spokenOf(text, words, facts, hidden) {
+          const said = []
+          if (facts.waiting !== null) said.push(words(TREE.words.waiting[facts.waiting]))
+          else if (facts.signal !== null) said.push(words(TREE.words.spoken[facts.signal]))
+          if (facts.signal !== TREE.signal.running && facts.running) said.push(words(TREE.words.spoken[TREE.signal.running]))
+          if (hidden !== null && hidden.asks > 0) said.push(text.inside(hidden.asks))
+          if (hidden !== null && hidden.running > 0) said.push(text.insideRunning)
+          return said.join(text.listJoin)
+        }
+        /** The state lane: the session's own mark at the row's start, the same place at every level. */
+        function Lane({ signal }) {
+          return h('span', { className: SIDEBAR.css.lane, 'aria-hidden': 'true', [SIDEBAR.hook.lane]: '' }, signal ? h(StateDot, { state: signal }) : null)
+        }
+        /** The triangle: DSH's tree triangle, or its empty column; pressing it only folds or unfolds. */
+        function Twistie({ state, onToggle }) {
+          const shown = state !== SIDEBAR.twistie.none
+          return h('span', {
+            className: SIDEBAR.css.twistie, 'aria-hidden': 'true', [SIDEBAR.hook.twistie]: state,
+            onClick: shown && onToggle ? event => { event.stopPropagation(); onToggle() } : undefined,
+          }, shown ? h(IconTriangleRightFillRegular, { size: TREE.triPx }) : null)
+        }
+        /** The icon seat, with a rail badge on its corner (the face is cut around it, so nothing shows behind it). */
+        function Seat({ size, badge, children }) {
+          const { css, hook } = SIDEBAR
+          return h('span', { className: css.icon + ' ' + css.seat, 'aria-hidden': 'true', style: { width: size, height: size }, [hook.seatBadge]: badge ?? undefined },
+            children,
+            badge ? h('span', { className: css.badge, [hook.badge]: badge }, h(StateDot, { state: badge, size: badge === TREE.signal.running ? TREE.heldSpinPx : undefined })) : null)
+        }
+        /**
+         * An icon face (iconLookOf): the drawn or built-in glyph, on the palette tile with a colour. A new
+         * look (drawn icon, colour, revision or built-in) redraws at once and fades in.
+         */
+        function Face({ look }) {
+          const ref = React.useRef(null)
+          useLiveChange(look.key, () => fadeIn(ref.current))
+          return h('span', { ref, className: SIDEBAR.css.face, [SIDEBAR.hook.icon]: look.kind, [SIDEBAR.hook.preset]: look.preset },
+            h(DrawnIcon, { icon: look.icon, size: look.size }))
+        }
+        /** The lines of a tree row (treeLines) at the tree's step. */
+        function Lines({ row, step }) {
+          const { css, hook } = SIDEBAR
+          return h('span', { className: css.lines, 'aria-hidden': 'true', [hook.lines]: '' },
+            treeLines(row, step).map((line, index) => h('span', {
+              key: index, className: line.hook ? css.hook : css.line, [line.hook ? hook.hookLine : hook.line]: '', style: line.style,
+            })))
         }
         /**
          * The main session's row, always first and never scrolled away: back to the manager's
          * conversation (the "Fishball" entry it replaces), and, while the page is not protected,
          * its status and Retry beside it (in the rail below it).
          */
-        function MainRow({ wide, text, current, at, now }) {
+        function MainRow({ wide, text, words, current, facts, now }) {
           // Every hook runs on every render (no short-circuit between them).
           const lookupFailed = useCell(session.lookupFailed)
           const selectFailed = useCell(session.selectFailed)
@@ -3379,12 +3712,16 @@ window.__ModuleLoader__.load({
             measure: () => parts().filter(painted).map(part => part.getBoundingClientRect()),
             live: settled,
           })
+          const [seat, glyph] = wide ? [TREE.seatPx, TREE.glyphPx] : [TREE.railSeatPx, TREE.railGlyphPx]
           return h('div', { ref: box, className: SIDEBAR.css.main },
             h(SessionRow, {
               wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
               // Main's self-drawn icon (FishballIcon) over the logo theme's mark; the row's hook names its colour key or `glyph`.
               navDrawn: main === null ? undefined : (main.color ?? DRAWN.mode.glyph),
-              icon: h(FishballIcon, { size: wide ? PAGE.icon.wide : PAGE.icon.rail }), meta: status === null ? rowMeta(text, at, now) : null,
+              icon: h('span', { className: SIDEBAR.css.face }, h(FishballIcon, { size: main?.color ? seat : glyph })),
+              meta: status === null ? h(Activity, { text, words, facts, hidden: null, time: timeOf(text, facts.at, now, false) }) : null,
+              signal: facts.signal, unread: facts.unread, spoken: spokenOf(text, words, facts, null),
+              badge: wide ? undefined : (urgent(facts.attention, facts.running ? TREE.signal.running : null) ?? undefined),
               onClick: () => session.back(),
             }),
             status === null ? null : h(React.Fragment, null,
@@ -3398,35 +3735,62 @@ window.__ModuleLoader__.load({
               status.retry ? h(PageControl, { wide, kind: NAV.retry, label: text.retry, Icon: IconRefreshOutlineRegular, onClick: () => session.retry() }) : null))
         }
         /**
-         * One Project session's row. A row that moves up for a new message of its own floats in where
-         * it lands (`floatIn`, none under reduced motion); the rows it passes stay still, and `live`
-         * is false while the times still load, so arriving times only set the first order. Pressing it opens that session through the
-         * page's own approval (openProjectSession); a refused open keeps the current view and marks
-         * this row unavailable until it opens.
+         * One row of the tree (README "规则"): its lines, state lane, triangle, icon, name and right edge.
+         * A row that rises among its siblings floats in where it lands (`floatIn`, none under reduced
+         * motion); the rows it passes stay still, and `live` is false while the times still load. A
+         * grouping row only folds or unfolds; a starting or failed one is disabled; pressing any other
+         * opens its session through the page's own approval (openProject).
          */
-        function ProjectRow({ wide, text, row, name, live, current, at, now, unavailable }) {
+        function TreeRow({ tree, row, step, text, words, live, now, unavailable, tabbable, onToggle }) {
           const ref = React.useRef(null)
-          useLiveChange(at, () => floatIn([ref.current]), { live })
-          const active = row.status === SIDEBAR.status.active
-          const state = !active ? row.status : unavailable ? SIDEBAR.unavailable : undefined
-          return h(SessionRow, {
-            wide, kind: SIDEBAR.kind.project, sessionId: row.sessionId, projectId: row.projectId, name, title: row.path, current,
-            stateText: state === undefined ? undefined : text.state[state],
-            icon: h(ProjectGlyph, { icon: row.icon, size: wide ? PAGE.icon.wide : PAGE.icon.rail }), meta: rowMeta(text, at, now, state), state,
-            disabled: !active, rowRef: ref, onClick: () => openProject(row),
-          })
+          const was = React.useRef(row.rank)
+          useLiveChange(row.rank, () => (row.rank < was.current ? floatIn([ref.current]) : null), { live })
+          React.useEffect(() => { was.current = row.rank })
+          const { hook, css } = SIDEBAR
+          const record = tree.record(row.id)
+          const sessionState = sessionStateOf(record)
+          const grouping = sessionState === null
+          const disabled = !grouping && sessionState !== SIDEBAR.status.active
+          const state = disabled ? sessionState : !grouping && unavailable ? SIDEBAR.unavailable : undefined
+          const facts = tree.facts(row.id)
+          const folded = row.has && !row.open
+          const hidden = folded ? tree.below(row.id) : null
+          const at = row.has ? tree.branch(row.id).latest : facts.at
+          const name = typeof record.name === 'string' ? record.name : ''
+          const toggle = () => onToggle(row.id, row.open)
+          return h('li', {
+            ref, role: TREE.role.item, className: css.row + ' ' + css.treeRow, tabIndex: tabbable ? TREE.tabbable : TREE.untabbable,
+            title: filled(record.project_path) ? record.project_path : name,
+            'aria-level': row.level + 1, 'aria-expanded': row.has ? String(row.open) : undefined,
+            'aria-current': facts.current ? 'true' : undefined, 'aria-disabled': disabled ? 'true' : undefined,
+            [hook.kind]: grouping ? SIDEBAR.groupKind : SIDEBAR.kind.project, [hook.project]: row.id,
+            [hook.session]: grouping ? undefined : record.projectSessionId, [hook.state]: state, [hook.level]: row.level,
+            [hook.signal]: disabled ? undefined : (facts.signal ?? undefined), [hook.unread]: !disabled && facts.unread ? '' : undefined,
+            [hook.currentInside]: folded && hidden.current ? '' : undefined,
+            style: { [TREE.var.start]: startOf(row.level, step) + 'px' },
+            onClick: () => (grouping ? toggle() : disabled ? null : openProject(record)),
+          },
+          h(Lines, { row, step }),
+          disabled ? null : h(Lane, { signal: facts.signal }),
+          h(Twistie, { state: !row.has ? SIDEBAR.twistie.none : row.open ? SIDEBAR.twistie.open : SIDEBAR.twistie.closed, onToggle: toggle }),
+          h(Seat, { size: TREE.seatPx }, h(Face, { look: iconLookOf(record, TREE.seatPx, TREE.glyphPx) })),
+          h('span', { className: css.name }, name),
+          state !== undefined ? h('span', { className: css.activity }, stateWord(text, state))
+            : h(Activity, { text, words, facts, hidden, time: timeOf(text, at, now, row.open && at !== facts.at) }),
+          disabled ? null : h('span', { className: PAGE.css.hidden }, spokenOf(text, words, facts, hidden)))
         }
-        /** Open a Project row's session; a refused or failed open marks the row (`unopened`), a success clears it. */
-        function openProject(row) {
+        /** Open a Project's session; a refused or failed open marks the row (`unopened`), a success clears it. */
+        function openProject(record) {
+          const sessionId = record.projectSessionId
           const settle = (opened) => {
             const next = new Set(unopened.get())
-            if (opened) next.delete(row.sessionId)
-            else next.add(row.sessionId)
+            if (opened) next.delete(sessionId)
+            else next.add(sessionId)
             if (next.size !== unopened.get().size) unopened.set(next)
           }
           let result
           try {
-            result = session.openProjectSession({ projectId: row.projectId, sessionId: row.sessionId, name: row.name, icon: row.icon })
+            result = session.openProjectSession({ projectId: record.id, sessionId, name: typeof record.name === 'string' ? record.name : '', icon: projectIconOf(record.icon) })
           } catch {
             result = false
           }
@@ -3446,11 +3810,161 @@ window.__ModuleLoader__.load({
           return projects
         }
         /**
-         * The Project sessions list (SIDEBAR), in the sidebar's foot above Settings.
+         * Whether the pointer or the keyboard is inside `list` (README "上浮": rows keep their places, their
+         * folds and the step until it leaves). The pointer counts from entering to leaving; the keyboard from
+         * a key inside, or focus entering while the pointer is outside (Tab), until focus leaves the list, so
+         * a mouse click's focus never holds the list after the pointer has gone.
+         */
+        function useHold(list) {
+          const [held, setHeld] = React.useState(false)
+          React.useEffect(() => {
+            if (list === null) return undefined
+            const inside = { pointer: false, keyboard: false }
+            const sync = () => setHeld(inside.pointer || inside.keyboard)
+            const E = TREE.event
+            const on = {
+              [E.enter]: () => { inside.pointer = true; sync() },
+              [E.leave]: () => { inside.pointer = false; sync() },
+              [E.key]: () => { inside.keyboard = true; sync() },
+              [E.focusIn]: () => { if (!inside.pointer) { inside.keyboard = true; sync() } },
+              [E.focusOut]: (event) => { if (!list.contains(event.relatedTarget)) { inside.keyboard = false; sync() } },
+            }
+            for (const [name, listener] of Object.entries(on)) list.addEventListener(name, listener)
+            return () => {
+              for (const [name, listener] of Object.entries(on)) list.removeEventListener(name, listener)
+              setHeld(false)
+            }
+          }, [list])
+          return held
+        }
+        /**
+         * Open or fold state (README "折叠"): a branch with anything active below it opens, else folds; a
+         * manual open or fold (`folds`, page memory only) wins until that branch's activity flips, and is
+         * then dropped for good.
+         */
+        const openOf = (tree, manual) => (id) => {
+          const basis = tree.below(id).active
+          const override = manual.get(id)
+          return override !== undefined && override.basis === basis ? override.expanded : basis
+        }
+        /** Set manual folds (`changes`: [id, expanded] pairs) against each branch's current activity. */
+        function setFolds(tree, changes, held) {
+          const next = new Map(folds.get())
+          for (const [id, expanded] of changes) {
+            next.set(id, { expanded, basis: tree.below(id).active })
+            // A user's own fold shows at once, also while the list is held.
+            held?.open.set(id, expanded)
+          }
+          folds.set(next)
+        }
+        /**
+         * The tree list (README "规则"). While the list is held (useHold) a parent keeps the order and the
+         * folds the owner last saw: rows that arrive join its end, rows that go leave; the newest order,
+         * folds and step apply once at release. The step follows the deepest visible level.
+         */
+        function TreeList({ tree, text, words, live, now, failed, current }) {
+          const [list, setList] = React.useState(null)
+          const held = useHold(list)
+          const [focused, setFocused] = React.useState(null)
+          const manual = useCell(folds)
+          const kept = React.useRef(null)
+          const freshOpen = openOf(tree, manual)
+          const order = held && kept.current ? (key) => {
+            const ids = tree.sorted(key)
+            const stay = (kept.current.order.get(key) ?? []).filter(id => ids.includes(id))
+            return [...stay, ...ids.filter(id => !stay.includes(id))]
+          } : tree.sorted
+          const isOpen = held && kept.current ? (id) => (kept.current.open.has(id) ? kept.current.open.get(id) : freshOpen(id)) : freshOpen
+          const seen = { order: new Map(), open: new Map(), step: TREE.stepMaxPx }
+          const rows = treeRows(tree, (key) => { const ids = order(key); seen.order.set(key, ids); return ids }, (id) => { const open = isOpen(id); seen.open.set(id, open); return open })
+          // The step follows the deepest row drawn, except while held: then it waits too, even for the user's own fold.
+          seen.step = held && kept.current ? kept.current.step : stepFor(Math.max(0, ...rows.map(row => row.level)))
+          React.useLayoutEffect(() => { if (!held || kept.current === null) kept.current = seen })
+          // A manual fold lapses for good once its branch's activity flips (README "折叠").
+          React.useEffect(() => {
+            const stale = [...manual].filter(([id, override]) => !tree.has(id) || override.basis !== tree.below(id).active)
+            if (stale.length === 0) return
+            const next = new Map(manual)
+            for (const [id] of stale) next.delete(id)
+            folds.set(next)
+          })
+          // A session opened from elsewhere (the board, a link) inside folded branches: open its folded ancestors.
+          const currentId = rows.find(row => tree.facts(row.id).current)?.id ?? null
+          const shownProject = current === null ? null : recordsOf(tree).find(record => record.projectSessionId === current)?.id ?? null
+          React.useEffect(() => {
+            if (shownProject === null) return
+            const closed = tree.ancestors(shownProject).filter(id => !isOpen(id))
+            if (closed.length > 0) setFolds(tree, closed.map(id => [id, true]), kept.current)
+          }, [shownProject])
+          const step = seen.step
+          const tabbableId = rows.some(row => row.id === focused) ? focused : currentId ?? rows[0]?.id
+          const toggle = (id, open) => setFolds(tree, [[id, !open]], held ? kept.current : null)
+          const byId = new Map(rows.map(row => [row.id, row]))
+          const onKeyDown = (event) => {
+            const items = Array.from(list?.querySelectorAll(`[role="${TREE.role.item}"]`) ?? [])
+            const at = items.indexOf(document.activeElement)
+            if (at < 0) return
+            const item = items[at]
+            const row = byId.get(item.getAttribute(SIDEBAR.hook.project))
+            if (row === undefined) return
+            const go = (next) => next?.focus()
+            const K = TREE.key
+            const parentItem = () => items.slice(0, at).reverse().find(other => byId.get(other.getAttribute(SIDEBAR.hook.project))?.level === row.level - 1)
+            const keys = {
+              [K.down]: () => go(items[at + 1]), [K.up]: () => go(items[at - 1]), [K.home]: () => go(items[0]), [K.end]: () => go(items.at(-1)),
+              [K.right]: () => (row.has && !row.open ? toggle(row.id, false) : row.open ? go(items[at + 1]) : null),
+              [K.left]: () => (row.open ? toggle(row.id, true) : go(parentItem())),
+              [K.enter]: () => item.click(), [K.space]: () => item.click(),
+            }
+            if (!Object.hasOwn(keys, event.key)) return
+            event.preventDefault()
+            keys[event.key]()
+          }
+          return h('ul', {
+            ref: setList, className: SIDEBAR.css.list, role: TREE.role.tree, 'aria-label': text.sessions, [SIDEBAR.hook.step]: step,
+            onKeyDown, onFocus: (event) => { const id = event.target?.getAttribute?.(SIDEBAR.hook.project); if (id) setFocused(id) },
+          }, rows.map(row => h(TreeRow, {
+            key: row.id, tree, row, step, text, words, live, now, unavailable: failed.has(tree.record(row.id).projectSessionId),
+            tabbable: row.id === tabbableId, onToggle: toggle,
+          })))
+        }
+        /**
+         * The rail (README "窄屏和图标栏"): main and the first-level Projects, each icon with its branch's
+         * most urgent state on its corner. A grouping icon widens the sidebar onto its branch.
+         */
+        function RailList({ tree, text, failed }) {
+          return h('ul', { className: SIDEBAR.css.list }, tree.sorted(TREE.home).map(id => {
+            const record = tree.record(id)
+            const sessionState = sessionStateOf(record)
+            const grouping = sessionState === null
+            const disabled = !grouping && sessionState !== SIDEBAR.status.active
+            const state = disabled ? sessionState : !grouping && failed.has(record.projectSessionId) ? SIDEBAR.unavailable : undefined
+            const facts = tree.facts(id)
+            const branch = tree.branch(id)
+            const badge = disabled ? null : urgent(branch.tone, branch.running > 0 ? TREE.signal.running : null)
+            const name = typeof record.name === 'string' ? record.name : ''
+            return h('li', { key: id }, h(SessionRow, {
+              wide: false, kind: grouping ? SIDEBAR.groupKind : SIDEBAR.kind.project, sessionId: grouping ? undefined : record.projectSessionId, projectId: id,
+              name, title: name, current: facts.current, currentInside: branch.current && !facts.current,
+              stateText: state === undefined ? undefined : text.state[state], state, disabled, badge: badge ?? undefined,
+              icon: h(Face, { look: iconLookOf(record, TREE.railSeatPx, TREE.railGlyphPx) }),
+              onClick: () => {
+                if (!grouping) return openProject(record)
+                setFolds(tree, [[id, true]], null)
+                ctx.layout.toggleSidebar()
+              },
+            }))
+          }))
+        }
+        /**
+         * The Project sessions list (SIDEBAR), in the sidebar's foot above Settings: main first, then the
+         * Project tree (TREE), or in the rail main and the first level.
          */
         function SessionList({ wide }) {
           const text = useText(locale)
+          const words = ctx.locale.bind(TREE.words.namespace)
           const list = React.useSyncExternalStore(sessionList.subscribe, sessionList.get)
+          const statuses = React.useSyncExternalStore(sessionStatus.subscribe, sessionStatus.get)
           const projects = useProjects()
           const managerId = useCell(manager)
           const view = useCell(viewKind)
@@ -3458,14 +3972,17 @@ window.__ModuleLoader__.load({
           const failed = useCell(unopened)
           // Read at each render, with no timer of its own (the page keeps none): any list change, a new
           // message or a running state anywhere, redraws the labels against the current day. Known
-          // limit: a sidebar with no change at all keeps a clock time past midnight until the next one.
+          // limit: a sidebar with no change at all keeps a clock time past midnight, and a session's
+          // 24-hour activity, until the next one.
           const now = Date.now()
           const root = React.useRef(null)
           useLanguageSwap(root)
-          const rows = projects === null ? [] : sessionRowsOf(projects)
-          const ordered = byActivity(rows, (sessionId) => activityOf(list, sessionId))
-          const names = shownNamesOf(rows)
-          const dated = [managerId, ...rows.filter(row => row.status === SIDEBAR.status.active).map(row => row.sessionId)].filter(filled)
+          const shown = view === PAGE.view.main ? managerId : view === PAGE.view.project ? projectTarget?.sessionId ?? null : null
+          const read = { list, statuses, now, shown }
+          const forest = projectForest(projects)
+          const tree = projectTree(forest, read)
+          const top = tree.children(TREE.home)
+          const dated = [managerId, ...recordsOf(tree).filter(record => sessionStateOf(record) === SIDEBAR.status.active).map(record => record.projectSessionId)].filter(filled)
           // A session's time comes with DSH's live projection frames once it is in memory; a cold one
           // is read once (DSH keeps the read and its live frames from then on).
           React.useEffect(() => {
@@ -3476,16 +3993,18 @@ window.__ModuleLoader__.load({
             }
           }, [list, dated.join()])
           const live = dated.every(sessionId => activityKnown(list, sessionId))
-          const shown = view === PAGE.view.project ? projectTarget?.sessionId : null
-          return h('section', { ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions },
-            wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
-            h(MainRow, { wide, text, current: view === PAGE.view.main, at: activityOf(list, managerId), now }),
-            wide && projects !== null && rows.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
-            rows.length === 0 ? null : h('ul', { className: SIDEBAR.css.list },
-              ordered.map(row => h('li', { key: row.sessionId }, h(ProjectRow, {
-                wide, text, row, name: names.get(row.sessionId), live, current: shown === row.sessionId,
-                at: activityOf(list, row.sessionId), now, unavailable: failed.has(row.sessionId),
-              })))))
+          // Main's theme colour (the hover tint): Default's palette colour's seed, else the Fishball accent.
+          const theme = drawnSeedOf({ color: drawnColorOf(forest.record(PROJECT.defaultId)) }) ?? AVATAR.fish.eyeColor
+          return h('section', {
+            ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions,
+            style: { [TREE.var.theme]: theme },
+          },
+          wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
+          h(MainRow, { wide, text, words, current: view === PAGE.view.main, facts: sessionFacts(filled(managerId) ? managerId : null, read), now }),
+          wide && projects !== null && top.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
+          top.length === 0 ? null : wide
+            ? h(TreeList, { tree, text, words, live, now, failed, current: view === PAGE.view.project ? shown : null })
+            : h(RailList, { tree, text, failed }))
         }
         // Consume the native launcher owner callback instead of inventing a global settings API: the
         // launcher draws in DSH's own settings seat in the sidebar's foot (wide row, rail, rc.1
@@ -3515,7 +4034,8 @@ window.__ModuleLoader__.load({
 
     return {
       name: PAGE.name,
-      inject: ['slots', 'layout', 'uiWorkspace', 'uiSession', 'uiConversation', 'sessions', 'locale', 'configForms', 'shortcuts'],
+      // `uiSession.sessionStatus`: DSH's session status table (running, waiting, unread), read by the Project tree (TREE).
+      inject: ['slots', 'layout', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'uiConversation', 'sessions', 'locale', 'configForms', 'shortcuts'],
       apply,
       recordDefinition,
     }

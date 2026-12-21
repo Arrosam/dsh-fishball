@@ -539,7 +539,8 @@
       const ctx = {
         effect(fn) { const out = fn(); pageEffects.push(out); return out },
         slots, layout, uiWorkspace, locale, configForms: { get: (ns) => ns === 'locale' ? localeForm : undefined },
-        uiSession: { adapter: { current } },
+        // Sidebar Project tree (2026-12-21): DSH's Session status table (the page injects 'uiSession.sessionStatus'), empty here.
+        uiSession: { adapter: { current }, sessionStatus: { ...store(new Map()), async mark() {} } },
         // MSG-USER: DSH's dsh-client-ui-conversation service, recorded no-op (the page now requires it).
         uiConversation: {
           events: { register(definition) { (api.conversationDefinitions ??= []).push(definition?.kind); return () => {} } },
