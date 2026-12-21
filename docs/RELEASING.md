@@ -14,8 +14,6 @@ heartbeat, task board and consultant, so installing either brings its side's plu
 ([packaging-bundle](design/packaging-bundle/README.md)). The former umbrellas
 `dsh-connector-amenities` and `fishball-amenities` are no longer released; their published versions
 stay on npm and are deprecated at the first release without them (step 6 below; the owner, 2026-12-06).
-The private `fishball-mail-triage` pilot was removed without replacement (Fishball design §41.3, F08);
-it was never released.
 
 ## One-time setup
 

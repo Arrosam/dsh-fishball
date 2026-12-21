@@ -37,7 +37,6 @@ repeats):
 |---|---|---|
 | Connector event batches | core `events/delivery.js` (quiet window, `WAKE` settings) | one batch per event set; the quiet window batches, it does not repeat |
 | Scheduled reminders (`schedule_*` tools) | core `manager/reminders.js`, `reminder-schedule.js` | the owner's own calendar times; firing at the stated time is the contract |
-| Mail triage wakes | `amenities/mail-triage` → core `manager/mail-wake.js` | one wake per mail; core gates the handoff, mail-triage paces it |
 | Task board reports, closes, Project deletion notices | `src/updater.js`, `src/close.js`, `src/project-service.js` | `wake: false`: they never wake |
 | First delivery of the owner's Reopen / Send back | `src/owner.js` | the owner's own action, like a message from them: it goes when Fishball is idle (only its repeats, row 3, are persistent) |
 | Watchdog patrol | `amenities/watchdog/src/patrol.js` | checks supervised sessions; never wakes Fishball |

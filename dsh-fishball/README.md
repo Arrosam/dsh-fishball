@@ -173,7 +173,7 @@ served over https.
 Each host installs and loads its amenities: `dsh-agent-connector` depends on and bundles
 `dsh-connector-adapter` and `dsh-connector-watchdog`, and `fishball-core` depends on and bundles
 `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant`; each host's patch inserts its
-members' rows. The former `fishball-mail-triage` pilot was removed without replacement (design §41.3, F08).
+members' rows.
 
 - **All-in-one embedded bundle (`dsh-fishball-bundle`):** already includes `dsh-agent-connector` (with its adapter and Watchdog) and `dsh-instance` (which installs `fishball-core`, with its amenities, in its child DSH)—do not install any of those packages separately alongside it.
 - **Manual hosted mode (`dsh-instance` + `dsh-agent-connector`):** nothing more to install on either side.

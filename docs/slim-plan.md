@@ -46,7 +46,7 @@ Baseline: staging commit `1bd1d599`, measured in `.agents/worktrees/slim` on `ch
 
 The 16 package runs reported **11,523 cases**: 10,753 passed, 1 failed, 382 skipped and 387 TODO. These are Node test records, not a count of unique behaviour contracts.
 
-The two largest test trees, Connector and Core, account for **78,532 test/support LOC** (49.5% of the package total). They are also expensive: **537.76 s** and **489.67 s** respectively in these runs. Connector's 4,533 reported rows include **387 TODOs** and **225 skips**; the TODO-only suites are the first 72 to retire, not 72 covered behaviours. Triage the other TODOs separately: some are cross-layer pointers (e.g. [pair discovery and refusal rows](<../dsh-connector/packages/dsh-connector/tests/pairs/cases.mjs#L328-L340>)), others may still be uncovered. Core had **one baseline failure**: `MGR-QUESTION`, two queued answers not both listed after a clean restart. Do not merge away the recovery oracle; reproduce separately without benchmark contention before assessing a slimming patch against it.
+The two largest test trees, Connector and Core, account for **78,532 test/support LOC** (49.5% of the package total). They are also expensive: **537.76 s** and **489.67 s** respectively in these runs. Connector's 4,533 reported rows include **387 TODOs** and **225 skips**; the TODO-only suites are the first 72 to retire, not 72 covered behaviours. Sort the other TODOs separately: some are cross-layer pointers (e.g. [pair discovery and refusal rows](<../dsh-connector/packages/dsh-connector/tests/pairs/cases.mjs#L328-L340>)), others may still be uncovered. Core had **one baseline failure**: `MGR-QUESTION`, two queued answers not both listed after a clean restart. Do not merge away the recovery oracle; reproduce separately without benchmark contention before assessing a slimming patch against it.
 
 Taskboard had the longest measured wall (**616.19 s**); leave that opportunity to v2. Adapter is the cleanest targeted runtime pilot outside Taskboard: **145.72 s** wall, with three timeout cases accounting for about **122 s** of case elapsed time.
 
@@ -101,7 +101,6 @@ To repeat the baseline, from the slim worktree link SDK dependencies and workspa
 | `simplify-r2-connector` (`7a4f30c8`) | Use bounded JSON-record parsing, buffered registration and no-store response mechanics as reference (net −13 LOC). Keep status/closed-shape policy local; do not fold MCP preflight or SSE into generic buffered routes. Post-change run was interrupted. |
 | `simplify-r2-connector-ui` (`a62eb12c`) | Salvage `8ec00247` and the pack-related part of `a62eb12c` as a separately reviewed release-tools cleanup (~500 net LOC before rebasing). The three release stage/tools/offline-store implementations are exact copies at baseline. Do not import retired test wrappers or bundle unrelated UI changes: `3c37dc00` frame cleanup saves one net line and `d4523816` amenities rendering adds two. Final combined branch is not verified green; respect current chunk stamps and keep archive/dry-pack checks. |
 | `simplify-r2-fishball-ui` (`3f47509d`) | Already an ancestor of baseline; sidebar view-line sharing is already present. No reapplication and no savings to claim. |
-| `feat/mail-triage` | Keep out of slim. In particular, do not duplicate or pre-empt the branch's reminder-schedule/shared wall-clock extraction; coordinate before changing those files or workspace membership. |
 | `feat/taskboard-v2` | Measure v1, defer all internal changes and do not move its tests/fixtures. Retain existing packaging, owner permissions and wake contracts in any cross-component test edits. Revisit with v2 owner once the replacement contract lands. |
 
 ## Minimum retained black-box coverage
@@ -120,7 +119,7 @@ To repeat the baseline, from the slim worktree link SDK dependencies and workspa
 
 1. Before each cut make an old-case-ID → surviving test and observable outcome map. Keep separate equivalence classes, threshold edges, decision branches and state/race outcomes; use a fast boundary test when removing repeated live setup and keep at least one end-to-end wiring case. Update inventory references with reasons; do not mask baseline failures, drop unique SDK compatibility or confuse a skipped test with a pass. Review replacements independently from requirements.
 2. Commit historical removals, per-package test coalescing and production/tooling changes separately. Preview `npm run test:changed -- --list`, then run affected package(s) in isolated homes. For savings, compare pre/post one package at a time with matching SDK, scope, browser policy, and concurrency; use three runs and report median wall, entries, executable cases and LOC. No merging, publishing or pushes as part of this step. Leave release-only suites as release gates and any real layout checks to BrowserSkill on a coordinated isolated slot.
-3. Step 1 ended at `db7a6954`. The accepted follow-up targets roughly half the executable cases outside Taskboard and mail triage, removes all 387 TODO registrations, reduces duplicated/dead code and substitutes controlled clocks for test waits where possible. The removals ledger below records what actually changed; targets are not results.
+3. Step 1 ended at `db7a6954`. The accepted follow-up targets roughly half the executable cases outside Taskboard, removes all 387 TODO registrations, reduces duplicated/dead code and substitutes controlled clocks for test waits where possible. The removals ledger below records what actually changed; targets are not results.
 
 ## Follow-up: changes and removals ledger
 
@@ -3501,7 +3500,7 @@ Each item is an original registered case name; source loc is the nearest origina
 
 ### Follow-up measurements
 
-Executable cases exclude skips and TODOs, and include nested cases where Node counts them. Excluding Taskboard (unchanged), the measured packages went from **9,476 to 7,363** executable cases (−22.3%, below the roughly half target), removing **5,648 test/support LOC** including the private Instance helper and **88 production LOC**. Shared release tooling separately fell by **500 LOC**. All 387 baseline TODO registrations were removed. Mail triage and release-only suites were unchanged.
+Executable cases exclude skips and TODOs, and include nested cases where Node counts them. Excluding Taskboard (unchanged), the measured packages went from **9,476 to 7,363** executable cases (−22.3%, below the roughly half target), removing **5,648 test/support LOC** including the private Instance helper and **88 production LOC**. Shared release tooling separately fell by **500 LOC**. All 387 baseline TODO registrations were removed. Release-only suites were unchanged.
 
 | Package | Executable cases | Test/support LOC | Prod/tool LOC | Observed seconds |
 |---|---:|---:|---:|---:|
