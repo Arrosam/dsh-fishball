@@ -282,7 +282,8 @@ async function createEntranceHarness(t, {
       async startSession() {},
       async forkSession() {},
     },
-    uiSession: { adapter: { current: currentSession } },
+    // Sidebar Project tree (2026-12-21): DSH's Session status table the page injects, empty here.
+    uiSession: { adapter: { current: currentSession }, sessionStatus: (() => { const none = new Map(); return { getSnapshot: () => none, subscribe: () => () => {}, async mark() {} } })() },
     uiConversation: {
       events: {
         register(definition) { definitions.push(definition); return () => {} },
@@ -891,7 +892,7 @@ test('U02-BROWSER: real Chromium computes spring entrance, preserves single copy
           },
           layout: { panelInfo, selectPanel() {}, toggleSidebar() {} },
           uiWorkspace: { openSession: async () => {} },
-          uiSession: { adapter: { current } },
+          uiSession: { adapter: { current }, sessionStatus: (() => { const none = new Map(); return { getSnapshot: () => none, subscribe: () => () => {}, async mark() {} } })() },
           uiConversation: { events: { register: () => () => {} }, userText: { register: () => () => {} } },
           sessions: { list, binding: () => ({ sessionId: 'sess-1', eventSource }) },
           locale: { bind: () => (k) => k, subscribe: () => () => {}, getLocale: () => ({ active: 'en' }), setLocale() {} },

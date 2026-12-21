@@ -306,7 +306,9 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
       async openSession(id) { log.opens.push(id); if (failures > 0) { failures -= 1; throw new Error('fbtest: injected openSession rejection') } show(id) },
       async archiveSession() {}, async startSession() {}, async forkSession() {},
     },
-    uiSession: { adapter: { current } },
+    // Sidebar Project tree (2026-12-21): DSH's Session status table (dsh-client-ui-session-status, the page injects
+    // 'uiSession.sessionStatus'): no Session has a status here; `prepare` may replace it with a scripted one.
+    uiSession: { adapter: { current }, sessionStatus: { ...store(new Map()), async mark() {} } },
     // MSG-USER: DSH's dsh-client-ui-conversation service (a real DSH starts the page only once it exists).
     // events.register(definition) records the Conversation Node Definition and returns its disposer.
     uiConversation: {
@@ -339,6 +341,9 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
   }
   // Tests can supply startup services before fishball-page sees the child document.
   prepare(page, ctx)
+  // Sidebar Project tree (2026-12-21): a case's own ctx.uiSession (set by an older prepare) still gets DSH's
+  // empty Session status table, which the page now injects.
+  if (ctx.uiSession && !ctx.uiSession.sessionStatus) ctx.uiSession = { ...ctx.uiSession, sessionStatus: { ...store(new Map()), async mark() {} } }
   const file = NAV_PAGE.pageClient
   page.run(fs.readFileSync(file, 'utf8'), file)
   const entry = page.registrations.find((r) => r.id === NAV_PAGE.pageModule)
