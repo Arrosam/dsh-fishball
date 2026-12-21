@@ -133,7 +133,6 @@ const HELD = Object.freeze({ state: STANDING.held })
 const STANDINGS = new Set(Object.values(STANDING))
 // Identities are small JSON objects (recipients.js); stored copies come back with sorted keys, so compare by value.
 const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
-const both = (first, second) => (first === undefined ? second : (record) => first(record) && second(record))
 /**
  * One record's verdict under its lane standing: `true` deliver, `false` withdraw as stale, `undefined`
  * hold (a Project-lane task stamp whose board read is transiently unavailable). A standing without an
@@ -162,8 +161,6 @@ function resumeRefusal(request, standing, agent) {
   return undefined
 }
 const isDeck = ({ origin }) => origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose
-const isMail = (record) => record.origin === WAKE_ORIGIN.mail
-const withoutMail = (record) => !isMail(record)
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 export const restoredMessages = (agent) => [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
 
@@ -483,15 +480,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   // ------------------------------------------------------------------ the gate
 
-  // An unavailable guard cannot authorize even a restored record. A closed deck or direct
-  // channel takes the other work first; the held mail keeps its original deadline.
-  const mail = () => views.get(WAKE_ORIGIN.mail)
-  // Pending includes retired sessions. Their markers cannot release any answers here and
-  // must not leave the current manager's guarded mail permanently deferred.
-  const isolatesMail = (record) => record.origin === WAKE_ORIGIN.owner || record.origin === WAKE_ORIGIN.channel
-    || (record.origin === WAKE_ORIGIN.deckClose && views.get(record.origin)?.isCurrent(record) === true)
-  const automatic = (lane) => (!mail() || lane.queue.pending().some(isolatesMail) ? withoutMail : undefined)
-
   // Cold scheduling may start without a binding. Admission must still match
   // both the agent and the publication captured before maintenance.
   function canDispatch(lane, agent = lane.bound?.agent, gate = lane.bound) {
@@ -656,7 +644,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       // Reconciliation can settle pending work or finish a continuation: decide from fresh facts.
       return checkLane(lane)
     }
-    const include = both(automatic(lane), deliverable(standing))
+    const include = deliverable(standing)
     const dueAt = needsResume(lane) ? now() : lane.queue.dueAt(include)
     if (dueAt === null) {
       disarmLane(lane)
@@ -776,12 +764,10 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       handover.removeCopy(agent, message.id)
       return true
     }
-    const items = ownedItems(lane, message)
-    if (!items) {
+    if (!ownedItems(lane, message)) {
       warn(WAKE_DRIVER.log.restoredKept, message.id)
       return false
     }
-    if (items.some(isMail)) mail()?.unarm(agent, message.id)
     handover.removeCopy(agent, message.id)
     return true
   }
@@ -792,11 +778,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let message
     let sent = false
     let job
-    let release
     try {
       job = agent.runMaintenance((signal) => {
-        if (!canDispatch(lane, agent, gate)) return
-        release = mail()?.maintenance(agent, signal)
         if (!canDispatch(lane, agent, gate) || signal.aborted) return
         // The last standing check before followup, on its synchronous path (Q04). Not current: the lane's own check
         // withdraws what a retired standing cannot deliver, and a held one waits.
@@ -816,7 +799,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         }
         // Re-read available records and dueAt synchronously before claiming so colliding idle
         // notifications and timer callbacks never double-claim or claim ahead of an extended deadline.
-        const include = both(agent.inbox?.nextTurn?.length || agent.inbox?.nextStep?.length ? withoutMail : automatic(lane), deliverable(standing))
+        const include = deliverable(standing)
         const dueAt = lane.queue.dueAt(include)
         if (dueAt === null) return disarmLane(lane)
         if (dueAt > now()) return armLane(lane, dueAt)
@@ -830,8 +813,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
           return giveBack(lane, message.id)
         }
         if (signal.aborted || !canDispatch(lane, agent, gate)) return giveBack(lane, message.id)
-        const guarded = lane.queue.members(message.id).find(isMail)
-        if (guarded) mail().presented(agent, message.id, guarded)
         agent.followup(message)
         sent = true
         lane.backoffUntilMs = 0
@@ -839,7 +820,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } catch {
       return afterIdle(lane, gate)
     }
-    void job.finally(() => release?.()).catch((error) => {
+    void job.catch((error) => {
       warn(WAKE_DRIVER.log.handOverFailed, message?.id ?? '-', codeOf(error))
       if (message !== undefined && !sent) giveBack(lane, message.id)
       retryLater(lane)
@@ -861,8 +842,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     let decision = await next()
     if (decision?.kind !== HOST.enter) return decision
     const current = canDispatch(lane, agent, gate)
-    decision = filterMail(lane, agent, payload.messages, decision, current)
-    if (decision.kind !== HOST.enter) return decision
     decision = admitCurrent(lane, agent, decision)
     if (decision.kind !== HOST.enter) return decision
     // L00: a task lane that is held or retired (closing, closed, archived, unbound or stale) admits no input at all,
@@ -885,7 +864,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (carried && !ownedItems(lane, carried)) return decision
     const claimedBefore = new Set(lane.queue.members(carried?.id).map(({ seq }) => seq))
     let message
-    try { message = takeFrozen(lane, both(withoutMail, deliverable(standing)), carried?.id, standing.identity, agent) } catch (error) {
+    try { message = takeFrozen(lane, deliverable(standing), carried?.id, standing.identity, agent) } catch (error) {
       warn(WAKE_DRIVER.log.handOverFailed, carried?.id ?? '-', codeOf(error))
       return decision
     }
@@ -978,48 +957,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     forgetMessage(lane, messageId)
     lane.withdrawn.delete(messageId)
   }
-  // The host can claim our automatic message beside a steer. Never cancel that joint claim.
-  // Strip the guarded member and its references together, preserving the other frozen ranges.
-  function filterMail(lane, agent, claimed, decision, current) {
-    const messages = []
-    for (const message of decision.messages) {
-      const original = lane.frozen.get(message.id)
-      const items = decodeWakeSource(original ?? message)
-      const guarded = items.filter(isMail)
-      if (!guarded.length) { messages.push(message); continue }
-      const alone = claimed?.length === 1 && claimed[0].id === message.id && decision.messages.filter(hasInput).length === 1
-      const unchanged = original && JSON.stringify(original.content) === JSON.stringify(message.content) &&
-        JSON.stringify(original.source) === JSON.stringify(message.source)
-      const restore = () => { handover.forget(message.id); giveBack(lane, message.id) }
-      if (current && alone && unchanged && mail()?.admit(agent, message.id, restore)) {
-        messages.push(message)
-        continue
-      }
-      if (!original) continue
-      mail()?.unarm(agent, message.id)
-      const retained = items.filter(withoutMail)
-      if (!retained.length || !unchanged) { restore(); continue }
-      giveBack(lane, message.id, guarded.map(({ seq }) => seq))
-      const content = []
-      const kept = retained.map(({ legacy, blocks, ...item }) => {
-        if (!blocks) return item
-        const start = content.length
-        for (const block of original.content.slice(...blocks)) content.push(block)
-        return { ...item, blocks: [start, content.length] }
-      })
-      const filtered = underOriginalId(freezeWakeMessage(message.id, { content, items: kept }), original)
-      try { recordHandoff(lane, agent, message.id, filtered) } catch (error) {
-        warn(WAKE_DRIVER.log.handOverFailed, message.id, codeOf(error))
-        restore()
-        continue
-      }
-      lane.frozen.set(message.id, filtered)
-      messages.push(filtered)
-    }
-    if (messages.length === decision.messages.length && messages.every((message, i) => message === decision.messages[i])) return decision
-    return messages.some(hasInput) ? { ...decision, messages } : WAKE_DRIVER.reject
-  }
-
   // ------------------------------------------------------------------ outcomes
 
   /**
@@ -1037,11 +974,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     }
   }
 
-  /** One admitted settlement write, recorded with its continuation request (if any) and told to mail. */
+  /** One admitted settlement write, recorded with its continuation request (if any). */
   function settleAdmission(lane, messageId, seqs, dismissed, request) {
-    const write = track(lane, lane.queue.settle(messageId, OUTCOME.admitted, seqs, dismissed, request))
-    mail()?.admission(messageId, write)
-    return write
+    return track(lane, lane.queue.settle(messageId, OUTCOME.admitted, seqs, dismissed, request))
   }
 
   function admitted(messageId, admittedMessage, admittedAgent) {

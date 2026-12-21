@@ -12,7 +12,7 @@ const THREAD = 'thread-shared'
 const M1 = Object.freeze({
   message_id: 'msg-1',
   thread_id: THREAD,
-  email_id: 'email-1',
+  provider_message_id: 'alt-1',
   subject: 'Re: Offsite venue options',
   from: 'Mia Chen <mia@example.com>',
   date: '2026-12-19T08:12:00.000Z',
@@ -21,7 +21,7 @@ const M1 = Object.freeze({
 const M2 = Object.freeze({
   message_id: 'msg-2',
   thread_id: THREAD,
-  email_id: 'email-2',
+  provider_message_id: 'alt-2',
   subject: 'Re: Offsite venue options',
   from: 'Mia Chen <mia@example.com>',
   date: '2026-12-19T09:30:00.000Z',
@@ -55,16 +55,16 @@ test('FIX3-B3 shared thread: m1 and m2 in one tool result or separate results st
     assert.equal(records.filter((record) => record.id === 'msg-1').length, 1, label + ': exactly one msg-1 record')
     assert.equal(records.filter((record) => record.id === 'msg-2').length, 1, label + ': exactly one msg-2 record')
     for (const record of records) {
-      assert.ok(record.id === 'msg-1' || record.id === 'msg-2', label + ': canonical id is the per-message id, not thread/email id: ' + record.id)
+      assert.ok(record.id === 'msg-1' || record.id === 'msg-2', label + ': canonical id is the per-message id, not the thread id: ' + record.id)
     }
     const aliases1 = one.aliases ?? []
     const aliases2 = two.aliases ?? []
-    assert.ok(aliases1.includes('email-1'), label + ': msg-1 keeps its email alias: ' + JSON.stringify(one))
-    assert.ok(aliases2.includes('email-2'), label + ': msg-2 keeps its email alias: ' + JSON.stringify(two))
-    for (const foreign of ['msg-2', 'email-2']) {
+    assert.ok(aliases1.includes('alt-1'), label + ': msg-1 keeps its provider-message alias: ' + JSON.stringify(one))
+    assert.ok(aliases2.includes('alt-2'), label + ': msg-2 keeps its provider-message alias: ' + JSON.stringify(two))
+    for (const foreign of ['msg-2', 'alt-2']) {
       assert.equal(aliases1.includes(foreign), false, label + ': msg-1 must not alias ' + foreign + ': ' + JSON.stringify(one))
     }
-    for (const foreign of ['msg-1', 'email-1']) {
+    for (const foreign of ['msg-1', 'alt-1']) {
       assert.equal(aliases2.includes(foreign), false, label + ': msg-2 must not alias ' + foreign + ': ' + JSON.stringify(two))
     }
     assert.equal(one.subject, M1.subject, label + ': msg-1 subject')
@@ -136,7 +136,7 @@ test('FIX3-B3 shared thread: resolving m1 then m2 with dates gives distinct ids/
 test('FIX3-B3 shared thread: m2 without date metadata resolves by its own keyed claim and finish stays found, never collapsing to msg-1', async (t) => {
   const records = recordsFor([M1, M2])
   const { receivedAt: _omitted, ...m2NoDate } = M2_REPLY
-  for (const evidence of ['message id: msg-2', 'email-id: email-2', 'email_id=email-2']) {
+  for (const evidence of ['message id: msg-2', 'provider-id: alt-2', 'provider_id=alt-2']) {
     const resolved = resolveProviderId({ ...m2NoDate, evidence }, records)
     assert.equal(resolved.reject, undefined, evidence + ': m2 without date must not reject: ' + JSON.stringify(resolved))
     assert.equal(resolved.id, 'msg-2', evidence + ': m2 without date must resolve to msg-2, not msg-1')
@@ -189,9 +189,9 @@ test('FIX3-B3 shared thread: explicitly keyed claims never rotate onto another m
   const records = recordsFor([M1, M2])
   const crossClaims = [
     ['m1 reply claiming msg-2', { ...M1_REPLY, evidence: 'message id: msg-2' }],
-    ['m1 reply claiming email-2', { ...M1_REPLY, evidence: 'email-id: email-2' }],
+    ['m1 reply claiming alt-2', { ...M1_REPLY, evidence: 'provider-id: alt-2' }],
     ['m2 reply claiming msg-1', { ...M2_REPLY, evidence: 'message id: msg-1' }],
-    ['m2 reply claiming email-1', { ...M2_REPLY, evidence: 'email-id: email-1' }],
+    ['m2 reply claiming alt-1', { ...M2_REPLY, evidence: 'provider-id: alt-1' }],
     ['m2 reply claiming an unrecorded id', { ...M2_REPLY, evidence: 'message id: msg-ghost' }],
   ]
   for (const [label, reply] of crossClaims) {
@@ -271,7 +271,7 @@ test('FIX3-B3 thread-only records merge across separate tool results only when m
   ]) {
     assert.equal(records.length, 1, label + ': thread-only record with identical metadata folds into the per-message record: ' + JSON.stringify(records))
     assert.equal(records[0].id, 'msg-1', label + ': per-message id stays canonical over thread-only id')
-    assert.ok((records[0].aliases ?? []).includes('email-1'), label + ': email alias retained')
+    assert.ok((records[0].aliases ?? []).includes('alt-1'), label + ': provider-message alias retained')
     assert.ok((records[0].aliases ?? []).includes(THREAD), label + ': thread alias retained')
     assert.equal(records[0].date, M1.date, label + ': metadata is msg-1 metadata')
   }
@@ -290,7 +290,7 @@ test('FIX3-B3 thread-only records merge across separate tool results only when m
   assert.equal(msg1Record.date, M1.date, 'msg-1 keeps its own metadata')
   assert.equal(mixed.some((record) => record.date === M2.date), true, 'm2 thread-only metadata remains a separate record')
 
-  const twin = { ...M1, message_id: 'msg-twin', email_id: 'email-twin' }
+  const twin = { ...M1, message_id: 'msg-twin', provider_message_id: 'alt-twin' }
   for (const [label, records] of [
     ['same tool result', recordsFor([M1, twin])],
     ['separate tool results', recordsFromCalls([[M1], [twin]])],

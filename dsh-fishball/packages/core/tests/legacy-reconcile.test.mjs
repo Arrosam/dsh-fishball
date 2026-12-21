@@ -16,7 +16,6 @@ const { journalImports, NO_LEGACY_EVIDENCE } = await load('wake-queue/notices.js
 const { PENDING_REQUESTS, reminderKeyOfLegacy } = await load('manager/pending-requests.js')
 
 const STATE = { pending: 'pending', accepted: 'accepted' }
-// F02: journalImports takes no mail exclusion; the journal itself ignores mail-producer rows at start-up.
 const options = (evidence) => ({ evidence, ...STATE })
 const entry = (id, fields) => ({ pluginId: 'example-plugin', dedupeKey: 'k-' + id, notificationId: id, text: 't', message: { id }, ...fields })
 const evidence = ({ admitted = [], parked = [], removed = [] } = {}) => ({ admitted: new Set(admitted), parked: new Set(parked), removed: new Set(removed) })

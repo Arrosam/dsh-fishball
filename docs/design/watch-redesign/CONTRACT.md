@@ -14,7 +14,7 @@ All live in `amenities/taskboard/src/watch/` and are re-exported by `fishball-ta
 
 | Module | Contract |
 |---|---|
-| `constants.js` | `WATCH_DOMAIN` (domain `fishball_task_scopes_v4`, schema/domain version `2`, compatible `[1]`, legacy marker `model:'legacy'`, scheduled `model:'scheduled'`), `WATCH_PRESET='fishball-watch'`, `WATCH_TOOL` (existing taskboard names + `taskboard_watch_pause`, `taskboard_watch_resume`, `taskboard_watch_convert`, `watch_finish`), `WATCH_HOST_PORT` (`fishballWatch` service; `finish`/`inspect`/`reconcile`), `WATCH_SERVICE_SURFACE`, `WATCH_PLUGIN`, `WATCH_ROUTE`, `WATCH_CADENCES`, `WATCH_LIMITS`, `WATCH_LIFECYCLE`, `WATCH_OUTCOME`, source kinds/health/ref pattern, `WATCH_PROFILE_SOURCES` (only `gmail-imap` connected; Slack/calendar absent), `WATCH_SOURCE_POLICY`. |
+| `constants.js` | `WATCH_DOMAIN` (domain `fishball_task_scopes_v4`, schema/domain version `2`, compatible `[1]`, legacy marker `model:'legacy'`, scheduled `model:'scheduled'`), `WATCH_PRESET='fishball-watch'`, `WATCH_TOOL` (existing taskboard names + `taskboard_watch_pause`, `taskboard_watch_resume`, `taskboard_watch_convert`, `watch_finish`), `WATCH_HOST_PORT` (`fishballWatch` service; `finish`/`inspect`/`reconcile`), `WATCH_SERVICE_SURFACE`, `WATCH_PLUGIN`, `WATCH_ROUTE`, `WATCH_CADENCES`, `WATCH_LIMITS`, `WATCH_LIFECYCLE`, `WATCH_OUTCOME`, source kinds/health/ref pattern, `WATCH_PROFILE_SOURCES` (no source server connected; Slack/calendar absent), `WATCH_SOURCE_POLICY`. |
 | `contracts.js` | JSDoc typedefs for `WatchV2Record`, run/reply/pending/lifecycle, finish request/ack/refusal, and `WATCH_SERVICE_PORT` method signatures/doc comments for `finish`/`inspect`/`reconcile`. |
 | `schemas.js` | JSON Schema 2020-12 for `WATCH_V2_INPUT_SCHEMA` (model input only; coordinator-owned fields forbidden) and `WATCH_FINISH_RESULT_SCHEMA` (`found` requires reply AND complete selected-source `coverage`; `none` requires coverage; `unavailable`). Semantic checks (start<end, cadence-window alignment, no past stop date, at least one future occurrence, source membership/coverage) remain domain validation in A/B. `finish-validation.js` is the one shared finish-result validator for the preset tool and coordinator. |
 | `identity.js` | `canonicalOccurrenceAt`, `watchRunIdentity` (run identity key = `scheduleId` + canonical `occurrenceAt` ISO, key is JSON tuple), `watchPromptMarker`/`parseWatchPromptMarker` (first-line `[fishball-watch] watch_id=w_…`), `matchesWatchReceipt` (`targetSessionId`, `messageId`, canonical `scheduledAt`). |
@@ -59,14 +59,14 @@ session also has a `runtime-context` user message with `source.kind='runtime-con
 5. Coordinator/port validate selected-source membership and coverage through the shared validator.
    The finish tool captures host-side provider ids plus sender/subject/date/conversation metadata from
    recorded MCP `tool/result` events; aliases of one provider message collapse to one preferred stable
-   id (message_id > email_id > thread_id). A conversation-scoped thread_id only aliases a record
+   id (message_id > thread_id). A conversation-scoped thread_id only aliases a record
    whose metadata proves the same message and never merges separately identified messages or folds
    distinct per-message ids. The host computes the fingerprint from that trusted id
    only, refusing a claimed id whose record metadata does not corroborate the reported reply fields,
    and using a unique metadata-matched record (or the frozen fallback when no provider id exists) for
    omitted ids; comparison normalizes subject prefixes (Subject:/Re:/Fwd:) and sender address/display
    variants, and a genuine metadata mismatch is refused with a safe hint naming the mismatched field.
-   Only explicitly keyed evidence claims parse as provider ids; ordinary email display
+   Only explicitly keyed evidence claims parse as provider ids; ordinary sender display
    strings are not claims. Model wording is never a credential. A full bounded pending-notification
    queue refuses a new found finish retryably (`pending-full`) instead of dropping the oldest
    (duplicate/overlap checks take precedence); Host catalog/view/edit/delete awaits are bounded and
@@ -98,9 +98,9 @@ session also has a `runtime-context` user message with `source.kind='runtime-con
 - **Sources:** preset root is one static union of vetted read-only MCP tools + `watch_finish` per preset
   revision; prompt selects the Watch's sources; `watch_finish` and coordinator validate reply source and
   coverage are within selected sources; live source health resolves connected MCP servers and registered
-  public tool definitions/schema digests at runtime (Gmail account argument and 1.17.0 input schemas are
-  pinned at the root), and missing/unclassified/schema-drifted selected sources fail closed. Current
-  profile only has `gmail-imap`; Slack and calendar sources are unavailable. The Watch preset also
+  public tool definitions/schema digests at runtime (a manifest's account argument and input schemas are
+  pinned at the root), and missing/unclassified/schema-drifted selected sources fail closed. No source
+  manifest ships yet, so every source is currently unavailable. The Watch preset also
   filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections never
   enter a Watch Session.
 - **Delivery metadata:** host-rendered text lines in `source.kind='schedule'` user/message, not structured
@@ -156,8 +156,8 @@ first.
   must update this contract and fail closed on unknown formats. There is no structured metadata fallback.
 - Per-Watch selected-source enforcement is prompt-level plus finish/coordinator validation, not tool-root
   hiding: the shared preset root still lists other vetted read-only tools. Missing/unclassified manifests
-  must fail closed; actual `gmail-imap` tool names were not probed (no credentials/network in spike), so B
-  must author manifests against the live profile in an isolated environment.
+  must fail closed; a future source's actual tool names must be probed against the live profile in an
+  isolated environment before B authors its manifest.
 - Receipt commit races after `agent.followup`: bounded wait/retry returns `receipt-pending`; no unbounded
   polling. Coordinator must reconcile interrupted runs from history/pending intents without replaying chat
   or duplicating notifications.

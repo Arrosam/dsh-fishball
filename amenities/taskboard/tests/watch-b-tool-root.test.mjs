@@ -1,7 +1,7 @@
 // Black-box tests for the Watch preset tool root (slice B).
 // Expectations come from the Watch design/spike contract: the preset-scoped root exposes exactly
 // watch_finish plus the vetted read-only source manifest names, hides everything else by exact
-// name, guards get_emails_content's mark_as_read flag, and lets the preset's local watch_finish
+// name, guards get_items_content's mark_seen flag, and lets the preset's local watch_finish
 // shadow a global decoy.
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -11,10 +11,11 @@ import { importDsh } from 'fishball-test-helpers/dsh'
 
 import { WATCH_PLUGIN, WATCH_TOOL, WATCH_SOURCE_HEALTH, WATCH_SOURCE_KINDS } from '../src/watch/constants.js'
 import {
-  CONNECTED_GMAIL_PROFILE, GMAIL_ACCOUNT_SCOPED_RAW, GMAIL_NO_ARGUMENT_RAW, GMAIL_PUBLIC_PREFIX,
-  GMAIL_PUBLIC_TOOLS, GMAIL_RAW_READ_TOOLS, PINNED_GMAIL_SCHEMAS, pinnedGmailDefinition,
-  pinnedGmailDefinitions,
+  CONNECTED_FIXTURE_PROFILE, FIXTURE_ACCOUNT_SCOPED_RAW, FIXTURE_NO_ARGUMENT_RAW, FIXTURE_PUBLIC_PREFIX,
+  FIXTURE_PUBLIC_TOOLS, FIXTURE_RAW_READ_TOOLS, PINNED_FIXTURE_SCHEMAS, pinnedFixtureDefinition,
+  pinnedFixtureDefinitions,
 } from './watch-audit-b-fixtures.mjs'
+import { FIXTURE_MANIFESTS, FIXTURE_SOURCE } from './watch-source-fixture.mjs'
 
 const WATCH_DIR = path.join(import.meta.dirname, '..', 'src', 'watch')
 
@@ -32,9 +33,9 @@ const DENIED_NAMES = Object.freeze([
   'taskboard_add', 'taskboard_update', 'taskboard_attach', 'taskboard_watch_pause',
   'taskboard_watch_resume', 'taskboard_watch_convert', 'taskboard_report', 'taskboard_close',
   // Connector mutations and non-vetted/absent MCP tools.
-  ...['send_email', 'forward_email', 'save_to_mailbox', 'save_draft', 'delete_emails', 'set_email_flags',
-    'set_email_tags', 'mark_emails_as_read', 'move_emails', 'archive_emails', 'create_mailbox',
-    'download_attachment', 'email_command'].map((raw) => 'mcp__gmail-imap__' + raw),
+  ...['send_item', 'forward_item', 'save_to_folder', 'save_draft', 'delete_items', 'set_item_flags',
+    'set_item_tags', 'mark_items_seen', 'move_items', 'archive_items', 'create_folder',
+    'download_attachment', 'raw_command'].map((raw) => 'mcp__watch-fixture__' + raw),
   'mcp__slack__search_messages', 'mcp__slack__send_message',
   'mcp__calendar__list_events', 'mcp__calendar__delete_event',
 ])
@@ -42,10 +43,10 @@ const DENIED_NAMES = Object.freeze([
 const UNKNOWN_AND_DECOY_NAMES = Object.freeze([
   'unknown_tool', 'decoy_tool', 'watch_finish_decoy', 'watch_finish_extra', 'watch_finish2',
   'Watch_Finish', 'WATCH_FINISH', 'watch_finish ', ' watch_finish',
-  'mcp__gmail-imap__not_a_tool', 'mcp__gmail-imap__list_emails_metadata_extra',
-  'mcp__gmail-imap__get_emails_content2', 'mcp__gmail-imap__send_email_extra',
-  'mcp__gmail-imap__send_email ', 'mcp__gmail-imap__send_email',
-  'mcp__gmail-imap__watch_finish', 'mcp__gmail-imp__list_mailboxes',
+  'mcp__watch-fixture__not_a_tool', 'mcp__watch-fixture__list_items_metadata_extra',
+  'mcp__watch-fixture__get_items_content2', 'mcp__watch-fixture__send_item_extra',
+  'mcp__watch-fixture__send_item ', 'mcp__watch-fixture__send_item',
+  'mcp__watch-fixture__watch_finish', 'mcp__watch-fixtur__list_folders',
 ])
 
 let toolRootPlugin
@@ -95,9 +96,10 @@ function fakeSource(definitions) {
   }
 }
 
+/** A root over the injected fixture manifest; the package ships no source manifest. */
 function freshRoot() {
   assert.equal(typeof toolRootPlugin.createWatchToolRoot, 'function', 'createWatchToolRoot is exported')
-  return toolRootPlugin.createWatchToolRoot()
+  return toolRootPlugin.createWatchToolRoot(FIXTURE_MANIFESTS)
 }
 
 test('tool-root: module contract and apply mount a NativeToolRegistry through ctx.tools.setRoot', () => {
@@ -128,11 +130,11 @@ test('tool-root: module contract and apply mount a NativeToolRegistry through ct
 })
 
 test('tool-root: included source exposes exactly watch_finish plus the vetted read-only public MCP names', () => {
-  const allowed = [...new Set([WATCH_TOOL.finish, ...sources.WATCH_VETTED_READ_ONLY_TOOL_NAMES])]
+  const allowed = [...new Set([WATCH_TOOL.finish, ...sources.vettedReadOnlyToolEntries(FIXTURE_MANIFESTS).map((tool) => tool.publicName)])]
   assert.deepEqual(
     sorted(allowed),
-    sorted([WATCH_TOOL.finish, ...GMAIL_PUBLIC_TOOLS]),
-    'the union allowlist is watch_finish plus the vetted Gmail manifest',
+    sorted([WATCH_TOOL.finish, ...FIXTURE_PUBLIC_TOOLS]),
+    'the union allowlist is watch_finish plus the vetted fixture manifest',
   )
 
   const calls = []
@@ -140,7 +142,7 @@ test('tool-root: included source exposes exactly watch_finish plus the vetted re
     .filter((name) => !new Set(allowed).has(name))
     .map((name) => fakeDefinition(name, 'fake-' + name, calls))
   const definitions = [
-    ...pinnedGmailDefinitions({ calls }),
+    ...pinnedFixtureDefinitions({ calls }),
     fakeDefinition(WATCH_TOOL.finish, 'fake-' + WATCH_TOOL.finish, calls),
     ...others,
   ]
@@ -168,17 +170,25 @@ test('tool-root: included source exposes exactly watch_finish plus the vetted re
   assert.equal(root.get('run_code'), undefined, 'run_code is never exposed')
 })
 
+test('tool-root: the default root (no shipped source manifest) exposes only watch_finish even when source tools are registered', () => {
+  const calls = []
+  const root = toolRootPlugin.createWatchToolRoot()
+  root.include(fakeSource([...pinnedFixtureDefinitions({ calls }), fakeDefinition(WATCH_TOOL.finish, 'fake-' + WATCH_TOOL.finish, calls)]))
+  assert.deepEqual(root.getAll().map((tool) => tool.name), [WATCH_TOOL.finish])
+  for (const name of FIXTURE_PUBLIC_TOOLS) assert.equal(root.get(name), undefined, name + ' is hidden without a manifest')
+})
+
 test('tool-root: without any included registration the root exposes nothing', () => {
   const root = freshRoot()
   assert.deepEqual(root.getAll(), [])
   assert.equal(root.get(WATCH_TOOL.finish), undefined)
-  for (const name of GMAIL_PUBLIC_TOOLS) assert.equal(root.get(name), undefined)
+  for (const name of FIXTURE_PUBLIC_TOOLS) assert.equal(root.get(name), undefined)
 })
 
-test('tool-root: get_emails_content refuses any present non-false mark_as_read at the pinned personal account before execute', async () => {
-  const name = 'mcp__gmail-imap__get_emails_content'
+test('tool-root: get_items_content refuses any present non-false mark_seen at the pinned fixture account before execute', async () => {
+  const name = 'mcp__watch-fixture__get_items_content'
   const calls = []
-  const underlying = pinnedGmailDefinition('get_emails_content', { calls, marker: 'gmail-content' })
+  const underlying = pinnedFixtureDefinition('get_items_content', { calls, marker: 'fixture-content' })
   const root = freshRoot()
   root.include(fakeSource([underlying]))
   const visible = root.getAll()
@@ -198,39 +208,39 @@ test('tool-root: get_emails_content refuses any present non-false mark_as_read a
   }
 
   for (const definition of [viaGet, viaAll]) {
-    for (const markAsRead of [true, 'true', 'yes', 1, 0, null, {}]) {
+    for (const markSeen of [true, 'true', 'yes', 1, 0, null, {}]) {
       const before = calls.length
-      const args = { account_name: 'personal', email_ids: ['42'], mark_as_read: markAsRead }
+      const args = { account_name: 'fixture', item_ids: ['42'], mark_seen: markSeen }
       const outcome = await attempt(definition, args)
-      assert.equal(calls.length, before, 'underlying get_emails_content must not run for mark_as_read=' + json(markAsRead))
+      assert.equal(calls.length, before, 'underlying get_items_content must not run for mark_seen=' + json(markSeen))
       if (!outcome.threw) {
         assert.notDeepEqual(
           outcome.value,
-          { marker: 'gmail-content', name, args },
-          'refused call must not return the underlying result for mark_as_read=' + json(markAsRead),
+          { marker: 'fixture-content', name, args },
+          'refused call must not return the underlying result for mark_seen=' + json(markSeen),
         )
       }
     }
 
-    const absentArgs = { account_name: 'personal', email_ids: ['42'] }
+    const absentArgs = { account_name: 'fixture', item_ids: ['42'] }
     const beforeAbsent = calls.length
     const absent = await attempt(definition, absentArgs)
-    assert.equal(absent.threw, false, 'absent mark_as_read reaches the underlying execute: ' + String(absent.value))
-    assert.equal(calls.length, beforeAbsent + 1, 'underlying execute runs when mark_as_read is absent')
-    assert.deepEqual(absent.value, { marker: 'gmail-content', name, args: absentArgs })
+    assert.equal(absent.threw, false, 'absent mark_seen reaches the underlying execute: ' + String(absent.value))
+    assert.equal(calls.length, beforeAbsent + 1, 'underlying execute runs when mark_seen is absent')
+    assert.deepEqual(absent.value, { marker: 'fixture-content', name, args: absentArgs })
 
-    const falseArgs = { account_name: 'personal', email_ids: ['42'], mark_as_read: false }
+    const falseArgs = { account_name: 'fixture', item_ids: ['42'], mark_seen: false }
     const beforeFalse = calls.length
     const falseOutcome = await attempt(definition, falseArgs)
-    assert.equal(falseOutcome.threw, false, 'mark_as_read: false reaches the underlying execute: ' + String(falseOutcome.value))
-    assert.equal(calls.length, beforeFalse + 1, 'underlying execute runs when mark_as_read is false')
-    assert.deepEqual(falseOutcome.value, { marker: 'gmail-content', name, args: falseArgs })
+    assert.equal(falseOutcome.threw, false, 'mark_seen: false reaches the underlying execute: ' + String(falseOutcome.value))
+    assert.equal(calls.length, beforeFalse + 1, 'underlying execute runs when mark_seen is false')
+    assert.deepEqual(falseOutcome.value, { marker: 'fixture-content', name, args: falseArgs })
   }
 })
 
-test('tool-root: account-scoped Gmail tools require account_name=personal for every wrong or missing value before execute', async () => {
+test('tool-root: account-scoped fixture tools require account_name=fixture for every wrong or missing value before execute', async () => {
   const calls = []
-  const definitions = pinnedGmailDefinitions({ calls })
+  const definitions = pinnedFixtureDefinitions({ calls })
   const root = freshRoot()
   root.include(fakeSource(definitions))
   const exec = { callId: 'call-account', signal: new AbortController().signal }
@@ -245,18 +255,18 @@ test('tool-root: account-scoped Gmail tools require account_name=personal for ev
 
   function argsFor(raw, account) {
     const base = {
-      list_email_tags: {},
-      list_emails_metadata: {},
-      get_emails_content: { email_ids: ['42'] },
-      list_mailboxes: {},
-      get_attachment_content: { email_id: '42', attachment_name: 'report.pdf' },
+      list_tags: {},
+      list_items_metadata: {},
+      get_items_content: { item_ids: ['42'] },
+      list_folders: {},
+      get_attachment_content: { item_id: '42', attachment_name: 'report.pdf' },
     }[raw]
     return account === undefined ? { ...base } : { ...base, account_name: account }
   }
 
-  const wrongAccounts = [undefined, null, '', 'work', 'Personal', 'PERSONAL', 'personal ', 0, 1, true, {}, []]
-  for (const raw of GMAIL_ACCOUNT_SCOPED_RAW) {
-    const name = GMAIL_PUBLIC_PREFIX + raw
+  const wrongAccounts = [undefined, null, '', 'second', 'Fixture', 'FIXTURE', 'fixture ', 0, 1, true, {}, []]
+  for (const raw of FIXTURE_ACCOUNT_SCOPED_RAW) {
+    const name = FIXTURE_PUBLIC_PREFIX + raw
     const viaGet = root.get(name)
     const viaAll = root.getAll().find((tool) => tool.name === name)
     assert.ok(viaGet && viaAll, 'account-scoped tool exposed when definitions match: ' + name)
@@ -267,41 +277,41 @@ test('tool-root: account-scoped Gmail tools require account_name=personal for ev
         const outcome = await attempt(definition, args)
         assert.equal(calls.length, before, raw + ' must reject account_name=' + json(account) + ' before execute')
         if (!outcome.threw) {
-          assert.notEqual(outcome.value?.marker, 'gmail-' + raw, raw + ' refused call returned underlying result')
+          assert.notEqual(outcome.value?.marker, 'fixture-' + raw, raw + ' refused call returned underlying result')
         }
       }
-      for (const nonObject of [null, [], 'personal', 42]) {
+      for (const nonObject of [null, [], 'fixture', 42]) {
         const before = calls.length
         const outcome = await attempt(definition, nonObject)
         assert.equal(calls.length, before, raw + ' must reject non-object args ' + json(nonObject))
-        if (!outcome.threw) assert.notEqual(outcome.value?.marker, 'gmail-' + raw)
+        if (!outcome.threw) assert.notEqual(outcome.value?.marker, 'fixture-' + raw)
       }
     }
-    const validArgs = argsFor(raw, 'personal')
+    const validArgs = argsFor(raw, FIXTURE_SOURCE.account)
     const before = calls.length
     const valid = await attempt(viaGet, validArgs)
-    assert.equal(valid.threw, false, raw + ' accepts account_name=personal: ' + String(valid.value))
-    assert.equal(calls.length, before + 1, raw + ' reaches underlying execute for personal')
-    assert.deepEqual(valid.value, { marker: 'gmail-' + raw, name, args: validArgs })
+    assert.equal(valid.threw, false, raw + ' accepts account_name=fixture: ' + String(valid.value))
+    assert.equal(calls.length, before + 1, raw + ' reaches underlying execute for the fixture account')
+    assert.deepEqual(valid.value, { marker: 'fixture-' + raw, name, args: validArgs })
   }
 
-  for (const raw of GMAIL_NO_ARGUMENT_RAW) {
-    const name = GMAIL_PUBLIC_PREFIX + raw
+  for (const raw of FIXTURE_NO_ARGUMENT_RAW) {
+    const name = FIXTURE_PUBLIC_PREFIX + raw
     const definition = root.get(name)
     assert.ok(definition, 'no-argument tool exposed: ' + name)
     const before = calls.length
     const outcome = await attempt(definition, {})
     assert.equal(outcome.threw, false, raw + ' does not require account_name: ' + String(outcome.value))
     assert.equal(calls.length, before + 1, raw + ' reaches underlying execute with empty args')
-    assert.deepEqual(outcome.value, { marker: 'gmail-' + raw, name, args: {} })
+    assert.deepEqual(outcome.value, { marker: 'fixture-' + raw, name, args: {} })
   }
 })
 
-test('tool-root and source health: schema drift from the pinned 1.17.0 input schema fails closed', async () => {
-  for (const raw of GMAIL_RAW_READ_TOOLS) {
-    const publicName = GMAIL_PUBLIC_PREFIX + raw
+test('tool-root and source health: schema drift from the pinned input schema fails closed', async () => {
+  for (const raw of FIXTURE_RAW_READ_TOOLS) {
+    const publicName = FIXTURE_PUBLIC_PREFIX + raw
     const calls = []
-    const definitions = pinnedGmailDefinitions({ calls }).map((definition) => {
+    const definitions = pinnedFixtureDefinitions({ calls }).map((definition) => {
       if (definition.name !== publicName) return definition
       const schema = structuredClone(definition.parameters)
       if (schema.properties && Object.keys(schema.properties).length > 0) {
@@ -312,7 +322,7 @@ test('tool-root and source health: schema drift from the pinned 1.17.0 input sch
       }
       return { ...definition, parameters: schema }
     })
-    const health = await sources.sourceHealth('gmail:personal', { profile: CONNECTED_GMAIL_PROFILE, tools: definitions })
+    const health = await sources.sourceHealth(FIXTURE_SOURCE.id, { manifests: FIXTURE_MANIFESTS, profile: CONNECTED_FIXTURE_PROFILE, tools: definitions })
     assert.notEqual(health, WATCH_SOURCE_HEALTH.available, raw + ' schema drift is not available')
     assert.equal(health, WATCH_SOURCE_HEALTH.unclassified, raw + ' schema drift health is unclassified')
 
@@ -325,17 +335,17 @@ test('tool-root and source health: schema drift from the pinned 1.17.0 input sch
     const exposedMismatch = visible.includes(publicName)
     assert.ok(!exposedMismatch || health !== WATCH_SOURCE_HEALTH.available,
       raw + ' schema mismatch must either be hidden at the root or fail source health closed')
-    if (raw === 'list_mailboxes') {
+    if (raw === 'list_folders') {
       // Root may either hide only the mismatched tool or expose the union and rely on health fail-closed.
       assert.equal(root.get(WATCH_TOOL.finish)?.name, WATCH_TOOL.finish, 'watch_finish still resolves at the root')
     }
   }
 
   const calls = []
-  const pinned = pinnedGmailDefinitions({ calls })
-  for (const raw of GMAIL_RAW_READ_TOOLS) {
-    const definition = pinned.find((item) => item.name === GMAIL_PUBLIC_PREFIX + raw)
-    assert.deepEqual(definition.parameters, PINNED_GMAIL_SCHEMAS[raw], raw + ' fixture carries the pinned schema verbatim')
+  const pinned = pinnedFixtureDefinitions({ calls })
+  for (const raw of FIXTURE_RAW_READ_TOOLS) {
+    const definition = pinned.find((item) => item.name === FIXTURE_PUBLIC_PREFIX + raw)
+    assert.deepEqual(definition.parameters, PINNED_FIXTURE_SCHEMAS[raw], raw + ' fixture carries the pinned schema verbatim')
   }
 })
 
@@ -354,7 +364,7 @@ test('tool-root: in a real preset scope, the local watch_finish registration sha
     const decoy = fakeDefinition('watch_finish', 'global-decoy', calls)
     const local = fakeDefinition('watch_finish', 'preset-local', calls)
     const globalWrite = fakeDefinition('write', 'global-write', calls)
-    const globalSend = fakeDefinition('mcp__gmail-imap__send_email', 'global-send', calls)
+    const globalSend = fakeDefinition('mcp__watch-fixture__send_item', 'global-send', calls)
 
     ctx.tools.register(decoy)
     ctx.tools.register(globalWrite)
@@ -380,9 +390,9 @@ test('tool-root: in a real preset scope, the local watch_finish registration sha
     assert.equal(resolved, local, 'same-scope/local watch_finish definition shadows the global decoy')
     assert.notEqual(resolved, decoy, 'global decoy is not exposed')
     assert.equal(scoped.get('write'), undefined, 'global write is hidden by the root')
-    assert.equal(scoped.get('mcp__gmail-imap__send_email'), undefined, 'global MCP send is hidden by the root')
+    assert.equal(scoped.get('mcp__watch-fixture__send_item'), undefined, 'global MCP send is hidden by the root')
 
-    const returned = await resolved.execute({ status: 'none', coverage: ['gmail:personal'] }, { callId: 'call-shadow', signal: new AbortController().signal })
+    const returned = await resolved.execute({ status: 'none', coverage: ['slack:fixture'] }, { callId: 'call-shadow', signal: new AbortController().signal })
     assert.equal(returned.marker, 'preset-local', 'calling the resolved watch_finish runs the local definition')
     assert.equal(calls.some((call) => call.marker === 'global-decoy'), false, 'global decoy never executes')
     assert.equal(calls.filter((call) => call.marker === 'preset-local').length, 1, 'local definition executed once')

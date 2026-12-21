@@ -4,14 +4,14 @@ import { test } from 'node:test'
 
 import { activeWatch, clone, coordinatorHarness, makeWatchInput, NOW } from './watch-slice-a/helpers.mjs'
 import { WATCH_FINISH_REFUSAL } from '../src/watch/finish-contract.js'
-import { pinnedGmailDefinitions } from './watch-audit-b-fixtures.mjs'
+import { pinnedFixtureDefinitions } from './watch-audit-b-fixtures.mjs'
 
 const json = (value) => JSON.stringify(value)
 
 function installLiveHealthy(h) {
   const services = {
-    mcpManager: { list: () => [{ name: 'gmail-imap', configured: true, status: { state: 'connected', connectedAt: 1 } }] },
-    tools: { getAll: () => pinnedGmailDefinitions() },
+    mcpManager: { list: () => [{ name: 'watch-fixture', configured: true, status: { state: 'connected', connectedAt: 1 } }] },
+    tools: { getAll: () => pinnedFixtureDefinitions() },
   }
   const originalGet = h.ctx.get.bind(h.ctx)
   h.ctx.get = (name) => (Object.hasOwn(services, name) ? services[name] : originalGet(name))
@@ -58,7 +58,7 @@ test('Minor 6 coordinator: hung schedule.history is abortable and does not hang 
   const timer = setTimeout(() => controller.abort(new Error('test abort')), 30)
   const started = Date.now()
   const result = await h.coordinator.finish({
-    ...a.request({ status: 'none', coverage: ['gmail:personal'] }),
+    ...a.request({ status: 'none', coverage: ['slack:fixture'] }),
     signal: controller.signal,
   })
   clearTimeout(timer)
@@ -77,7 +77,7 @@ test('Minor 6 coordinator: hung schedule.history is timeout bounded and finish s
   const a = await activeWatch(h)
   h.schedule.history = () => new Promise(() => {})
   const started = Date.now()
-  const result = await h.coordinator.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+  const result = await h.coordinator.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
   const elapsed = Date.now() - started
   assert.equal(result?.ok, false, 'hung history times out with refusal: ' + json(result))
   assert.ok([WATCH_FINISH_REFUSAL.receiptPending, 'unavailable'].includes(result.code),

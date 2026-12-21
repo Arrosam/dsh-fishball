@@ -119,15 +119,13 @@ function fakeModel(LlmAdapter, state) {
  * - `reminders`: also run core's reminders on the manager (its tools in the manager's scope);
  * - `faults.create(options, base)` / `faults.resume(options, base)`: wrap DSH's agents calls;
  * - `globalPrompt(ctx)`: registers global prompt entries before the manager (F18);
- * - `beforeManager(ctx)`: adjusts the composed DSH before core's manager session is created (F02: a host without a
- *   tool guard);
  * - `onRequest(options)`: acts inside a model request; returning `'aborted'` ends it with no answer;
  * - `workspaceRegistry`: provided as DSH's `workspaceRegistry` service (a fake of dsh-workspace's public API);
  *   omitted, the world composes none;
  * - `mcpManager`: provided as DSH's `mcpManager` service (a fake of dsh-mcp-manager's `list()`; its status events are
  *   the world ctx's own `mcp-manager/status`); omitted, the world composes none;
  * - `service`: also compose core's manager service around the session as core's main row does (its setup,
- *   bind and start; F02: the service has no mail hooks to publish or prepare), marked ready after the session starts (`world.service`);
+ *   bind and start), marked ready after the session starts (`world.service`);
  *   its real wake queue and driver are `world.wake` (`{queue, driver}`);
  * - `turns(driver)`: with `service`, the turn port handed to the service instead of the driver itself (a recording
  *   wrapper that forwards to it; S06 observes which lanes a clear pauses).
@@ -166,7 +164,6 @@ export async function openInproc(t, options = {}) {
   if (options.workspaceRegistry !== undefined) ctx.provide(INPROC.services.workspaceRegistry, options.workspaceRegistry)
   if (options.mcpManager !== undefined) ctx.provide(INPROC.services.mcpManager, options.mcpManager)
   options.globalPrompt?.(ctx)
-  options.beforeManager?.(ctx)
 
   // DSH's agent service, as the manager reads it (`ctx.get('agents')`), with the case's faults.
   const agents = ctx.get(INPROC.services.agents)

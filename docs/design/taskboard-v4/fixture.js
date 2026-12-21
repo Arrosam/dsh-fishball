@@ -46,9 +46,9 @@ function boardFixture() {
     { id: 't_m3', project: 'p_mobile', kind: 'work', title: 'M3 · Offline queue', status: 'blocked', block: dep('t_m2'), sessions: [] },
     { id: 't_store', project: 'p_mobile', kind: 'work', title: 'Submit to TestFlight', status: 'blocked', block: { hook: 'time', at: '15 Dec 09:00' }, sessions: [] },
     { id: 't_icon', project: 'p_mobile', kind: 'work', title: 'Pick the app icon', status: 'blocked', block: { hook: 'userFeedback', question: 'Which icon?' }, sessions: [] },
-    { id: 't_publish', project: 'p_mobile', kind: 'work', title: 'Publish the release notes', status: 'blocked', block: dep('w_mail'), sessions: [] },
-    { id: 'w_mail', project: 'p_mobile', kind: 'watching', title: 'Release mail', note: 'Then follow up with the release notes (t_publish).', status: 'watching', since: '2d',
-      watch: { hookId: 'wh_mail', hookTitle: 'Unread mail from dispatch@example.com', hookKind: 'poll', state: 'armed', next: '14:05' }, sessions: [] },
+    { id: 't_publish', project: 'p_mobile', kind: 'work', title: 'Publish the release notes', status: 'blocked', block: dep('w_notice'), sessions: [] },
+    { id: 'w_notice', project: 'p_mobile', kind: 'watching', title: 'Release notice', note: 'Then follow up with the release notes (t_publish).', status: 'watching', since: '2d',
+      watch: { hookId: 'wh_notice', hookTitle: 'Release notice from dispatch', hookKind: 'poll', state: 'armed', next: '14:05' }, sessions: [] },
     { id: 'w_rc4', project: 'p_conn', kind: 'watching', title: 'DSH rc.4 is published', note: 'Re-run the MCP surface check.', status: 'watching', since: '5d',
       watch: { hookId: 'wh_rc4', hookTitle: 'rc.4 on npm', hookKind: 'poll', state: 'armed', next: '15:00' }, sessions: [] },
     { id: 't_relay', project: 'p_conn', kind: 'work', title: 'Relay approvals to the phone', status: 'awaiting_review', sessions: [s('S-9d41f0', 'Relay desk', 'idle')] },
@@ -63,11 +63,11 @@ function boardFixture() {
 
 /** The scenario steps (mockup chrome): each rewrites the fixture the way the host and Fishball would. */
 const SCENARIO = Object.freeze([
-  { title: 'The board under v4', caption: 'No To do: M0 runs, M1–M3 wait on a dependency chain, TestFlight waits for a date, the icon waits for your answer. Two watching tasks are armed; "Publish the release notes" waits on the release mail watch.' },
-  { title: 'The release mail watch fires', caption: 'Host: the watching task stays Watching with its chip Fired, and its dependent unlocks in the same commit. Fishball gets one merged wake with the watch and its reaction (see the Wake tab).',
-    apply: (b) => { const w = task(b, 'w_mail'); w.watch.state = V4.watchState.fired; w.watch.firedAt = '14:05'; task(b, 't_publish').block.unlocked = 'watch w_mail fired' } },
-  { title: 'Fishball reacts and keeps watching', caption: 'Fishball attaches a session to "Publish the release notes" (running → In progress) and re-arms the watch with the same hook for the next mail. Both stop waking it.',
-    apply: (b) => { const p = task(b, 't_publish'); p.status = 'in_progress'; delete p.block; p.sessions = [{ id: 'S-7c1e22', name: 'Notes desk', state: 'running' }]; const w = task(b, 'w_mail').watch; w.state = V4.watchState.armed; w.next = '14:10'; delete w.firedAt } },
+  { title: 'The board under v4', caption: 'No To do: M0 runs, M1–M3 wait on a dependency chain, TestFlight waits for a date, the icon waits for your answer. Two watching tasks are armed; "Publish the release notes" waits on the release notice watch.' },
+  { title: 'The release notice watch fires', caption: 'Host: the watching task stays Watching with its chip Fired, and its dependent unlocks in the same commit. Fishball gets one merged wake with the watch and its reaction (see the Wake tab).',
+    apply: (b) => { const w = task(b, 'w_notice'); w.watch.state = V4.watchState.fired; w.watch.firedAt = '14:05'; task(b, 't_publish').block.unlocked = 'watch w_notice fired' } },
+  { title: 'Fishball reacts and keeps watching', caption: 'Fishball attaches a session to "Publish the release notes" (running → In progress) and re-arms the watch with the same hook for the next notice. Both stop waking it.',
+    apply: (b) => { const p = task(b, 't_publish'); p.status = 'in_progress'; delete p.block; p.sessions = [{ id: 'S-7c1e22', name: 'Notes desk', state: 'running' }]; const w = task(b, 'w_notice').watch; w.state = V4.watchState.armed; w.next = '14:10'; delete w.firedAt } },
   { title: 'You send a review back', caption: 'Send back on "Relay approvals to the phone": it returns to In progress (not To do). Its idle session stays attached and Fishball is woken with your reason until a session runs.',
     apply: (b) => { const r = task(b, 't_relay'); r.status = 'in_progress'; r.owner = 'Retry when the phone drops the connection.' } },
   { title: 'You reopen a done task', caption: 'Reopen on "Redraw the status icons": it goes to In progress with your instruction and wakes Fishball until it starts a session or blocks it with a hook.',
@@ -82,7 +82,7 @@ const MIGRATION = Object.freeze([
   ['Fix the sidebar overflow (sent back, idle session)', 'todo + owner instruction', 'in_progress, binding and instruction kept', 'instruction repeats while due'],
   ['Upgrade the release scripts (procedure, not started)', 'todo; steps todo', 'in_progress; steps in_progress, no session', 'each step: Needs a session'],
   ['Check the MCP surface after rc.4', 'watching (no session)', 'watching task · watching (armed), same arm', 'converted in place; its procedure, if any, kept'],
-  ['Publish the release notes (idle session attached)', 'watching (with a session)', 'work · blocked on a dependency → new watching task "Watch: Release mail" in the same Project, which takes the arm', 'split; the session stays on the work task'],
+  ['Publish the release notes (idle session attached)', 'watching (with a session)', 'work · blocked on a dependency → new watching task "Watch: Release notice" in the same Project, which takes the arm', 'split; the session stays on the work task'],
   ['Retry the hosted relay', 'in_progress, fired watch', 'in_progress, watch removed', 'fire kept in activity'],
   ['Everything blocked / awaiting_review / done / dropped', 'unchanged', 'unchanged, kind work', ''],
 ])

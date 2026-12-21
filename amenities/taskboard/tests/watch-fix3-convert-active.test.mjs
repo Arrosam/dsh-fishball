@@ -9,7 +9,7 @@ import { clone, failed, makeWatchInput, staleConversionFixture } from './watch-r
 const RETRY_INPUT = makeWatchInput({
   schedule: { frequency: { everyMinutes: 60 }, window: { start: '09:00', end: '21:00' }, timeZone: 'Pacific/Auckland' },
   waitFor: 'Watch for the identical retry reply',
-  lookIn: { sources: ['gmail:personal'], guidance: 'Identical retry search guidance' },
+  lookIn: { sources: ['slack:fixture'], guidance: 'Identical retry search guidance' },
   replyCriteria: 'Identical retry reply criteria',
   stop: { whenReplyReceived: true },
 })

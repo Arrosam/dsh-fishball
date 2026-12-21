@@ -1336,16 +1336,12 @@ window.__ModuleLoader__.load({
      * owners' values, and the root `tests/client-constants-parity.test.mjs` checks each against its owner:
      * - `fishball-event`: core's contracts/constants.js MESSAGE.sourceKind, the event batch
      *   messages src/events/delivery.js builds;
-     * - `fishball-notice` (core's src/manager/notice-source.js PLUGIN_NOTICE_SOURCE `kind`; only the
-     *   mail-triage pattern also restates its `form`) from `fishball-core-pending-requests` (core's src/manager/pending-requests.js
+     * - `fishball-notice` (core's src/manager/notice-source.js PLUGIN_NOTICE_SOURCE `kind`) from `fishball-core-pending-requests` (core's src/manager/pending-requests.js
      *   PENDING_REQUESTS.pluginId, taken from fishball-shared's wake-source.js WAKE_PRODUCER): core's turn-end reminder of undecided managed-session requests,
      *   sent through manager.notify, whose source is `{kind: 'fishball-notice', form: 'plugin', pluginId}`
      *   (src/manager/service.js noticeMessage);
      * - the amenities' notice senders, by `pluginId`: fishball-heartbeat's NAMESPACE
-     *   (src/constants.js, taken from WAKE_PRODUCER), fishball-taskboard's NAMESPACE (src/constants/host.js), and the
-     *   retired fishball-mail-triage's id, now owned by fishball-shared's wake-source.js WAKE_PRODUCER
-     *   key for the mail origin (design §41.3, F08: the package is gone; the pattern stays so old
-     *   history keeps those notices hidden).
+     *   (src/constants.js, taken from WAKE_PRODUCER), fishball-taskboard's NAMESPACE (src/constants/host.js).
      * Heartbeat and taskboard wakes are internal.
      * The user's own messages, card answers, reminders and other plugin notices keep DSH's rows.
      */
@@ -1355,7 +1351,6 @@ window.__ModuleLoader__.load({
         Object.freeze({ kind: 'fishball-event' }),
         ...['fishball-core-pending-requests', 'fishball-heartbeat', 'fishball-taskboard']
           .map(pluginId => Object.freeze({ kind: 'fishball-notice', pluginId })),
-        Object.freeze({ kind: 'fishball-notice', form: 'plugin', pluginId: 'fishball-mail-triage' }),
       ]),
       // A legacy hidden input has no presentation state.
       state: Object.freeze({}),
@@ -1389,7 +1384,7 @@ window.__ModuleLoader__.load({
     }
 
     // Claims are exclusive even for a newer or unreadable version: the host's generic input
-    // and fallback rows would otherwise display the entire payload, including guarded mail.
+    // and fallback rows would otherwise display the entire payload.
     function wakeInputDefinition() {
       return {
         kind: WAKE_INPUT.kind,

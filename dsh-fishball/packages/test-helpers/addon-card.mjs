@@ -204,7 +204,7 @@ function cardView(page, tree) {
  * @param spec.open - (t, {served, enabled, configure, ...stored}) → {page, view, card()}.
  * @param spec.stored - what open() serves for EP-02 (a configured card).
  * @param spec.rowSwitch - the card carries its plugin row's switch (default true): ST-01 and DT-01 apply. A card
- *   whose design has no switch (mail triage: its Mode Off is its off state) passes false.
+ *   whose design has no switch passes false.
  */
 export function registerAddonCases({ id, card, open, stored = {}, rowSwitch = true }) {
   const test = (suffix, part, title, fn) => caseTest(id + '-' + suffix, part, title, { timeout: ADDON_PAGE.testMs }, fn)

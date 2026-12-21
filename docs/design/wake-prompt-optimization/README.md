@@ -144,7 +144,7 @@ move the task to a non-waking status.
 | E | Connector event (new request, turn-finished of an unattached session, notice, …) | core events | quiet window after the last wake event | no (one per event) | – |
 
 Not repeating (out of scope beyond the shared shape): Approve/Drop/close notices (`wake: false` or once),
-dependency-changed context (rides only), mail triage, scheduled reminders, watchdog drift.
+dependency-changed context (rides only), scheduled reminders, watchdog drift.
 
 ## 4. Why it feels repetitive: the loops
 

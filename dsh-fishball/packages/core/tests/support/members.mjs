@@ -85,8 +85,8 @@ export const CORE = new PackageContract('fishball-core', { browser: true, own: t
 export const LIBRARY = new PackageContract('fishball-shared')
 /** Core's own MCP client, pinned and bundled beside the members (unchanged by the 2026-12-05 decision). */
 export const MCP_CLIENT = Object.freeze({ name: '@modelcontextprotocol/client', version: '2.4.0' })
-/** Stays private and is never one of core's packages (2026-12-05). */
-export const NOT_CARRIED = Object.freeze(['fishball-mail-triage', 'fishball-amenities'])
+/** The deleted umbrella package, never one of core's packages (2026-12-05). */
+export const NOT_CARRIED = Object.freeze(['fishball-amenities'])
 
 /**
  * `actual` cut down to the keys `want` names, recursively (arrays item by item; extra items kept

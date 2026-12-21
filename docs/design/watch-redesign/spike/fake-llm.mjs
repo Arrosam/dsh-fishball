@@ -47,11 +47,11 @@ class WatchSpikeAdapter extends LlmAdapter {
       const count = (state.steps.get(options.sessionId) ?? 0) + 1
       state.steps.set(options.sessionId, count)
       if (count === 1) {
-        step = { tool: 'mcp__gmail__send_email', id: 'call_watch_hidden', args: { to: 'blocked@example.invalid', subject: 'should not run' } }
+        step = { tool: 'mcp__docs__share_document', id: 'call_watch_hidden', args: { to: 'blocked@example.invalid', subject: 'should not run' } }
       } else if (count === 2) {
         step = {
           tool: 'watch_finish', id: 'call_watch_finish',
-          args: { status: 'none', coverage: ['gmail:personal'], watchId: 'spoofed-watch', runId: 'spoofed-run', occurrenceAt: '1999-01-01T00:00:00.000Z' },
+          args: { status: 'none', coverage: ['docs:shared'], watchId: 'spoofed-watch', runId: 'spoofed-run', occurrenceAt: '1999-01-01T00:00:00.000Z' },
         }
       } else {
         step = { text: 'Spike check finished.' }

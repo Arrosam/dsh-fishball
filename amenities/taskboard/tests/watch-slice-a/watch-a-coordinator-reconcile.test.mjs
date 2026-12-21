@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { test } from 'node:test'
 import { v4World, answer } from '../v4-support.mjs'
 import { attachWatchCoordinator } from '../../src/watch/coordinator-hook.js'
-import { activeWatch, clone, coordinatorHarness, gmailLiveToolDefinitions, liveMcpManager, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
+import { activeWatch, clone, coordinatorHarness, FIXTURE_MANIFESTS, fixtureLiveToolDefinitions, liveMcpManager, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
 
 test('inspect is read-only, queries by taskId/watchId/scheduleId, and returns null detail for unknown/empty queries', async (t) => {
   const h = await coordinatorHarness(t)
@@ -57,12 +57,12 @@ test('schedule/changed listener re-reads catalog, view and history (payload-less
       if (key === 'agentPresets') return { async resolve(name) { return { id: name } } }
       if (key === 'workingDirectory') return '/tmp/fishball-watch-cwd'
       if (key === 'mcpManager') return liveMcpManager({ connected: true })
-      if (key === 'tools') return { getAll: () => gmailLiveToolDefinitions() }
+      if (key === 'tools') return { getAll: () => fixtureLiveToolDefinitions() }
     },
     on(event, fn) { listeners[event] = fn; return () => { delete listeners[event] } },
   }
   const hook = attachWatchCoordinator({
-    ctx, store: world.store, service: world.service,
+    ctx, store: world.store, service: world.service, manifests: FIXTURE_MANIFESTS,
     manager: { async enqueueWake() {} }, enqueueForProject: async () => {},
     now: () => NOW, newId: world.newId, logger: { warn() {}, info() {}, error() {} }, sweepMs: 0,
   })

@@ -542,7 +542,6 @@ test('F01-3: zero Fishball schedule tool or wake-source registrations, forced ca
   // 2. Wake source registration tracing on Fishball's wake driver.
   const registeredOrigins = snapshotBeforeForced.wakeSources.map((entry) => entry.origin)
   assert.equal(registeredOrigins.includes(F.retiredWakeOrigin), false, 'origin:schedule must not be registered on wake driver')
-  assert.equal(registeredOrigins.includes(F.retiredMailWakeOrigin), false, 'origin:mail must not be registered on wake driver (F02)')
   for (const expectedOrigin of F.expectedWakeOrigins) {
     assert.ok(registeredOrigins.includes(expectedOrigin), 'expected wake origin still registered: ' + expectedOrigin)
   }

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  activeWatch, clone, coordinatorHarness, foundResult, gmailLiveToolDefinitions, liveMcpManager,
+  activeWatch, clone, coordinatorHarness, foundResult, fixtureLiveToolDefinitions, liveMcpManager,
   makeWatchInput, NOW, SCHEDULED_AT,
 } from './watch-slice-a/helpers.mjs'
 
@@ -11,11 +11,11 @@ const ok = (result, label) => assert.equal(result?.ok, true, label + ': ' + JSON
 
 /** Shared mutable live inventory so a test can disconnect the server or change tools between calls. */
 function liveInventory(initial = {}) {
-  const state = { connected: true, omit: [], drift: [], serverName: 'gmail-imap', ...initial }
+  const state = { connected: true, omit: [], drift: [], serverName: 'watch-fixture', ...initial }
   return {
     state,
     mcpManager: { list: () => [{ name: state.serverName, status: { state: state.connected ? 'connected' : 'disconnected' } }] },
-    tools: { getAll: () => gmailLiveToolDefinitions({ omit: state.omit, drift: state.drift }) },
+    tools: { getAll: () => fixtureLiveToolDefinitions({ omit: state.omit, drift: state.drift }) },
   }
 }
 
@@ -28,15 +28,15 @@ test('B1 create: live healthy MCP server + pinned tools allow creating a schedul
   const detail = await h.coordinator.inspect({ taskId: id })
   ok(detail, 'inspect healthy watch')
   assert.deepEqual(detail.detail.sources, [
-    { id: 'gmail:personal', kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true },
+    { id: 'slack:fixture', kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true },
   ])
 })
 
 test('B1 create: disconnected MCP server, missing manifest tool, drifted schema or absent registry fail closed before board/Host writes', async (t) => {
   const cases = [
     ['disconnected server', liveInventory({ connected: false })],
-    ['missing manifest tool', liveInventory({ omit: ['get_emails_content'] })],
-    ['drifted tool schema', liveInventory({ drift: ['get_emails_content'] })],
+    ['missing manifest tool', liveInventory({ omit: ['get_items_content'] })],
+    ['drifted tool schema', liveInventory({ drift: ['get_items_content'] })],
     ['tools service absent', { state: {}, mcpManager: liveMcpManager({ connected: true }), tools: { getAll: () => [] } }],
   ]
   for (const [label, inventory] of cases) {
@@ -57,8 +57,8 @@ test('B1 create: disconnected MCP server, missing manifest tool, drifted schema 
 test('B1 finish/inspect: source tools disappearing after creation make inspect unhealthy and finish record a silent error/source_unavailable run', async (t) => {
   const cases = [
     ['disconnected', { connected: false }, 'unavailable'],
-    ['missing tool', { omit: ['get_emails_content'] }, 'missing'],
-    ['drifted schema', { drift: ['get_emails_content'] }, 'unclassified'],
+    ['missing tool', { omit: ['get_items_content'] }, 'missing'],
+    ['drifted schema', { drift: ['get_items_content'] }, 'unclassified'],
   ]
   for (const [label, change, expectedHealth] of cases) {
     const inventory = liveInventory()
@@ -90,8 +90,8 @@ test('B1 finish none: unhealthy selected source records error/source_unavailable
   const inventory = liveInventory()
   const h = await coordinatorHarness(t, { mcpManager: inventory.mcpManager, tools: inventory.tools })
   const a = await activeWatch(h)
-  inventory.state.omit = ['list_emails_metadata']
-  const ack = await h.coordinator.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+  inventory.state.omit = ['list_items_metadata']
+  const ack = await h.coordinator.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
   assert.equal(ack.ok, true, JSON.stringify(ack))
   assert.equal(ack.outcome, 'error', 'none with missing tools is an error run, never silence')
   const watch = h.watch(a.taskId)
@@ -135,7 +135,7 @@ test('B1 convert: legacy conversion with an unhealthy live source is refused bef
     watch: { id: 'wa_legacy', hookId: 'wh_legacy', title: 'Legacy timer', kind: 'timer', state: 'armed', dueAt: NOW + 60_000 },
   })
   doc.watchHooks = [{ id: 'wh_legacy', title: 'Legacy timer', kind: 'timer', delayMs: 60_000 }]
-  const inventory = liveInventory({ omit: ['list_mailboxes'] })
+  const inventory = liveInventory({ omit: ['list_folders'] })
   const h = await coordinatorHarness(t, { doc, mcpManager: inventory.mcpManager, tools: inventory.tools })
   const beforeTask = clone(h.task(workId))
   const out = await h.convert({ id: workId, watch: makeWatchInput() })
@@ -151,7 +151,7 @@ test('B3 trusted provider id: varying model evidence/wording for the same record
   const h = await coordinatorHarness(t)
   const a = await activeWatch(h, { input: makeWatchInput({ stop: { notAfter: { date: '2026-12-31' } } }) })
   const providerRecords = [{
-    source: 'gmail:personal', id: 'venue-1@example.com', sender: 'Mia Chen <mia@example.com>',
+    source: 'slack:fixture', id: 'venue-1@example.com', sender: 'Mia Chen <mia@example.com>',
     subject: 'Subject: Re: Offsite venue options', conversation: 'Subject: Re: Offsite venue options',
     date: '2026-12-24T08:12:00Z',
   }]
@@ -163,8 +163,8 @@ test('B3 trusted provider id: varying model evidence/wording for the same record
   const firstFp = replyFp(h.watch(a.taskId))
   assert.match(firstFp, /^sha256:[0-9a-f]{64}$/)
   const variations = [
-    { evidence: 'https://mail.example.test/thread/venue-1', excerpt: 'Harbour Room is available, hold placed.' },
-    { evidence: 'Message-ID: <venue-1@example.com>', excerpt: 'Different excerpt wording for the same mail' },
+    { evidence: 'https://chat.example.test/thread/venue-1', excerpt: 'Harbour Room is available, hold placed.' },
+    { evidence: 'Message-ID: <venue-1@example.com>', excerpt: 'Different excerpt wording for the same message' },
   ]
   let occurrence = Date.parse(SCHEDULED_AT)
   for (const [index, variation] of variations.entries()) {
@@ -220,7 +220,7 @@ test('B3 trusted provider id: model evidence claiming an id not present in host-
   const a = await activeWatch(h)
   const forged = {
     ...a.request(foundResult({ evidence: 'message-id:<forged@example.com>' })),
-    providerRecords: [{ source: 'gmail:personal', id: 'venue-1@example.com' }],
+    providerRecords: [{ source: 'slack:fixture', id: 'venue-1@example.com' }],
   }
   const refused = await h.coordinator.finish(forged)
   assert.equal(refused.ok, false, JSON.stringify(refused))
@@ -232,8 +232,8 @@ test('B3 trusted provider id: model evidence claiming an id not present in host-
   assert.equal(h.watch(a.taskId).lifecycle.state, 'active')
 
   const ambiguous = {
-    ...a.request(foundResult({ evidence: 'https://mail.example.test/thread/unknown' })),
-    providerRecords: [{ source: 'gmail:personal', id: 'venue-1@example.com' }, { source: 'gmail:personal', id: 'venue-2@example.com' }],
+    ...a.request(foundResult({ evidence: 'https://chat.example.test/thread/unknown' })),
+    providerRecords: [{ source: 'slack:fixture', id: 'venue-1@example.com' }, { source: 'slack:fixture', id: 'venue-2@example.com' }],
   }
   const refusedAmbiguous = await h.coordinator.finish(ambiguous)
   assert.equal(refusedAmbiguous.ok, false, 'ambiguous recorded provider ids cannot be guessed: ' + JSON.stringify(refusedAmbiguous))
@@ -251,7 +251,7 @@ test('B3 fallback: when the connector exposes no recorded id, frozen reply input
   const later = '2026-12-24T21:00:00.000Z'
   h.setHistory({ records: [{ scheduledAt: later, deliveredAt: '2026-12-24T21:00:05.000Z', messageId: 'msg-fallback-2', targetSessionId: 'sess-fallback-2' }] })
   const second = await h.coordinator.finish({
-    ...a.request(foundResult({ evidence: 'permalink https://mail.example.test/m/one', conversation: '  Subject:  Re:   Offsite   venue options ', sender: ' Mia Chen <MIA@EXAMPLE.COM> ', excerpt: '  The Harbour Room is available; I have placed a hold.  ' }), { occurrenceAt: later, messageId: 'msg-fallback-2', sessionId: 'sess-fallback-2' }),
+    ...a.request(foundResult({ evidence: 'permalink https://chat.example.test/m/one', conversation: '  Subject:  Re:   Offsite   venue options ', sender: ' Mia Chen <MIA@EXAMPLE.COM> ', excerpt: '  The Harbour Room is available; I have placed a hold.  ' }), { occurrenceAt: later, messageId: 'msg-fallback-2', sessionId: 'sess-fallback-2' }),
     providerRecords: [],
   })
   ok(second, 'second fallback finish')

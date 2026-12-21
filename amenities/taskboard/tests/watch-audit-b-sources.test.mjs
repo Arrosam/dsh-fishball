@@ -12,7 +12,7 @@ import {
 } from '../src/watch/contract.js'
 import { WATCH_SOURCE_HEALTH } from '../src/watch/constants.js'
 import {
-  CONNECTED_GMAIL_PROFILE, GMAIL_PUBLIC_PREFIX, PINNED_GMAIL_SCHEMAS, pinnedGmailDefinitions,
+  CONNECTED_FIXTURE_PROFILE, FIXTURE_PUBLIC_PREFIX, PINNED_FIXTURE_SCHEMAS, pinnedFixtureDefinitions,
 } from './watch-audit-b-fixtures.mjs'
 
 const WATCH_DIR = path.join(import.meta.dirname, '..', 'src', 'watch')
@@ -23,7 +23,7 @@ before(async () => {
 })
 
 const json = (value) => JSON.stringify(value)
-const CONNECTED = Object.freeze({ name: 'gmail-imap', configured: true, status: { state: 'connected', connectedAt: 1 } })
+const CONNECTED = Object.freeze({ name: 'watch-fixture', configured: true, status: { state: 'connected', connectedAt: 1 } })
 
 /** Install fake live Host services on the coordinator context (both ctx.get and ctx.<name> forms). */
 function installLiveSourceServices(h, { servers = [CONNECTED], tools = [] } = {}) {
@@ -39,14 +39,14 @@ function installLiveSourceServices(h, { servers = [CONNECTED], tools = [] } = {}
     state,
     setServers(next) { state.servers = next },
     setTools(next) { state.tools = next },
-    healthy() { state.servers = [{ ...CONNECTED, status: { ...CONNECTED.status } }]; state.tools = pinnedGmailDefinitions() },
-    disconnected(connectionState = 'reconnecting') { state.servers = [{ name: 'gmail-imap', configured: true, status: { state: connectionState } }] },
+    healthy() { state.servers = [{ ...CONNECTED, status: { ...CONNECTED.status } }]; state.tools = pinnedFixtureDefinitions() },
+    disconnected(connectionState = 'reconnecting') { state.servers = [{ name: 'watch-fixture', configured: true, status: { state: connectionState } }] },
     zeroTools() { state.servers = [{ ...CONNECTED, status: { ...CONNECTED.status } }]; state.tools = [] },
   }
 }
 
 function tamperDefinition(definitions, rawName) {
-  const publicName = GMAIL_PUBLIC_PREFIX + rawName
+  const publicName = FIXTURE_PUBLIC_PREFIX + rawName
   return definitions.map((definition) => definition.name === publicName
     ? { ...definition, parameters: { ...structuredClone(definition.parameters), title: 'drifted-' + rawName } }
     : definition)
@@ -113,36 +113,36 @@ async function callTool(tool, args, exec) {
 
 test('B1 live sources: coordinator sourceOptions reads connected mcpManager status and tools.getAll definitions at call time', async (t) => {
   const h = await coordinatorHarness(t)
-  const live = installLiveSourceServices(h, { servers: [CONNECTED], tools: pinnedGmailDefinitions() })
+  const live = installLiveSourceServices(h, { servers: [CONNECTED], tools: pinnedFixtureDefinitions() })
   const opts = h.coordinator.sourceOptions()
-  assert.equal(await opts.sourceHealth('gmail:personal'), WATCH_SOURCE_HEALTH.available, 'live connected + pinned schemas is available')
-  assert.ok(Array.isArray(opts.extraSources) && opts.extraSources.includes('gmail:personal'), 'extraSources carries the live manifest source')
+  assert.equal(await opts.sourceHealth('slack:fixture'), WATCH_SOURCE_HEALTH.available, 'live connected + pinned schemas is available')
+  assert.ok(Array.isArray(opts.extraSources) && opts.extraSources.includes('slack:fixture'), 'extraSources carries the live manifest source')
 
   live.setTools([])
-  assert.equal(await h.coordinator.sourceOptions().sourceHealth('gmail:personal'), WATCH_SOURCE_HEALTH.missing,
+  assert.equal(await h.coordinator.sourceOptions().sourceHealth('slack:fixture'), WATCH_SOURCE_HEALTH.missing,
     'zero registered tools becomes missing on the next call')
-  live.setTools(pinnedGmailDefinitions())
+  live.setTools(pinnedFixtureDefinitions())
   live.disconnected('reconnecting')
-  assert.equal(await h.coordinator.sourceOptions().sourceHealth('gmail:personal'), WATCH_SOURCE_HEALTH.unavailable,
+  assert.equal(await h.coordinator.sourceOptions().sourceHealth('slack:fixture'), WATCH_SOURCE_HEALTH.unavailable,
     'disconnected server becomes unavailable even when tools remain registered')
   for (const state of ['connecting', 'failed', 'disabled', 'closed', 'waiting-credentials']) {
     live.disconnected(state)
-    assert.equal(await h.coordinator.sourceOptions().sourceHealth('gmail:personal'), WATCH_SOURCE_HEALTH.unavailable,
+    assert.equal(await h.coordinator.sourceOptions().sourceHealth('slack:fixture'), WATCH_SOURCE_HEALTH.unavailable,
       'server status ' + state + ' is not connected')
   }
   live.setServers([{ ...CONNECTED, status: { ...CONNECTED.status } }])
-  live.setTools(tamperDefinition(pinnedGmailDefinitions(), 'list_emails_metadata'))
-  const drifted = await h.coordinator.sourceOptions().sourceHealth('gmail:personal')
+  live.setTools(tamperDefinition(pinnedFixtureDefinitions(), 'list_items_metadata'))
+  const drifted = await h.coordinator.sourceOptions().sourceHealth('slack:fixture')
   assert.notEqual(drifted, WATCH_SOURCE_HEALTH.available, 'schema drift fails closed in live sourceOptions')
   assert.equal(drifted, WATCH_SOURCE_HEALTH.unclassified)
   live.healthy()
-  assert.equal(await h.coordinator.sourceOptions().sourceHealth('gmail:personal'), WATCH_SOURCE_HEALTH.available)
+  assert.equal(await h.coordinator.sourceOptions().sourceHealth('slack:fixture'), WATCH_SOURCE_HEALTH.available)
 })
 
 test('B1 live sources zero tools: create is refused before board/Host writes and read model reports the missing source', async (t) => {
   const h = await coordinatorHarness(t)
   const live = installLiveSourceServices(h, { servers: [CONNECTED], tools: [] })
-  assert.equal(await h.coordinator.sourceOptions().sourceHealth('gmail:personal'), WATCH_SOURCE_HEALTH.missing)
+  assert.equal(await h.coordinator.sourceOptions().sourceHealth('slack:fixture'), WATCH_SOURCE_HEALTH.missing)
 
   const beforeTasks = h.doc().tasks.length
   const refused = await h.addWatch(makeWatchInput(), { title: 'Refused Watch' })
@@ -153,9 +153,9 @@ test('B1 live sources zero tools: create is refused before board/Host writes and
   assert.equal(h.callsOf('create').length, 0, 'no Host schedule created')
 
   for (const [label, setup] of [
-    ['disconnected server', () => { live.disconnected('failed'); live.setTools(pinnedGmailDefinitions()) }],
-    ['one missing tool', () => { live.setServers([CONNECTED]); live.setTools(pinnedGmailDefinitions().slice(1)) }],
-    ['schema drift', () => { live.setServers([CONNECTED]); live.setTools(tamperDefinition(pinnedGmailDefinitions(), 'get_emails_content')) }],
+    ['disconnected server', () => { live.disconnected('failed'); live.setTools(pinnedFixtureDefinitions()) }],
+    ['one missing tool', () => { live.setServers([CONNECTED]); live.setTools(pinnedFixtureDefinitions().slice(1)) }],
+    ['schema drift', () => { live.setServers([CONNECTED]); live.setTools(tamperDefinition(pinnedFixtureDefinitions(), 'get_items_content')) }],
   ]) {
     setup()
     const result = await h.addWatch(makeWatchInput(), { title: 'Refused ' + label })
@@ -174,22 +174,22 @@ test('B1 live sources: read model inspect and service view use live health, not 
 
   const healthyInspect = await h.service.watch.inspect({ taskId: a.taskId })
   assert.equal(healthyInspect.ok, true)
-  assert.equal(healthyInspect.detail.sources.find((s) => s.id === 'gmail:personal')?.health, WATCH_SOURCE_HEALTH.available)
+  assert.equal(healthyInspect.detail.sources.find((s) => s.id === 'slack:fixture')?.health, WATCH_SOURCE_HEALTH.available)
   const healthyView = h.service.view({ taskIds: [a.taskId] })
-  assert.equal(healthyView.tasks[0].watch.sources.find((s) => s.id === 'gmail:personal')?.health, WATCH_SOURCE_HEALTH.available)
+  assert.equal(healthyView.tasks[0].watch.sources.find((s) => s.id === 'slack:fixture')?.health, WATCH_SOURCE_HEALTH.available)
 
   live.zeroTools()
   const missingInspect = await h.service.watch.inspect({ taskId: a.taskId })
-  assert.equal(missingInspect.detail.sources.find((s) => s.id === 'gmail:personal')?.health, WATCH_SOURCE_HEALTH.missing,
+  assert.equal(missingInspect.detail.sources.find((s) => s.id === 'slack:fixture')?.health, WATCH_SOURCE_HEALTH.missing,
     'inspect reports missing when live tools vanish')
   const missingView = h.service.view({ taskIds: [a.taskId] })
-  assert.equal(missingView.tasks[0].watch.sources.find((s) => s.id === 'gmail:personal')?.health, WATCH_SOURCE_HEALTH.missing,
+  assert.equal(missingView.tasks[0].watch.sources.find((s) => s.id === 'slack:fixture')?.health, WATCH_SOURCE_HEALTH.missing,
     'board view reports missing when live tools vanish')
 
   live.disconnected('reconnecting')
-  live.setTools(pinnedGmailDefinitions())
+  live.setTools(pinnedFixtureDefinitions())
   const disconnectedInspect = await h.service.watch.inspect({ taskId: a.taskId })
-  assert.equal(disconnectedInspect.detail.sources.find((s) => s.id === 'gmail:personal')?.health, WATCH_SOURCE_HEALTH.unavailable,
+  assert.equal(disconnectedInspect.detail.sources.find((s) => s.id === 'slack:fixture')?.health, WATCH_SOURCE_HEALTH.unavailable,
     'inspect reports unavailable when MCP server disconnects')
 })
 
@@ -200,7 +200,7 @@ test('B1 finish with none under zero live tools is not silent success: error/sou
   const a = await activeWatch(h)
   live.zeroTools()
 
-  const result = await h.service.watch.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+  const result = await h.service.watch.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
   assert.equal(result.ok, true, 'finish returns an ack rather than silently succeeding: ' + json(result))
   assert.equal(result.outcome, 'error', 'outcome is error, never none')
   assert.equal(result.stop, null, 'error run does not satisfy reply stop')
@@ -232,7 +232,7 @@ test('B1 watch_finish plugin chain delegates unhealthy selected source and recor
     occurrenceAt: a.occurrenceAt,
     messageId: a.receipt.messageId,
   })
-  const result = await callTool(stack.tool, { status: 'none', coverage: ['gmail:personal'] }, exec)
+  const result = await callTool(stack.tool, { status: 'none', coverage: ['slack:fixture'] }, exec)
   assert.equal(result?.ok, true, 'plugin delegates to coordinator and returns its ack: ' + json(result))
   assert.equal(result.outcome, 'error', 'coordinator records error, not silent none')
   const watch = h.watch(a.taskId)
@@ -252,18 +252,18 @@ test('B1 live sources schema mismatch in a stored Watch fails found finish close
   const live = installLiveSourceServices(h)
   live.healthy()
   const a = await activeWatch(h)
-  live.setTools(tamperDefinition(pinnedGmailDefinitions(), 'list_mailboxes'))
+  live.setTools(tamperDefinition(pinnedFixtureDefinitions(), 'list_folders'))
   const found = {
     status: 'found',
     reply: {
-      source: 'gmail:personal',
+      source: 'slack:fixture',
       conversation: 'Subject: Re: Venue',
       sender: 'Mia Chen <mia@example.com>',
       receivedAt: '2026-12-24T08:12:00Z',
       excerpt: 'The Harbour Room is held.',
       evidence: 'message-id:<venue-1@example.com>',
     },
-    coverage: ['gmail:personal'],
+    coverage: ['slack:fixture'],
   }
   const result = await h.service.watch.finish(a.request(found))
   assert.equal(result.ok, true, 'finish returns ledger ack: ' + json(result))

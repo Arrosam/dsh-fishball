@@ -16,7 +16,7 @@ const LIMIT = WATCH_LIMITS.pendingNotifications
 const DUP_RECORD = Object.freeze({
   message_id: 'msg-dup',
   thread_id: 'thread-dup',
-  email_id: 'email-dup',
+  provider_message_id: 'alt-dup',
   subject: 'Re: Offsite venue options',
   from: 'Mia Chen <mia@example.com>',
   date: '2026-12-19T08:12:00.000Z',
@@ -61,7 +61,7 @@ async function fullQueueHarness(t, { queueFingerprint, notifiedFingerprint } = {
     sender: 'Seed Sender <seed@example.com>',
     receivedAt: '2026-12-19T07:00:00.000Z',
     excerpt: 'Seed queued report excerpt',
-    evidence: 'Seen in the mailbox',
+    evidence: 'Seen in the source',
   }
   const seedAck = await h.coordinator.finish(a.request(foundResult(seedReply)))
   ok(seedAck, 'precondition: seed found finish queues a real pending intent while enqueue fails')
@@ -190,7 +190,7 @@ test('FIX3-Q3 full queue + overlapping later occurrence: finish records error/ov
     sender: 'Eve <eve@example.com>',
     receivedAt: '2026-12-19T10:00:00.000Z',
     excerpt: 'Later overlapping reply excerpt',
-    evidence: 'Seen in the mailbox',
+    evidence: 'Seen in the source',
   }
   const ack = await h.coordinator.finish(
     a.request(foundResult(laterReply), { occurrenceAt: laterOcc, messageId: 'msg-overlap-later', sessionId: 'sess-overlap-later' }),

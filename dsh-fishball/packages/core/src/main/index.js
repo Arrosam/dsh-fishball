@@ -70,7 +70,7 @@ import { createWebCallback } from '../link/web-callback.js'
 import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
 import { isPluginNoticeFrom } from '../manager/notice-source.js'
 import { registerMessageTools } from '../manager/message-user.js'
-import { createManagerService, RETIRED_MAIL } from '../manager/service.js'
+import { createManagerService } from '../manager/service.js'
 import { createManagerSession } from '../manager/session.js'
 import { applyProjectPersona, applyTaskPersona } from '../manager/persona.js'
 import { installDirectReplies } from '../manager/direct-reply.js'
@@ -1396,11 +1396,9 @@ async function coldLegacyEvidence(persistence, id, legacy) {
   } finally { await handle.close() }
 }
 
-/** Old connector batches used the first key for the id, but the ledger must own every member. A parked
- * pre-queue notice of the retired mail triage has no producer left to own or replay it (RETIRED_MAIL). */
+/** Old connector batches used the first key for the id, but the ledger must own every member. */
 function removeLegacyCopies(live, ledger) {
   for (const message of restoredMessages(live)) {
-    if (isPluginNoticeFrom(message, RETIRED_MAIL.pluginId)) { live.inbox.remove(message.id); continue }
     // A retired engine's pending occurrence is dropped undelivered; its stamp alone identifies it,
     // so the old store is never opened. Native (unstamped) schedules stay.
     if (isLegacyScheduleOccurrence(message)) { live.inbox.remove(message.id); continue }

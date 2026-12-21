@@ -8,7 +8,7 @@ plan, all packages at 1.3.0), wiped for clean data, model `local / Qwen4-35B-A3B
 B1/B4 is the `integration` slot, named `build-server` for the capture and linked to dev-1's Fishball with a throwaway token.
 BrowserSkill only (browser instance `9a1850bf`), viewport 1200 x 800 or 1350 x 900 CSS px at a device scale that gives exactly
 **1500 x 1000 PNG** (3:2), light theme except A7. Demo content is a made-up `shop-api` project in the lab workspace; DSH names
-are lab names (`laptop`, `build-server`); every URL in an image is loopback. No real tokens, emails, hostnames or personal data.
+are lab names (`laptop`, `build-server`); every URL in an image is loopback. No real tokens, hostnames or personal data.
 
 ## Listing A: `dsh-fishball` (`dsh-fishball-bundle`)
 

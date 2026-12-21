@@ -13,7 +13,7 @@ const { Context } = await importDsh('cordis')
 const { createScope } = await importDsh('dsh-scope')
 
 const SECRETS = Object.freeze({
-  gmail: 'SECRET-GMAIL-MCP-INSTRUCTIONS-DO-NOT-LEAK',
+  fixture: 'SECRET-FIXTURE-MCP-INSTRUCTIONS-DO-NOT-LEAK',
   slack: 'SECRET-SLACK-MCP-INSTRUCTIONS-DO-NOT-LEAK',
   unselected: 'SECRET-UNSELECTED-MCP-INSTRUCTIONS-DO-NOT-LEAK',
   global: 'SECRET-GLOBAL-DEPLOYMENT-SECTION-DO-NOT-LEAK',
@@ -41,7 +41,7 @@ async function mountRealPromptHost(t) {
 test('B2: real SystemPrompt assembly suppresses mcp:* and global deployment sections for Watch scope only', async (t) => {
   const ctx = await mountRealPromptHost(t)
   const globalSections = [
-    { name: 'mcp:gmail-imap', order: 30, text: SECRETS.gmail },
+    { name: 'mcp:watch-fixture', order: 30, text: SECRETS.fixture },
     { name: 'mcp:slack', order: 31, text: SECRETS.slack },
     { name: 'mcp:unselected', order: 32, text: SECRETS.unselected },
     { name: 'global:deployment', order: 33, text: SECRETS.global },
@@ -67,7 +67,7 @@ test('B2: real SystemPrompt assembly suppresses mcp:* and global deployment sect
 
   const globalAssembly = await ctx.systemPrompt.assemble({})
   const globalNames = new Set(globalAssembly.sections.map((section) => section.name))
-  for (const expected of ['mcp:gmail-imap', 'mcp:slack', 'mcp:unselected', 'global:deployment',
+  for (const expected of ['mcp:watch-fixture', 'mcp:slack', 'mcp:unselected', 'global:deployment',
     'deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity']) {
     assert.ok(globalNames.has(expected), 'global assembly keeps ' + expected + ': ' + [...globalNames].join(', '))
   }
@@ -79,17 +79,17 @@ test('B2: real SystemPrompt assembly suppresses mcp:* and global deployment sect
   // A non-Watch agent scope keeps the global prompt; the filter is scoped to the Watch preset.
   const otherAssembly = await ctx.systemPrompt.assemble({ scope: otherKey })
   const otherNames = new Set(otherAssembly.sections.map((section) => section.name))
-  for (const name of ['mcp:gmail-imap', 'mcp:slack', 'mcp:unselected', 'global:deployment']) {
+  for (const name of ['mcp:watch-fixture', 'mcp:slack', 'mcp:unselected', 'global:deployment']) {
     assert.ok(otherNames.has(name), 'non-Watch scope keeps global section ' + name)
   }
-  assert.ok(JSON.stringify(otherAssembly.sections).includes(SECRETS.gmail), 'non-Watch scope keeps mcp instructions')
+  assert.ok(JSON.stringify(otherAssembly.sections).includes(SECRETS.fixture), 'non-Watch scope keeps mcp instructions')
 
   // A fresh Watch Session is an agent scope parented to the fishball-watch preset revision scope.
   const watchAssembly = await ctx.systemPrompt.assemble({ scope: agentKey })
   const watchNames = watchAssembly.sections.map((section) => section.name)
   const watchText = JSON.stringify(watchAssembly.sections)
   for (const name of [
-    'mcp:gmail-imap', 'mcp:slack', 'mcp:unselected', 'global:deployment',
+    'mcp:watch-fixture', 'mcp:slack', 'mcp:unselected', 'global:deployment',
     'deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity',
   ]) {
     assert.equal(watchNames.includes(name), false, 'Watch assembly must not include global section ' + name + ': ' + JSON.stringify(watchNames))
@@ -102,7 +102,7 @@ test('B2: real SystemPrompt assembly suppresses mcp:* and global deployment sect
 
   // The preset scope's own assembly (shared preset readers) is filtered as well.
   const presetAssembly = await ctx.systemPrompt.assemble({ scope: presetKey })
-  for (const name of ['mcp:gmail-imap', 'mcp:slack', 'mcp:unselected', 'global:deployment',
+  for (const name of ['mcp:watch-fixture', 'mcp:slack', 'mcp:unselected', 'global:deployment',
     'deployment:persona-prefix', 'deployment:persona-suffix', 'harness:identity']) {
     assert.equal(presetAssembly.sections.some((section) => section.name === name), false,
       'preset-scope assembly must not include global section ' + name)

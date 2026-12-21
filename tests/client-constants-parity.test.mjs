@@ -27,8 +27,7 @@ const read = {
 const bare = (source, name) => new RegExp(`\\bconst ${name} = '([^']*)'`).exec(source)?.[1]
 /**
  * The producer (plugin) id fishball-shared's WAKE_PRODUCER maps to `WAKE_ORIGIN[origin]`: the owner of
- * core's pending-request id and fishball-heartbeat's NAMESPACE (both read it from there) and, since F08
- * removed the fishball-mail-triage package, the only owner of its id, kept so stored history decodes. Exactly one
+ * core's pending-request id and fishball-heartbeat's NAMESPACE (both read it from there). Exactly one
  * producer is expected; otherwise every match is returned, so the row fails. WAKE_PRODUCER names the
  * origins through a local alias of WAKE_ORIGIN, read from the same file.
  */
@@ -106,14 +105,12 @@ test('HOST-PARITY-06 HIDDEN_INPUT sources equal their owners', () => {
     pending: producerOf(read.wakeSource(), 'pendingRequest'),
     heartbeat: producerOf(read.wakeSource(), 'heartbeat'),
     taskboard: bare(read.taskboard(), 'NAMESPACE'),
-    mail: producerOf(read.wakeSource(), 'mail'),
   }
   const expected = [
     { kind: stringKeyOf(read.contracts(), 'MESSAGE', 'sourceKind') },
     { kind: notice.kind, pluginId: ids.pending },
     { kind: notice.kind, pluginId: ids.heartbeat },
     { kind: notice.kind, pluginId: ids.taskboard },
-    { kind: notice.kind, form: notice.form, pluginId: ids.mail },
   ]
   assertRows(expected.map((want, i) => ({ label: `source ${i}`, got: sources[i], expected: want })).concat(
     [{ label: 'source count', got: sources.length, expected: expected.length }]))

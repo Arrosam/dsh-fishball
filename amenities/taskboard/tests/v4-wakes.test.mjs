@@ -84,8 +84,8 @@ test('TB4-WK-ST-03: README §9: M0 in_progress and M1–M7 blocked on {item: i-1
 
 test('TB4-WK-ST-04 (updated, A04): an armed watching task bound to its own task Session is quiet; when it fires, main is not woken and the card\'s own task lane gets the fire notice (the watch, how it fired, the task, its reaction note); later main stops add no generic follow-up wake; a re-arm makes the old notice stale and quiet until it fires again on the same lane; a drop ends it', async (t) => {
   const w = await v4World(t)
-  const hook = HOOK_DEF.timer('Unread mail from dispatch', 3 * TEST_INTERVAL_MS)
-  const id = await w.watching('Release mail', hook, { note: 'Then follow up with the release notes.' })
+  const hook = HOOK_DEF.timer('Unread notice from dispatch', 3 * TEST_INTERVAL_MS)
+  const id = await w.watching('Release notice', hook, { note: 'Then follow up with the release notes.' })
   const SESSION = await w.bindTask(id)
   const armId = w.task(id).watch.id
   await stopsWake(w, id, false, 'armed')
@@ -100,7 +100,7 @@ test('TB4-WK-ST-04 (updated, A04): an armed watching task bound to its own task 
   assert.equal(lane.length, 1, 'one fire notice on the card\'s own task lane: ' + json(lane))
   const [notice] = lane
   assert.deepEqual([notice.wake, notice.target.sessionId, notice.delivery.taskId, w.isCurrent(notice), w.isObsolete(notice)], [true, SESSION, id, true, false], 'directed to the card\'s task Session: ' + json(notice))
-  assert.equal(w.present(notice), WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'Release mail', note: 'Then follow up with the release notes.' }), 'the fire notice: what it watched, how it fired, the task, the reaction note')
+  assert.equal(w.present(notice), WAKE.fireNotice({ hookTitle: hook.title, hookKind: hook.kind, evidence: 'the timer reached its deadline', id, title: 'Release notice', note: 'Then follow up with the release notes.' }), 'the fire notice: what it watched, how it fired, the task, the reaction note')
   // Main\'s later stops add no generic follow-up wake beside the fire notice, and the notice stays current while fired.
   for (let i = 0; i < 2; i += 1) {
     await w.stop()
@@ -215,7 +215,7 @@ test('TB4-WK-ST-07 (L07): Reopen of a dropped watching task with its own task Se
   const own = await w.bindTask(id)
   const hookId = w.task(id).watch.hookId
   await w.ok({ id, status: STATUS.dropped })
-  const instruction = 'fbtest keep watching the mail'
+  const instruction = 'fbtest keep watching the notices'
   const mark = w.notices.length
   assert.equal((await w.reopen(id, instruction)).ok, true)
   const task = w.task(id)

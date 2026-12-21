@@ -3,19 +3,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildWatchSummaryView, buildWatchDetailView } from '../../src/watch/read-model-builder.js'
 import { WATCH_READ_MODEL_SHAPE } from '../../src/watch/read-model.js'
-import { clone, coordinatorHarness, gmailLiveToolDefinitions, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
+import { clone, coordinatorHarness, FIXTURE_MANIFESTS, fixtureLiveToolDefinitions, makeWatchInput, NOW, SCHEDULED_AT } from './helpers.mjs'
 
 const LIVE_SOURCES = () => ({
-  connectedMcpServerKeys: ['gmail-imap'],
+  manifests: FIXTURE_MANIFESTS,
+  connectedMcpServerKeys: ['watch-fixture'],
   absentSourceKinds: ['slack', 'calendar'],
-  tools: gmailLiveToolDefinitions(),
+  tools: fixtureLiveToolDefinitions(),
 })
 
 const scheduledWatch = (watchOverrides = {}) => ({
   schema: 2,
   schedule: { frequency: { everyMinutes: 60 }, window: { start: '09:00', end: '21:00' }, timeZone: 'Pacific/Auckland' },
   waitFor: 'Wait for Mia about the venue',
-  lookIn: { sources: ['gmail:personal'], guidance: 'Search mail by Mia and topic' },
+  lookIn: { sources: ['slack:fixture'], guidance: 'Search by Mia and topic' },
   replyCriteria: 'A message from Mia',
   stop: { whenReplyReceived: true, notAfter: { date: '2026-12-31' } },
   id: 'w_1',
@@ -98,13 +99,13 @@ test('read-model builder scheduled summary maps lifecycle chips and live schedul
 
 test('read-model builder scheduled detail includes instructions, stop rules, source health and lastCheck', () => {
   const task = scheduledTask({
-    lookIn: { sources: ['gmail:personal', 'slack:workspace'], guidance: 'Search both' },
+    lookIn: { sources: ['slack:fixture', 'slack:workspace'], guidance: 'Search both' },
     lastRun: run(1, { state: 'error', outcome: 'error', reason: 'tool_failure' }),
   })
   const detail = buildWatchDetailView(task, { now: NOW, ...LIVE_SOURCES() })
   assert.deepEqual(detail.instructions, {
     waitFor: 'Wait for Mia about the venue',
-    lookIn: { sources: ['gmail:personal', 'slack:workspace'], guidance: 'Search both' },
+    lookIn: { sources: ['slack:fixture', 'slack:workspace'], guidance: 'Search both' },
     replyCriteria: 'A message from Mia', note: 'owner note',
   })
   assert.deepEqual(detail.stopRules.map((rule) => [rule.kind, rule.detail, rule.met]), [
@@ -112,7 +113,7 @@ test('read-model builder scheduled detail includes instructions, stop rules, sou
     ['date_reached', '2026-12-31', false],
   ])
   assert.deepEqual(detail.sources, [
-    { id: 'gmail:personal', kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true },
+    { id: 'slack:fixture', kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true },
     { id: 'slack:workspace', kind: 'slack', label: 'Slack (workspace)', health: 'unavailable', selected: true },
   ])
   assert.deepEqual(detail.lastCheck, { at: 3_001, outcome: 'error', state: 'error', reason: 'tool_failure' })
@@ -128,7 +129,7 @@ test('read-model builder recentChecks keeps at most 20 newest-first and maps occ
   for (let i = 25; i >= 1; i -= 1) {
     runs.push(run(i, i === 25 ? {
       state: 'succeeded', outcome: 'found', completedAt: 9_000,
-      reply: { fingerprint: 'sha256:' + 'a'.repeat(64), source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Available', evidence: 'message-id:<abc>' },
+      reply: { fingerprint: 'sha256:' + 'a'.repeat(64), source: 'slack:fixture', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Available', evidence: 'message-id:<abc>' },
     } : i % 2 === 0 ? { state: 'error', outcome: 'error', reason: 'r' + i } : {}))
   }
   const task = scheduledTask({ runs, lastRun: runs[0] })
@@ -144,7 +145,7 @@ test('read-model builder recentChecks keeps at most 20 newest-first and maps occ
   assert.deepEqual({
     source: head.reply.source, conversation: head.reply.conversation, sender: head.reply.sender,
     receivedAt: head.reply.receivedAt, excerpt: head.reply.excerpt, evidence: head.reply.evidence,
-  }, { source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Available', evidence: 'message-id:<abc>' })
+  }, { source: 'slack:fixture', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Available', evidence: 'message-id:<abc>' })
   assert.equal(detail.recentChecks[1].reply, null)
   assert.equal(detail.recentChecks[1].reason, 'r24')
 })

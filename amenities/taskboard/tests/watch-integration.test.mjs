@@ -14,7 +14,8 @@ import {
   WATCH_FINISH_CONTRACT, WATCH_FINISH_REFUSAL, WATCH_HOST_PORT, WATCH_READ_MODEL_SHAPE, WATCH_ROUTE,
   WATCH_SCHEDULE_MESSAGE, WATCH_SCHEDULE_MESSAGE_FIXTURES, WATCH_TOOL,
 } from '../src/watch/contract.js'
-import { GMAIL_IMAP_MANIFEST, WATCH_SOURCE_MANIFESTS, validateFinishResultSources } from '../src/watch/sources/index.js'
+import { validateFinishResultSources } from '../src/watch/sources/index.js'
+import { TWO_FIXTURE_MANIFESTS } from './watch-source-fixture.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..', '..')
 const TASKBOARD_DIR = path.join(ROOT, 'amenities', 'taskboard')
@@ -173,7 +174,7 @@ async function callTool(tool, args, exec) {
   }
 }
 
-function foundWithCoverage(overrides = {}, coverage = ['gmail:personal']) {
+function foundWithCoverage(overrides = {}, coverage = ['slack:fixture']) {
   return { ...foundResult(overrides), coverage: [...coverage] }
 }
 
@@ -315,7 +316,7 @@ test('integration service: service.watch finish/inspect/reconcile exist and insp
   assert.equal(detail.lastCheck, null)
   assert.deepEqual(detail.instructions, {
     waitFor: 'A reply from Mia about the venue',
-    lookIn: { sources: ['gmail:personal'], guidance: 'Search mail by Mia Chen and by venue/offsite topics' },
+    lookIn: { sources: ['slack:fixture'], guidance: 'Search by Mia Chen and by venue/offsite topics' },
     replyCriteria: 'A message from Mia or someone replying on her behalf',
     note: 'Check the forwarded thread too.',
   })
@@ -324,7 +325,7 @@ test('integration service: service.watch finish/inspect/reconcile exist and insp
     { kind: 'date_reached', detail: '2026-12-31', met: false },
   ])
   assert.deepEqual(detail.sources, [
-    { id: 'gmail:personal', kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true },
+    { id: 'slack:fixture', kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true },
   ])
   assert.deepEqual(detail.recentChecks, [])
   assert.equal(detail.legacy, null)
@@ -371,8 +372,8 @@ test('integration finish: watch_finish found reply commits run, sets firstReplyA
   const inspectedDetail = spy.inspects[0]?.detail
   assert.equal(inspectedDetail?.watchId, delivery.watch.id, 'plugin source validation used real A detail')
   assert.deepEqual(inspectedDetail?.sources, [
-    { id: 'gmail:personal', kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true },
-  ], 'plugin carried selected gmail:personal source health from A read model')
+    { id: 'slack:fixture', kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true },
+  ], 'plugin carried selected slack:fixture source health from A read model')
 
   const stored = h.watch(taskId)
   assert.deepEqual(stored.lifecycle, { state: 'stopped', reason: 'reply_received', changedAt: NOW })
@@ -382,7 +383,7 @@ test('integration finish: watch_finish found reply commits run, sets firstReplyA
   assert.equal(stored.runs[0].sessionId, delivery.sessionId)
   assert.equal(stored.runs[0].state, 'succeeded')
   assert.equal(stored.runs[0].outcome, 'found')
-  assert.equal(stored.runs[0].reply.source, 'gmail:personal')
+  assert.equal(stored.runs[0].reply.source, 'slack:fixture')
   assert.equal(stored.runs[0].reply.conversation, foundWithCoverage().reply.conversation)
   assert.equal(stored.runs[0].reply.excerpt, foundWithCoverage().reply.excerpt)
   assert.deepEqual(stored.lastRun, stored.runs[0])
@@ -398,7 +399,7 @@ test('integration finish: watch_finish found reply commits run, sets firstReplyA
   assert.equal(event.wake, true)
   assert.match(String(event.payloadRef.reportId), /^wn_/)
   for (const part of [
-    'Reply from Mia about the venue', 'gmail:personal', 'Subject: Re: Offsite venue options',
+    'Reply from Mia about the venue', 'slack:fixture', 'Subject: Re: Offsite venue options',
     'Mia Chen <mia@example.com>', 'The Harbour Room is available', 'message-id:<venue-1@example.com>',
     'Watch status: stopped', 'reply_received',
   ]) {
@@ -451,7 +452,7 @@ test('integration finish: none with complete coverage is silent (run recorded, n
   t.after(() => stack.hostDisposer())
   t.after(() => stack.toolDisposer())
 
-  const ack = await callTool(stack.tool, { status: 'none', coverage: ['gmail:personal'] }, delivery.exec)
+  const ack = await callTool(stack.tool, { status: 'none', coverage: ['slack:fixture'] }, delivery.exec)
   assert.equal(ack?.ok, true, 'none ack: ' + json(ack))
   assert.equal(ack.outcome, 'none')
   assert.equal(ack.stop, null)
@@ -488,7 +489,7 @@ test('integration finish: source rules refuse source-not-selected and missing co
     assertRefusal(refusedFound, WATCH_FINISH_REFUSAL.sourceNotSelected, 'found from non-selected source')
     assert.equal(refusedFound.field, 'result.reply.source')
 
-    const refusedCoverage = await callTool(stack.tool, { status: 'none', coverage: ['gmail:personal', 'slack:workspace'] }, delivery.exec)
+    const refusedCoverage = await callTool(stack.tool, { status: 'none', coverage: ['slack:fixture', 'slack:workspace'] }, delivery.exec)
     assertRefusal(refusedCoverage, WATCH_FINISH_REFUSAL.sourceNotSelected, 'none coverage naming unselected source')
     assert.equal(refusedCoverage.field, 'result.coverage')
 
@@ -499,17 +500,15 @@ test('integration finish: source rules refuse source-not-selected and missing co
     assert.equal(h.callsOf('edit').length, 0)
   }
   {
-    // Current profile exposes one vetted source manifest; a second configured Gmail manifest exercises
-    // B's complete-coverage rule without inventing Slack/calendar tools.
-    const workManifest = { ...GMAIL_IMAP_MANIFEST, id: 'gmail:work', account: 'work', label: 'Gmail (work)' }
-    const manifests = [...WATCH_SOURCE_MANIFESTS, workManifest]
+    // A second account of the fixture connector exercises B's complete-coverage rule.
+    const manifests = TWO_FIXTURE_MANIFESTS
     const selected = [
-      { id: 'gmail:personal', kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true },
-      { id: 'gmail:work', kind: 'gmail', label: 'Gmail (work)', health: 'available', selected: true },
+      { id: 'slack:fixture', kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true },
+      { id: 'slack:second', kind: 'slack', label: 'Slack (second)', health: 'available', selected: true },
     ]
-    const incomplete = validateFinishResultSources({ status: 'none', coverage: ['gmail:personal'] }, selected, manifests)
+    const incomplete = validateFinishResultSources({ status: 'none', coverage: ['slack:fixture'] }, selected, manifests)
     assert.deepEqual(incomplete, { ok: false, code: WATCH_FINISH_REFUSAL.coverageIncomplete, field: 'result.coverage' })
-    const complete = validateFinishResultSources({ status: 'none', coverage: ['gmail:personal', 'gmail:work'] }, selected, manifests)
+    const complete = validateFinishResultSources({ status: 'none', coverage: ['slack:fixture', 'slack:second'] }, selected, manifests)
     assert.deepEqual(complete, { ok: true })
   }
   {
@@ -519,10 +518,10 @@ test('integration finish: source rules refuse source-not-selected and missing co
     await h.seedDocChange((doc) => ({
       ...doc,
       tasks: doc.tasks.map((task) => task.id === a.taskId
-        ? { ...task, watch: { ...task.watch, lookIn: { ...task.watch.lookIn, sources: ['gmail:personal', 'gmail:work'] } } }
+        ? { ...task, watch: { ...task.watch, lookIn: { ...task.watch.lookIn, sources: ['slack:fixture', 'slack:second'] } } }
         : task),
     }))
-    const refused = await h.service.watch.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+    const refused = await h.service.watch.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
     assertRefusal(refused, WATCH_FINISH_REFUSAL.coverageIncomplete, 'A finish missing a selected source in coverage')
     assert.equal(refused.field, 'result.coverage')
     assert.equal(h.watch(a.taskId).runs.length, 0, 'incomplete coverage commits no run')
@@ -542,7 +541,7 @@ test('integration finish: missing history receipt returns retryable receipt-pend
   t.after(() => stack.hostDisposer())
   t.after(() => stack.toolDisposer())
 
-  const pending = await callTool(stack.tool, { status: 'none', coverage: ['gmail:personal'] }, delivery.exec)
+  const pending = await callTool(stack.tool, { status: 'none', coverage: ['slack:fixture'] }, delivery.exec)
   assertRefusal(pending, WATCH_FINISH_REFUSAL.receiptPending, 'missing history receipt')
   assert.equal(pending.retryable, true, 'receipt-pending is retryable')
   assert.deepEqual(spy.methods(), ['inspect'], 'port.finish never delegates without a receipt')
@@ -560,10 +559,10 @@ test('integration finish: missing history receipt returns retryable receipt-pend
 // 3) Source wiring: A validation/read model consumes B manifests; B port/plugin enforce health
 // ---------------------------------------------------------------------------
 
-test('integration sources: A accepts gmail:personal, refuses slack/calendar, and reports stored unavailable sources', async (t) => {
+test('integration sources: A accepts slack:fixture, refuses slack/calendar, and reports stored unavailable sources', async (t) => {
   const h = await coordinatorHarness(t)
-  const accepted = await h.addWatch(makeWatchInput({ lookIn: { sources: ['gmail:personal'], guidance: 'Search mail' } }), { title: 'Accepted Gmail Watch' })
-  assert.equal(accepted.ok, true, 'gmail:personal accepted from B gmail-imap manifest: ' + json(accepted))
+  const accepted = await h.addWatch(makeWatchInput({ lookIn: { sources: ['slack:fixture'], guidance: 'Search the source' } }), { title: 'Accepted fixture Watch' })
+  assert.equal(accepted.ok, true, 'slack:fixture accepted from B watch-fixture manifest: ' + json(accepted))
   const taskId = accepted.created[0].id
   assert.equal(h.callsOf('create').length, 1, 'accepted Watch created one Host schedule')
 
@@ -578,7 +577,7 @@ test('integration sources: A accepts gmail:personal, refuses slack/calendar, and
     assert.equal(update.field, 'watch.lookIn.sources[0]')
   }
   assert.equal(h.callsOf('create').length, 1, 'refused sources never create Host schedules')
-  assert.equal(h.task(taskId).watch.lookIn.sources[0], 'gmail:personal', 'refused updates leave the stored Watch unchanged')
+  assert.equal(h.task(taskId).watch.lookIn.sources[0], 'slack:fixture', 'refused updates leave the stored Watch unchanged')
 
   // Seed a stored v2 Watch selecting unavailable sources directly (e.g. profile changed after creation).
   await h.seedDocChange((doc) => ({
@@ -588,7 +587,7 @@ test('integration sources: A accepts gmail:personal, refuses slack/calendar, and
         ...task,
         watch: {
           ...task.watch,
-          lookIn: { ...task.watch.lookIn, sources: ['gmail:personal', 'slack:workspace', 'calendar:primary'] },
+          lookIn: { ...task.watch.lookIn, sources: ['slack:fixture', 'slack:workspace', 'calendar:primary'] },
         },
       }
       : task),
@@ -596,7 +595,7 @@ test('integration sources: A accepts gmail:personal, refuses slack/calendar, and
   const inspected = await h.service.watch.inspect({ taskId })
   assert.equal(inspected.ok, true, 'inspect stored Watch: ' + json(inspected))
   const byId = new Map(inspected.detail.sources.map((source) => [source.id, source]))
-  assert.deepEqual(byId.get('gmail:personal'), { id: 'gmail:personal', kind: 'gmail', label: 'Gmail (personal)', health: 'available', selected: true })
+  assert.deepEqual(byId.get('slack:fixture'), { id: 'slack:fixture', kind: 'slack', label: 'Slack (fixture)', health: 'available', selected: true })
   assert.equal(byId.get('slack:workspace')?.health, 'unavailable', 'stored Slack selection reports health unavailable')
   assert.equal(byId.get('slack:workspace')?.selected, true)
   assert.equal(byId.get('calendar:primary')?.health, 'unavailable', 'stored calendar selection reports health unavailable')
@@ -612,7 +611,7 @@ test('integration sources: A accepts gmail:personal, refuses slack/calendar, and
   assert.deepEqual(spy.calls[0], { method: 'inspect', args: [{ taskId }] }, 'host port delegated inspect to service.watch.inspect')
 
   // B finish validation and plugin fail closed when a selected source health is unavailable.
-  const direct = validateFinishResultSources({ status: 'none', coverage: ['gmail:personal', 'slack:workspace', 'calendar:primary'] }, inspected.detail.sources)
+  const direct = validateFinishResultSources({ status: 'none', coverage: ['slack:fixture', 'slack:workspace', 'calendar:primary'] }, inspected.detail.sources)
   assert.equal(direct.ok, false, 'validateFinishResultSources rejects unavailable selected health')
   assert.equal(direct.code, 'unavailable')
   assert.equal(direct.field, 'slack:workspace')
@@ -621,7 +620,7 @@ test('integration sources: A accepts gmail:personal, refuses slack/calendar, and
   const beforeCalls = spy.calls.length
   const beforeRuns = h.watch(taskId).runs.length
   const outcome = await callTool(stack.tool, {
-    status: 'none', coverage: ['gmail:personal', 'slack:workspace', 'calendar:primary'],
+    status: 'none', coverage: ['slack:fixture', 'slack:workspace', 'calendar:primary'],
   }, delivery.exec)
   assert.equal(outcome?.ok, true, 'unhealthy selected source delegates to coordinator finish: ' + json(outcome))
   assert.equal(outcome.outcome, 'error', 'coordinator records an error outcome, never silent success')

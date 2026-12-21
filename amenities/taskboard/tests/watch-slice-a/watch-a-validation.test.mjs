@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validateWatchInput, validateFinishResult, sourceHealthOf } from '../../src/watch/validation.js'
-import { clone, gmailLiveToolDefinitions, makeWatchInput, NOW } from './helpers.mjs'
+import { clone, FIXTURE_MANIFESTS, fixtureLiveToolDefinitions, makeWatchInput, NOW } from './helpers.mjs'
 
 function thrownBy(fn) {
   let thrown
@@ -24,9 +24,10 @@ function expectRefusal(fn, expected, label = '') {
 }
 function validInput(overrides) { return makeWatchInput(overrides) }
 const LIVE_SOURCES = Object.freeze({
-  connectedMcpServerKeys: ['gmail-imap'],
+  manifests: FIXTURE_MANIFESTS,
+  connectedMcpServerKeys: ['watch-fixture'],
   absentSourceKinds: ['slack', 'calendar'],
-  tools: gmailLiveToolDefinitions(),
+  tools: fixtureLiveToolDefinitions(),
 })
 function validate(input, options = {}) {
   return validateWatchInput(input, {
@@ -42,7 +43,7 @@ test('validateWatchInput normalizes a valid schema:2 Watch and trims instruction
   const input = validInput({
     waitFor: '  Wait for Mia  ',
     replyCriteria: '\tA message from Mia  ',
-    lookIn: { sources: ['gmail:personal'], guidance: '  Search mail by topic  ' },
+    lookIn: { sources: ['slack:fixture'], guidance: '  Search by topic  ' },
     stop: { whenReplyReceived: true, notAfter: { date: '2026-12-31' } },
   })
   const out = validate(input)
@@ -50,7 +51,7 @@ test('validateWatchInput normalizes a valid schema:2 Watch and trims instruction
   assert.deepEqual(out.schedule, input.schedule)
   assert.equal(out.waitFor, 'Wait for Mia')
   assert.equal(out.replyCriteria, 'A message from Mia')
-  assert.deepEqual(out.lookIn, { sources: ['gmail:personal'], guidance: 'Search mail by topic' })
+  assert.deepEqual(out.lookIn, { sources: ['slack:fixture'], guidance: 'Search by topic' })
   assert.deepEqual(out.stop, { whenReplyReceived: true, notAfter: { date: '2026-12-31' } })
   assert.equal('id' in out || 'lifecycle' in out || 'hostSchedule' in out || 'runs' in out, false, 'normalized output has no coordinator-owned fields')
 })
@@ -81,27 +82,27 @@ test('validateWatchInput rejects missing, blank, wrong-type and over-limit instr
   }
   const missingLookIn = validInput(); delete missingLookIn.lookIn
   expectRefusal(() => validate(missingLookIn), { code: 'invalid-input', field: 'watch.lookIn' }, 'missing lookIn')
-  expectRefusal(() => validate(validInput({ lookIn: { sources: ['gmail:personal'], guidance: '   ' } })), { code: 'invalid-input', field: 'watch.lookIn.guidance' }, 'blank guidance')
-  expectRefusal(() => validate(validInput({ lookIn: { sources: ['gmail:personal'], guidance: 'g'.repeat(4001) } })), { code: 'invalid-input', field: 'watch.lookIn.guidance' }, 'too long guidance')
+  expectRefusal(() => validate(validInput({ lookIn: { sources: ['slack:fixture'], guidance: '   ' } })), { code: 'invalid-input', field: 'watch.lookIn.guidance' }, 'blank guidance')
+  expectRefusal(() => validate(validInput({ lookIn: { sources: ['slack:fixture'], guidance: 'g'.repeat(4001) } })), { code: 'invalid-input', field: 'watch.lookIn.guidance' }, 'too long guidance')
   const extra = validInput(); extra.coordinatorOwned = true
   expectRefusal(() => validate(extra), { code: 'invalid-input', field: 'watch.coordinatorOwned' }, 'unknown input key')
 })
 
 test('validateWatchInput validates source references and connected read-only availability', () => {
   expectRefusal(() => validate(validInput({ lookIn: { sources: [] } })), { code: 'invalid-input', field: 'watch.lookIn.sources' }, 'empty sources')
-  expectRefusal(() => validate(validInput({ lookIn: { sources: ['gmail:personal', 'gmail:personal'] } })), { code: 'invalid-input', field: 'watch.lookIn.sources[1]' }, 'duplicate source')
-  for (const [label, ref] of [['missing colon', 'gmail'], ['empty ref', 'gmail:'], ['empty kind', ':inbox'], ['uppercase kind', 'Gmail:personal'], ['space', 'gmail:my inbox']]) {
+  expectRefusal(() => validate(validInput({ lookIn: { sources: ['slack:fixture', 'slack:fixture'] } })), { code: 'invalid-input', field: 'watch.lookIn.sources[1]' }, 'duplicate source')
+  for (const [label, ref] of [['missing colon', 'slack'], ['empty ref', 'slack:'], ['empty kind', ':workspace'], ['uppercase kind', 'Slack:fixture'], ['space', 'slack:my inbox']]) {
     expectRefusal(() => validate(validInput({ lookIn: { sources: [ref] } })), { code: 'invalid-input', field: 'watch.lookIn.sources[0]' }, label)
   }
   // Live inventory is required: absent tool registrations fail closed even for the configured profile.
-  assert.equal(sourceHealthOf('gmail:personal'), 'unavailable')
-  assert.equal(sourceHealthOf('gmail:personal', {
-    connectedMcpServerKeys: ['gmail-imap'], absentSourceKinds: ['slack', 'calendar'], tools: gmailLiveToolDefinitions(),
+  assert.equal(sourceHealthOf('slack:fixture'), 'unavailable')
+  assert.equal(sourceHealthOf('slack:fixture', {
+    manifests: FIXTURE_MANIFESTS, connectedMcpServerKeys: ['watch-fixture'], absentSourceKinds: ['slack', 'calendar'], tools: fixtureLiveToolDefinitions(),
   }), 'available')
-  assert.equal(sourceHealthOf('gmail:personal', {
-    connectedMcpServerKeys: ['gmail-imap'], absentSourceKinds: ['slack', 'calendar'], tools: gmailLiveToolDefinitions({ omit: ['get_emails_content'] }),
+  assert.equal(sourceHealthOf('slack:fixture', {
+    manifests: FIXTURE_MANIFESTS, connectedMcpServerKeys: ['watch-fixture'], absentSourceKinds: ['slack', 'calendar'], tools: fixtureLiveToolDefinitions({ omit: ['get_items_content'] }),
   }), 'missing')
-  assert.equal(sourceHealthOf('gmail:other'), 'missing')
+  assert.equal(sourceHealthOf('slack:other', { manifests: FIXTURE_MANIFESTS, absentSourceKinds: [] }), 'missing')
   assert.equal(sourceHealthOf('slack:workspace'), 'unavailable')
   assert.equal(sourceHealthOf('calendar:primary'), 'unavailable')
   assert.equal(sourceHealthOf('unknown:thing'), 'unclassified')
@@ -120,13 +121,13 @@ test('validateWatchInput enforces the 16 KiB compiled prompt cap including the t
   const heavyInstructions = validInput({
     waitFor: '😀'.repeat(4000),
     replyCriteria: '😀'.repeat(4000),
-    lookIn: { sources: ['gmail:personal'], guidance: '😀'.repeat(4000) },
+    lookIn: { sources: ['slack:fixture'], guidance: '😀'.repeat(4000) },
   })
   expectRefusal(() => validate(heavyInstructions), { code: 'limit-reached', field: 'watch' }, 'multi-byte instructions exceed byte cap')
   const asciiBoundary = validInput({
     waitFor: 'a'.repeat(4000),
     replyCriteria: 'b'.repeat(4000),
-    lookIn: { sources: ['gmail:personal'], guidance: 'c'.repeat(4000) },
+    lookIn: { sources: ['slack:fixture'], guidance: 'c'.repeat(4000) },
   })
   assert.equal(validate(asciiBoundary).waitFor.length, 4000, '12,000 ASCII instruction bytes fit with the template under 16 KiB')
 })
@@ -217,31 +218,31 @@ test('validateWatchInput honours fieldPrefix and accepts edit/convert modes', ()
 test('validateFinishResult normalizes found/none/unavailable and ignores spoofed identity arguments', () => {
   const found = validateFinishResult({
     status: 'found',
-    coverage: ['gmail:personal'],
+    coverage: ['slack:fixture'],
     watchId: 'w_spoof', runId: 'wr_spoof', scheduleId: 'schedule-spoof', occurrenceAt: '1999-01-01T00:00:00.000Z',
     reply: {
-      source: 'gmail:personal', conversation: '  Re: venue  ', sender: ' Mia <mia@example.com> ',
+      source: 'slack:fixture', conversation: '  Re: venue  ', sender: ' Mia <mia@example.com> ',
       receivedAt: '2026-12-24T08:12:00Z', excerpt: '  Available  ', evidence: ' message-id:<abc> ',
       messageId: 'also-ignored', sessionId: 'ignored-session',
     },
-  }, { selectedSources: ['gmail:personal'] })
+  }, { selectedSources: ['slack:fixture'] })
   assert.deepEqual(found, {
     status: 'found',
     reply: {
-      source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia <mia@example.com>',
+      source: 'slack:fixture', conversation: 'Re: venue', sender: 'Mia <mia@example.com>',
       receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Available', evidence: 'message-id:<abc>',
     },
-    coverage: ['gmail:personal'],
+    coverage: ['slack:fixture'],
   })
-  const withoutReceivedAt = validateFinishResult({ status: 'found', coverage: ['gmail:personal'], reply: { ...found.reply, receivedAt: undefined } }, { selectedSources: ['gmail:personal'] })
+  const withoutReceivedAt = validateFinishResult({ status: 'found', coverage: ['slack:fixture'], reply: { ...found.reply, receivedAt: undefined } }, { selectedSources: ['slack:fixture'] })
   assert.equal('receivedAt' in withoutReceivedAt.reply, false, 'receivedAt is optional')
-  assert.equal(validateFinishResult({ status: 'none', coverage: ['gmail:personal', 'gmail:work'] }, { selectedSources: ['gmail:personal', 'gmail:work'] }).status, 'none')
-  assert.equal(validateFinishResult({ status: 'unavailable', unavailable: ['gmail:personal'], reason: 'tool unavailable' }, { selectedSources: ['gmail:personal'] }).status, 'unavailable')
+  assert.equal(validateFinishResult({ status: 'none', coverage: ['slack:fixture', 'slack:second'] }, { selectedSources: ['slack:fixture', 'slack:second'] }).status, 'none')
+  assert.equal(validateFinishResult({ status: 'unavailable', unavailable: ['slack:fixture'], reason: 'tool unavailable' }, { selectedSources: ['slack:fixture'] }).status, 'unavailable')
 })
 
 test('validateFinishResult rejects malformed results, missing coverage and sources outside selected', () => {
-  const opts = { selectedSources: ['gmail:personal', 'gmail:work'] }
-  const baseFound = { status: 'found', coverage: ['gmail:personal', 'gmail:work'], reply: { source: 'gmail:personal', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Hello', evidence: 'message-id:<abc>' } }
+  const opts = { selectedSources: ['slack:fixture', 'slack:second'] }
+  const baseFound = { status: 'found', coverage: ['slack:fixture', 'slack:second'], reply: { source: 'slack:fixture', conversation: 'Re: venue', sender: 'Mia', receivedAt: '2026-12-24T08:12:00Z', excerpt: 'Hello', evidence: 'message-id:<abc>' } }
   for (const [label, result, expected] of [
     ['unknown status', { status: 'maybe' }, { code: 'invalid', field: 'result.status' }],
     ['missing result', undefined, { code: 'invalid' }],
@@ -251,16 +252,16 @@ test('validateFinishResult rejects malformed results, missing coverage and sourc
     ['blank evidence', { ...baseFound, reply: { ...baseFound.reply, evidence: ' ' } }, { code: 'invalid', field: 'result.reply.evidence' }],
     ['excerpt over 1000 code points', { ...baseFound, reply: { ...baseFound.reply, excerpt: 'x'.repeat(1001) } }, { code: 'invalid', field: 'result.reply.excerpt' }],
     ['none with empty coverage', { status: 'none', coverage: [] }, { code: 'invalid' }],
-    ['none coverage omits selected source', { status: 'none', coverage: ['gmail:personal'] }, { code: 'coverage-incomplete', field: 'result.coverage' }],
-    ['none coverage includes unselected source', { status: 'none', coverage: ['gmail:personal', 'gmail:work', 'slack:workspace'] }, { code: 'source-not-selected', field: 'result.coverage' }],
-    ['none duplicate coverage', { status: 'none', coverage: ['gmail:personal', 'gmail:personal', 'gmail:work'] }, { code: 'invalid', field: 'result.coverage' }],
+    ['none coverage omits selected source', { status: 'none', coverage: ['slack:fixture'] }, { code: 'coverage-incomplete', field: 'result.coverage' }],
+    ['none coverage includes unselected source', { status: 'none', coverage: ['slack:fixture', 'slack:second', 'slack:workspace'] }, { code: 'source-not-selected', field: 'result.coverage' }],
+    ['none duplicate coverage', { status: 'none', coverage: ['slack:fixture', 'slack:fixture', 'slack:second'] }, { code: 'invalid', field: 'result.coverage' }],
     ['unavailable source not selected', { status: 'unavailable', unavailable: ['slack:workspace'], reason: 'tool down' }, { code: 'source-not-selected', field: 'result.unavailable' }],
-    ['unavailable blank reason', { status: 'unavailable', unavailable: ['gmail:personal'], reason: '   ' }, { code: 'invalid', field: 'result.reason' }],
+    ['unavailable blank reason', { status: 'unavailable', unavailable: ['slack:fixture'], reason: '   ' }, { code: 'invalid', field: 'result.reason' }],
     ['unavailable empty list', { status: 'unavailable', unavailable: [], reason: 'tool down' }, { code: 'invalid', field: 'result.unavailable' }],
-    ['found with bogus source ref', { ...baseFound, reply: { ...baseFound.reply, source: 'gmail' } }, { code: 'invalid', field: 'result.reply.source' }],
+    ['found with bogus source ref', { ...baseFound, reply: { ...baseFound.reply, source: 'slack' } }, { code: 'invalid', field: 'result.reply.source' }],
     ['found with missing coverage', { status: 'found', reply: baseFound.reply }, { code: 'coverage-incomplete', field: 'result.coverage' }],
-    ['found coverage omits a selected source', { ...baseFound, coverage: ['gmail:personal'] }, { code: 'coverage-incomplete', field: 'result.coverage' }],
-    ['found coverage includes unselected source', { ...baseFound, coverage: ['gmail:personal', 'gmail:work', 'slack:workspace'] }, { code: 'source-not-selected', field: 'result.coverage' }],
+    ['found coverage omits a selected source', { ...baseFound, coverage: ['slack:fixture'] }, { code: 'coverage-incomplete', field: 'result.coverage' }],
+    ['found coverage includes unselected source', { ...baseFound, coverage: ['slack:fixture', 'slack:second', 'slack:workspace'] }, { code: 'source-not-selected', field: 'result.coverage' }],
   ]) {
     expectRefusal(() => validateFinishResult(clone(result), opts), expected, label)
   }

@@ -711,7 +711,7 @@ export interface ProjectCardBinding {
 /** `fishball-shared/wake-source` `WAKE_CLASS`: ordinary restarts the delay, immediate (0 s) ends it, context never wakes. */
 export type WakeClass = 'ordinary' | 'immediate' | 'context'
 /** `WAKE_ORIGIN`: derived by core from the trusted source, never named by a caller. */
-export type WakeOrigin = 'connector' | 'board' | 'pending-request' | 'schedule' | 'mail' | 'heartbeat' | 'owner' | 'channel'
+export type WakeOrigin = 'connector' | 'board' | 'pending-request' | 'schedule' | 'heartbeat' | 'owner' | 'channel'
   | 'plugin' | 'card-answer' | 'deck-close'
 /** `TURN_OUTCOME`: only `completed` is a completed turn (Stop, teardown and other ends are not). */
 export type TurnOutcome = 'completed' | 'stopped' | 'teardown' | 'interrupted'
@@ -719,7 +719,7 @@ export type TurnOutcome = 'completed' | 'stopped' | 'teardown' | 'interrupted'
 export type WakeRefusal = 'wake-invalid' | 'wake-conflict' | 'wake-closed' | 'wake-unavailable'
 
 type WakeJson = null | boolean | number | string | readonly WakeJson[] | { readonly [key: string]: WakeJson }
-/** Durable detail a source needs to render and settle its item; resolvable until settlement. No mail body. */
+/** Durable detail a source needs to render and settle its item; resolvable until settlement. */
 export type WakePayloadRef = { readonly [field: string]: WakeJson }
 
 /**

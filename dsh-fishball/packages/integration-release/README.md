@@ -8,7 +8,7 @@ for this repository (the DSH-side packages left in 6b7c53bf).
 
 Integrates (manifest `dependencies`, each found by name through `fishball-test-helpers/packages`):
 fishball-shared, fishball-core, fishball-ui, fishball-heartbeat, fishball-taskboard, fishball-consultant.
-fishball-mail-triage was removed (design §41.3, F08). fishball-board was deleted (the user, 2026-11-30); the fishball-amenities umbrella was
+fishball-board was deleted (the user, 2026-11-30); the fishball-amenities umbrella was
 deleted on 2026-12-05 (fishball-core depends on and bundles the amenities).
 
 ## Run

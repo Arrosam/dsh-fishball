@@ -161,7 +161,7 @@ This follows `REPORT.md` (packaging families A–D) in this folder. The design d
 | **Permission approval** | `approvals_list` and `prompts_list` feed cards. `approval_answer` (allow/grant/reject + a required `reason` + a `risk` on allow and grant) and `question_answer`. Grants via `grants_list` and `grant_revoke` | Connector routing rules |
 | **Events** | While open: `subscriptions/listen` on `dsh-agent://events`. On wake: `inbox_poll` → handle → `inbox_ack` | Mailbox |
 | **Notifications** | Android channels for **decision**, **done** and **reminder**, the same categories as the mobile-app design §5. `POST_NOTIFICATIONS` on Android 13+. Tapping opens the card or session | New |
-| **Wake-up** | FCM data message "mail waiting" → a short job that drains the mailbox and runs the manager turn | New computer-side sender (§2.3) |
+| **Wake-up** | FCM data message "events waiting" → a short job that drains the mailbox and runs the manager turn | New computer-side sender (§2.3) |
 | **Manager loop** | Koog agent. Tools: the connector's tools, `ask_user` (becomes a card + notification), reminders. Autonomy policy (§5) | New; replaces `Conversation.kt` |
 | **Model configuration** | §4 | New, reusing the `setModel` idea |
 | **Keep-alive (optional)** | Foreground service (`specialUse`), a battery-exemption request, a ROM guidance page | deepseek-harness-android's vendor table as the source |
@@ -178,7 +178,7 @@ This follows `REPORT.md` (packaging families A–D) in this folder. The design d
 2. **Connector: Public MCP URL setting + QR** (§3).
 3. **FCM sender.**
    - A small plugin, or a connector contribution, that sends a data-only high-priority FCM message when a paired
-     agent marked "mobile" gets a mailbox event. The message carries no content, only "you have mail".
+     agent marked "mobile" gets a mailbox event. The message carries no content, only "you have new events".
    - Single owner, so the owner's own Firebase service-account key on the computer is fine.
    - The sender follows the P0 `webpush.mjs` approach: `node:crypto` ES256/RS256 JWT, no SDK.
 4. **(Later) One-time pairing tickets** (§3.3) and an optional `session_set_model` tool (§4).

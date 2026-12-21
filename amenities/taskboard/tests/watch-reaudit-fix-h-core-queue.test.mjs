@@ -8,7 +8,7 @@ import { importBound } from 'fishball-test-helpers/bind'
 import { createWatchCoordinator } from '../src/watch/coordinator.js'
 import { bindWatchRuntime } from '../src/watch/service.js'
 import {
-  clone, foundResult, gmailLiveToolDefinitions, liveMcpManager, makeWatchInput, SCHEDULED_AT,
+  clone, FIXTURE_MANIFESTS, foundResult, fixtureLiveToolDefinitions, liveMcpManager, makeWatchInput, SCHEDULED_AT,
 } from './watch-slice-a/helpers.mjs'
 import { ok } from './watch-reaudit-fix-helpers.mjs'
 import { TB2B, answer, openTb2b } from './tb2b/world.mjs'
@@ -117,12 +117,12 @@ test('H B7 via real core queue: Watch report enqueued through real core board-in
       if (key === 'agentPresets') return { async resolve(name) { return { id: name } } }
       if (key === 'workingDirectory') return '/tmp/fishball-watch-reaudit-h'
       if (key === 'mcpManager') return liveMcpManager({ connected: true })
-      if (key === 'tools') return { getAll: () => gmailLiveToolDefinitions() }
+      if (key === 'tools') return { getAll: () => fixtureLiveToolDefinitions() }
       return undefined
     },
   }
   const coordinator = createWatchCoordinator({
-    ctx, store: w.store, service: w.service,
+    ctx, store: w.store, service: w.service, manifests: FIXTURE_MANIFESTS,
     manager: { async enqueueWake() {} },
     enqueueForProject,
     now: () => w.now(), newId: w.newId,

@@ -79,20 +79,20 @@ export const WATCH_LIFECYCLE = Object.freeze({
 export const WATCH_RUN_STATE = Object.freeze({ succeeded: 'succeeded', error: 'error' })
 export const WATCH_OUTCOME = Object.freeze({ found: 'found', none: 'none', duplicate: 'duplicate', error: 'error' })
 
-/** Source references are `kind:ref` (for example `gmail:personal`). */
-export const WATCH_SOURCE_KINDS = Object.freeze({ gmail: 'gmail', slack: 'slack', calendar: 'calendar' })
+/** Source references are `kind:ref` (for example `slack:workspace`). */
+export const WATCH_SOURCE_KINDS = Object.freeze({ slack: 'slack', calendar: 'calendar' })
 export const WATCH_SOURCE_HEALTH = Object.freeze({
   available: 'available', unavailable: 'unavailable', unclassified: 'unclassified', missing: 'missing',
 })
 export const WATCH_SOURCE_REF_PATTERN = '^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9._-]*$'
 
 /**
- * Spike snapshot of the Fishball child profile (read-only inspection, 2026-12-19): only the
- * `gmail-imap` MCP server is configured. Slack and calendar are absent, so those sources are
- * unavailable until their MCP servers and vetted manifests exist; B owns the live manifests.
+ * Static profile snapshot: no vetted source MCP server is configured. Slack and calendar are
+ * absent, so those sources are unavailable until their MCP servers and vetted manifests exist;
+ * B owns the live manifests.
  */
 export const WATCH_PROFILE_SOURCES = Object.freeze({
-  connectedMcpServerKeys: Object.freeze(['gmail-imap']),
+  connectedMcpServerKeys: Object.freeze([]),
   absentSourceKinds: Object.freeze([WATCH_SOURCE_KINDS.slack, WATCH_SOURCE_KINDS.calendar]),
 })
 

@@ -36,7 +36,7 @@ const ID = Object.freeze({
   todo: 't_m_todo', todoOwner: 't_m_todo_owner', todoProc: 't_m_todo_proc', stepTodo: 't_m_step_todo', watchFree: 't_m_watch_free',
   watchLive: 't_m_watch_live', fired: 't_m_fired', blocked: 't_m_blocked', review: 't_m_review', done: 't_m_done', dropped: 't_m_dropped',
 })
-const HOOKS = Object.freeze({ poll: { id: 'wh_m_poll', title: 'fbtest mail', kind: 'poll', intervalMs: 60_000, script: 'true' }, timer: { id: 'wh_m_timer', title: 'fbtest release', kind: 'timer', delayMs: 3_600_000 } })
+const HOOKS = Object.freeze({ poll: { id: 'wh_m_poll', title: 'fbtest notice', kind: 'poll', intervalMs: 60_000, script: 'true' }, timer: { id: 'wh_m_timer', title: 'fbtest release', kind: 'timer', delayMs: 3_600_000 } })
 const step = (id, name, status, extra = {}) => ({ id, name, instruction: '', review: false, autoJudge: '', status, ...(status === 'pending' ? {} : { run: 1 }), ...extra })
 const proc = (stages) => ({ source: null, name: 'fbtest v3.2 procedure', stage: 0, complete: false, stages: stages.map((steps) => ({ steps })) })
 const binding = (bindingId, taskId, sessionId, endedAt = null) => ({ bindingId, taskId, targetId: 't-fbtestaaaaaaaaaaaa', endpointEpoch: 'e-fbtestaaaaaaaaaaaa', sessionId, title: 'fbtest worker', stepId: null, attachedAt: START - 5000, endedAt, endReason: endedAt === null ? null : 'detached' })

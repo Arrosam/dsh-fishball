@@ -180,7 +180,7 @@ window.__ModuleLoader__.load({
         "l.fb.schemaChars": "Input schema length",
         "t.fb.schemaChars": "A tool whose input schema is longer than this many characters (as JSON) is not offered to Fishball. Default 8000, minimum 1. Applies at the target's next tools list or reconnect.",
         "l.fb.journalKeys": "Remembered notices",
-        "t.fb.journalKeys": "Delivered notices kept to recognise a repeat. Older ones are forgotten; mail and held notices are always kept. Default 10000, minimum 1.",
+        "t.fb.journalKeys": "Delivered notices kept to recognise a repeat. Older ones are forgotten; held notices are always kept. Default 10000, minimum 1.",
         "l.fb.journalSlack": "Cleanup slack",
         "t.fb.journalSlack": "How far past the limit, and by how many outdated lines, the journal may grow before one cleanup rewrites it. Higher means fewer full rewrites and a larger file. Default 25 %, minimum 1.",
         "l.fb.journalMax": "Largest journal at start",
@@ -437,7 +437,7 @@ window.__ModuleLoader__.load({
         "l.fb.schemaChars": "输入模式长度",
         "t.fb.schemaChars": "输入模式（JSON）超过这个字符数的工具不会提供给 Fishball。默认 8000，最小 1。在目标下次列出工具或重新连接时生效。",
         "l.fb.journalKeys": "记住的通知数",
-        "t.fb.journalKeys": "保留已交付的通知以识别重复。更早的会被遗忘；邮件和暂存的通知始终保留。默认 10000，最小 1。",
+        "t.fb.journalKeys": "保留已交付的通知以识别重复。更早的会被遗忘；暂存的通知始终保留。默认 10000，最小 1。",
         "l.fb.journalSlack": "清理余量",
         "t.fb.journalSlack": "记录可以超出上限多少、可以积累多少过时的行，才做一次清理、整体重写。调大则整体重写更少、文件更大。默认 25%，最小 1。",
         "l.fb.journalMax": "启动时记录文件上限",
@@ -1135,7 +1135,7 @@ window.__ModuleLoader__.load({
       }
 
 
-      // ---- models (one picker for every model field: DSH default model, consultant, watchdog, triage, task board)
+      // ---- models (one picker for every model field: DSH default model, consultant, watchdog, task board)
 
       /** DSH's model catalog (remote.models.catalog), read once per mount. */
       function useModelCatalog() {

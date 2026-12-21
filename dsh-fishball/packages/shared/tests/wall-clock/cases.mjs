@@ -1,5 +1,5 @@
 /**
- * fishball-shared's `./wall-clock`: the pure calendar arithmetic reminders and mail digests share
+ * fishball-shared's `./wall-clock`: the pure calendar arithmetic over IANA zones
  * (WC-R, relayed by the lead 2026-12-05). Black box: the module is imported by its published name
  * (`fishball-shared/wall-clock`); every expected value is in constants.mjs with its source, worked
  * out by hand from published UTC offsets, never by calling the subject. Every input object is

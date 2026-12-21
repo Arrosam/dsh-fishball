@@ -19,7 +19,7 @@ const IDENTITY = Object.freeze({
   occurrenceAt: CANONICAL_OCCURRENCE,
   key: JSON.stringify([FIXTURE.scheduleId, CANONICAL_OCCURRENCE]),
 })
-const VALID_RESULT = Object.freeze({ status: 'none', coverage: Object.freeze(['gmail:personal']) })
+const VALID_RESULT = Object.freeze({ status: 'none', coverage: Object.freeze(['slack:fixture']) })
 const noopLogger = Object.freeze({
   trace() {}, debug() {}, info() {}, warn() {}, error() {}, log() {}, child() { return noopLogger },
 })

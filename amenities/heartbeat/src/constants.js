@@ -38,7 +38,7 @@ export const SESSION = Object.freeze({
   inboxSpliced: 'agent/inbox/spliced',
   inboxNextStep: 'next-step',
   /** Notices count as work only with a tool call. Connector context and deck control are neither. */
-  noticeOrigins: Object.freeze([WAKE_ORIGIN.board, WAKE_ORIGIN.pendingRequest, WAKE_ORIGIN.mail, WAKE_ORIGIN.plugin]),
+  noticeOrigins: Object.freeze([WAKE_ORIGIN.board, WAKE_ORIGIN.pendingRequest, WAKE_ORIGIN.plugin]),
 })
 
 export const TIME = Object.freeze({

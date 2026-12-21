@@ -666,12 +666,10 @@ test('constants expose the fixed domain, preset, tool, host port, route, limit, 
   assert.equal(new Set(WATCH_CADENCES).size, WATCH_CADENCES.length, 'WATCH_CADENCES should not repeat values')
 })
 
-test('profile sources and source health pin gmail-imap as connected and slack/calendar as absent', () => {
+test('profile sources and source health pin no connected source server and slack/calendar as absent', () => {
   const lists = collectStringLists(WATCH_PROFILE_SOURCES)
-  assert.ok(
-    lists.some((list) => list.length === 1 && list[0] === 'gmail-imap'),
-    'connected MCP server keys should be exactly gmail-imap: ' + JSON.stringify(WATCH_PROFILE_SOURCES),
-  )
+  assert.deepEqual(WATCH_PROFILE_SOURCES.connectedMcpServerKeys, [],
+    'no source MCP server is connected in the static profile: ' + JSON.stringify(WATCH_PROFILE_SOURCES))
   assert.ok(
     lists.some((list) => list.includes('slack') && list.includes('calendar')),
     'absent kinds should include slack and calendar: ' + JSON.stringify(WATCH_PROFILE_SOURCES),
@@ -800,10 +798,10 @@ test('WATCH_V2_INPUT_SCHEMA constrains schedule, prompt bounds, lookIn sources, 
   assert.equal(sourceItem?.type, 'string')
   assert.equal(typeof sourceItem.pattern, 'string', 'source refs must be kind:ref patterns')
   const sourcePattern = new RegExp(sourceItem.pattern)
-  assert.equal(sourcePattern.test('gmail:inbox'), true, 'source refs should accept kind:ref')
-  assert.equal(sourcePattern.test('gmail'), false, 'source refs should reject missing colon')
-  assert.equal(sourcePattern.test(':inbox'), false, 'source refs should reject empty kind')
-  assert.equal(sourcePattern.test('gmail:'), false, 'source refs should reject empty ref')
+  assert.equal(sourcePattern.test('slack:workspace'), true, 'source refs should accept kind:ref')
+  assert.equal(sourcePattern.test('slack'), false, 'source refs should reject missing colon')
+  assert.equal(sourcePattern.test(':workspace'), false, 'source refs should reject empty kind')
+  assert.equal(sourcePattern.test('slack:'), false, 'source refs should reject empty ref')
   const guidance = lookIn.properties?.guidance
   assert.equal(guidance?.type, 'string')
   assert.equal(guidance.maxLength, 4000)
@@ -887,7 +885,7 @@ test('WATCH_FINISH_RESULT_SCHEMA defines closed found, none, and unavailable var
   assert.equal(foundCoverageItem?.type, 'string')
   if (typeof foundCoverageItem?.pattern === 'string') {
     const coveragePattern = new RegExp(foundCoverageItem.pattern)
-    assert.equal(coveragePattern.test('gmail:personal'), true, 'found coverage pattern accepts a source ref')
+    assert.equal(coveragePattern.test('slack:fixture'), true, 'found coverage pattern accepts a source ref')
     assert.equal(coveragePattern.test('Not A Source'), false, 'found coverage pattern rejects a non-ref')
   }
 

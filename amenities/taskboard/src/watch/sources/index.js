@@ -7,17 +7,18 @@ import { WATCH_FINISH_REFUSAL } from '../finish-contract.js'
 import { WATCH_PROFILE_SOURCES, WATCH_SOURCE_HEALTH, WATCH_SOURCE_KINDS, WATCH_SOURCE_REF_PATTERN } from '../constants.js'
 import { normalizeFinishResult } from '../finish-validation.js'
 import { CODE } from '../../constants/transitions.js'
-import { GMAIL_IMAP_MANIFEST } from './gmail-imap.js'
 import { inputSchemaDigest } from './manifest.js'
-export { GMAIL_IMAP_MANIFEST, GMAIL_IMAP_PIN, GMAIL_IMAP_SOURCE } from './gmail-imap.js'
 export { WATCH_SOURCE_MANIFEST_VERSION, canonicalSchemaJson, createSourceManifest, inputSchemaDigest, mcpPublicToolName, readOnlyArgumentViolation } from './manifest.js'
 export { readLiveSourceInventory } from './inventory.js'
 
 const SOURCE_REF = new RegExp(WATCH_SOURCE_REF_PATTERN)
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/** Static manifests available in this checkout. Slack/calendar have no server/manifest yet. */
-export const WATCH_SOURCE_MANIFESTS = Object.freeze([GMAIL_IMAP_MANIFEST])
+/**
+ * Static manifests available in this checkout. No source has a vetted manifest yet, so every
+ * selected source is unavailable or unclassified until one is added here.
+ */
+export const WATCH_SOURCE_MANIFESTS = Object.freeze([])
 
 function manifestTools(manifests) {
   if (!Array.isArray(manifests)) return []

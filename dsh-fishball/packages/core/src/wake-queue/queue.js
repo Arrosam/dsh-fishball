@@ -483,11 +483,10 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
           return record.origin === item.origin && record.class === item.class && isDeepStrictEqual(record.payloadRef, item.ref)
         })) return false
         if (idSeqs === undefined) return matchesOriginalId(messageId, seqs, target)
-        // A direct step can insert a previously held (lower seq) record, or withhold guarded mail.
+        // A direct step can insert a previously held (lower seq) record.
         if (!Array.isArray(idSeqs) || !idSeqs.length || !ordered(idSeqs) || messageIdOf(idSeqs, target) !== messageId) return false
         const present = new Set(seqs)
-        return idSeqs.some((seq) => present.has(seq))
-          && idSeqs.every((seq) => present.has(seq) || stored.get(seq)?.origin === WAKE_ORIGIN.mail)
+        return idSeqs.every((seq) => present.has(seq))
       },
       /**
        * Returns a handoff's members (those of `seqs`, default all) to pending with their stored

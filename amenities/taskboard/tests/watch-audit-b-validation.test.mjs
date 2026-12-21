@@ -10,7 +10,7 @@ import { validateFinishResult } from '../src/watch/validation.js'
 import { WATCH_FINISH_CONTRACT, WATCH_FINISH_REFUSAL } from '../src/watch/finish-contract.js'
 import { WATCH_READ_MODEL_SHAPE } from '../src/watch/read-model.js'
 import { WATCH_SOURCE_HEALTH } from '../src/watch/constants.js'
-import { CONNECTED_GMAIL_PROFILE, pinnedGmailDefinitions } from './watch-audit-b-fixtures.mjs'
+import { CONNECTED_FIXTURE_PROFILE, pinnedFixtureDefinitions } from './watch-audit-b-fixtures.mjs'
 
 const WATCH_DIR = path.join(import.meta.dirname, '..', 'src', 'watch')
 let finishPlugin
@@ -30,7 +30,7 @@ const FIXTURE_IDENTITY = Object.freeze({
 })
 
 const REPLY = Object.freeze({
-  source: 'gmail:personal',
+  source: 'slack:fixture',
   conversation: 'Subject: Re: Offsite venue options',
   sender: 'Mia Chen <mia@example.com>',
   receivedAt: '2026-12-24T08:12:00Z',
@@ -38,8 +38,8 @@ const REPLY = Object.freeze({
   evidence: 'message-id:<venue-1@example.com>',
 })
 
-const ONE_SELECTED = Object.freeze(['gmail:personal'])
-const TWO_SELECTED = Object.freeze(['gmail:personal', 'gmail:work'])
+const ONE_SELECTED = Object.freeze(['slack:fixture'])
+const TWO_SELECTED = Object.freeze(['slack:fixture', 'slack:second'])
 const FOUND_ONE = Object.freeze({ status: 'found', reply: REPLY, coverage: ONE_SELECTED })
 
 function validationOutcome(args, selectedSources = ONE_SELECTED) {
@@ -93,8 +93,8 @@ function mountFinishPlugin(selectedIds) {
 
 function installLiveHealthy(h) {
   const services = {
-    mcpManager: { list: () => [{ name: 'gmail-imap', configured: true, status: { state: 'connected', connectedAt: 1 } }] },
-    tools: { getAll: () => pinnedGmailDefinitions() },
+    mcpManager: { list: () => [{ name: 'watch-fixture', configured: true, status: { state: 'connected', connectedAt: 1 } }] },
+    tools: { getAll: () => pinnedFixtureDefinitions() },
   }
   const originalGet = h.ctx.get.bind(h.ctx)
   h.ctx.get = (name) => (Object.hasOwn(services, name) ? services[name] : originalGet(name))
@@ -104,15 +104,15 @@ function installLiveHealthy(h) {
 test('M8 validation: found requires complete selected coverage; missing/incomplete/unselected refused, full accepted', () => {
   const full = validationOutcome(FOUND_ONE)
   assert.equal(full.ok, true, 'full found coverage accepted: ' + json(full))
-  assert.deepEqual(full.value, { status: 'found', reply: { ...REPLY }, coverage: ['gmail:personal'] })
+  assert.deepEqual(full.value, { status: 'found', reply: { ...REPLY }, coverage: ['slack:fixture'] })
 
   for (const [label, args, selected, code] of [
     ['missing coverage field', { status: 'found', reply: REPLY }, ONE_SELECTED, WATCH_FINISH_REFUSAL.coverageIncomplete],
     ['empty coverage', { status: 'found', reply: REPLY, coverage: [] }, ONE_SELECTED, [WATCH_FINISH_REFUSAL.invalid, WATCH_FINISH_REFUSAL.coverageIncomplete]],
-    ['incomplete multi-source coverage', { status: 'found', reply: REPLY, coverage: ['gmail:personal'] }, TWO_SELECTED, WATCH_FINISH_REFUSAL.coverageIncomplete],
-    ['unselected coverage', { status: 'found', reply: REPLY, coverage: ['gmail:personal', 'slack:workspace'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.sourceNotSelected],
-    ['duplicate coverage', { status: 'found', reply: REPLY, coverage: ['gmail:personal', 'gmail:personal'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.invalid],
-    ['reply source unselected despite full coverage', { status: 'found', reply: { ...REPLY, source: 'slack:workspace' }, coverage: ['gmail:personal'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.sourceNotSelected],
+    ['incomplete multi-source coverage', { status: 'found', reply: REPLY, coverage: ['slack:fixture'] }, TWO_SELECTED, WATCH_FINISH_REFUSAL.coverageIncomplete],
+    ['unselected coverage', { status: 'found', reply: REPLY, coverage: ['slack:fixture', 'slack:workspace'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.sourceNotSelected],
+    ['duplicate coverage', { status: 'found', reply: REPLY, coverage: ['slack:fixture', 'slack:fixture'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.invalid],
+    ['reply source unselected despite full coverage', { status: 'found', reply: { ...REPLY, source: 'slack:workspace' }, coverage: ['slack:fixture'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.sourceNotSelected],
   ]) {
     const outcome = validationOutcome(args, selected)
     assert.equal(outcome.ok, false, label + ' must be refused: ' + json(outcome))
@@ -120,16 +120,16 @@ test('M8 validation: found requires complete selected coverage; missing/incomple
     else assert.equal(outcome.code, code, label + ' refusal code')
   }
 
-  const twoFull = validationOutcome({ status: 'found', reply: { ...REPLY, source: 'gmail:work' }, coverage: ['gmail:work', 'gmail:personal'] }, TWO_SELECTED)
+  const twoFull = validationOutcome({ status: 'found', reply: { ...REPLY, source: 'slack:second' }, coverage: ['slack:second', 'slack:fixture'] }, TWO_SELECTED)
   assert.equal(twoFull.ok, true, 'full two-source coverage accepted: ' + json(twoFull))
 })
 
 test('M8 finish-plugin: found coverage follows the same contract and is forwarded to finish when complete', async () => {
   for (const [label, args, selected, code] of [
     ['missing coverage', { status: 'found', reply: REPLY }, ONE_SELECTED, WATCH_FINISH_REFUSAL.coverageIncomplete],
-    ['incomplete coverage', { status: 'found', reply: REPLY, coverage: ['gmail:personal'] }, TWO_SELECTED, WATCH_FINISH_REFUSAL.coverageIncomplete],
-    ['unselected coverage', { status: 'found', reply: REPLY, coverage: ['gmail:personal', 'slack:workspace'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.sourceNotSelected],
-    ['duplicate coverage', { status: 'found', reply: REPLY, coverage: ['gmail:personal', 'gmail:personal'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.invalid],
+    ['incomplete coverage', { status: 'found', reply: REPLY, coverage: ['slack:fixture'] }, TWO_SELECTED, WATCH_FINISH_REFUSAL.coverageIncomplete],
+    ['unselected coverage', { status: 'found', reply: REPLY, coverage: ['slack:fixture', 'slack:workspace'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.sourceNotSelected],
+    ['duplicate coverage', { status: 'found', reply: REPLY, coverage: ['slack:fixture', 'slack:fixture'] }, ONE_SELECTED, WATCH_FINISH_REFUSAL.invalid],
   ]) {
     const fake = mountFinishPlugin(selected)
     const outcome = await fake.invoke(args)
@@ -142,7 +142,7 @@ test('M8 finish-plugin: found coverage follows the same contract and is forwarde
   }
 
   const fullFake = mountFinishPlugin(TWO_SELECTED)
-  const fullArgs = { status: 'found', reply: { ...REPLY, source: 'gmail:work' }, coverage: ['gmail:work', 'gmail:personal'] }
+  const fullArgs = { status: 'found', reply: { ...REPLY, source: 'slack:second' }, coverage: ['slack:second', 'slack:fixture'] }
   const fullOutcome = await fullFake.invoke(fullArgs)
   assert.equal(fullOutcome.value?.ok, true, 'full coverage reaches finish: ' + json(fullOutcome.value))
   assert.equal(fullFake.finishCalls().length, 1)
@@ -193,7 +193,7 @@ test('M8 coordinator finish: found requires complete selected coverage; refusals
     assert.equal(missing.code, WATCH_FINISH_REFUSAL.coverageIncomplete)
     assert.equal(missing.field, 'result.coverage')
 
-    const unselected = await h.service.watch.finish(a.request({ status: 'found', reply: REPLY, coverage: ['gmail:personal', 'slack:workspace'] }))
+    const unselected = await h.service.watch.finish(a.request({ status: 'found', reply: REPLY, coverage: ['slack:fixture', 'slack:workspace'] }))
     assert.equal(unselected.ok, false, 'found unselected coverage refused: ' + json(unselected))
     assert.equal(unselected.code, WATCH_FINISH_REFUSAL.sourceNotSelected)
     assert.equal(unselected.field, 'result.coverage')
@@ -216,13 +216,13 @@ test('M8 coordinator finish: found requires complete selected coverage; refusals
       },
     })
     installLiveHealthy(h)
-    const input = makeWatchInput({ lookIn: { sources: ['gmail:personal', 'gmail:work'], guidance: 'Search both mailboxes' } })
+    const input = makeWatchInput({ lookIn: { sources: ['slack:fixture', 'slack:second'], guidance: 'Search both sources' } })
     const a = await activeWatch(h, { input })
-    const incomplete = await h.service.watch.finish(a.request({ status: 'found', reply: REPLY, coverage: ['gmail:personal'] }))
+    const incomplete = await h.service.watch.finish(a.request({ status: 'found', reply: REPLY, coverage: ['slack:fixture'] }))
     assert.equal(incomplete.ok, false, 'incomplete multi-source found coverage refused: ' + json(incomplete))
     assert.equal(incomplete.code, WATCH_FINISH_REFUSAL.coverageIncomplete)
     assert.equal(h.watch(a.taskId).runs.length, 0)
-    const complete = await h.service.watch.finish(a.request({ status: 'found', reply: { ...REPLY, source: 'gmail:work' }, coverage: ['gmail:work', 'gmail:personal'] }))
+    const complete = await h.service.watch.finish(a.request({ status: 'found', reply: { ...REPLY, source: 'slack:second' }, coverage: ['slack:second', 'slack:fixture'] }))
     assert.equal(complete.ok, true, 'complete two-source coverage accepted: ' + json(complete))
     assert.equal(complete.outcome, 'found')
   }
@@ -236,7 +236,7 @@ test('Minor 7: read model lastCheck uses state consistently (no runState drift)'
   const h = await coordinatorHarness(t)
   installLiveHealthy(h)
   const a = await activeWatch(h)
-  const ack = await h.service.watch.finish(a.request({ status: 'none', coverage: ['gmail:personal'] }))
+  const ack = await h.service.watch.finish(a.request({ status: 'none', coverage: ['slack:fixture'] }))
   assert.equal(ack.ok, true, 'none finish precondition: ' + json(ack))
   const inspected = await h.service.watch.inspect({ taskId: a.taskId })
   assert.equal(inspected.detail.lastCheck.state, 'succeeded')

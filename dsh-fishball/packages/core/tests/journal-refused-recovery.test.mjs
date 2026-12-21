@@ -13,12 +13,8 @@ import { bootCore, NATIVE_MANAGER } from './support/core-world.mjs'
  * The manager session must still open and resume while it is refused; after the file shrinks below the bound, a
  * restart recovers the history normally.
  *
- * F02 (DESIGN §41.3): mail triage is removed without replacement. Mail rows and an owner-Stop record an earlier
- * version left in the journal are traces only: they neither refuse the journal nor wake, and the mail producer stays
- * refused (wake-invalid) whatever the journal's size.
- *
- * Techniques: BVA (journal bytes: limit - 1, limit, limit + 1 with maxMiB = 1), EP and a decision table
- * (journal content x size class -> session opens, journal read, no wake), ST (built -> below -> at -> above,
+ * Techniques: BVA (journal bytes: limit - 1, limit, limit + 1 with maxMiB = 1), a decision table
+ * (size class -> session opens, journal read, no wake), ST (built -> below -> at -> above,
  * refused across three resumes -> shrunk -> recovered).
  */
 const TEST = Object.freeze({
@@ -33,7 +29,7 @@ const TEST = Object.freeze({
   /** Valid journal padding: legacy accepted notices (no wake), unique fixed-width keys. */
   pad: Object.freeze({ keyPrefix: 'fbtest-refused:pad', keyWidth: 5, chunkChars: 4096, fill: 'x', parity: Object.freeze(['', 'p']), idPrefix: 'fbtest-refused-id-', recoverySeed: 3, recoveryText: 'FBTEST recovered seed' }),
   message: Object.freeze({ role: 'user', textBlock: 'text', form: 'plugin', newline: '\n', encoding: 'utf8', hash: 'sha256', hex: 'hex' }),
-  text: Object.freeze({ legacy: 'FBTEST refused legacy notice ', mail: 'FBTEST refused mail ', ownerTurn: 'FBTEST owner message' }),
+  text: Object.freeze({ legacy: 'FBTEST refused legacy notice ', ownerTurn: 'FBTEST owner message' }),
   quietMs: 1500,
 })
 const LIMIT = TEST.maxMiB * TEST.bytesPerMiB
@@ -43,11 +39,6 @@ const SIZES = Object.freeze({
   at: Object.freeze({ name: 'exactly at the limit', bytes: LIMIT, read: true }),
   above: Object.freeze({ name: 'one byte above the limit', bytes: LIMIT + 1, read: false }),
 })
-/** EP rows: what the journal holds besides ordinary notices before it is resized. */
-const CONTENTS = Object.freeze([
-  Object.freeze({ name: 'ordinary notices only', mail: false }),
-  Object.freeze({ name: 'mail rows and a mail owner-Stop record of the removed mail triage', mail: true }),
-])
 const options = { timeout: TEST.timeout }
 
 const keyOf = (i) => TEST.pad.keyPrefix + String(i).padStart(TEST.pad.keyWidth, '0')
@@ -90,19 +81,6 @@ function fileFacts(file) {
   return { size, mtimeMs, ino, hash: createHash(TEST.message.hash).update(fs.readFileSync(file)).digest(TEST.message.hex) }
 }
 
-/** The journal lines of the removed mail triage: pending, pre-queue pending, accepted, and an owner-Stop record. */
-function mailTraces(sessionId) {
-  const row = (suffix, fields) => ({ pluginId: F.mail.pluginId, dedupeKey: F.mail.pluginId + ':refused-' + suffix, text: TEST.text.mail + suffix, wake: true, ...fields })
-  const message = (suffix) => ({ id: TEST.pad.idPrefix + 'mail-' + suffix, role: TEST.message.role, content: [{ type: TEST.message.textBlock, text: TEST.text.mail + suffix }], source: { kind: F.noticeKind, form: TEST.message.form, pluginId: F.mail.pluginId } })
-  return [
-    row('pending', { state: F.state.pending }),
-    row('pre-queue', { state: F.state.pending, message: message('pre-queue') }),
-    row('accepted', { state: F.state.accepted, message: message('accepted'), textHash: createHash(TEST.message.hash).update(TEST.text.mail).digest(TEST.message.hex), sessionId }),
-    { kind: F.mail.stopKind, sessionId, seq: 1, locked: true },
-  ].map((entry) => JSON.stringify(entry) + TEST.message.newline).join('')
-}
-const mailNotice = (label) => ({ pluginId: F.mail.pluginId, dedupeKey: F.mail.pluginId + ':' + label, text: TEST.text.mail + label, wake: true })
-
 async function fixture(t) {
   const home = newHome(TEST.home)
   let child
@@ -127,7 +105,6 @@ async function fixture(t) {
   const file = await call('journalFile')
   const f = {
     file,
-    sessionId: () => sessionId,
     notify: (notice) => call('managerNotify', notice),
     snapshot: () => session('noticeSnapshot'),
     idle: () => session('noticeWaitIdle'),
@@ -140,7 +117,7 @@ async function fixture(t) {
   return f
 }
 
-/** After a quiet window, the session took no turn and no model request, admitted no mail and parks nothing. */
+/** After a quiet window, the session took no turn and no model request, admitted nothing and parks nothing. */
 async function assertQuiet(f, before, label) {
   await new Promise((resolve) => setTimeout(resolve, TEST.quietMs))
   await f.idle()
@@ -152,16 +129,10 @@ async function assertQuiet(f, before, label) {
   assert.deepEqual(after.pending, [], label + ': a notice is parked in the driver inbox')
 }
 
-/** The mail producer is refused, whether or not the journal is read. */
-async function assertMailRefused(f, label, codes) {
-  await assert.rejects(f.notify(mailNotice(label)), (error) => codes.includes(error.info?.code), label + ': mail was not refused ' + codes.join(' or '))
-}
-
-/** A read journal is used normally: deduplicates its keys and accepts new notices; mail stays refused, nothing wakes. */
+/** A read journal is used normally: deduplicates its keys and accepts new notices; nothing wakes. */
 async function assertJournalUsed(f, before, label) {
   assert.deepEqual(await f.notify(legacy(keyOf(0))), TEST.duplicate, label + ': a journal key was not deduplicated, so the file was not read')
   assert.deepEqual(await f.notify(legacy(keyOf(0) + ':' + label)), TEST.held, label + ': a new notice')
-  await assertMailRefused(f, label, [F.refusal.invalid])
   await assertQuiet(f, before, label)
 }
 
@@ -171,44 +142,40 @@ async function assertRefused(f, before, facts, label) {
   for (let attempt = 0; attempt < TEST.refusedResumes; attempt += 1) await f.ensure()
   await assert.rejects(f.notify(legacy(keyOf(0) + ':' + label)), unavailable, label + ': a notice was not refused ' + F.refusal.unavailable)
   await assert.rejects(f.notify(legacy(keyOf(0))), unavailable, label + ': a journal key was answered from the refused file')
-  // Which refusal wins for the retired producer while the file is refused is not specified; either refuses it.
-  await assertMailRefused(f, label, [F.refusal.invalid, F.refusal.unavailable])
   await assertQuiet(f, before, label)
   assert.deepEqual(fileFacts(f.file), facts, label + ': the refused journal was rewritten, appended to or replaced')
 }
 
-for (const content of CONTENTS) {
-  const sizes = [SIZES.below, SIZES.at, SIZES.above]
-  test('JOURNAL-REFUSED-DT/BVA/ST: journal with ' + content.name + ': sizes ' + sizes.map(({ name }) => name).join(', ') + ', then shrink and restart recovers', options, async (t) => {
-    const f = await fixture(t)
-    await f.ownerTurn()
-    // The journal as the service left it plus, for the mail row, the removed mail triage's traces.
-    let base
-    for (const size of sizes) {
-      const label = size.name
-      await f.down()
-      base ??= f.journalText() + (content.mail ? mailTraces(f.sessionId()) : '')
-      fs.writeFileSync(f.file, paddedJournal(base, size.bytes), { mode: F.fileMode })
-      const facts = fileFacts(f.file)
-      assert.equal(facts.size, size.bytes, label + ': the seeded journal size')
-      if (size.read) {
-        await f.boot()
-        await assertJournalUsed(f, await f.snapshot(), label)
-        continue
-      }
-      // Above the bound: every resume opens the session; nothing reaches or changes the file.
-      for (let resume = 1; resume <= TEST.refusedResumes; resume += 1) {
-        if (resume > 1) await f.down()
-        assert.deepEqual(fileFacts(f.file), facts, label + ': the file changed while DSH was down')
-        await f.boot()
-        await assertRefused(f, await f.snapshot(), facts, label + ' (resume ' + resume + ')')
-      }
-      await f.down()
-      assert.deepEqual(fileFacts(f.file), facts, label + ': shutdown changed the refused journal')
+const SIZE_ROWS = [SIZES.below, SIZES.at, SIZES.above]
+test('JOURNAL-REFUSED-DT/BVA/ST: journal with ordinary notices only: sizes ' + SIZE_ROWS.map(({ name }) => name).join(', ') + ', then shrink and restart recovers', options, async (t) => {
+  const f = await fixture(t)
+  await f.ownerTurn()
+  // The journal as the service left it.
+  let base
+  for (const size of SIZE_ROWS) {
+    const label = size.name
+    await f.down()
+    base ??= f.journalText()
+    fs.writeFileSync(f.file, paddedJournal(base, size.bytes), { mode: F.fileMode })
+    const facts = fileFacts(f.file)
+    assert.equal(facts.size, size.bytes, label + ': the seeded journal size')
+    if (size.read) {
+      await f.boot()
+      await assertJournalUsed(f, await f.snapshot(), label)
+      continue
     }
-    // Recovery: the owner shrinks the file (keeping the mail traces for the mail row) and restarts.
-    fs.writeFileSync(f.file, smallJournal() + (content.mail ? mailTraces(f.sessionId()) : ''), { mode: F.fileMode })
-    await f.boot()
-    await assertJournalUsed(f, await f.snapshot(), 'recovered')
-  })
-}
+    // Above the bound: every resume opens the session; nothing reaches or changes the file.
+    for (let resume = 1; resume <= TEST.refusedResumes; resume += 1) {
+      if (resume > 1) await f.down()
+      assert.deepEqual(fileFacts(f.file), facts, label + ': the file changed while DSH was down')
+      await f.boot()
+      await assertRefused(f, await f.snapshot(), facts, label + ' (resume ' + resume + ')')
+    }
+    await f.down()
+    assert.deepEqual(fileFacts(f.file), facts, label + ': shutdown changed the refused journal')
+  }
+  // Recovery: the owner shrinks the file and restarts.
+  fs.writeFileSync(f.file, smallJournal(), { mode: F.fileMode })
+  await f.boot()
+  await assertJournalUsed(f, await f.snapshot(), 'recovered')
+})

@@ -4,8 +4,7 @@
  * packages depend on and bundle their members, and the host's own cordis.patch.yml inserts the member
  * rows with unchanged row ids: fishball-core -> fishball-heartbeat, fishball-taskboard,
  * fishball-consultant (+ existing @modelcontextprotocol/client, fishball-shared), all in
- * bundleDependencies; pins = version. fishball-mail-triage stays private and is NOT a dependency of
- * core." and the earlier split rules it keeps (2026-11-21: every member its own package and bundle,
+ * bundleDependencies; pins = version." and the earlier split rules it keeps (2026-11-21: every member its own package and bundle,
  * only a package with browser code carries dsh.client; members never import each other). The roster
  * is ../support/members.mjs. Only manifests, patches and shipped files are read.
  */

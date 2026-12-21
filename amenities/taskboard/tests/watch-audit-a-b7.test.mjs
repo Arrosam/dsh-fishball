@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createWatchCoordinator } from '../src/watch/coordinator.js'
 import { bindWatchRuntime } from '../src/watch/service.js'
-import { clone, foundResult, gmailLiveToolDefinitions, liveMcpManager, makeWatchInput, NOW, SCHEDULED_AT } from './watch-slice-a/helpers.mjs'
+import { clone, FIXTURE_MANIFESTS, foundResult, fixtureLiveToolDefinitions, liveMcpManager, makeWatchInput, NOW, SCHEDULED_AT } from './watch-slice-a/helpers.mjs'
 import { TB2B, openTb2b } from './tb2b/world.mjs'
 
 const ok = (result, label) => assert.equal(result?.ok, true, label + ': ' + JSON.stringify(result))
@@ -57,13 +57,13 @@ test('B7: actual Watch report event enqueued on the durable project lane remains
       if (key === 'agentPresets') return { async resolve(name) { return { id: name } } }
       if (key === 'workingDirectory') return '/tmp/fishball-watch-b7'
       if (key === 'mcpManager') return liveMcpManager({ connected: true })
-      if (key === 'tools') return { getAll: () => gmailLiveToolDefinitions() }
+      if (key === 'tools') return { getAll: () => fixtureLiveToolDefinitions() }
       return undefined
     },
   }
   const enqueues = []
   const coordinator = createWatchCoordinator({
-    ctx, store: w.store, service: w.service,
+    ctx, store: w.store, service: w.service, manifests: FIXTURE_MANIFESTS,
     manager: { async enqueueWake() {} },
     enqueueForProject: async (projectId, events, taskId) => { enqueues.push({ projectId, events: clone(events), taskId }) },
     now: () => w.now(), newId: w.newId,

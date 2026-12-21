@@ -63,7 +63,7 @@ export function wakeRefusal(code, cause) {
  * - `nextSeq`: the next record's sequence number;
  * - `pending`: unsettled records in `seq` order, handed ones included (a handoff lives in memory
  *   only, so a crash before settlement replays it);
- * - `settled`: terminal outcomes whose domain projections (ledger, schedule, board, mail) are not yet
+ * - `settled`: terminal outcomes whose domain projections (ledger, schedule, board) are not yet
  *   applied, each `{target, messageId, outcome, members}`; replayed after a restart;
  * - `terminal`: compact receipts `{target, seq, source, key, print, outcome, messageId, binding?}`,
  *   oldest first, kept for idempotency;

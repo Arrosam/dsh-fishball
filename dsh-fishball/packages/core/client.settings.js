@@ -11,7 +11,7 @@
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
  *   target's own tool text (SEC-M1);
  * - Approvals & wake: the high-risk switch, the wake delay and the notice journal's limits;
- * - Add-ons: the cards other packages register into this page's add-on slot (heartbeat, consultant, mail triage);
+ * - Add-ons: the cards other packages register into this page's add-on slot (heartbeat, consultant);
  * - Plugins: Fishball's own plugins with their switches.
  * Saving follows the kit's rule: switches, segmented controls and selects outside staged cards save at once
  * through DSH's own form (configForms); text and number fields are staged per card. A token goes to DSH's
@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
       }),
       childSlot: Object.freeze({ kind: 'list', scope: 'root' }),
       editorOrder: 10,
-      /** The task board card's place among the add-on cards (heartbeat 10, consultant 20, mail triage 40). */
+      /** The task board card's place among the add-on cards (heartbeat 10, consultant 20). */
       taskboardOrder: 30,
       /** The design's empty choice of a feature model with no default (mockup.js sel(['—', …])). */
       noModel: '—',

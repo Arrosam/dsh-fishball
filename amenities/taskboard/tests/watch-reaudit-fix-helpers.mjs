@@ -58,7 +58,7 @@ export async function staleConversionFixture(t, opts = {}) {
   const oldInput = opts.oldWatch ?? makeWatchInput({
     schedule: { frequency: { everyMinutes: 60 }, window: { start: '09:00', end: '21:00' }, timeZone: 'Pacific/Auckland' },
     waitFor: 'OLD waitFor: waiting for the old reply',
-    lookIn: { sources: ['gmail:personal'], guidance: 'OLD search guidance' },
+    lookIn: { sources: ['slack:fixture'], guidance: 'OLD search guidance' },
     replyCriteria: 'OLD reply criteria',
     stop: { whenReplyReceived: true },
   })

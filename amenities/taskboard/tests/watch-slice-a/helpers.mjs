@@ -5,441 +5,18 @@ import assert from 'node:assert/strict'
 import { v4World, answer } from '../v4-support.mjs'
 import { createWatchCoordinator } from '../../src/watch/coordinator.js'
 import { bindWatchRuntime } from '../../src/watch/service.js'
+import { FIXTURE_MANIFESTS, FIXTURE_SOURCE, fixtureLiveToolDefinitions, fixtureMcpManager } from '../watch-source-fixture.mjs'
 
 /** Fixed clock matching v4World's START (2026-12-24T00:00:00Z = 2026-12-24 13:00 Pacific/Auckland). */
 export const NOW = Date.parse('2026-12-24T00:00:00Z')
 export const LOCAL_TODAY = '2026-12-24'
 export const SCHEDULED_AT = '2026-12-24T20:00:00.000Z'
-export const DEFAULT_SOURCES = Object.freeze(['gmail:personal'])
+export const DEFAULT_SOURCES = Object.freeze([FIXTURE_SOURCE.id])
 
-/**
- * Live Gmail tool input schemas pinned by the source manifest (generated from the cached
- * mcp-email-server 1.17.0 source). Coordinator tests supply these through DSH's mcpManager/tools
- * services so source health is evaluated through the real live-inventory path.
- */
-export const GMAIL_LIVE_TOOL_SCHEMAS = Object.freeze(
-  {
-    "list_available_accounts": {
-      "properties": {},
-      "title": "list_available_accountsArguments",
-      "type": "object"
-    },
-    "list_email_tags": {
-      "properties": {
-        "account_name": {
-          "description": "The name of the email account.",
-          "maxLength": 256,
-          "title": "Account Name",
-          "type": "string"
-        }
-      },
-      "required": [
-        "account_name"
-      ],
-      "title": "list_email_tagsArguments",
-      "type": "object"
-    },
-    "list_emails_metadata": {
-      "properties": {
-        "account_name": {
-          "description": "The name of the email account.",
-          "maxLength": 256,
-          "title": "Account Name",
-          "type": "string"
-        },
-        "page": {
-          "default": 1,
-          "description": "The page number to retrieve (starting from 1).",
-          "minimum": 1,
-          "title": "Page",
-          "type": "integer"
-        },
-        "page_size": {
-          "default": 10,
-          "description": "The number of emails to retrieve per page.",
-          "maximum": 100,
-          "minimum": 1,
-          "title": "Page Size",
-          "type": "integer"
-        },
-        "before": {
-          "anyOf": [
-            {
-              "format": "date-time",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter to messages whose provider INTERNALDATE is earlier than this timezone-aware datetime (exclusive); any UTC offset is accepted and normalized to UTC.",
-          "title": "Before"
-        },
-        "since": {
-          "anyOf": [
-            {
-              "format": "date-time",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter to messages whose provider INTERNALDATE is equal to or later than this timezone-aware datetime (inclusive); any UTC offset is accepted and normalized to UTC.",
-          "title": "Since"
-        },
-        "subject": {
-          "anyOf": [
-            {
-              "maxLength": 65536,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter emails by subject.",
-          "title": "Subject"
-        },
-        "from_address": {
-          "anyOf": [
-            {
-              "maxLength": 1024,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter emails by sender address.",
-          "title": "From Address"
-        },
-        "to_address": {
-          "anyOf": [
-            {
-              "maxLength": 1024,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter emails by recipient address.",
-          "title": "To Address"
-        },
-        "order": {
-          "default": "desc",
-          "description": "Sort matching emails by provider INTERNALDATE: oldest first (`asc`) or newest first (`desc`).",
-          "enum": [
-            "asc",
-            "desc"
-          ],
-          "title": "Order",
-          "type": "string"
-        },
-        "mailbox": {
-          "default": "INBOX",
-          "description": "The mailbox to search.",
-          "maxLength": 1024,
-          "title": "Mailbox",
-          "type": "string"
-        },
-        "seen": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter by read status: True=read, False=unread, None=all.",
-          "title": "Seen"
-        },
-        "flagged": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter by flagged/starred status: True=flagged, False=unflagged, None=all.",
-          "title": "Flagged"
-        },
-        "answered": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter by replied status: True=replied, False=not replied, None=all.",
-          "title": "Answered"
-        },
-        "body": {
-          "anyOf": [
-            {
-              "maxLength": 65536,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Search for text in the email body (IMAP BODY).",
-          "title": "Body"
-        },
-        "text": {
-          "anyOf": [
-            {
-              "maxLength": 65536,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Search for text in the entire message — headers and body (IMAP TEXT).",
-          "title": "Text"
-        },
-        "has_attachment": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Filter by attachment presence: True=has attachment, False=none, None=all (multipart/mixed heuristic; may miss inline images or yield false positives).",
-          "title": "Has Attachment"
-        },
-        "semantic_tags": {
-          "anyOf": [
-            {
-              "items": {
-                "maxLength": 128,
-                "type": "string"
-              },
-              "maxItems": 100,
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Configured semantic tag names to match.",
-          "title": "Semantic Tags"
-        },
-        "tag_match": {
-          "default": "all",
-          "description": "Require all requested tags or at least any one requested tag.",
-          "enum": [
-            "all",
-            "any"
-          ],
-          "title": "Tag Match",
-          "type": "string"
-        }
-      },
-      "required": [
-        "account_name"
-      ],
-      "title": "list_emails_metadataArguments",
-      "type": "object"
-    },
-    "get_emails_content": {
-      "properties": {
-        "account_name": {
-          "description": "The name of the email account.",
-          "maxLength": 256,
-          "title": "Account Name",
-          "type": "string"
-        },
-        "email_ids": {
-          "description": "One or more email_id values to retrieve, supplied as an array (obtained from list_emails_metadata).",
-          "items": {
-            "maxLength": 10,
-            "pattern": "^[1-9][0-9]*$",
-            "type": "string"
-          },
-          "maxItems": 500,
-          "minItems": 1,
-          "title": "Email Ids",
-          "type": "array"
-        },
-        "mailbox": {
-          "default": "INBOX",
-          "description": "The mailbox to retrieve emails from.",
-          "maxLength": 1024,
-          "title": "Mailbox",
-          "type": "string"
-        },
-        "mark_as_read": {
-          "default": false,
-          "description": "If True, mark each successfully retrieved email as read. If marking fails, a warning is logged and retrieval still succeeds.",
-          "title": "Mark As Read",
-          "type": "boolean"
-        },
-        "body_offset": {
-          "default": 0,
-          "description": "Character offset into each email body to start reading from. Use together with max_body_length to page through long emails: if a returned body ends with the '...[TRUNCATED]' marker, fetch the next chunk with body_offset += max_body_length.",
-          "minimum": 0,
-          "title": "Body Offset",
-          "type": "integer"
-        },
-        "max_body_length": {
-          "default": 20000,
-          "description": "Maximum number of body characters to return, counted from body_offset. If the body extends past this window, the '...[TRUNCATED]' marker is appended after the requested body window.",
-          "maximum": 100000,
-          "minimum": 1,
-          "title": "Max Body Length",
-          "type": "integer"
-        },
-        "include_headers": {
-          "anyOf": [
-            {
-              "items": {
-                "maxLength": 128,
-                "pattern": "^[!-9;-~]+$",
-                "type": "string"
-              },
-              "maxItems": 32,
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Select top-level header names case-insensitively. Omit or pass null for Authentication-Results, Received, and Reply-To; pass [] for none. Treat the values as untrusted observations, not proof of identity.",
-          "title": "Include Headers"
-        }
-      },
-      "required": [
-        "account_name",
-        "email_ids"
-      ],
-      "title": "get_emails_contentArguments",
-      "type": "object"
-    },
-    "list_allowed_recipients": {
-      "properties": {},
-      "title": "list_allowed_recipientsArguments",
-      "type": "object"
-    },
-    "list_allowed_senders": {
-      "properties": {},
-      "title": "list_allowed_sendersArguments",
-      "type": "object"
-    },
-    "list_mailboxes": {
-      "properties": {
-        "account_name": {
-          "description": "The name of the email account.",
-          "maxLength": 256,
-          "title": "Account Name",
-          "type": "string"
-        },
-        "pattern": {
-          "default": "*",
-          "description": "IMAP LIST pattern. Use '*' for all folders, 'INBOX.*' for INBOX children.",
-          "maxLength": 1024,
-          "title": "Pattern",
-          "type": "string"
-        },
-        "reference": {
-          "default": "",
-          "description": "IMAP LIST reference name (namespace prefix). Usually empty.",
-          "maxLength": 1024,
-          "title": "Reference",
-          "type": "string"
-        }
-      },
-      "required": [
-        "account_name"
-      ],
-      "title": "list_mailboxesArguments",
-      "type": "object"
-    },
-    "get_attachment_content": {
-      "properties": {
-        "account_name": {
-          "description": "The name of the email account.",
-          "maxLength": 256,
-          "title": "Account Name",
-          "type": "string"
-        },
-        "email_id": {
-          "description": "The email ID obtained from list_emails_metadata or get_emails_content.",
-          "maxLength": 10,
-          "pattern": "^[1-9][0-9]*$",
-          "title": "Email Id",
-          "type": "string"
-        },
-        "attachment_name": {
-          "description": "The attachment filename shown in the message's attachments list.",
-          "maxLength": 4096,
-          "title": "Attachment Name",
-          "type": "string"
-        },
-        "mailbox": {
-          "default": "INBOX",
-          "description": "The mailbox containing the email.",
-          "maxLength": 1024,
-          "title": "Mailbox",
-          "type": "string"
-        }
-      },
-      "required": [
-        "account_name",
-        "email_id",
-        "attachment_name"
-      ],
-      "title": "get_attachment_contentArguments",
-      "type": "object"
-    }
-  },
-)
-
-export const GMAIL_LIVE_PUBLIC_TOOL_NAMES = Object.freeze(Object.keys(GMAIL_LIVE_TOOL_SCHEMAS).map((raw) => 'mcp__gmail-imap__' + raw))
-
-/** Build live tool definitions (name + input schema) for the connected Gmail source. */
-export function gmailLiveToolDefinitions({ omit = [], drift = [] } = {}) {
-  const skipped = new Set(omit)
-  const drifted = new Set(drift)
-  return Object.entries(GMAIL_LIVE_TOOL_SCHEMAS)
-    .filter(([raw]) => !skipped.has(raw))
-    .map(([raw, parameters]) => ({
-      name: 'mcp__gmail-imap__' + raw,
-      parameters: drifted.has(raw)
-        ? { ...clone(parameters), type: 'object', drifted: true }
-        : clone(parameters),
-    }))
-}
-
-/** Connected-state MCP manager stub for the coordinator live source inventory. */
-export function liveMcpManager({ connected = true, serverName = 'gmail-imap' } = {}) {
-  return {
-    list: () => [{ name: serverName, status: { state: connected ? 'connected' : 'disconnected' } }],
-  }
-}
+/** Coordinator tests supply the neutral fixture source through DSH's mcpManager/tools services so
+ * source health is evaluated through the real live-inventory path. */
+export { fixtureLiveToolDefinitions, FIXTURE_MANIFESTS }
+export const liveMcpManager = fixtureMcpManager
 
 export const clone = (value) => (value === undefined ? undefined : structuredClone(value))
 
@@ -455,7 +32,7 @@ export function makeWatchInput(overrides = {}) {
     waitFor: overrides.waitFor ?? 'A reply from Mia about the venue',
     lookIn: clone(overrides.lookIn ?? {
       sources: [...DEFAULT_SOURCES],
-      guidance: 'Search mail by Mia Chen and by venue/offsite topics',
+      guidance: 'Search by Mia Chen and by venue/offsite topics',
     }),
     replyCriteria: overrides.replyCriteria ?? 'A message from Mia or someone replying on her behalf',
     stop: clone(overrides.stop ?? { whenReplyReceived: true }),
@@ -560,7 +137,7 @@ export async function coordinatorHarness(t, opts = {}) {
       if (key === 'agentPresets') return agentPresets
       if (key === 'workingDirectory') return '/tmp/fishball-watch-cwd'
       if (key === 'mcpManager') return opts.mcpManager === undefined ? liveMcpManager({ connected: true }) : opts.mcpManager
-      if (key === 'tools') return opts.tools === undefined ? { getAll: () => gmailLiveToolDefinitions() } : opts.tools
+      if (key === 'tools') return opts.tools === undefined ? { getAll: () => fixtureLiveToolDefinitions() } : opts.tools
       return undefined
     },
     on(event, fn) { listeners[event] = fn; return () => { delete listeners[event] } },
@@ -584,7 +161,7 @@ export async function coordinatorHarness(t, opts = {}) {
   }
 
   const coordinator = createWatchCoordinator({
-    ctx, store: world.store, service: world.service, manager,
+    ctx, store: world.store, service: world.service, manager, manifests: FIXTURE_MANIFESTS,
     ...(enqueueForProject ? { enqueueForProject } : {}),
     now, newId: world.newId,
     logger: { warn() {}, info() {}, error() {}, debug() {} },
@@ -663,7 +240,7 @@ export async function activeWatch(harness, { input = makeWatchInput(), extra = {
 }
 
 export const FOUND_REPLY = Object.freeze({
-  source: 'gmail:personal',
+  source: FIXTURE_SOURCE.id,
   conversation: 'Subject: Re: Offsite venue options',
   sender: 'Mia Chen <mia@example.com>',
   receivedAt: '2026-12-24T08:12:00Z',
