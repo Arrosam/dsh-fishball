@@ -95,16 +95,17 @@ function coreRoutes(world) {
  * One page world (not loaded yet).
  * @param options.core core's namespace value, or null for "not served" (default {}).
  * @param options.hosted serve the instance's child-side row (a hosted child) when true.
+ * @param options.services more page services by name (fishball-ui's `fishballPageStream`, …), provided after DSH's.
  * @param options.* anything createWorld takes (lang, navigation, …).
  */
 const DEFAULT_MODEL = Object.freeze({ provider: CATALOG.groups[0].id, model: CATALOG.groups[0].models[0].id })
 
-export function settingsWorld({ core = {}, hosted = false, dshDefault = DEFAULT_MODEL, ...options } = {}) {
+export function settingsWorld({ core = {}, hosted = false, dshDefault = DEFAULT_MODEL, services = {}, ...options } = {}) {
   const world = createWorld({
     base: FIXTURE.base, modal: true, hostRefs: true,
     remoteModels: { async catalog() { return { ok: true, value: CATALOG } } },
     ...options, clients: [CORE_CLIENT],
-    services: { [DSH.pluginManager]: {} },
+    services: { [DSH.pluginManager]: {}, ...services },
   })
   completeReact(world.React)
   world.manager = { bundles: [], plugins: [], calls: [] }

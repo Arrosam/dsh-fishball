@@ -1,8 +1,12 @@
 /**
- * Requirement (2), the kit's save rule for controls outside staged cards: the sidebar logo's segmented
- * control (General) and the high-risk switch (Approvals & wake) write through core's form at once (one
- * mutate, no Save) and show ✓ Saved in their card; a write DSH does not accept shows a phrase instead.
- * The controls show the stored values (absent = the defaults: Fishball, on).
+ * Requirement (2), the kit's save rule for controls outside staged cards: the high-risk switch (Approvals &
+ * wake) writes through core's form at once (one mutate, no Save) and shows ✓ Saved in its card; a write DSH
+ * does not accept shows a phrase instead. The switch shows the stored value (absent = the default: on).
+ *
+ * Main-session appearance (2026-12-21) removed the sidebar logo's segmented control (General), which used to be
+ * the second immediate control here: its counterpart is the staged "Main session appearance" card, Save /
+ * Discard and one mutate of {appearance: {icon, color}}, covered in ./appearance.mjs (APPEAR-*). A stored
+ * legacy brandStyle no longer shows any control (SET4-IMM-EP-01 "stored").
  *
  * The General model/effort control is covered in ./model.mjs: it reads and writes the hosting DSH's
  * default model through DSH's own agent-default-model form instead of fishball-core's namespace.
@@ -16,13 +20,6 @@ import { loadSettings, set, settingsPage, settingsWorld, show, textOf } from './
 
 /** The two core-namespace controls: where each sits, how to find it, how to choose, what it writes, how to read. */
 const CONTROLS = Object.freeze({
-  logo: Object.freeze({
-    tab: TAB.general, card: CARD.logo,
-    find: (page) => page.within(page.card(CARD.logo), (n) => n.props[MARK.primitive] === MARK.segmented)[0],
-    choose: async (page, node) => { node.props.onChange(node.props.options.find((o) => o.label === WORD.brand.deepseek).value); await page.settled() },
-    op: set(PATH.brand, 'deepseek'),
-    read: (_page, node) => node.props.options.find((o) => o.value === node.props.value)?.label,
-  }),
   highRisk: Object.freeze({
     tab: TAB.approvals, card: CARD.approvals,
     find: (page) => page.within(page.byAttr(MARK.highRisk)[0], (n) => n.props[MARK.primitive] === MARK.switch)[0],
@@ -43,11 +40,18 @@ export function registerImmediateCases() {
       assert.equal(page.control(cardOf(page, name), MARK.save), undefined, 'a Save footer on an immediate control')
     })
   }
+  caseTest('SET4-IMM-EP-02', 'no logo control', 'General has no Sidebar logo card and no Fishball / DeepSeek segmented control, even with a stored legacy brandStyle', async (t) => {
+    const page = await settingsPage(t, { core: { brandStyle: 'deepseek' } }, TAB.general)
+    assert.deepEqual(page.cards(CARD.logo), [])
+    const logo = page.find((n) => n.props[MARK.primitive] === MARK.segmented && Array.isArray(n.props.options) && n.props.options.some((o) => o.label === WORD.brand.deepseek), page.all())
+    assert.deepEqual(logo, [])
+    assert.deepEqual(page.writes(), [])
+  })
   for (const [part, core, expected] of [
-    ['absent', {}, { logo: WORD.brand.fishball, highRisk: true }],
-    ['stored', { brandStyle: 'deepseek', approvals: { highRiskNeedsUser: false } }, { logo: WORD.brand.deepseek, highRisk: false }],
+    ['absent', {}, { highRisk: true }],
+    ['stored', { brandStyle: 'deepseek', approvals: { highRiskNeedsUser: false } }, { highRisk: false }],
   ]) {
-    caseTest('SET4-IMM-EP-01', part, 'with the two core settings ' + part + ', the controls show ' + show(expected), async (t) => {
+    caseTest('SET4-IMM-EP-01', part, 'with the core settings ' + part + ', the controls show ' + show(expected), async (t) => {
       const page = await settingsPage(t, { core })
       const shown = {}
       for (const [name, control] of Object.entries(CONTROLS)) {

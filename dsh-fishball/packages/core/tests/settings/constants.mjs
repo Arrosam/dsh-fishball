@@ -111,7 +111,7 @@ export const TAB = Object.freeze(Object.fromEntries(TABS.map((tab) => [tab.id, t
 
 /** The design's card copy keys (data-settings-card) of the cards these rows open. */
 export const CARD = Object.freeze({
-  model: 'fb.card.model', logo: 'fb.card.logo', identity: 'fb.card.identity', /** removed */ exposure: 'fb.card.exposure', links: 'fb.card.links',
+  model: 'fb.card.model', /** removed (replaced by appearance) */ logo: 'fb.card.logo', appearance: 'fb.card.appearance', identity: 'fb.card.identity', /** removed */ exposure: 'fb.card.exposure', links: 'fb.card.links',
   advanced: 'fb.card.advanced', approvals: 'fb.card.approvals', wake: 'fb.card.wake', events: 'fb.card.events', plugins: 'fb.card.plugins',
 })
 
@@ -129,13 +129,16 @@ export const WORD = Object.freeze({
   }),
   /** The design's validation phrases (one short phrase under the field). */
   invalid: Object.freeze({ id: 'A–Z a–z 0–9 _ -', n0: '≥ 0', n1: '≥ 1', notUrl: 'Not a URL', noUser: 'No user or password', noQuery: 'No ? or # part', useHttps: 'Use https' }),
+  /** The removed Sidebar logo control's two options (never drawn now). */
   brand: Object.freeze({ fishball: 'Fishball', deepseek: 'DeepSeek' }),
 })
 
 /** Core's settings, as nested paths in its namespace (the row's Config). */
 export const PATH = Object.freeze({
   model: Object.freeze(['model']),
+  /** The legacy logo theme: still read (the appearance's legacy default colour), never written by the page. */
   brand: Object.freeze(['brandStyle']),
+  appearance: Object.freeze(['appearance']),
   highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
   name: Object.freeze(['identity', 'name']),
   id: Object.freeze(['identity', 'id']),
@@ -232,6 +235,76 @@ export const CATALOG = Object.freeze({
 
 /** A token value made fresh per call, so no secret is a literal of this folder. */
 export const freshToken = () => 'fbtest-token-' + randomBytes(18).toString('base64url')
+
+/**
+ * Main-session appearance (lead's requirement list 2026-12-21; approved design
+ * docs/design/main-session-appearance/README.md): the General card that replaced Sidebar logo. Its DOM contract,
+ * words, the stored tokens and the preset colours. Sources: the requirements only.
+ */
+export const APPEARANCE = Object.freeze({
+  title: 'Main session appearance',
+  /** The stored field (core's namespace) and its two members. */
+  setting: 'appearance',
+  /** The preset icons in order, then the drawing token, with their labels. */
+  icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+  drawing: 'drawing',
+  iconLabel: Object.freeze({ fishball: 'Fishball', chat: 'Chat', folder: 'Folder', flag: 'Flag', rocket: 'Rocket', book: 'Book', wrench: 'Wrench', flask: 'Flask', drawing: 'Session drawing' }),
+  /** The preset colours in order (key → hex), then Custom. */
+  colors: Object.freeze({ magenta: '#EC0A6E', coral: '#DE5946', amber: '#D78017', leaf: '#579538', mint: '#009579', blue: '#3974ED', violet: '#8756CB', slate: '#697991' }),
+  custom: 'custom',
+  colorLabel: Object.freeze({ magenta: 'Magenta', coral: 'Coral', amber: 'Amber', leaf: 'Leaf', mint: 'Mint', blue: 'Blue', violet: 'Violet', slate: 'Slate', custom: 'Custom' }),
+  /** The legacy DeepSeek theme's colour, shown as Custom when nothing newer decides it. */
+  legacyDeepseek: Object.freeze({ brandStyle: 'deepseek', hex: '#4D6BFE' }),
+  legend: Object.freeze({ icons: 'Icon', colors: 'Theme color' }),
+  hexLabel: 'Hex color',
+  /** The summary's separator ("Rocket · Violet"). */
+  separator: ' · ',
+  /** The status words: a save announces saved; a failure asks to retry (“retry” or “try again”). */
+  status: Object.freeze({ saved: /saved/i, retry: /retry|try again/i }),
+  /** The container width at and below which pickers and preview stack. */
+  stackPx: 665,
+  mark: Object.freeze({
+    card: 'data-fishball-appearance',
+    icons: 'data-fishball-appearance-icons',
+    icon: 'data-fishball-appearance-icon',
+    colors: 'data-fishball-appearance-colors',
+    color: 'data-fishball-appearance-color',
+    hex: 'data-fishball-appearance-hex',
+    hexError: 'data-fishball-appearance-hex-error',
+    preview: 'data-fishball-appearance-preview',
+    previewIcon: 'data-fishball-appearance-preview-icon',
+    previewAccent: 'data-fishball-appearance-preview-accent',
+    previewMark: 'data-fishball-appearance-preview-mark',
+    previewTag: 'data-fishball-appearance-preview-tag',
+    previewMain: 'data-fishball-appearance-preview-main',
+    previewRow: 'data-fishball-appearance-preview-row',
+    summary: 'data-fishball-appearance-summary',
+    status: 'data-fishball-appearance-status',
+    discard: 'data-fishball-appearance-discard',
+    save: 'data-fishball-appearance-save',
+  }),
+  /** fishball-ui's page stream client service, its strip topic and the frame field carrying main's drawing. */
+  stream: Object.freeze({ service: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
+  /** DSH's whale primitive, which the card never draws. */
+  whale: 'FishLogo',
+})
+
+/** Main's drawing as the strip frame carries it ({drawnIcon, iconColor, iconRevision}; test data). */
+const drawing = (size, iconColor, iconRevision) => Object.freeze({
+  drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, size, size]), shapes: Object.freeze([Object.freeze({ tag: 'circle', attrs: Object.freeze({ cx: String(size / 2), cy: String(size / 2), r: String(size / 3), fill: 'currentColor', stroke: 'none' }) })]) }),
+  iconColor, iconRevision,
+})
+export const DRAWING = Object.freeze({
+  // Sizes other than 24, the preset glyphs' viewBox, so a drawn glyph is told apart from a preset one.
+  mint: drawing(20, 'mint', 2),
+  blue: drawing(20, 'blue', 3),
+  /** A drawing without a palette colour. */
+  plain: drawing(20, null, 4),
+  /** A later redraw (another size, so the drawn glyph is told apart). */
+  redraw: drawing(32, 'amber', 5),
+  /** One drawnIconOf drops (a tag outside the whitelist): no candidate. */
+  invalid: Object.freeze({ drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, 24, 24]), shapes: Object.freeze([Object.freeze({ tag: 'script', attrs: Object.freeze({ fill: 'currentColor', stroke: 'none' }) })]) }), iconColor: 'mint', iconRevision: 6 }),
+})
 
 /** Harness waits only; never a product oracle. */
 export const HARNESS = Object.freeze({ waitMs: 3000, pollMs: 15 })

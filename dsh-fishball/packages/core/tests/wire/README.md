@@ -20,6 +20,7 @@ record); entry [../wire.test.mjs](<../wire.test.mjs>).
 | [retirement.mjs](<retirement.mjs>) | MULTI-1-FIX (with its sub-cases "replacement probe…", "live retry…") |
 | [running-sessions.mjs](<running-sessions.mjs>), [running-sessions-watch.mjs](<running-sessions-watch.mjs>), [running-sessions-subagents.mjs](<running-sessions-subagents.mjs>) | SESSIONS, SESSIONS-WATCH, SESSIONS-SUBAGENTS (unit and createTargets levels) |
 | [brand-config.mjs](<brand-config.mjs>) | BRAND-CONFIG-DT-01 (every stored value through core's Config and status, unit; one malformed cold start), -ST-01 |
+| [appearance-config.mjs](<appearance-config.mjs>) | APPEARANCE-CONFIG-ST-01 (malformed persisted appearance: cold start and live edits keep core answering) |
 | [batch.mjs](<batch.mjs>) | WAKE-SYS-TOOL-01, -EP-01, -EP-02, -ST-01 |
 | [permission-handoff.mjs](<permission-handoff.mjs>) | PERMISSION-NODIRECT, MANAGED-WITHDRAW-DT-01, NOTICE-SYS-01 |
 | [guard-admission.mjs](<guard-admission.mjs>), [guard-override-silence.mjs](<guard-override-silence.mjs>) | CORE-WIRE-B1, GUARD-SILENT, GUARD-UPGRADE |

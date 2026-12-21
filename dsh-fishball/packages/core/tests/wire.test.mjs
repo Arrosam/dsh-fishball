@@ -9,6 +9,7 @@ import { registerRunningSessionsWatchCases } from './wire/running-sessions-watch
 import { registerRunningSessionsSubagentsCases } from './wire/running-sessions-subagents.mjs'
 import { registerRunningSessionsWaitingCases } from './wire/running-sessions-waiting.mjs'
 import { registerBrandConfigCases } from './wire/brand-config.mjs'
+import { registerAppearanceConfigCases } from './wire/appearance-config.mjs'
 import { registerWakeSystemCases } from './wire/batch.mjs'
 import { registerGuardAdmissionCases } from './wire/guard-admission.mjs'
 import { registerPermissionHandoffCases } from './wire/permission-handoff.mjs'
@@ -25,6 +26,7 @@ registerRunningSessionsSubagentsCases()
 registerRunningSessionsWaitingCases()
 // The persisted brand config and wake batching seen from the manager.
 registerBrandConfigCases()
+registerAppearanceConfigCases()
 registerWakeSystemCases()
 // Manager guards and NO-DIRECT-TO-USER.
 registerGuardAdmissionCases()
