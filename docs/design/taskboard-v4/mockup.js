@@ -221,9 +221,9 @@ const INITIAL = Object.freeze(['in_progress', 'blocked'])
  */
 function createAnswer() {
   if (form.kind === 'watching') return { exchanges: [
-    { call: { taskboard_add: { project: 'Fishball app/Mobile', tasks: [{ title: 'Release mail', kind: 'watching', status: 'watching' }] } },
+    { call: { taskboard_add: { project: 'Fishball app/Mobile', tasks: [{ title: 'Release notice', kind: 'watching', status: 'watching' }] } },
       answer: { ok: false, code: 'TASK_KIND_WATCHING', field: 'tasks[0].kind', hint: 'A watching task is created only by taskboard_write_watch_hook {instruction, task}: a subagent writes its hook and the host creates the armed task in the same commit.' }, ok: false },
-    { call: { taskboard_write_watch_hook: { instruction: 'Every 5 minutes, check for an unread mail from dispatch@example.com with subject "Release ready".', task: { title: 'Release mail', note: 'Then follow up with the release notes.', project: 'Fishball app/Mobile' } } },
+    { call: { taskboard_write_watch_hook: { instruction: 'Every 5 minutes, check for a release notice from dispatch with subject "Release ready".', task: { title: 'Release notice', note: 'Then follow up with the release notes.', project: 'Fishball app/Mobile' } } },
       answer: { ok: true, revision: 42, hook: { id: 'wh_…', kind: 'poll', intervalMs: 300000 }, task: { id: 't_…', kind: 'watching', status: 'watching', watch: { id: 'wa_…', state: 'armed' } } }, ok: true },
   ], note: 'Quiet while armed. When the hook fires it stays watching with watch.state "fired" (chip Fired) and wakes Fishball with what it watched for and its reaction, until Fishball re-arms or drops it. {instruction, taskId} re-arms an existing one.' }
   const item = { title: 'M1 · Pairing flow' }

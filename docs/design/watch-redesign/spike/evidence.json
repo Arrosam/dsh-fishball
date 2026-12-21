@@ -265,7 +265,7 @@
               "error"
             ],
             "callId": "call_watch_hidden",
-            "text": "Error: unknown tool \"mcp__gmail__send_email\"; tools you can call directly: mcp__gmail__search_emails, mcp__gmail__read_message, mcp__slack__search_messages, mcp__calendar__list_events, watch_finish",
+            "text": "Error: unknown tool \"mcp__docs__share_document\"; tools you can call directly: mcp__docs__search_documents, mcp__docs__read_document, mcp__slack__search_messages, mcp__calendar__list_events, watch_finish",
             "isError": true
           },
           {
@@ -287,8 +287,8 @@
             "scheduled": true,
             "toolNames": [
               "mcp__calendar__list_events",
-              "mcp__gmail__read_message",
-              "mcp__gmail__search_emails",
+              "mcp__docs__read_document",
+              "mcp__docs__search_documents",
               "mcp__slack__search_messages",
               "watch_finish"
             ],
@@ -305,8 +305,8 @@
             "scheduled": true,
             "toolNames": [
               "mcp__calendar__list_events",
-              "mcp__gmail__read_message",
-              "mcp__gmail__search_emails",
+              "mcp__docs__read_document",
+              "mcp__docs__search_documents",
               "mcp__slack__search_messages",
               "watch_finish"
             ],
@@ -323,8 +323,8 @@
             "scheduled": true,
             "toolNames": [
               "mcp__calendar__list_events",
-              "mcp__gmail__read_message",
-              "mcp__gmail__search_emails",
+              "mcp__docs__read_document",
+              "mcp__docs__search_documents",
               "mcp__slack__search_messages",
               "watch_finish"
             ],
@@ -341,7 +341,7 @@
         "argsSeen": {
           "status": "none",
           "coverage": [
-            "gmail:personal"
+            "docs:shared"
           ],
           "watchId": "spoofed-watch",
           "runId": "spoofed-run",
@@ -374,22 +374,22 @@
       "requestTools": [
         [
           "mcp__calendar__list_events",
-          "mcp__gmail__read_message",
-          "mcp__gmail__search_emails",
+          "mcp__docs__read_document",
+          "mcp__docs__search_documents",
           "mcp__slack__search_messages",
           "watch_finish"
         ],
         [
           "mcp__calendar__list_events",
-          "mcp__gmail__read_message",
-          "mcp__gmail__search_emails",
+          "mcp__docs__read_document",
+          "mcp__docs__search_documents",
           "mcp__slack__search_messages",
           "watch_finish"
         ],
         [
           "mcp__calendar__list_events",
-          "mcp__gmail__read_message",
-          "mcp__gmail__search_emails",
+          "mcp__docs__read_document",
+          "mcp__docs__search_documents",
           "mcp__slack__search_messages",
           "watch_finish"
         ]

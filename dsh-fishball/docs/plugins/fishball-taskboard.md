@@ -236,15 +236,15 @@ pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owne
 **Scheduled Watch tools and preset.** A new watching item requires a complete schema:2
 `watch {schema:2, schedule:{frequency:{everyMinutes}, window:{start,end}, timeZone}, waitFor, lookIn:{sources, guidance?}, replyCriteria, stop:{whenReplyReceived?, whenTaskClosed?, notAfter?:{date}}}`; a legacy arm or
 mixed legacy/v2 shape is refused `invalid-input` on `watch`. `lookIn.sources` must name connected
-vetted read-only sources (currently only `gmail:personal` from the `gmail-imap` manifest); absent
-`slack:*`/`calendar:*` sources are unavailable and refused `watch-source-unavailable`. The coordinator
+vetted read-only sources. Task Board ships no source manifest yet, so no source is currently available;
+every selected source, including absent `slack:*`/`calendar:*` sources, is refused `watch-source-unavailable`. The coordinator
 calls `agentPresets.resolve('fishball-watch')` before any board/Host write, omits `actorSessionId`
 on every `schedule.create/edit/delete` call (silent actor), passes `timing:{kind:'rrule', rrule}`
 with the `[fishball-watch] watch_id=w_…` first-line prompt marker, and exposes the Host port
 `fishballWatch` with `finish`/`inspect`/`reconcile`. The core patch inserts preset
 `preset-fishball-watch` (id `fishball-watch`, order 920, plugins `fishball-taskboard/watch-tool-root`
 and `fishball-taskboard/watch-finish`). The root exposes exactly `watch_finish` plus the vetted
-read-only MCP allowlist from slice B's source manifests. Source health is resolved live at runtime from connected MCP servers and registered public tool definitions; the Gmail manifest pins `account_name: "personal"` at the tool root and the inspected mcp-email-server 1.17.0 input-schema digests, so a missing/drifted tool fails closed. The preset filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections do not leak into Watch Sessions. `watch_finish` takes `{status:'found', reply:{source, conversation, sender, receivedAt?, excerpt, evidence}, coverage:[…]} | {status:'none', coverage:[…]} | {status:'unavailable', unavailable:[…], reason}`
+read-only MCP allowlist from slice B's source manifests. Source health is resolved live at runtime from connected MCP servers and registered public tool definitions; a manifest pins its source-binding arguments (such as an account name) at the tool root and the inspected input-schema digests, so a missing/drifted tool fails closed. The preset filters its scoped system-prompt assembly so global and `mcp:*` server-instruction sections do not leak into Watch Sessions. `watch_finish` takes `{status:'found', reply:{source, conversation, sender, receivedAt?, excerpt, evidence}, coverage:[…]} | {status:'none', coverage:[…]} | {status:'unavailable', unavailable:[…], reason}`
 (`coverage` is required for both `found` and `none` and must cover every selected source exactly once),
 derives identity only from the host `source.kind='schedule'` user message plus the matching
 `schedule.history` receipt (model-supplied ids ignored; host-recorded provider ids plus sender/subject/date/conversation metadata from the Session's MCP tool results drive the fingerprint, with aliases of one message canonicalized to one preferred id and claimed ids required to match record metadata; waits boundedly and returns retryable
@@ -791,29 +791,12 @@ The fire is delivered only to that card's own task Session, addressed by its car
 
 The legacy authoring path produces `{title, kind: 'poll', intervalMs, script}` (no current model tool mounts that authoring path; existing armed poll records still run). The interval is a whole number of milliseconds from 60,000 to 86,400,000 inclusive; `script` is nonblank Bash source, at most 16,384 UTF-8 bytes, with no NUL. No script is run by saving the definition. It is armed on a watching task as above.
 
-- Read one explicitly authorized source per check. Return exit code 0 and only `{"matched":true}` or `{"matched":false}` on stdout (JSON whitespace is allowed; up to 256 bytes total). Exit nonzero on a failed, partial or untrusted read. A malformed result, nonzero exit, truncation, timeout, policy denial or cancellation cannot fire a watch. The board wake records a fixed match reason, not script text, stdout, stderr, or mailbox contents.
+- Read one explicitly authorized source per check. Return exit code 0 and only `{"matched":true}` or `{"matched":false}` on stdout (JSON whitespace is allowed; up to 256 bytes total). Exit nonzero on a failed, partial or untrusted read. A malformed result, nonzero exit, truncation, timeout, policy denial or cancellation cannot fire a watch. The board wake records a fixed match reason, not script text, stdout, stderr, or source contents.
 - A check uses the idle manager's ordinary DSH session, tool policy and fully enforcing foreground Bash sandbox, with a ten-second check budget, then terminates and drains the process range DSH owns before another check. If DSH cannot confirm cleanup, that process provider stops serving polls. Do not run detached jobs; process tracking has the same platform limits as DSH Bash. The board does not spill raw output. A check does not launch a model turn or background Bash job, widen permissions or approve a request. If the session or sandbox cannot run the check, the arm stays armed. Do not author a check that sends messages or changes an external source.
 - Stateless checks also work under the stock read-only policy. If the manager already has workspace-write permission, `TASKBOARD_WATCH_STATE_DIR` names a scratch directory under `<workspace>/.fishball-taskboard-watches/<arm-id>`. It is unset otherwise. Use small files; keep them out of version control and remove retired directories when no check is using them. Scratch can persist across checks and restarts in the same workspace but is not part of the board backup. A re-arm starts with a different directory. It is not a security boundary between scripts in the same workspace.
 - First check: no earlier than one interval after arming. Only one check runs at a time. A false or failed check retries no earlier than one interval after completion. Restart, temporary suspension and Stop do not replay missed occurrences; an overdue arm checks the present condition once when eligible. The board durably records the next eligible time before dispatch. Stale or cancelled attempts cannot commit. A notice already handed off or frozen after an uncertain handoff may still be delivered under its original dedupe key.
 
-**Unread email.** With an owner-approved reader installed at an explicit path, ask Fishball: “Save and arm a poll every five minutes for a currently unread email from `dispatch@example.com` with exact subject `Release ready`. Run the read-only email check with my `mail-unread-json` reader. Don't mark messages read.” The example [email script](<../../../amenities/taskboard/examples/poll-email.sh>) runs the named reader with no arguments and expects one complete JSON snapshot, for example `{"messages":[{"from":"dispatch@example.com","subject":"Release ready"}]}`. The `from` field is a bare address (ASCII case-insensitive comparison); the subject is exact and case-sensitive. The reader must exit nonzero on incomplete retrieval. There is no default mailbox or built-in credential setup. This is a **current unread** predicate, not a new-arrival feed: an already unread message can match on the first check, and a message that becomes read between checks can be missed. For new arrivals, use the cursor mode below.
-
-**New email arrival.** Use an owner-approved read-only adapter that implements two calls for the same explicitly selected mailbox:
-
-- `READER cursor` captures the mailbox’s stable arrival high-water mark and prints one nonempty, nonsecret cursor line. Capture it once **before** saving and arming the watch, and do not arm if capture fails. Use a mailbox arrival position scoped to that mailbox and its ordering epoch, not the sender’s message date or the time of a poll.
-- `READER after CURSOR` returns the same JSON shape as the unread example, but includes only deliveries strictly after that mark, regardless of whether they have since been read. It returns `{"messages":[]}` if there are none and exits nonzero for an invalid, expired or wrong-mailbox cursor, or any incomplete read. The adapter, not the example script, implements the arrival ordering and history.
-
-For example, assuming the adapter is available at the given path:
-
-```bash
-reader=/absolute/path/to/mail-arrivals-json
-cursor=$("$reader" cursor) && test -n "$cursor" || exit 1
-bash poll-email.sh "$reader" 'dispatch@example.com' 'Release ready' "$cursor"
-```
-
-Use that same literal cursor, safely quoted as one argument, in the Bash source that Fishball’s subagent saves for the poll; do not recapture it in the script. Ask Fishball to check every five minutes for this exact sender and subject after that baseline, then arm it. This excludes mail already present when the cursor was taken and includes mail arriving between capture and arming if the adapter retains it. The baseline stays fixed through retries and restarts, so the poll can run in the stock read-only sandbox without scratch state. Capture a fresh baseline and save a new definition for a later, independent wait; reusing the old definition keeps the old baseline. No mailbox credentials or protocol integration are supplied by Task Board.
-
-**Recurring holiday.** Ask Fishball: “Save and arm a poll every hour for **December 25 by the civil calendar in Pacific/Auckland**, each year. Match only that local date, with no observed-day substitution.” The example [holiday script](<../../../amenities/taskboard/examples/poll-holiday.sh>) takes the explicit IANA zone and month-day, for example `bash poll-holiday.sh Pacific/Auckland 12-25`. Use Python 3.11+ with IANA zone data for the examples; the optional third holiday argument is a UTC instant for deterministic demonstration only, not the live rule. The rule follows the specified zone's local date; a missed day is not backfilled. The definition recurs by calendar, but each task arm still fires only once. A manual re-arm during the same local date can match again.
+**Recurring holiday.** Ask Fishball: “Save and arm a poll every hour for **December 25 by the civil calendar in Pacific/Auckland**, each year. Match only that local date, with no observed-day substitution.” The example [holiday script](<../../../amenities/taskboard/examples/poll-holiday.sh>) takes the explicit IANA zone and month-day, for example `bash poll-holiday.sh Pacific/Auckland 12-25`. Use Python 3.11+ with IANA zone data for the example; the optional third holiday argument is a UTC instant for deterministic demonstration only, not the live rule. The rule follows the specified zone's local date; a missed day is not backfilled. The definition recurs by calendar, but each task arm still fires only once. A manual re-arm during the same local date can match again.
 
 ### Authored blocks
 
@@ -1413,8 +1396,8 @@ with or without a session ("Needs a session" when none has worked on it) or an u
 watching task with no arm. A watching task's entry reads, for example:
 
 ```
-- Task t_w1 "Release mail" (watching for 2d; woken 1× since 1m ago):
-  Why: its watch "Unread mail from dispatch@example.com" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
+- Task t_w1 "Release notice" (watching for 2d; woken 1× since 1m ago):
+  Why: its watch "Release notice from dispatch" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
   Options:
   a. React now → attach a session with taskboard_attach (with stepId on its procedure) and brief it with the reaction.
   b. No longer wanted → status "dropped".

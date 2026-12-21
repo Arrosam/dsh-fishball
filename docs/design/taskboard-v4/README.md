@@ -14,9 +14,9 @@
 These answers to the open questions are final. Where the sections below still say otherwise, these win.
 
 1. **Migration (Q1).** Existing `todo` tasks become `in_progress`. Fishball sorts them out from the wakes.
-2. **What a watching task is (Q2).** A watching task **can carry a procedure and sessions**. It has exactly **two statuses: `watching` and `dropped`**. Its one and only purpose is to keep monitoring something that keeps happening and to take a specified reaction when it does (for example: wait for a follow-up event; an email arrives, then follow up). It is not a work task: it is never `in_progress`, `blocked`, `awaiting_review` or `done`.
+2. **What a watching task is (Q2).** A watching task **can carry a procedure and sessions**. It has exactly **two statuses: `watching` and `dropped`**. Its one and only purpose is to keep monitoring something that keeps happening and to take a specified reaction when it does (for example: wait for a follow-up event; a release notice arrives, then follow up). It is not a work task: it is never `in_progress`, `blocked`, `awaiting_review` or `done`.
 3. **Creation (Q3).** One step: `taskboard_write_watch_hook({instruction, task})` writes the hook and creates the armed watching task. `taskboard_add` refuses watching tasks.
-4. **After it fires (Q4).** The task is shown as **Fired** and its watching content is surfaced (what it watched for and the reaction, for example "an email arrived, then follow up"). Fishball is woken with that content. The exact wake text and the Fired display are decided below ("Decisions taken in the build").
+4. **After it fires (Q4).** The task is shown as **Fired** and its watching content is surfaced (what it watched for and the reaction, for example "a release notice arrived, then follow up"). Fishball is woken with that content. The exact wake text and the Fired display are decided below ("Decisions taken in the build").
 5. **UI (Q5).** Watching tasks do **not** enter the stacked progress bar. Home shows a separate **Watching** count (a number only). No hatched bar segment.
 
 ### Decisions taken in the build (keep it simple)
@@ -27,8 +27,8 @@ These answers to the open questions are final. Where the sections below still sa
 - **Fired wake.** One entry per fired watching task, repeated after each settled turn while it is fired and no session runs, waits or is unknown on it:
 
   ```
-  - Task t_w1 "Release mail" (watching for 2d; woken 1× since 1m ago):
-    Why: its watch "Unread mail from dispatch@example.com" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
+  - Task t_w1 "Release notice" (watching for 2d; woken 1× since 1m ago):
+    Why: its watch "Release notice from dispatch" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
     Options:
     a. React now → attach a session with taskboard_attach (with stepId on its procedure) and brief it with the reaction, or prompt its attached session.
     b. Reacted, keep watching → status "watching" with watch {hookId: "wh_…"} to re-arm the same hook, or taskboard_write_watch_hook {instruction, taskId} for a new one (quiet until it fires again).
@@ -144,7 +144,7 @@ Refused on a watching task: `awaiting_review`, `blocked` (a `block` payload), `i
 `{id, kind: "watching", project_id, title, note, status, watch: {id: "wa_…", hookId, title, kind, state: armed|fired, armedAt, dueAt?, taskId?, firedAt?}, version, …}`
 
 - **The hook only, no work.** It has no sessions, review, procedure or authored block. The work it is waiting for lives in a separate **work** task that waits on it with a dependency hook (§2.4). Today one task mixes "waiting for an event" with "doing the work". That mix is what the order splits apart. Keeping sessions off the watching task also means its wake is never held by a session state.
-- **`note` is the plan for when it fires**, for example "When the release mail arrives, publish the notes (t_publish)". The wake quotes it.
+- **`note` is the plan for when it fires**, for example "When the release notice arrives, publish the notes (t_publish)". The wake quotes it.
 - **The saved definition stays reusable** (`board.watchHooks`, capped by `maxWatchHooks`). The arm is per task, and each arm fires once.
 
 ### 2.2 Who creates it and how the hook binds
@@ -153,8 +153,8 @@ Only Fishball, and only through the subagent tool, so a watching task can never 
 
 ```
 taskboard_write_watch_hook({
-  instruction: "Check every 5 minutes for an unread mail from dispatch@example.com with subject 'Release ready' …",
-  task: { title: "Release mail arrives", note: "Then publish the notes (t_publish).", project: "Fishball app/Mobile", sourceTaskId?: "t_…" }
+  instruction: "Check every 5 minutes for a release notice from dispatch with subject 'Release ready' …",
+  task: { title: "Release notice arrives", note: "Then publish the notes (t_publish).", project: "Fishball app/Mobile", sourceTaskId?: "t_…" }
 })
 → {ok, revision, hook: {id: "wh_…", …}, task: {id: "t_…", kind: "watching", status: "watching", watch: {id: "wa_…", state: "armed", dueAt}}}
 ```
@@ -178,8 +178,8 @@ The firing rules are unchanged, and the scheduler still runs them: `resolveWatch
 Fishball receives one merged wake, for example:
 
 ```
-- Task t_w1 "Release mail arrives" (watching task, fired 1m ago; woken 1× since 1m ago):
-  Why: watch "Release mail" (poll) fired 1m ago: the script check matched. Your plan (quoted): "Then publish the notes (t_publish)." Waiting on it: t_publish "Publish the release notes" (blocked, now unlocked).
+- Task t_w1 "Release notice arrives" (watching task, fired 1m ago; woken 1× since 1m ago):
+  Why: watch "Release notice" (poll) fired 1m ago: the script check matched. Your plan (quoted): "Then publish the notes (t_publish)." Waiting on it: t_publish "Publish the release notes" (blocked, now unlocked).
   Options:
   a. Handled → status "done".
   b. Watch for the next occurrence → status "blocked" with watch {hookId} (same or another saved hook), or taskboard_write_watch_hook {instruction, taskId}.
@@ -205,7 +205,7 @@ So "wait for an event" takes two calls:
 
 - **Done**: Fishball handled the event. Dependents that are still pending resolve. A `taskDone` arm elsewhere that names it fires, as for any done task.
 - **Dropped**: no longer wanted, by Fishball or by the owner's Drop. Dependency hooks on it stay pending, as for any dropped task. A drop is not a success. Fishball re-blocks or drops those dependents.
-- **Re-armed**: back to Watching for a recurring event, for example a holiday poll or the next mail.
+- **Re-armed**: back to Watching for a recurring event, for example a holiday poll or the next notice.
 - A closed watching task has no live arm, so pruning treats it like any closed task.
 
 ## 3. Creation rules
@@ -294,7 +294,7 @@ Steps are task-like units ([contract §9](../../../dsh-fishball/docs/plugins/fis
 | `blocked`, `awaiting_review`, `done`, `dropped` | Unchanged, `kind: "work"` | |
 | Projects, procedures library, memos, bindings, reviews, blocks, watch hooks, outbox, receipts, settings | Unchanged | Wake `streak`s reset; `lastAt` and `owner` kept |
 
-**Example (M0–M7).** All eight become `in_progress`. The first wake after the upgrade lists them (merged), and Fishball triages them once. For example, it attaches a session to M0, or blocks M0 on a `time` hook. M1–M7 become `blocked` on a dependency chain. Seven updates, then the board is quiet. The alternative mapping (Q1 B) puts eight questions in the owner's *Needs you* instead.
+**Example (M0–M7).** All eight become `in_progress`. The first wake after the upgrade lists them (merged), and Fishball sorts through them once. For example, it attaches a session to M0, or blocks M0 on a `time` hook. M1–M7 become `blocked` on a dependency chain. Seven updates, then the board is quiet. The alternative mapping (Q1 B) puts eight questions in the owner's *Needs you* instead.
 
 **Procedure and backups**
 1. On the first v4 start, before any write, the plugin copies `<profileHome>/storages/fishball_task_scopes_v3_2.json` to `fishball_task_scopes_v3_2.pre-v4-<UTC timestamp>.json.bak` beside it and verifies the bytes by re-reading the copy. If the copy fails, the board stays unavailable (503, no tools) and nothing is migrated.
@@ -359,14 +359,14 @@ Open [index.html](index.html) from a local static server at `docs/design/`, beca
 | Screen | Shows |
 |---|---|
 | [home-project](screens/home-project.png) | Home (four numerals, zones) beside a Project page with the Watching lane and watch cards. *These screenshots predate the owner's final answers (hatched segment, Fired as in_progress); the live mockup is current.* |
-| [fired](screens/fired.png) | Scenario step 2: the release mail watch fired, its dependent unlocked, and the merged wake Fishball receives |
+| [fired](screens/fired.png) | Scenario step 2: the release notice watch fired, its dependent unlocked, and the merged wake Fishball receives |
 | [send-back](screens/send-back.png) | Scenario step 4: a review sent back goes to In progress with the owner's reason |
 | [create](screens/create.png) | Fishball's create call: kind × status × hook and the host's answer (an explainer, not an owner form) |
 | [migration](screens/migration.png) | The v3.2 → v4 mapping applied to a sample board with M0–M7 |
 
 ## Open questions (answered 2026-12-09: see "Owner's final answers" at the top)
 
-1. **Q1 Where does an existing To do go?** *Recommend:* **A**, `in_progress`. Fishball triages them once from one merged wake, and nothing is lost. **B**: `blocked` with a `userFeedback` "Start ‹title›?" question for each, so the owner triages them in *Needs you*. **C**: wipe the board (alpha policy).
+1. **Q1 Where does an existing To do go?** *Recommend:* **A**, `in_progress`. Fishball sorts through them once from one merged wake, and nothing is lost. **B**: `blocked` with a `userFeedback` "Start ‹title›?" question for each, so the owner sorts through them in *Needs you*. **C**: wipe the board (alpha policy).
 2. **Q2 Can a watching task also carry work** (sessions, review, procedure)? *Recommend:* **no**. It holds only its hook and a note (the plan). Work waits on it with a dependency hook that resolves when it fires.
 3. **Q3 Creation path.** *Recommend:* **one step**. `taskboard_write_watch_hook({instruction, task})` writes the hook with the subagent and creates the armed watching task in the same commit, and `taskboard_add` refuses the watching kind. A watching task can then never exist without a subagent-written hook. *Alternative:* two steps, writing the hook and then `taskboard_add {kind: "watching", watch: {hookId}}`.
 4. **Q4 After it fires.** *Recommend:* it becomes **Fired** (`in_progress`) and wakes until Fishball marks it done, re-arms it or drops it. Its dependents unlock at the fire itself. *Alternatives:* auto-`done` on fire (one wake, no recurring), or auto-re-arm polls (recurring without Fishball).

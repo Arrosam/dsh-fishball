@@ -18,17 +18,17 @@ const SCENARIOS = {
   legacy: "Legacy Watch · keeps its old hook and task-session behavior until converted in chat.",
 };
 const BASE_RUNS = [
-  { time: "13:00", outcome: "none", note: "Searched Gmail, Slack and Calendar · no qualifying reply" },
-  { time: "12:00", outcome: "none", note: "Searched Gmail, Slack and Calendar · no qualifying reply" },
-  { time: "11:00", outcome: "none", note: "Searched Gmail, Slack and Calendar · no qualifying reply" },
+  { time: "13:00", outcome: "none", note: "Searched Slack and Calendar · no qualifying reply" },
+  { time: "12:00", outcome: "none", note: "Searched Slack and Calendar · no qualifying reply" },
+  { time: "11:00", outcome: "none", note: "Searched Slack and Calendar · no qualifying reply" },
   { time: "10:00", outcome: "error", note: "Slack tool was unavailable · next check retried" },
-  { time: "09:00", outcome: "none", note: "Searched Gmail, Slack and Calendar · no qualifying reply" },
+  { time: "09:00", outcome: "none", note: "Searched Slack and Calendar · no qualifying reply" },
 ];
-const FOUND_RUN = { time: "13:00", outcome: "found", note: "Mia Chen · Gmail · “The Harbour Room is available on 14 March…”" };
+const FOUND_RUN = { time: "13:00", outcome: "found", note: "Mia Chen · Slack · “The Harbour Room is available on 14 March…”" };
 const REPLY = {
-  source: "Gmail · personal", conversation: "Re: Offsite venue options",
-  sender: "Mia Chen <mia@example.com>", excerpt: "The Harbour Room is available on 14 March; I have placed a hold for you until Friday.",
-  evidence: "message-id: <20261220…@example.com> · searchable in Gmail",
+  source: "Slack · workspace", conversation: "#offsite · venue options",
+  sender: "Mia Chen", excerpt: "The Harbour Room is available on 14 March; I have placed a hold for you until Friday.",
+  evidence: "message id: 1734651120.004 · permalink in Slack",
 };
 function currentLifecycle() {
   if (state.dropped) return { state: "stopped", label: "Dropped", reason: "dropped" };
@@ -53,9 +53,9 @@ function watchCard(life) {
   </article>`;
 }
 function legacyCard(selected) {
-  return `<article class="watch-card" data-tone="legacy" data-selected="${selected}" data-card="legacy" tabindex="0" role="button" aria-expanded="${selected}" aria-label="Open legacy Watch details for Dispatch mail">
+  return `<article class="watch-card" data-tone="legacy" data-selected="${selected}" data-card="legacy" tabindex="0" role="button" aria-expanded="${selected}" aria-label="Open legacy Watch details for Dispatch notice">
     <div class="watch-top"><div class="grow">
-      <div class="watch-title"><strong>Dispatch mail</strong><span class="watch-badge legacy">${icon("eye")}Watch</span><span class="state-chip" data-state="legacy">Legacy</span></div>
+      <div class="watch-title"><strong>Dispatch notice</strong><span class="watch-badge legacy">${icon("eye")}Watch</span><span class="state-chip" data-state="legacy">Legacy</span></div>
       <p class="watch-line">${icon("clock")}Old hook · timer · armed by its task session</p>
       <p class="watch-sub">Legacy watches keep their old trigger until converted</p>
     </div><button type="button" class="btn" data-action="toggle-panel" aria-expanded="${selected}">${selected ? "Hide details" : "Details"}</button></div>
@@ -81,7 +81,7 @@ function detailPanel(life) {
       <div class="field"><span class="label">Schedule</span><div class="value">Every hour · 09:00–21:00<br>Pacific/Auckland${stopped ? "" : paused ? "<br>Next check: after Resume" : "<br>Next check: 14:00"}</div></div>
       <div class="field"><div class="stop-row" style="justify-content:space-between;align-items:center"><span class="label">Stop when</span><span class="label" style="font-weight:400">any one is met</span></div><div class="stop-row">${stopTags}</div></div>
       <div class="field span2"><span class="label">Wait for</span><div class="value">A reply from Mia Chen about the venue contract for the 2027 offsite.</div></div>
-      <div class="field"><span class="label">Where to look</span><div class="value">Search mail and Slack by Mia Chen and by venue / offsite topics; check shared calendar events too.</div><div class="chips" style="margin-top:5px"><span class="chip ok">${icon("mail")}Gmail · personal</span><span class="chip ok">${icon("chat")}Slack · workspace</span><span class="chip ok">${icon("cal")}Calendar · primary</span></div></div>
+      <div class="field"><span class="label">Where to look</span><div class="value">Search Slack by Mia Chen and by venue / offsite topics; check shared calendar events too.</div><div class="chips" style="margin-top:5px"><span class="chip ok">${icon("chat")}Slack · workspace</span><span class="chip ok">${icon("cal")}Calendar · primary</span></div></div>
       <div class="field"><span class="label">What counts as a reply</span><div class="value">A message from Mia, or someone replying on her behalf, that answers the venue question or confirms a venue. Newsletters and automatic notifications do not count.</div></div>
       <div class="field span2"><span class="label">Your task note</span><div class="value">Check the thread I forwarded last week too. Search by person and topic, not just that thread.</div></div>
     </div>
@@ -91,10 +91,10 @@ function detailPanel(life) {
 }
 function legacyPanel() {
   return `<section class="detail-panel" aria-label="Legacy Watch details">
-    <div class="panel-top"><div><h3>Dispatch mail</h3><p>Legacy watch — keeps its old trigger until converted</p></div>
+    <div class="panel-top"><div><h3>Dispatch notice</h3><p>Legacy watch — keeps its old trigger until converted</p></div>
       <div class="actions"><button type="button" class="btn" data-action="convert">${icon("quote")}Convert in chat</button><button type="button" class="btn danger" data-action="drop">Drop</button></div></div>
     <div class="detail-grid">
-      <div class="field"><span class="label">Old trigger</span><div class="value">Timer hook “Check dispatch mail” · armed by its task session</div></div>
+      <div class="field"><span class="label">Old trigger</span><div class="value">Timer hook “Check dispatch notice” · armed by its task session</div></div>
       <div class="field"><span class="label">Why conversion is manual</span><div class="value">The old hook has no check frequency, full instruction, reply criteria or stop condition. Fishball will ask for the missing fields.</div></div>
       <div class="field span2"><span class="label">What stays on conversion</span><div class="value">This task, its Project, note, title and dependencies stay. The old hook stops and a scheduled Watch starts after you confirm the complete instruction in chat.</div></div>
     </div>
@@ -115,7 +115,7 @@ function chatPane(life) {
   return `<div class="chat-head"><span class="fish-mark">${icon("fish")}</span><div><strong>Fishball</strong><p>Offsite planning · Project conversation</p></div></div>
     <div class="chat-body">
       <div class="msg owner"><span class="meta">You · 08:40</span><p>Keep an eye on Mia about the venue. Check every hour from 9 to 21, and only tell me when she replies. Stop when she replies or after 31 December.</p></div>
-      <div class="msg fish"><span class="meta">Fishball · 08:41</span><p>Set up. I’ll check Gmail, Slack and Calendar in a new session each hour between 09:00 and 21:00 Pacific/Auckland. I’ll post here only if a reply matches, then stop the Watch.</p></div>
+      <div class="msg fish"><span class="meta">Fishball · 08:41</span><p>Set up. I’ll check Slack and Calendar in a new session each hour between 09:00 and 21:00 Pacific/Auckland. I’ll post here only if a reply matches, then stop the Watch.</p></div>
       ${replyBubble}
       ${found ? "" : `<div class="silent-demo"><strong><span class="x">×</span>No Watch message for empty checks</strong><p>09:00, 10:00, 11:00, 12:00 and 13:00 ran without a qualifying reply. Only the card’s “Recent checks” list records them.</p></div>`}
     </div>
@@ -179,7 +179,7 @@ document.addEventListener("click", (event) => {
     announce(state.paused ? "Watch paused." : "Watch resumed; next check will run at the next future occurrence.");
   }
   if (action === "quote-edit") { state.quote = "About the Watch “Mia — venue reply”: "; render(); toast("Quoted into the chat composer — tell Fishball what to change."); }
-  if (action === "convert") { state.quote = "Convert the legacy Watch “Dispatch mail” to scheduled checks: "; render(); toast("Quoted into the chat composer — Fishball will ask for the missing fields."); }
+  if (action === "convert") { state.quote = "Convert the legacy Watch “Dispatch notice” to scheduled checks: "; render(); toast("Quoted into the chat composer — Fishball will ask for the missing fields."); }
   if (action === "drop") {
     if (state.dropped) return;
     state.dropped = true; render(); toast("Watch dropped in this mockup; its Host schedule would be paused.");

@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url'
 
 const RUNTIME = process.env.WATCH_SPIKE_RUNTIME ?? path.join(os.homedir(), 'Library/Application Support/DSH/data/versions/0.3.0-rc.2/node_modules')
 const HERE = import.meta.dirname
-const ALLOWED = ['watch_finish', 'mcp__gmail__search_emails', 'mcp__gmail__read_message', 'mcp__slack__search_messages', 'mcp__calendar__list_events']
-const DENIED = ['mcp__gmail__send_email', 'mcp__gmail__delete_message', 'mcp__slack__post_message', 'write', 'edit', 'bash', 'subagent', 'message_user', 'schedule_create', 'taskboard_read', 'ask_user_question']
+const ALLOWED = ['watch_finish', 'mcp__docs__search_documents', 'mcp__docs__read_document', 'mcp__slack__search_messages', 'mcp__calendar__list_events']
+const DENIED = ['mcp__docs__share_document', 'mcp__docs__delete_document', 'mcp__slack__post_message', 'write', 'edit', 'bash', 'subagent', 'message_user', 'schedule_create', 'taskboard_read', 'ask_user_question']
 const PROVIDER = 'watch-spike'
 const MODEL = 'spike-model'
 const P = 'watch-spike'
@@ -183,7 +183,7 @@ try {
   }
   result.checks.assumptions = {
     allowedOnlyAtModel: requests.length > 0 && requests.every((request) => request.toolNames.slice().sort().join(',') === ALLOWED.slice().sort().join(',')),
-    deniedToolBlocked: !toolCalls.some((call) => call.name === 'mcp__gmail__send_email'),
+    deniedToolBlocked: !toolCalls.some((call) => call.name === 'mcp__docs__share_document'),
     presetWatchFinishShadowsDecoy: !toolCalls.some((call) => call.tag === 'global-decoy' && call.name === 'watch_finish'),
     sessionInReceipt: view.lastDelivery?.targetSessionId === sessionId,
     occurrenceMatchesReceipt: toolResult.occurrenceAt === view.lastDelivery?.scheduledAt,
