@@ -71,7 +71,10 @@ const CLIENT_COPIES = Object.freeze([
 const REGION_COPIES = Object.freeze([
   // A self-drawn icon's whitelist, normalised value and palette tile (task t_c2c8b057).
   Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/drawn-icon.js', region: 'drawn-icon',
-    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js']) }),
+    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js', 'dsh-fishball/packages/core/client.settings.js']) }),
+  // The main session's chosen icon and theme colour (docs/design/main-session-appearance); it reads the region above.
+  Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'main-appearance',
+    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js', 'dsh-fishball/packages/core/client.settings.js']) }),
 ])
 const REGION = Object.freeze({ start: (name) => '// #region ' + name, end: (name) => '// #endregion ' + name })
 

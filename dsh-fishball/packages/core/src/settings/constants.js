@@ -19,6 +19,12 @@ import { CONNECT } from '../../contracts/constants.js'
  */
 export const QUICK_ACCESS_FIELD = 'quickAccessUrl'
 
+/**
+ * The main session's appearance (docs/design/main-session-appearance): one nested field, written whole by the
+ * settings card. The browser parts restate it as MAIN_APPEARANCE `setting` / `field` (ui/src/main-appearance.js).
+ */
+export const APPEARANCE = Object.freeze({ setting: 'appearance', field: Object.freeze({ icon: 'icon', color: 'color' }) })
+
 export const SETTINGS = Object.freeze({
   namespace: 'fishball-core',
   fields: Object.freeze([CONNECT.setting, 'identity.id', 'identity.name', QUICK_ACCESS_FIELD]),
