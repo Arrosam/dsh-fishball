@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fishball 连续上下文",
+    "description": "可选的 Fishball 上下文续接配套插件：六份分段预算压缩，并在压缩后首轮恢复任务板、memo 与更新过的项目简报。默认只读；压缩引擎仅在显式覆盖 profile 配置后启用。"
+  }
+}

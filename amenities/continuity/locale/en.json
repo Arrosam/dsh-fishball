@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fishball continuity",
+    "description": "Optional continuity companion for Fishball: six budgeted compaction sections plus post-compaction task-board state, memo and project-brief context. Read-only by default; the compaction engine is enabled only by an explicit profile override."
+  }
+}

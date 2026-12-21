@@ -1,0 +1,8 @@
+# Standalone host-side prompt continuity contribution. It is inert without a
+# compatible fishball-core instance. Selecting SegmentCompactionEngine is a
+# separate, explicit profile override because it replaces a row inside
+# fishball-core's isolated preset group; see docs/INSTALL_ROLLBACK.md.
+- insert:
+    - id: dsh-fishball-continuity
+      name: dsh-fishball-continuity
+      config: {}

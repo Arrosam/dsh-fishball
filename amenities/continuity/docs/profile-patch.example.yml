@@ -1,0 +1,51 @@
+# Example overlay for a DISPOSABLE Fishball child profile on the DSH 0.3.0 line
+# (Fishball 1.3.1). Read docs/INSTALL_ROLLBACK.md before using it.
+#
+# DSH profile patch `config` values replace the entire row config; they are not
+# deep-merged. Compare this preset with the exact installed fishball-core patch
+# and preserve every row your profile needs. Do not copy unrelated model,
+# provider, identity or credential settings into this file.
+#
+# The preset below keeps Fishball 1.3.1's read-only tools, question tool,
+# compaction isolation group and /compact row. Only compaction-basic changes:
+# its row id stays stable while its implementation becomes the continuity
+# engine. Keep auto: true so automatic pressure compaction remains enabled.
+- id: preset-fishball
+  name: '@deepseek-ai/dsh-agent-preset'
+  config:
+    id: fishball
+    order: 0
+    plugins:
+      - id: tool-fs
+        name: '@deepseek-ai/dsh-tool-fs'
+        config: { read: true, readImage: true, write: false, edit: false }
+      - id: tool-ask-user
+        name: '@deepseek-ai/dsh-tool-ask-user'
+      - id: compaction
+        name: cordis:group
+        group: true
+        isolate: { compaction: true }
+        config:
+          - id: compaction-basic
+            name: dsh-fishball-continuity/engine
+            config:
+              auto: true
+              thresholdRatio: 0.6
+              retainRatio: 0.22
+              maxTokens: 4096
+              compactionRetries: 1
+              maxOverflowRetries: 1
+              # Optional: set BOTH to use a dedicated summarization route. Omit
+              # both to summarize with the current conversation's model.
+              # summarizationProvider: your-provider-id
+              # summarizationModel: your-summary-model-id
+          - id: command-compact
+            name: '@deepseek-ai/dsh-command-compact'
+
+# Manual symlink-only development mount: insert the host prompt plugin too.
+# SKIP this block when the package is installed as a bundle and its own
+# cordis.patch.yml is already active; adding both would duplicate the row.
+- insert:
+    - id: dsh-fishball-continuity
+      name: dsh-fishball-continuity
+      config: {}
