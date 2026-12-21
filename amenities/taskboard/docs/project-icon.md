@@ -11,7 +11,10 @@ This file is the implementation contract shared by the taskboard, core, fishball
 
 ## Tool `set_project_icon({svg, color?})`
 - Mounted for main (pinned to `p_default`) and for each Project session (its trusted `identity.projectId`). Never for task sessions. No target-id argument.
-- Success: `{ok:true, projectId, revision, color}` (`color` is the stored key or null).
+- `svg: null` (task t_1b0af88f) removes the drawing and its colour: the same clear as picking a built-in icon ("Clearing" below),
+  so the stored built-in `icon` shows again and a drawing advances `iconRevision`; with no drawing stored it changes nothing.
+  `color` must then be absent (`invalid_color`, `field` `color`): a colour is only ever stored with a drawing.
+- Success: `{ok:true, projectId, revision, color}` (`color` is the stored key or null; `revision` 0 when never drawn).
 - Failure: `{ok:false, code, field}`; codes `invalid_svg`, `too_large`, `invalid_color`, `forbidden`, `write_failed`. The SVG text is never echoed; a refusal changes nothing and publishes nothing.
 - An argument other than `svg` and `color` is refused with the board's shared argument-shape code `invalid-input` (`field` = that
   argument), as every taskboard tool refuses an unknown argument; it is checked first, before the SVG. This sixth code is intentional:

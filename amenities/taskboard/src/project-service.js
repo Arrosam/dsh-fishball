@@ -33,7 +33,7 @@ import {
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
 import { serialQueue } from './store.js'
-import { parseProjectSvg, projectIconColor, withDrawnIcon } from './project-icon.js'
+import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
 
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
@@ -398,12 +398,21 @@ export function createProjectService({ board, closes, scheduler, instance, notif
    * exist, not be claimed by a deletion, and still be bound to the calling session (main: the current manager
    * session; a Project session: the record's projectSessionId), else forbidden. Replacing without a colour keeps
    * the stored one. Any other write failure is write_failed; nothing changes or publishes on a refusal.
+   *
+   * `svg: null` removes the drawing instead (task t_1b0af88f): the same clear as picking a built-in icon on the
+   * Project page (withoutDrawnIcon: drawing and colour gone, the stored built-in `icon` shown again, the revision
+   * advanced so the clear is published versioned), since the model otherwise had no way back to its built-in icon.
+   * A colour means nothing without a drawing, so one sent with the clear is invalid_color; a clear with no drawing
+   * stored writes nothing.
    */
   async function setDrawnProjectIcon(args, scope, sessionId) {
     const extra = Object.keys(args).find((key) => !Object.values(PROJECT_DRAWN.fields).includes(key))
     if (extra !== undefined) invalid(extra)
-    const drawnIcon = parseProjectSvg(args.svg)
+    const clearing = args.svg === null
+    if (clearing && Object.hasOwn(args, PROJECT_DRAWN.fields.color)) throw refusal(CODE.invalidColor, PROJECT_DRAWN.fields.color)
+    const drawnIcon = clearing ? null : parseProjectSvg(args.svg)
     const color = args.color === undefined ? undefined : projectIconColor(args.color)
+    const change = (project) => (clearing ? withoutDrawnIcon(project) : withDrawnIcon(project, drawnIcon, color))
     const forbidden = () => refusal(CODE.iconForbidden)
     const liveCaller = (project) => (scope.role === HOST.role.main
       ? nonblank(sessionId) && core()?.manager?.sessionId?.() === sessionId
@@ -413,13 +422,15 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       written = await board.write((doc) => {
         const project = doc.projects.find((item) => item.id === scope.projectId)
         if (project === undefined || claimOf(doc)?.projects.has(project.id) || !liveCaller(project)) throw forbidden()
-        const next = withDrawnIcon(project, drawnIcon, color)
+        if (clearing && project.drawnIcon == null) return { project }
+        const next = change(project)
         return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, project: next }
       })
     } catch (error) {
       throw error?.code === CODE.iconForbidden ? error : refusal(CODE.iconWriteFailed)
     }
-    return { ok: true, projectId: written.project.id, revision: written.project.iconRevision, color: written.project.iconColor ?? null }
+    const { iconRevision, iconColor } = drawnFieldsOf(written.project)
+    return { ok: true, projectId: written.project.id, revision: iconRevision, color: iconColor }
   }
 
   /** Owner rename route: same name rules as the old tool action, no session change. */
