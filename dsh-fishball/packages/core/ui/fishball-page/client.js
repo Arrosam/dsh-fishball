@@ -3554,6 +3554,11 @@ window.__ModuleLoader__.load({
         // persisted), held here so a remount (rail <-> wide column, drawer) keeps them.
         const folds = createCell(new Map())
         own(folds.clear)
+        // The shown Project, and whether the tree still owes it an opening of its folded ancestors (README
+        // "折叠"): owed when the shown Project changes, also while the rail is drawn, and paid once by the
+        // tree, so a remount with the same session shown keeps a manual fold. Page memory only.
+        const reveal = createCell(Object.freeze({ project: null, owed: false }))
+        own(reveal.clear)
         own(mountRemovals(ctx))
         own(mountFrameGuard())
         const drawerBar = createCell(false)
@@ -3875,7 +3880,7 @@ window.__ModuleLoader__.load({
          * folds the owner last saw: rows that arrive join its end, rows that go leave; the newest order,
          * folds and step apply once at release. The step follows the deepest visible level.
          */
-        function TreeList({ tree, text, words, live, now, failed, current }) {
+        function TreeList({ tree, text, words, live, now, failed }) {
           const [list, setList] = React.useState(null)
           const held = useHold(list)
           const [focused, setFocused] = React.useState(null)
@@ -3893,14 +3898,16 @@ window.__ModuleLoader__.load({
           // The step follows the deepest row drawn, except while held: then it waits too, even for the user's own fold.
           seen.step = held && kept.current ? kept.current.step : stepFor(Math.max(0, ...rows.map(row => row.level)))
           React.useLayoutEffect(() => { if (!held || kept.current === null) kept.current = seen })
-          // A session opened from elsewhere (the board, a link) inside folded branches: open its folded ancestors.
           const currentId = rows.find(row => tree.facts(row.id).current)?.id ?? null
-          const shownProject = current === null ? null : recordsOf(tree).find(record => record.projectSessionId === current)?.id ?? null
+          // A session opened from elsewhere (the board, a link) inside folded branches: open its folded
+          // ancestors, once for each change of the shown Project (SessionList owes it), never at a remount.
+          const due = useCell(reveal)
           React.useEffect(() => {
-            if (shownProject === null) return
-            const closed = tree.ancestors(shownProject).filter(id => !isOpen(id))
+            if (!due.owed) return
+            reveal.set(Object.freeze({ project: due.project, owed: false }))
+            const closed = tree.ancestors(due.project).filter(id => !isOpen(id))
             if (closed.length > 0) setFolds(tree, closed.map(id => [id, true]), kept.current)
-          }, [shownProject])
+          }, [due])
           const step = seen.step
           const tabbableId = rows.some(row => row.id === focused) ? focused : currentId ?? rows[0]?.id
           const toggle = (id, open) => setFolds(tree, [[id, !open]], held ? kept.current : null)
@@ -4001,6 +4008,13 @@ window.__ModuleLoader__.load({
           // Manual folds lapse here, in the wide list and the rail alike; only once the Projects are known,
           // since a list not yet read is no sign that a branch has gone.
           React.useEffect(() => { if (projects !== null) lapseFolds(tree) })
+          // Owe the tree a reveal when the shown Project changes; watched here, so a change while the
+          // rail is drawn is still revealed when the tree comes back.
+          const current = view === PAGE.view.project ? shown : null
+          const shownProject = current === null ? null : recordsOf(tree).find(record => record.projectSessionId === current)?.id ?? null
+          React.useEffect(() => {
+            if (shownProject !== reveal.get().project) reveal.set(Object.freeze({ project: shownProject, owed: shownProject !== null }))
+          }, [shownProject])
           // Main's theme colour (the hover tint): Default's palette colour's seed, else the Fishball accent.
           const theme = drawnSeedOf({ color: drawnColorOf(forest.record(PROJECT.defaultId)) }) ?? AVATAR.fish.eyeColor
           return h('section', {
@@ -4011,7 +4025,7 @@ window.__ModuleLoader__.load({
           h(MainRow, { wide, text, words, current: view === PAGE.view.main, facts: sessionFacts(filled(managerId) ? managerId : null, read), now }),
           wide && projects !== null && top.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
           top.length === 0 ? null : wide
-            ? h(TreeList, { tree, text, words, live, now, failed, current: view === PAGE.view.project ? shown : null })
+            ? h(TreeList, { tree, text, words, live, now, failed })
             : h(RailList, { tree, text, failed }))
         }
         // Consume the native launcher owner callback instead of inventing a global settings API: the
