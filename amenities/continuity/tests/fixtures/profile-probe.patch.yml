@@ -1,0 +1,17 @@
+# Test-only overlay. Copy/reference only from a disposable DSH_HOME under /tmp.
+- id: compaction-basic
+  disabled: true
+- insert:
+    - id: compaction-continuity
+      name: dsh-fishball-continuity/engine
+      config:
+        auto: false
+        thresholdRatio: 0.6
+        retainRatio: 0.22
+        maxTokens: 1024
+    - id: dsh-fishball-continuity
+      name: dsh-fishball-continuity
+      config: {}
+    - id: dsh-fishball-continuity-profile-probe
+      name: dsh-fishball-continuity-profile-probe
+      config: {}

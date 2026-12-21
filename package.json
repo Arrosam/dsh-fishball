@@ -89,6 +89,7 @@
     "amenities/mail-triage",
     "amenities/taskboard",
     "amenities/consultant",
+    "amenities/continuity",
     "dsh-fishball/packages/shared",
     "dsh-fishball/packages/test-helpers",
     "dsh-fishball/packages/integration-*",
