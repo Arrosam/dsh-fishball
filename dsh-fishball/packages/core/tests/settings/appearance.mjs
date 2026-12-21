@@ -14,17 +14,18 @@
  * drawing under an unsaved Session drawing draft, or a saved value changed elsewhere under any unsaved draft, shows the
  * stale notice and keeps the draft (the preview draws the new drawing); a clean draft (its values equal the saved ones,
  * however it got there) follows both silently; a later edit shows the ordinary dirty status, never a stale notice left
- * from earlier.
+ * from earlier. Save lock (lead, 2026-12-22): while a Save's write is in flight the editing controls stay disabled; a new
+ * drawing arriving meanwhile (which marks a Session drawing draft stale) does not release them, only the write's end does.
  *
  * Techniques: DT (stored appearance × legacy brandStyle × candidate → initial draft), EP / BVA (hex texts:
  * accepted and refused partitions, lengths 2 3 4 5 6 7 8, case, spaces, non-hex), ST (clean → dirty → saved /
  * discarded / failed → retried; candidate arrives / changes / leaves; external value changes; clean → dirty → clean
  * again → external change; dirty → stale → clean → dirty), UC (choose → preview → Save), DT (D1: draft icon × clean or
- * dirty × source event → stale notice or not).
+ * dirty × source event → stale notice or not), ST (save lock: pending Save → repaint → write completes).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
+import { deferred, findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { APPEARANCE as A, CARD, CORE, DRAWING, FIXTURE, MARK, PATH, TAB, WORD } from './constants.mjs'
 import { set, settingsPage, show } from './page.mjs'
 
@@ -218,6 +219,7 @@ export function registerAppearanceCases() {
   registerChoiceCases()
   registerHexCases()
   registerSaveFailureCases()
+  registerSaveLockCases()
   registerCandidateCases()
   registerExternalCases()
   registerStaleCases()
@@ -511,6 +513,60 @@ function registerSaveFailureCases() {
       assert.match(c.status(), A.status.saved)
     })
   }
+}
+
+/** The card's settings writes held in flight: each mutate the card starts waits until release(), then DSH answers it as usual. */
+function holdWrites(c) {
+  const gate = deferred()
+  const face = c.page.world.forms.get(CORE.namespace).face
+  const mutate = face.mutate
+  const started = []
+  face.mutate = async (...args) => { started.push(JSON.parse(JSON.stringify(args[0]))); await gate.promise; return mutate(...args) }
+  return { started, async release() { gate.resolve(); await c.page.settled() } }
+}
+/** Whether a browser lets the user operate a control: neither it nor a fieldset holding it is disabled. */
+const operable = (c, n) => c.enabled(n) && !c.ancestors(n).some((a) => a.tag === 'fieldset' && !c.enabled(a))
+/**
+ * A user's attempt at a control. A browser delivers no click, change or typing to a disabled control, but the scripted
+ * stand-in's pick / type / press call its handlers regardless, so the attempt is made only when the browser would deliver it.
+ */
+async function attempt(c, node, act) { if (operable(c, node)) await act() }
+/** Whether a browser lets the user operate each editing control, by name. */
+function usable(c) {
+  const controls = [
+    ...c.radios(M.icon).map((n) => ['icon ' + n.props[M.icon], n]), ...c.radios(M.color).map((n) => ['color ' + n.props[M.color], n]),
+    ['hex', c.hex()], ['save', c.save()], ['discard', c.discard()],
+  ]
+  return Object.fromEntries(controls.map(([name, n]) => [name, operable(c, n)]))
+}
+const every = (c, value) => Object.fromEntries(Object.keys(usable(c)).map((name) => [name, value]))
+
+function registerSaveLockCases() {
+  caseTest('APPEAR-LOCK-ST-01', 'pending Save → repaint → write completes', 'Rocket · #0891B2 saved, candidate Mint, Session drawing chosen; Save with the write held in flight: every control (icon and colour radios, the hex field, Save, Discard) disabled; a new drawing arrives (the draft goes stale): all still disabled, and choosing Flag / Coral, typing #123, Discard and Save change nothing and start no second write; the write completes: one write, the saved values, the radios and the hex field enabled, Save and Discard disabled (clean)', async (t) => {
+    const c = await openAppearance(t, { core: stored('rocket', '#0891B2'), candidate: DRAWING.mint })
+    await c.pickIcon(A.drawing)
+    const draft = looks(A.drawing, '#0891B2')
+    assertShows(c, draft, DIRTY, 'before Save:')
+    assert.deepEqual(usable(c), every(c, true), 'before Save: a control disabled')
+    const held = holdWrites(c)
+    await c.press(M.save)
+    assert.deepEqual(held.started, [write(A.drawing, '#0891B2').ops], 'Save started one write')
+    assert.deepEqual(usable(c), every(c, false), 'Save in flight: a control enabled')
+    await c.push(DRAWING.redraw)
+    assert.deepEqual(usable(c), every(c, false), 'Save in flight, after the new drawing: a control enabled')
+    await attempt(c, c.radio(M.icon, 'flag'), () => c.pickIcon('flag'))
+    await attempt(c, c.radio(M.color, 'coral'), () => c.pickColor('coral'))
+    await attempt(c, c.hex(), () => c.typeHex('#123'))
+    await attempt(c, c.discard(), () => c.press(M.discard))
+    await attempt(c, c.save(), () => c.press(M.save))
+    assert.deepEqual(c.state(), draft, 'Save in flight: the draft changed')
+    assert.equal(held.started.length, 1, 'Save in flight: a second write started')
+    await held.release()
+    assert.deepEqual(c.writes(), [write(A.drawing, '#0891B2')])
+    assert.deepEqual(c.stored(), { icon: A.drawing, color: '#0891B2' })
+    assertShows(c, draft, CLEAN, 'after the write:')
+    assert.deepEqual(usable(c), { ...every(c, true), save: false, discard: false }, 'after the write: [controls] usable')
+  })
 }
 
 function registerCandidateCases() {

@@ -869,6 +869,9 @@ window.__ModuleLoader__.load({
       const saved = appearanceChoiceOf(card.value, drawn)
       const [draft, setDraft] = React.useState(() => draftOf(saved))
       const [status, setStatus] = React.useState(LOOK.status.clean)
+      // Whether a Save's write is in flight. Its own state, not status === saving: a stale notice (main redraws, the
+      // saved choice moves) rewrites status mid-write, and must not release the lock the write holds.
+      const [writing, setWriting] = React.useState(false)
       // The saved choice and drawing the draft was last compared with: a draft equal to that choice was clean before it moved.
       const basis = React.useRef({ saved, drawnId })
       // Whether the owner typed in the hex field since the draft was last reset (then Custom keeps that text).
@@ -902,9 +905,11 @@ window.__ModuleLoader__.load({
       }
       const announce = (next) => { setStatus(next); statusRef.current?.focus() }
       const save = async () => {
-        if (!dirty || invalid) return
+        if (!dirty || invalid || writing) return
+        setWriting(true)
         setStatus(LOOK.status.saving)
         const ok = await card.write([op(SHARED.path.appearance, { [MAIN_APPEARANCE.field.icon]: choice.icon, [MAIN_APPEARANCE.field.color]: choice.color })])
+        setWriting(false)
         announce(ok ? LOOK.status.saved : LOOK.status.failed)
       }
       const statusText = status === LOOK.status.saving ? kit.copy.word('saving')
@@ -913,7 +918,7 @@ window.__ModuleLoader__.load({
             : dirty ? t('appearance.dirty') : status === LOOK.status.saved ? t('appearance.saved') : t('appearance.clean')
       const colorName = (color) => (isPreset(color) ? t('appearance.color.' + color) : color)
       const iconName = (icon) => t('appearance.icon.' + icon)
-      const busy = card.disabled || status === LOOK.status.saving
+      const busy = card.disabled || writing
       const name = React.useId()
       const hexId = React.useId()
       const hexErrorId = hexId + '-error'
