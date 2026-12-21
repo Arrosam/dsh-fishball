@@ -858,7 +858,9 @@ window.__ModuleLoader__.load({
      * clean draft (its values equal the saved choice's) follows the saved choice; a dirty one is never replaced, only
      * flagged when the saved choice changes or, while it shows Session drawing, main redraws (design README "图标与颜色的
      * 关系": the preview then shows the new drawing, and the owner is told to check it before saving). Clean is always
-     * that comparison, never whether the owner has edited.
+     * that comparison, never whether the owner has edited. The card never reports to the page's dirty registry
+     * (kit.useDirtyReport): the owner chose that leaving the settings editor with a dirty draft is not intercepted,
+     * so the draft is simply dropped; the card's own dirty mark, status and Save / Discard are the warning.
      */
     function AppearanceCard({ card }) {
       const { ctx, kit, t } = card
@@ -892,7 +894,6 @@ window.__ModuleLoader__.load({
         setDraft(draftOf(saved))
         setStatus(LOOK.status.clean)
       }
-      kit.useDirtyReport('fb.card.appearance', dirty, discard)
       const edit = (change) => {
         const next = { ...draft, ...change }
         setDraft(next)

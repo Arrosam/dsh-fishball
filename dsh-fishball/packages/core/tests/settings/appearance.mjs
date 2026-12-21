@@ -10,7 +10,7 @@
  * custom hex rule and its boundaries (the preview keeps the last valid colour); one mutate on Save; a failure keeps
  * the draft and asks to retry; Discard restores a saved custom hex; a redraw never changes a saved choice; nothing
  * is written for the drawing; an untouched draft follows external changes, a touched one is kept; leaving a dirty
- * General tab asks “Discard changes?”; the stacking container query. Defect fixes D1/D2 (lead, 2026-12-21): a new
+ * General tab asks no question and drops the draft (owner’s decision 2026-12-21); the stacking container query. Defect fixes D1/D2 (lead, 2026-12-21): a new
  * drawing under an unsaved Session drawing draft, or a saved value changed elsewhere under any unsaved draft, shows the
  * stale notice and keeps the draft (the preview draws the new drawing); a clean draft (its values equal the saved ones,
  * however it got there) follows both silently; a later edit shows the ordinary dirty status, never a stale notice left
@@ -680,17 +680,21 @@ function registerCleanAgainCases() {
 }
 
 function registerLeaveCases() {
-  caseTest('APPEAR-LEAVE-ST-01', 'leave a dirty General', 'with a changed draft, choosing Connections asks “Discard changes?” and stays on General; confirming opens Connections; back on General the card shows the saved values; nothing written', async (t) => {
+  caseTest('APPEAR-LEAVE-ST-01', 'leave a dirty General', 'with a changed draft (icon and colour), choosing Connections asks no “Discard changes?” question and opens Connections at once; the draft is dropped: back on General the card shows the saved values, clean; nothing written', async (t) => {
     const c = await openAppearance(t, { core: stored('book', 'leaf') })
+    const clean = c.statusLine()
     await c.pickIcon('rocket')
+    await c.pickColor('violet')
+    assertShows(c, looks('rocket', 'violet'), DIRTY, 'before leaving:')
     await c.page.selectTab(TAB.connections)
-    assert.ok(c.dialog(), 'no question')
-    assert.ok(c.page.text([c.dialog()]).includes(WORD.discardQ), 'not the discard question')
-    assert.deepEqual(c.page.activeTab(), [TAB.general])
-    await c.page.press(c.page.byAttr(MARK.discardConfirm, undefined, [c.dialog()])[0])
+    assert.equal(c.dialog(), undefined, 'a question on leaving')
     assert.deepEqual(c.page.activeTab(), [TAB.connections])
+    assert.deepEqual(c.writes(), [])
     await c.page.selectTab(TAB.general)
-    assertShows(c, looks('book', 'leaf'))
+    assert.equal(c.dialog(), undefined, 'a question on returning')
+    assertShows(c, looks('book', 'leaf'), CLEAN, 'back on General:')
+    assert.deepEqual(c.statusLine(), clean, 'back on General: the clean status')
+    assert.deepEqual(c.stored(), { icon: 'book', color: 'leaf' })
     assert.deepEqual(c.writes(), [])
   })
   caseTest('APPEAR-LEAVE-ST-02', 'saved leaves freely', 'after a successful Save the tab changes without a question', async (t) => {
