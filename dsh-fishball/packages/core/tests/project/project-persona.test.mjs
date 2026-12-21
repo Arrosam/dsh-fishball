@@ -167,18 +167,23 @@ const PROJECT_WORK_TOOLS = Object.freeze([
   'session_release', 'sessions_list',
 ])
 const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean)
-/** The work-placement line: a judgement about one-task chores vs themed/long-running work getting a child Project. */
-const isPlacement = (line) => /taskboard_project/.test(line) && /taskboard_update/.test(line) && /child Project/i.test(line)
-  && /one-task chore/i.test(line) && /themed|long-running/i.test(line)
+/**
+ * The work-placement line: a judgement about one-task chores vs themed/long-running work getting a child Project. The lead
+ * (2026-12-21) keeps board tool names out of this shared line, since main's persona is also composed without the board
+ * plugin (WIRE-SYS "only V3 tool names"); the Project persona names taskboard_project on its own line (PW-PERSONA-03).
+ */
+const isPlacement = (line) => /child Project/i.test(line) && /one-task chore/i.test(line) && /themed|long-running/i.test(line)
 
-test('PW-PERSONA-01 shared placement line: PERSONA_ROLE and PROJECT_PERSONA_ROLE carry the same work-placement judgement line (one-task chore stays; themed or long-running work gets a child Project via taskboard_project create, its tasks moved with taskboard_update; under the current node or root p_default)', () => {
+test('PW-PERSONA-01 shared placement line: PERSONA_ROLE and PROJECT_PERSONA_ROLE carry the same work-placement judgement line (one-task chore stays; themed or long-running work gets a newly created child Project and its tasks are moved there; under the current node or root p_default)', () => {
   const main = linesOf(persona.PERSONA_ROLE).filter(isPlacement)
   const project = linesOf(persona.PROJECT_PERSONA_ROLE).filter(isPlacement)
   assert.ok(main.length > 0, 'main has the placement line')
   const shared = main.filter((line) => project.includes(line))
   assert.equal(shared.length, 1, 'exactly one identical placement line in both: ' + JSON.stringify({ main, project }))
   const [line] = shared
-  assert.match(line, /\bcreate\b/, 'names the create action: ' + line)
+  assert.match(line, /\bcreat/i, 'the child Project is created: ' + line)
+  assert.match(line, /\bmove/i, 'its tasks are moved there: ' + line)
+  assert.match(line, /brief/i, 'created with a complete brief: ' + line)
   assert.match(line, /p_default/, 'root is named by its id: ' + line)
   assert.match(line, /current node/i, 'the current node is an allowed parent: ' + line)
   assert.match(line, /judge?ment/i, 'framed as judgement: ' + line)
