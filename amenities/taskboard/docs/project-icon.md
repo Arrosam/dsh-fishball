@@ -81,6 +81,11 @@ Hover draws no new element, pseudo-element, border, outline, ring or box-shadow.
 background: `background-image: linear-gradient(color-mix(in srgb, <themeColor> 30%, transparent), color-mix(in srgb, <themeColor> 30%, transparent))`
 (the button keeps its own background-color, radius and border, so the tint follows its exact shape).
 
+A Home Project tile is one whole-card button (docs/design/taskboard-project-entry: no in-card change-icon control; the icon is
+changed only from the Project page avatar). Its hover face (owner decision, 2026-12-21) mixes the theme colour into its own
+background colour instead: `background: color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <tile background>)`, with no
+background-image, overlay or other change; the brand accent (`--fb-tb-accent`) is not used for it.
+
 ## Main identity to core and the connector
 - taskboard → core: `fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` whenever p_default's three fields change and on
   attach (the board persists them, so a restart republishes). Optional member: an older core without it is skipped.
