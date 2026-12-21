@@ -226,7 +226,7 @@ test('ICON-CLR-DT-01 decision table svg (absent|null|string) x color (absent|val
             drawn(await draw({ svg: svg(), color: 'mint' }), next, 'mint', label + ' precondition')
           }
           const want = expected(svgLabel, colorLabel)
-          if (state === 'never drawn' && want === 'draw') continue // a drawing would leave the never-drawn state; covered from 'drawn'
+          if (state === 'never drawn' && want === 'draw') continue // a drawing would leave the never-drawn state; the 'drawn' state covers it
           const before = snap()
           const out = await draw({ ...svgArgs, ...colorArg })
           if (want === 'clear') {
