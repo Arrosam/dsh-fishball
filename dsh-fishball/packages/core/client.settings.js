@@ -843,16 +843,19 @@ window.__ModuleLoader__.load({
      * and a sidebar preview of the draft; Save writes both in one form op, so a failure applies neither and keeps
      * the draft. The saved choice is appearanceChoiceOf (an owner who never saved sees the current look). An
      * clean draft (its values equal the saved choice's) follows the saved choice; a dirty one is never replaced, only
-     * flagged when the saved choice changes. Clean is always that comparison, never whether the owner has edited.
+     * flagged when the saved choice changes or, while it shows Session drawing, main redraws (design README "图标与颜色的
+     * 关系": the preview then shows the new drawing, and the owner is told to check it before saving). Clean is always
+     * that comparison, never whether the owner has edited.
      */
     function AppearanceCard({ card }) {
       const { ctx, kit, t } = card
       const drawn = useMainDrawing(ctx)
+      const drawnId = drawnKey(drawn)
       const saved = appearanceChoiceOf(card.value, drawn)
       const [draft, setDraft] = React.useState(() => draftOf(saved))
       const [status, setStatus] = React.useState(LOOK.status.clean)
-      // The saved choice the draft was last compared with: a draft equal to it was clean before the saved choice moved.
-      const basis = React.useRef(saved)
+      // The saved choice and drawing the draft was last compared with: a draft equal to that choice was clean before it moved.
+      const basis = React.useRef({ saved, drawnId })
       // Whether the owner typed in the hex field since the draft was last reset (then Custom keeps that text).
       const typedHex = React.useRef(false)
       const lastValid = React.useRef(saved.color)
@@ -862,12 +865,13 @@ window.__ModuleLoader__.load({
       const invalid = draft.swatch === MAIN_APPEARANCE.custom && !isAppearanceHex(draft.hex)
       React.useEffect(() => {
         const was = basis.current
-        basis.current = saved
-        if (sameChoice(choiceOfDraft(draft), was) || sameChoice(choiceOfDraft(draft), saved)) {
+        basis.current = { saved, drawnId }
+        const current = choiceOfDraft(draft)
+        if (sameChoice(current, was.saved) || sameChoice(current, saved)) {
           typedHex.current = false
           setDraft(draftOf(saved))
-        } else setStatus(LOOK.status.stale)
-      }, [saved.icon, saved.color])
+        } else if (!sameChoice(saved, was.saved) || current.icon === MAIN_APPEARANCE.drawing) setStatus(LOOK.status.stale)
+      }, [saved.icon, saved.color, drawnId])
       if (!invalid) lastValid.current = choice.color
       const look = appearanceLookOf({ icon: choice.icon, color: lastValid.current }, drawn)
       const discard = () => {
