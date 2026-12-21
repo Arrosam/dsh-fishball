@@ -559,7 +559,7 @@ window.__ModuleLoader__.load({
        * unless a Back led there (`expect`), so the board stays open all the way up the Project tree.
        */
       function createArrivals(ctx, showBoard) {
-        const source = ctx.sidebarRight.mounted
+        const source = ctx.sidebarRight?.mounted
         // Bound once: React subscribes with these as plain functions, and DSH's snapshot methods may need their receiver.
         const mounted = source ? { subscribe: (listener) => source.subscribe(listener), getSnapshot: () => source.getSnapshot() } : OFF_SCREEN
         // The on-screen session whose current entry has been served (opened, or left as it was); cleared on leaving it.
