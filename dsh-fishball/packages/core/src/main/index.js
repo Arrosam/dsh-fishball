@@ -139,17 +139,26 @@ const ANSWER_CALL = Object.freeze({
 
 /**
  * Direct-reply presentations of live Project Agents, keyed by Agent (mirrors manager/session.js's
- * per-Agent cache): a row reload re-runs the Project role setup, but the same Agent must keep its
- * one presentation and cutover boundary. The session route reads the cutover by live Agent id.
+ * per-Agent cache): one presentation per Agent, so repeated role setups never run two reducers that
+ * would write duplicate markers. The session route reads the cutover by live Agent id.
  */
 const projectReplies = new WeakMap()
 
-/** Install or reuse one Project Agent's direct replies; resolves to its cutover boundary. */
+/**
+ * Install or reuse one Project Agent's direct replies; resolves to its cutover boundary. The presentation's
+ * listeners live in `agentCtx`: once that scope is disposed (row unload, Project release) or the install fails,
+ * the entry is forgotten, so the next composition of the same Agent installs again and cold-reconciles from the
+ * log-owned cutover instead of reusing a presentation whose reducer no longer runs.
+ */
 async function composeProjectDirectReplies(agentCtx, live, logger) {
   let presentation = projectReplies.get(live)
   if (presentation === undefined) {
-    presentation = { ready: installDirectReplies(agentCtx, live, logger) }
-    projectReplies.set(live, presentation)
+    const installed = { ready: installDirectReplies(agentCtx, live, logger) }
+    const forget = () => { if (projectReplies.get(live) === installed) projectReplies.delete(live) }
+    projectReplies.set(live, installed)
+    agentCtx.effect(() => forget)
+    installed.ready.catch(forget)
+    presentation = installed
   }
   const direct = await presentation.ready
   presentation.cutover = direct.cutover
@@ -625,6 +634,8 @@ export async function apply(ctx, config) {
   // Project cards, silent answer copies), prepares/publishes their own wake lane and follows main's model.
   /** Live Project Agents whose role setup this row already ran; one composition per Agent instance. */
   const projectCompositions = new WeakMap()
+  /** In-flight reply safety-net installs of live Project Agents (ensureProjectReplyFallback), one per Agent. */
+  const replyFallbacks = new WeakMap()
   /** Run the Project role setup once per live Agent, whether core's factory resumed it or DSH opened it natively. */
   function composeProjectSession(agentCtx, live, request) {
     let work = projectCompositions.get(live)
@@ -656,19 +667,35 @@ export async function apply(ctx, config) {
    * exists, so an Agent its role setup has not (yet) composed would otherwise show an endless spinner. The later
    * role setup's direct-reply mount reuses this one presentation (composeProjectDirectReplies is per Agent).
    * The scope is a child of the Agent's context that this row owns, so unloading the row withdraws it like a role
-   * mount. Never throws: a log the reducer refuses (e.g. read mid-turn) is warned and leaves the Agent as it was.
+   * mount. Concurrent callers share one install. Never throws: a log the reducer refuses is warned and its scope
+   * released, leaving the Agent as it was. Trade-off: from a sweep or lane activation this installs on an Agent that
+   * is already running, outside the agent/created boundary direct-reply.js prefers; mid-turn the reducer refuses
+   * (warned, retried at the next composition), and a turn ending while it installs may stay unmarked. Both beat a
+   * Project Session whose replies can never show.
    */
-  async function ensureProjectReplyFallback(live) {
-    if (projectReplies.has(live)) return
+  function ensureProjectReplyFallback(live) {
+    if (projectReplies.has(live)) return Promise.resolve()
+    let install = replyFallbacks.get(live)
+    if (install === undefined) {
+      install = installReplyFallback(live).finally(() => { if (replyFallbacks.get(live) === install) replyFallbacks.delete(live) })
+      replyFallbacks.set(live, install)
+    }
+    return install
+  }
+  async function installReplyFallback(live) {
+    let release
     try {
       const fiber = live.ctx.plugin({ apply() {} })
+      release = ctx.effect(() => () => fiber.dispose())
       const { ctx: scope } = await fiber
-      const release = ctx.effect(() => () => fiber.dispose())
       // Wrapped, never returned as is: an effect returning another effect's disposer nests that effect in Cordis
       // (effect inertia), which kept the Agent from settling idle after its next turn.
       scope.effect(() => () => { void release() })
       await composeProjectDirectReplies(scope, live, logger)
-    } catch (error) { logger.warn(MAIN.text.failed, MAIN.text.projectReplyFallback, codeOf(error)) }
+    } catch (error) {
+      logger.warn(MAIN.text.failed, MAIN.text.projectReplyFallback, codeOf(error))
+      void Promise.try(() => release?.()).catch(() => {})
+    }
   }
   /**
    * PS1: make sure a live Agent bound to a non-Default Project runs as that Project's Agent, whichever path opened
@@ -702,6 +729,16 @@ export async function apply(ctx, config) {
   }
   /** Diagnostic word for whether a board port is held now (MAIN.text.port). */
   const portState = () => (taskPorts.port() === undefined ? MAIN.text.port.missing : MAIN.text.port.held)
+  /**
+   * PS1: the Agent resumeForProject hands back, composed first when it is already running uncomposed (one DSH
+   * opened natively before its Project could be named; waiting for its publication would wait forever). Undefined
+   * when there is none or it cannot run as the Project's Agent. Shared by the wake lane and answer attachments.
+   */
+  async function resumeProjectAgent(projectId, sessionId) {
+    const live = await projectHandoff.resumeForProject({ projectId, sessionId })
+    if (live === undefined || !(await ensureProjectComposed(live)) || !recipients.isProjectAgent(live)) return undefined
+    return live
+  }
   /**
    * PS1: compose every live Agent no role setup has composed yet: Project Sessions DSH opened before this row
    * listened for agent/created, or before a board port could name their Project. An archived Project stays
@@ -752,7 +789,9 @@ export async function apply(ctx, config) {
     })
     return () => { off?.() }
   })
-  // Agents DSH opened before the listener above existed never raise agent/created for this row.
+  // Agents DSH opened before the listener above existed (e.g. across a row reload) never raise agent/created for this
+  // row. No board port is held yet, so this only gives Project-prefixed ones their reply safety net (and the
+  // not-composed warning); the port registration's sweep composes them.
   composeRunningProjects()
   ctx.effect(() => () => { projectBriefGate.close(); briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
@@ -1055,11 +1094,7 @@ export async function apply(ctx, config) {
     if (projectId === null) return WAKE_DRIVER.awaitBinding
     // A Project archived in DSH stays suspended: its lane cannot activate or compose a session until unarchive.
     if (archivedSession(target.sessionId)) return WAKE_DRIVER.awaitBinding
-    const live = await projectHandoff.resumeForProject({ projectId, sessionId: target.sessionId })
-    // resumeForProject hands back an Agent that is already running as it is: one DSH opened natively before its
-    // Project could be named was never composed, and waiting for its publication would wait forever.
-    if (live === undefined || !(await ensureProjectComposed(live)) || !recipients.isProjectAgent(live)) return WAKE_DRIVER.awaitBinding
-    return live
+    return (await resumeProjectAgent(projectId, target.sessionId)) ?? WAKE_DRIVER.awaitBinding
   }
   /** PS1: a Project Session's own Agent for an answer's attachments, resuming its bound Original Session when cold. */
   async function activateProjectForAnswer(sessionId) {
@@ -1069,10 +1104,7 @@ export async function apply(ctx, config) {
     // the archived Project Agent (the card stays open and answerable without attachments; unarchive resumes it).
     try { if (archivedSession(sessionId) === true) return undefined } catch { return undefined }
     try {
-      const live = await projectHandoff.resumeForProject({ projectId, sessionId })
-      // As for the lane: an already-running Agent DSH opened natively may still need its Project role setup.
-      if (live !== undefined) await ensureProjectComposed(live)
-      return live
+      return await resumeProjectAgent(projectId, sessionId)
     } catch (error) {
       logger.warn(MAIN.text.failed, MAIN.text.projectResume, codeOf(error))
       return undefined
