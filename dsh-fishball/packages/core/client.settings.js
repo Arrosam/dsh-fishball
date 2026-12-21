@@ -722,7 +722,7 @@ window.__ModuleLoader__.load({
       stroke: Object.freeze({ tick: 3, panel: 1.8 }), swatchInk: '#fff',
       css: Object.freeze({
         root: 'fb-ap', columns: 'fb-ap-columns', group: 'fb-ap-group', legend: 'fb-ap-legend', icons: 'fb-ap-icons', palette: 'fb-ap-palette',
-        pickers: 'fb-ap-pickers', radio: 'fb-ap-radio', choice: 'fb-ap-choice', wide: 'fb-ap-wide', wideCell: 'fb-ap-wide-cell', swatch: 'fb-ap-swatch', dot: 'fb-ap-dot', tick: 'fb-ap-tick',
+        pickers: 'fb-ap-pickers', radio: 'fb-ap-radio', choice: 'fb-ap-choice', wide: 'fb-ap-wide', wideCell: 'fb-ap-wide-cell', swatch: 'fb-ap-swatch', custom: 'fb-ap-custom', dot: 'fb-ap-dot', tick: 'fb-ap-tick',
         editor: 'fb-ap-editor', hex: 'fb-ap-hex', error: 'fb-ap-error', figure: 'fb-ap-figure', caption: 'fb-ap-caption', summary: 'fb-ap-summary',
         stage: 'fb-ap-stage', sidebar: 'fb-ap-sidebar', brand: 'fb-ap-brand', word: 'fb-ap-word', tag: 'fb-ap-tag', panel: 'fb-ap-panel',
         head: 'fb-ap-head', row: 'fb-ap-row', main: 'fb-ap-main', name: 'fb-ap-name', time: 'fb-ap-time', tile: 'fb-ap-tile',
@@ -774,6 +774,8 @@ window.__ModuleLoader__.load({
         '.' + K.dot + '{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);color:' + LOOK.swatchInk + '}',
         '.' + K.dot + '>svg{display:none}',
         '.' + K.radio + ':checked+.' + K.swatch + '>.' + K.dot + '>svg{display:block}',
+        // Custom's dot is any colour, white included, so its tick sits on the card's paper in the primary ink (the mockup's).
+        '.' + K.radio + ':checked+.' + K.custom + '>.' + K.dot + '>svg{padding:2px;border-radius:50%;background:var(--dsw-alias-settings-card-fill);color:var(--dsw-alias-label-primary)}',
         '.' + K.editor + '{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px}',
         '.' + K.hex + '{width:112px;font-family:var(--dsw-font-markdown-code-font-family,ui-monospace,monospace)}',
         '.' + K.error + '{margin:0;color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}',
@@ -924,7 +926,7 @@ window.__ModuleLoader__.load({
         const fill = custom ? (draft.swatch === swatch ? look.accent : 'conic-gradient(' + Object.values(MAIN_APPEARANCE.colors).join(',') + ')') : MAIN_APPEARANCE.colors[swatch]
         return h('label', { key: swatch },
           radio('color', swatch, draft.swatch === swatch, () => pickSwatch(swatch), { 'data-fishball-appearance-color': swatch, 'aria-controls': custom && draft.swatch === swatch ? hexId : undefined }),
-          h('span', { className: K.swatch }, h('i', { className: K.dot, style: { background: fill } }, h(Tick, { size: LOOK.swatchTickPx })), t('appearance.color.' + swatch)))
+          h('span', { className: custom ? K.swatch + ' ' + K.custom : K.swatch }, h('i', { className: K.dot, style: { background: fill } }, h(Tick, { size: LOOK.swatchTickPx })), t('appearance.color.' + swatch)))
       }
       const hexError = invalid ? t('appearance.hexInvalid') : null
       const sampleRow = ({ icon, key }) => h('div', { key, className: K.row, 'data-fishball-appearance-preview-row': icon },
