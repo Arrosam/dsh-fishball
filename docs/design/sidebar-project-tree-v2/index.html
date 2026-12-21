@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>侧栏项目树 · 挂线树 · 评审</title>
+<style>
+  :root { font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif; color: #1f2329; background: #e8ebef; }
+  body { margin: 0; }
+  header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 16px; background: #e8ebef; border-bottom: 1px solid rgb(0 0 0 / 8%); }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  button, select { font: inherit; color: inherit; padding: 3px 9px; border: 1px solid rgb(0 0 0 / 14%); border-radius: 6px; background: rgb(255 255 255 / 75%); cursor: pointer; }
+  button[aria-pressed="true"] { color: #fff; background: #1f2329; border-color: #1f2329; }
+  main { display: flex; justify-content: center; padding: 20px; overflow: auto; }
+  iframe { flex: none; border: 0; border-radius: 10px; background: #fff; box-shadow: 0 0 0 .5px rgb(0 0 0 / 20%), 0 12px 40px rgb(0 0 0 / 12%); }
+</style>
+</head>
+<body>
+<header>
+  <div class="group" id="scenes"></div>
+  <div class="group" id="themes"><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div>
+  <div class="group" id="sizes"><button data-size="1280x960">1280</button><button data-size="440x900">440</button><button data-size="320x720">320</button></div>
+  <div class="group" id="widths"><button data-width="280">侧栏 280</button><button data-width="264">侧栏 264</button></div>
+  <div class="group"><select id="project" aria-label="项目"></select><button data-act="receive">新消息</button><button data-act="later">3 秒后新消息</button><button data-act="open">从看板打开</button></div>
+  <div class="group" id="icons"><button data-icon="both">自绘 + 颜色</button><button data-icon="drawn">仅自绘</button><button data-icon="color">仅颜色</button><button data-icon="none">都清除</button></div>
+</header>
+<main><iframe id="frame" src="frame.html" width="1280" height="960" title="侧栏项目树"></iframe></main>
+<script>
+  const frame = document.getElementById('frame')
+  const send = (message) => frame.contentWindow.postMessage({ type: 'fb-tree', ...message }, '*')
+  const pressed = (group, pick) => { for (const b of document.querySelectorAll('#' + group + ' button')) b.setAttribute('aria-pressed', String(pick(b))) }
+  const project = document.getElementById('project')
+  const shown = { scene: 'shallow', theme: 'light', width: '280' }
+  window.addEventListener('message', ({ data }) => {
+    if (data?.type === 'fb-tree:ready' && !document.querySelector('#scenes button')) {
+      for (const { id, label } of data.scenes) {
+        const b = document.createElement('button')
+        b.textContent = label
+        b.dataset.scene = id
+        b.onclick = () => send({ scene: id })
+        document.getElementById('scenes').append(b)
+      }
+      project.append(new Option('主会话', 'main'), ...data.projects.map(([id, name]) => new Option(name, id)))
+    }
+    if (data?.type === 'fb-tree:state') {
+      shown.scene = data.scene
+      shown.theme = data.theme
+      pressed('scenes', (b) => b.dataset.scene === data.scene)
+      pressed('themes', (b) => b.dataset.theme === data.theme)
+    }
+  })
+  for (const b of document.querySelectorAll('#themes button')) b.onclick = () => send({ theme: b.dataset.theme })
+  for (const b of document.querySelectorAll('#sizes button')) b.onclick = () => {
+    const [w, h] = b.dataset.size.split('x')
+    frame.width = w
+    frame.height = h
+    pressed('sizes', (x) => x === b)
+  }
+  pressed('sizes', (b) => b.dataset.size === '1280x960')
+  // The sidebar's own width (DSH lets the owner drag it between 264 and 420 px): the frame reloads on the shown scene.
+  for (const b of document.querySelectorAll('#widths button')) b.onclick = () => {
+    shown.width = b.dataset.width
+    frame.src = 'frame.html?' + new URLSearchParams(shown)
+    pressed('widths', (x) => x === b)
+  }
+  pressed('widths', (b) => b.dataset.width === '280')
+  for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => {
+    const id = project.value
+    if (b.dataset.act === 'receive') send({ receive: id })
+    if (b.dataset.act === 'later') send({ receive: id, delayMs: 3000 })
+    if (b.dataset.act === 'open' && id !== 'main') send({ open: id })
+  }
+  for (const b of document.querySelectorAll('#icons button')) b.onclick = () => { if (project.value !== 'main') send({ icon: project.value, combo: b.dataset.icon }) }
+</script>
+</body>
+</html>

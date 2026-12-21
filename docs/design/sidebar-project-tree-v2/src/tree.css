@@ -1,0 +1,87 @@
+/*
+ * Sidebar Project tree, scheme 2 “hanging lines” (design only). What an implementation would add to fishball-page's
+ * sessionRules: every rule builds on the real .fishball-session* rules and DSH tokens mounted before this sheet.
+ */
+
+/* Main's theme colour (seed of p_default.iconColor, else Fishball magenta); set inline by the list. */
+.fishball-sessions{--fb-theme:#EC0A6E;--fb-line:color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent)}
+
+/* Hover: the row's own background with 30% of the theme colour mixed in, never a second layer.
+   A resting row's own background is transparent, so the hover is 30% of the theme colour over whatever the
+   sidebar shows (the opaque fill on the web, the glass in the macOS app); the current row mixes into its active fill. */
+.fishball-session{--fb-row-bg:transparent;background:var(--fb-row-bg)}
+.fishball-session[aria-current="true"]{--fb-row-bg:var(--dsw-alias-interactive-bg-active)}
+@media (hover:hover){
+  .fishball-session:hover:not(:disabled):not([aria-disabled="true"]){background:color-mix(in srgb,var(--fb-theme) 30%,var(--fb-row-bg))}
+}
+.fishball-session[aria-disabled="true"]{cursor:default;color:var(--dsw-alias-label-tertiary)}
+/* A disabled row has no hover (the real rule's :not(:disabled) cannot see a treeitem's aria-disabled). */
+.fishball-session[aria-disabled="true"]:hover{background:var(--fb-row-bg)}
+
+/* Rows: [triangle 10][2][seat 20][8][name][8][activity]; the row's start padding is its level's indent (set inline).
+   Rows keep fishball-page's 36px height and 2px gap: the lines are placed for exactly that. */
+.fb-tree{container-type:inline-size;scrollbar-gutter:stable}
+.fishball-sessions[data-fishball-sessions="list"] .fishball-sessions-main{padding-inline-end:var(--dsh-scrollbar-width,5px)}
+.fb-tree-row{position:relative;gap:0;height:36px;padding-inline-start:var(--fb-start,8px)}
+.fishball-sessions-main>.fb-tree-row{padding-inline-start:var(--fb-start,8px)}
+
+/* The lines: each child hangs from its parent's line, which drops from the parent's open triangle. One
+   neutral stroke for every level (a Project's colour marks identity only, project-icon.md). */
+.fb-tree-lines{position:absolute;inset:0;pointer-events:none}
+.fb-tree-line{position:absolute;width:0;border-inline-start:1px solid var(--fb-line)}
+.fb-tree-hook{position:absolute;box-sizing:border-box;border-inline-start:1px solid var(--fb-line);border-block-end:1px solid var(--fb-line);border-end-start-radius:6px}
+
+/* The status lane: DSH's leading status cell (StateDot), at the row's start for every level, so one glance down
+   the column finds every session that runs, waits for the owner or holds an unread reply. */
+.fb-tree-lane{position:absolute;inset-inline-start:4px;top:0;bottom:0;width:12px;display:inline-flex;align-items:center;justify-content:center;pointer-events:none}
+/* The running spinner one label step darker than DSH's default, so it reads at the weight of the dots beside it. */
+.fb-tree-lane [data-state="ongoing"]{color:var(--dsw-alias-label-secondary)}
+
+/* Triangle: DSH's tree triangle (dsh-client-ui-workspace), caption grey, a quarter turn when open. Its hit
+   area reaches past the glyph (touch) without moving the layout. */
+.fb-tree-twistie{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:10px;height:20px;margin-inline-end:2px;color:var(--dsw-alias-label-caption)}
+.fb-tree-twistie:not([data-fb-twistie="none"]){cursor:pointer}
+.fb-tree-twistie:not([data-fb-twistie="none"])::before{content:"";position:absolute;inset:-8px -6px -8px -10px}
+.fb-tree-twistie svg{transition:transform 150ms var(--ds-ease-in-out)}
+.fb-tree-twistie[data-fb-twistie="open"] svg{transform:rotate(90deg)}
+@media (hover:hover){.fb-tree-twistie:not([data-fb-twistie="none"]):hover{color:var(--dsw-alias-label-primary)}}
+/* A folded branch holding the conversation on screen: DSH's active-folder tint. */
+.fb-tree-row[data-fb-current-inside] .fb-tree-twistie{color:var(--dsw-alias-state-business-primary)}
+
+/* Icon seat: the palette tile, or a bare 16px glyph centred in it, so every name starts at the same place. */
+.fb-tree-seat{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:8px}
+.fishball-sessions[data-fishball-sessions="rail"] .fb-tree-seat{margin:0}
+.fb-tree-face{display:inline-flex;align-items:center;justify-content:center;line-height:0}
+.fb-tree-face.fb-tree-fade{animation:fb-brand-fade 180ms ease-out}
+
+/* Unread: the name in bold, beside the green dot in the activity column. */
+.fb-tree-row[data-fb-unread] .fishball-session-name{font-weight:600}
+
+/* The activity column, flush with the right edge for every level. */
+.fb-tree-activity{flex:none;display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.fb-tree-row[data-fb-unread] .fb-tree-time{color:var(--dsw-alias-label-primary);font-weight:600}
+.fb-tree-wait{color:var(--dsw-alias-state-warn-primary);font-weight:600}
+.fishball-session[aria-current="true"] .fb-tree-activity{color:inherit}
+/* What a folded branch hides: a spinner while a hidden session runs, and how many hidden sessions ask for the owner. */
+.fb-tree-held-run{display:inline-flex;line-height:0}
+.fb-tree-held{--fb-tone:var(--dsw-alias-state-success-primary);display:inline-flex;align-items:center;gap:4px;height:16px;padding:0 6px;border-radius:8px;box-sizing:border-box;
+  font:600 11px/16px var(--dsw-font-family);color:var(--fb-tone);background:color-mix(in srgb,var(--fb-tone) 14%,transparent)}
+.fb-tree-held[data-state="warning"]{--fb-tone:var(--dsw-alias-state-warn-primary)}
+.fb-tree-held[data-state="error"]{--fb-tone:var(--dsw-alias-state-error-primary)}
+.fb-tree-held-dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+
+/* Rail: the corner badge of each icon (the rail has no activity column); a top-level icon whose branch holds
+   the conversation on screen wears DSH's selected-row fill. */
+.fb-tree-badge{position:absolute;top:-4px;right:-5px;display:inline-flex;line-height:0;border-radius:50%;background:var(--dsw-specific-sidebar-fill);padding:1px}
+.fishball-sessions[data-fishball-sessions="rail"] .fishball-session[data-fb-current-inside]:not([aria-current="true"]){--fb-row-bg:var(--dsw-alias-interactive-bg-hover)}
+
+/* Very narrow lists: the time yields before the name does; every mark stays. */
+@container (max-width:200px){.fb-tree-row .fb-tree-time{display:none}}
+
+@media (prefers-reduced-motion:reduce){.fb-tree-twistie svg{transition:none}.fb-tree-face.fb-tree-fade{animation:none}}
+
+/* ---- Mockup only: a quiet stand-in for the conversation column. ---- */
+.fb-mock-convo{display:flex;flex-direction:column;height:100%;min-height:0}
+.fb-mock-title{display:flex;align-items:center;gap:8px;height:52px;flex:none;padding:0 20px;font:var(--dsw-font-s-strong-14);color:var(--dsw-alias-label-primary)}
+[data-sidebar-drawer] .fb-mock-title{padding-left:56px}
+.fb-mock-composer{box-sizing:border-box;align-self:center;width:calc(100% - 48px);max-width:720px;min-height:100px;margin:auto 24px 20px;padding:14px 16px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-soft);font:var(--dsw-font-s-14);color:var(--dsw-alias-label-tertiary)}
