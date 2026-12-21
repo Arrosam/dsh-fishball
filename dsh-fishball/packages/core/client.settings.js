@@ -706,13 +706,15 @@ window.__ModuleLoader__.load({
      * (fishball-ui client.js PAGE_STREAM \`client\` / \`topic.strip\`; core's strip frame \`mainIcon\`), restated: the
      * card reads main's latest drawing from it while mounted (opening the page's one stream if no Fishball page has). \`brand\`: fishball-ui's
      * wordmark and tag (client.brand.js BRAND \`name\` / \`tag\`), restated for the preview. \`narrowPx\`: the
-     * card width at and below which the pickers and the preview stack (the design's 665px). \`sample\`: the
+     * card width at and below which the pickers and the preview stack (the design's 665px), and \`compactPx\` the one
+     * at and below which the options' type, spacing and dots shrink once more (the design's 380px). \`sample\`: the
      * preview's other Project rows (the mockup's), whose icons never follow the draft.
      */
     const LOOK = Object.freeze({
       stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
       brand: Object.freeze({ name: 'FISHBALL', tag: 'Deepseek Harness' }),
       narrowPx: 665,
+      compactPx: 380,
       sample: Object.freeze([Object.freeze({ icon: 'folder', key: 'sampleDesign' }), Object.freeze({ icon: 'book', key: 'sampleNotes' }), Object.freeze({ icon: 'flag', key: 'sampleLaunch' })]),
       status: Object.freeze({ clean: 'clean', dirty: 'dirty', saving: 'saving', saved: 'saved', failed: 'failed', stale: 'stale' }),
       /** Glyphs of the card's own marks: the chosen tick, the preview's sidebar toggle and a choice's glyph size. */
@@ -741,6 +743,7 @@ window.__ModuleLoader__.load({
       const { css: K, vars: V, share } = LOOK
       const accent = 'var(' + V.accent + ')'
       const mix = (color, amount, base) => 'color-mix(in srgb,' + color + ' ' + amount + ',' + base + ')'
+      const narrowChoice = '.' + K.choice + ':not(.' + K.wide + ')'
       const focus = 'outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px'
       return [
         '.' + K.root + '{container-type:inline-size;' + V.surface + ':var(' + V.light.surface + ');' + V.ink + ':var(' + V.light.ink + ')}',
@@ -762,7 +765,8 @@ window.__ModuleLoader__.load({
         '.' + K.choice + '>span{max-width:100%;overflow-wrap:anywhere}',
         '.' + K.wideCell + '{grid-column:1/-1}',
         '.' + K.wide + '{flex-direction:row;justify-content:flex-start;gap:12px;min-height:48px;padding:8px 30px 8px 14px;text-align:left;font:var(--dsw-font-xs-strong-13)}',
-        '.' + K.swatch + '{gap:8px;min-height:40px;padding:6px 10px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}',
+        // A label may break inside its swatch rather than overflow it on the narrowest cards.
+        '.' + K.swatch + '{gap:8px;min-height:40px;padding:6px 10px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}',
         'label:hover>.' + K.choice + ',label:hover>.' + K.swatch + '{background:var(--dsw-alias-interactive-bg-hover)}',
         // Chosen: the text, the outline and the tick together, never colour alone.
         '.' + K.radio + ':checked+span{color:var(--dsw-alias-label-primary);background:' + mix(accent, share.chosen, 'var(--dsw-alias-settings-card-fill)') + ';border-color:var(' + V.ink + ');box-shadow:inset 0 0 0 .5px var(' + V.ink + ')}',
@@ -802,9 +806,16 @@ window.__ModuleLoader__.load({
         '.' + K.status + '{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}',
         '.' + K.status + ':focus-visible{' + focus + '}',
         '.' + K.controls + '{display:flex;gap:8px;margin-left:auto}',
-        // Narrow: pickers over the preview, and the preview keeps only the brand and the main session.
+        // Narrow: pickers over the preview, and the preview keeps only the brand and the main session; the options'
+        // type, spacing and glyphs shrink as the mockup's (index.html, 665px and 380px). The wide Session drawing row
+        // keeps its own height, padding, type and tick (narrowChoice).
         '@container (max-width:' + LOOK.narrowPx + 'px){.' + K.columns + '{grid-template-columns:minmax(0,1fr);gap:18px}.' + K.stage + '{min-height:0;padding:14px}'
-          + '.' + K.row + ':not(.' + K.main + '),.' + K.head + '{display:none}.' + K.main + '{margin-top:8px}.' + K.icons + '{gap:6px}.' + K.choice + '{min-height:60px}}',
+          + '.' + K.row + ':not(.' + K.main + '),.' + K.head + '{display:none}.' + K.main + '{margin-top:8px}.' + K.icons + '{gap:6px}'
+          + '.' + K.sidebar + '{padding:13px 8px 8px}.' + K.brand + '{padding-bottom:18px}.' + K.group + '+.' + K.group + '{margin-top:16px}'
+          + narrowChoice + '{min-height:60px;padding:6px 0}.' + K.choice + '>svg{width:22px;height:22px}' + narrowChoice + '>.' + K.tick + '{top:3px;right:3px}'
+          + '.' + K.swatch + '{gap:6px;padding-inline:7px;font:var(--dsw-font-xxs-12)}.' + K.radio + ':checked+.' + K.swatch + '{font:var(--dsw-font-xxs-strong-12)}}',
+        '@container (max-width:' + LOOK.compactPx + 'px){' + narrowChoice + '{font:var(--dsw-font-xxxs-11)}.' + K.palette + '{gap:6px}.' + K.stage + '{padding:10px}.' + K.tick + '{padding:1px}.' + K.panel + '{display:none}'
+          + '.' + K.swatch + '{gap:5px;padding:5px;font:var(--dsw-font-xxxs-11)}.' + K.radio + ':checked+.' + K.swatch + '{font:var(--dsw-font-xxxs-strong-11)}.' + K.dot + '{width:18px;height:18px}}',
       ].join('\n')
     })()
     const AppearanceTile = appearanceTileView(h, { tileClass: LOOK.css.tile, vars: LOOK.vars })
