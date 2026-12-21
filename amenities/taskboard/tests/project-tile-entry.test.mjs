@@ -2,18 +2,22 @@
 // owner-approved requirements alone (black-box over the rendered Task board tab): a Home Project tile is one native
 // button entering its Project (verified Project-session lookup for an active non-Default Project; main is Default's
 // session, so the Default tile keeps main's board at its root; an archived tile opens its board place; starting / start-failed /
-// legacy stay put with an inline line), each tile named for what its press does, one hover face on the tile itself,
+// legacy stay put with an inline line), each tile named for what its press does, one hover face on the tile itself (the
+// main theme colour --fb-tb-theme, else #EC0A6E, mixed 30% into the tile's own background, measured in Chromium),
 // and the tab on a Project's own Project session shows the board rooted at that Project. EP / BVA / DT / ST.
 import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
-import { FIXTURE, HOME, HOOK, V3 } from './view/constants.mjs'
-import { boardTab, session, task } from './view/page.mjs'
+import { parseColour } from 'fishball-test-helpers/wcag'
+import { BOUND, FIXTURE, HOME, HOOK, THEME, V3 } from './view/constants.mjs'
+import { boardTab, inChromium, session, task, themed } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { accessibleName, activate, archivedDisclosure, ensurePicker, headerIconTrigger, norm, optionForIcon, projectEntryNode, show, visibleText } from './view/tbui-readers.mjs'
-import { crumbs, tilesOf, zoneOf } from './view/board-readers.mjs'
+import { crumbs, tilesOf, tr, zoneOf } from './view/board-readers.mjs'
 
 /** The requirement's contract (hooks, classes, copy and routes); test data, not read from the client. */
 const PTE = Object.freeze({
@@ -44,9 +48,19 @@ const PTE = Object.freeze({
     zh: Object.freeze({ starting: '启动中', startFailed: '启动失败', unavailable: '不可用' }),
   }),
   textSeparator: ' · ',
-  /** The tile's hover face (R12): the main session's theme accent at this share over the tile's own background. */
+  /**
+   * The tile's hover face (R12, docs/project-icon.md): color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <the tile's
+   * resting background>). The main theme colour is the Default Project's drawn icon colour seed, set on the board root.
+   */
   hover: Object.freeze({
-    accentVar: 'var(--fb-tb-accent)', share: '30%', mixFn: 'color-mix(', prop: 'background', pseudo: /::?(before|after)\b/,
+    share: 0.3, themeVar: '--fb-tb-theme', fallback: '#EC0A6E', noImage: 'none', state: 'hover',
+    /** Default's drawn icon colour (palette key violet, seed #8756cb): the board root's --fb-tb-theme. */
+    defaultColor: Object.freeze({ key: 'violet', seed: '#8756cb' }),
+    drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, 24, 24]), shapes: Object.freeze([Object.freeze({ tag: 'circle', attrs: Object.freeze({ cx: '12', cy: '12', r: '8', fill: 'none', stroke: 'currentColor' }) })]) }),
+    /** One 8-bit step and a half per channel and alpha: rounding of the computed colour. */
+    tolerance: 1.5 / 255,
+    /** Tile paint that hover must leave alone (everything but background-color). */
+    unchanged: Object.freeze(['background-image', 'box-shadow', 'outline-style', 'outline-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'border-radius']),
     handlers: Object.freeze(['onMouseEnter', 'onMouseOver', 'onMouseLeave', 'onMouseOut', 'onPointerEnter', 'onPointerOver', 'onPointerLeave', 'onPointerOut']),
   }),
   role: Object.freeze({ alert: 'alert', status: 'status' }),
@@ -90,14 +104,49 @@ const lineNotices = (tab) => findAll(zoneLines(tab), (n) => n.props?.role === PT
 const lineText = (tab) => norm(zoneLines(tab).map(textOf).join(' '))
 const heading = (tab) => norm(textOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0] ?? { children: [] }))
 const backs = (tab) => tab.action(PTE.action.back)
-/** The board's style sheet as flat rules {selectors, body} (rules nested in @-blocks included). */
-const cssRules = (tab) => [...tab.sheets().join('\n').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selectors: selector.split(',').map((s) => s.trim()), body }))
-/** One declaration's value in a rule body, spaces removed (undefined when absent). */
-const declOf = (body, prop) => body.split(';').map((d) => d.split(':')).find(([name]) => name.trim() === prop)?.slice(1).join(':').replace(/\s+/g, '')
 /** Open the Archived (1) disclosure and press the archived entry for `p`: a move to its read-only board place. */
 async function visitArchived(tab, p = archived) {
   await activate(tab, archivedDisclosure(tab, 1), 'Archived (1)')
   await tab.press(projectEntryNode(tab, p), p.name)
+}
+
+/** A board frame whose Default Project has a drawn icon in PTE.hover.defaultColor (so the root carries --fb-tb-theme). */
+const themedFrame = () => {
+  const frame = frameOf()
+  const { drawnIcon, defaultColor } = PTE.hover
+  return { ...frame, projects: frame.projects.map((p) => (p.id === DEFAULT.id ? { ...p, drawnIcon, iconColor: defaultColor.key, iconRevision: 1 } : p)) }
+}
+// Self-contained page function: the tile's paint, its ::before/::after content, the theme colour it inherits and the
+// document's element count.
+const READ_TILE = ({ tile, props, themeVar }) => {
+  const el = document.querySelector(tile)
+  const cs = getComputedStyle(el)
+  return {
+    count: document.querySelectorAll('*').length, theme: cs.getPropertyValue(themeVar).trim(), background: cs.getPropertyValue('background-color'),
+    paint: Object.fromEntries(props.map((p) => [p, cs.getPropertyValue(p)])), before: getComputedStyle(el, '::before').content, after: getComputedStyle(el, '::after').content,
+  }
+}
+const UNSET_THEME = ({ root, themeVar }) => document.querySelector(root).style.removeProperty(themeVar)
+/** color-mix(in srgb, top share, bottom): premultiplied interpolation of {r, g, b, a} colours. */
+function srgbMix(top, bottom, share) {
+  const a = top.a * share + bottom.a * (1 - share)
+  const channel = (k) => (a === 0 ? 0 : (top[k] * top.a * share + bottom[k] * bottom.a * (1 - share)) / a)
+  return { r: channel('r'), g: channel('g'), b: channel('b'), a }
+}
+const near = (x, y) => ['r', 'g', 'b', 'a'].every((k) => Math.abs(x[k] - y[k]) <= PTE.hover.tolerance)
+/**
+ * Render `tab` in `theme` and read Alpha's tile at rest and with :hover forced; with `unset` the custom property
+ * --fb-tb-theme is first removed from the board root.
+ */
+async function tileHoverReads(tab, theme, unset) {
+  const tile = 'button.' + PTE.cls.tile + '[' + V3.hook.project + '="' + alpha.id + '"]'
+  const arg = { tile, root: '[' + HOOK.root + ']', props: PTE.hover.unchanged, themeVar: PTE.hover.themeVar }
+  return inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
+    if (unset) await page.evaluate(UNSET_THEME, arg)
+    const rest = await page.evaluate(READ_TILE, arg)
+    await page.forcePseudo(tile, [PTE.hover.state])
+    return { rest, hover: await page.evaluate(READ_TILE, arg) }
+  })
 }
 
 async function home(c, { frame = frameOf(), service = true, ...options } = {}) {
@@ -123,6 +172,7 @@ function assertStayed(tab, pageView, opens, label) {
 }
 
 export function registerProjectTileEntry() {
+  after(stopBrowser)
   // ================================================================ R1: one native button per tile, one Tab stop
   caseTest('PTE-EP-01', 'one native button per tile', 'R1 EP over root tiles (Default, active, active idle, starting, start-failed, legacy) and the archived entry: each li.fb-tb-tile-wrap holds exactly one child, a native <button> carrying data-fishball-project=<id> (data-fishball-action=enter-project on root tiles) that holds the icon, name, counts, needs badge and child summary; nothing inside it is focusable and it has no negative tabIndex (one Tab stop); no chevron shortcut (data-fishball-home-session, fb-tb-session-shortcut), no tile icon overlay (data-fishball-tile-icon, fb-tb-tile-icon-button), no fb-tb-tile-shortcut-on anywhere, nor in the style sheet', async (c) => {
     const { tab } = await home(c)
@@ -212,28 +262,34 @@ export function registerProjectTileEntry() {
   }
 
   // ================================================================ R12: the tile's own hover face
-  caseTest('PTE-EP-06', 'tile hover face', 'R12: the style sheet has exactly one .fb-tb-tile:hover rule; its background is color-mix of the theme accent var(--fb-tb-accent) at 30% over the tile\'s own (.fb-tb-tile) background; no :hover selector on the tile reaches a pseudo-element or a descendant, the tile has no ::before/::after rule, and no tile carries a hover handler (hover adds no overlay node)', async (c) => {
-    const { tab } = await home(c)
-    const tileSel = '.' + PTE.cls.tile
-    const rules = cssRules(tab)
-    const withSel = (sel) => rules.filter((rule) => rule.selectors.includes(sel))
-    const base = withSel(tileSel).map((rule) => declOf(rule.body, PTE.hover.prop)).find(Boolean)
-    assert.ok(base, 'the tile has its own background: ' + show(base))
-    const hover = withSel(tileSel + ':hover')
-    assert.equal(hover.length, 1, 'one tile hover rule')
-    const face = declOf(hover[0].body, PTE.hover.prop)
-    assert.ok(face?.startsWith(PTE.hover.mixFn), 'a color-mix: ' + show(face))
-    assert.ok(face.includes(PTE.hover.accentVar + PTE.hover.share), 'the accent at ' + PTE.hover.share + ': ' + show(face))
-    assert.ok(face.endsWith(',' + base + ')'), 'over the tile\'s own background ' + show(base) + ': ' + show(face))
-    // The tile's class token alone (not fb-tb-tile-wrap, fb-tb-tiles, ...), wherever it sits in a selector.
-    const tileToken = new RegExp('\\.' + PTE.cls.tile + '(?![\\w-])')
-    const tileSelectors = rules.flatMap((rule) => rule.selectors).filter((sel) => tileToken.test(sel))
-    const hovering = tileSelectors.filter((sel) => sel.includes(tileSel + ':hover'))
-    assert.deepEqual(hovering, [tileSel + ':hover'], 'the tile\'s hover reaches only the tile itself')
-    assert.deepEqual(tileSelectors.filter((sel) => PTE.hover.pseudo.test(sel.slice(sel.search(tileToken)))), [], 'no tile pseudo-element')
-    for (const tile of tilesOf(tab)) {
-      assert.deepEqual(PTE.hover.handlers.filter((name) => tile.props?.[name] !== undefined), [], String(tile.props[V3.hook.project]) + ': no hover handler')
+  // PTE-EP-06 (rewritten, owner decision 2026-12-21): was a stylesheet string match of color-mix(var(--fb-tb-accent) 30%,
+  // ...); the face now follows the main theme colour and is measured as computed colours in Chromium.
+  tr('PTE-EP-06', 'tile hover face', 'R12 EP (main theme colour set on the root | --fb-tb-theme removed from the root) x (light | dark DSH theme), measured in Chromium with :hover forced on Alpha\'s tile: the hovered background-color is color-mix(in srgb, <theme> 30%, <the tile\'s resting background-color>) where <theme> is the Default Project\'s drawn colour seed (' + PTE.hover.defaultColor.seed + ') or, unset, ' + PTE.hover.fallback + ', and differs from the rest colour; background-image is none at rest and on hover; hover adds no element, changes no ::before/::after content, border, outline, box-shadow or radius; no tile carries a hover handler', async (c) => {
+    const rests = []
+    for (const theme of [THEME.light, THEME.dark]) {
+      const { tab } = await home(c, { frame: themedFrame() })
+      for (const tile of tilesOf(tab)) {
+        assert.deepEqual(PTE.hover.handlers.filter((name) => tile.props?.[name] !== undefined), [], String(tile.props[V3.hook.project]) + ': no hover handler')
+      }
+      const reads = { set: await tileHoverReads(tab, theme, false), unset: await tileHoverReads(tab, theme, true) }
+      assert.equal(reads.set.rest.theme.toLowerCase(), PTE.hover.defaultColor.seed, theme.id + ': the root carries the main theme colour')
+      assert.equal(reads.unset.rest.theme, '', theme.id + ': --fb-tb-theme is unset once removed from the root')
+      for (const [partition, colour] of [['set', PTE.hover.defaultColor.seed], ['unset', PTE.hover.fallback]]) {
+        const { rest, hover } = reads[partition]
+        const label = theme.id + ' theme ' + partition
+        const restColour = parseColour(rest.background)
+        const want = srgbMix(parseColour(colour), restColour, PTE.hover.share)
+        const got = parseColour(hover.background)
+        assert.ok(near(got, want), label + ': hovered ' + hover.background + ' is ' + colour + ' at 30% over the resting ' + rest.background + ' (' + show(want) + ')')
+        assert.ok(!near(got, restColour), label + ': the hovered background differs from the rest colour ' + rest.background)
+        for (const [state, r] of [['rest', rest], ['hover', hover]]) assert.equal(r.paint['background-image'], PTE.hover.noImage, label + ': no background-image at ' + state)
+        assert.equal(hover.count, rest.count, label + ': hover adds no element')
+        assert.deepEqual([hover.before, hover.after], [rest.before, rest.after], label + ': no ::before/::after content change')
+        assert.deepEqual(PTE.hover.unchanged.filter((p) => hover.paint[p] !== rest.paint[p]), [], label + ': hover changes only background-color: ' + show([rest.paint, hover.paint]))
+      }
+      rests.push(reads.set.rest.background)
     }
+    assert.notEqual(rests[0], rests[1], 'the dark DSH theme paints a different resting tile than light: ' + show(rests))
   })
 
   // ================================================================ R2: active tile → verified lookup → page open

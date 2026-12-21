@@ -359,3 +359,7 @@ export async function inChromium(tab, { theme, width, reducedMotion = false }, s
     await devtools.send('Target.closeTarget', { targetId }).catch(() => {})
   }
 }
+// DSH's theme plugin writes :root{color-scheme:dark} for its dark theme (dsh-client-ui-theme); documentOf only sets the
+// body dark attribute, so light-dark() would never resolve dark. `themed` adds the same root rule for dark renders.
+const DARK_ROOT = ':root{color-scheme:dark}'
+export const themed = (tab, theme) => (theme.dark ? { tree: tab.tree, sheets: () => [...tab.sheets(), DARK_ROOT] } : tab)
