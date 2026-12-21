@@ -250,7 +250,21 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return work
   }
 
-  /** One new Project: validate everything, reserve its Session id in the same commit, then ensure. */
+  /**
+   * A scoped creator's parent rule: `parents` lists the only parents it may name (a Project session: its own
+   * Project or Default Project). A missing parent is invalid-input and any other is project-not-owned, both
+   * before the reserve, so a refused call creates no Project, Session id or brief. Main passes no list.
+   */
+  function checkParent(args, parents) {
+    if (parents === undefined) return
+    if (args.parent_project_id === undefined || args.parent_project_id === null) invalid(PROJECT.parentField)
+    if (!parents.includes(args.parent_project_id)) throw refusal(CODE.projectNotOwned, PROJECT.parentField)
+  }
+
+  /**
+   * One new Project: validate everything, reserve its Session id in the same commit, then ensure.
+   * `options.parents`: see `checkParent` (omitted for main, whose parent may be any Project or Home).
+   */
   async function createProjectWithBrief(args, options = {}) {
     const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
     const done = await board.write((doc, at) => {
@@ -260,6 +274,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         const existing = doc.projects.find((project) => project.projectHandoff?.requestId === requestId)
         if (existing !== undefined) return { id: existing.id }
       }
+      checkParent(args, options?.parents)
       const result = createProject(doc, args, newId, {
         at,
         ownerWords: options?.ownerWords ?? NO_OWNER_WORDS,

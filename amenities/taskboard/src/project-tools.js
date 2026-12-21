@@ -84,13 +84,26 @@ export function ownProjectText(taskSessions = false) {
   return taskSessions === true ? OWN_PROJECT_TEXT : Object.freeze({ ...OWN_PROJECT_TEXT, ...TASK_SESSIONS_OFF_TEXT })
 }
 
+/**
+ * A Project session's taskboard_project (owner, 2026-12-21): create only, under its own Project or Default Project,
+ * through main's create path (reserved Session id, one immutable brief, the call id replays). Every other action stays
+ * the owner's or main's (project-not-allowed).
+ */
+export const PROJECT_CREATE_TOOL = Object.freeze({
+  description: `Create a child Project for a themed or long-running piece of work: action "create" {name, parent_project_id, icon?, goal, criteria, background}. parent_project_id is required and must be your own Project's ID or ${PROJECT.defaultId} (${PROJECT.defaultName}, the root); any other parent is refused project-not-owned and a missing one invalid-input. The brief (goal, criteria, background) must be complete; a refused call creates nothing. The new Project gets its own Project session briefed once, and repeating the same call creates no second Project or session. Then move your own direct tasks there with ${TOOL.update} {id, project_id}. Start, rename, archive, unarchive and delete are not available here (project-not-allowed).`,
+  fields: Object.freeze({
+    action: 'create (the only action here).',
+    name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/", unique among its siblings.`,
+    parent_project_id: `Required: your own Project ID (p_…) or ${PROJECT.defaultId}.`,
+    icon: `Optional: one of the built-in Project icons (${PROJECT.icons.join(', ')}); default ${PROJECT.defaultIcon}.`,
+    goal: 'Required: what the new Project is for.',
+    criteria: 'Required: checkable acceptance criteria.',
+    background: 'Required: relevant context for the new Project manager.',
+  }),
+})
+
 /** Refusal-only tools a Project session may call (never mounted on main): they answer project-not-allowed. */
 export const PROJECT_REFUSED_TOOLS = Object.freeze([
-  Object.freeze({
-    name: TOOL.project,
-    description: 'Not available in a Project session: Projects are created, started, renamed, archived and deleted by the owner or main only (project-not-allowed). Read your own Project header with taskboard_read.',
-    fields: Object.freeze({ action: 'Not available here.', name: 'Not available here.', parent_project_id: 'Not available here.', icon: 'Not available here.', goal: 'Not available here.', criteria: 'Not available here.', background: 'Not available here.', id: 'Not available here.' }),
-  }),
   Object.freeze({
     name: TOOL.writeWatchHook,
     description: 'Not available in a Project session (project-not-allowed): a task that already has a bound task session arms its own watch through it (taskboard_watch_own); the Project session does not write watch hooks.',

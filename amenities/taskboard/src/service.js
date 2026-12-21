@@ -38,7 +38,7 @@ import {
 } from './handoff.js'
 
 /** The worker arguments the attach and the task port's workSession read. */
-const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target' })
+const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target', projectField: 'projectId' })
 /** The owner's answer core reports to feedbackAnswered (C04): `{id, selected, custom?}`, as core's question cards admit it. */
 const ANSWER = Object.freeze({ field: 'answer' })
 /** taskboard_project_message's fixed shape (design §3.2): one coordinator input queued on a Project lane. */
@@ -405,6 +405,18 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
+  /**
+   * A Project session's worker calls (core's Project work tools) name the caller's Project as `projectId`: the task must
+   * then be a direct task of exactly that Project, read inside the same check, attach write or binding read, so a task
+   * moved away meanwhile is refused task-not-in-project before any binding is written. Absent (main's and a task's
+   * calls), nothing is scoped, as before. Any other value is invalid-input on `projectId`, never an unscoped call.
+   */
+  function portScope(projectId) {
+    if (projectId === undefined) return undefined
+    if (!nonblank(projectId)) invalid(WORKER.projectField)
+    return Object.freeze({ role: HOST.role.project, projectId })
+  }
+
   /** The card with `taskId` as the board is now, or undefined: the port's synchronous lookups by task. */
   const taskById = (taskId) => store.read().tasks.find((task) => task.id === taskId)
   /**
@@ -455,13 +467,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (!nonblank(taskId) || !nonblank(sessionId) || !nonblank(messageId)) invalid('messageId')
       return board.write((doc, at) => markBriefAdmitted(doc, { taskId, sessionId, messageId, at }))
     }),
-    check: portMethod(async ({ taskId, stepId }) => {
-      attachedDoc(store.read(), { taskId, stepId }, undefined, now())
+    check: portMethod(async ({ taskId, stepId, projectId }) => {
+      attachedDoc(store.read(), { taskId, stepId }, undefined, now(), portScope(projectId))
       return { ok: true }
     }),
-    attach: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId }) => {
+    attach: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId }) => {
       checkSessionId(sessionId)
-      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId })
+      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId }, portScope(projectId))
       return { ok: true, bindingId: done.bindingId }
     }),
     /**
@@ -470,9 +482,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * task learns nothing about another task's workers. The call's step must be the binding's own: a binding on a step
      * needs that step named on every call (owner, 2026-12-18), and a binding without one takes none (absent or null).
      */
-    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId }) => {
+    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId }) => {
       // Without a task id activeBindings would answer every task's bindings.
       if (typeof taskId !== 'string') invalid(WORKER.taskField)
+      const scope = portScope(projectId)
+      if (scope !== undefined) taskInScope(store.read(), taskId, WORKER.taskField, scope)
       checkSessionId(sessionId)
       const key = sessionKey({ targetId, endpointEpoch, sessionId })
       const binding = activeBindings(store.read(), taskId).find((item) => sessionKey(item) === key)
