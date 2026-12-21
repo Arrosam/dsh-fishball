@@ -45,7 +45,9 @@ const controlsIn = (root) => findAll([root], (n) => n.tag === 'button' || n.prop
 
 export function registerTbuiProjectPage() {
   caseTest('TBUI-PAGE-DT-01', 'state chip decision table and strip', 'A non-Default Project strip shows its icon avatar trigger, live Project name, a text state chip and Open Project session; the header renders no separate Change icon text button and no empty actions placeholder; the avatar has an accessible name and toggles the icon picker open and closed; the chip derives: archived wins over everything, starting -> Starting, start-failed -> Start failed, active+running -> Running, active+not-running -> Idle, active with running missing may show Active; state changes follow live frames', async (c) => {
-    const { tab } = await atPage(c, alpha.id)
+    // An open task in Alpha: main's board reaches Alpha's page through its row; Alpha's own Project-session board no
+    // longer offers Open Project session for Alpha itself (taskboard-child-persistence B1).
+    const { tab } = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, [openTaskIn(1, alpha)]) })
     const strip = () => headerScope(tab, alpha.name)
     const chip = () => projectStateChip(tab, alpha.name).map((n) => norm(textOf(n)))
     assert.ok(strip(), 'the Project header strip')

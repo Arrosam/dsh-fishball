@@ -6,7 +6,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { FIXTURE, HOME, V3 } from './view/constants.mjs'
 import { boardTab, session, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, openTaskIn, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, activate, archivedDisclosure, buttonsIn, containsShape, controlsIn, ensurePicker, findControls, iconShapesFromPicker, isDisabled, norm, parentMap, pressedOptions, projectEntryNode, projectStateChip, show, statusLines, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
 import { pulseCounts, pulseOf, tilesOf, tileIds, openCounts, zoneOf } from './view/board-readers.mjs'
 
@@ -55,10 +55,12 @@ async function homePage(c, frame, options = {}) {
   await tab.deliver(frame)
   return { tab, pageView }
 }
+// An open task in `p` lets main's board reach p's page through its row (taskboard-child-persistence B1: p's own
+// Project-session board never offers Open Project session for p itself, so the page must be p's place on main).
 async function projectPage(c, p, projects, options = {}) {
   const tab = await boardTab(c, { open: null, ...options })
   const pageView = installPageView(tab)
-  await tab.deliver(tbuiFrame([], projects))
+  await tab.deliver(tbuiFrame([openTaskIn(1, p)], projects))
   await tab.openProject(p.id)
   return { tab, pageView }
 }
@@ -124,7 +126,7 @@ export function registerTbuiSessionHome() {
     assert.ok(pageView.openCalls.length > opens, 'service was asked again')
     assertLookupFailure(tab, { label: 'service throw' })
     const bare = await boardTab(c, { open: null })
-    await bare.deliver(tbuiFrame([], [DEFAULT, alpha]))
+    await bare.deliver(tbuiFrame([openTaskIn(1, alpha)], [DEFAULT, alpha]))
     await bare.openProject(alpha.id)
     bare.answer(TBUI.route.session, () => ({ status: 200, json: { ok: true, projectId: alpha.id, sessionId: sid } }))
     const bareButton = findControls(bare, PATTERN.openSession).find((n) => n.tag === 'button')

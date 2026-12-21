@@ -121,7 +121,8 @@ function pageDom(w) {
 }
 // MOTION: `media` is what the page's matchMedia answers ((query) => boolean; the reduced-motion rows), when given.
 // SHARE R6: `dom` gives every drawn node a page element (pageDom) for the focus rows.
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false } = {}) {
+// `sidebarRight`: the right-sidebar controller DSH offers the page (default: a bare openTab/openResource stand-in).
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false, sidebarRight = { openTab() {}, openResource() {} } } = {}) {
   let mirror = null
   const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }], ...(dom ? { shimOptions: { commit: (tree, slotOf) => mirror.commit(tree, slotOf) } } : {}) })
   if (dom) mirror = pageDom(w)
@@ -146,7 +147,7 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
   Object.assign(w.services, {
-    [RIGHT_SIDEBAR.controller]: { openTab() {}, openResource() {} },
+    [RIGHT_SIDEBAR.controller]: sidebarRight,
     [RIGHT_SIDEBAR.tabs]: { register() { return () => {} } },
     [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
   })
