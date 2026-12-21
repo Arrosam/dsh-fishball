@@ -41,7 +41,7 @@
    area reaches past the glyph (touch) without moving the layout. */
 .fb-tree-twistie{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:10px;height:20px;margin-inline-end:2px;color:var(--dsw-alias-label-caption)}
 .fb-tree-twistie:not([data-fb-twistie="none"]){cursor:pointer}
-.fb-tree-twistie:not([data-fb-twistie="none"])::before{content:"";position:absolute;inset:-8px -6px -8px -10px}
+.fb-tree-twistie:not([data-fb-twistie="none"])::before{content:"";position:absolute;inset:-8px -8px -8px -10px}
 .fb-tree-twistie svg{transition:transform 150ms var(--ds-ease-in-out)}
 .fb-tree-twistie[data-fb-twistie="open"] svg{transform:rotate(90deg)}
 @media (hover:hover){.fb-tree-twistie:not([data-fb-twistie="none"]):hover{color:var(--dsw-alias-label-primary)}}
