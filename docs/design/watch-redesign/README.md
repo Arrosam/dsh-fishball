@@ -11,7 +11,7 @@ Status: **Owner approved (2026-12-20), with spike corrections below.** `split/WA
 >
 > **Current profile limitation:** Task Board ships no vetted source manifest, so no source can be selected yet; `slack:*` and `calendar:*` sources stay unavailable until their MCP servers and vetted read-only manifests exist.
 
-Clickable mockup: [index.html](index.html) · screenshots: [screens/](screens/) · this document is the complete plan.
+Clickable mockup: [index.html](index.html) · this document is the complete plan.
 
 ## 1. What the owner asked for
 
@@ -237,11 +237,7 @@ Today the owner does not create/edit tasks in the board UI; they tell Fishball i
 
 No new schedule/instruction/stop **input form** is added: the board is intentionally read-only for task editing (`dsh-fishball/docs/plugins/fishball-taskboard.md` §4), and duplicating field validation in the browser would create a second rule set. The chat/tool form remains the only writer. The mockup therefore shows the read-only detail panel, pause/resume/drop buttons, the quote-to-edit affordance and the chat reply state.
 
-Mockup: [index.html](index.html) (fixture-only, no build/worker/board). It is clickable: scenario stepper (Active → Reply found → Paused → Legacy), card/details panel toggle, Pause/Resume simulation, source/status indicators, and a project-page/chat split. Screenshots in [screens/](screens/):
-- [active-panel.png](screens/active-panel.png) — scheduling, instruction, stop condition, connected sources and silent recent checks.
-- [reply-found.png](screens/reply-found.png) — one reply bubble in the owning chat and the self-paused/stopped card; no bubbles for earlier empty checks.
-- [paused.png](screens/paused.png) — owner-paused state with Resume and no checks running.
-- [legacy-convert.png](screens/legacy-convert.png) — legacy Watch conversion path (old hook explanation, Convert in chat, Drop).
+Mockup: [index.html](index.html) (fixture-only, no build/worker/board). It is clickable: scenario stepper (Active → Reply found → Paused → Legacy), card/details panel toggle, Pause/Resume simulation, source/status indicators, and a project-page/chat split.
 
 Implementation scope/effort estimate (design only, no code on this branch): **9–14 engineer-days** — schema/migration + pure domain/compiler/tool validation ~2–3 days; Watch coordinator + DSH schedule integration + preset/tool root/notification binding ~4–6 days; owner UI status/detail/pause/resume ~2 days; fixture-based integration/host validation and migration tests ~1–3 days. Main uncertainty: proving MCP tool visibility/filtering and delivered-schedule metadata binding in the real DSH host (spike first), and building a vetted read-only allowlist for the actual Slack/calendar connectors installed in the profile.
 

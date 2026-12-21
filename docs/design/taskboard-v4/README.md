@@ -358,11 +358,10 @@ Open [index.html](index.html) from a local static server at `docs/design/`, beca
 
 | Screen | Shows |
 |---|---|
-| [home-project](screens/home-project.png) | Home (four numerals, zones) beside a Project page with the Watching lane and watch cards. *These screenshots predate the owner's final answers (hatched segment, Fired as in_progress); the live mockup is current.* |
-| [fired](screens/fired.png) | Scenario step 2: the release notice watch fired, its dependent unlocked, and the merged wake Fishball receives |
 | [send-back](screens/send-back.png) | Scenario step 4: a review sent back goes to In progress with the owner's reason |
 | [create](screens/create.png) | Fishball's create call: kind × status × hook and the host's answer (an explainer, not an owner form) |
-| [migration](screens/migration.png) | The v3.2 → v4 mapping applied to a sample board with M0–M7 |
+
+*These screenshots predate the owner's final answers (hatched segment, Fired as in_progress); the live mockup is current.*
 
 ## Open questions (answered 2026-12-09: see "Owner's final answers" at the top)
 
