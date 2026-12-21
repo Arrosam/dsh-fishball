@@ -256,3 +256,24 @@ oracle now ends "…need(s) you;" (the headline goes on with the streak); the en
 | TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake (its first repeat) carries "repeat 1" |
 | TBPF-ST-03 | procedure-flow | UC | (updated) the completed procedure's wake entry has a Why line and an option filing the review (awaiting_review), no fixed sentence |
 | TBO-BVA-13 / TBO-ST-12 (assertOneReopenWake) | owner-reopen, owner-action-delivery | EP | (updated) the reopen entry's options name taskboard_attach, watching and dropped, never awaiting_review |
+
+## Main-session appearance (the lead's requirements of 2026-12-21; design docs/design/main-session-appearance)
+
+The board's theme colour is the one fishball-page publishes on `<html>` as `--fishball-theme` (the main session's accent).
+The root's CSS binds `--fb-tb-theme: var(--fishball-theme)`; hover rules overlay `color-mix(in srgb, var(--fb-tb-theme,
+#EC0A6E) 30%, …)` on the button's own background. Retired: the theme from the Default Project's drawing colour (root
+`data-fishball-theme` and inline `--fb-tb-theme`) and the DeepSeek accent rule `[data-fishball-page-brand="deepseek"]`.
+Rendered rows publish the theme inline on `<html>` in Chromium ([view/theme-readers.mjs](<view/theme-readers.mjs>) `publishTheme`).
+
+| id | file | technique | case |
+|---|---|---|---|
+| MT-CSS-01 | main-theme | EP | the root's own rule declares `--fb-tb-theme: var(--fishball-theme)`, the only declaration of it |
+| MT-CSS-02 | main-theme | EP | every use of the theme is the 30% color-mix with the #EC0A6E fallback, in :hover rules declaring no content/border/outline/box-shadow and no pseudo-element; the tile's hover mixes it into its background |
+| MT-CSS-03 | main-theme | EP | every `--fb-tb-accent` is #EC0A6E; no page-brand / theme-attribute / DeepSeek rule in the sheets |
+| MT-ROOT-DT-01 | main-theme | DT | Default drawn mint / drawn without colour / undrawn, main and a Project session: no root theme attribute or inline theme/accent property |
+| MT-TILE-ST-01 | main-theme | EP, BVA, ST | light/dark, one mounted page: unpublished → magenta, blue, custom, #000000, #ffffff → unpublished; the tile inherits the published hex and hovers to it at 30% over its rest colour (fallback #EC0A6E, never the Default drawing) |
+| MT-AVATAR-ST-01 | main-theme | EP, BVA, ST | the same sequence on the header avatar: its own background stays, its hover layer is the theme at 30% alpha |
+| MT-REST-EP-01 | main-theme | EP | a published theme (and the retired deepseek page brand) recolours nothing at rest on Home or a Project page; `--fb-tb-accent` stays #EC0A6E |
+| TBUI-ICON-THEME-DT-01 (rewritten) | tbui-project-icon | DT, ST | was the Default colour seed on the root; now no root theme attribute or inline property for any Default colour, live frames included |
+| TBUI-ICON-HOVER-CSS-01 / -04 (updated) | tbui-project-icon | EP | the avatar hover gradient references `var(--fb-tb-theme, #EC0A6E)`; rendered with a published custom theme while Default is drawn mint |
+| PTE-EP-06 (updated) | project-tile-entry | EP | partitions are now published on `<html>` / unpublished (was set on / removed from the root), with a violet Default drawing as a distractor |

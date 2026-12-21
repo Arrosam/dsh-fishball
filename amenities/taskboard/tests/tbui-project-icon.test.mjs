@@ -1,9 +1,10 @@
 // Project self-drawn icon and colour on the Task board (docs/project-icon.md): drawn-icon rendering on the Home tile
 // seat, Project page folder rows and the Project header avatar; whitelist fallback for malicious/invalid data; palette
 // seat colours and glyph size; picker state with a drawn icon (the Project header avatar is the only icon-change entry:
-// no tile picker, overlay or session shortcut); the board theme colour from the Default Project; and the avatar hover
-// rule (no new element/pseudo content/border/outline/shadow, a 30% theme layer on its own background). The Home tile's
-// own hover face (a 30% theme background mix) is project-tile-entry PTE-EP-06.
+// no tile picker, overlay or session shortcut); the board root no longer derives a theme colour from the Default
+// Project (main-session appearance: the theme is the page's published --fishball-theme, main-theme.test.mjs); and the
+// avatar hover rule (no new element/pseudo content/border/outline/shadow, a 30% theme layer on its own background). The
+// Home tile's own hover face (a 30% theme background mix) is project-tile-entry PTE-EP-06.
 // Written from the requirements (boundary values, equivalence partitions, decision tables, state transitions), not
 // from client internals.
 import assert from 'node:assert/strict'
@@ -17,13 +18,14 @@ import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { activate, ensurePicker, headerIconTrigger, iconOptions, optionForIcon, parentMap, show, truthy, visibleIn } from './view/tbui-readers.mjs'
 import { tilesOf, tr } from './view/board-readers.mjs'
+import { MAIN_THEME, publishTheme, sheetRules, splitTop, subjectOf } from './view/theme-readers.mjs'
 
 // Contract data (docs/project-icon.md and the lead's requirements); test data only.
 const ICON = Object.freeze({
   hook: Object.freeze({
     seat: 'data-fishball-project-seat', avatar: 'data-fishball-project-avatar', drawn: 'data-fishball-drawn-icon',
     glyph: 'data-fishball-project-glyph', color: 'data-fishball-icon-color', current: 'data-fishball-icon-current',
-    theme: 'data-fishball-theme', themeVar: '--fb-tb-theme', mark: 'data-fbtest-mark',
+    mark: 'data-fbtest-mark',
     project: 'data-fishball-project',
   }),
   currentDrawn: 'drawn',
@@ -35,7 +37,6 @@ const ICON = Object.freeze({
     amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
     violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
   }),
-  defaultTheme: '#EC0A6E',
   tint: 0.3,
   seatPx: 30, seatGlyphPx: 20, avatarPx: 36, avatarGlyphPx: 24,
   maxShapes: 64,
@@ -157,10 +158,12 @@ const pressedIn = (options) => options.filter((n) => truthy(n.props['aria-presse
 const currentDrawn = (tab, root = tab.tree()) => visibleIn(tab, root).filter((n) => n.props?.[ICON.hook.current] === ICON.currentDrawn)
 
 const rootOf = (tab) => one(tab.byAttr(HOOK.root), 'board root')
-function assertTheme(tab, hex, label) {
+/** Main-session appearance: the root sets no theme of its own (no theme attribute, no inline theme property). */
+function assertNoRootTheme(tab, label) {
   const root = rootOf(tab)
-  assert.equal(String(root.props[ICON.hook.theme] ?? '').toLowerCase(), hex.toLowerCase(), label + ': root ' + ICON.hook.theme)
-  assert.equal(String(root.props.style?.[ICON.hook.themeVar] ?? '').toLowerCase(), hex.toLowerCase(), label + ': root inline ' + ICON.hook.themeVar)
+  assert.equal(root.props[MAIN_THEME.retired.themeAttr], undefined, label + ': root has no ' + MAIN_THEME.retired.themeAttr)
+  const inline = Object.keys(root.props.style ?? {}).filter((k) => [MAIN_THEME.boardVar, MAIN_THEME.pageVar].includes(k))
+  assert.deepEqual(inline, [], label + ': root sets no inline theme property')
 }
 
 // ---- Chromium readers ----
@@ -215,9 +218,10 @@ function markHoverChain(tab, node) {
 * Render, snapshot, force :hover on the target, snapshot again. The harness forcePseudo re-reads the document per call
  * (dropping earlier forced states), so only the hovered control itself is forced; the rule under test is its own :hover.
 */
-async function hoverDiff(tab, chain, theme = THEME.light) {
+async function hoverDiff(tab, chain, published, theme = THEME.light) {
   return inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
     const sel = (m) => '[' + ICON.hook.mark + '="' + m + '"]'
+    await publishTheme(page, published)
     const before = await page.evaluate(SNAP)
     await page.forcePseudo(sel(chain[0]), ['hover'])
     const afterHover = await page.evaluate(SNAP)
@@ -250,57 +254,25 @@ function assertOnlyImage(diff, label) {
 
 const byMark = (snap, m) => snap.find((s) => s.mark === m)
 
-// ---- Stylesheet readers (the generated board sheets) ----
-/** Flat list of {selector, decls} from CSS text, descending into at-rule blocks. */
-function cssRules(text) {
-  const out = []
-  let depth = 0; let start = 0; let prelude = ''
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (ch === '{') { if (depth === 0) { prelude = text.slice(start, i).trim(); start = i + 1 } depth++ }
-    else if (ch === '}') {
-      depth--
-      if (depth === 0) {
-        const body = text.slice(start, i)
-        if (prelude.startsWith('@')) out.push(...cssRules(body))
-        else out.push({ selector: prelude, decls: body })
-        start = i + 1
-      }
-    }
-  }
-  return out
-}
-/** Split a selector list / a selector at top level (outside parentheses). */
-function splitTop(text, sep) {
-  const parts = []; let depth = 0; let cur = ''
-  for (const ch of text) {
-    if (ch === '(') depth++
-    if (ch === ')') depth--
-    if (depth === 0 && sep.test(ch)) { parts.push(cur); cur = ''; continue }
-    cur += ch
-  }
-  parts.push(cur)
-  return parts.map((p) => p.trim()).filter(Boolean)
-}
-const subjectOf = (selector) => splitTop(selector, /[\s>+~]/).at(-1) ?? ''
-const declsOf = (decls) => Object.fromEntries(decls.split(';').map((d) => d.trim()).filter(Boolean).map((d) => { const at = d.indexOf(':'); return [d.slice(0, at).trim().toLowerCase(), d.slice(at + 1).trim()] }))
+// ---- Stylesheet readers (the generated board sheets: ./view/theme-readers.mjs) ----
 const classesOf = (node) => String(node?.props?.className ?? '').split(/\s+/).filter(Boolean)
 /** Rules whose subject (last compound) is a hovered element of one of the node's classes. */
 function hoverRules(tab, node) {
   const cls = classesOf(node)
-  const rules = tab.sheets().flatMap(cssRules)
+  const rules = sheetRules(tab)
   const hovered = (compound) => /:hover\b/.test(compound) && cls.some((c) => new RegExp('\\.' + c + '(?![\\w-])').test(compound))
   const own = []
   for (const r of rules) {
     for (const sel of splitTop(r.selector, /,/)) {
       // An :is()/:where() list subject such as :is(.a,.b):hover counts when one of its classes is ours.
-      if (hovered(subjectOf(sel))) own.push({ selector: sel, decls: declsOf(r.decls) })
+      if (hovered(subjectOf(sel))) own.push({ selector: sel, decls: r.decls })
     }
   }
   return own
 }
-// <themeColor> (docs/project-icon.md: the Default Project's seed, else #EC0A6E) is var(--fb-tb-theme), optionally with that fallback.
-const THEME_REF = String.raw`var\(\s*--fb-tb-theme\s*(?:,\s*` + ICON.defaultTheme + String.raw`\s*)?\)`
+// <themeColor> (main-session appearance): var(--fb-tb-theme, #EC0A6E). The root binds --fb-tb-theme to the page's published
+// --fishball-theme, so with nothing published the hover falls back to Fishball magenta through this fallback.
+const THEME_REF = String.raw`var\(\s*--fb-tb-theme\s*,\s*` + MAIN_THEME.fallback + String.raw`\s*\)`
 const TINT_STOP = String.raw`color-mix\(\s*in\s+srgb\s*,\s*` + THEME_REF + String.raw`\s+30%\s*,\s*transparent\s*\)`
 const TINT_RE = new RegExp(String.raw`linear-gradient\(\s*` + TINT_STOP + String.raw`\s*,\s*` + TINT_STOP + String.raw`\s*\)`, 'i')
 const FORBIDDEN_DECL = /^(content|border|border-.*|outline|outline-.*|box-shadow|background|background-color)$/
@@ -444,21 +416,26 @@ export function registerTbuiProjectIcon() {
     assert.equal(currentDrawn(tab).length, 0, 'no drawn current entry')
   })
 
-  caseTest('TBUI-ICON-THEME-DT-01', 'board theme colour from the Default Project colour', 'The board root carries data-fishball-theme and inline --fb-tb-theme equal to the seed of p_default iconColor (mint #009579, blue #3974ed, amber #d78017, violet #8756cb); with no Default colour (even when another Project is coloured) it is #EC0A6E; a live frame changing the Default colour updates both', async (c) => {
-    const rows = [...KEYS.map((k) => [{ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: k, iconRevision: 1 } }, ICON.palette[k][0], 'Default ' + k]),
-      [{}, ICON.defaultTheme, 'no colours'],
-      [{ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: null, iconRevision: 1 } }, ICON.defaultTheme, 'Default drawn without colour'],
-      [{ [alpha.id]: { drawnIcon: VALID, iconColor: 'violet', iconRevision: 1 } }, ICON.defaultTheme, 'only another Project coloured']]
-    for (const [icons, hex, label] of rows) {
+  // TBUI-ICON-THEME-DT-01 (rewritten for main-session appearance): was "root data-fishball-theme and inline --fb-tb-theme
+  // = seed of p_default's iconColor, else #EC0A6E". The Default Project's drawing no longer decides the theme: the board
+  // binds to the page's published --fishball-theme in CSS (main-theme.test.mjs), so the root carries neither.
+  caseTest('TBUI-ICON-THEME-DT-01', 'the Default Project colour sets no board theme', 'DT over the Default Project drawing colour (mint, blue, amber, violet | drawn without colour | no colours | only another Project coloured), on Home and on a Project page: the board root carries no data-fishball-theme attribute and no inline --fb-tb-theme / --fishball-theme; ST: live frames changing the Default colour (none -> amber -> cleared) keep the root free of both', async (c) => {
+    const rows = [...KEYS.map((k) => [{ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: k, iconRevision: 1 } }, 'Default ' + k]),
+      [{}, 'no colours'],
+      [{ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: null, iconRevision: 1 } }, 'Default drawn without colour'],
+      [{ [alpha.id]: { drawnIcon: VALID, iconColor: 'violet', iconRevision: 1 } }, 'only another Project coloured']]
+    for (const [icons, label] of rows) {
       const { tab } = await onHome(c, icons)
-      assertTheme(tab, hex, label)
+      assertNoRootTheme(tab, label + ' (Home)')
+      await tab.openProject(alpha.id)
+      assertNoRootTheme(tab, label + ' (Project page)')
     }
     const { tab } = await onHome(c, {})
-    assertTheme(tab, ICON.defaultTheme, 'live start')
+    assertNoRootTheme(tab, 'live start')
     await tab.deliver(iconFrame({ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: 'amber', iconRevision: 1 } }, { revision: 2 }))
-    assertTheme(tab, ICON.palette.amber[0], 'live amber')
+    assertNoRootTheme(tab, 'live amber')
     await tab.deliver(iconFrame({ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: null, iconRevision: 2 } }, { revision: 3 }))
-    assertTheme(tab, ICON.defaultTheme, 'live colour cleared')
+    assertNoRootTheme(tab, 'live colour cleared')
   })
 
   caseTest('TBUI-ICON-HOVER-01', 'hover draws no new element', '(rewritten: the tile icon-change button and session shortcut are retired) Mouse-entering the Home Project tile (the one whole-card button) and the Project header avatar leaves the drawn element count unchanged', async (c) => {
@@ -518,11 +495,12 @@ export function registerTbuiProjectIcon() {
     assert.deepEqual(errors, [], 'palette and size mismatches')
   })
 
-  // Hover rows run with Default mint so the tint must follow --fb-tb-theme, not a fixed magenta.
+  // Hover rows run with Default drawn mint while the page publishes a custom theme (main-session appearance), so the
+  // tint must follow the published --fishball-theme: neither a fixed magenta nor the Default Project's drawing colour.
   const HOVER_ICONS = Object.freeze({ [TBUI.defaultId]: { drawnIcon: VALID, iconColor: 'mint', iconRevision: 1 }, [alpha.id]: { drawnIcon: VALID, iconColor: 'violet', iconRevision: 1 } })
-  const THEME_HEX = ICON.palette.mint[0]
+  const THEME_HEX = '#0891b2'
 
-  caseTest('TBUI-ICON-HOVER-CSS-01', 'generated avatar hover rule only layers the 30% theme gradient', '(narrowed: the tile session shortcut and icon-change overlay are retired; the tile\'s own hover face is project-tile-entry PTE-EP-06) In the generated board stylesheet, the :hover rules whose subject is the Project header avatar declare background-image: linear-gradient(color-mix(in srgb, var(--fb-tb-theme) 30%, transparent) x2) and nothing else (no content, border, outline, box-shadow, background or background-color); no ::before/::after rule is tied to its hover', async (c) => {
+  caseTest('TBUI-ICON-HOVER-CSS-01', 'generated avatar hover rule only layers the 30% theme gradient', '(narrowed: the tile session shortcut and icon-change overlay are retired; the tile\'s own hover face is project-tile-entry PTE-EP-06) In the generated board stylesheet, the :hover rules whose subject is the Project header avatar declare background-image: linear-gradient(color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, transparent) x2) and nothing else (no content, border, outline, box-shadow, background or background-color); no ::before/::after rule is tied to its hover', async (c) => {
     const { tab } = await onHome(c, HOVER_ICONS)
     await tab.openProject(alpha.id)
     const own = hoverRules(tab, avatar(tab, alpha.id, 'css'))
@@ -536,10 +514,10 @@ export function registerTbuiProjectIcon() {
     assert.deepEqual(errors, [], 'hover stylesheet rule violations')
   })
 
-  tr('TBUI-ICON-HOVER-04', 'hovering the Project header avatar tints only its own background', 'Rendered with :hover forced on the 36px header avatar (coloured): no element/border/outline/box-shadow/background-color/pseudo change anywhere; its palette background-color stays and a 30% theme gradient is layered on it; nothing else changes on it', async (c) => {
+  tr('TBUI-ICON-HOVER-04', 'hovering the Project header avatar tints only its own background', 'Rendered with :hover forced on the 36px header avatar (coloured; Default drawn mint, the page publishing --fishball-theme ' + THEME_HEX + ' on <html>): no element/border/outline/box-shadow/background-color/pseudo change anywhere; its palette background-color stays and a 30% gradient of the published theme is layered on it; nothing else changes on it', async (c) => {
     const { tab } = await onHome(c, HOVER_ICONS)
     await tab.openProject(alpha.id)
-    const diff = await hoverDiff(tab, markHoverChain(tab, avatar(tab, alpha.id, 'hover')))
+    const diff = await hoverDiff(tab, markHoverChain(tab, avatar(tab, alpha.id, 'hover')), THEME_HEX)
     assertHoverClean(diff, 'avatar')
     const a = byMark(diff.after, 'hover-target')
     assertColor(a['background-color'], ICON.palette.violet[1], 1, 'avatar keeps its palette surface on hover')
