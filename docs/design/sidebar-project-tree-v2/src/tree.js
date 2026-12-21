@@ -7,11 +7,13 @@
  * Data is mock (src/scenes.js).
  *
  * The scheme: the whole tree is drawn in place. Every child hangs from its parent by a line that drops from
- * the parent's open triangle, so a row's parent is where its line comes from; each level below the third
- * steps in less than the one above it, so a deep name keeps its width. Each row's activity sits in one
- * column at the right edge: a spinner while it runs, an amber word while it waits for the owner, a green
- * (red after a failed run) dot and a bold name while a reply is unread, else the time of the branch's
- * latest message (the key its siblings are sorted by). A folded branch carries what it hides in the same column.
+ * under the parent's open triangle and turns into the child, so a row's parent is where its line comes from.
+ * One indent step serves the whole tree on screen, sized so the deepest name never gives up more than 36px.
+ * Each session's own state sits in a status lane at the start of every row (DSH's leading status cell): a
+ * spinner while it runs, amber while it waits for the owner, green (red after a failed run) with a bold name
+ * while a reply is unread. The right edge shows the time of the branch's latest message (the key its siblings
+ * are sorted by; dimmed when that message is a visible descendant's), or DSH's waiting word; a folded branch
+ * shows there what it hides.
  */
 (() => {
   'use strict'
@@ -31,11 +33,17 @@
      * Row geometry: start padding, the status lane (DSH's leading status cell, the same column at every level),
      * the triangle column (a parent's line drops from its centre) and the gap after it.
      */
-    padPx: 4, lanePx: 12, laneGapPx: 0, twistiePx: 10, twistieGapPx: 2, triPx: 10, dropInsetPx: 2,
+    padPx: 4, lanePx: 12, laneGapPx: 0, twistiePx: 10, twistieGapPx: 2,
+    /**
+     * The triangle at DSH's own tree size (it overflows its 10px column evenly); its visible left edge sits about
+     * 3px into the column. A parent's line drops 3px into its column, under the triangle's left half, and a hook
+     * ends 1px short of a triangle, so even a 5px step leaves every hook a 4px corner.
+     */
+    triPx: 14, triEdgePx: 3, dropInsetPx: 3,
     /** Rows are 36px with a 2px gap (fishball-page's rows); lines run through the gap. */
     rowPx: 36, gapPx: 2, elbowRadiusPx: 6, elbowEndGapPx: 2,
     /** Icon seat: a palette tile, or a bare glyph centred in it. */
-    seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, lightPx: 10, spinPx: 12, rollSpinPx: 12, panelIconPx: 16, railIconPx: 18, chevronPx: 14,
+    seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, lightPx: 10, spinPx: 14, rollSpinPx: 12, panelIconPx: 16, railIconPx: 18, chevronPx: 14,
     /** A session counts as recently active for this long after its last message. */
     activeWindowMs: 24 * 60 * 60 * 1000,
     /** Mock stand-in for DSH acknowledging an opened session once its content is on screen. */
@@ -269,7 +277,7 @@
     if (t >= startOfDay(state.now, TREE.weekdayDays)) return fmt({ weekday: 'short' })
     return fmt(new Date(t).getFullYear() === new Date(state.now).getFullYear() ? { month: 'numeric', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' })
   }
-  const timeOf = (t) => (t === null || t === undefined ? null : h('time', { className: 'fb-tree-time', dateTime: new Date(t).toISOString(), 'data-fishball-session-time': '' }, activityLabel(t)))
+  const timeOf = (t, inherited = false) => (t === null || t === undefined ? null : h('time', { className: 'fb-tree-time', dateTime: new Date(t).toISOString(), 'data-fishball-session-time': '', 'data-fb-time': inherited ? 'inherited' : undefined }, activityLabel(t)))
 
   // ------------------------------------------------------------------------------------------- icons
   const presetOf = (key) => (Object.hasOwn(TREE.presets, key) ? key : TREE.defaultPreset)
@@ -298,7 +306,8 @@
       h('path', { d: TREE.fish.body, fill: 'currentColor' }), h('path', { d: TREE.fish.eye, fill: seed }))
   }
   const mainIcon = (seat, glyph) => { const drawn = drawnIconOf(state.main); return h('span', { className: 'fb-tree-face' }, drawn ? DrawnIcon({ icon: drawn, size: drawn.color ? seat : glyph }) : fish(glyph)) }
-  const seatOf = (face, size = TREE.seatPx, badge = null) => h('span', { className: 'fishball-session-icon fb-tree-seat', 'aria-hidden': 'true', style: { width: size, height: size } }, face, badge)
+  /** The icon seat; a rail badge sits on its corner and the face is cut around it (src/tree.css), so no ring is painted behind it. */
+  const seatOf = (face, size = TREE.seatPx, badge = null) => h('span', { className: 'fishball-session-icon fb-tree-seat', 'aria-hidden': 'true', style: { width: size, height: size }, 'data-fb-badge': badge ? badge.dataset.state : undefined }, face, badge)
 
   // ------------------------------------------------------------------------------------------- actions
   function ack(target) {
@@ -371,7 +380,6 @@
   const indentOf = (level) => level * step
   /** Where a row's own content starts, and where the line of a parent at that level drops (its triangle's centre). */
   const startOf = (level) => TREE.padPx + TREE.lanePx + TREE.laneGapPx + indentOf(level)
-  // The line drops near the triangle column's start, so a step as fine as 4px still leaves the hook a corner.
   const dropOf = (level) => startOf(level) + TREE.dropInsetPx
   /**
    * A row's lines, as DSH-free spans in its own box: the lines of ancestors that still have siblings below
@@ -388,8 +396,9 @@
     }
     if (row.level > 0) {
       const x = dropOf(row.level - 1)
-      const end = startOf(row.level) + (row.has ? 0 : TREE.twistiePx + TREE.twistieGapPx) - TREE.elbowEndGapPx
-      out.push(h('span', { className: 'fb-tree-hook', style: { left: x, top: -half, height: mid + half, width: end - x } }))
+      // Into the triangle's edge when the child has children, else across the empty triangle column to its icon.
+      const end = startOf(row.level) + (row.has ? TREE.triEdgePx - 1 : TREE.twistiePx + TREE.twistieGapPx - TREE.elbowEndGapPx)
+      out.push(h('span', { className: 'fb-tree-hook', style: { left: x, top: -half, height: mid + half, width: end - x, borderEndStartRadius: Math.min(TREE.elbowRadiusPx, end - x) + 'px' } }))
       if (!row.last) out.push(h('span', { className: 'fb-tree-line', style: { left: x, top: mid, bottom: -half } }))
     }
     if (row.open) out.push(h('span', { className: 'fb-tree-line', 'data-fb-line': 'own', style: { left: dropOf(row.level), top: mid + TREE.triPx / 2, bottom: -half } }))
@@ -415,7 +424,11 @@
       if (held.asks > 0) parts.push(h('span', { className: 'fb-tree-held', 'data-state': held.tone }, h('span', { className: 'fb-tree-held-dot' }), String(held.asks)))
     }
     if (ownSignal(p) === 'warning') parts.push(h('span', { className: 'fb-tree-wait' }, TEXT.waiting[p.status.pendingInteraction] ?? TEXT.waiting.approval))
-    else parts.push(timeOf(row && row.has ? m.latest(row.id) : p.at))
+    else {
+      const t = row && row.has ? m.latest(row.id) : p.at
+      // An open row whose branch time is a visible descendant's message dims it: the row that got it shows it in full.
+      parts.push(timeOf(t, row && row.open && t !== p.at))
+    }
     return h('span', { className: 'fb-tree-activity' }, parts)
   }
   /** The words a screen reader hears for a row's activity (the row shows only marks). */
@@ -439,6 +452,7 @@
     const word = live || grouping ? undefined : p.projectSessionStatus
     const unread = live && Boolean(p.status?.completionUnread)
     const twistie = row.has ? (row.open ? 'open' : 'closed') : 'none'
+    const held = row.has && !row.open ? m.inside(row.id) : null
     const path = [...m.ancestors(row.id), row.id].map((id) => m.project(id).name).join(' / ')
     const words = live || grouping ? activityText(p, m, row) : ''
     const node = h('li', {
@@ -448,6 +462,7 @@
       'data-fishball-session-kind': 'project', 'data-fishball-project': row.id, 'data-fishball-session': p.projectSessionId,
       'data-fishball-session-state': word, 'data-fb-level': row.level, 'data-fb-unread': unread ? '' : undefined,
       'data-fb-current-inside': row.has && !row.open && m.currentInside(row.id) ? '' : undefined,
+      'data-fb-held': held && (held.running > 0 || held.asks > 0) ? '' : undefined,
       style: { '--fb-start': startOf(row.level) + 'px' }, onClick: () => (grouping ? toggle(row.id) : open(row.id)),
     },
       linesOf(row),

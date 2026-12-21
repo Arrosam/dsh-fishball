@@ -401,14 +401,14 @@ body[data-ds-dark-theme] .fishball-page-drawn-tone-violet{--fishball-page-drawn-
 /* A disabled row has no hover (the real rule's :not(:disabled) cannot see a treeitem's aria-disabled). */
 .fishball-session[aria-disabled="true"]:hover{background:var(--fb-row-bg)}
 
-/* Rows: [triangle 10][2][seat 20][8][name][8][activity]; the row's start padding is its level's indent (set inline).
-   Rows keep fishball-page's 36px height and 2px gap: the lines are placed for exactly that. */
+/* Rows: [status lane 12][indent][triangle 10][2][seat 20][8][name][8][time]; the row's start padding is the lane plus
+   its level's indent (set inline). Rows keep fishball-page's 36px height and 2px gap: the lines are placed for that. */
 .fb-tree{container-type:inline-size;scrollbar-gutter:stable}
 .fishball-sessions[data-fishball-sessions="list"] .fishball-sessions-main{padding-inline-end:var(--dsh-scrollbar-width,5px)}
 .fb-tree-row{position:relative;gap:0;height:36px;padding-inline-start:var(--fb-start,8px)}
 .fishball-sessions-main>.fb-tree-row{padding-inline-start:var(--fb-start,8px)}
 
-/* The lines: each child hangs from its parent's line, which drops from the parent's open triangle. One
+/* The lines: each child hangs from its parent's line, which drops from under the parent's open triangle. One
    neutral stroke for every level (a Project's colour marks identity only, project-icon.md). */
 .fb-tree-lines{position:absolute;inset:0;pointer-events:none}
 .fb-tree-line{position:absolute;width:0;border-inline-start:1px solid var(--fb-line)}
@@ -417,12 +417,15 @@ body[data-ds-dark-theme] .fishball-page-drawn-tone-violet{--fishball-page-drawn-
 /* The status lane: DSH's leading status cell (StateDot), at the row's start for every level, so one glance down
    the column finds every session that runs, waits for the owner or holds an unread reply. */
 .fb-tree-lane{position:absolute;inset-inline-start:4px;top:0;bottom:0;width:12px;display:inline-flex;align-items:center;justify-content:center;pointer-events:none}
-/* The running spinner one label step darker than DSH's default, so it reads at the weight of the dots beside it. */
-.fb-tree-lane [data-state="ongoing"]{color:var(--dsw-alias-label-secondary)}
+/* Running reads as a solid mark: DSH's loader with a heavier stroke in the secondary label colour (DSH's own is a
+   1px ring in the tertiary one, which reads as an empty circle beside the dots). Custom properties marked
+   important outrank the ones StateDot writes inline. */
+.fb-tree-lane [data-state="ongoing"],.fb-tree-held-run [data-state="ongoing"]{color:var(--dsw-alias-label-secondary);--dsh-state-dot-stroke:2px!important;--dsh-state-dot-inset:1px!important}
 
 /* Triangle: DSH's tree triangle (dsh-client-ui-workspace), caption grey, a quarter turn when open. Its hit
    area reaches past the glyph (touch) without moving the layout. */
-.fb-tree-twistie{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:10px;height:20px;margin-inline-end:2px;color:var(--dsw-alias-label-caption)}
+.fb-tree-twistie{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:10px;height:20px;margin-inline-end:2px;color:var(--dsw-alias-label-tertiary)}
+.fb-tree-twistie svg{flex:none}
 .fb-tree-twistie:not([data-fb-twistie="none"]){cursor:pointer}
 .fb-tree-twistie:not([data-fb-twistie="none"])::before{content:"";position:absolute;inset:-8px -8px -8px -10px}
 .fb-tree-twistie svg{transition:transform 150ms var(--ds-ease-in-out)}
@@ -437,12 +440,14 @@ body[data-ds-dark-theme] .fishball-page-drawn-tone-violet{--fishball-page-drawn-
 .fb-tree-face{display:inline-flex;align-items:center;justify-content:center;line-height:0}
 .fb-tree-face.fb-tree-fade{animation:fb-brand-fade 180ms ease-out}
 
-/* Unread: the name in bold, beside the green dot in the activity column. */
+/* Unread: the name in bold, with the green dot in the status lane. */
 .fb-tree-row[data-fb-unread] .fishball-session-name{font-weight:600}
 
-/* The activity column, flush with the right edge for every level. */
+/* The right edge, flush for every level: the branch's time, DSH's waiting word, or what a folded branch hides. */
 .fb-tree-activity{flex:none;display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.fb-tree-row[data-fb-unread] .fb-tree-time{color:var(--dsw-alias-label-primary);font-weight:600}
+.fb-tree-row[data-fb-unread] .fb-tree-time:not([data-fb-time="inherited"]){color:var(--dsw-alias-label-primary);font-weight:600}
+/* A time that is a visible descendant's message (an open row) steps back, so the row that got it stands out. */
+.fb-tree-time[data-fb-time="inherited"]{color:var(--dsw-alias-label-caption)}
 .fb-tree-wait{color:var(--dsw-alias-state-warn-primary);font-weight:600}
 .fishball-session[aria-current="true"] .fb-tree-activity{color:inherit}
 /* What a folded branch hides: a spinner while a hidden session runs, and how many hidden sessions ask for the owner. */
@@ -455,10 +460,17 @@ body[data-ds-dark-theme] .fishball-page-drawn-tone-violet{--fishball-page-drawn-
 
 /* Rail: the corner badge of each icon (the rail has no activity column); a top-level icon whose branch holds
    the conversation on screen wears DSH's selected-row fill. */
-.fb-tree-badge{position:absolute;top:-4px;right:-5px;display:inline-flex;line-height:0;border-radius:50%;background:var(--dsw-specific-sidebar-fill);padding:1px}
+.fb-tree-badge{position:absolute;top:-4px;right:-5px;display:inline-flex;line-height:0}
+/* The face is cut around the badge, so nothing is painted behind it on any row fill. Seat 24px; the badge's centre
+   sits at (24, 1) for a dot and (23, 2) for the spinner. */
+.fishball-sessions[data-fishball-sessions="rail"] .fb-tree-face{width:24px;height:24px}
+.fb-tree-seat[data-fb-badge] .fb-tree-face{-webkit-mask:radial-gradient(circle at 24px 1px,transparent 6.5px,#000 7px);mask:radial-gradient(circle at 24px 1px,transparent 6.5px,#000 7px)}
+.fb-tree-seat[data-fb-badge="ongoing"] .fb-tree-face{-webkit-mask:radial-gradient(circle at 23px 2px,transparent 7.5px,#000 8px);mask:radial-gradient(circle at 23px 2px,transparent 7.5px,#000 8px)}
 .fishball-sessions[data-fishball-sessions="rail"] .fishball-session[data-fb-current-inside]:not([aria-current="true"]){--fb-row-bg:var(--dsw-alias-interactive-bg-hover)}
 
-/* Very narrow lists: the time yields before the name does; every mark stays. */
+/* Narrow lists: the time yields before the name does, first on a folded row that shows what it hides (240px
+   sidebars), then on every row; every mark stays. */
+@container (max-width:230px){.fb-tree-row[data-fb-held] .fb-tree-time{display:none}}
 @container (max-width:200px){.fb-tree-row .fb-tree-time{display:none}}
 
 @media (prefers-reduced-motion:reduce){.fb-tree-twistie svg{transition:none}.fb-tree-face.fb-tree-fade{animation:none}}
@@ -468,7 +480,6 @@ body[data-ds-dark-theme] .fishball-page-drawn-tone-violet{--fishball-page-drawn-
 .fb-mock-title{display:flex;align-items:center;gap:8px;height:52px;flex:none;padding:0 20px;font:var(--dsw-font-s-strong-14);color:var(--dsw-alias-label-primary)}
 [data-sidebar-drawer] .fb-mock-title{padding-left:56px}
 .fb-mock-composer{box-sizing:border-box;align-self:center;width:calc(100% - 48px);max-width:720px;min-height:100px;margin:auto 24px 20px;padding:14px 16px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-soft);font:var(--dsw-font-s-14);color:var(--dsw-alias-label-tertiary)}
-
 </style>
 </head>
 <body>
@@ -656,7 +667,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
     ['p_market', '插件市场', 'p_plugins', 'folder', 30 * HOUR],
     ['p_cli', '命令行', 'p_plugins', 'folder', 6 * DAY],
     ['p_desktop', '桌面版发布', null, 'rocket', 15],
-    ['p_docs', '文档站', null, 'book', 2 * DAY, { color: 'amber' }],
+    ['p_docs', '文档站', null, 'book', 2 * DAY, { color: 'mint' }],
     ['p_design', '设计稿', null, 'folder', 40, { drawn: 'plane', color: 'violet' }],
     ['p_garden', '花园日志', null, 'folder', 8 * DAY, { drawn: 'sprout' }],
     ['p_lab', '实验室', null, 'flask', 12 * DAY],
@@ -686,19 +697,30 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
   /** The hot item of the float pair: a new message lands in 隧道, three levels down in a folded branch. */
   const floatBase = { p_runtime: { ago: 70 }, p_bridge: { ago: 75 }, p_desktop: { ago: 25 }, p_design: { ago: 45 } }
   /**
+   * The folding pair: 运行时 and 连接器 hold nothing active, so they fold; DSH 插件 stays open for its running
+   * 插件市场, Fishball Core for the conversation on screen (任务板).
+   */
+  const foldBase = {
+    p_runtime: { ago: 2 * DAY }, p_bridge: { ago: 2 * DAY + 20 }, p_wake: { ago: 3 * DAY }, p_replay: { ago: 4 * DAY }, p_stream: { ago: 2 * DAY + 40 },
+    p_board: { ago: 35 }, p_market: { ago: 5, ...running }, p_design: { ago: 5 * HOUR },
+  }
+  /** The signal set, timed so every kind of mark sits in the first rows: each top-level branch is newer than the next. */
+  const signalBase = {
+    p_design: { ago: 2, status: { completionUnread: true, completionFailed: true } }, p_desktop: { ago: 3, status: { pendingInteraction: 'approval' } },
+    p_market: { ago: 4, ...unread }, p_cli: { ago: 5, ...running }, p_wake: { ago: 6, ...unread }, p_bridge: { ago: 8, ...running },
+  }
+  /**
    * Review scenes; each id is also a URL parameter (frame.html?scene=id). DSH never shows the unread
    * reminder on the session on screen, so an unread row is always another one.
    */
   const SCENES = [
     { id: 'shallow', label: '浅层', projects: forest(1, { p_design: { ago: 6, ...unread }, p_market: running, p_lab: { projectSessionStatus: 'starting' } }), current: { kind: 'main' } },
     { id: 'medium', label: '中层', projects: forest(3, { p_wake: { ago: 2, ...unread }, p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
+    { id: 'deep5', label: '五层', projects: forest(4, { p_retry: { ago: 4, ...unread }, p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
     { id: 'deep', label: '深层', projects: forest(7, { p_backoff: { ago: 8, ...unread }, p_window: { ago: 1, ...running }, p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
-    { id: 'signal', label: '信号', projects: forest(3, {
-      p_bridge: running, p_wake: { ago: 3, ...unread }, p_design: { ago: 4, status: { completionUnread: true, completionFailed: true } },
-      p_desktop: { ago: 7, status: { pendingInteraction: 'approval' } }, p_market: { ago: 12, ...unread }, p_cli: running,
-    }), current: { kind: 'project', id: 'p_board' }, main: { status: { completionUnread: true } }, expand: { p_plugins: false } },
-    { id: 'collapsed', label: '自动折叠', projects: forest(3, { p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
-    { id: 'expanded', label: '手动展开', projects: forest(3, { p_bridge: running }), current: { kind: 'project', id: 'p_board' }, expand: { p_connector: true, p_plugins: true } },
+    { id: 'signal', label: '信号', projects: forest(3, signalBase), current: { kind: 'project', id: 'p_board' }, main: { status: { completionUnread: true } }, expand: { p_plugins: false } },
+    { id: 'collapsed', label: '自动折叠', projects: forest(3, foldBase), current: { kind: 'project', id: 'p_board' } },
+    { id: 'expanded', label: '手动展开', projects: forest(3, foldBase), current: { kind: 'project', id: 'p_board' }, expand: { p_connector: true } },
     { id: 'float-before', label: '上浮前', projects: forest(3, floatBase), current: { kind: 'main' } },
     { id: 'float-after', label: '上浮后', projects: forest(3, { ...floatBase, p_tunnel: { ago: 0, ...unread } }), current: { kind: 'main' } },
     { id: 'icons', label: '图标', projects: forest(0, { p_design: { ago: 2 }, p_garden: { ago: 3 }, p_docs: { ago: 4 }, p_desktop: { ago: 6 } }), current: { kind: 'main' } },
@@ -710,8 +732,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
     { id: 't_lab', name: '测试机', state: 'failed', sessions: [] },
   ]
   window.MOCK = Object.freeze({ NOW, MINUTE, MAIN, DRAWINGS, SCENES, TARGETS })
-})()
-</script>
+})()</script>
 <script>
 /**
  * Sidebar Project tree mockup, scheme 2 “hanging lines” (design only, never product code).
@@ -722,11 +743,13 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
  * Data is mock (src/scenes.js).
  *
  * The scheme: the whole tree is drawn in place. Every child hangs from its parent by a line that drops from
- * the parent's open triangle, so a row's parent is where its line comes from; each level below the third
- * steps in less than the one above it, so a deep name keeps its width. Each row's activity sits in one
- * column at the right edge: a spinner while it runs, an amber word while it waits for the owner, a green
- * (red after a failed run) dot and a bold name while a reply is unread, else the time of the branch's
- * latest message (the key its siblings are sorted by). A folded branch carries what it hides in the same column.
+ * under the parent's open triangle and turns into the child, so a row's parent is where its line comes from.
+ * One indent step serves the whole tree on screen, sized so the deepest name never gives up more than 36px.
+ * Each session's own state sits in a status lane at the start of every row (DSH's leading status cell): a
+ * spinner while it runs, amber while it waits for the owner, green (red after a failed run) with a bold name
+ * while a reply is unread. The right edge shows the time of the branch's latest message (the key its siblings
+ * are sorted by; dimmed when that message is a visible descendant's), or DSH's waiting word; a folded branch
+ * shows there what it hides.
  */
 (() => {
   'use strict'
@@ -746,11 +769,17 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
      * Row geometry: start padding, the status lane (DSH's leading status cell, the same column at every level),
      * the triangle column (a parent's line drops from its centre) and the gap after it.
      */
-    padPx: 4, lanePx: 12, laneGapPx: 0, twistiePx: 10, twistieGapPx: 2, triPx: 10, dropInsetPx: 2,
+    padPx: 4, lanePx: 12, laneGapPx: 0, twistiePx: 10, twistieGapPx: 2,
+    /**
+     * The triangle at DSH's own tree size (it overflows its 10px column evenly); its visible left edge sits about
+     * 3px into the column. A parent's line drops 3px into its column, under the triangle's left half, and a hook
+     * ends 1px short of a triangle, so even a 5px step leaves every hook a 4px corner.
+     */
+    triPx: 14, triEdgePx: 3, dropInsetPx: 3,
     /** Rows are 36px with a 2px gap (fishball-page's rows); lines run through the gap. */
     rowPx: 36, gapPx: 2, elbowRadiusPx: 6, elbowEndGapPx: 2,
     /** Icon seat: a palette tile, or a bare glyph centred in it. */
-    seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, lightPx: 10, spinPx: 12, rollSpinPx: 12, panelIconPx: 16, railIconPx: 18, chevronPx: 14,
+    seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, lightPx: 10, spinPx: 14, rollSpinPx: 12, panelIconPx: 16, railIconPx: 18, chevronPx: 14,
     /** A session counts as recently active for this long after its last message. */
     activeWindowMs: 24 * 60 * 60 * 1000,
     /** Mock stand-in for DSH acknowledging an opened session once its content is on screen. */
@@ -984,7 +1013,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
     if (t >= startOfDay(state.now, TREE.weekdayDays)) return fmt({ weekday: 'short' })
     return fmt(new Date(t).getFullYear() === new Date(state.now).getFullYear() ? { month: 'numeric', day: 'numeric' } : { year: 'numeric', month: 'numeric', day: 'numeric' })
   }
-  const timeOf = (t) => (t === null || t === undefined ? null : h('time', { className: 'fb-tree-time', dateTime: new Date(t).toISOString(), 'data-fishball-session-time': '' }, activityLabel(t)))
+  const timeOf = (t, inherited = false) => (t === null || t === undefined ? null : h('time', { className: 'fb-tree-time', dateTime: new Date(t).toISOString(), 'data-fishball-session-time': '', 'data-fb-time': inherited ? 'inherited' : undefined }, activityLabel(t)))
 
   // ------------------------------------------------------------------------------------------- icons
   const presetOf = (key) => (Object.hasOwn(TREE.presets, key) ? key : TREE.defaultPreset)
@@ -1013,7 +1042,8 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
       h('path', { d: TREE.fish.body, fill: 'currentColor' }), h('path', { d: TREE.fish.eye, fill: seed }))
   }
   const mainIcon = (seat, glyph) => { const drawn = drawnIconOf(state.main); return h('span', { className: 'fb-tree-face' }, drawn ? DrawnIcon({ icon: drawn, size: drawn.color ? seat : glyph }) : fish(glyph)) }
-  const seatOf = (face, size = TREE.seatPx, badge = null) => h('span', { className: 'fishball-session-icon fb-tree-seat', 'aria-hidden': 'true', style: { width: size, height: size } }, face, badge)
+  /** The icon seat; a rail badge sits on its corner and the face is cut around it (src/tree.css), so no ring is painted behind it. */
+  const seatOf = (face, size = TREE.seatPx, badge = null) => h('span', { className: 'fishball-session-icon fb-tree-seat', 'aria-hidden': 'true', style: { width: size, height: size }, 'data-fb-badge': badge ? badge.dataset.state : undefined }, face, badge)
 
   // ------------------------------------------------------------------------------------------- actions
   function ack(target) {
@@ -1086,7 +1116,6 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
   const indentOf = (level) => level * step
   /** Where a row's own content starts, and where the line of a parent at that level drops (its triangle's centre). */
   const startOf = (level) => TREE.padPx + TREE.lanePx + TREE.laneGapPx + indentOf(level)
-  // The line drops near the triangle column's start, so a step as fine as 4px still leaves the hook a corner.
   const dropOf = (level) => startOf(level) + TREE.dropInsetPx
   /**
    * A row's lines, as DSH-free spans in its own box: the lines of ancestors that still have siblings below
@@ -1103,8 +1132,9 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
     }
     if (row.level > 0) {
       const x = dropOf(row.level - 1)
-      const end = startOf(row.level) + (row.has ? 0 : TREE.twistiePx + TREE.twistieGapPx) - TREE.elbowEndGapPx
-      out.push(h('span', { className: 'fb-tree-hook', style: { left: x, top: -half, height: mid + half, width: end - x } }))
+      // Into the triangle's edge when the child has children, else across the empty triangle column to its icon.
+      const end = startOf(row.level) + (row.has ? TREE.triEdgePx - 1 : TREE.twistiePx + TREE.twistieGapPx - TREE.elbowEndGapPx)
+      out.push(h('span', { className: 'fb-tree-hook', style: { left: x, top: -half, height: mid + half, width: end - x, borderEndStartRadius: Math.min(TREE.elbowRadiusPx, end - x) + 'px' } }))
       if (!row.last) out.push(h('span', { className: 'fb-tree-line', style: { left: x, top: mid, bottom: -half } }))
     }
     if (row.open) out.push(h('span', { className: 'fb-tree-line', 'data-fb-line': 'own', style: { left: dropOf(row.level), top: mid + TREE.triPx / 2, bottom: -half } }))
@@ -1130,7 +1160,11 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
       if (held.asks > 0) parts.push(h('span', { className: 'fb-tree-held', 'data-state': held.tone }, h('span', { className: 'fb-tree-held-dot' }), String(held.asks)))
     }
     if (ownSignal(p) === 'warning') parts.push(h('span', { className: 'fb-tree-wait' }, TEXT.waiting[p.status.pendingInteraction] ?? TEXT.waiting.approval))
-    else parts.push(timeOf(row && row.has ? m.latest(row.id) : p.at))
+    else {
+      const t = row && row.has ? m.latest(row.id) : p.at
+      // An open row whose branch time is a visible descendant's message dims it: the row that got it shows it in full.
+      parts.push(timeOf(t, row && row.open && t !== p.at))
+    }
     return h('span', { className: 'fb-tree-activity' }, parts)
   }
   /** The words a screen reader hears for a row's activity (the row shows only marks). */
@@ -1154,6 +1188,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
     const word = live || grouping ? undefined : p.projectSessionStatus
     const unread = live && Boolean(p.status?.completionUnread)
     const twistie = row.has ? (row.open ? 'open' : 'closed') : 'none'
+    const held = row.has && !row.open ? m.inside(row.id) : null
     const path = [...m.ancestors(row.id), row.id].map((id) => m.project(id).name).join(' / ')
     const words = live || grouping ? activityText(p, m, row) : ''
     const node = h('li', {
@@ -1163,6 +1198,7 @@ window.DRAWN_KIT = { DRAWN_ICON, drawnIconOf, drawnKey, drawnSeedOf, drawnIconVi
       'data-fishball-session-kind': 'project', 'data-fishball-project': row.id, 'data-fishball-session': p.projectSessionId,
       'data-fishball-session-state': word, 'data-fb-level': row.level, 'data-fb-unread': unread ? '' : undefined,
       'data-fb-current-inside': row.has && !row.open && m.currentInside(row.id) ? '' : undefined,
+      'data-fb-held': held && (held.running > 0 || held.asks > 0) ? '' : undefined,
       style: { '--fb-start': startOf(row.level) + 'px' }, onClick: () => (grouping ? toggle(row.id) : open(row.id)),
     },
       linesOf(row),

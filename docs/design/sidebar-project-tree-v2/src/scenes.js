@@ -67,7 +67,7 @@
     ['p_market', '插件市场', 'p_plugins', 'folder', 30 * HOUR],
     ['p_cli', '命令行', 'p_plugins', 'folder', 6 * DAY],
     ['p_desktop', '桌面版发布', null, 'rocket', 15],
-    ['p_docs', '文档站', null, 'book', 2 * DAY, { color: 'amber' }],
+    ['p_docs', '文档站', null, 'book', 2 * DAY, { color: 'mint' }],
     ['p_design', '设计稿', null, 'folder', 40, { drawn: 'plane', color: 'violet' }],
     ['p_garden', '花园日志', null, 'folder', 8 * DAY, { drawn: 'sprout' }],
     ['p_lab', '实验室', null, 'flask', 12 * DAY],
@@ -97,19 +97,30 @@
   /** The hot item of the float pair: a new message lands in 隧道, three levels down in a folded branch. */
   const floatBase = { p_runtime: { ago: 70 }, p_bridge: { ago: 75 }, p_desktop: { ago: 25 }, p_design: { ago: 45 } }
   /**
+   * The folding pair: 运行时 and 连接器 hold nothing active, so they fold; DSH 插件 stays open for its running
+   * 插件市场, Fishball Core for the conversation on screen (任务板).
+   */
+  const foldBase = {
+    p_runtime: { ago: 2 * DAY }, p_bridge: { ago: 2 * DAY + 20 }, p_wake: { ago: 3 * DAY }, p_replay: { ago: 4 * DAY }, p_stream: { ago: 2 * DAY + 40 },
+    p_board: { ago: 35 }, p_market: { ago: 5, ...running }, p_design: { ago: 5 * HOUR },
+  }
+  /** The signal set, timed so every kind of mark sits in the first rows: each top-level branch is newer than the next. */
+  const signalBase = {
+    p_design: { ago: 2, status: { completionUnread: true, completionFailed: true } }, p_desktop: { ago: 3, status: { pendingInteraction: 'approval' } },
+    p_market: { ago: 4, ...unread }, p_cli: { ago: 5, ...running }, p_wake: { ago: 6, ...unread }, p_bridge: { ago: 8, ...running },
+  }
+  /**
    * Review scenes; each id is also a URL parameter (frame.html?scene=id). DSH never shows the unread
    * reminder on the session on screen, so an unread row is always another one.
    */
   const SCENES = [
     { id: 'shallow', label: '浅层', projects: forest(1, { p_design: { ago: 6, ...unread }, p_market: running, p_lab: { projectSessionStatus: 'starting' } }), current: { kind: 'main' } },
     { id: 'medium', label: '中层', projects: forest(3, { p_wake: { ago: 2, ...unread }, p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
+    { id: 'deep5', label: '五层', projects: forest(4, { p_retry: { ago: 4, ...unread }, p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
     { id: 'deep', label: '深层', projects: forest(7, { p_backoff: { ago: 8, ...unread }, p_window: { ago: 1, ...running }, p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
-    { id: 'signal', label: '信号', projects: forest(3, {
-      p_bridge: running, p_wake: { ago: 3, ...unread }, p_design: { ago: 4, status: { completionUnread: true, completionFailed: true } },
-      p_desktop: { ago: 7, status: { pendingInteraction: 'approval' } }, p_market: { ago: 12, ...unread }, p_cli: running,
-    }), current: { kind: 'project', id: 'p_board' }, main: { status: { completionUnread: true } }, expand: { p_plugins: false } },
-    { id: 'collapsed', label: '自动折叠', projects: forest(3, { p_bridge: running }), current: { kind: 'project', id: 'p_board' } },
-    { id: 'expanded', label: '手动展开', projects: forest(3, { p_bridge: running }), current: { kind: 'project', id: 'p_board' }, expand: { p_connector: true, p_plugins: true } },
+    { id: 'signal', label: '信号', projects: forest(3, signalBase), current: { kind: 'project', id: 'p_board' }, main: { status: { completionUnread: true } }, expand: { p_plugins: false } },
+    { id: 'collapsed', label: '自动折叠', projects: forest(3, foldBase), current: { kind: 'project', id: 'p_board' } },
+    { id: 'expanded', label: '手动展开', projects: forest(3, foldBase), current: { kind: 'project', id: 'p_board' }, expand: { p_connector: true } },
     { id: 'float-before', label: '上浮前', projects: forest(3, floatBase), current: { kind: 'main' } },
     { id: 'float-after', label: '上浮后', projects: forest(3, { ...floatBase, p_tunnel: { ago: 0, ...unread } }), current: { kind: 'main' } },
     { id: 'icons', label: '图标', projects: forest(0, { p_design: { ago: 2 }, p_garden: { ago: 3 }, p_docs: { ago: 4 }, p_desktop: { ago: 6 } }), current: { kind: 'main' } },
