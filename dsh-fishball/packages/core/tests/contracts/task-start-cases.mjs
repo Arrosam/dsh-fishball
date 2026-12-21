@@ -36,7 +36,9 @@ const TS = Object.freeze({
     alreadyBound: 'SESSION_ALREADY_BOUND',
   }),
   cleanup: Object.freeze(['session_stop', 'session_release']),
-  attachFields: Object.freeze(['taskId', 'stepId', 'targetId', 'endpointEpoch', 'sessionId']),
+  attachFields: Object.freeze(['taskId', 'stepId', 'projectId', 'targetId', 'endpointEpoch', 'sessionId']),
+  /** PROJECT_WORK (owner, 2026-12-21): a Project session's check and attach also name its own Project, optional. */
+  projectArg: 'projectId',
 })
 
 const constants = async () => (await coreConstants())[TS.exportName]
@@ -96,18 +98,21 @@ export function registerTaskStartContractCases() {
     assert.equal(port.type, TS.port)
     assert.match(register.returns, /^\(\)\s*=>\s*void$/)
   })
-  caseTest('K3a-TASKSTART-DECL-03', TS.args, `${TS.args}: taskId required, stepId optional, both strings, nothing else`, async () => {
+  // Updated for PROJECT_WORK (owner, 2026-12-21): a Project session's check also carries its own Project, optional.
+  caseTest('K3a-TASKSTART-DECL-03', TS.args, `${TS.args}: taskId required, stepId and projectId optional, all strings, nothing else`, async () => {
     const members = core().m.members(TS.args)
     const { args } = await constants()
-    assert.deepEqual([...members.keys()].sort(), Object.values(args).sort())
+    assert.deepEqual([...members.keys()].sort(), [...Object.values(args), TS.projectArg].sort())
     assert.equal(members.get(args.taskId).optional, false)
     assert.equal(members.get(args.stepId).optional, true)
-    for (const name of Object.values(args)) assert.equal(members.get(name).type, 'string')
+    assert.equal(members.get(TS.projectArg).optional, true, 'projectId is absent on main\'s and a task\'s calls')
+    for (const name of [...Object.values(args), TS.projectArg]) assert.equal(members.get(name).type, 'string')
   })
   caseTest('K3a-TASKSTART-DECL-04', TS.attachArgs, `${TS.attachArgs} carries the checked task and step plus the started session's target, epoch and id`, () => {
     const members = core().m.members(TS.attachArgs)
     sameSet([...members.keys()], TS.attachFields, TS.attachArgs)
     for (const name of ['targetId', 'endpointEpoch', 'sessionId']) assert.equal(members.get(name).optional, false, name)
+    assert.equal(members.get(TS.projectArg).optional, true, 'the attach names a Project only on a Project session\'s start')
   })
   caseTest('K3a-TASKSTART-DECL-05', 'check', `the pre-check is check(args: ${TS.args}) resolving ${TS.checkResult}`, () => {
     assert.deepEqual(portMethod('check'), { param: TS.args, result: TS.checkResult })

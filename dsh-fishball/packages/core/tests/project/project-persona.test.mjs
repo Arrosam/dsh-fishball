@@ -47,7 +47,9 @@ test('PS1 persona exports: PROJECT_PERSONA_ROLE non-empty; PROJECT_PERSONA_ROW i
   assert.notEqual(persona.PROJECT_PERSONA_ROLE, persona.TASK_PERSONA_ROLE)
 })
 
-test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree read-only, owner talk, cards only, no approve/reopen/create/archive, no private skills/schedules, read/read_image only', () => {
+// Updated for PROJECT_WORK (owner, 2026-12-21): a Project session may now create a child Project, so 'create' left the
+// denied list; renaming, archiving and deleting Projects stay denied (requirement F).
+test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree read-only, owner talk, cards only, no approve/reopen/rename/archive/delete, no private skills/schedules, read/read_image only', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   const lower = text.toLowerCase()
   const sentences = sentencesOf(text)
@@ -63,7 +65,7 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
   assert.ok(lower.includes('fishball') && lower.includes('card'), 'names Fishball cards')
   assert.ok(sentences.some((sentence) => sentence.toLowerCase().includes('ask_user') && /\bonly\b/.test(sentence.toLowerCase()) && /card|fishball/.test(sentence.toLowerCase())),
     'asks the owner only via Fishball cards')
-  for (const [label, stem] of [['approve', 'approv'], ['reopen', 'reopen'], ['create', 'creat'], ['archive', 'archiv']]) {
+  for (const [label, stem] of [['approve', 'approv'], ['reopen', 'reopen'], ['rename', 'renam'], ['archive', 'archiv'], ['delete', 'delet']]) {
     const hit = sentences.some((sentence) => new RegExp('\\b' + stem, 'i').test(sentence)
       && /project|task|review/i.test(sentence) && denialCue.test(sentence))
     assert.ok(hit, 'denies ' + label + ' with a negative sentence')
@@ -75,7 +77,9 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
   assert.match(lower, /read[- ]only|only\b[^.\n]*\bread\b|\bread\b[^.\n]*only/, 'file tools are read/read_image only')
 })
 
-test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy: default-off new tasks with opt-in/already-bound exception, refusal-only Project tools, manager facts wake this Project not main, and no stale own-task-session wording', () => {
+// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project now only creates a child Project; only
+// taskboard_write_watch_hook stays refusal-only (project-not-allowed).
+test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy: default-off new tasks with opt-in/already-bound exception, create-only taskboard_project and refusal-only write_watch_hook, manager facts wake this Project not main, and no stale own-task-session wording', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   assert.match(text, /Automatic task sessions are off by default/i, 'states automatic task sessions are off by default')
@@ -90,10 +94,16 @@ test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy: default-off new tasks with opt-
     /A task gets its own brief and session when created/i,
     /Each task gets its own (?:Fishball )?task session/i,
   ]) assert.doesNotMatch(text, stale, 'conflicting early own-task-session wording is gone: ' + stale)
-  const refusal = lines.find((line) => line.includes('taskboard_project') && line.includes('taskboard_write_watch_hook'))
-  assert.ok(refusal, 'names both refusal-only Project entries (taskboard_project, taskboard_write_watch_hook)')
-  assert.match(refusal, /refusal-only/i, 'Project entries are refusal-only: ' + refusal)
-  assert.match(refusal, /project-not-allowed/i, 'refusal code is project-not-allowed: ' + refusal)
+  const hook = lines.find((line) => line.includes('taskboard_write_watch_hook'))
+  assert.ok(hook, 'names taskboard_write_watch_hook')
+  const hookClause = hook.slice(hook.indexOf('taskboard_write_watch_hook'))
+  assert.match(hookClause, /refusal-only/i, 'taskboard_write_watch_hook is refusal-only: ' + hook)
+  assert.match(hookClause, /project-not-allowed/i, 'refusal code is project-not-allowed: ' + hook)
+  for (const line of lines.filter((l) => /taskboard_project\b/.test(l))) {
+    // Its own clause: up to the write_watch_hook clause (or the sentence end).
+    const clause = line.slice(line.search(/taskboard_project\b/)).split(/taskboard_write_watch_hook|;|\.\s/)[0]
+    assert.doesNotMatch(clause, /refusal-only/i, 'taskboard_project is no longer refusal-only: ' + line)
+  }
   const facts = lines.find((line) => /Manager-level facts/i.test(line))
   assert.ok(facts, 'states manager-level fact routing')
   assert.match(facts, /wake this Project session/i, 'manager-level facts wake this Project session: ' + facts)
@@ -145,4 +155,62 @@ test('PS1 applyProjectPersona regression: task persona still mounts task text an
   managerPersona.applyPersona(mainSp, () => true)
   assert.ok(mainSp.calls.sections.some((entry) => entry.text === persona.PERSONA_ROLE), 'main prefix')
   assert.ok(mainSp.calls.contexts.some((entry) => typeof entry.text === 'function' && entry.text() === persona.FIRST_OWNER_CONTEXT), 'main welcome survives')
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// PROJECT_WORK persona rows (owner, 2026-12-21; requirement E), written by the test subagent from the requirement:
+// main and Project share one work-placement judgement line; main alone keeps its own p_default direct tasks to one-task
+// chores; the Project persona names its work-session tools and a create-only taskboard_project, and no longer denies
+// creating Projects or session tools.
+const PROJECT_WORK_TOOLS = Object.freeze([
+  'session_start', 'watchdog_session_start', 'session_message', 'session_redirect', 'session_read', 'session_stop',
+  'session_release', 'sessions_list',
+])
+const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+/** The work-placement line: a judgement about one-task chores vs themed/long-running work getting a child Project. */
+const isPlacement = (line) => /taskboard_project/.test(line) && /taskboard_update/.test(line) && /child Project/i.test(line)
+  && /one-task chore/i.test(line) && /themed|long-running/i.test(line)
+
+test('PW-PERSONA-01 shared placement line: PERSONA_ROLE and PROJECT_PERSONA_ROLE carry the same work-placement judgement line (one-task chore stays; themed or long-running work gets a child Project via taskboard_project create, its tasks moved with taskboard_update; under the current node or root p_default)', () => {
+  const main = linesOf(persona.PERSONA_ROLE).filter(isPlacement)
+  const project = linesOf(persona.PROJECT_PERSONA_ROLE).filter(isPlacement)
+  assert.ok(main.length > 0, 'main has the placement line')
+  const shared = main.filter((line) => project.includes(line))
+  assert.equal(shared.length, 1, 'exactly one identical placement line in both: ' + JSON.stringify({ main, project }))
+  const [line] = shared
+  assert.match(line, /\bcreate\b/, 'names the create action: ' + line)
+  assert.match(line, /p_default/, 'root is named by its id: ' + line)
+  assert.match(line, /current node/i, 'the current node is an allowed parent: ' + line)
+  assert.match(line, /judge?ment/i, 'framed as judgement: ' + line)
+  assert.match(line, /not a host rule/i, 'not a host rule: ' + line)
+})
+
+test('PW-PERSONA-02 main only: root keeps its own p_default direct tasks to one-task chores; the Project persona does not carry that root rule', () => {
+  const rootRule = (line) => /p_default/.test(line) && /direct tasks/i.test(line) && /one-task chore/i.test(line) && !isPlacement(line)
+  assert.ok(linesOf(persona.PERSONA_ROLE).some(rootRule), 'main states its own p_default direct tasks stay one-task chores')
+  assert.equal(linesOf(persona.PROJECT_PERSONA_ROLE).some(rootRule), false, 'the root rule is main\'s alone')
+})
+
+test('PW-PERSONA-03 Project persona: names every work-session tool for its own direct tasks and a create-only taskboard_project (child Project)', () => {
+  const text = persona.PROJECT_PERSONA_ROLE
+  for (const name of PROJECT_WORK_TOOLS) assert.match(text, new RegExp('\\b' + name + '\\b'), 'names ' + name)
+  assert.match(text, /direct tasks/i, 'the work sessions belong to its own direct tasks')
+  const projectLine = linesOf(text).find((line) => /taskboard_project\b/.test(line) && /\bonly\b/i.test(line) && /creat/i.test(line))
+  assert.ok(projectLine, 'taskboard_project only creates')
+  assert.match(projectLine, /child Project/i, 'it creates a child Project: ' + projectLine)
+})
+
+test('PW-PERSONA-04 Project persona no longer denies creating Projects or session-control tools; the remaining denials (F) stay', () => {
+  const text = persona.PROJECT_PERSONA_ROLE
+  for (const sentence of sentencesOf(text)) {
+    for (const clause of sentence.split(';')) {
+      assert.doesNotMatch(clause, /\b(?:cannot|can’t|can't|never|no)\b[^,]*\bcreat\w*\b[^,]*\bProjects?\b/i, 'no denial of creating Projects: ' + clause)
+    }
+  }
+  assert.doesNotMatch(text, /session-control/i, 'no "no session-control tools" wording')
+  assert.doesNotMatch(text, /\bno session tools\s*[.,;]/i, 'no blanket denial of session tools')
+  assert.doesNotMatch(text, /taskboard_project_message/, 'the coordinator message stays main\'s')
+  for (const denied of [/memo/i, /\bwrite\b/i, /ask_user_question/]) assert.match(text, denied, 'still addresses ' + denied)
+  assert.ok(sentencesOf(text).some((s) => /memo/i.test(s) && denialCue.test(s)), 'still has no memo tool')
+  assert.ok(sentencesOf(text).some((s) => /ask_user_question/.test(s) && denialCue.test(s)), 'still has no native ask_user_question')
 })

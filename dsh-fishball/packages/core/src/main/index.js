@@ -1009,6 +1009,14 @@ export async function apply(ctx, config) {
     await composeProjectDirectReplies(agentCtx, live, logger)
   }))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectPersona, (agentCtx) => { applyProjectPersona(agentCtx.systemPrompt) }))
+  // Every Project session, nested ones included, gets the work-session tools root has for its own direct tasks (owner,
+  // 2026-12-21): every target's, each call refused unless its taskId is a direct task of the caller's Project. The caller
+  // is this very Agent while the board still binds its Session to the Project it was set up for; anything else answers
+  // no Project, so a call that reaches the definition some other way is refused before anything is sent.
+  ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectWork, (agentCtx, live, identity) => {
+    const projectOf = (exec) => (exec?.agent === live && projectOfSession(live.id) === identity.projectId ? identity.projectId : undefined)
+    agentCtx.effect(() => targets.mountProject(agentCtx.tools, projectOf))
+  }))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectMessage, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectQuestions, (agentCtx, live, identity) => {
     for (const definition of questions.projectToolDefinitions(identity)) agentCtx.tools.register(definition)
