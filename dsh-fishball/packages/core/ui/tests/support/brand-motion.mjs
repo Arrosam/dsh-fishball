@@ -31,8 +31,8 @@ export const U08 = Object.freeze({
   /** The requirement's hooks: the mark's status light (its value the state) and the replacement in progress. */
   light: 'data-fishball-logo-light',
   swapping: 'data-fishball-logo-swapping',
-  /** The continuous working animation's class on the art span, per theme. */
-  wag: Object.freeze({ fishball: 'fb-brand-wag', deepseek: 'fb-brand-swim' }),
+  /** The continuous working animation's class on the art span (the whale's 'swim' is retired with the DeepSeek theme, 2026-12-21). */
+  wag: Object.freeze({ fishball: 'fb-brand-wag' }),
   /** DSH's SessionListPhase. */
   phase: Object.freeze({ pending: 'pending', ready: 'ready' }),
   /** The status text per UI language (the requirement's words). */

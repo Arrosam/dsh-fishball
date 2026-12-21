@@ -29,6 +29,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred, until } from 'fishball-test-helpers/wait'
 import { AVATAR } from './support/brand.mjs'
+import { holds, tileOf } from './main-appearance/constants.mjs'
 import { evaluateHtml, hasChrome, stopMotionBrowser } from './brand/motion.mjs'
 import { NAV_PAGE, navPage } from './support/nav-page.mjs'
 import { realUserText } from './support/user-text-sdk.mjs'
@@ -1668,7 +1669,7 @@ caseTest('CUI2-SYNC-DISAPPEAR-01', 'disappeared target project clears and fails 
 })
 
 // ============================================================================ browser presentation rows
-caseTest('CUI2-SENDER-BROWSER-01', 'Project sender name/icon in the existing Fishball seat', 'main keeps the Fishball name and fish avatar; an approved Project conversation shows its live Project name and icon in the same avatar/name seat, with the same row/bubble/avatar/name geometry (no Project-only layout); owner rows stay bubble-only with no avatar or name; syncProjects changes the name and icon drawing live without re-registering slots; returning to main restores the Fishball sender', async (c) => {
+caseTest('CUI2-SENDER-BROWSER-01', 'Project sender name/icon in the existing Fishball seat', 'main keeps the Fishball name and main\'s tile avatar (the fish on magenta when nothing is stored); an approved Project conversation shows its live Project name and icon in the same avatar/name seat, with the same row/bubble/avatar/name geometry (no Project-only layout); owner rows stay bubble-only with no avatar or name; syncProjects changes the name and icon drawing live without re-registering slots; returning to main restores the Fishball sender', async (c) => {
   if (!hasChrome()) { c.skip('no Chromium binary'); return }
   const tp = await createPage(c, { htmlMode: 'captured' })
   await settled(tp)
@@ -1676,8 +1677,11 @@ caseTest('CUI2-SENDER-BROWSER-01', 'Project sender name/icon in the existing Fis
   assert.equal(tp.state.document.adoptedStyleSheets.length, 1, 'page styles live in the existing constructed stylesheet')
   const mainMeasured = await measurePresentation(rootSnapshot(tp))
   assert.equal(unquote(mainMeasured.reply.after.content), AVATAR.name, 'main sender name is Fishball')
-  assert.ok(mainMeasured.reply.before.maskSvg && mainMeasured.reply.before.maskSvg.includes(AVATAR.fish.body), 'main avatar mask is the Fishball fish')
-  assert.ok(mainMeasured.reply.before.backgroundSvg && mainMeasured.reply.before.backgroundSvg.includes(AVATAR.fish.eye), 'main avatar has the Fishball eye layer')
+  // Re-baselined (main-session appearance, 2026-12-21): main's avatar is main's tile (nothing stored: the fish on the
+  // magenta tile, light scheme here), no longer the fish mask with a separate eye layer.
+  const mainTile = tileOf('magenta').light
+  const mainLayers = [mainMeasured.reply.before.maskSvg, mainMeasured.reply.before.backgroundSvg].filter(Boolean)
+  assert.ok(mainLayers.some((svg) => svg.includes(AVATAR.fish.body) && svg.includes(AVATAR.fish.eye) && holds(svg, mainTile.surface)), 'main avatar is the fish on main\'s magenta tile: ' + JSON.stringify(mainLayers))
   assert.equal(noneLike(mainMeasured.owner.before.content), true, 'main owner row has no avatar ::before')
   assert.equal(mainMeasured.owner.before.mask, 'none', 'main owner row has no avatar mask')
   assert.ok(noneLike(mainMeasured.owner.after.content), 'main owner row has no name ::after')

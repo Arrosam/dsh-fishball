@@ -1,0 +1,137 @@
+/**
+ * fishball-page with core's settings form and fishball-ui's page stream (main-session appearance, 2026-12-21; moved
+ * here from project-icon/page.mjs's iconPage): fishball-page's real client in ./nav-page.mjs with
+ * - core's ConfigForm `fishball-core` (`getSnapshot` / `subscribe`; `configure(value)` notifies live);
+ * - a scripted `fishballPageStream` service (the seam's `subscribe(topic, {frame, health})`): the strip topic carries
+ *   main's drawing candidate (`mainIcon`), the taskboard topic the Project records;
+ * - the page view's session services (main, one Project session, extra `sessions`), `ctx.provide`;
+ * - an <html> whose inline style keeps custom properties and whose attribute writes are recorded.
+ * The Project sessions list (`sidebar.footer.action`) is mounted with the owner prop {wide}.
+ */
+import assert from 'node:assert/strict'
+import { AVATAR, FOOTER_LOGO } from './brand.mjs'
+import { withFishLogo } from './brand-shell.mjs'
+import { NAV_PAGE, navPage } from './nav-page.mjs'
+import { SEAM_PAGE_STREAM } from './seam.mjs'
+import { NS } from '../main-appearance/constants.mjs'
+
+export const VIEW_SERVICE = 'fishballPageView'
+export const MAIN = NAV_PAGE.manager
+export const PROJECT = Object.freeze({ id: 'p_fbtest_icon', session: 'session-fishball-project-fbtest-icon', name: 'Icon Project', icon: 'rocket' })
+/** The taskboard topic of the page stream (the Project records) and the strip topic (main's candidate). */
+export const TOPIC = Object.freeze({ strip: SEAM_PAGE_STREAM.topic.strip, taskboard: 'fishball-taskboard' })
+
+export function store(initial) {
+  let value = initial
+  const listeners = new Set()
+  return { getSnapshot: () => value, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) }, set(next) { value = next; for (const fn of [...listeners]) fn() }, get listeners() { return listeners.size } }
+}
+const catalog = (ids) => ({ ids: [...ids], phase: 'ready', projectionsBySession: {}, byId: Object.fromEntries(ids.map((id) => [id, { id, displayTitle: id, running: false, blank: false, updatedAt: 0, retainedBy: {} }])) })
+const emptyEvents = () => { const snap = { entries: [], hasMore: false, revision: 0, change: { kind: 'replace', entries: [] } }; return { getSnapshot: () => snap, subscribe: () => () => {} } }
+
+/** An <html> inline style that keeps custom properties (setProperty / removeProperty / getPropertyValue). */
+export function inlineStyle() {
+  const values = new Map()
+  return {
+    values,
+    setProperty(name, value) { if (value === null || value === undefined || String(value) === '') values.delete(String(name)); else values.set(String(name), String(value)) },
+    removeProperty(name) { const old = values.get(String(name)) ?? ''; values.delete(String(name)); return old },
+    getPropertyValue: (name) => values.get(String(name)) ?? '',
+    getPropertyPriority: () => '',
+    /** The style as an attribute value (for a document laid out in a browser). */
+    get cssText() { return [...values].map(([n, v]) => n + ': ' + v).join('; ') },
+  }
+}
+/** Wraps an element's attribute writers so every written name is recorded in 'names'. */
+export function recordWrites(element, names) {
+  for (const method of ['setAttribute', 'removeAttribute', 'toggleAttribute']) {
+    const own = element[method]?.bind(element)
+    if (own) element[method] = (name, ...rest) => { names.add(name); return own(name, ...rest) }
+  }
+}
+
+/** fishball-ui's page stream service as the seam names it: `subscribe(topic, {frame, health}) → unsubscribe`; the last frame per topic is replayed. */
+function pageStream() {
+  const subscribers = new Set()
+  const last = new Map()
+  return {
+    service: { subscribe(topic, handlers) { const one = { topic, handlers }; subscribers.add(one); if (last.has(topic)) handlers.frame(last.get(topic)); return () => subscribers.delete(one) } },
+    deliver(topic, frame) { last.set(topic, frame); for (const one of [...subscribers]) if (one.topic === topic) one.handlers.frame(frame) },
+    get count() { return subscribers.size },
+  }
+}
+/** A strip frame with main's candidate. */
+export const stripFrame = (mainIcon) => ({ on: true, mainIcon })
+/** A taskboard frame carrying Project records. */
+export const taskboardFrame = (projects) => ({ managerSessionId: MAIN, board: { tasks: [] }, projects, projectSessions: {} })
+
+/**
+ * One Fishball page. Options: `settings` core's form value (undefined: a served form with no value yet), `mainIcon`
+ * the first strip frame's candidate (no strip frame when undefined), `sessions` more listed session ids (a task
+ * session), `wide` the Project sessions list's owner prop, `projects` a first taskboard frame's Project records.
+ */
+export async function appearancePage(t, { settings = {}, mainIcon, sessions = [], wide = true, projects } = {}) {
+  const stream = pageStream()
+  if (mainIcon !== undefined) stream.deliver(TOPIC.strip, stripFrame(mainIcon))
+  if (projects !== undefined) stream.deliver(TOPIC.taskboard, taskboardFrame(projects))
+  const rootStyle = inlineStyle()
+  const writes = new Set()
+  const provided = new Map()
+  const current = store({ key: null })
+  const snap = (value) => ({ status: AVATAR.form.ready, value, revision: AVATAR.form.revision, writable: true })
+  const form = store(snap(settings))
+  const page = await navPage(t, {
+    react: withFishLogo,
+    owner: { [FOOTER_LOGO.slot]: { wide } },
+    primitives: { FISH_LOGO_PATH: AVATAR.dshPath, FISH_LOGO_VIEWBOX: AVATAR.dshViewBox, MarkdownText: ({ text }) => text },
+    prepare(sandbox, ctx) {
+      sandbox.document.documentElement.style = rootStyle
+      recordWrites(sandbox.document.documentElement, writes)
+      const native = ctx.configForms
+      ctx.configForms = { get: (id) => (id === NS ? form : native.get(id)) }
+      // A Cordis client context's inject: the callback runs on a scope where the service is present.
+      ctx.inject = (names, fn) => {
+        const effects = []
+        const inner = { ...ctx, get: (name) => (name === SEAM_PAGE_STREAM.client ? stream.service : undefined), effect(f) { const out = f(); effects.push(out); return out } }
+        fn(inner)
+        return { dispose() { for (const out of effects.splice(0)) { if (typeof out === 'function') out(); else out?.dispose?.() } } }
+      }
+      // The page's own scope reads the stream service too (the Project sessions list), as a Cordis context's get does.
+      const own = ctx.get
+      ctx.get = (name) => (name === SEAM_PAGE_STREAM.client ? stream.service : own ? own.call(ctx, name) : ctx[name])
+      ctx.provide = (name, service) => { provided.set(name, service); return () => { if (provided.get(name) === service) provided.delete(name) } }
+      const listed = [MAIN, PROJECT.session, ...sessions]
+      const list = store(catalog(listed))
+      // One stable binding per session, as DSH keeps it (a new object per read would re-render without end).
+      const bindings = new Map(listed.map((id) => [id, { sessionId: id, eventSource: emptyEvents() }]))
+      ctx.sessions = { list, binding: (id) => bindings.get(id), refreshProjections: async () => {}, async archive() {}, async fork() {}, async create() {} }
+      ctx.uiSession = { adapter: { current } }
+      ctx.uiWorkspace = { openSession(id) { current.set({ key: id }) }, async archiveSession() {}, async startSession() {}, async forkSession() {} }
+    },
+  })
+  assert.deepEqual(page.log.errors, [], 'page errors')
+  const html = page.html
+  /** The Project sessions list's main row (the return-to-main control, data-fishball-nav="fishball"). */
+  const mainRow = () => {
+    const buttons = page.nodes().filter((n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.kindHook]) === FOOTER_LOGO.kind)
+    assert.equal(buttons.length, 1, 'main-row buttons: ' + buttons.length)
+    assert.equal(String(buttons[0].props[FOOTER_LOGO.hook]), FOOTER_LOGO.value, 'the main row carries ' + FOOTER_LOGO.hook + '="' + FOOTER_LOGO.value + '"')
+    return buttons[0]
+  }
+  return {
+    page, stream, html, rootStyle, form, mainRow, footer: mainRow,
+    view: () => provided.get(VIEW_SERVICE),
+    /** Every attribute name the page ever wrote on <html>. */
+    htmlWrites: () => [...writes],
+    styleValues: () => [...rootStyle.values.values()],
+    rootVar: (name) => rootStyle.getPropertyValue(name),
+    /** Main's candidate changes (a strip frame). */
+    async strip(value) { stream.deliver(TOPIC.strip, stripFrame(value)); await page.settle() },
+    /** The Project records change (a taskboard frame). */
+    async projects(records) { stream.deliver(TOPIC.taskboard, taskboardFrame(records)); await page.settle() },
+    /** Core's form value changes live (a form notification). */
+    async configure(value) { form.set(snap(value)); await page.settle() },
+    /** DSH unmounts the page. */
+    unmount: () => page.unmount(),
+  }
+}

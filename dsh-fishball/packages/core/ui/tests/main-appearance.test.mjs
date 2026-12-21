@@ -1,0 +1,9 @@
+// fishball-ui and fishball-page: main's appearance (the shared model src/main-appearance.js, the sidebar brand, the
+// page's <html> hooks and main row), registered once on the current DSH. See main-appearance/README.md.
+import { registerModelCases } from './main-appearance/model.mjs'
+import { registerBrandAppearanceCases } from './main-appearance/brand.mjs'
+import { registerPageAppearanceCases } from './main-appearance/page.mjs'
+
+registerModelCases()
+registerBrandAppearanceCases()
+registerPageAppearanceCases()

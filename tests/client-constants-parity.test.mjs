@@ -8,13 +8,14 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assertRows, constantOf, sourceOf, stringKeyOf } from './support/source-constants.mjs'
+import { assertRows, constantOf, expressionOf, sourceOf, stringKeyOf } from './support/source-constants.mjs'
 
 const PKG = 'dsh-fishball/packages/'
 const read = {
   page: () => sourceOf(PKG + 'core/ui/fishball-page/client.js'),
   uiClient: () => sourceOf(PKG + 'core/ui/client.js'),
   brand: () => sourceOf(PKG + 'core/ui/client.brand.js'),
+  appearance: () => sourceOf(PKG + 'core/ui/src/main-appearance.js'),
   seam: () => sourceOf(PKG + 'shared/ui-seam.js'),
   asks: () => sourceOf(PKG + 'core/src/asks/constants.js'),
   contracts: () => sourceOf(PKG + 'core/contracts/constants.js'),
@@ -48,30 +49,33 @@ test('HOST-PARITY-01 fishball-ui restates fishball-page\'s PAGE.root and PAGE.br
   ])
 })
 
-test('HOST-PARITY-02 fishball-page\'s AVATAR.fish equals the brand chunk\'s BRAND.fish and eye colour', () => {
+// Re-baselined (main-session appearance, 2026-12-21): the fish's paths and eye colour now live once in the
+// main-appearance region every client copies (tests/main-appearance-region.test.mjs pins the copies); what fishball-page
+// still restates beside it is the avatar's grid, which must be the appearance glyphs' grid.
+test('HOST-PARITY-02 fishball-page\'s AVATAR.fish box equals the main-appearance glyph grid (MAIN_APPEARANCE.viewBox, tilePx)', () => {
   const avatar = constantOf(read.page(), 'AVATAR')
-  const brand = constantOf(read.brand(), 'BRAND')
+  const model = expressionOf(read.appearance(), 'MAIN_APPEARANCE')
+  const viewBox = JSON.parse(/\bviewBox:\s*Object\.freeze\((\[[^\]]*\])\)/.exec(model)?.[1] ?? 'null')
+  const tilePx = Number(/\btilePx:\s*(\d+)/.exec(model)?.[1])
   assertRows([
-    { label: 'viewBox', got: `0 0 ${avatar.fish.box.width} ${avatar.fish.box.height}`, expected: brand.fish.viewBox },
-    { label: 'body', got: avatar.fish.body, expected: brand.fish.body },
-    { label: 'eye', got: avatar.fish.eye, expected: brand.fish.eye },
-    { label: 'eyeColor', got: avatar.fish.eyeColor, expected: brand.accent.fishball.color },
+    { label: 'viewBox', got: [0, 0, avatar.fish.box.width, avatar.fish.box.height], expected: viewBox },
+    { label: 'tilePx', got: avatar.fish.box.width, expected: tilePx },
   ])
 })
 
-test('HOST-PARITY-03 AVATAR.brand, BRAND.theme(s) equal ui-seam\'s SEAM_BRAND; the namespace is core\'s package name', () => {
+// Re-baselined (main-session appearance, 2026-12-21): the Logo theme (AVATAR.brand, BRAND.theme(s)) is gone; core's
+// legacy brandStyle is now only read by the main-appearance model's legacy default, whose words must be the seam's.
+test('HOST-PARITY-03 MAIN_APPEARANCE.legacy equals ui-seam\'s SEAM_BRAND words; AVATAR.settings and BRAND.settings are core\'s package name', () => {
   const seam = constantOf(read.seam(), 'SEAM_BRAND')
-  const avatar = constantOf(read.page(), 'AVATAR').brand
-  const brand = constantOf(read.brand(), 'BRAND')
+  // MAIN_APPEARANCE names the module's functions, so only its literal `legacy: Object.freeze({...})` member is evaluated.
+  const legacyText = /\blegacy:\s*(Object\.freeze\(\{[^}]*\}\))/.exec(expressionOf(read.appearance(), 'MAIN_APPEARANCE'))?.[1]
+  const legacy = constantOf('const LEGACY = ' + legacyText, 'LEGACY')
   const core = JSON.parse(sourceOf(PKG + 'core/package.json')).name
   assertRows([
-    { label: 'AVATAR.brand.field', got: avatar.field, expected: seam.setting },
-    { label: 'AVATAR.brand.style', got: avatar.style, expected: seam.style },
-    { label: 'AVATAR.brand.default', got: avatar.default, expected: seam.default },
-    { label: 'AVATAR.brand.namespace', got: avatar.namespace, expected: core },
-    { label: 'BRAND.theme styles', got: { fishball: brand.theme.fishball, deepseek: brand.theme.deepseek }, expected: seam.style },
-    { label: 'BRAND.theme.default', got: brand.theme.default, expected: seam.default },
-    { label: 'BRAND.themes', got: brand.themes, expected: Object.values(seam.style) },
+    { label: 'MAIN_APPEARANCE.legacy.setting', got: legacy.setting, expected: seam.setting },
+    { label: 'MAIN_APPEARANCE.legacy.deepseek', got: legacy.deepseek, expected: seam.style.deepseek },
+    { label: 'AVATAR.settings', got: constantOf(read.page(), 'AVATAR').settings, expected: core },
+    { label: 'BRAND.settings', got: stringKeyOf(read.brand(), 'BRAND', 'settings'), expected: core },
   ])
 })
 

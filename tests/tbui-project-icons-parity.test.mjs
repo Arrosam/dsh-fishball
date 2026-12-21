@@ -20,13 +20,20 @@ function browserSources() {
   return files.map((name) => ({ name, source: sourceOf(TASKBOARD + '/' + name) }))
 }
 
+/**
+ * The string literals of `source` in order. Comments are skipped first: an apostrophe or backtick in a comment (e.g.
+ * "Main's theme colour", added with the main-session appearance, 2026-12-21) must not shift which quotes pair up.
+ */
 function stringLiterals(source) {
   const out = []
-  const re = /'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g
-  let match
-  while ((match = re.exec(source))) {
-    const raw = match[1] ?? match[2] ?? match[3] ?? ''
-    out.push(raw.replace(/\\(.)/g, '$1'))
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i]
+    if (c === '/' && source[i + 1] === '/') { const end = source.indexOf('\n', i); i = end < 0 ? source.length : end; continue }
+    if (c === '/' && source[i + 1] === '*') { const end = source.indexOf('*/', i + 2); i = end < 0 ? source.length : end + 1; continue }
+    if (c !== '\'' && c !== '"' && c !== '`') continue
+    let raw = ''
+    for (i += 1; i < source.length && source[i] !== c; i++) { if (source[i] === '\\') raw += source[++i]; else raw += source[i] }
+    out.push(raw)
   }
   return out
 }
