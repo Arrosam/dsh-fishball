@@ -4009,12 +4009,16 @@ window.__ModuleLoader__.load({
           // since a list not yet read is no sign that a branch has gone.
           React.useEffect(() => { if (projects !== null) lapseFolds(tree) })
           // Owe the tree a reveal when the shown Project changes; watched here, so a change while the
-          // rail is drawn is still revealed when the tree comes back.
+          // rail is drawn is still revealed when the tree comes back. Like the lapse above, only once the
+          // Projects are known: before that no session maps to a Project, and recording that null would
+          // make a remount's first Projects list look like a newly shown Project and reopen a manual fold.
           const current = view === PAGE.view.project ? shown : null
           const shownProject = current === null ? null : recordsOf(tree).find(record => record.projectSessionId === current)?.id ?? null
+          const projectsKnown = projects !== null
           React.useEffect(() => {
+            if (!projectsKnown) return
             if (shownProject !== reveal.get().project) reveal.set(Object.freeze({ project: shownProject, owed: shownProject !== null }))
-          }, [shownProject])
+          }, [shownProject, projectsKnown])
           // Main's theme colour (the hover tint): Default's palette colour's seed, else the Fishball accent.
           const theme = drawnSeedOf({ color: drawnColorOf(forest.record(PROJECT.defaultId)) }) ?? AVATAR.fish.eyeColor
           return h('section', {

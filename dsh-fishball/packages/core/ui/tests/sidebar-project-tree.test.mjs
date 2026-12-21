@@ -407,6 +407,26 @@ caseTest('AUTO-UC-01', 'open inside folded branches', 'opening (fishballPageView
   assert.equal(rows[pid('o')].currentInside, false, 'another root does not')
 })
 
+caseTest('AUTO-ST-04', 'remount keeps a manual fold', 'a session opened inside folded branches, its root then folded by hand: remounting the sidebar list (wide -> rail -> wide; each mount reads the Projects snapshot as null before the list arrives) with the same session shown and no activity flip keeps the root folded and marking the open session inside', async (c) => {
+  const ps = forest([node('r', {}, [node('m', {}, [node('l', { name: 'Leaf' })])]), node('o')])
+  const p = await page(c, ps, { activity: { [sid('r')]: ago(HOURS.old), [sid('m')]: ago(HOURS.old), [sid('l')]: ago(HOURS.old), [sid('o')]: ago(1) } })
+  if (!p) return
+  await p.openProject({ projectId: pid('l'), sessionId: sid('l'), name: 'Leaf', icon: 'folder' })
+  assert.equal((await p.row(pid('r'))).expanded, 'true', 'precondition: opening revealed the root')
+  await p.click(pid('r'), 'twistie')
+  assert.equal((await p.row(pid('r'))).expanded, 'false', 'precondition: folded by hand')
+  await p.toggleSidebar()
+  assert.equal((await p.call('panel')).view, TREE.view.rail, 'precondition: remounted as the rail')
+  await p.toggleSidebar()
+  assert.equal((await p.call('panel')).view, TREE.view.list, 'precondition: remounted as the wide list')
+  assert.equal(await p.current(), sid('l'), 'precondition: the same session is still shown')
+  const rows = await visible(p)
+  assert.equal(rows[pid('r')].expanded, 'false', 'the remount reopened the manual fold')
+  assert.equal(rows[pid('r')].currentInside, true, 'the folded root still marks the open session inside')
+  assert.equal(rows[pid('l')], undefined, 'the shown session stays hidden under the fold')
+  await noErrors(p)
+})
+
 // ------------------------------------------------------------------------------------------------ keyboard
 /** a (expanded: a1, a2), c (leaf), b (collapsed: b1) in that order. */
 const KEY_TREE = Object.freeze({
