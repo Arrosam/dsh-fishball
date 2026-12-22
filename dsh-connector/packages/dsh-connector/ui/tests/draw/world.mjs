@@ -112,8 +112,10 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
     retries: 0,
     launches: 1,
     port: ADMIT.port,
-    /** A ready child whose launch id cannot be told for now: generation() answers null (restart-cases.mjs). */
+    /** A ready child whose launch id cannot be told for now: generation() answers null (restart-cases.mjs, restart-recovery-cases.mjs). */
     generationUnknown: false,
+    /** Called once an admission is minted and before it is answered (restart-recovery-cases.mjs: the launch changes in between). */
+    duringAdmit: undefined,
     /** Changes the state and notifies, as the locator does on a lifecycle change. */
     set(next) {
       if (next.state === CHILD.ready.state && child.status.state !== CHILD.ready.state) child.launches++
@@ -143,6 +145,7 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
       if (child.status.state !== CHILD.ready.state) throw refusal('not-ready')
       const url = `http://${request.hostname}:${child.port}${ADMIT.path}?${ADMIT.ticketParam}=${ADMIT.ticketPrefix}${child.admissions.length + 1}`
       child.admissions.push({ ...request, url })
+      child.duringAdmit?.()
       return { url }
     },
     // #77: embed-UI has no Retry of its own; a call here is a defect the cases count.

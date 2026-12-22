@@ -13,7 +13,7 @@ const checking = /checking|正在检查|检查中/i
 const problem = /fail|error|unavailable|cannot|could not|couldn.t|unable|timed?\s*out|timeout|network|refus|offline|retry|try again|失败|错误|无法|超时|重试|不可用|网络/i
 const row = (sdk, part, title, fn) => test(caseName(sdk, 'UDRAW-CHECK', part, title), { timeout: WAIT.testMs }, fn)
 
-/** Hold genuine route replies at the page boundary. An abort rejects fetch; otherwise only the test releases it. */
+/** Hold genuine route replies at the page boundary. An abort rejects fetch; otherwise only the test releases it, or loses it by releasing a `failure`. */
 export function network() {
   const held = []
   let rule
@@ -29,7 +29,7 @@ export function network() {
       if (reject) throw new TypeError('Network request failed')
       return new Promise((resolve, reject) => {
         const abort = () => reject(signal.reason)
-        held.push(() => { signal?.removeEventListener('abort', abort); resolve(reply) })
+        held.push((failure) => { signal?.removeEventListener('abort', abort); if (failure) reject(failure); else resolve(reply) })
         if (signal?.aborted) abort()
         else signal?.addEventListener('abort', abort, { once: true })
       })
