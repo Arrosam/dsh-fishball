@@ -9,36 +9,18 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
 import { WCAG, contrast, meets, parseColour } from 'fishball-test-helpers/wcag'
 import { SUG, SUG_VIEW } from './suggestions/names.mjs'
+import { ITEM, READY, buttonsOf, home, reply } from './suggestions/page.mjs'
 import { BOUND, FIXTURE, HOME, HOOK, Q, THEME, V3 } from './view/constants.mjs'
-import { board, boardTab, inChromium, quoteSpy, task, themed, throwingQuoteSpy } from './view/page.mjs'
+import { board, inChromium, quoteSpy, task, themed, throwingQuoteSpy } from './view/page.mjs'
 import { P, assertTip, norm, pulseOf, show, tips, tr, zoneOf } from './view/board-readers.mjs'
 import { tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { accessibleName } from './view/tbui-readers.mjs'
 
-const { phase: PHASE, kind: KIND } = SUG
+const { phase: PHASE } = SUG
 const LANGS = Object.freeze(['en', 'zh'])
-/** Test data: one suggestion of each kind of source, as the route lists them. */
-const LONG = 'fbtest a long suggestion title that has to wrap on a narrow board 需要换行的很长的建议标题 '.repeat(2).trim().slice(0, 120)
-const ITEM = Object.freeze({
-  task: Object.freeze({ index: 0, title: 'fbtest check the result', source: Object.freeze({ kind: KIND.task, id: 't_fbtest_source', name: 'fbtest Alpha' }) }),
-  memo: Object.freeze({ index: 1, title: LONG, source: Object.freeze({ kind: KIND.memo, id: 'm_fbtest_source' }) }),
-  project: Object.freeze({ index: 1, title: 'fbtest look at Beta', source: Object.freeze({ kind: KIND.project, id: 'p_fbtest_source', name: 'fbtest Beta' }) }),
-})
-const reply = (phase, items = [], epoch = 3) => ({ status: 200, json: { ok: true, epoch, phase, items } })
-const READY = reply(PHASE.ready, [ITEM.task, ITEM.memo])
-
 const section = (tab) => zoneOf(tab, SUG_VIEW.zone)
-const buttonsOf = (tab) => tab.byAttr(SUG_VIEW.hook)
 const titlesShown = (tab) => buttonsOf(tab).map((b) => [ITEM.task, ITEM.memo, ITEM.project].find((item) => norm(textOf(b)).includes(norm(item.title)))?.title)
 const reads = (tab, from = 0) => tab.fetches().slice(from).filter((call) => call.path === SUG.route)
-/** The tab on `frame` (default: main's Home on an empty board); `tab.next` is what the route answers from now on. */
-async function home(c, { next = READY, frame = board([]), open = null, ...options } = {}) {
-  const tab = await boardTab(c, { open, ...options })
-  tab.next = next
-  tab.answer(SUG.route, (call) => (typeof tab.next === 'function' ? tab.next(call) : tab.next))
-  await tab.deliver(frame)
-  return tab
-}
 /** A composer that records every member the page calls on it; only insertQuote answers. */
 function composerSpy() {
   const spy = quoteSpy()
@@ -80,7 +62,7 @@ for (const lang of LANGS) {
   caseTest('TBNS-V-UC-01', 'suggestions ' + lang, 'each suggestion is one native button [' + SUG_VIEW.hook + '=index] holding its source label (the Project\'s name, "' + SUG_VIEW.memo[lang] + '" for a memo), its whole title and then the quote icon', async (c) => {
     const tab = await home(c, { lang })
     assert.deepEqual(buttonsOf(tab).map((b) => [b.tag, String(b.props[SUG_VIEW.hook]), ['submit', 'reset'].includes(b.props.type)]), [[HOOK.button, '0', false], [HOOK.button, '1', false]])
-    for (const [i, label, title] of [[0, ITEM.task.source.name, ITEM.task.title], [1, SUG_VIEW.memo[lang], ITEM.memo.title]]) {
+    for (const [i, label, title] of [[0, ITEM.task.source.project, ITEM.task.title], [1, SUG_VIEW.memo[lang], ITEM.memo.title]]) {
       const button = buttonsOf(tab)[i]
       const nodes = findAll([button], () => true)
       const at = (test) => nodes.findIndex((n) => n !== button && test(n))
@@ -90,7 +72,7 @@ for (const lang of LANGS) {
     tab.next = reply(PHASE.ready, [ITEM.task, ITEM.project])
     await tab.deliver(board([]))
     assert.deepEqual(titlesShown(tab), [ITEM.task.title, ITEM.project.title])
-    assert.ok(norm(textOf(buttonsOf(tab)[1])).includes(ITEM.project.source.name))
+    assert.ok(norm(textOf(buttonsOf(tab)[1])).includes(ITEM.project.source.project))
   })
 }
 caseTest('TBNS-V-UC-02', 'the read', 'main\'s empty Home reads the route with its session id and the page\'s language; another frame of the same revision reads it again and shows the newer answer; a language switch reads with the new language', async (c) => {
@@ -142,7 +124,7 @@ caseTest('TBNS-V-ST-01', 'work appears', 'a frame with an open task removes the 
 for (const lang of LANGS) {
   caseTest('TBNS-V-EP-04', 'accessible name ' + lang, 'a suggestion\'s accessible name says its source and "' + SUG_VIEW.quote[lang]('{title}') + '"; drawn are only the source, the title and the quote icon', async (c) => {
     const tab = await home(c, { lang })
-    for (const [i, label, title] of [[0, ITEM.task.source.name, ITEM.task.title], [1, SUG_VIEW.memo[lang], ITEM.memo.title]]) {
+    for (const [i, label, title] of [[0, ITEM.task.source.project, ITEM.task.title], [1, SUG_VIEW.memo[lang], ITEM.memo.title]]) {
       const name = accessibleName(tab, buttonsOf(tab)[i])
       const quote = norm(SUG_VIEW.quote[lang](title))
       assert.ok(name.includes(quote) && name.replace(quote, '').includes(label), name)
@@ -152,19 +134,23 @@ for (const lang of LANGS) {
   })
 }
 for (const lang of LANGS) {
-  caseTest('TBNS-V-ST-02', 'quote ' + lang, 'a press reads the route again, then calls insertQuote once with the JSON {suggestion, source} and the summary {title, detail: source label, label "' + SUG_VIEW.title[lang] + '"}, and nothing else of the composer; the "Quoted" tip shows, the suggestions stay; no preview, no confirmation', async (c) => {
+  caseTest('TBNS-V-ST-02', 'quote ' + lang, 'a press reads the route again, then calls insertQuote once with the JSON {suggestion, source} (a task and a Project with `project`, a memo without, none with `name`) and the summary {title, detail: source label, label "' + SUG_VIEW.title[lang] + '"}, and nothing else of the composer; the "Quoted" tip shows, the suggestions stay; no preview, no confirmation', async (c) => {
     const quotes = composerSpy()
     const tab = await home(c, { lang, quotes })
-    for (const [i, item, detail] of [[0, ITEM.task, ITEM.task.source.name], [1, ITEM.memo, SUG_VIEW.memo[lang]]]) {
+    for (const [i, item, detail] of [[0, ITEM.task, ITEM.task.source.project], [1, ITEM.memo, SUG_VIEW.memo[lang]], [1, ITEM.project, ITEM.project.source.project]]) {
+      const second = item === ITEM.project ? ITEM.project : ITEM.memo
+      tab.next = reply(PHASE.ready, [ITEM.task, second])
+      await tab.deliver(board([]))
+      const calls = quotes.calls.length
       const from = tab.fetches().length
       await tab.press(buttonsOf(tab)[i], 'suggestion ' + i)
       assert.deepEqual(tab.fetches().slice(from).map((f) => [f.method, f.path]), [['GET', SUG.route]], 'one fresh read')
-      assert.equal(quotes.calls.length, i + 1)
-      const { text, summary } = quotes.calls[i]
+      assert.equal(quotes.calls.length, calls + 1)
+      const { text, summary } = quotes.calls[calls]
       assert.deepEqual(JSON.parse(text), { suggestion: item.title, source: item.source })
       assert.deepEqual([summary.title, summary.detail, summary.label], [item.title, detail, SUG_VIEW.title[lang]])
       assertTip(tab, lang)
-      assert.deepEqual([titlesShown(tab), quotes.others], [[ITEM.task.title, ITEM.memo.title], []])
+      assert.deepEqual([titlesShown(tab), quotes.others], [[ITEM.task.title, second.title], []])
     }
   })
 }

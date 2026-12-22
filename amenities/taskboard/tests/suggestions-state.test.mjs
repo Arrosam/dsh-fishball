@@ -163,21 +163,21 @@ suggestRow(world, 'TBNS-ST-09', 'archive unread', 'SUG 1, 2, 5: with no page rea
   okRoute(await archiveRoute(tb, { projectId: project.id }))
 })
 
-suggestRow(world, 'TBNS-EP-01', 'labels', 'SUG 8, 9: a ready answer lists {index, title, source {kind, id, name}}: a task named by its Project, a Project by its own name, a memo without a name; whatever name the model wrote is ignored', async (tb) => {
+suggestRow(world, 'TBNS-EP-01', 'labels', 'SUG 8, 9: a ready answer lists {index, title, source {kind, id, project}}: for a task the name of the Project it is in, for a Project its own, for a memo none, and no `name` anywhere; whatever name the model wrote is ignored', async (tb) => {
   const project = await createSettledProject(tb, FIXTURE.name('next label'))
   const text = FIXTURE.title('label memo')
   const { id: memoId } = await memo(tb, text)
   const invented = { project: 'fbtest invented', name: 'fbtest invented', source: { kind: KINDS.project, name: 'fbtest invented' } }
   const first = await round(tb, (task) => answerOf(pickOf('fbtest a', taskSlot(task), invented), pickOf('fbtest b', slot(SOURCE.memo, text), invented)))
   assert.deepEqual((await shown(tb)).items, [
-    { index: 0, title: 'fbtest a', source: { kind: KINDS.task, id: first.task.id, name: PROJECT.defaultName } },
+    { index: 0, title: 'fbtest a', source: { kind: KINDS.task, id: first.task.id, project: PROJECT.defaultName } },
     { index: 1, title: 'fbtest b', source: { kind: KINDS.memo, id: memoId } },
   ])
   const inProject = await openTask(tb, 'label in project', {}, project.id)
   await close(tb, inProject.id)
   await round(tb, answerOf(pickOf('fbtest c', slot(SOURCE.project, project.name), invented), pickOf('fbtest d', taskSlot(inProject), invented)))
   assert.deepEqual((await shown(tb)).items.map((item) => item.source), [
-    { kind: KINDS.project, id: project.id, name: project.name }, { kind: KINDS.task, id: inProject.id, name: project.name },
+    { kind: KINDS.project, id: project.id, project: project.name }, { kind: KINDS.task, id: inProject.id, project: project.name },
   ])
   okRoute(await archiveRoute(tb, { projectId: project.id }))
 })
