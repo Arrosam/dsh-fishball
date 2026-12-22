@@ -95,25 +95,25 @@ test('PS1W-STOP-EP-02 a task without a session: stop reaches its workers only, f
 })
 
 /** The manager's resume is refused and changes nothing. */
-async function resumeRefused(w, taskId, label) {
+async function resumeRefused(w, taskId, code, label) {
   const before = w.frozen()
-  refused(await w.act(P.own, A.resume, { taskId }), W1.code.notStopped, undefined, label)
+  refused(await w.act(P.own, A.resume, { taskId }), code, 'taskId', label)
   assert.equal(w.frozen(), before, label + ': nothing changed')
 }
 const standing = (w, id) => w.port().taskStanding(id)?.stopped === true
 const followUps = async (w, id) => (await w.taskTurn(id)).filter((r) => r.wake)
 
-test('PS1W-STOP-ST-03 (regression) the owner\'s Stop replaces the manager\'s, in either order: resume is refused NOT_STOPPED_BY_MANAGER, changes nothing and the task still gets no follow-up; resume of a running task is refused too', async (t) => {
+test('PS1W-STOP-ST-03 (regression) the owner\'s Stop replaces the manager\'s, in either order: resume is refused TASK_STOPPED_BY_OWNER, changes nothing and the task still gets no follow-up; resume of a running task is NOT_STOPPED_BY_MANAGER', async (t) => {
   const w = await led(t)
-  await resumeRefused(w, T1.own2, 'running')
+  await resumeRefused(w, T1.own2, W1.code.notStopped, 'running')
   assert.ok((await followUps(w, T1.own2)).length > 0, 'precondition: a task nobody stopped is followed up')
   accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
   await w.taskTurn(T1.own, O.interrupted)
   await w.taskTurn(T1.own, O.stopped)
-  await resumeRefused(w, T1.own, 'the owner stopped it after the manager')
+  await resumeRefused(w, T1.own, W1.code.ownerStopped, 'the owner stopped it after the manager')
   assert.deepEqual(await w.deliverable(w.io.task, (r) => r.delivery.taskId === T1.own && r.wake).map((r) => r.key), [], 'still stopped')
   await w.taskTurn(T1.own2, O.stopped)
-  await resumeRefused(w, T1.own2, 'the owner stopped it, the manager never did')
+  await resumeRefused(w, T1.own2, W1.code.ownerStopped, 'the owner stopped it, the manager never did')
 })
 
 test('PS1W-STOP-DT-01 (regression) the port\'s taskStanding carries stopped true only while the manager\'s stop stands: not before, not after resume, not under the owner\'s Stop, never for another task', async (t) => {
@@ -214,4 +214,138 @@ test('PS1W-FAIL-ST-01 the same turn end reported twice tells the manager once; a
   await w.taskTurn(T1.own)
   await w.taskTurn(T1.own, O.interrupted)
   assert.equal(told(w, P.own, T1.own, mark).length, 2)
+})
+
+// --------------------------------------------------------- N5: the owner's Stop and the manager's words (2026-12-22)
+
+const CONTINUES = Object.freeze([['the owner\'s typed message', { card: false }], ['the owner\'s card answer', { card: true }]])
+for (const [label, manager, taskId] of [['a Project', P.own, T1.own], ['main', P.default, T1.def]]) {
+  test('PS1W-OWNSTOP-DT-01 while the owner\'s Stop stands, message and answer from ' + label + ' are refused TASK_STOPPED_BY_OWNER on taskId with a hint, change nothing, and nothing of them arrives after the owner continues', async (t) => {
+    const w = await led(t)
+    const { id } = await w.ask(taskId)
+    await w.taskTurn(taskId, O.stopped)
+    const words = [next('refused message'), next('refused answer')]
+    for (const [action, args] of [[A.message, { text: words[0] }], [A.answer, { requestId: id, text: words[1] }]]) {
+      const before = w.frozen()
+      const out = refused(await w.act(manager, action, { taskId, ...args }), W1.code.ownerStopped, 'taskId', action)
+      assert.ok(typeof out.hint === 'string' && out.hint.trim(), action + ' hint: ' + json(out))
+      assert.equal(w.frozen(), before, action + ': nothing changed')
+    }
+    assert.equal(w.request(taskId, id).state, W1.state.open)
+    await w.ownerSays(taskId)
+    const got = [...await w.taskTurn(taskId), ...await w.taskTurn(taskId)]
+    for (const text of words) assert.deepEqual(withWords(got, text), [], text)
+    accepted(await w.act(manager, A.answer, { taskId, requestId: id, text: words[1] }), 'accepted once the owner continued')
+  })
+}
+
+for (const [label, how] of CONTINUES) {
+  test('PS1W-OWNSTOP-ST-01 a message and an answer accepted before the owner\'s Stop but undelivered stay held during it and arrive exactly once after ' + label, async (t) => {
+    const w = await led(t)
+    const { id } = await w.ask(T1.own)
+    const [message, answer] = [next('before the stop'), next('answer before the stop')]
+    accepted(await w.act(P.own, A.message, { taskId: T1.own, text: message }))
+    accepted(await w.act(P.own, A.answer, { taskId: T1.own, requestId: id, text: answer }))
+    await w.taskTurn(T1.own, O.stopped)
+    assert.deepEqual(wakingNow(w, T1.own), [], 'held')
+    // A turn that takes a board record while stopped: only the stop notice may be there.
+    await w.projectTurn(P.own)
+    assert.deepEqual(wakingNow(w, T1.own), [], 'still held')
+    await w.ownerSays(T1.own, how)
+    const got = [...await w.taskTurn(T1.own), ...await w.taskTurn(T1.own), ...await w.taskTurn(T1.own)]
+    assert.deepEqual([withWords(got, message).length, withWords(got, answer).length], [1, 1])
+  })
+}
+
+test('PS1W-OWNSTOP-DT-02 under the owner\'s Stop escalate and stop keep their rules and resume is refused TASK_STOPPED_BY_OWNER; under the manager\'s own stop message and answer are accepted and held until resume', async (t) => {
+  const w = await led(t)
+  const [mine, theirs] = [await w.ask(T1.own), await w.ask(T1.own2)]
+  await w.taskTurn(T1.own, O.stopped)
+  refused(await w.act(P.own, A.resume, { taskId: T1.own }), W1.code.ownerStopped, 'taskId')
+  accepted(await w.act(P.own, A.escalate, { taskId: T1.own, requestId: mine.id, reason: 'fbtest reason', ownerQuestion: { question: 'fbtest owner?' } }), 'escalate')
+  accepted(await w.act(P.own, A.stop, { taskId: T1.own }), 'stop')
+  accepted(await w.act(P.own, A.stop, { taskId: T1.own2 }))
+  await w.taskTurn(T1.own2, O.interrupted)
+  const [message, answer] = [next('held message'), next('held answer')]
+  accepted(await w.act(P.own, A.message, { taskId: T1.own2, text: message }))
+  accepted(await w.act(P.own, A.answer, { taskId: T1.own2, requestId: theirs.id, text: answer }))
+  assert.deepEqual(wakingNow(w, T1.own2), [], 'held')
+  accepted(await w.act(P.own, A.resume, { taskId: T1.own2 }))
+  const got = [...await w.taskTurn(T1.own2), ...await w.taskTurn(T1.own2)]
+  assert.deepEqual([withWords(got, message).length, withWords(got, answer).length], [1, 1])
+})
+
+for (const [label, manager, led1, unled] of [['a Project', P.own, T1.own, T1.own2], ['main', P.default, T1.def, null]]) {
+  test('PS1W-OWNSTOP-DT-03 taskboard_append by ' + label + ' to a task whose session the owner stopped is refused TASK_STOPPED_BY_OWNER with nothing written, and accepted again once the owner continues; a task without a session takes it', async (t) => {
+    const w = await world(t, { doc: fixture({ led: [led1] }) })
+    await w.taskTurn(led1, O.stopped)
+    const text = next('addition')
+    const append = (id) => w.manage(manager, TB2A.tool.append, { id, text })
+    const before = w.frozen()
+    const out = refused(await append(led1), W1.code.ownerStopped)
+    assert.ok(out.hint?.trim(), json(out))
+    assert.equal(w.frozen(), before)
+    if (unled) accepted(await append(unled), 'without a session')
+    await w.ownerSays(led1)
+    accepted(await append(led1), 'after the owner continued')
+  })
+}
+
+// ------------------------------------------------- words a stopped turn took but did not read (review, 2026-12-22)
+
+/** The lane records of taskId that carry words, in queue order. */
+const carrying = (w, taskId, words) => w.laneOf(taskId).filter((r) => w.io.view().present(r, [r]).some((part) => String(part.text).includes(words)))
+const WORDS = Object.freeze({
+  message: (w, text) => w.act(P.own, A.message, { taskId: T1.own, text }),
+  addition: (w, text) => w.manage(P.own, TB2A.tool.append, { id: T1.own, text }),
+})
+for (const [label, say] of Object.entries(WORDS)) {
+  test('PS1W-REDELIVER-ST-01 a manager ' + label + ' a stopped turn had taken but not read is queued again under a new key, held by the owner\'s Stop and delivered exactly once after it lifts', async (t) => {
+    const w = await led(t)
+    const text = next('unread ' + label)
+    accepted(await say(w, text))
+    const [first] = carrying(w, T1.own, text)
+    assert.ok(first, 'precondition: queued')
+    assert.ok((await w.dismiss(T1.own)).includes(first), 'precondition: taken and dismissed')
+    await w.taskTurn(T1.own, O.stopped)
+    const again = carrying(w, T1.own, text).filter((r) => r !== first)
+    assert.equal(again.length, 1, 'queued again once: ' + json(again.map((r) => r.key)))
+    assert.notEqual(again[0].key, first.key)
+    assert.deepEqual(wakingNow(w, T1.own), [], 'held by the owner\'s Stop')
+    await w.ownerSays(T1.own)
+    const got = [...await w.taskTurn(T1.own), ...await w.taskTurn(T1.own), ...await w.taskTurn(T1.own)]
+    assert.equal(withWords(got, text).length, 1)
+  })
+
+  test('PS1W-REDELIVER-BVA-01 a manager ' + label + ' dismissed again and again is queued again at most three times', async (t) => {
+    const w = await led(t)
+    const text = next('always unread ' + label)
+    accepted(await say(w, text))
+    for (let i = 0; i < 6; i += 1) await w.dismiss(T1.own)
+    const records = carrying(w, T1.own, text)
+    assert.equal(records.length, 1 + 3, json(records.map((r) => r.key)))
+    assert.equal(new Set(records.map((r) => r.key)).size, records.length, 'each under its own key')
+  })
+}
+
+test('PS1W-REDELIVER-DT-01 a dismissal of a closed task\'s words queues nothing again; a request to the manager is not redelivered that way but told again at the manager\'s turn ends until it has read it three times', async (t) => {
+  const w = await led(t)
+  const text = next('closed before it was read')
+  accepted(await w.act(P.own, A.message, { taskId: T1.own, text }))
+  const [record] = carrying(w, T1.own, text)
+  accepted(await w.manage(P.own, W1.update, { id: T1.own, status: TB2A.status.done }), 'close')
+  record.handed = 'dismissed'
+  await w.io.view().settle(record, 'dismissed')
+  await w.settle()
+  assert.equal(w.laneOf(T1.own).filter((r) => r.payloadRef?.exchangeId === record.payloadRef?.exchangeId).length, 1, 'closed: nothing more')
+  const { id, question } = await w.ask(T1.own2)
+  const lane = () => w.managerLane(P.own, T1.own2).filter((r) => json(r).includes(id))
+  const [told] = lane()
+  told.handed = 'dismissed'
+  await w.io.view().settle(told, 'dismissed')
+  await w.settle()
+  assert.equal(lane().length, 1, 'a request is not queued again by its dismissal')
+  const got = []
+  for (let i = 0; i < 5; i += 1) got.push(...await w.projectTurn(P.own))
+  assert.equal(withWords(got, question).length, W1.limit.tells, 'an unread telling does not count: the manager still reads it three times')
 })

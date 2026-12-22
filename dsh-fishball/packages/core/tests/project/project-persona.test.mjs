@@ -79,11 +79,12 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
 
 // Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project now only creates a child Project; only
 // taskboard_write_watch_hook stays refusal-only (project-not-allowed).
-test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new task is a board card until this Project starts its session, create-only taskboard_project and refusal-only write_watch_hook, manager facts wake this Project not main, and no stale own-task-session wording', () => {
+test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new work task gets its session automatically and this Project starts one that is missing or failed, create-only taskboard_project and refusal-only write_watch_hook, manager facts wake this Project not main, and no stale own-task-session wording', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   assert.match(text, /taskSessions/i, 'names the taskSessions setting')
-  assert.match(text, /a new task is a board card until you start its task session with taskboard_task/i, 'a new task is a board card until this Project starts its session')
+  assert.match(text, /new work task gets its own task session at once \(the board’s taskSessions setting, on by default\)/i, 'a new work task gets its session automatically')
+  assert.match(text, /start one with taskboard_task for a task that has none before any engineering work begins, and again when its start failed/i, 'this Project starts a missing or failed one')
   assert.match(text, /before any engineering work begins/i, 'the task session comes before any engineering')
   for (const stale of [
     /Each task is managed through the board and its own task session/i,

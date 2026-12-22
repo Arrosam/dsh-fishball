@@ -313,9 +313,11 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   await applyPromise
   await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
   core.instance = instance
+  /** A host event, as Cordis tells the row. */
+  const hostEmit = (name, ...args) => { for (const item of [...listeners]) if (item.name === name) item.fn(...args) }
 
   const w = {
-    row, state, core, instance, domain, warnings: state.warnings,
+    row, state, core, instance, domain, hostEmit, warnings: state.warnings,
     doc: () => state.doc,
     revision: () => state.doc.revision,
     writes: () => state.writes,

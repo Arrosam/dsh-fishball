@@ -176,7 +176,7 @@ export function registerPersonaCases() {
   })
 
   // ------------------------------------------------------------------ RELAY-PERSONA (the owner, 2026-12-06)
-  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed off by creating a board task and its task session is started before any engineering'), async () => {
+  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed off by creating a board task which gets its own task session automatically; main starts one only for a task that has none or whose start failed'), async () => {
     const text = await persona()
     const role = topic(text, /Your role\./)
     assert.ok(role, 'no Your role section')
@@ -186,9 +186,11 @@ export function registerPersonaCases() {
     assert.match(text, /hand work off by creating a board task/i, 'work is handed off by creating a board task')
     assert.match(text, /taskSessions/i, 'main persona names the taskSessions setting')
     const handOff = personaLines(text).find((l) => /hand work off/i.test(l)) ?? ''
-    // PS1-WORKER: no engineering before the task has its own session, which main starts; the setting only automates it.
-    assert.match(handOff, /start its task session with taskboard_task before any engineering work begins/i, 'main starts the task session before any engineering')
-    assert.match(handOff, /taskSessions setting can do it automatically/i, 'the setting only automates that start')
+    // The owner, 2026-12-22: a new work task gets its session automatically; main starts one that has none or whose start failed.
+    assert.match(handOff, /new work task gets its own task session at once/i, 'a new work task gets its session automatically')
+    assert.match(handOff, /taskSessions setting, on by default/i, 'the setting is on by default')
+    assert.match(handOff, /start one with taskboard_task for a task that has none before any engineering work begins/i, 'main starts one for a task that has none, before any engineering')
+    assert.match(handOff, /again when its start failed/i, 'main starts it again after a failed start')
     assert.equal(/hand work to task sessions/i.test(text), false, 'main persona no longer claims work is handed to task sessions by default')
     assert.equal(/Every task gets its own task session/i.test(text), false, 'main persona no longer promises a task session for every task by default')
   })

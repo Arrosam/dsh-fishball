@@ -46,6 +46,23 @@ export function registerTaskModelCases() {
     assert.deepEqual(page.writes(), [])
   })
 
+  // The owner's acceptance requirement (2026-12-22): an unset card says so in the owner's language and names the model tasks
+  // really run on and where it comes from; Fishball never chooses or stores one for the owner.
+  const UNSET = { en: { follow: /^follow main$/i, source: /^inherited from main$/i }, zh: { follow: /^跟随主会话$/, source: /^继承自主会话$/ } }
+  for (const [lang, words] of Object.entries(UNSET)) {
+    caseTest('SET-TASKMODEL-DT-05', 'unset, ' + lang, 'Follow main is the chosen option, main\'s actual model (and effort, when it has one) and its source are named, for each main model; nothing is selected or stored', async (t) => {
+      for (const [main, shown] of [[MAIN, [REASONING.name, nameOf(REASONING.reasoning.efforts, 'high')]], [saved(REASONING, 'low'), [REASONING.name, nameOf(REASONING.reasoning.efforts, 'low')]], [saved(PLAIN), [PLAIN.name]]]) {
+        const page = await open(t, undefined, { lang, dshDefault: main })
+        const chosen = optionsOf(page).filter((option) => option.props.value === select(page).props.value)
+        assert.equal(chosen.length, 1, 'one option is chosen')
+        assert.match(textOf(chosen[0]).trim(), words.follow)
+        for (const word of shown) assert.ok(marked(page, EFFECTIVE).includes(word), word + ' in use: ' + marked(page, EFFECTIVE))
+        assert.match(marked(page, SOURCE).trim(), words.source)
+        assert.deepEqual([page.writes(), stored(page), page.defaultModel()], [[], {}, main], 'nothing selected or stored')
+      }
+    })
+  }
+
   caseTest('SET-TASKMODEL-ST-01', 'choose, effort, default, reset', 'each choice is saved in core at once and DSH\'s default never changes', async (t) => {
     const page = await open(t)
     const choice = optionsOf(page).find((option) => textOf(option).includes(REASONING.name)).props.value

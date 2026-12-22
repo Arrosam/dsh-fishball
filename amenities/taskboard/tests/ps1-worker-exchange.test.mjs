@@ -304,6 +304,18 @@ test('PS1W-ESC-ST-02 an escalation is accepted while the task\'s worker runs, an
   assert.equal(w.task(T1.own).status, TB2A.status.inProgress, 'the running worker moves it again once answered')
 })
 
+test('PS1W-ESC-ST-04 the owner\'s answer to an escalated question reaches the task at once although its worker runs, once, and wakes nobody else', async (t) => {
+  const w = await led(t)
+  await w.worker(T1.own, 'session-fbtest-esc-busy', 'running')
+  const { id } = await w.ask(T1.own)
+  accepted(await w.act(P.own, A.escalate, escalateArgs(T1.own, id)))
+  const custom = next('owner answer beside running work')
+  const others = w.io.project.length
+  await w.ownerAnswers([QUESTION.options[0].label], custom)
+  assert.equal(withWords([...await w.taskTurn(T1.own), ...await w.taskTurn(T1.own)], custom).length, 1)
+  assert.deepEqual(w.io.project.slice(others).filter((r) => r.wake).map((r) => r.summary), [])
+})
+
 test('PS1W-ESC-DT-01 on a procedure task a request with a stepId blocks only that step; one without is STEP_REQUIRED and writes nothing', async (t) => {
   const w = await led(t)
   const { id, left, right } = await procedureTask(w)

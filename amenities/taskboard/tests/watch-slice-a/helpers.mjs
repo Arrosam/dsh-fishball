@@ -45,7 +45,7 @@ export function refusalOf(fn) {
 
 /** One coordinator over v4World's real memory store/service, a fake DSH schedule and an injected clock. */
 export async function coordinatorHarness(t, opts = {}) {
-  const world = await v4World(t, opts.doc === undefined ? {} : { doc: clone(opts.doc) })
+  const world = opts.world ?? await v4World(t, opts.doc === undefined ? {} : { doc: clone(opts.doc) })
   const calls = []
   const records = new Map()
   const delivered = []

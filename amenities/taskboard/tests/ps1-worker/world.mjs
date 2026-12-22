@@ -6,6 +6,7 @@
  * and a bridge whose session_stop answers and session states a case sets.
  */
 import assert from 'node:assert/strict'
+import { WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
 import { TB2A, clone, indexWorld, json, makeDoc, pid, projectRecord, taskRecord, tid } from '../tb2a/world.mjs'
 
 export { json }
@@ -16,7 +17,7 @@ export const W1 = Object.freeze({
   code: Object.freeze({
     invalid: 'invalid-input', notInProject: 'task-not-in-project', closed: 'TASK_CLOSED', noSession: 'TASK_SESSION_UNAVAILABLE',
     unavailable: 'task-session-unavailable', watch: 'watch-no-task-session', requestNotFound: 'REQUEST_NOT_FOUND',
-    settled: 'REQUEST_SETTLED', notStopped: 'NOT_STOPPED_BY_MANAGER', ownerPending: 'OWNER_QUESTION_PENDING', transition: 'STATUS_TRANSITION_NOT_ALLOWED',
+    settled: 'REQUEST_SETTLED', notStopped: 'NOT_STOPPED_BY_MANAGER', ownerStopped: 'TASK_STOPPED_BY_OWNER', ownerPending: 'OWNER_QUESTION_PENDING', transition: 'STATUS_TRANSITION_NOT_ALLOWED',
     stepRequired: 'STEP_REQUIRED', stepNotFound: 'STEP_NOT_FOUND', limit: 'limit-reached', notOwned: 'task-not-owned',
   }),
   state: Object.freeze({ open: 'open', answered: 'answered', escalated: 'escalated', withdrawn: 'withdrawn' }),
@@ -60,10 +61,11 @@ export async function until(check, label, timeoutMs = 4000) {
 }
 
 /**
- * One booted board. taskSessions is the row's setting (off, as the owner's default); member(instance) may drop or
+ * One booted board. taskSessions is the row's setting (off here: the default, on since the owner's 2026-12-22 decision, is
+ * ps1-worker-default-on's), config the whole row config when a case gives one; member(instance) may drop or
  * replace members before the instance is published.
  */
-export async function world(t, { doc = fixture(), taskSessions = false, member = (instance) => instance } = {}) {
+export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance } = {}) {
   const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(), stopPlan: new Map(), order: [], stopActivity: [], seq: 100, turns: new Map() }
   const subscribe = (set) => (fn) => { set.add(fn); return () => set.delete(fn) }
   const summary = ([sessionId, state]) => ({ sessionId, title: 'fbtest worker', workspaceId: null, running: state === 'running', runningSubagents: 0, pendingInteraction: state === 'waiting' })
@@ -129,7 +131,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, member =
       }),
     })
   }
-  const base = await indexWorld(t, { doc, config: { taskSessions }, extend })
+  const base = await indexWorld(t, { doc, config, extend })
   const infos = new Map()
   const infoOf = async (manager) => {
     if (manager === P.default) return base.mainInfo()
@@ -211,6 +213,26 @@ export async function world(t, { doc = fixture(), taskSessions = false, member =
       return projectId === P.default
         ? turn(io.mainEnds, base.state.mainSessionId, {}, outcome, () => hand(io.project, mine))
         : turn(io.projectEnds, base.doc().projects.find((p) => p.id === projectId).projectSessionId, { projectId }, outcome, () => hand(io.project, mine))
+    },
+    /** The owner continues a stopped task in its own session: typed words, or a card answer core hands in (card true). */
+    async ownerSays(taskId, { card = false } = {}) {
+      const { agent, handlers } = await base.taskInfo(taskId, sessionOf(taskId))
+      const origin = WAKE_ORIGIN.cardAnswer
+      const source = card
+        ? wakeSource([{ seq: 1, origin, class: wakeClassOf(origin, false), source: 'fishball-core', key: 'fbtest-card-key', blocks: [0, 1] }])
+        : { kind: 'user' }
+      const data = { id: next('owner message'), role: 'user', content: [{ type: 'text', text: next('owner words') }], source }
+      const event = { type: 'user/message', seq: ++io.seq, time: Date.now(), data }
+      for (const { name, fn } of handlers) if (name === 'session/event') fn(agent.session, event)
+      base.hostEmit('session/event', agent.session, event)
+      await settle()
+    },
+    /** Core took these waking records of the task's lane into a turn that was stopped before the session read them. */
+    async dismiss(taskId) {
+      const taken = io.task.filter((r) => r.handed === null && r.wake && r.delivery.taskId === taskId && !io.held(r) && io.view().isCurrent(r))
+      for (const record of taken) { record.handed = 'dismissed'; await io.view().settle(record, 'dismissed') }
+      await settle()
+      return taken
     },
     /** One owner route of the page. */
     async ownerPost(route, body) {

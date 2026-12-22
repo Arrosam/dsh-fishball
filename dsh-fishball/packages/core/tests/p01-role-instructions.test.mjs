@@ -94,8 +94,9 @@ test('P01-1 main request: hands off via taskboard_add (goal, criteria, backgroun
   for (const part of ['goal', 'criteria', 'background', 'status']) assert.match(system, new RegExp(part, 'i'), 'main system states the task brief field ' + part)
   for (const name of ['taskboard_read', 'taskboard_update', 'taskboard_project', 'taskboard_memo']) assert.match(system, new RegExp('\\b' + name + '\\b'), 'main system names board management tool ' + name)
   assert.match(system, /private[_ ]skills?/i, 'main system names private skills')
-  // PS1-WORKER C6 (2026-12-22): main hands work to the task's own session, started before any engineering.
-  assert.match(system, /start its task session with taskboard_task before any engineering work begins/i, 'main system starts the task session before engineering')
+  // PS1-WORKER C6 (2026-12-22): main hands work to the task's own session, which a new work task gets automatically.
+  assert.match(system, /new work task gets its own task session at once/i, 'main system says a new work task gets its session')
+  assert.match(system, /start one with taskboard_task for a task that has none before any engineering work begins, and again when its start failed/i, 'main system starts only a missing or failed one')
   assert.match(system, /taskSessions/i, 'main system names the taskSessions setting')
   assert.match(system, /\bstart no work sessions\b/i, 'main system says main starts no work sessions')
   assert.doesNotMatch(system, /Each task gets its own Fishball task session/i, 'main system no longer promises a task session for every task by default')

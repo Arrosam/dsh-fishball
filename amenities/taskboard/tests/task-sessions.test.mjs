@@ -1,6 +1,6 @@
-// CANCEL-IMPL: automatic task sessions (the old split behavior) are off by default; the typed taskSessions
-// setting opts back in. Written from the owner-approved requirements and the contract §2 "Automatic task sessions":
-// default-off add commits cards only with a per-card disabled handoff, no reserve/ensure/create, no journal, no brief
+// CANCEL-IMPL: automatic task sessions are on by default (the owner, 2026-12-22); a stored taskSessions false keeps
+// them off, and with it all of the old off behaviour. Written from the owner-approved requirements and the contract §2 "Automatic task sessions":
+// an add while off commits cards only with a per-card disabled handoff, no reserve/ensure/create, no journal, no brief
 // and no tasks folder; recovery is a no-op; prompts and tool copy tell the truth; Project sessions (PS1) stay intact;
 // opt-in keeps the old split behavior, wording and recovery. Black box: real row/store/service and fake core boundaries.
 import assert from 'node:assert/strict'
@@ -30,20 +30,20 @@ const configValueOf = (raw) => {
   return typeof value?.get === 'function' ? value.get() : value
 }
 
-test('CANCEL-CFG-1 row Config has a volatile boolean taskSessions field defaulting to false; unset, false and malformed values read false, true reads true', () => {
+test('CANCEL-CFG-1 (updated, 2026-12-22) row Config has a volatile boolean taskSessions field defaulting to true; unset and malformed values read true, a stored false reads false, true reads true', () => {
   const field = rowModuleUnderTest.Config.dict?.taskSessions
   assert.ok(field, 'taskSessions is a Config field')
   assert.equal(field.type, 'boolean', 'typed boolean')
-  assert.equal(field.meta?.default, false, 'default false')
+  assert.equal(field.meta?.default, true, 'default true')
   assert.equal(field.meta?.volatile, true, 'volatile row setting')
-  assert.equal(configValueOf({}), false, 'unset default false')
+  assert.equal(configValueOf({}), true, 'unset')
   assert.equal(configValueOf({ taskSessions: false }), false, 'explicit false')
   assert.equal(configValueOf({ taskSessions: true }), true, 'explicit true')
-  for (const bad of ['yes', 1, 0, {}, null, []]) assert.equal(configValueOf({ taskSessions: bad }), false, 'malformed ' + json(bad) + ' reads false')
+  for (const bad of ['yes', 1, 0, {}, null, []]) assert.equal(configValueOf({ taskSessions: bad }), true, 'malformed ' + json(bad) + ' reads as unset')
 })
 
-test('CANCEL-OFF-ADD default-off taskboard_add via main and a Project session creates cards only: per-card disabled handoff, no taskSessionId, no reserve/ensure/create, no journal, no brief', async (t) => {
-  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest off own project' })] }), config: {} })
+test('CANCEL-OFF-ADD setting-off taskboard_add via main and a Project session creates cards only: per-card disabled handoff, no taskSessionId, no reserve/ensure/create, no journal, no brief', async (t) => {
+  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest off own project' })] }), config: { taskSessions: false } })
   const mainAdd = await w.callMain(T.add, { tasks: [validTask('off main work')] }, { callId: 'call-off-main' })
   assert.equal(mainAdd?.ok, true, 'main add succeeds: ' + json(mainAdd))
   assert.equal(mainAdd.created.length, 1, 'the card is created')
@@ -67,8 +67,8 @@ test('CANCEL-OFF-ADD default-off taskboard_add via main and a Project session cr
   assert.equal(/fb_brief_/.test(json(doc) + json(w.taskCalls)), false, 'no fb_brief message/brief was sent')
 })
 
-test('CANCEL-OFF-PROMPTS default-off main guide, Project guide and own-Project tool copy say (PS1-WORKER, 2026-12-22) that a new task has no task session until its manager starts one, promise no automatic task session and call it no failed handoff', async (t) => {
-  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest off prompts' })] }), config: {} })
+test('CANCEL-OFF-PROMPTS setting-off main guide, Project guide and own-Project tool copy say (PS1-WORKER, 2026-12-22) that a new task has no task session until its manager starts one, promise no automatic task session and call it no failed handoff', async (t) => {
+  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest off prompts' })] }), config: { taskSessions: false } })
   const main = await w.mainInfo()
   const mainGuide = guideText(main)
   const startsOnDemand = (text, where) => {
@@ -150,7 +150,7 @@ test('CANCEL-OPTIN old split behavior returns on taskSessions true: add reserves
   assert.equal(/taskSessions setting, now off/i.test(mainGuideOptin + projectGuideOptin), false, 'opt-in prompts do not describe the off mode')
 })
 
-test('CANCEL-OFF-RECOVERY default-off recoverHandoffs is a no-op even for an incomplete journal left by an earlier enabled run: no core ensure calls, journal unchanged', async (t) => {
+test('CANCEL-OFF-RECOVERY setting-off recoverHandoffs is a no-op even for an incomplete journal left by an earlier enabled run: no core ensure calls, journal unchanged', async (t) => {
   const enabled = await indexWorld(t, { config: { taskSessions: true } })
   enabled.planTaskEnsure(() => ({ reject: 'fbtest-off-recovery-incomplete' }))
   const added = await enabled.callMain(T.add, { tasks: [validTask('incomplete earlier run')] }, { callId: 'call-earlier-enabled' })
@@ -161,7 +161,7 @@ test('CANCEL-OFF-RECOVERY default-off recoverHandoffs is a no-op even for an inc
   assert.equal(earlier.handoffs[0].items[0].state, 'reserved', 'precondition: incomplete journal item')
   assert.equal(earlier.tasks[0].taskSessionId ?? null, null, 'precondition: card not bound')
   const saved = json(earlier)
-  const w = await indexWorld(t, { doc: earlier, config: {} })
+  const w = await indexWorld(t, { doc: earlier, config: { taskSessions: false } })
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual([w.taskCalls.reserve.length, w.taskCalls.ensure.length, w.taskCalls.create.length], [0, 0, 0], 'default-off recovery makes no core task-session call: ' + json(w.taskCalls))
   assert.equal(json(w.doc()), saved, 'default-off recovery leaves the stored board and journal unchanged')
@@ -191,8 +191,8 @@ test('CANCEL-OPTIN-RECOVERY opt-in recovery retries the incomplete journal item 
   assert.notEqual(doc.handoffs[0].items[0].state, 'reserved', 'journal advanced by recovery')
 })
 
-test('CANCEL-PS1-OFF Project sessions stay intact with taskSessions default off: create, start retry, stored brief and coordinator message work', async (t) => {
-  const w = await indexWorld(t, { config: {} })
+test('CANCEL-PS1-OFF Project sessions stay intact with taskSessions off: create, start retry, stored brief and coordinator message work', async (t) => {
+  const w = await indexWorld(t, { config: { taskSessions: false } })
   const brief = { goal: 'fbtest off project goal', criteria: 'fbtest off project criteria', background: 'fbtest off project background' }
   const created = await w.callMain(T.project, { action: 'create', name: 'fbtest off project', ...brief }, { callId: 'call-off-project-create' })
   assert.equal(created?.ok, true, 'create succeeds with task sessions off: ' + json(created))
@@ -223,9 +223,9 @@ test('CANCEL-PS1-OFF Project sessions stay intact with taskSessions default off:
   assert.deepEqual(started.handoff, { ok: true, sessionId: failedSession }, 'start handoff ok')
 })
 
-const systemWorld = sharedWorld('tb-task-sessions-off', { taskSessions: null })
+const systemWorld = sharedWorld('tb-task-sessions-off', { taskSessions: false })
 
-row(systemWorld, 'CANCEL-SYS-OFF-ADD', 'system default-off add', 'in a real DSH booted with no taskSessions config (production default off), main and own-Project taskboard_add commit cards with the disabled handoff per card, no taskSessionId, no journal and no fishball/tasks folder', async (tb) => {
+row(systemWorld, 'CANCEL-SYS-OFF-ADD', 'system setting-off add', 'in a real DSH booted with a stored taskSessions false, main and own-Project taskboard_add commit cards with the disabled handoff per card, no taskSessionId, no journal and no fishball/tasks folder', async (tb) => {
   const work = { ...WORK_BRIEF, title: FIXTURE.title('system off work'), status: STATUS.inProgress }
   const main = await tb.ok(TOOL.add, { tasks: [work] })
   assert.equal(main.created.length, 1, 'the card is created')
@@ -247,7 +247,20 @@ row(systemWorld, 'CANCEL-SYS-OFF-ADD', 'system default-off add', 'in a real DSH 
   assert.equal(fs.existsSync(path.join(tb.w.home, 'fishball', 'tasks')), false, 'no tasks folder under the fishball home')
 })
 
-row(systemWorld, 'CANCEL-SYS-PS1-OFF', 'system PS1 default-off', 'with the production default taskSessions off, Project create/brief and owner archive still work: reserved active Project session, stored brief and archived state', async (tb) => {
+/** N1: what a real DSH profile stores for the row, and whether a new work card gets its handoff (this fake core offers no task session, so on reads task-session-unavailable). */
+for (const [id, label, config, on] of [
+  ['CANCEL-SYS-ON-UNSET', 'nothing stored', null, true],
+  ['CANCEL-SYS-ON-OTHER', 'other fields only', { maxClosedTasks: 300 }, true],
+  ['CANCEL-SYS-ON-MALFORMED', 'a malformed value', { taskSessions: 'no' }, true],
+  ['CANCEL-SYS-OFF-OTHER', 'false beside another field', { maxClosedTasks: 300, taskSessions: false }, false],
+]) {
+  row(sharedWorld('tb-' + id.toLowerCase(), { config }), id, label, 'a real DSH profile storing ' + json(config) + ' for the row starts the board with automatic task sessions ' + (on ? 'on' : 'off'), async (tb) => {
+    const out = await tb.ok(TOOL.add, { tasks: [{ ...WORK_BRIEF, title: FIXTURE.title(id), status: STATUS.inProgress }] })
+    assert.deepEqual(out.created[0].handoff, on ? { ok: false, code: 'task-session-unavailable' } : DISABLED)
+  })
+}
+
+row(systemWorld, 'CANCEL-SYS-PS1-OFF', 'system PS1 setting-off', 'with a stored taskSessions false, Project create/brief and owner archive still work: reserved active Project session, stored brief and archived state', async (tb) => {
   const name = FIXTURE.name('system off ps1')
   const created = await tb.ok(TOOL.project, createBody(name))
   assert.equal(created?.ok, true, 'Project create succeeds with task sessions off: ' + json(created))

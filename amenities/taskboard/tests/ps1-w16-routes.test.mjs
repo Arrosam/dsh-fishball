@@ -19,6 +19,8 @@ const briefBody = (projectId, brief = BRIEF) => ({ projectId, ...brief })
 const START_KEYS = Object.freeze(['handoff', 'ok', 'project', 'revision', 'session'])
 const PROJECT_ENTRY_KEYS = [...PROJECT.entryKeys].sort()
 
+/** Core was asked to ensure projectId's session: the board does so just after it stores the starting Project. */
+const askedCore = async (tb, projectId) => (await ps1Calls(tb)).ensure.some((call) => call.request.projectId === projectId)
 async function seedLegacy(tb, id, label) {
   const name = FIXTURE.name(label)
   await tb.call('boardSeedProject', { project: { id, name, parent_project_id: null } })
@@ -116,7 +118,7 @@ row(world, 'PS1-W16-START-LEGACY-01', 'project/start legacy migration and replay
     first.catch(() => {})
     const starting = await ps1Wait(tb, async () => {
       const stored = await storedProject(tb, legacyId)
-      return stored?.projectSessionStatus === PROJECT.status.starting ? stored : null
+      return stored?.projectSessionStatus === PROJECT.status.starting && await askedCore(tb, stored.id) ? stored : null
     }, 'legacy start committed the reserved starting Project')
     assert.equal(starting.id, legacyId)
     assert.match(starting.projectSessionId, new RegExp('^' + PROJECT.sessionPrefix))
@@ -439,7 +441,7 @@ row(world, 'PS1-W16-START-NESTED-01', 'project/start nested brief support and va
     responsePromise.catch(() => {})
     const starting = await ps1Wait(tb, async () => {
       const stored = await storedProject(tb, legacyId)
-      return stored?.projectSessionStatus === PROJECT.status.starting ? stored : null
+      return stored?.projectSessionStatus === PROJECT.status.starting && await askedCore(tb, stored.id) ? stored : null
     }, 'nested legacy start committed starting Project')
     assert.deepEqual({ goal: starting.brief.goal, criteria: starting.brief.criteria, background: starting.brief.background }, { ...BRIEF })
     const callsDuring = await ps1Calls(tb)
