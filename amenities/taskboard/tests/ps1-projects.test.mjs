@@ -103,7 +103,9 @@ row(world, 'PS1-CREATE-ST-01', 'create failure and start retry', 'when core ensu
     assert.equal(failed?.ok, true, 'ensure failure answers top-level ok:true: ' + json(failed))
     assert.ok(failed.revision > 0)
     const p = failed.project
-    assert.deepEqual(sortedKeys(p), [...PROJECT.entryKeys].sort())
+    // A start-failed Project's entry alone says why (2026-12-23).
+    assert.deepEqual(sortedKeys(p), [...PROJECT.entryKeys, 'startError'].sort())
+    assert.equal(p.startError, 'fbtest-tool-ensure-fail')
     assert.deepEqual([p.icon, p.projectSessionStatus, p.archived, p.running], ['flag', PROJECT.status.startFailed, false, false], json(p))
     assert.ok(p.projectSessionId.startsWith(PROJECT.sessionPrefix))
     assert.deepEqual(failed.session, { sessionId: p.projectSessionId, status: PROJECT.status.startFailed })

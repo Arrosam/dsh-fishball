@@ -18,8 +18,8 @@
  *   new key, delivered); the two responses stay in order; main and an unrelated bound task B have zero enqueues and
  *   zero new turns.
  * - Boundaries: armed before the deadline vs at/after it; a fired watch has no arm; an invalid or stale re-arm is
- *   refused and writes nothing while a valid one succeeds once; old trigger replay after re-arm; no fallback to main
- *   when the task Session binding is missing or core's directed enqueue fails; no extra generic follow-up wake
+ *   refused and writes nothing while a valid one succeeds once; old trigger replay after re-arm; a task without a session tells its
+ *   manager of the fire (updated, 2026-12-23), one whose directed enqueue core refuses for now never falls back to it; no extra generic follow-up wake
  *   alongside the fire notice (the duplicate-check/duplicate-rearm risk).
  *
  * Techniques: state transitions (armed -> fired -> re-armed -> fired -> re-armed; task Session unchanged), BVA (clock at
@@ -480,7 +480,7 @@ test("A04-ST re-arm decision table: after the fire main's re-arm is refused task
   assert.deepEqual([s.lanes, s.mainEvents], [[], []], 'a re-arm alone publishes no fire notice: ' + show(s))
 })
 
-test('A04-EP no binding: a watching task with no task Session binding that fires records the fire but delivers no trigger to main (no fallback) or another lane, also across retries/observations', async (t) => {
+test('A04-EP no binding (updated, the owner, 2026-12-23): a watching task with no task Session that fires records the fire and tells its manager (main for a Default task) once; no other lane, also across retries/observations', async (t) => {
   const w = await laneWorld(t)
   const A = await watchingTask(w, 'A unbound', { note: DATA.note })
   const b = await bystander(w)
@@ -502,22 +502,18 @@ test('A04-EP no binding: a watching task with no task Session binding that fires
   let s = w.since(mark)
   const fired = await cardText(w, A.id)
   assert.deepEqual([fired.status, fired.watch?.state, fired.watch?.id, fired.watch?.evidence], [STATUS.watching, WATCH_STATE.fired, arm.id, WATCH.evidence.timer], 'the fire is recorded: ' + json(fired))
-  assert.deepEqual(s.mainEvents, [], 'no fallback to main when the binding is missing: ' + show(s))
+  const triggers = (seen) => seen.mainEvents.filter((event) => event.key.endsWith(arm.id))
+  assert.equal(triggers(s).length, 1, 'main, the manager of this Default task, is told once: ' + show(s))
+  assert.equal(triggers(s)[0].wake, true)
   assert.deepEqual(s.lane(b), [], 'B gets nothing: ' + show(s))
-  assert.ok(s.lanes.every((r) => r.delivery.taskId === A.id), 'no record was routed to another task')
-  const attemptsAtFire = w.core.laneCalls.length
-  assert.ok(attemptsAtFire >= 1, 'precondition: a directed publication was attempted at the fire: ' + json(w.core.laneCalls))
-  // Through the retry window and repeated observations, still never main.
+  assert.deepEqual(s.lanes, [], 'nothing is sent to a task session that is not there: ' + show(s))
+  // Through the retry window and repeated observations it stays that one.
   await w.advance(DATA.retryMs)
   await w.observeTargets()
   await w.observeTargets()
   s = w.since(mark)
-  assert.deepEqual(s.mainEvents, [], 'still no fallback to main after the retry window: ' + show(s))
-  const attemptsAfterRetry = w.core.laneCalls.length
-  assert.ok(attemptsAfterRetry > attemptsAtFire, 'the board retried the refused publication on its timer to the same card id: ' + json({ attemptsAtFire, attemptsAfterRetry }))
-  assert.ok(w.core.laneCalls.every((call) => call.taskId === A.id), "every directed attempt named A's card id: " + json(w.core.laneCalls.map((c) => c.taskId)))
-  assert.ok(w.core.laneCalls.every((call) => call.events.some((event) => event.key === 'watch:' + arm.id)), 'every retry carries the same fired trigger key: ' + json(w.core.laneCalls.map((c) => c.events.map((e) => e.key))))
-  assert.deepEqual([(await cardText(w, A.id)).status, (await cardText(w, A.id)).watch?.state], [STATUS.watching, WATCH_STATE.fired], 'the watch stays fired')
+  assert.equal(triggers(s).length, 1, 'not again: ' + show(s))
+  assert.deepEqual([s.lanes, s.lane(b)], [[], []])
 })
 
 test("A04-EP core refusal: when core's directed enqueue for A fails transiently, the fire is retried to A only and never falls back to main", async (t) => {

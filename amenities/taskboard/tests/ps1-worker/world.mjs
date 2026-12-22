@@ -86,7 +86,11 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     const sessions = instance.taskSessions
     return member({
       ...instance,
-      manager: { ...instance.manager, onTurnEnd: subscribe(io.mainEnds) },
+      manager: {
+        ...instance.manager, onTurnEnd: subscribe(io.mainEnds),
+        /** Main's own queue: one lane with what is addressed to Default. */
+        async enqueueWake(input) { await instance.manager.enqueueWake(input); lane(io.project, { projectId: P.default, taskId: null }, { kind: 'main', sessionId: state.mainSessionId }, input) },
+      },
       boardQueue: {
         ...queue,
         /** The board published a change: core settles what became obsolete as discarded at once, on every lane. */
@@ -109,7 +113,10 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
         },
         async enqueueForProject(projectId, input, taskId) {
           await queue.enqueueForProject(projectId, input, taskId)
-          const sessionId = projectId === P.default ? state.mainSessionId : state.doc.projects.find((p) => p.id === projectId)?.projectSessionId
+          const project = state.doc.projects.find((p) => p.id === projectId)
+          // Core refuses a Project whose session is not there to read it (wake-queue recipients: active, brief delivered).
+          if (projectId !== P.default && (project?.projectSessionStatus !== TB2A.session.status.active || !['queued', 'admitted'].includes(project.projectHandoff?.state))) throw Object.assign(new Error('wake-invalid'), { code: 'wake-invalid' })
+          const sessionId = projectId === P.default ? state.mainSessionId : project.projectSessionId
           lane(io.project, { projectId, taskId: taskId ?? null }, { kind: projectId === P.default ? 'main' : 'project', sessionId }, input)
         },
       },
@@ -221,11 +228,12 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     async setWorker(sessionId, state) { io.workers.set(sessionId, state); await w.observe() },
     /** One turn of the task's own session; during runs inside it, after its records were handed and before it ends; more: other fields of the end core reports (its error code). */
     taskTurn: (taskId, outcome = W1.outcome.completed, during, more) => turn(io.taskEnds, sessionOf(taskId), { taskId }, outcome, () => hand(io.task, (r) => r.delivery.taskId === taskId), during, more),
-    projectTurn(projectId, outcome = W1.outcome.completed) {
+    /** more: other fields of the end core reports (error, errorCode). */
+    projectTurn(projectId, outcome = W1.outcome.completed, more = {}) {
       const mine = (r) => r.delivery.projectId === projectId
       return projectId === P.default
-        ? turn(io.mainEnds, base.state.mainSessionId, {}, outcome, () => hand(io.project, mine))
-        : turn(io.projectEnds, base.doc().projects.find((p) => p.id === projectId).projectSessionId, { projectId }, outcome, () => hand(io.project, mine))
+        ? turn(io.mainEnds, base.state.mainSessionId, {}, outcome, () => hand(io.project, mine), undefined, more)
+        : turn(io.projectEnds, base.doc().projects.find((p) => p.id === projectId).projectSessionId, { projectId }, outcome, () => hand(io.project, mine), undefined, more)
     },
     /** The owner continues a stopped task: typed words in its own session, or (card true) they send answers of its cards, which core reports. */
     async ownerSays(taskId, { card = false } = {}) {
