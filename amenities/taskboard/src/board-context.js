@@ -108,7 +108,7 @@ const isWholeTaskClosing = (doc, taskId) => claimOf(doc)?.tasks.has(taskId) === 
  */
 function taskFailed(doc, { taskId, sessionId, errorCode, startedAtMs }, key, at) {
   const task = boundTask(doc, taskId, sessionId)
-  if (!task || isClosed(task) || isStopped(doc, taskId) || startedAtMs <= doc.wakes[taskId]?.stoppedAt) return doc
+  if (!task || isClosed(task) || isStopped(doc, taskId) || (Number.isFinite(startedAtMs) && startedAtMs <= doc.wakes[taskId]?.stoppedAt)) return doc
   if (isWholeTaskClosing(doc, taskId)) return withTaskWake(doc, taskId, (record) => ({ ...record, cutByClose: SCHEDULE.notice.failed + key }))
   const told = tellFailure(doc, task, SCHEDULE.notice.failed + key, { cause: FAILURE.cause.turn, ...(errorCode === undefined ? {} : { code: errorCode }) })
   // The Session's brief was never taken in, so this is a failed start: it waits for its manager like any (owner, 2026-12-22),
