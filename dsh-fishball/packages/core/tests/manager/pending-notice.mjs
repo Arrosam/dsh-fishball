@@ -195,7 +195,7 @@ function assertShape(notice, { n, k, oldest }) {
 
 export function registerPendingNoticeCases() {
   // ============================================================== PEND-WN-UC-01
-  row('PEND-WN-UC-01', 'main', 'a permission (tool; an older connector's delegate field, not shown), a two-question question and a plan review, waiting 1h 30m / 5m / 2d 3h, after the owner\'s message → one wake notice: the exact headline (3, reminder 1, oldest 2d 3h), Why now naming the owner\'s message, Clears when, three numbered items with every fact and a target-qualified Answer-with call, lettered options without C (no card), the quiet exit', async () => {
+  row('PEND-WN-UC-01', 'main', 'a permission (tool; an older connector delegate field, not shown), a two-question question and a plan review, waiting 1h 30m / 5m / 2d 3h, after the owner\'s message → one wake notice: the exact headline (3, reminder 1, oldest 2d 3h), Why now naming the owner\'s message, Clears when, three numbered items with every fact and a target-qualified Answer-with call, lettered options without C (no card), the quiet exit', async () => {
     const permission = waiting('permission', AGE.ninety, { toolName: FIX.toolName, delegate: FIX.delegate })
     const question = waiting('question', AGE.five, { questions: FIX.questions })
     const plan = waiting('plan', AGE.twoDays)

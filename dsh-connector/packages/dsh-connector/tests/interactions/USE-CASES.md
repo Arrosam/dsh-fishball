@@ -94,7 +94,7 @@ NO-DIRECT-TO-USER part 2: nothing is escalated).
 
 IX-UC-08 (a delegate decides a request) and IX-UC-09 (a plugin starts a session) left with the
 `dshConnectorSessions` service (the owner, 2026-12-22): DLG-*, CONN-STOP-DT-01, LIF-R8 and SRV-START-01…05/07 are
-gone; SRV-START-06 keeps the core `session_start` answer (start-cases.mjs), and IX-SET-07 checks that the service and
+gone; SRV-START-06 keeps the core `session_start` answer (start-cases.mjs), and IX-SET-08 checks that the service and
 `dshConnectorToolOverrides` are absent (restart-cases.mjs).
 
 ## Derived cases

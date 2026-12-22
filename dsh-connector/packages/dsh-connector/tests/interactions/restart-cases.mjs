@@ -105,10 +105,10 @@ export function registerRestartCases(sdk) {
     assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
     assert.deepEqual(Object.keys(r.json.approval).sort(), [...SURFACE.approvalKeys])
   })
-  row(sdk, 'IX-SET-07', 'EP (no plugin extension services)', `${SURFACE.service.removedExtensions.join(' and ')} are gone (the owner, 2026-12-22); the contributed-tools service stays`, async () => {
+  row(sdk, 'IX-SET-08', 'EP (no plugin extension services)', `${SURFACE.removedExtensions.join(' and ')} are gone (the owner, 2026-12-22); the contributed-tools service stays`, async () => {
     const w = await world(sdk)
-    const got = await w.call('services', { names: [...SURFACE.service.removedExtensions, SURFACE.service.tools] })
-    for (const name of SURFACE.service.removedExtensions) assert.equal(got[name].present, false, name)
+    const got = await w.call('services', { names: [...SURFACE.removedExtensions, SURFACE.service.tools] })
+    for (const name of SURFACE.removedExtensions) assert.equal(got[name].present, false, name)
     assert.equal(got[SURFACE.service.tools].present, true)
   })
   row(sdk, 'IX-SET-06', 'EP (no V2 service)', 'the dshConnector and fishballSessionState services are gone', async () => {

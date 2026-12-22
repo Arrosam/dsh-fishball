@@ -123,9 +123,9 @@ export const SURFACE = Object.freeze({
     /** The V2 services C-WIRE-2 removed (named only to assert they are gone). */
     v2: 'dshConnector',
     v2SessionState: 'fishballSessionState',
-    /** The plugin extension services the owner removed on 2026-12-22 (named only to assert they are gone). */
-    removedExtensions: Object.freeze(['dshConnectorSessions', 'dshConnectorToolOverrides']),
   }),
+  /** The plugin extension services the owner removed on 2026-12-22 (named only to assert they are gone; `service` is what DSH provides). */
+  removedExtensions: Object.freeze(['dshConnectorSessions', 'dshConnectorToolOverrides']),
   apiVersion: 1,
   /** K3 handover.d.ts / tokens.d.ts codes and states (types-only declarations, restated). */
   k3: Object.freeze({
