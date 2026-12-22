@@ -1340,7 +1340,7 @@ codes above, `TASK_SESSION_UNAVAILABLE`, `project-deleting`,
 conflicts; 503 `board-unavailable` without compatible core or with an unwritable board,
 `watch-unavailable` when a bound taskboard service lacks the Watch Pause/Resume owner methods,
 `TASK_ARCHIVE_INCOMPLETE` when an approval cannot archive its task Session (with `sessionId`, `outcome` and `archiveCode`), and
-`TASK_REOPEN_FAILED` when a reopen cannot resume the original task Session (with `sessionId` and `reason`). The
+`TASK_REOPEN_FAILED` when a reopen cannot resume the original task Session (with `sessionId` and `reason`; `task-reopen-still-running` when its turn from before the close did not end within 30 seconds: only this reopen is refused, and it can be tried again). The
 board is also the page-stream topic `fishball-taskboard`, frame `{managerSessionId, board}`; any
 content change, an empty new Project included, raises the revision and publishes a frame.
 
