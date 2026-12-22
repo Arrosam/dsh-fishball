@@ -3,8 +3,8 @@ import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
-import { EXCHANGE_BY, EXCHANGE_STATE } from './constants/exchanges.js'
-import { revisedUnit, unitOf, unitsOf, withActivity, withExchange, withTask } from './tasks.js'
+import { ownerAnswered } from './exchanges.js'
+import { revisedUnit, unitOf, unitsOf, withActivity, withTask } from './tasks.js'
 import { firedWatch, isScheduledWatch, watchReplied } from './watches.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
@@ -184,9 +184,8 @@ export function answeredBlock(doc, taskId, unitId, at, { selected, custom }) {
   const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
   // A question its manager escalated (exchanges.js) settles the Task's request too, as the owner's decision.
   const escalated = unitOf(doc.tasks.find((task) => task.id === taskId), unitId)?.block?.escalates
-  const settled = escalated === undefined ? doc
-    : withExchange(doc, taskId, escalated, { state: EXCHANGE_STATE.answered, answer: { by: EXCHANGE_BY.owner, ...answer, at } })
-  return withActivity(unlockBlock(settled, taskId, unitId, at, { answer }), taskId, ACTIVITY.owner, FEEDBACK.received, at)
+  const resolved = withActivity(unlockBlock(doc, taskId, unitId, at, { answer }), taskId, ACTIVITY.owner, FEEDBACK.received, at)
+  return escalated === undefined ? resolved : ownerAnswered(resolved, taskId, unitId, escalated, answer, at)
 }
 
 /** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */

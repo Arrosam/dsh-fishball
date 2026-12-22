@@ -12,7 +12,8 @@ import { CLOSED_STATUSES, isClosed, STATUS, TASK_KIND } from './constants/status
 import { CODE, canonicalProjectCode } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, projectForScope, readArgs, reportTask, taskInScope, updateTask, watchHookArgs } from './board.js'
-import { isManagerStopped } from './wake.js'
+import { isManagerStopped, isStopped } from './wake.js'
+import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
@@ -366,7 +367,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /** The attach of `args.sessionId` on the one target epoch `target` (`{targetId, endpointEpoch}`), already resolved. */
-  async function attachOn(target, args, scope) {
+  /**
+   * No work session joins a stopped task through a guarded start: one already starting when the stop came is refused here,
+   * inside the attach's own write, and core then stops and releases it. The stop itself reaches those attached before it.
+   */
+  function checkStartable(doc, taskId) {
+    if (isStopped(doc, taskId)) throw refusal(CODE.taskStopped, WORKER.taskField, undefined, { hint: EXCHANGE_TEXT.stoppedStart })
+  }
+  async function attachOn(target, args, scope, guardedStart = false) {
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
     if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw targetUnavailable()
     // Only that read's own listing proves membership; a title cached from an earlier read never does.
@@ -377,6 +385,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       // W02: the epoch may have been replaced while the read was awaited or this write waited its turn. A binding is
       // written only on an epoch that is still current, so a read of the old epoch never binds on its replacement.
       currentEpoch(target)
+      if (guardedStart) checkStartable(doc, args.taskId)
       const claim = { taskId: args.taskId, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title, stepId: args.stepId }
       const done = attachedDoc(doc, claim, args.expectedVersion, at, scope)
       return {
@@ -477,12 +486,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       return board.write((doc, at) => markBriefAdmitted(doc, { taskId, sessionId, messageId, at }))
     }),
     check: portMethod(async ({ taskId, stepId, projectId }) => {
+      checkStartable(store.read(), taskId)
       attachedDoc(store.read(), { taskId, stepId }, undefined, now(), portScope(projectId))
       return { ok: true }
     }),
     attach: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId }) => {
       checkSessionId(sessionId)
-      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId }, portScope(projectId))
+      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId }, portScope(projectId), true)
       return { ok: true, bindingId: done.bindingId }
     }),
     /**
@@ -527,9 +537,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     },
   })
 
-  function detachSession(args, scope) {
+  async function detachSession(args, scope) {
     if (!isRecord(args)) invalid()
     if (typeof args.bindingId !== 'string') invalid('bindingId')
+    // A stop on its way to this worker lands before the worker can be handed to another task (task-lead.js).
+    await lead.settled(args.taskId)
     return board.write((doc, at) => {
       if (scope !== undefined) taskInScope(doc, args.taskId, 'taskId', scope)
       else taskIn(doc, args.taskId)
@@ -547,6 +559,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const author = exec?.agent?.id
     // Refuse a foreign/missing task before any arm check or close preparation; the scope is checked again in the write.
     if (scope !== undefined && isRecord(args) && typeof args.id === 'string') taskInScope(store.read(), args.id, 'id', scope)
+    // Likewise the task itself is handed to another manager only after its present manager's stop has landed.
+    if (isRecord(args) && Object.hasOwn(args, 'project_id')) await lead.settled(args.id)
     const runtime = watchNow()
     const target = isRecord(args) && typeof args.id === 'string' ? store.read().tasks.find((task) => task.id === args.id) : undefined
     if (runtime && target !== undefined) {

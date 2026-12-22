@@ -316,6 +316,7 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       const sessionId = event?.sourceSessionId
       if (typeof sessionId !== 'string' || sessionId === '') return null
       const held = port()
+      // Starting, or withdrawn while it rebinds: the owner is unknown, not "none"; the event waits for the port.
       if (held === undefined && boardStarting()) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       if (typeof held?.workOwner !== 'function' || typeof held.taskSessionIdFor !== 'function') return null
       let owner

@@ -158,6 +158,8 @@ export const TASK = Object.freeze({
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
+    /** The turn was cancelled while the start ran: it is followed to its end without it (bridge/index.js `call`). */
+    cancelled: 'Your turn was stopped while the session was starting. The start is still followed: the session is attached to the task, or stopped and released when it cannot be. Read your task before you start another.',
     /** W02 (`staleStart`): the start reached the target's endpoint, whose connection was stopped or retired before the attach. */
     staleStart: 'The session in sessionId was started, but Fishball\'s connection to that endpoint was stopped or retired (for example the target was removed or its URL changed) before the session could be attached to the task. It was neither attached nor stopped or released, and nothing was sent to any other endpoint. Check that target before you start another session for the task.',
   }),
@@ -191,8 +193,9 @@ export const WORK = Object.freeze({
 export const MAIN_SCOPE = Object.freeze({
   withheld: Object.freeze(Object.values(TASK_START.tools)),
   orders: Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect]),
-  /** The answers no high-risk guard covers; `approval_answer` asks the same rule inside that guard (asks/high-risk.js). */
-  answers: Object.freeze([MCP.tools.questionAnswer]),
+  answers: Object.freeze([MCP.tools.approvalAnswer, MCP.tools.questionAnswer, MCP.tools.promptAnswer]),
+  ownerUnknown: 'Whether a task holds this session cannot be read now, so nothing was sent. Try again when the task board is loaded.',
+  notManagedRoot: 'This is not one of the sessions you manage on that DSH (sessions_list), so whose it is is not known. Nothing was sent. If it is a subagent\'s session, name the session it belongs to.',
   answerText: 'This request belongs to a task, so only its task session answers it. Nothing was sent. Start that task\'s session if it has none.',
   text: 'A task holds this session, so only its task session directs it. Nothing was sent. Tell the task instead: taskboard_task {action: "message", taskId, text} for a Default Project task (start its task session first if it has none), or taskboard_project_message for another Project.',
 })

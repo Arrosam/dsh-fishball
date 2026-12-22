@@ -83,7 +83,8 @@ export const laneTaskOf = (record) => (laneKindOf(record) === WAKE_TARGET_KIND.m
 export const wakeInputOf = (record) => ({
   origin: CONNECTOR_WAKE.origin,
   source: CONNECTOR_WAKE.source,
-  key: record.key,
+  // A rerouted record is an occurrence of its own on its new lane; its reference still names the ledger record.
+  key: record[WORK_ROUTE.rerouteField] === undefined ? record.key : JSON.stringify([record.key, record[WORK_ROUTE.rerouteField]]),
   wake: wakes(record.event.type),
   summary: TEXT.silentLine(record.event),
   payloadRef: referenceOf(record),

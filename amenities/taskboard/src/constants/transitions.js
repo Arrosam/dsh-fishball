@@ -130,6 +130,8 @@ export const CODE = Object.freeze({
   /** A Task's request to its manager (exchanges.js) that this task never filed, or that is already answered or escalated. */
   requestNotFound: 'REQUEST_NOT_FOUND',
   requestSettled: 'REQUEST_SETTLED',
+  /** A work session's start on a task its manager or the owner stopped (service.js checkStartable). */
+  taskStopped: 'TASK_STOPPED',
   /** The owner's Stop of the task stands: its manager's message or answer is refused, never queued (exchanges.js). */
   taskOwnerStopped: 'TASK_STOPPED_BY_OWNER',
   /** taskboard_task resume of a task its manager did not stop (it runs, or the owner stopped it). */

@@ -401,7 +401,7 @@ export async function apply(ctx, config) {
   const starts = createStarts({ settled: () => { void events.republish() } })
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane,
-    activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive() || taskPorts.seen(),
     archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
     starts, handedOverSince: (request) => events.answers.handedOverSince(request),
   })
@@ -1403,13 +1403,17 @@ export async function apply(ctx, config) {
  */
 function taskPortHolder(registered, withdrawn) {
   let held
+  let seen = false
   return Object.freeze({
     /** The port held now, or undefined. */
     port: () => held?.port,
+    /** Whether a board registered in this process, so a missing port now is one that is rebinding. */
+    seen: () => seen,
     register(port) {
       if (held !== undefined) throw new TypeError(MAIN.text.taskPortHeld)
       const registration = { port }
       held = registration
+      seen = true
       registered()
       return () => {
         if (held !== registration) return

@@ -50,8 +50,8 @@ const added = (doc, task, entry, line, at) => withActivity(
 
 const noticeOf = (...parts) => SCHEDULE.notice.exchange + parts.join(SCHEDULE.notice.separator)
 /** One exchange text handed to the Task's own Session alone, as a requirement addition is. */
-const toTask = (doc, task, exchangeId, noticeId, text) => withNotice(doc, {
-  noticeId, taskIds: [task.id], exchangeId, text, wake: true, recipient: FACT_RECIPIENT.task,
+const toTask = (doc, task, exchangeId, noticeId, text, stepId) => withNotice(doc, {
+  noticeId, taskIds: [task.id], ...(stepId === undefined ? {} : { stepId }), exchangeId, text, wake: true, recipient: FACT_RECIPIENT.task,
 })
 /** One telling of open request `item` to the task's manager now; `key` makes the telling its own occurrence. */
 export const requestFact = (task, item, ...key) => ({
@@ -143,6 +143,19 @@ export function escalateRequest(doc, task, { requestId, reason, ownerQuestion },
  */
 export const readdressRequests = (doc, task) => openRequests(task).filter((item) => item.told.projectId !== task.project_id).reduce((next, item) => withNotice(
   withExchange(next, task.id, item.id, { told: firstTelling(task) }), requestFact(task, item, task.project_id, task.version)), doc)
+
+/**
+ * The owner's answer to an escalated request: settled as the owner's decision and handed to the Task's Session at once, in
+ * the write that lifts the block. A lifted block alone is only told while no worker runs, and an escalation is taken
+ * while they do. It goes to the Task alone: neither its manager nor main is woken for it.
+ */
+export function ownerAnswered(doc, taskId, unitId, exchangeId, answer, at) {
+  const settled = withExchange(doc, taskId, exchangeId, { state: EXCHANGE_STATE.answered, answer: { by: EXCHANGE_BY.owner, ...answer, at } })
+  const task = settled.tasks.find((item) => item.id === taskId)
+  const item = task?.exchanges?.find((entry) => entry.id === exchangeId)
+  if (item === undefined || isClosed(task) || !hasTaskSession(task)) return settled
+  return toTask(settled, task, item.id, noticeOf(item.id, EXCHANGE_BY.owner), EXCHANGE_TEXT.ownerAnswer(item, answer), unitId === task.id ? undefined : unitId)
+}
 
 /** An escalated request whose owner question was replaced by hand (its block is no longer the unit's) waits for nobody: withdrawn. */
 export const withdrawStranded = (doc) => doc.tasks.reduce((next, task) => (task.exchanges ?? [])

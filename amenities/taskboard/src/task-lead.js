@@ -98,7 +98,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
    * every attached worker's. Bindings, open requests and pending worker requests stay as they are. Each outcome is
    * reported as it was; an unreachable worker is named, never claimed stopped.
    */
-  async function stop({ taskId }, scope) {
+  async function stopNow({ taskId }, scope) {
     const done = await board.write((doc, at) => {
       const task = managed(doc, taskId, scope)
       // A start still in flight is latched too: the handoff stops the Session once it is there (handoff.js).
@@ -109,19 +109,40 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       }
     })
     const lead = await stopTaskSession(instance, taskId, done.identity)
+    // Read again right before each call: a worker detached, handed to another task, or whose task moved to another manager
+    // since the stop was written is no longer this stop's to touch.
+    const mine = (binding) => {
+      const doc = store.read()
+      return activeBindings(doc, taskId).some((item) => item.bindingId === binding.bindingId) && doc.tasks.some((task) => task.id === taskId && task.project_id === scope.projectId)
+    }
     const sessions = await Promise.all(done.workers.map(async (binding) => ({
-      sessionId: binding.sessionId, targetId: binding.targetId, stopped: await controlSession(instance, binding, HOST.sessionStop, STOP_REASON),
+      sessionId: binding.sessionId, targetId: binding.targetId,
+      ...(mine(binding) ? { stopped: await controlSession(instance, binding, HOST.sessionStop, STOP_REASON) } : { stopped: false, transferred: true }),
     })))
     return answered(done, taskId, { ...(lead === undefined ? {} : { taskSession: lead }), sessions })
   }
+  /**
+   * The stops in progress, by task. A resume, a detach or an attach of that task waits for them (`settled`), so a stop call
+   * still on its way never lands on work that was resumed or handed over after it.
+   */
+  const stops = new Map()
+  const settled = async (taskId) => { while (stops.has(taskId)) await stops.get(taskId).catch(() => {}) }
+  async function stop(args, scope) {
+    await settled(args.taskId)
+    const run = stopNow(args, scope)
+    stops.set(args.taskId, run)
+    try { return await run } finally { if (stops.get(args.taskId) === run) stops.delete(args.taskId) }
+  }
 
   /** Lifts the manager's own stop and tells the Task to go on, in one write. */
-  const resume = exchange((doc, task, { text }, at, issue) => {
+  const resumeNow = exchange((doc, task, { text }, at, issue) => {
     checkNotOwnerStopped(doc, task, FIELD.taskId)
     if (hasTaskSession(task) && !isManagerStopped(doc, task.id)) throw refusal(CODE.notManagerStopped, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.notStopped })
     const lifted = withActivity(managerResumed(doc, task.id), task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.resumed, at)
     return sendMessage(lifted, lifted.tasks.find((item) => item.id === task.id), { text: text ?? EXCHANGE_TEXT.resumed }, at, issue)
   })
+
+  const resume = async (args, scope) => { await settled(args.taskId); return resumeNow(args, scope) }
 
   const RUN = Object.freeze({
     [TASK_ACTION.start]: start, [TASK_ACTION.message]: exchange(unlessOwnerStopped(sendMessage)), [TASK_ACTION.answer]: exchange(unlessOwnerStopped(answerRequest)),
@@ -133,6 +154,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       const { action, ...rest } = actionArgs(args, ACTION_FIELDS)
       return RUN[action](rest, scope)
     },
+    settled,
     /** The Task asks its manager; `taskId` is the caller's verified binding (task-entries.js). */
     ask: ({ taskId, question, stepId }) => board.write((doc, at) => {
       const task = doc.tasks.find((item) => item.id === taskId)

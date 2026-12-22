@@ -349,7 +349,14 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    */
   function call(name, args, exec, caller = baseCaller, projectId) {
     const guarded = (sent) => (guard?.tools.includes(name) ? guard.guard(name, sent, (out) => send(name, out, exec), caller) : send(name, sent, exec))
-    return TASK.tools.includes(name) ? startTask(args, guarded, projectId) : guarded(args)
+    if (!TASK.tools.includes(name)) return guarded(args)
+    // A cancelled turn (a manager's or the owner's Stop) stops waiting for a start, but the start itself is followed to its
+    // end: the session it still creates is attached or undone, never left with nobody. So only the outer wait is raced.
+    const started = startTask(args, (sent) => send(name, sent, exec === undefined ? undefined : { ...exec, signal: undefined }), projectId)
+    return raced(started, exec?.signal).catch((error) => {
+      if (!(error instanceof Cancelled)) throw error
+      return refusal(CODE.failed, { message: TASK.text.cancelled })
+    })
   }
 
   /** The task port held now when `usable`, or undefined (none, unusable, or a lookup that failed: all refuse the call). */
@@ -412,7 +419,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * what the check let pass. Known limit: a start the turn stopped waiting for (`raced`) answers without a
    * session id, so a session it still creates is neither attached nor undone.
    */
-  async function startTask(args, send, projectId) {
+  async function startTask(args, start, projectId) {
     const { refused, port, task } = taskRequest(args, isTaskPort, projectId)
     if (refused !== undefined) return refused
     const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
@@ -421,7 +428,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const end = taskStart.begin?.(target, task[TASK.args.taskId])
     let undone
     try {
-      const result = await send(withoutTaskArguments(args))
+      const result = await start(withoutTaskArguments(args))
       const sessionId = result?.[TASK.startedSession]
       if (typeof sessionId !== 'string' || sessionId === '') return result
       if (closed) return staleStart(sessionId)
@@ -628,39 +635,56 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   }
 
   /**
-   * Main's answer to a worker's question (`MAIN_SCOPE.answers`): one request has one settler, so it passes the same rule as
-   * main's `approval_answer` (core's `workAnswers.mainMay`, which the high-risk gate asks for that tool). A check that
-   * fails refuses, nothing sent. Without the port (a bare façade) nothing is checked, as before.
+   * Whether main may address `sessionId` (`MAIN_SCOPE.orders` and `answers`): undefined when it may, else the refusal.
+   * Whose session it is must be certain, since an order or an answer cannot be taken back:
+   * 1. the board's port is held and names no task as its holder. A missing port (the board starting, rebinding or switched
+   *    off) or a failed read tells nothing about who holds it, so it refuses;
+   * 2. the connector lists it among the sessions this Fishball manages. The connector resolves a subagent's id to its root
+   *    session, which the board may know as a task's worker; an id it does not list is not a managed root, so its owner is
+   *    not known. The board is asked again after that read, which can span an attach.
    */
-  async function mainAnswer(name, args, exec) {
-    if (workAnswers?.mainMay !== undefined) {
-      let verdict
+  async function mainAddress(sessionId) {
+    if (taskStart === undefined) return undefined
+    const held = () => {
+      const port = taskPort(isOwnerPort)
+      if (port === undefined) return refusal(TASK.refusal.boardNotLoaded, { message: MAIN_SCOPE.ownerUnknown })
       try {
-        verdict = await workAnswers.mainMay({ [QUESTION_CARD.requestFields.sessionId]: args?.[FACADE.sessionArgument], [QUESTION_CARD.requestFields.requestId]: args?.[WORK.answers[name]] }, baseCaller)
-      } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }
-      if (verdict?.ok !== true) return refusal(verdict?.code ?? CODE.failed, { message: MAIN_SCOPE.answerText })
+        const owner = port.workOwner({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId })
+        return owner === null || owner === undefined ? undefined : refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+      } catch (error) {
+        logger?.warn(LOG.portFailed, LOG.portOwner, codeOf(error))
+        return refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })
+      }
     }
-    return call(name, args, exec)
+    const refused = held()
+    if (refused !== undefined) return refused
+    const listed = await send(PROJECT.list, { [PROJECT.limitArgument]: PROJECT.listLimit })
+    if (!Array.isArray(listed?.[PROJECT.listField])) return listed?.ok === false ? listed : refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })
+    if (!listed[PROJECT.listField].some((item) => item?.[FACADE.sessionArgument] === sessionId)) return refusal(CODE.forbidden, { message: MAIN_SCOPE.notManagedRoot })
+    return held()
   }
 
   /**
-   * Main's definition: an order to a session (`MAIN_SCOPE.orders`) is refused, nothing sent, while the board says a task
-   * holds that session on this target epoch. An owner that cannot be read refuses too: an order cannot be taken back.
+   * Main's definition. An order (`MAIN_SCOPE.orders`) goes only to a session certainly held by no task (`mainAddress`). An
+   * answer (`answers`) goes only to a managed session, by core's one owner rule for approvals and questions alike
+   * (`workAnswers.mainMay`): one request has one settler, and a Default task without its own Session is main's.
    */
   function mainDefinitionOf(entry) {
     const definition = definitionOf(entry)
-    if (MAIN_SCOPE.answers.includes(entry.name)) return { ...definition, execute: (args, exec) => mainAnswer(entry.name, args, exec) }
-    if (!MAIN_SCOPE.orders.includes(entry.name)) return definition
+    const order = MAIN_SCOPE.orders.includes(entry.name)
+    if (!order && !MAIN_SCOPE.answers.includes(entry.name)) return definition
     return { ...definition, async execute(args, exec) {
-      const port = taskPort(isOwnerPort)
-      let owner = null
-      try {
-        owner = port?.workOwner({ targetId: target?.targetId, endpointEpoch: target?.endpointEpoch, sessionId: args?.[FACADE.sessionArgument] }) ?? null
-      } catch (error) {
-        logger?.warn(LOG.portFailed, LOG.portOwner, codeOf(error))
-        return refusal(CODE.failed, { message: TEXT.notSent })
+      const refused = await mainAddress(args?.[FACADE.sessionArgument])
+      const answerable = !order && refused?.code === CODE.forbidden && refused.taskId !== undefined
+      if (refused !== undefined && !answerable) return refused
+      if (!order && workAnswers?.mainMay !== undefined) {
+        let verdict
+        try {
+          verdict = await workAnswers.mainMay({ [QUESTION_CARD.requestFields.sessionId]: args?.[FACADE.sessionArgument], [QUESTION_CARD.requestFields.requestId]: args?.[WORK.answers[entry.name]] }, baseCaller)
+        } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }
+        if (verdict?.ok !== true) return refusal(verdict?.code ?? CODE.failed, { message: MAIN_SCOPE.answerText })
       }
-      return owner === null ? call(entry.name, args, exec) : refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+      return definition.execute.call(definition, args, exec)
     } }
   }
 

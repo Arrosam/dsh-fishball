@@ -201,7 +201,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     return false
   }
 
-  const routed = (record) => Object.hasOwn(record, WORK_ROUTE.field)
+  const routed = (record) => record[WORK_ROUTE.field] !== undefined
 
   /**
    * The owner of the event a `retirement` without a source session is about, so it follows that event instead of going
@@ -356,7 +356,27 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     forget(record)
     // Held as admitted from now on, before the ledger write lands, so a late revision is a duplicate.
     if (outcome === OUTCOME.admitted) { holdOffer(record, true); return finish(record.key, STATE.admitted, wasGivenUp ? REASON.presentGivenUp : REASON.handled) }
-    return outcome === OUTCOME.discarded ? finish(record.key, STATE.discarded, reason) : undefined
+    if (outcome !== OUTCOME.discarded) return undefined
+    return reason === REASON.deliveryRetired && projectOwnerOf(record) !== undefined ? rerouted(record, reason) : finish(record.key, STATE.discarded, reason)
+  }
+
+  /**
+   * A record withdrawn from a Project's lane because its task moved (`REASON.deliveryRetired`) is still its worker's: while
+   * a task holds that worker its owner is decided anew, so it reaches whoever leads or manages that task now, as an
+   * occurrence of its own (`WORK_ROUTE.rerouteField`: a task may move back to a lane that already settled it). One whose
+   * worker no task holds any more (the task closed) is discarded as before.
+   */
+  async function rerouted(record, reason) {
+    let owner
+    try { owner = ownerOf(record.event) } catch { /* Not readable now: undecided, so it waits for the board like a new record. */ }
+    const ownerless = owner === null || owner?.[WORK_ROUTE.detachedField] === true
+    if (ownerless || !live(record.event.source)) return finish(record.key, STATE.discarded, reason)
+    const moved = await ledger.move(record.key, (current) => current.state === STATE.fishball, (current) => ({
+      [WORK_ROUTE.field]: owner, [WORK_ROUTE.rerouteField]: (current[WORK_ROUTE.rerouteField] ?? 0) + 1,
+    }))
+    if (!moved || closed) return
+    claim(ledger.get(record.key))
+    await flush([record.key])
   }
 
   return Object.freeze({
