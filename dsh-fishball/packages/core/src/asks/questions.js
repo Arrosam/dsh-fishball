@@ -735,7 +735,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const issuer = issuerOfSession(sessionId)
       if (issuer === undefined) return expired()
       const retry = submissions.get(retryId({ sessionId, submissionId }))
-      if (retry) return retry.requestHash === requestHash ? accepted(retry.closed) : refusal(REFUSAL.alreadySettled)
+      // A direct answer was recorded before its round could end (`answeredDirectly`), and a card that came meanwhile keeps it open.
+      if (retry) return retry.requestHash === requestHash ? accepted(retry.closed && ended.has(roundKey(round))) : refusal(REFUSAL.alreadySettled)
       if (deckId !== currentDeck(sessionId)) return expired()
       let live = projectedFor(sessionId)
       let checked = checkCards(issuer, cards, live)
@@ -769,7 +770,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
           // Answers held for this round may have waited for this very card.
           await finishIfComplete(sessionId)
           publish()
-          return accepted(finishes)
+          return accepted(ended.has(roundKey(round)))
         }
       }
       const providers = providersOf(sessionId, live)
