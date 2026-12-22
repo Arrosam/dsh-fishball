@@ -23,9 +23,11 @@ export const readable = (...ids) => () => ids
 export const task = (n, { status = STATUS.done, project = PROJECT.defaultId } = {}) => ({
   id: 't_fbtest_' + n, kind: 'work', project_id: project, title: 'fbtest task ' + n, note: '', status, version: 1, createdAt: n, updatedAt: n,
 })
+/** A stored Project without a session of its own. */
+export const plainProject = (n, parent = null) => ({ id: 'p_fbtest_' + n, name: 'fbtest project ' + n, parent_project_id: parent })
 /** A stored Project with its own admitted Project session. */
 export const project = (n) => ({
-  id: 'p_fbtest_' + n, name: 'fbtest project ' + n, parent_project_id: null,
+  ...plainProject(n),
   projectSessionId: PROJECT.sessionPrefix + 'fbtest-' + n, projectSessionStatus: PROJECT.status.active,
   projectHandoff: { requestId: 'fbtest-request-' + n, state: PROJECT.handoff.admitted },
   brief: { goal: 'g', criteria: 'c', background: 'b', ownerWords: [], messageId: PROJECT.briefPrefix + 'p_fbtest_' + n, createdAt: 1 },
@@ -43,8 +45,11 @@ export async function openUnit(timers, { projects = [], tasks = [], answer = () 
   timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START })
   const base = emptyDoc()
   const { domain } = memoryDomain({ ...base, projects: [...base.projects, ...projects], tasks: [OWN, ...tasks] })
-  const store = await openStore({ storage: { domain: { open: async () => domain } } }, { defineDomain: (spec) => spec })
-  const u = { store, calls: [], archive, archiveReads: 0, answer, mainModel }
+  // `u.write(next)` may hold one write of the board back (a slow disk): it is durable once the hook settles.
+  const save = domain.global.set
+  domain.global.set = async (next) => { await u.write?.(next); return save(next) }
+  const u = { calls: [], archive, archiveReads: 0, answer, mainModel }
+  const store = u.store = await openStore({ storage: { domain: { open: async () => domain } } }, { defineDomain: (spec) => spec })
   bindProjectRuntime({ archivedIds: () => { u.archiveReads += 1; return u.archive() } })
   let listeners = []
   /** Starts the feature on the store, as a host start does. */
