@@ -177,7 +177,7 @@ export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, te
       // A requirement addition (L10) is the same task-addressed edge until admitted, so an auto-return to
       // in_progress does not also derive a generic follow-up; its pendingKey keeps the original turn's end from
       // adding one before the addition is handed over.
-      ...((watchId || input) && recipient !== undefined ? { recipient } : {}),
+      ...((watchId || input) && recipient !== undefined ? { recipient, ...(projectId === undefined ? {} : { projectId }) } : {}),
       // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone.
       ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(ownerWords === undefined ? {} : { words: ownerWords }), ...(recipient === undefined ? {} : { recipient }), ...(projectId === undefined ? {} : { projectId }) } } : {}),
     }

@@ -21,7 +21,7 @@ import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldReq
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
-import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
+import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -305,7 +305,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       // An attached worker running or waiting answers the task, but the current fire notice on the task's own lane is
       // still undelivered: dropping its edge here would derive a fresh generic follow-up once the worker goes idle,
       // duplicating a fire the task has not yet handled (A04). Re-arming or closing clears it via !awaitsFishball.
-      const keepFire = unit === task && answered(own) && wake.edge === fireEdge && wake.recipient === FACT_RECIPIENT.task
+      const keepFire = unit === task && answered(own) && wake.edge === fireEdge && wake.recipient !== undefined
       if (!awaitsFishball(task, unit) || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
         delete wake.edge
         delete wake.recipient
@@ -451,7 +451,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
   // A manager's completed turn that left a Task's request unanswered is told of it again (exchanges.js, capped).
   const told = inVain.reduce((result, { task, count, steps }) => tellFailure(result, task, newId(SCHEDULE.notice.failed), { cause: FAILURE.cause.unhandled, count, ...(steps.length === 0 ? {} : { steps }) }), tellUnread(tellCutEnds(derived)))
   const next = turn === undefined ? told : doc.tasks.filter((task) => managerTurn(task, turn)).reduce((result, task) => retoldRequests(result, task, turn.key), told)
-  return stallBlocks.reduce((result, stalled) => withStallBlock(result, stalled, { at, newId, language: language.read() }), next)
+  return readdressFires(stallBlocks.reduce((result, stalled) => withStallBlock(result, stalled, { at, newId, language: language.read() }), next))
 }
 
 /**
