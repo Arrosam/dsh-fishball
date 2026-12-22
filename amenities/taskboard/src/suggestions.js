@@ -160,7 +160,8 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
       asking.abort.abort()
       asking = undefined
     }
-    if (disposed || waiting !== undefined || doc.suggestions?.phase !== PHASE.pending) return
+    // An archive that cannot be read holds the round; becoming readable is a service event, which comes back here.
+    if (disposed || waiting !== undefined || doc.suggestions?.phase !== PHASE.pending || openCount(doc) === undefined) return
     const { epoch } = doc.suggestions
     const timer = setTimeout(() => void ask(epoch).catch(failed), SUGGESTION.debounceMs)
     timer.unref?.()
@@ -174,7 +175,7 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
       if (request === undefined) return { phase: PHASE.none }
       const route = mainModel()
       if (SUGGESTION.meteredProviders.includes(route?.provider)) return { phase: PHASE.none }
-      return { phase: route === undefined || openCount(doc) === undefined ? PHASE.failed : PHASE.running, route, request }
+      return { phase: route === undefined ? PHASE.failed : PHASE.running, route, request }
     } catch (error) {
       failed(error)
       return { phase: PHASE.failed }
@@ -186,6 +187,11 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     let request
     await store.change((doc) => {
       if (disposed || !isAt(doc, epoch, PHASE.pending)) return {}
+      if (openCount(doc) === undefined) {
+        // The archive went away during the wait: hold the round again, as follow does.
+        waiting = undefined
+        return {}
+      }
       const next = prepared(doc)
       ;({ route, request } = next)
       return { doc: withState(doc, epoch, next.phase) }
@@ -213,6 +219,7 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
   function archiveChanged() {
     if (disposed) return
     reconcile()
+    follow()
     changed()
   }
   /** DSH only announces that a session is about to leave the archive: look again until it has. */
@@ -251,6 +258,8 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     store.bindClearing(trackClearing), store.onChange(follow),
     // The language a page last showed holds until the owner changes DSH's own setting.
     language.onChange(() => { shownLanguage = undefined }),
+    // DSH's registry coming up (or going) is what makes the archive readable: no poll is needed.
+    on(HOST.serviceEvent, (name) => { if (name === HOST.workspaceRegistry) archiveChanged() }),
     on(HOST.sessionArchived, archiveChanged), on(HOST.sessionUnarchiving, ({ sessionId }) => awaitUnarchived(sessionId)),
   ]
   // A request left running by an earlier binding or a crash may have been paid for: failed, never sent again.

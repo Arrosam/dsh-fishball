@@ -1299,7 +1299,8 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
 - **At most one request per round.** `pending` waits until the board has stayed empty for 3 s, then `running` is saved before
   the request is sent. Reads, reloads, windows and languages send nothing. After a restart `pending` waits its 3 s again, a
   finished round stands, and a leftover `running` is `failed`, never sent again. A task that opens ends the round: the request
-  is aborted and a late answer dropped.
+  is aborted and a late answer dropped. While DSH's session archive cannot be read (its registry not up yet) and a Project has
+  its own session, the round stays `pending`, hidden and unasked; the registry's arrival starts its 3 s wait, without polling.
 - **Model:** the provider and model main runs on now (its live Agent's `model.current()`, else DSH's `agentDefaultModel`), never
   another one, no retry. The `anthropic` provider is billed per token and never called (`none`); no model, or one that cannot be read, is `failed`.
 - **Request:** one session-less request without tools, on the step judge's port and limits (§7) but with its own 120 s
