@@ -12,7 +12,8 @@ const objectOf = (properties, required) => ({ type: 'object', properties, requir
  * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
  */
 const flag = { type: 'boolean' }
-const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: flag, [QUESTION_CARD.needsNoteFlag]: flag }, ['label'])
+const needsNote = { ...flag, description: QUESTION_CARD.needsNoteDescription }
+const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: flag, [QUESTION_CARD.needsNoteFlag]: needsNote }, ['label'])
 /** The request an approve option authorises (QUESTION_CARD.requestField), or the one a question is about (aboutField): the same shape. */
 const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({

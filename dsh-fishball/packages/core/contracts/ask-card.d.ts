@@ -16,11 +16,15 @@ export interface FishballQuestion {
   /**
    * `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js);
    * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it, on an approval
-   * question only (core marks its rejecting options so); a plain question card takes such an option alone.
+   * question (core marks its rejecting options so) or a provider's review card (its Send back) only; a plain question
+   * card takes such an option alone.
    */
   readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true; readonly needsNote?: true }[]
   readonly multi_select?: boolean
-  /** An answer must pick an option: text alone is refused (a skip stays a skip). Required on a question with an `approve` option. */
+  /**
+   * An answer must pick an option: text alone is refused (a skip stays a skip). Like `needsNote`, held on an approval or
+   * a provider's review card only: a plain question card takes text alone. Required on a question with an `approve` option.
+   */
   readonly choiceRequired?: true
   /** Required with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
   readonly request?: { readonly sessionId: string; readonly requestId: string }
@@ -98,7 +102,12 @@ export interface FishballQuestionSend extends FishballDeckClose {
 }
 
 /** Durable acceptance, never a model-delivery receipt. Empty dismissal returns closed: false. */
-type DeckRefusal = { readonly ok: false; readonly code: string }
+type DeckRefusal = {
+  readonly ok: false
+  readonly code: string
+  /** Set with `invalid-arguments` where the user can act on it. */
+  readonly reason?: 'approve-not-clicked' | 'file-unavailable'
+}
 type DeckAccepted = { readonly ok: true; readonly closed: boolean }
 export type FishballDeckResult = DeckAccepted | DeckRefusal
 export type FishballAnswerResult = (DeckAccepted & { readonly queued: true }) | DeckRefusal

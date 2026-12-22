@@ -81,6 +81,8 @@ export const QUESTION_CARD = Object.freeze({
    */
   choiceRequiredFlag: 'choiceRequired',
   needsNoteFlag: 'needsNote',
+  /** ask_user's words for that option field: what it does and where it does nothing. */
+  needsNoteDescription: 'true: this option is answered only with the user\'s own text beside it. Enforced on an approval question only, where every option without approve has it anyway; on any other question the user may pick the option alone.',
   /**
    * The answer field stating that the user clicked the selected approving option. A high-risk approval may only come
    * from that click, and `selected` alone cannot tell one from a client that read typed text as the option (it did, on
@@ -186,7 +188,7 @@ export const QUESTION_CARD = Object.freeze({
     detailField: 'detail',
     rule: Object.freeze({
       questions: 'required, a non-empty array of question objects',
-      question: 'must be an object {id, question, header?, detail?, options?, multi_select?, notice?, request?, about?}',
+      question: 'must be an object {id, question, header?, detail?, options?, multi_select?, choiceRequired?, notice?, request?, about?}',
       tooLong: (limit) => `at most ${limit} characters`,
       images: 'must be an array of image objects {path, caption?} when given',
       tooManyImages: (limit) => `at most ${limit} images`,
@@ -203,7 +205,7 @@ export const QUESTION_CARD = Object.freeze({
       optionalText: 'must be a string when given',
       options: 'must be an array of option objects when given',
       bareOption: 'must be an object {label, description?}, not a bare string',
-      option: 'must be an object {label, description?, approve?}',
+      option: 'must be an object {label, description?, approve?, needsNote?}',
       distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
       composerLabel: (index) => `must differ from options[${index}].label by more than outer spaces`,
       composerCharacter: 'must not contain U+FFFC or U+E100-U+E11D (characters DSH\'s composer removes from text it is given)',

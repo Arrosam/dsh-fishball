@@ -69,6 +69,8 @@ window.__ModuleLoader__.load({
      */
     const HTTP = Object.freeze({ ok: 200, badRequest: 400, notFound: 404, conflict: 409, unavailable: 503 })
     const REFUSAL = Object.freeze({ badRequest: 'badRequest', notFound: 'notFound', conflict: 'conflict', expired: 'expired', unavailable: 'unavailable', failed: 'failed', configuration: 'configuration' })
+    /** Core's own `reason` of a refused card answer (QUESTION_CARD.sendRefusal restated): said instead of the general sentence. */
+    const SEND_REFUSAL = Object.freeze({ notClicked: 'approve-not-clicked', fileUnavailable: 'file-unavailable' })
     /**
      * K3a `ConnectBegin`'s `needs-configuration` outcome: Connect answers it with 200 and no `ok`
      * (review P2-5), so it is read as a refusal here, with its configuration code after the sentence.
@@ -85,6 +87,8 @@ window.__ModuleLoader__.load({
         [REFUSAL.unavailable]: 'Fishball\'s core is not running, so nothing was done.',
         [REFUSAL.failed]: 'That did not go through. Try again.',
         [REFUSAL.configuration]: 'Connect needs configuration in Fishball settings first.',
+        [SEND_REFUSAL.notClicked]: 'Nothing was approved: click the approving option, then send again. If that does not help, refresh the page.',
+        [SEND_REFUSAL.fileUnavailable]: 'An attached file is not available here. Remove it, attach it again, then send.',
         code: (text, code) => `${text} (${code})`,
         /** Two sentences as one line. */
         join: (first, second) => `${first} ${second}`,
@@ -97,6 +101,8 @@ window.__ModuleLoader__.load({
         [REFUSAL.unavailable]: 'Fishball 核心未运行，所以没有执行任何操作。',
         [REFUSAL.failed]: '操作没有完成，请重试。',
         [REFUSAL.configuration]: '请先在 Fishball 设置中完成连接配置。',
+        [SEND_REFUSAL.notClicked]: '没有批准任何操作：请先点选批准选项再发送；如仍不行，请刷新页面。',
+        [SEND_REFUSAL.fileUnavailable]: '附件在这里不可用，请移除后重新添加再发送。',
         code: (text, code) => `${text}（${code}）`,
         join: (first, second) => `${first}${second}`,
       },
@@ -515,7 +521,8 @@ window.__ModuleLoader__.load({
         if (kind === null) return null
         const words = refusalWords[lang] ?? refusalWords[UI.lang.en]
         const code = typeof answer.body?.code === 'string' ? answer.body.code : null
-        return code === null ? words[kind] : words.code(words[kind], code)
+        const text = Object.values(SEND_REFUSAL).includes(answer.body?.reason) ? words[answer.body.reason] : words[kind]
+        return code === null ? text : words.code(text, code)
       },
       /** Opens core's settings page (`UI.coreSettings`); `ctx` needs `layout`. */
       openCoreSettings(ctx) {
