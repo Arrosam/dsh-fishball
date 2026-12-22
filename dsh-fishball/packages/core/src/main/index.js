@@ -956,7 +956,12 @@ export async function apply(ctx, config) {
     // enqueueForTask's own read), so an answer never lands on another Session's lane.
     async enqueueForTask(taskId, events, sessionId) {
       if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
-      return recipients.enqueueForTask(taskId, events)
+      await recipients.enqueueForTask(taskId, events)
+      // Sending a stopped task its answers is the owner letting it go on (contracts `ownerContinued`); the lane that
+      // holds them would never take them in otherwise.
+      if (events.some(({ origin }) => origin === WAKE_ORIGIN.deckClose)) {
+        await Promise.resolve(taskPorts.port()?.ownerContinued?.({ taskId, sessionId })).catch((error) => logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error)))
+      }
     },
     // PS1: a Project session's card rounds belong to its committed Project/Session pair and go only on that
     // Project lane (p_default never uses it: main owns Default's cards at call time).

@@ -60,7 +60,7 @@ const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS
 /** S04a: the brief is not yet admitted in the task Session; later input waits behind it (kept outside the Q04 enum). */
 const BRIEF_REASON = WAKE_DRIVER.heldReason.briefPending
 const BRIEF_PENDING = heldFor(BRIEF_REASON)
-/** PS1-WORKER: its manager stopped the task: nothing queued, a worker's event included, restarts it; the owner may still type there. */
+/** PS1-WORKER: its manager or the owner stopped the task: nothing queued, a worker's event included, restarts it; the owner may still type there. */
 const STOPPED = heldFor(WAKE_DRIVER.heldReason.stopped)
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId

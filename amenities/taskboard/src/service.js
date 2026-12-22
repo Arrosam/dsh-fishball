@@ -21,7 +21,7 @@ import { isScheduledWatch } from './watch/classification.js'
 import { buildWatchDetailView } from './watch/read-model-builder.js'
 import { WATCH_SERVICE_SURFACE } from './watch/constants.js'
 import { checkFields, invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
-import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
+import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, taskResumed, toldByAnswer, unpaused } from './board-context.js'
 import { activeBindings, attach, closeBindings, hasTaskSession, isActive, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { toolUpdateIntent } from './whole-close.js'
@@ -448,6 +448,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     taskSessionIdFor: (taskId) => taskById(taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
     feedbackAnswered: portMethod(feedbackAnswered),
+    /** The owner sent that task's Session the answers to its cards: whatever Stop holds it is lifted, as their message there does (index.js onResume). */
+    ownerContinued: portMethod(async ({ taskId, sessionId }) => {
+      const resumed = taskResumed(store.read(), taskId, sessionId).doc !== undefined
+      if (resumed) await board.write((doc) => taskResumed(doc, taskId, sessionId))
+      return { ok: true, resumed }
+    }),
     /**
      * Q04 + L00: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
      * Session binding, its generation, whether a whole-task close is in flight (`closing`, marked after the close's
@@ -461,7 +467,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (task === undefined) return null
       const standing = { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }
       const closing = closes.closingFor(taskId, standing, doc)
-      return { ...standing, open: !isClosed(task) && !closing, closing, ...(isManagerStopped(doc, taskId) ? { stopped: true } : {}) }
+      return { ...standing, open: !isClosed(task) && !closing, closing, ...(isStopped(doc, taskId) || scheduler.stopping?.(task.taskSessionId) === true ? { stopped: true } : {}) }
     },
     /**
      * PS1: the task's committed Project id now (p_default for Default/legacy tasks), null for an unknown task.

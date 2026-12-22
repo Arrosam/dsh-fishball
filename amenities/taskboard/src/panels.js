@@ -7,6 +7,7 @@ import { NAMESPACE } from './constants/host.js'
 import { LOG, REVIEW_CARD } from './constants/presentation.js'
 import { STATUS } from './constants/statuses.js'
 import { HOOK, linkedCard, pendingHook } from './blocks.js'
+import { ownerLifted } from './board-context.js'
 import { answeredBlock } from './exchanges.js'
 import { activeBindings, unitsOf } from './tasks.js'
 import { refusalValue } from './input.js'
@@ -82,7 +83,8 @@ function feedbackProvider(store, now) {
           const found = questionsOf(doc).find((item) => item.cardId === cardId)
           if (!found) return {}
           // Core calls after durable admission, or at once for a `direct` question, whose Task this write tells.
-          return { doc: answeredBlock(doc, found.task.id, found.unit.id, now(), { selected, custom }) }
+          const answered = answeredBlock(doc, found.task.id, found.unit.id, now(), { selected, custom })
+          return { doc: found.unit.block.escalates === undefined ? answered : ownerLifted(answered, found.task.id) }
         })
       },
     },

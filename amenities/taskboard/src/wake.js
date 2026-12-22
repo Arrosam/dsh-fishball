@@ -56,7 +56,7 @@ export const WAKE_TEXT = Object.freeze({
    * A task's own Session is told that its owner pressed Stop on its turn (split task B05, owner decision 2026-12-19):
    * the board holds its reminders until the notice is read, and the task decides itself whether to go on or ask the owner why.
    */
-  ownerStopped: `Task board: the owner manually stopped your turn (Stop). The board held its follow-ups for this task since then and resumes them once you have read this. Decide yourself: continue if the work should go on, or ask the owner with an ${HOST.askUser} card why they stopped it; if you cannot go on, block your task with the reason and clearing condition.`,
+  ownerStopped: `Task board: the owner had stopped your turn (Stop) and has now let this task go on. What arrived meanwhile was held and follows. Do what the owner's latest words say; if they leave it unclear whether the work should go on as before, ask them with an ${HOST.askUser} card.`,
   /** FIX-WAKELOOP M1-R1: one current step's option on its procedure task's strengthened entry. */
   stepOption: (step, texts) => `On step ${step.id} ${JSON.stringify(step.name)}: ${texts.join(' Or: ')}`,
   step: (step, sessions) => `  · step ${step.id} ${JSON.stringify(step.name)} (${step.status}): ${sessions.length ? sessions.map((session) => 'session ' + session.sessionId).join(TEXT.listSeparator) : 'no session'}`

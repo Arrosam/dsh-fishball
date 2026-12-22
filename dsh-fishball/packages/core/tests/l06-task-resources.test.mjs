@@ -146,8 +146,7 @@ test('RV-C8-BVA stopActivity of a task Session whose Agent never becomes idle an
     assert.notEqual(out, 'no answer', 'stopActivity did not answer within ' + FAIL.boundMs + ' ms')
     assert.equal((await observe([A]))[A].status, 'running', 'harness: A is still busy')
     assert.equal(out.value?.ok, false, 'after ' + (Date.now() - from) + ' ms: ' + json(out))
-    assert.equal(typeof out.value.code, 'string', json(out))
-    assert.ok(out.value.code.length > 0)
+    assert.equal(out.value.code, 'task-stop-timeout', json(out))
   } finally { await call('release', { sessionId: A }) }
   assert.ok(await until(async () => (await observe([A]))[A].status === D.idle, L00.budget.deliverMs, L00.budget.pollMs), 'A idles once released')
   assert.deepEqual(await call('l06StopActivity', { taskId: taskA }), { value: { ok: true, taskId: taskA, sessionId: A, stopped: false } })

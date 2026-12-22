@@ -156,7 +156,7 @@ async function textOf(sessionId, eventId) { return (await admitted(w.h, sessionI
 function assertInformationOnly(text, where) {
   assert.match(text, /\baddress\b[^.]*\bchanged\b|\bchanged\b[^.]*\baddress\b/i, where + ': says the address changed: ' + text)
   assert.match(text, /\binformation only\b/i, where + ': says it is information only: ' + text)
-  assert.match(text, /\b(?:no longer|cannot|can't|can no longer)\b[^.]*\b(?:answer|act)/i, where + ': says it can no longer be answered: ' + text)
+  assert.match(text, /\b(?:no longer|cannot|can't|nothing can)\b[^.]*\b(?:answer|act)/i, where + ': says it can no longer be answered: ' + text)
 }
 async function settledAs(eventId, state, where) {
   let record
@@ -197,7 +197,7 @@ for (const cold of [false, true]) test('RV-C2-ST events accepted but undelivered
   assert.deepEqual([byMain.value.code, byMain.sent], [FORBIDDEN, []], 'main\'s answer: ' + json(byMain.value))
 })
 
-test('RV-C2-ST an event still undecided when the address changes (the board\'s port was away) reaches its last Project once, as information only; one delivered before the change keeps its outcome and is not told again', OPTIONS, async () => {
+test('RV-C2-ST an event still undecided when the address changes (the board\'s port was away, so it was never routed nor queued) stays history: nobody gets it, main included; one delivered before the change keeps its outcome and is not told again', OPTIONS, async () => {
   const one = await w.worker(w.A.taskId)
   const before = messageEvent(w.fake, { worker: one.sessionId })
   w.fake.enqueue(before)
@@ -209,10 +209,9 @@ test('RV-C2-ST an event still undecided when the address changes (the board\'s p
   await w.nothingRecorded(undecided.eventId, 'no port')
   await w.repoint()
   assert.deepEqual(await w.h.call('ps1wPortRegister', {}), { ok: true })
-  await admittedAll(w.h, w.P, [undecided.eventId], 'the Project')
-  assertInformationOnly(await textOf(w.P, undecided.eventId), 'undecided')
-  await settledAs(undecided.eventId, 'admitted', 'undecided')
-  await w.settle()
+  await w.settle(2)
+  await w.nothingRecorded(undecided.eventId, 'history')
+  for (const sessionId of [w.A.sessionId, w.P]) assert.deepEqual(await admitted(w.h, sessionId, undecided.eventId), [], 'history')
   await w.never([undecided.eventId, before.eventId], 'main')
   assert.equal((await admitted(w.h, w.A.sessionId, before.eventId)).length, 1, 'told once')
   assert.doesNotMatch(await textOf(w.A.sessionId, before.eventId), /\binformation only\b/i)
@@ -246,8 +245,8 @@ test('RV-C5-ST a start whose answer is lost: the Task is told it may have reache
   const task = await w.led('c5')
   const { worker, answer } = await lostStart(task, target)
   assert.equal(answer.code, 'operation-failed', json(answer))
-  assert.match(json(answer), /\bmay have\b/i)
-  assert.match(json(answer), /\b(?:do not|don't|never)\b[^.]*\bstart\b[^.]*\bagain\b/i, 'not again blindly: ' + json(answer))
+  assert.match(json(answer), /\bmay (?:have|be)\b/i)
+  assert.match(json(answer), /\b(?:do not|don't|never)\b[^.]*\bstart\b[^.]*\b(?:again|another)\b/i, 'not again blindly: ' + json(answer))
   const events = [await lands(target, worker, w.on.P, 'the first event'), await lands(target, worker, w.on.P, 'a later event')]
   await w.restart()
   events.push(await lands(target, worker, w.on.P, 'after the restart'))

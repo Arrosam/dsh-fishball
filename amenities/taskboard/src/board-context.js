@@ -17,7 +17,7 @@ import { followsSteps } from './rules.js'
 import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf } from './tasks.js'
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
-import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
@@ -75,12 +75,11 @@ const withoutTaskStop = (doc, taskId) => withTaskWake(doc, taskId, ({ paused: _l
 /**
  * The owner's Stop of a task's own turn (split task B05): a latch on that task alone (`wakes[taskId].paused`, the shape
  * of main's board-wide `doc.paused`), written only for the Session the board binds the task to. It is durable, so
- * a repeated observation, another Session's turn end, the clock or re-mounting the board never lifts it; only the
- * task being told does (owner decision 2026-12-19): the same commit records a non-waking notice (WAKE_TEXT.ownerStopped)
- * for that Session, and its admission lifts the latch (settleFact), as does the owner's own message or card answer
- * admitted there (taskResumed), or a verified owner reopen starting the next generation (L08 uses taskResumed).
- * The task then decides itself whether to go on or ask the owner why. While latched, the
- * task's waking records are held (projection), so nothing the board queued, before or after, restarts it.
+ * a repeated observation, a worker's event, another Session's turn end, the clock or re-mounting the board never lifts it.
+ * Only the owner does (owner decision 2026-12-22, which replaces that of 2026-12-19): with a message in that Session (index.js onResume),
+ * the answers to its cards (core's port call `ownerContinued`), the answer to its escalated question, a Send back or a Reopen. The same
+ * commit records a non-waking notice (WAKE_TEXT.ownerStopped), which the Session reads once it goes on. While latched, core
+ * holds the task's whole lane (`TaskStanding.stopped`), so nothing queued, before or after, restarts it.
  * Main's pause stays board-wide.
  */
 function taskStopped(doc, { taskId, sessionId }, at, issue) {
@@ -130,6 +129,8 @@ function readdressFailure(doc, task) {
   return tellFailure(doc, task, [failed.noticeId, task.project_id, task.version].join(SCHEDULE.notice.separator))
 }
 const withoutFailure = (doc, taskId) => withTaskWake(doc, taskId, ({ failed: _told, ...record }) => record)
+/** `doc` after the owner decided something for `taskId` elsewhere than in its Session: their own Stop of it is lifted, a manager's not. */
+export const ownerLifted = (doc, taskId) => (isOwnerStopped(doc, taskId) ? withoutTaskStop(doc, taskId) : doc)
 /** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05); L08 also uses it for a verified reopen. */
 export function taskResumed(doc, taskId, sessionId) {
   if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
@@ -733,8 +734,6 @@ function settleFact(doc, record, outcome, at) {
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
     if (outcome === FACT.admitted && prior?.failed?.noticeId === key) next = withTaskWake(next, taskId, (current) => ({ ...current, failed: { ...current.failed, told: true } }))
-    // The stopped task was told of its owner's Stop (B05, taskStopped): it decides now, so the latch lifts.
-    if (outcome === FACT.admitted && prior?.paused?.noticeId === key) next = withoutTaskStop(next, taskId)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
       if (current?.pendingKey !== key) continue
@@ -979,5 +978,5 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
     unbind()
     publications.close()
   }
-  return Object.freeze({ evaluate, wakeSource, dispose })
+  return Object.freeze({ evaluate, wakeSource, dispose, stopping: fenced })
 }

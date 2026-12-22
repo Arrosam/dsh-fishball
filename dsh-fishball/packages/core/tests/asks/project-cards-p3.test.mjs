@@ -1435,6 +1435,19 @@ test("RV-C9-ST an exact retry of a direct submission answers the same and calls 
   assert.deepEqual(provider.calls, [answerOf(one), answerOf(two)], "one onAnswer each")
 })
 
+test("RV-C9-EP a direct answer with attachments is invalid-arguments: no onAnswer, nothing written, the card still open", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  const card = directCard("files", PROJECT.A)
+  const provider = await w.registerProvider(DIRECT.source, [], [card])
+  const before = w.entries()
+  const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { attachments: [PNG], settle: false, close: false })
+  assert.deepEqual([result?.ok, result?.code], [false, "invalid-arguments"], json(result))
+  assert.deepEqual(provider.calls, [])
+  assert.deepEqual(w.entries(), before, "nothing written")
+  assertNoLane(w, "attachments")
+  assert.ok(w.listed(card.cardId))
+})
+
 test("RV-C9-EP control: a projected card without direct (absent or false) still waits for its lane's admission before onAnswer", OPTIONS, async (t) => {
   const w = await c9World(t)
   for (const more of [{ direct: undefined }, { direct: false }]) {
@@ -1443,7 +1456,7 @@ test("RV-C9-EP control: a projected card without direct (absent or false) still 
     const before = w.state.projectEnqueues.length
     const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false })
     assert.equal(result?.ok, true, json(result))
-    assert.equal(w.state.projectEnqueues.length, before + 1)
+    assert.ok(w.state.projectEnqueues.slice(before).some((entry) => json(entry.events).includes(card.cardId)), "queued on the Project's lane")
     assert.deepEqual(provider.calls, [], "not before admission")
     await w.settleLane(SESSION.projA)
     assert.deepEqual(provider.calls, [answerOf(card)])

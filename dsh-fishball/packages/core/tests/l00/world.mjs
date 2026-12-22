@@ -57,7 +57,7 @@ export function ops(input) {
       taskIdForSession(sessionId) { for (const [taskId, row] of state.rows) if (row.taskSessionId === sessionId) return taskId; return null },
       taskStanding(taskId) {
         const row = state.rows.get(taskId)
-        return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing } : null
+        return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing, ...(row.stopped === undefined ? {} : { stopped: row.stopped }) } : null
       },
       async workSession() { return { ok: false, code: 'WORK_SESSION_NOT_BOUND', field: 'sessionId' } },
       workOwner: () => null,
@@ -327,7 +327,7 @@ export function ops(input) {
 
   function portStanding(taskId) {
     const row = state.rows.get(taskId)
-    return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing } : null
+    return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing, ...(row.stopped === undefined ? {} : { stopped: row.stopped }) } : null
   }
   async function baseEnsure() { return coreOps(input).ensure() }
 }

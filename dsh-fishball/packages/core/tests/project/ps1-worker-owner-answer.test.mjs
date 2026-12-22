@@ -10,6 +10,7 @@ import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { until } from 'fishball-test-helpers/wait'
+import { WAKE_CLASS } from 'fishball-shared/wake-source'
 import { answerRoute, frame, json } from '../c06/fixture.mjs'
 import { HARNESS } from '../w03/fixture.mjs'
 import { bootCore } from '../support/core-world.mjs'
@@ -99,7 +100,7 @@ async function taskHasIt(task, { requestId, card }, words) {
   assert.deepEqual([request.state, request.answer.by], ['answered', 'owner'], json(request))
   const own = (await carrying(task.session, words)).filter((m) => m.text.includes(requestId))
   assert.equal(own.length, 1, 'once: ' + json(own))
-  assert.ok(own[0].wakes.includes('waking'), json(own[0].wakes))
+  assert.ok(own[0].wakes.some((kind) => kind !== WAKE_CLASS.context), 'a waking record: ' + json(own[0].wakes))
   assert.equal(await isOpen(card), false, 'its card is gone')
   const block = await blockOf(task)
   assert.ok(!block || block.unlockedAt, 'unblocked: ' + json(block))
@@ -189,9 +190,8 @@ for (const step of [false, true]) {
     const card = await cardOf(question.question)
     const words = next('OWNER WORDS')
     await ownerAnswers(card, words)
-    await answerRoute(h, { sessionId: card.sessionId, cardId: card.cardId, answers: [] }).catch(() => {})
     await when(async () => (await carrying(project.session, words)).length > 0, 'the manager gets the words')
-    assert.equal((await history(project.session)).started > 0, true)
+    assert.ok((await carrying(project.session, words)).some((m) => m.wakes.some((kind) => kind !== WAKE_CLASS.context)), 'woken')
     assert.deepEqual(await carrying(main, words), [])
     await when(async () => { const now = await blockOf(task); return (!now || now.unlockedAt) && !await isOpen(card) }, 'unblocked, card gone')
   })

@@ -474,6 +474,12 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
     { readonly ok: true; readonly resolved: boolean } | TaskPortRefusal
   >
   /**
+   * PS1-WORKER: the owner sent the answers to that task's own cards. The board lifts any Stop of the task
+   * (`TaskStanding.stopped`), whose held lane would never take them in; nothing else changes. (The owner's message there
+   * lifts it as the board sees it admitted.) Optional: without it a stopped task stays stopped.
+   */
+  ownerContinued?(args: { readonly taskId: string; readonly sessionId: string }): Promise<{ readonly ok: true; readonly resumed: boolean } | TaskPortRefusal>
+  /**
    * C05: the card's current title, null for an unknown task. Reads only. Core asks it when a task's card round is
    * sent, to name the task in main's silent copy of that question and answer. Optional: without it a copy's title is null.
    */
@@ -512,7 +518,7 @@ export interface TaskStanding {
   readonly generation: number
   readonly open: boolean
   readonly closing?: boolean
-  /** PS1-WORKER additive: the task's manager stopped it. Core holds its wake lane; the owner's direct input still enters. */
+  /** PS1-WORKER additive: the task's manager or the owner stopped it. Core holds its wake lane; the owner's direct input still enters. */
   readonly stopped?: boolean
   /**
    * PS1 additive: the task's current committed Project id (p_default for Default/legacy tasks), for the
