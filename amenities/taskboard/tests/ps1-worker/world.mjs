@@ -123,6 +123,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
           if (op !== 'session_stop') return { ok: true }
           io.order.push(['session_stop', payload?.sessionId])
           const plan = io.stopPlan.get(payload?.sessionId)
+          if (typeof plan === 'function') await plan()
           if (plan === 'throw') throw new Error('fbtest bridge failure')
           if (plan === 'refuse') return { ok: false, code: 'fbtest-op-refused' }
           io.workers.set(payload?.sessionId, 'idle')
@@ -263,6 +264,19 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
   return w
 }
 
+/** A task of Own running a two-step parallel stage, with its own session and an idle worker on each step. */
+export async function procedureTask(w) {
+  const out = accepted(await w.manage(P.own, TB2A.tool.add, { tasks: [{ title: next('procedure task'), goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background', status: 'in_progress', procedure: { name: 'fbtest inline', stages: [{ steps: [{ name: 'Left' }, { name: 'Right' }] }, { steps: [{ name: 'Later' }] }] } }] }), 'precondition: add')
+  const id = out.created[0].id
+  accepted(await w.act(P.own, W1.action.start, { taskId: id }), 'precondition: start')
+  const [left, right] = w.task(id).procedure.stages[0].steps.map((s) => s.id)
+  const workers = { left: 'session-fbtest-left-' + id, right: 'session-fbtest-right-' + id }
+  await w.worker(id, workers.left, 'idle', { stepId: left })
+  await w.worker(id, workers.right, 'idle', { stepId: right })
+  await w.taskTurn(id)
+  await w.taskTurn(id)
+  return { id, left, right, workers, later: w.task(id).procedure.stages[1].steps[0].id }
+}
 export function refused(out, code, field, label = '') {
   assert.equal(out?.ok, false, label + ' refused: ' + json(out))
   assert.equal(out.code, code, label + ' code: ' + json(out))

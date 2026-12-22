@@ -132,6 +132,7 @@ const workLog = async () => (await W.h.call('ps1wLog')).filter((e) => PS.work.in
 /** A worker of `taskId` bound on `view`'s epoch as the board holds it (null: held by no task); answers its id. */
 async function bound(taskId, view, labelText, more = {}) {
   const sessionId = more.sessionId ?? workerId(labelText)
+  W.fakes[view === W.x ? 'x' : 'y'].box.workers.add(sessionId)
   if (taskId !== null) await W.h.call('ps1wSeed', { binding: { taskId, ...epochOf(view), stepId: null, ...more, sessionId } })
   return sessionId
 }
@@ -261,8 +262,13 @@ test('PS1W-C2-EP-02 listings: A\'s workspaces_list, models_list and presets_list
 
 // ------------------------------------------------------------------------------------------------- C3
 
-test('PS1W-C3-DT-01 main\'s message / redirect: to a worker held by a Default task (with or without a Session) or by P\'s task -> forbidden naming the task, nothing sent; to one no task holds -> sent once unchanged', OPTIONS, async () => {
+test('PS1W-C3-DT-01 main\'s message / redirect: to a worker held by a Default task (with or without a Session) or by P\'s task -> forbidden naming the task; to an id X does not list as managed -> forbidden; nothing sent; to a listed one no task holds -> sent once unchanged', OPTIONS, async () => {
   await fresh()
+  for (const raw of [RAW.message, RAW.redirect]) {
+    const { out, calls } = await observe(() => mainCall(raw, ownArgs(raw, { sessionId: workerId('c3-unlisted') })))
+    assert.ok(json(out.result).includes(CODE.forbidden), raw + ' unlisted: ' + json(out.result))
+    assert.deepEqual(calls.filter(([, name]) => name === raw), [], raw + ' unlisted: nothing sent')
+  }
   for (const taskId of [TASK.A, TASK.D1, TASK.P1, null]) for (const raw of [RAW.message, RAW.redirect]) {
     const own = ownArgs(raw, { sessionId: await bound(taskId, W.x, 'c3') })
     const { out, calls } = await observe(() => mainCall(raw, own))

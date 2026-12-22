@@ -291,7 +291,7 @@ test('PS1W-C4-ST-01 replay: the very same event of P\'s task\'s worker delivered
   await noneAdmitted([W.main, W.Q, W.A], [event.eventId], 'replay')
 })
 
-test('PS1W-C4-ST-02 archived P holds its lane: while archived, events of P\'s tasks are recorded on P\'s lane only and admitted by nobody (never main); a task moved to Q and a closing task meanwhile -> refused at hand-over (P never admits them, nor Q or main); after unarchive P admits the one still its own', OPTIONS, async () => {
+test('PS1W-C4-ST-02 archived P holds its lane: while archived, events of P\'s tasks are recorded on P\'s lane only and admitted by nobody (never main); a task moved to Q meanwhile -> its event goes to Q\'s lane once, under a new record; a closing task\'s is discarded; after unarchive P admits the one still its own', OPTIONS, async () => {
   const x = W.fakes.x
   const archived = await W.h.call('ps1wArchive', { projectId: PROJECT.P, archived: true })
   assert.equal(archived?.ok, true, 'harness: P archived: ' + json(archived))
@@ -317,13 +317,19 @@ test('PS1W-C4-ST-02 archived P holds its lane: while archived, events of P\'s ta
   }
   try {
     await admittedAll(W.h, W.P, [rows.kept.event.eventId], 'P admits its own held event after unarchive')
+    await admittedAll(W.h, W.Q, [rows.moved.event.eventId], 'Q admits the moved task\'s event')
     await settle(2)
-    await noneAdmitted([W.P, W.Q, W.main, W.A], [rows.moved.event.eventId, rows.closing.event.eventId], 'moved / closing')
-    for (const name of ['moved', 'closing']) for (const r of await recordsOf(W.h, rows[name].event.eventId)) assert.ok(onP(r.target), name + ': no second copy elsewhere: ' + json(r.target))
+    assert.equal((await admitted(W.h, W.Q, rows.moved.event.eventId)).length, 1, 'Q admits it once')
+    await noneAdmitted([W.P, W.main, W.A], [rows.moved.event.eventId], 'moved')
+    await noneAdmitted([W.P, W.Q, W.main, W.A], [rows.closing.event.eventId], 'closing')
+    const moved = await recordsOf(W.h, rows.moved.event.eventId)
+    assert.deepEqual([moved.filter((r) => onP(r.target)).length, moved.filter((r) => onQ(r.target)).length, moved.length], [1, 1, 2], 'one record on each lane: ' + json(moved.map((r) => r.target)))
+    assert.equal(new Set(moved.map((r) => r.key)).size, 2, 'the new record has its own key')
+    for (const r of await recordsOf(W.h, rows.closing.event.eventId)) assert.ok(onP(r.target), 'closing: no copy elsewhere: ' + json(r.target))
   } finally { await seedCards() }
 })
 
-test('PS1W-C4-ST-03 no port yet: with a live board that holds no port, the event of P\'s task\'s worker is enqueued nowhere (a null-source event still reaches main); once the port registers it is published on P\'s lane stamped and P admits it; main never', OPTIONS, async () => {
+test('PS1W-C4-ST-03 AUD-P1-06 port withdrawn: with a live board that holds no port, the event of P\'s task\'s worker is enqueued nowhere (a null-source event still reaches main); once the port registers it is published on P\'s lane stamped and P admits it; main never', OPTIONS, async () => {
   const x = W.fakes.x
   const w = await worker(TASK.P1, 'deferred')
   const deferred = offerEvent(x, E.permission, { worker: w, approvalId: requestId('deferred') })
@@ -345,7 +351,7 @@ test('PS1W-C4-ST-03 no port yet: with a live board that holds no port, the event
   await noneAdmitted([W.main, W.Q, W.A], [deferred.eventId], 'published')
 })
 
-test('PS1W-C4-ST-04 cold restart: an event held on archived P\'s lane stays there across a restart in which the board now answers its worker as the Default task\'s and the connector replays it (no main record, no admission); a new event of P\'s task waits while the starting board holds no port and is published on P\'s lane once it registers', OPTIONS, async () => {
+test('PS1W-C4-ST-04 AUD-P1-06 cold restart: an event held on archived P\'s lane stays there across a restart in which the board now answers its worker as the Default task\'s and the connector replays it (no main record, no admission); a new event of P\'s task waits while the starting board holds no port and is published on P\'s lane once it registers', OPTIONS, async () => {
   const x = W.fakes.x
   const w = await worker(TASK.P1, 'restart')
   const archived = await W.h.call('ps1wArchive', { projectId: PROJECT.P, archived: true })

@@ -22,6 +22,8 @@ export { prepare, ready } from '../../w03/world.mjs'
 
 const W = PS1W_WORLD
 const clone = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
+/** The board's source view: every record current, shown by its summary. */
+const VIEW_OF = () => ({ isCurrent: () => true, isObsolete: () => false, present: (record) => [{ type: 'text', text: String(record?.summary ?? '') }], settle: async () => {} })
 const failureOf = (error) => ({ name: error?.name ?? null, code: error?.code ?? null, message: String(error?.message ?? error) })
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -30,7 +32,7 @@ export function ops(input) {
   const instance = () => ctx.get(CORE_WORLD.services.instance)
   const state = {
     log: [], tasks: new Map(), projects: new Map(), work: [], bindings: 0, withdraw: null,
-    script: { check: [], attach: [], work: [] }, options: { omit: [], throws: [] },
+    script: { check: [], attach: [], work: [] }, options: { omit: [], throws: [] }, attachHold: null,
   }
   const record = (method, args) => state.log.push({ method, args: clone(args), at: Date.now() })
 
@@ -39,6 +41,12 @@ export function ops(input) {
     if (!plain(args) || ![args.targetId, args.endpointEpoch, args.sessionId].every((v) => typeof v === 'string')) return null
     const b = state.work.find((x) => matches(x, args))
     return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId } : null
+  }
+  /** The newest ended binding of the worker whose task the board still has (contracts lastWork). */
+  function lastAnswer(args) {
+    const ended = state.work.filter((b) => !b.active && state.tasks.has(b.taskId) && b.targetId === args?.targetId && b.endpointEpoch === args?.endpointEpoch && b.sessionId === args?.sessionId)
+    const b = ended.sort((x, y) => y.endedAt - x.endedAt || y.order - x.order)[0]
+    return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt } : null
   }
   function workAnswer(args) {
     const b = state.work.find((x) => x.taskId === args?.taskId && matches(x, args ?? {}))
@@ -65,12 +73,14 @@ export function ops(input) {
       async check(args) { record(W.method.check, args); return state.script.check.shift() ?? { ok: true } },
       async attach(args) {
         record(W.method.attach, args)
+        if (state.attachHold) await state.attachHold.promise
         const refusal = state.script.attach.shift()
         if (refusal) return refusal
         return { ok: true, bindingId: seed({ taskId: args.taskId, stepId: args.stepId ?? null, targetId: args.targetId, endpointEpoch: args.endpointEpoch, sessionId: args.sessionId }) }
       },
       async workSession(args) { record(W.method.workSession, args); return state.script.work.length ? state.script.work.shift() : workAnswer(args) },
       workOwner: read(W.method.workOwner, ownerAnswer),
+      lastWork: read(W.method.lastWork, lastAnswer),
       async bindTaskSession({ taskId, taskSessionId }) {
         const row = state.tasks.get(taskId) ?? { projectId: W.defaultProject, open: true, closing: false }
         state.tasks.set(taskId, { ...row, taskSessionId })
@@ -145,7 +155,22 @@ export function ops(input) {
     ps1wProject({ projectId, ...change }) { const row = state.projects.get(projectId); if (!row) return false; Object.assign(row, change); return true },
     /** A work binding as the board holds it ({taskId, stepId?, targetId, endpointEpoch, sessionId}); answers its bindingId. */
     ps1wSeed({ binding }) { return seed(binding) },
-    ps1wDetach({ bindingId }) { const b = state.work.find((x) => x.bindingId === bindingId); if (b) b.active = false; return Boolean(b) },
+    ps1wDetach({ bindingId }) { const b = state.work.find((x) => x.bindingId === bindingId); if (b) Object.assign(b, { active: false, endedAt: Date.now(), order: ++state.bindings }); return Boolean(b) },
+    /** Holds every attach until ps1wAttachRelease. */
+    ps1wAttachHold() { state.attachHold = Promise.withResolvers(); return true },
+    ps1wAttachRelease() { state.attachHold?.resolve(); state.attachHold = null; return true },
+    /** The board's move of a task: its Project committed, the old Project's queued records of it withdrawn, the view changed. */
+    async ps1wMove({ taskId, projectId }) {
+      const row = state.tasks.get(taskId)
+      const from = row.projectId
+      row.projectId = projectId
+      const { boardQueue } = (await board()).instance
+      const withdrawn = clone(await boardQueue.withdrawProjectTask(from, taskId))
+      boardQueue.setSource(VIEW_OF())
+      return withdrawn
+    },
+    /** The board publishes a change of its view, as after any committed write. */
+    async ps1wChanged() { (await board()).instance.boardQueue.setSource(VIEW_OF()); return true },
     ps1wWork: () => state.work.map((b) => ({ ...b })),
     /** One-shot answers: the next check / attach / workSession answers these. */
     ps1wScript({ check = [], attach = [], work = [] } = {}) { state.script = { check: [...check], attach: [...attach], work: [...work] }; return true },

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts } from './tb2a/world.mjs'
-import { P, QUESTION, T1, W1, accepted, fixture, json, next, refused, seedSession, withWords, world } from './ps1-worker/world.mjs'
+import { P, QUESTION, T1, W1, accepted, fixture, json, next, procedureTask, refused, seedSession, withWords, world } from './ps1-worker/world.mjs'
 
 const A = W1.action
 const C = W1.code
@@ -29,18 +29,6 @@ async function unchanged(w, label, run) {
   const out = await run()
   assert.equal(w.frozen(), before, label + ': nothing changed')
   return out
-}
-/** A task of Own running a two-step parallel stage, with its own session. */
-async function procedureTask(w) {
-  const out = accepted(await w.manage(P.own, TB2A.tool.add, { tasks: [{ title: next('procedure task'), goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background', status: 'in_progress', procedure: { name: 'fbtest inline', stages: [{ steps: [{ name: 'Left' }, { name: 'Right' }] }, { steps: [{ name: 'Later' }] }] } }] }), 'precondition: add')
-  const id = out.created[0].id
-  accepted(await w.act(P.own, A.start, { taskId: id }), 'precondition: start')
-  const [left, right] = w.task(id).procedure.stages[0].steps.map((s) => s.id)
-  await w.worker(id, 'session-fbtest-left-' + id, 'idle', { stepId: left })
-  await w.worker(id, 'session-fbtest-right-' + id, 'idle', { stepId: right })
-  await w.taskTurn(id)
-  await w.taskTurn(id)
-  return { id, left, right, later: w.task(id).procedure.stages[1].steps[0].id }
 }
 const stepOf = (w, id, stepId) => w.task(id).procedure.stages.flatMap((s) => s.steps).find((s) => s.id === stepId)
 /** Waking records the task session gets over count completed turns. */

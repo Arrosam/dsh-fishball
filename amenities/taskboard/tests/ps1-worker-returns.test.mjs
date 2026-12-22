@@ -196,3 +196,30 @@ test('PS1W-RET-ST-01 a replay of the same event (same source and eventId) writes
   const keysAfter = new Set(projectPublications(w, report).flatMap((call) => call.events.map((e) => e.key)))
   assert.deepEqual([...keysAfter].sort(), [...keys].sort(), 'no new notice key published: ' + json(fact))
 })
+
+test('AUD-RISK-RETURN a return already recorded as its manager\'s notice keeps that route when the same event is re-offered after the task got its own Session: not released to the task, no second notice', async (t) => {
+  const w = await world(t)
+  const { sessionId } = await boundWorker(w, TASK.own)
+  const report = next('fbtest aud return')
+  const event = turnFinished(sessionId, report)
+  await offer(w, JSON.parse(JSON.stringify(event)), true)
+  assertManagerNotice(w, { taskId: TASK.own, projectId: OWN, report, label: 'first' })
+  assert.equal((await port(w).bindTaskSession({ taskId: TASK.own, taskSessionId: next('session-fbtest-aud-task') }))?.ok, true)
+  const again = await offer(w, JSON.parse(JSON.stringify(event)), true)
+  assert.deepEqual([again.intercepted, again.controls.released], [true, []])
+  assertManagerNotice(w, { taskId: TASK.own, projectId: OWN, report, label: 'after the re-offer' })
+})
+
+test('AUD-RISK-RETURN (reverse) a return released to the task\'s own Session stays the task\'s when the same event is re-offered, also after a restart: never a manager notice', async (t) => {
+  let w = await world(t)
+  const { sessionId } = await boundWorker(w, TASK.ownBound, { ownSession: true })
+  const report = next('fbtest aud released')
+  const event = turnFinished(sessionId, report)
+  assert.equal((await offer(w, JSON.parse(JSON.stringify(event)), true)).controls.released.length, 1)
+  for (const restart of [false, true]) {
+    if (restart) w = await indexWorld(t, { doc: w.doc(), targets: [TARGET], extend: (core, state) => { state.listed.set(TARGET.targetId, [{ sessionId, title: 'fbtest ps1w ret worker', running: false, runningSubagents: 0, pendingInteraction: false }]); return core } })
+    const again = await offer(w, JSON.parse(JSON.stringify(event)), true)
+    assert.equal(again.intercepted, true)
+    assert.deepEqual([reportFacts(w, report), projectPublications(w, report), mainWakes(w, report)], [[], [], []], 'restart ' + restart)
+  }
+})
