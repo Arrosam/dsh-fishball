@@ -6,7 +6,8 @@
  * - DSH's page around it (the session selection, the layout's active panel, slots, shortcuts, menus, resources);
  * - dsh-client-store, which DSH ships only inside its web shell's bundle: three functions of its public contract;
  * - the drawing: `seat` draws no pane, strip or glow, only the board bodies DSH's tab layout keeps mounted (a visited
- *   keepMounted body stays, hidden, until its tab closes: dsh-client-ui-dockkit TabLayout, SidebarRight TabSlot).
+ *   keepMounted body stays, hidden, until its tab closes: dsh-client-ui-dockkit TabLayout, SidebarRight TabSlot), and `strip`
+ *   only what each tab's chip (a floating panel's header) shows as its title: the page's title entry, else the captured text.
  */
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -18,13 +19,15 @@ import { TASKBOARD } from './constants.mjs'
 const DSH = Object.freeze({
   scope: '@deepseek-ai/', client: path.join('lib', 'client.js'), manifest: 'package.json',
   sidebar: 'dsh-client-ui-sidebar-right', dockkit: 'dsh-client-ui-dockkit', primitives: 'dsh-client-ui-primitives', store: 'dsh-client-store',
-  slot: Object.freeze({ seat: 'rightbar.session', body: 'sidebar.right.pane.tab' }),
+  slot: Object.freeze({ seat: 'rightbar.session', body: 'sidebar.right.pane.tab', title: 'sidebar.right.pane.tab.title' }),
   dock: 'dock', float: 'float',
   /** The page type DSH ships beside the board (dsh-client-ui-sidebar-files), so an empty pane gets the guide. */
   other: 'files',
 })
 /** The harness's marks on what `seat` draws. */
-const MARK = Object.freeze({ tab: 'data-fbtest-sidebar-tab', seat: 'fbtest-sidebar-' })
+const MARK = Object.freeze({ tab: 'data-fbtest-sidebar-tab', seat: 'fbtest-sidebar-', title: 'data-fbtest-sidebar-title', strip: 'fbtest-sidebar-strip-' })
+/** The keyed seats a tab type registers into, and the kind of the page type beside the board (its title is the same text). */
+export const TAB_SEAT = Object.freeze({ body: DSH.slot.body, title: DSH.slot.title, other: DSH.other })
 
 const nothing = () => {}
 class SilentObserver { observe() {} disconnect() {} }
@@ -104,9 +107,10 @@ export function dshSidebar({ storage = savedLayouts(), tabsIn = true } = {}) {
   const { sidebarRight: controller, sidebarRightTabs: tabs } = provided
   tabs.register({ id: DSH.other, kind: DSH.other, priority: 'builtin', title: () => DSH.other, guide: [{ id: DSH.other, order: 1, title: () => DSH.other }] })
   const seatOptions = slots.get(DSH.slot.seat)
-  const tabInfo = seatOptions.children[DSH.slot.body].inject.hooks.tabInfo
   /** Session → its layout store, minted when its seat first renders. */
   const stores = new Map()
+  /** Session → its strip of tab titles, for `strip`. */
+  const strips = new Map()
   const onScreen = (sid) => controller.mounted.getSnapshot() === sid
   const layoutOf = (sid) => stores.get(sid)?.getSnapshot().bySession[sid]?.layout
   const paneOf = (layout, tabId) => Object.values(layout.nodes).find((node) => node.kind === 'pane' && node.tabs.includes(tabId))
@@ -157,11 +161,22 @@ export function dshSidebar({ storage = savedLayouts(), tabsIn = true } = {}) {
         const { keyedHooks, occurrence } = seatOptions.inject(sid)
         const useStore = (select) => select(React.useSyncExternalStore(instance.subscribe, instance.getSnapshot))
         const useTabNavigation = (id) => { const source = keyedHooks.tabNavigation(id); return React.useSyncExternalStore(source.subscribe, source.getSnapshot) }
-        const Body = ({ record, active }) => {
+        /** DSH's `useTabInfo` for a tab's body or title seat (SidebarRight TabSlot). */
+        const useInfoHook = (slot, record, active) => {
           const { signal, tabActions } = occurrence(record)
-          const useTabInfo = React.useMemo(() => tabInfo({ sessionId: sid }, { shortcuts: [], tabId: record.id, title: false, fullscreen: false, active, signal, actions: tabActions, useStore, useTabNavigation }), [record.id, active, signal])
-          return tab.renderBody(sid, { useTabInfo })
+          return React.useMemo(() => seatOptions.children[slot].inject.hooks.tabInfo({ sessionId: sid }, { shortcuts: [], tabId: record.id, title: slot === DSH.slot.title, fullscreen: false, active, signal, actions: tabActions, useStore, useTabNavigation }), [record.id, active, signal])
         }
+        const Body = ({ record, active }) => tab.renderBody(sid, { useTabInfo: useInfoHook(DSH.slot.body, record, active) })
+        const Title = ({ record, active }) => {
+          const useTabInfo = useInfoHook(DSH.slot.title, record, active)
+          const entry = tab.world.entries(DSH.slot.title).find((e) => e.options.key === (tabs.get(record.kind)?.id ?? record.kind))
+          return entry ? tab.world.renderEntry(entry, { sessionId: sid, useTabInfo }) : record.title
+        }
+        strips.set(sid, () => {
+          useStore((state) => state)
+          React.useSyncExternalStore(controller.mounted.subscribe, controller.mounted.getSnapshot)
+          return Object.values(layoutOf(sid)?.tabs ?? {}).map((record) => React.createElement('span', { key: occurrence(record).id, [MARK.title]: record.id }, React.createElement(Title, { record, active: onScreen(sid) })))
+        })
         const visited = new Set()
         const Seat = () => {
           useStore((state) => state)
@@ -181,6 +196,12 @@ export function dshSidebar({ storage = savedLayouts(), tabsIn = true } = {}) {
         return shown ? [shown] : []
       })
     },
+    /** Render the titles of session `sid`'s tabs, whichever pane or floating panel holds them, beside its `seat`. */
+    strip(tab, sid) { tab.world.shim.mount(MARK.strip + sid, () => tab.world.React.createElement(strips.get(sid))) },
+    /** What `strip` shows: tab id → the title's rendered nodes. */
+    titles: (tab, sid) => new Map(findAll(tab.world.shim.treeOf(MARK.strip + sid), (n) => n.props?.[MARK.title] !== undefined).map((n) => [n.props[MARK.title], n.children])),
+    /** The lifetime DSH gives a tab record: another `id`, or an aborted `signal`, is another body and title. */
+    lifetimes: (sid) => boards(sid).map((record) => { const { id, signal } = controller.tabDomain.occurrence(sid, record); return { id, ended: signal.aborted } }),
   }
   return own
 }
