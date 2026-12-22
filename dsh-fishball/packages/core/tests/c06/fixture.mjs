@@ -169,7 +169,9 @@ export async function answerRoute(h, { sessionId, cardId, answers, close = true,
   assert.ok(v !== undefined, 'harness: the card is listed: ' + json(f.cards.map((c) => c.cardId)))
   const d = deckId ?? (f.decks ?? []).find((x) => x.sessionId === sessionId)?.deckId ?? (sessionId === f.managerSessionId ? f.deckId : undefined)
   assert.ok(typeof d === 'string' && d !== '', 'harness: the round exists for ' + sessionId + ': ' + json(f.decks))
-  const body = { sessionId, deckId: d, submissionId: randomUUID(), cards: [{ cardId, version: v, answers }] }
+  // The owner clicks the approving option: the wire answer then says so (clicked: true).
+  const sent = answers.map((answer) => (answer.selected.includes(C06.option.approve) ? { ...answer, clicked: true } : answer))
+  const body = { sessionId, deckId: d, submissionId: randomUUID(), cards: [{ cardId, version: v, answers: sent }] }
   const out = await h.request(ANSWER_ROUTE, { method: 'POST', body })
   let closed = out.json?.closed
   if (out.status === 200 && out.json?.ok === true && close && !closed) {

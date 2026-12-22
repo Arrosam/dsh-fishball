@@ -121,7 +121,7 @@ async function gateFor({ useApproval, enabled = () => true, reply = () => ({ ok:
 /** An approval recorded for real: Fishball asks the question bound to `tool`'s request, the user picks Approve, DSH admits the reply. */
 async function approvedCard(w, tool = TOOL.approvalAnswer) {
   const cardId = await w.ask(approveQ(tool))
-  await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'] }] }])
+  await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'], clicked: true }] }])
   return { cardId, questionId: APPROVE_Q.id }
 }
 const refusalOf = (result) => ({ ok: result?.ok, code: result?.code })
@@ -191,8 +191,8 @@ export function registerHighRiskCases() {
 
   // ============================================================== what records an approval
   for (const [label, answer, admit, approved] of [
-    ['Approve picked, admitted', { selected: ['Approve'] }, true, true],
-    ['Approve picked, not admitted yet', { selected: ['Approve'] }, false, false],
+    ['Approve picked, admitted', { selected: ['Approve'], clicked: true }, true, true],
+    ['Approve picked, not admitted yet', { selected: ['Approve'], clicked: true }, false, false],
     // The owner's second ruling (2026-12-15): a rejection always carries text (core reads Decline as needsNote).
     ['the other option', { selected: ['Decline'], custom: 'FBTEST not now' }, true, false],
   ]) {
@@ -207,7 +207,7 @@ export function registerHighRiskCases() {
   row('HR-APPROVE-DT-01', 'returned, not delivered', 'the Approve reply DSH discards (given back, never admitted) approves nothing', async (t) => {
     const w = await cardWorld(t)
     const cardId = await w.ask(APPROVE_Q)
-    const message = await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'] }] }], { admit: false })
+    const message = await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'], clicked: true }] }], { admit: false })
     await w.agent.discard(message)
     await turns()
     assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.notGiven })
@@ -215,7 +215,7 @@ export function registerHighRiskCases() {
   row('HR-APPROVE-BVA-01', 'the approval names its own question', 'on a 2-question card answered in one admitted send, only the question whose Approve was picked is approved; the other is not', async (t) => {
     const w = await cardWorld(t)
     const cardId = await w.ask(APPROVE_Q, OTHER_Q)
-    await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'] }, { id: OTHER_Q.id, selected: [], custom: 'FBTEST' }] }])
+    await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'], clicked: true }, { id: OTHER_Q.id, selected: [], custom: 'FBTEST' }] }])
     assert.equal((await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)).ok, true)
     assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId, questionId: OTHER_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.notGiven })
   })

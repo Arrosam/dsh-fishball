@@ -42,7 +42,7 @@ const ID = Object.freeze({
   content: 'ATTACH-MSG-EP-01', none: 'ATTACH-MSG-BVA-01', refused: 'ATTACH-CARDS-DT-01', absent: 'ATTACH-CARDS-DT-02',
   repeat: 'ATTACH-REPEAT-ST-01', check: 'ATTACH-CHECK-DT-01', recover: 'ATTACH-RECOVER-ST-01',
 })
-const refused = (code) => ({ ok: false, code })
+const refused = (code, reason) => ({ ok: false, code, ...(reason === undefined ? {} : { reason }) })
 
 // ------------------------------------------------------------------------------------ test data
 /** SubmitAttachment parts (CORE-1's two shapes). */
@@ -201,7 +201,7 @@ export function registerAnswerAttachmentCases() {
     ['a file receipt, images supported', [PART.file], {}, true],
     ['a file receipt, images NOT supported (files are fine)', [PART.file], { images: false }, true],
     ['a receipt resolving to an image, images supported', [PART.imageReceipt], {}, true],
-    ['an unknown / foreign receipt', [PART.unknownReceipt], {}, CODE.invalidArguments],
+    ['an unknown / foreign receipt', [PART.unknownReceipt], {}, CODE.invalidArguments, 'file-unavailable'],
     ['an inline image, images NOT supported', [PART.png], { images: false }, CODE.imagesUnsupported],
     ['a receipt resolving to an image, images NOT supported', [PART.imageReceipt], { images: false }, CODE.imagesUnsupported],
     ['a file beside an inline image, images NOT supported', [PART.file, PART.png], { images: false }, CODE.imagesUnsupported],
@@ -209,7 +209,7 @@ export function registerAnswerAttachmentCases() {
     ['no attachment store', [PART.png], { noStore: true }, CODE.operationFailed],
     ['no upload service for a file', [PART.file], { noUploads: true }, CODE.operationFailed],
   ])
-  for (const [label, parts, services, result] of ADMIT) {
+  for (const [label, parts, services, result, reason] of ADMIT) {
     row(ID.admit, label, 'CORE-2: admit(agent, ' + json(parts.map((p) => p.type)) + ') with ' + label + ' → ' + (result === true ? '{ok: true, content: the admitted blocks}; admitPromptContent got the parts with each file resolved for that agent' : '{ok: false, code: ' + result + '}' + (result === CODE.operationFailed ? '' : '; admitPromptContent ' + (result === CODE.invalidArguments && services.admitThrows ? 'threw' : 'never called'))), async () => {
       AttachmentError ??= (await dshAttachmentMod()).AttachmentError
       const { createAnswerAttachments } = await attachmentsMod()
@@ -224,7 +224,7 @@ export function registerAnswerAttachmentCases() {
         assert.deepEqual(dsh.calls.admit, [JSON.parse(json(admission))], 'admitPromptContent got the resolved parts in order')
         return
       }
-      assert.deepEqual(out, refused(result))
+      assert.deepEqual(out, refused(result, reason))
       if (result !== CODE.operationFailed && !services.admitThrows) assert.deepEqual(dsh.calls.admit, [], 'admitPromptContent was called for a refused send')
     })
   }

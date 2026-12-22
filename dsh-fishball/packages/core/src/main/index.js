@@ -903,6 +903,8 @@ export async function apply(ctx, config) {
     projectSessionOf,
     taskProjectOf: taskProjectOfBoard,
     enqueueForProject,
+    // Which cards a Project conversation's deck shows, exactly as the page's own asks frame says it.
+    viewerOf: (sessionId) => { const viewers = asksProjectMapping()[ASK_FRAME.viewers]; return Object.hasOwn(viewers, sessionId) ? viewers[sessionId] : null },
     // C04: the owner's answer to a task's card, admitted in its Session, goes to the board's port so a block of that task
     // waiting on exactly that question unlocks. No port yet, or a refusal: rejected, so the outcome waits for a replay
     // (registered above). A port without the method (a board before C04) has no such block to unlock.

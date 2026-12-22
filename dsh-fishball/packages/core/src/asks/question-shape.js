@@ -12,7 +12,8 @@ const objectOf = (properties, required) => ({ type: 'object', properties, requir
  * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
  */
 const flag = { type: 'boolean' }
-const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: flag, [QUESTION_CARD.needsNoteFlag]: flag }, ['label'])
+const needsNote = { ...flag, description: QUESTION_CARD.needsNoteDescription }
+const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: flag, [QUESTION_CARD.needsNoteFlag]: needsNote }, ['label'])
 /** The request an approve option authorises (QUESTION_CARD.requestField), or the one a question is about (aboutField): the same shape. */
 const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
@@ -33,8 +34,8 @@ export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: array
 const isString = (value) => typeof value === 'string'
 export const nonBlank = (value) => isString(value) && value.trim() !== ''
 export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-/** A refused operation of the ask services: `{ok: false, code}`. */
-export const refusal = (code) => ({ ok: false, code })
+/** A refused operation of the ask services: `{ok: false, code, reason?}` (`reason`: QUESTION_CARD.sendRefusal). */
+export const refusal = (code, reason) => ({ ok: false, code, ...(reason === undefined ? {} : { reason }) })
 const optional = (value, valid) => value === undefined || valid(value)
 const isBoolean = (value) => typeof value === 'boolean'
 const unique = (values) => new Set(values).size === values.length
@@ -295,22 +296,38 @@ export function answerLine(question, answer) {
   return isSkip(answer) ? S.skipped(question) : S.answered(question, [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(S.choiceSeparator))
 }
 
+/** The approving option `answer` selects on `question`, or undefined: the one reading of "this answer approves". */
+export const approvingOptionOf = (question, { selected }) => question?.options?.find((option) => option[QUESTION_CARD.approveFlag] === true && selected.includes(option.label))
+
+/**
+ * Whether any of a send's `answers` (as posted, not yet checked by answersOf) selects an approving option without the
+ * click's evidence (QUESTION_CARD.clickedFlag). `selected` alone never approves: core cannot tell a click from an option
+ * a client inferred from typed text.
+ */
+export const approvesUnclicked = (questions, answers) => Array.isArray(answers) && answers.some((item) => Array.isArray(item?.selected)
+  && item[QUESTION_CARD.clickedFlag] !== true && approvingOptionOf(questions.find(({ id }) => id === item.id), item) !== undefined)
+
 /** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its
- * options are the question's, a single-choice question takes at most one, and one option with a note is valid; a
- * `needsNote` option refuses to go without one. A skip (no option, no note) is always taken.
- * `choiceRequired` refuses a note without an option only on an approval or a review (the owner, 2026-12-16): a plain
- * question card takes the user's typed text alone even when it sets the flag. An approval is told by its approve
- * option (approves); a review is a provider's projected card (`projected`): of those, only a Task Board review can carry
- * the flag (a board feedback question takes no such field), so core needs no provider's source name.
+ * options are the question's, a single-choice question takes at most one, and one option with a note is valid. A skip
+ * (no option, no note) is always taken.
+ * The two decision rules hold only on an approval or a review (the owner, 2026-12-16; DESIGN "Accept carries the mark"
+ * row): `choiceRequired` refuses a note without an option, a `needsNote` option refuses to go without a note. A plain
+ * question card holds neither, exactly as the deck does (fishball-ui client.asks-model.js decisionHeldOf runs on an
+ * approval and a review only): it takes the user's typed text alone, and a `needsNote` option alone, even when the
+ * asker set the flags. Enforcing needsNote here alone made core refuse with invalid-arguments a bare pick the deck had
+ * already posted (FIX-CARDERR, a Project card, 2026-12-20). An approval is told by its approve option (approves); a
+ * review is a provider's projected card (`projected`): of those, only a Task Board review can carry the flags (a board
+ * feedback question takes no such field), so core needs no provider's source name.
  */
 function takesAnswer(question, { selected, custom }, projected) {
   const { options, multi_select, [CHOICE]: choiceRequired } = question
   const chosen = selected.map((label) => options?.find((option) => option.label === label))
   if (chosen.includes(undefined) || (multi_select !== true && selected.length > 1)) return false
-  if (choiceRequired === true && (projected || approves(question)) && selected.length === 0 && custom) return false
+  if (!projected && !approves(question)) return true
+  if (choiceRequired === true && selected.length === 0 && custom) return false
   return custom ? true : !chosen.some((option) => option[NEEDS_NOTE] === true)
 }
 

@@ -132,7 +132,7 @@ test('Neither Stop nor teardown grants approval', async t => {
     const prepare = async w => {
       cardId = await w.ask({ id: questionId, question: 'Allow?', request, choiceRequired: true,
         options: [{ label: 'Yes', approve: true }, { label: 'No' }] })
-      return { cardId, answers: [{ id: questionId, selected: ['Yes'] }] }
+      return { cardId, answers: [{ id: questionId, selected: ['Yes'], clicked: true }] }
     }
     const w = await interrupt(t, cause, { prepare })
     const denied = () => w.questions.useApproval({ cardId, questionId }, request)
