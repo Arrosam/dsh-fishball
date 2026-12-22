@@ -50,6 +50,7 @@ export const TASK_HANDOFF = Object.freeze({
     reopenLogUnavailable: 'the original task session log cannot be read in this composition',
     reopenLogUnreadable: 'the original task session log could not be read or does not belong to this task',
     reopenResumeFailed: 'the original task session could not be resumed',
+    reopenStillRunning: 'the task session\'s previous turn has not ended yet',
   }),
 })
 
@@ -257,8 +258,15 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
       if (handle === undefined || handle.agent !== live) {
         throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
       }
-      try { await handle.dispose() }
+      // Its turn from before the close may never end, and the board's reopens wait in one queue: refuse this one in time.
+      // The disposal goes on, so a later reopen finds the Session free once that turn has ended.
+      const waited = Promise.withResolvers()
+      const timer = setTimeout(() => waited.resolve(false), TASK_SESSIONS.stopWaitMs)
+      let disposed
+      try { disposed = await Promise.race([Promise.resolve(handle.dispose()).then(() => true), waited.promise]) }
       catch { throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed) }
+      finally { clearTimeout(timer) }
+      if (!disposed) throw new TaskSessionError(TASK_SESSIONS.reopenError.stillRunning, TASK_HANDOFF.text.reopenStillRunning)
       handles.delete(sessionId)
       if (liveOf(sessionId) !== undefined) {
         throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)

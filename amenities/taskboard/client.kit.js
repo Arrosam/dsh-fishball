@@ -50,6 +50,7 @@ window.__ModuleLoader__.load({
           return { text: list(body?.sessions).length > 0 ? joinText(changed, t('staleCleanup')) : changed, error: true, stale: true }
         }
         if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
+        if (code === BOARD.code.reopenFailed && body.reason === BOARD.reopenStillRunning) return { text: t('reopenStillRunning'), error: true }
         if (typeof code === 'string') return { text: t('refused', { code, hint: body.hint ?? '' }), error: true, field: body.field }
         return { text: t('failed'), error: true }
       }

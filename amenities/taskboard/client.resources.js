@@ -93,7 +93,10 @@ window.__ModuleLoader__.load({
         routeSeparator: ' / ',
         /** A session's short id: this prefix and the first characters of its id (the mock's `S-…`). */
         shortId: Object.freeze({ prefix: 'S-', length: 6, kind: /^[a-z]+[-_]/i }),
+        /** The `reason` of a `reopenFailed` whose Session's earlier turn has not ended (core TASK_SESSIONS.reopenError). */
+        reopenStillRunning: 'task-reopen-still-running',
         code: Object.freeze({
+          reopenFailed: 'TASK_REOPEN_FAILED',
           stale: 'stale', unavailable: 'board-unavailable', reviewUnavailable: 'REVIEW_UNAVAILABLE',
           reviewStatusChanged: 'REVIEW_STATUS_CHANGED', reviewReplaced: 'REVIEW_REPLACED', reviewSessionBusy: 'REVIEW_SESSION_BUSY',
         }),
@@ -479,6 +482,7 @@ window.__ModuleLoader__.load({
         dropTask: 'Drop task', dropConfirm: 'Drop this task? Its sessions are stopped and handed back to you. It keeps its history.', confirmDrop: 'Drop',
         dropped: 'Task dropped.', droppedUnstopped: 'Task dropped. These sessions could not be stopped and were only detached: {sessions}. A notice is queued for Fishball.',
         reopenTask: 'Reopen task', reopenPlaceholder: 'Why reopen / how to continue (required)', confirmReopen: 'Reopen', reopened: 'Task reopened.',
+        reopenStillRunning: 'Not reopened: what this task’s session was doing before it was closed has not ended yet. Try again in a while. If it never ends, restart DSH.',
         approve: 'Approve', approveTask: 'Approve {title}', approved: 'Approved: {title}.', sendBack: 'Send back',
         reviewUnavailable: 'Not done: session {session} could not be reached. Try again once it is available.',
         approvedUnstopped: 'Approved: {title}. These sessions could not be stopped and were only detached: {sessions}. A notice is queued for Fishball.',
@@ -572,6 +576,7 @@ window.__ModuleLoader__.load({
         dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你。任务记录会保留。', confirmDrop: '放弃',
         dropped: '任务已放弃。', droppedUnstopped: '任务已放弃。以下会话无法停止，仅已解除关联：{sessions}。给 Fishball 的通知已排队。',
         reopenTask: '重新打开任务', reopenPlaceholder: '为什么重新打开 / 如何继续（必填）', confirmReopen: '重新打开', reopened: '任务已重新打开。',
+        reopenStillRunning: '没有重新打开：这个任务的会话在关闭前正在做的事还没有结束。请过一会儿再试；如果一直不结束，请重启 DSH。',
         approve: '批准', approveTask: '批准 {title}', approved: '已批准：{title}。', sendBack: '退回',
         reviewUnavailable: '未完成：无法连接会话 {session}。请在它可用后重试。',
         approvedUnstopped: '已批准：{title}。以下会话无法停止，仅已解除关联：{sessions}。给 Fishball 的通知已排队。',

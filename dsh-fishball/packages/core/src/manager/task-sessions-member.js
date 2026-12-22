@@ -26,6 +26,8 @@ export const TASK_SESSIONS = Object.freeze({
     unavailable: 'task-reopen-unavailable', mismatch: 'task-reopen-mismatch', logMissing: 'task-reopen-log-missing',
     logUnavailable: 'task-reopen-log-unavailable', logUnreadable: 'task-reopen-log-unreadable',
     archiveFailed: 'task-reopen-unarchive-failed', resumeFailed: 'task-reopen-resume-failed',
+    /** The Session's turn from before the close has not ended (a tool that never returns); the owner may try again later. */
+    stillRunning: 'task-reopen-still-running',
   }),
   /** L06: the hook cancel cause a closing task's live turn is stopped with (never the user's Stop). */
   cancel: Object.freeze({ kind: 'hook', reason: 'fishball-task-close' }),

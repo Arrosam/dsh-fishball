@@ -93,6 +93,8 @@ window.__ModuleLoader__.load({
     const REOPEN = Object.freeze({
       slot: 'conversation.input.dock', id: 'fishball-page-task-reopen', order: 0,
       route: '/api/fishball-taskboard/reopen-message', method: 'POST', headers: Object.freeze({ 'content-type': 'application/json' }),
+      /** The board's `reason` when the Session's turn from before the close has not ended (core TASK_SESSIONS.reopenError). */
+      stillRunning: 'task-reopen-still-running',
       httpOk: 200, hook: 'data-fishball-reopen-error', keySeparator: '\u0000', imeKeyCode: 229,
       fallbackIdPrefix: 'submission-', fallbackRadix: 36, fallbackSlice: 2,
       pendingPrefix: 'fishball-page:reopen-pending:',
@@ -743,13 +745,13 @@ window.__ModuleLoader__.load({
         inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects', listJoin: ', ',
         // A row's state word; the main row's long status stays its live region's text (navStatus).
         state: { starting: 'Starting', 'start-failed': 'Start failed', unavailable: 'Unavailable', failed: 'Unavailable', pending: 'Preparing' },
-        starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
+        starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenStillRunning: 'Not reopened, and the message was not sent: what this session was doing before the task was closed has not ended yet. Try again in a while. If it never ends, restart DSH.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
       zh: {
         settings: '设置',
         sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
         inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话', listJoin: '，',
         state: { starting: '启动中', 'start-failed': '启动失败', unavailable: '不可用', failed: '不可用', pending: '准备中' },
-        starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
+        starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenStillRunning: '没有重开，消息也未发送：这个会话在任务关闭前正在做的事还没有结束。请过一会儿再试；如果一直不结束，请重启 DSH。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
     })
 
     /**
@@ -2899,7 +2901,7 @@ window.__ModuleLoader__.load({
               clearPendingSubmission(sessionId)
               setPending(null)
             }
-            setFailure({ text: text.reopenFailed })
+            setFailure({ text: result.body?.reason === REOPEN.stillRunning ? text.reopenStillRunning : text.reopenFailed })
           }
         }
         // The live board opened the target while our submission is unsettled (response in flight or lost):
