@@ -6,7 +6,9 @@
  *  R1 a single-choice answer may carry ONE option and a note (custom) together; more than one option is refused.
  *  R2 choiceRequired (question): on an approval or a review (a provider's projected card) a note with no option is
  *     refused; a plain question card takes it (the owner, 2026-12-16); a skip (nothing) and an option alone are taken.
- *  R3 needsNote (option): that option without a note is refused (a blank note counts as none).
+ *  R3 needsNote (option): on an approval or a review that option without a note is refused (a blank note counts as
+ *     none); a plain question card takes it alone (FIX-CARDERR; the owner's ruling, 2026-12-16: only approval and review
+ *     cards hold a send back for a choice or a note).
  *  R4 the deck's composer mark U+2060 never reaches a stored answer or the steered message: it is removed from the note.
  *  R5 an approval question (an approve option) offered without choiceRequired: true is refused, naming
  *     questions[i].choiceRequired; a record stored before the rule still loads. choiceRequired needs options.
@@ -15,8 +17,12 @@
  *  R8 (the owner, 2026-12-15: only accepting is a bare choice; rejecting needs text) an approval question is read with
  *     every option other than its approving one as needsNote: a rejection alone is refused, a rejection with text is
  *     taken and approves nothing. Answers stored under the earlier rule (a rejection alone, queued) still load.
+ *  R9 (FIX-CARDERR) ask_user's description (main, task and Project roles) no longer advises needsNote ("Set needsNote")
+ *     and still says an answer may carry a chosen option and the user's note together.
  * Techniques: DT CHOICE-DT-01 (flags × answer → taken / refused), EP CHOICE-EP-01 (offer shapes), BVA (blank and
- * mark-only notes), ST CHOICE-ST-01 (filed → answered with a note → admitted → approved).
+ * mark-only notes), ST CHOICE-ST-01 (filed → answered with a note → admitted → approved), DT CARDERR-DT-01 (card kind
+ * plain / plain with choiceRequired / approval / projected review × answer → taken / refused), ST CARDERR-ST-01 (a plain
+ * card's needsNote option picked alone through answer() → taken, steered, settled), EP CARDERR-EP-01 (R9).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -36,6 +42,23 @@ const review = (extra = {}) => ({ id: 'fbtest-choice-q', question: 'FBTEST Accep
 const plain = () => ({ id: 'fbtest-choice-q', question: 'FBTEST Which?', options: [{ label: LABEL.accept }, { label: LABEL.back }] })
 const approval = (extra = {}) => ({ id: 'fbtest-choice-a', question: 'FBTEST Allow?', request: REQUEST, options: [{ label: LABEL.approve, approve: true }, { label: LABEL.deny }], ...extra })
 const shape = () => importBound(SHAPE)
+const CONSTANTS = path.join(SUBJECT.packageDir, 'src', 'asks', 'constants.js')
+/** FIX-CARDERR: a plain single-choice question (no approve option) whose second option needs a note, as ask_user files it. */
+const plainNote = (extra = {}) => ({ id: 'fbtest-choice-plain-note', question: 'FBTEST Which way?', options: [{ label: LABEL.accept }, { label: LABEL.back, needsNote: true }], ...extra })
+/** FIX-CARDERR: an approval question whose rejecting option needs a note (choiceRequired, as offered). */
+const approvalNote = () => approval({ choiceRequired: true, options: [{ label: LABEL.approve, approve: true }, { label: LABEL.deny, needsNote: true }] })
+/** R9: the removed advice and the kept sentence of ask_user's description (FIX-CARDERR). */
+const DESCRIPTION = Object.freeze({ removed: 'Set needsNote', kept: "An answer may carry a chosen option and the user's note (custom) together." })
+const ASK_TOOL = 'ask_user'
+const PROJECT_IDENTITY = Object.freeze({ sessionId: 'fbtest-choice-project-session', projectId: 'fbtest-choice-project' })
+const ENVELOPE_PREFIX = 'Fishball question card answer: '
+/** The JSON envelope of a steered answer message (its last text line after the prefix). */
+function envelopeIn(message) {
+  const text = message.content.filter((block) => block.type === 'text').map((block) => block.text).join('\n')
+  const at = text.lastIndexOf(ENVELOPE_PREFIX)
+  assert.ok(at >= 0, 'no envelope: ' + text)
+  return JSON.parse(text.slice(at + ENVELOPE_PREFIX.length).split('\n')[0])
+}
 
 export function registerChoiceNoteCases() {
   // [row, question, answer, expected normalized answer or undefined (refused), answersOf options (a review is a projected card)]
@@ -50,9 +73,12 @@ export function registerChoiceNoteCases() {
     ['required: skip taken (R2)', review(), { selected: [] }, { selected: [] }],
     ['required: option alone taken (R2)', review(), { selected: [LABEL.accept] }, { selected: [LABEL.accept] }],
     ['required: option + note taken', review(), { selected: [LABEL.accept], custom: NOTE }, { selected: [LABEL.accept], custom: NOTE }],
-    ['needsNote: option alone refused (R3)', review(), { selected: [LABEL.back] }, undefined],
-    ['needsNote: blank note refused (R3, BVA)', review(), { selected: [LABEL.back], custom: '  \n ' }, undefined],
-    ['needsNote: mark-only note refused (R3/R4, BVA)', review(), { selected: [LABEL.back], custom: MARK }, undefined],
+    // FIX-CARDERR (the owner's ruling, 2026-12-16): needsNote holds on a review (and an approval) only, so these three
+    // refusals are asserted on the projected review; the same answers on a plain question card are taken (CARDERR-DT-01).
+    ['needsNote: option alone refused (R3)', review(), { selected: [LABEL.back] }, undefined, PROJECTED],
+    ['needsNote: blank note refused (R3, BVA)', review(), { selected: [LABEL.back], custom: '  \n ' }, undefined, PROJECTED],
+    ['needsNote: mark-only note refused (R3/R4, BVA)', review(), { selected: [LABEL.back], custom: MARK }, undefined, PROJECTED],
+    ['plain needsNote: option alone taken (R3, FIX-CARDERR)', review(), { selected: [LABEL.back] }, { selected: [LABEL.back] }],
     ['needsNote: one-character note taken (BVA)', review(), { selected: [LABEL.back], custom: 'x' }, { selected: [LABEL.back], custom: 'x' }],
     ['mark removed from the note (R4)', review(), { selected: [LABEL.back], custom: MARK + NOTE + MARK }, { selected: [LABEL.back], custom: NOTE }],
     ['mark-only note on an option is no note (R4)', review(), { selected: [LABEL.accept], custom: MARK }, { selected: [LABEL.accept] }],
@@ -65,6 +91,68 @@ export function registerChoiceNoteCases() {
       assert.deepEqual(got, expected === undefined ? undefined : [{ id: question.id, ...expected }])
     })
   }
+
+  // ============================================================== FIX-CARDERR: card kind × answer (DT)
+  // The owner's ruling (2026-12-16): choiceRequired and needsNote hold on an approval (an approve option) or a provider's
+  // projected card (a review) only; a plain question card, with or without choiceRequired, takes a needsNote option
+  // alone and typed text alone. Option labels and the single-choice bound hold on every kind.
+  const KINDS = Object.freeze([
+    ['plain', plainNote(), undefined, true],
+    ['plain choiceRequired', plainNote({ choiceRequired: true }), undefined, true],
+    ['approval', approvalNote(), undefined, false],
+    ['projected review', review(), PROJECTED, false],
+  ])
+  for (const [kind, question, options, plainKind] of KINDS) {
+    const [other, needing] = question.options.map(({ label }) => label)
+    const ANSWERS = Object.freeze([
+      ['needsNote option alone', { selected: [needing] }, plainKind ? { selected: [needing] } : undefined],
+      ['needsNote option + note', { selected: [needing], custom: NOTE }, { selected: [needing], custom: NOTE }],
+      ['needsNote option + blank note (BVA)', { selected: [needing], custom: ' \t\n ' }, plainKind ? { selected: [needing] } : undefined],
+      ['needsNote option + U+2060-only note (BVA)', { selected: [needing], custom: MARK }, plainKind ? { selected: [needing] } : undefined],
+      ['needsNote option + padded one-character note (BVA)', { selected: [needing], custom: ' ' + MARK + 'x ' }, { selected: [needing], custom: 'x' }],
+      ['other option alone', { selected: [other] }, { selected: [other] }],
+      ['note alone', { selected: [], custom: NOTE }, plainKind || question.choiceRequired !== true ? { selected: [], custom: NOTE } : undefined],
+      ['skip', { selected: [] }, { selected: [] }],
+      ['unknown option', { selected: ['FBTEST not an option'] }, undefined],
+      ['two options on single choice', { selected: [other, needing] }, undefined],
+    ])
+    for (const [label, answer, expected] of ANSWERS) {
+      row('CARDERR-DT-01', kind + ': ' + label, 'FIX-CARDERR: answersOf(' + json(question) + ', [' + json(answer) + ']' + (options ? ', ' + json(options) : '') + ') → ' + (expected ? json(expected) + ' (selected kept exactly' + ('custom' in expected ? ')' : ', no custom key)') : 'refused (undefined)'), async () => {
+        const { answersOf } = await shape()
+        assert.deepEqual(answersOf([question], [{ id: question.id, ...answer }], options), expected === undefined ? undefined : [{ id: question.id, ...expected }])
+      })
+    }
+  }
+
+  // ============================================================== FIX-CARDERR: ask_user's description (EP, R9)
+  row('CARDERR-EP-01', 'no needsNote advice (R9)', 'QUESTION_CARD.description / taskDescription / projectDescription and the ask_user tools of the main, task and Project roles: none contains "' + DESCRIPTION.removed + '"; each still contains "' + DESCRIPTION.kept + '"', async (t) => {
+    const { QUESTION_CARD } = await importBound(CONSTANTS)
+    const w = await answerWorld(t)
+    const texts = [
+      ['constants main', QUESTION_CARD.description],
+      ['constants task', QUESTION_CARD.taskDescription],
+      ['constants project', QUESTION_CARD.projectDescription],
+      ['main tool', w.questions.toolFor(FIXTURE.managerSession).description],
+      ['task tool', w.questions.taskToolDefinitions().find((tool) => tool.name === ASK_TOOL)?.description],
+      ['project tool', w.questions.projectToolFor(PROJECT_IDENTITY).description],
+    ]
+    for (const [role, text] of texts) {
+      assert.equal(typeof text, 'string', role + ': a description')
+      assert.equal(text.includes(DESCRIPTION.removed), false, role + ' still advises needsNote: ' + text)
+      assert.ok(text.includes(DESCRIPTION.kept), role + ' lost the option-plus-note sentence: ' + text)
+    }
+  })
+
+  // ============================================================== FIX-CARDERR: the bare pick goes through (ST)
+  row('CARDERR-ST-01', 'plain needsNote pick alone (main card)', 'FIX-CARDERR: ask_user files a plain single-choice question whose option needs a note (accepted by the schema); answer() with that option alone → taken (not invalid-arguments); the steered envelope answers {id, selected: [that label]} with no custom; once admitted the question is reported answered', async (t) => {
+    const w = await answerWorld(t)
+    const q = plainNote()
+    const cardId = await w.ask(q)
+    const message = await w.send([cardOf(cardId, wire(q.id, [LABEL.back]))])
+    assert.deepEqual(envelopeIn(message), { cards: [{ cardId, answers: [{ id: q.id, selected: [LABEL.back] }] }] })
+    assert.deepEqual(w.pending(cardId), [])
+    assert.deepEqual(await w.settled(cardId, [q.id]), { answered: [q.id], skipped: [] })
+  })
 
   row('CHOICE-EP-01', 'approval needs choiceRequired (R5)', 'offerProblems refuses an approval question without choiceRequired: true (absent or false), naming questions[0].choiceRequired; with it the question is offered', async () => {
     const { offerProblems } = await shape()

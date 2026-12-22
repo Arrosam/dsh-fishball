@@ -46,7 +46,9 @@ function cardDescription(role) {
         ? "When a question asks the owner about a managed session's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then not reminded while the question is open."
         : "When a question asks the user about a managed session's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then not reminded while the question is open.",
     'For a multi-choice question set multi_select: true (snake_case): the user may tick several options, and the answer lists them all.',
-    "An answer may carry a chosen option and the user's note (custom) together. Set needsNote: true on an option that needs the user's text with it.",
+    // No needsNote advice (FIX-CARDERR): a plain question card takes a needsNote option without text (question-shape.js
+    // takesAnswer), so the flag would promise the model a note it does not get; an approval's rejecting options get it from core.
+    "An answer may carry a chosen option and the user's note (custom) together.",
     'For information that needs no reply, file a notice question: set notice: true and give no options (never invent acknowledgement or OK options); the card shows only Skip. A notice takes no options, multi_select or request.',
   ].join(' ')
 }
@@ -74,7 +76,8 @@ export const QUESTION_CARD = Object.freeze({
    * option plus an optional note is a valid single-choice answer. `choiceRequired` (question): an answer with
    * text but no option is refused (a skip stays a skip); every approval question sets it. `needsNote`
    * (option): that option is refused without text (a Task Board review's Send back; every rejecting option of an
-   * approval question, as core reads it: question-shape.js approvalRead).
+   * approval question, as core reads it: question-shape.js approvalRead). Both hold on an approval or a review only
+   * (the owner, 2026-12-16): a plain question card takes text alone and a needsNote option alone (takesAnswer).
    */
   choiceRequiredFlag: 'choiceRequired',
   needsNoteFlag: 'needsNote',

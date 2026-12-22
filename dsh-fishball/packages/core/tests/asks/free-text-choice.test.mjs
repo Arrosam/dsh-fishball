@@ -79,3 +79,16 @@ row('FREE-DT-01', 'review record: note alone refused (F2)', 'a Task Board review
   assert.deepEqual(w.pending(REVIEW.cardId), [REVIEW.cardId])
   assert.deepEqual(calls, [])
 })
+
+// FIX-CARDERR regression (the owner's ruling, 2026-12-16): a plain question card now takes a needsNote option alone, a
+// review still does not: its Send back without a reason (none, blank or the composer mark alone) is refused.
+row('FREE-DT-01', 'review record: Send back without a reason refused (FIX-CARDERR)', 'a Task Board review projected under ' + REVIEW.source + ', answered through answer() with Send back and no note, a blank note or a U+2060-only note → invalid-arguments each time, still pending, the provider gets no onAnswer; with a reason → taken and onAnswer gets {selected: [Send back], custom: reason}', async (t) => {
+  const { w, calls } = await reviewWorld(t)
+  for (const custom of [undefined, ' \n ', '\u2060']) {
+    assert.deepEqual(await w.submit([cardOf(REVIEW.cardId, wire(REVIEW.cardId, [LABEL.back], custom))]), REFUSED, json(custom))
+    assert.deepEqual(w.pending(REVIEW.cardId), [REVIEW.cardId])
+  }
+  assert.deepEqual(calls, [])
+  await w.send([cardOf(REVIEW.cardId, wire(REVIEW.cardId, [LABEL.back], NOTE))])
+  assert.deepEqual(calls.map(({ selected, custom }) => ({ selected, custom })), [{ selected: [LABEL.back], custom: NOTE }])
+})
