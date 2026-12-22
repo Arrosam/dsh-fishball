@@ -322,7 +322,7 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     its handoff is `cancelled`. The brief is one text block (`Fishball task <id>: <title>`, then the Goal,
     Acceptance criteria and Background sections, and for a watching card with a nonblank note a
     `Reaction each time its watch fires` section, A01), followed, only when the card stores owner words, by
-    an `Owner's words:` block and those blocks unchanged. The call answers each created entry's `handoff`:
+    a line marking the owner's words as background for reference only (never an instruction to create this or other tasks again) and those blocks unchanged. The call answers each created entry's `handoff`:
     `{ok: true, taskSessionId}` or `{ok: false, code}` with core's code (`task-session-unavailable` without
     core's members, `task-session-mismatch` when the reserved id names another task's stored Session or a
     non-ordinary one, `task-brief-undelivered` for a card bound but without its brief, `task-handoff-cancelled`
@@ -611,7 +611,7 @@ creating a replacement. A fresh reserved/failed-before-bind record with no store
 blank ordinary Session under the reserved id in the Project folder, binds it (`bindProjectSession`)
 before handing over the brief once as its first ordinary user message via role setup + `followup`
 (no main history; the brief is `Fishball project <id>` with Goal, Acceptance criteria, Background and,
-only when owner words exist, `Owner's words:` + the admitted blocks); returns once queued, not waiting
+only when owner words exist, the same background line + the admitted blocks); returns once queued, not waiting
 for the turn. A stored log with the brief already admitted binds idempotently and reports
 `projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
 reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation

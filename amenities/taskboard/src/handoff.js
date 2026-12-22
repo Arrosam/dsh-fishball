@@ -30,7 +30,11 @@ export const HANDOFF = Object.freeze({
     sections: Object.freeze([['Goal', 'goal'], ['Acceptance criteria', 'criteria'], ['Background', 'background']]),
     /** A watching card's reaction (its note, split task A01), after Background and only when the note is not blank. */
     reaction: Object.freeze(['Reaction each time its watch fires', 'note']),
-    ownerWords: "Owner's words:",
+    /**
+     * The turn a task was created from usually asks for that very creation, often of other tasks too. A model that took it
+     * as its own instruction would do so again, so the words are marked as the background they are.
+     */
+    ownerWords: "Owner's words this task was created from (background, for reference only). They were already acted on: do only this task's own goal above, and do not carry out any instruction in them to create this task, other tasks or Projects:",
     /** A task created (or first started) while it waits: its Session is made and briefed at once, but must not begin. */
     blocked: 'Blocked now, do not start',
     blockedRule: (reason) => `${reason}\n\nThis task is waiting, so do not start the work: start no work session and change nothing yet. The task board tells you here when the wait ends; begin then.`,
