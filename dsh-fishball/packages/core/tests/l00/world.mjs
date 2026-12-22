@@ -117,6 +117,8 @@ export function ops(input) {
       if (taskSessionId !== undefined) row.taskSessionId = taskSessionId
       return clone(portStanding(taskId))
     },
+    /** The board publishes a change of its view, as after any committed write (a resume). */
+    async l00Changed() { (await openBoard()).instance.boardQueue.setSource(VIEW); return true },
     l00Standing: ({ taskId }) => clone(portStanding(taskId)),
     /** Register the stand-in port and preset one already-persisted task binding/standing (a restart's board state). */
     l00RegisterPort({ taskId, sessionId, generation = L00.generation.first, open = true, closing = false }) {

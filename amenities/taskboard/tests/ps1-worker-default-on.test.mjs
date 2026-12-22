@@ -304,7 +304,7 @@ test('PS1W-ON-REPLAY-02 a replayed batch with a scheduled Watch is answered from
 
 // ------------------------------------------------------------------------------------------------ port lastWork
 
-test('PS1W-PORT-LASTWORK-01 lastWork answers the newest ended binding of exactly that worker and epoch whose task still exists, with endedAt; an active binding does not matter; null for none, another worker, target or epoch, a pruned task and malformed arguments', async (t) => {
+test('PS1W-PORT-LASTWORK-01 lastWork answers the newest ended binding of exactly that worker and epoch whose task still exists, with endedAt; an active binding does not matter; null for none, another worker or target (another epoch: ps1-worker-review B4), a pruned task and malformed arguments', async (t) => {
   const w = await world(t)
   const worker = 'session-fbtest-lastwork'
   const at = { targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, sessionId: worker }
@@ -320,7 +320,7 @@ test('PS1W-PORT-LASTWORK-01 lastWork answers the newest ended binding of exactly
   assert.equal(last().bindingId, first, 'an active binding does not matter')
   await end(T1.own2, second)
   assert.deepEqual(last(), { taskId: T1.own2, stepId: null, bindingId: second, endedAt: endedAt(second) }, 'the newest')
-  for (const [label, args] of [['worker', { sessionId: worker + '-other' }], ['epoch', { endpointEpoch: 'epoch-other' }], ['target', { targetId: 'tgt-other' }]]) assert.equal(last({ ...at, ...args }), null, 'another ' + label)
+  for (const [label, args] of [['worker', { sessionId: worker + '-other' }], ['target', { targetId: 'tgt-other' }]]) assert.equal(last({ ...at, ...args }), null, 'another ' + label)
   for (const bad of [undefined, null, 'x', [], {}, { ...at, sessionId: 7 }, { ...at, endpointEpoch: undefined }]) assert.equal(w.port().lastWork(bad), null, 'malformed ' + json(bad))
   const doc = w.doc()
   const pruned = await world(t, { doc: { ...doc, tasks: doc.tasks.filter((x) => x.id !== T1.own2) } })

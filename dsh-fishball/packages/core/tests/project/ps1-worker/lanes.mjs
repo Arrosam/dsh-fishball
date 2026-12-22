@@ -40,7 +40,7 @@ export async function lanesWorld(label, { profileConfig } = {}) {
   const task = (name) => 't_' + label + '_' + name
   let live = await bootPs1w(undefined, profileConfig)
   /** The running host, whichever process it is now. */
-  const h = { call: (...args) => live.call(...args), stop: () => live.stop() }
+  const h = new Proxy({}, { get: (_target, key) => { const value = live[key]; return typeof value === 'function' ? value.bind(live) : value } })
   const w = { h, project, task, main: (await h.call('ensure')).id }
   assert.deepEqual(await h.call('ps1wPortRegister', {}), { ok: true }, 'harness: the stand-in is the only port')
   await h.call('w03WatchStart')

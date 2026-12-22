@@ -5,14 +5,15 @@ export const PS1W_WORLD = Object.freeze({
   defaultProject: 'p_default',
   /** The board stand-in's methods core calls; every call is logged in order with its arguments and time. */
   method: Object.freeze({
-    check: 'check', attach: 'attach', workSession: 'workSession', workOwner: 'workOwner', lastWork: 'lastWork',
+    check: 'check', attach: 'attach', workSession: 'workSession', workOwner: 'workOwner', lastWork: 'lastWork', ownerContinued: 'ownerContinued',
     projectIdForSession: 'projectIdForSession', taskProjectId: 'taskProjectId', taskStanding: 'taskStanding', lookup: 'taskIdForSession',
   }),
   /** The port calls that are work (a refusal must come before any of them). */
   work: Object.freeze(['check', 'attach', 'workSession']),
   /** Core's acceptance ledger table (contracts LEDGER). */
   ledger: Object.freeze({ domain: 'fishball_core_events', table: 'acceptance' }),
-  notBound: 'WORK_SESSION_NOT_BOUND', field: Object.freeze({ sessionId: 'sessionId', stepId: 'stepId' }),
+  stopped: 'TASK_STOPPED',
+  notBound: 'WORK_SESSION_NOT_BOUND', field: Object.freeze({ taskId: 'taskId', sessionId: 'sessionId', stepId: 'stepId' }),
   bindingPrefix: 'fbtest-ps1w-binding-',
   failure: 'fbtest-ps1w: board read failed',
   /** The stand-in's Project record (contracts PROJECT_SESSION / PROJECT_BRIEF values restated). */

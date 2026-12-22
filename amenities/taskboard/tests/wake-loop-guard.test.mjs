@@ -60,7 +60,7 @@ import { TB2B, STATUS, json, openTb2b } from './tb2b/world.mjs'
 import { SESSION_STATE, v4World } from './v4-support.mjs'
 
 /** Oracle: the owner-approved guard values (requirement 2), written out here, not read from the subject. */
-const GUARD = Object.freeze({ promptAfter: 1, blockAfter: 2, maxIneffective: 4, backoff: Object.freeze({ firstMs: 300_000, factor: 2, maxMs: 3_600_000 }) })
+const GUARD = Object.freeze({ promptAfter: 1, blockAfter: 2, maxIneffective: 4, taskReminders: 3, backoff: Object.freeze({ firstMs: 300_000, factor: 2, maxMs: 3_600_000 }) })
 /** Requirement 2: the delay after the n-th ineffective answer. */
 const delayAfter = (n) => Math.min(GUARD.backoff.maxMs, GUARD.backoff.firstMs * GUARD.backoff.factor ** (n - 1))
 /** Requirement 3: the strengthened line's start, and what it names when blocking is valid. */

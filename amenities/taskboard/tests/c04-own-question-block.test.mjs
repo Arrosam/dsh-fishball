@@ -544,11 +544,11 @@ test('C04-3d (EP malformed): feedbackAnswered never rejects a malformed call: a 
 
 // --------------------------------------------------------------------------------------------- R6: regression
 
-test('C04-3e (regression R6): an in_progress task with only an ordinary pending card and no worker gets exactly one follow-up per completed turn end', async (t) => {
+test('C04-3e (regression R6): an in_progress task with only an ordinary pending card and no worker gets exactly one follow-up per completed turn end (while its reminders last: three in vain, 2026-12-22)', async (t) => {
   const w = await world(t)
   const a = await toldTask(w, 'A')
   fileOwn(w, a)
-  for (let i = 1; i <= DATA.repeats; i += 1) {
+  for (let i = 1; i < DATA.repeats; i += 1) {
     const m = w.mark()
     await w.taskTurn(a)
     const s = w.since(m)

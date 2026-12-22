@@ -116,7 +116,7 @@ test('PS1W-STOP-ST-03 (regression) the owner\'s Stop replaces the manager\'s, in
   await resumeRefused(w, T1.own2, W1.code.ownerStopped, 'the owner stopped it, the manager never did')
 })
 
-test('PS1W-STOP-DT-01 (regression) the port\'s taskStanding carries stopped true only while the manager\'s stop stands: not before, not after resume, not under the owner\'s Stop, never for another task', async (t) => {
+test('PS1W-STOP-DT-01 (regression) the port\'s taskStanding carries stopped true only while a stop stands, the manager\'s or the owner\'s: not before, not after resume, never for another task', async (t) => {
   const w = await led(t)
   const at = () => [standing(w, T1.own), standing(w, T1.own2)]
   assert.deepEqual(at(), [false, false], 'nobody stopped')
@@ -129,7 +129,7 @@ test('PS1W-STOP-DT-01 (regression) the port\'s taskStanding carries stopped true
   accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
   await w.taskTurn(T1.own, O.stopped)
   await w.taskTurn(T1.own2, O.stopped)
-  assert.deepEqual(at(), [false, false], 'the owner\'s Stop is not the manager\'s')
+  assert.deepEqual(at(), [true, true], 'the owner\'s Stop holds the task too (the owner, 2026-12-22: ps1-worker-owner-rules S6)')
 })
 
 test('PS1W-STOP-ST-04 (regression) a stop while the start is in flight reaches the session once it is bound: the task is latched, core stopActivity is called for it and nothing waking is deliverable; resume works', async (t) => {

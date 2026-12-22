@@ -85,14 +85,22 @@ export function registerTaskModelCases() {
     assert.deepEqual(page.defaultModel(), MAIN)
   })
 
-  caseTest('SET-TASKMODEL-DT-02', 'unsupported effort', 'a saved effort the model lacks is named and the model default is shown in use', async (t) => {
-    for (const [model, name] of [[REASONING, 'with efforts'], [PLAIN, 'without efforts']]) {
-      const page = await open(t, saved(model, 'no-such-effort'))
-      assert.equal(page.phrases(card(page)).filter((phrase) => phrase.includes('no-such-effort')).length, 1, name)
-      assert.ok(!marked(page, EFFECTIVE).includes('no-such-effort'), name)
-      assert.deepEqual(page.writes(), [], name)
-    }
-  })
+  // RV-S10 (the owner, 2026-12-22): an unsupported effort stops task sessions with an error; the card says so and claims no
+  // other effort in use.
+  const STOPS = { en: { error: /\bturns end in an error\b/i, fallback: /\bis used\b/i }, zh: { error: /以错误结束/, fallback: /因此使用/ } }
+  for (const [lang, words] of Object.entries(STOPS)) {
+    caseTest('SET-TASKMODEL-DT-02', 'unsupported effort, ' + lang, 'a saved effort the model lacks is named once with what happens: task sessions end in an error and do not use the model\'s default; no default effort is shown in use; nothing is written', async (t) => {
+      for (const [model, name] of [[REASONING, 'with efforts'], [PLAIN, 'without efforts']]) {
+        const page = await open(t, saved(model, 'no-such-effort'), { lang })
+        const text = textOf(card(page))
+        assert.equal(text.split('no-such-effort').length - 1, 1, name + ': ' + text)
+        assert.match(text, words.error, name)
+        assert.doesNotMatch(text, words.fallback, name)
+        for (const { name: label } of model.reasoning?.efforts ?? []) assert.equal(marked(page, EFFECTIVE).includes(label), false, name + ', shown in use: ' + marked(page, EFFECTIVE))
+        assert.deepEqual(page.writes(), [], name)
+      }
+    })
+  }
 
   caseTest('SET-TASKMODEL-DT-03', 'unavailable model', 'a saved model DSH does not offer stays shown as the model in use, with an error and a reset', async (t) => {
     const page = await open(t, saved('gone-model'))

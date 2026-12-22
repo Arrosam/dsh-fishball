@@ -346,14 +346,14 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     runningProject(id, value = true) { if (value) state.runningProjects.add(id); else state.runningProjects.delete(id); return true },
     addTarget(target) { state.targets.push(clone(target)); return target },
     listSession(targetId, session) { state.listed.set(targetId, [...(state.listed.get(targetId) ?? []), clone(session)]); return session },
-    makeExec(agent, { callId, rootCallId, turn, ownerWords } = {}) {
+    makeExec(agent, { callId, rootCallId, turn, ownerWords, signal = new AbortController().signal } = {}) {
       const omitCallId = callId === null
       const id = omitCallId ? undefined : (callId ?? ('call-tb2a-' + (++state.callSeq)))
       if (turn !== undefined) {
         state.toolEvents.push({ type: 'tool/call', data: { callId: rootCallId ?? id, turn } })
         if (ownerWords !== undefined) state.ownerWordsByTurn[turn] = clone(ownerWords)
       }
-      return { ...(id === undefined ? {} : { callId: id }), ...(rootCallId === undefined ? {} : { rootCallId }), agent, signal: new AbortController().signal }
+      return { ...(id === undefined ? {} : { callId: id }), ...(rootCallId === undefined ? {} : { rootCallId }), agent, signal }
     },
     async runSetup(setup, agent, identity) {
       const info = fakeScope(agent)

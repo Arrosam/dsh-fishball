@@ -18,6 +18,10 @@
  * holdTimeout held that id. REAL: DSH's waterfall, the connector (unchanged, not read), its MCP surface
  * to a paired principal, the session's own card stand-in after the connector, ask_user_question.
  *
+ * RV-C3 (the formal review of 2026-12-22, #3): a batch in which any question asks for an approval (intent.kind 'approval',
+ * DSH's computer use) is the owner's alone: never offered to the managing principal, its deadline not held (R1 is for
+ * the other questions), the session's own card unchanged and answerable there.
+ *
  * Techniques: Decision Table (managed × timeout × holdTimeout behaviour), State Transition (open → past
  * the deadline → answered / timed out), BVA (observed at twice the deadline), EP (approval with
  * intent vs notice without intent; principal vs user answering).
@@ -27,7 +31,7 @@ import path from 'node:path'
 import { EVENT_TYPE, FIXTURE, IX, WORLD } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
-  batchOf, cardOf, eventually, free, managed, ofType, pending, principal, qAnswer, questioned, quiet, resultOf, session, sleep, tok, waitEvents, world,
+  batchOf, cardOf, eventually, free, listed, managed, ofType, pending, principal, qAnswer, questioned, quiet, resultOf, session, sleep, tok, waitEvents, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 import { CUA, DEADLINE } from './deadline-hold-constants.mjs'
 
@@ -95,15 +99,15 @@ export function registerDeadlineHoldCases(sdk) {
     return { w, p, sid }
   }
 
-  row(sdk, 'RC4-HOLD-01', 'DT/ST (managed, CUA app-access approval, timeoutMs, holdTimeout holds; the principal answers)', 'one question event; holdTimeout(agent, timeout.id) once, before the card; still open at twice timeoutMs; the principal\'s answer is the ask\'s result', async (t) => {
+  row(sdk, 'RC4-HOLD-01', 'DT/ST (managed, a question without intent, timeoutMs, holdTimeout holds; the principal answers)', 'one question event; holdTimeout(agent, timeout.id) once, before the card; still open at twice timeoutMs; the principal\'s answer is the ask\'s result', async (t) => {
     const { w, p, sid } = await setup(t, M.hold)
     const name = tok('app')
-    const r = await ask(w, sid, CUA.appAccess(name), name, { p, timeoutMs: DEADLINE.shortMs })
+    const r = await ask(w, sid, CUA.notice(name), name, { p, timeoutMs: DEADLINE.shortMs })
     assert.equal(r.event.type, EVENT_TYPE.question)
-    assert.equal(r.d.questions[0].id, CUA.appAccess(name)[0].id)
+    assert.equal(r.d.questions[0].id, CUA.notice(name)[0].id)
     await assertHeldOnce(w, r)
     await assertStillOpenPastDeadline(w, r)
-    await principalAnswers(w, p, r, CUA.allowAnswer)
+    await principalAnswers(w, p, r, CUA.noticeAnswer)
   })
 
   row(sdk, 'RC4-HOLD-02', 'EP/ST (managed, first-use notice: one question, no intent, timeoutMs; the user answers in the card)', 'offered as a question event; held once; still open at twice timeoutMs; the user\'s card answer is the ask\'s result', async (t) => {
@@ -129,13 +133,13 @@ export function registerDeadlineHoldCases(sdk) {
     assert.deepEqual(ofType(await pending(p.client), EVENT_TYPE.question).filter((e) => JSON.stringify(e.payload.questions).includes(name)), [])
   })
 
-  row(sdk, 'RC4-HOLD-04', 'DT (managed, approval with no timeout)', 'holdTimeout never called; offered; the principal\'s answer is the result', async (t) => {
+  row(sdk, 'RC4-HOLD-04', 'DT (managed, a question with no timeout)', 'holdTimeout never called; offered; the principal\'s answer is the result', async (t) => {
     const { w, p, sid } = await setup(t, M.hold)
     const name = tok('untimed')
-    const r = await ask(w, sid, CUA.appAccess(name), name, { p })
+    const r = await ask(w, sid, CUA.notice(name), name, { p })
     await quiet()
     await noHoldCalls(w)
-    await principalAnswers(w, p, r, CUA.allowAnswer)
+    await principalAnswers(w, p, r, CUA.noticeAnswer)
   })
 
   for (const [label, preset, extra] of [['untimed ask_user_question', IX.preset.ask, {}], ['timed ask_user_question (wait.timed)', IX.preset.askTimed, { timeout: FIXTURE.timedSeconds }]]) {
@@ -158,11 +162,11 @@ export function registerDeadlineHoldCases(sdk) {
     ['holdTimeout throws', M.throw, 1, null],
     ['holdTimeout answers false', M.false, 0, false],
   ]) {
-    row(sdk, 'RC4-HOLD-06', `DT (managed, approval with timeoutMs, ${label})`, `${warns ? `one warning '${DEADLINE.warnFormat}' ("${DEADLINE.holdFailedLine}", ${DEADLINE.throwCode})` : `no '${DEADLINE.warnFormat}' warning`}; offered, its card open; the principal\'s answer is the result`, async (t) => {
+    row(sdk, 'RC4-HOLD-06', `DT (managed, a question with timeoutMs, ${label})`, `${warns ? `one warning '${DEADLINE.warnFormat}' ("${DEADLINE.holdFailedLine}", ${DEADLINE.throwCode})` : `no '${DEADLINE.warnFormat}' warning`}; offered, its card open; the principal\'s answer is the result`, async (t) => {
       const { w, p, sid } = await setup(t, m)
       const from = (await w.call('logs')).length
       const name = tok('r45')
-      const r = await ask(w, sid, CUA.appAccess(name), name, { p, timeoutMs: DEADLINE.longMs })
+      const r = await ask(w, sid, CUA.notice(name), name, { p, timeoutMs: DEADLINE.longMs })
       t.after(() => w.call('deadlineEnd', { id: r.id }))
       assert.equal(r.card.state, IX.card.open)
       if (m === M.absent) await noHoldCalls(w)
@@ -174,7 +178,48 @@ export function registerDeadlineHoldCases(sdk) {
         assert.equal(lines[0].type, DEADLINE.warnType, JSON.stringify(lines[0]))
         assert.equal(lines[0].text, DEADLINE.loggedWarn(DEADLINE.holdFailedLine, DEADLINE.throwCode), 'not the deadline-hold warning with the thrown code')
       }
-      await principalAnswers(w, p, r, CUA.allowAnswer)
+      await principalAnswers(w, p, r, CUA.noticeAnswer)
     })
   }
+
+  // RV-C3: any approval intent in the batch keeps the whole batch with the owner.
+  const approval = (name, remember) => { const [q] = CUA.appAccess(name); const { remember: kept, ...intent } = q.intent; return { ...q, intent: remember ? { ...intent, remember: kept } : intent } }
+  const plain = (name) => ({ ...CUA.notice(name)[0], id: 'fbtest-plain' })
+  for (const [label, batch, answers] of [
+    ['remember', (name) => [approval(name, true)], CUA.allowAnswer],
+    ['no remember', (name) => [approval(name, false)], CUA.allowAnswer],
+    ['the second question of a batch', (name) => [plain(name), approval(name, true)], [{ id: 'fbtest-plain', selected: ['OK'] }, ...CUA.allowAnswer]],
+  ]) for (const timeoutMs of [undefined, DEADLINE.longMs]) {
+    row(sdk, 'RV-C3-01', `DT (managed, approval intent: ${label}, ${timeoutMs === undefined ? 'blocking' : 'with timeoutMs'})`, 'no event for the principal, not in approvals_list, question_answer by its session refused; the own card shows the questions unchanged, holdTimeout never called; the owner\'s answer is the ask\'s result', async (t) => {
+      const { w, p, sid } = await setup(t, M.hold)
+      const name = tok('cua')
+      const questions = batch(name)
+      const before = new Set((await pending(p.client)).map((e) => e.eventId))
+      const r = await ask(w, sid, questions, name, { timeoutMs })
+      t.after(() => w.call('deadlineEnd', { id: r.id }))
+      await quiet()
+      assert.deepEqual((await pending(p.client)).filter((e) => !before.has(e.eventId) && JSON.stringify(e).includes(name)), [], 'offered to the principal')
+      assert.deepEqual(await listed(p, sid), [], 'listed as answerable')
+      await noHoldCalls(w)
+      const guess = { sid, d: { approvalId: 'qst_00000000000000000000000000000000' }, offer: { offerId: 'qst_00000000000000000000000000000000.r1' } }
+      assert.equal((await qAnswer(p, guess, { answers })).ok, false)
+      const card = await cardOf(w, r)
+      assert.equal(card.state, IX.card.open)
+      assert.deepEqual(card.questions, questions, 'the card is not the asked one')
+      assert.equal(await w.call('cardAnswer', { sessionId: sid, answers }), true)
+      const s = await settled(w, r)
+      assert.deepEqual([s.error, s.answer?.answers], [null, answers])
+      await quiet()
+      assert.deepEqual((await pending(p.client)).filter((e) => !before.has(e.eventId) && JSON.stringify(e).includes(name)), [], 'told afterwards')
+    })
+  }
+  row(sdk, 'RV-C3-02', 'DT (managed, approval intent, short timeoutMs, nobody answers)', `the deadline is not held: ${DEADLINE.timedOutCode}, the card closes; still no event`, async (t) => {
+    const { w, p, sid } = await setup(t, M.hold)
+    const name = tok('cuat')
+    const r = await ask(w, sid, CUA.appAccess(name), name, { timeoutMs: DEADLINE.shortMs })
+    const s = await settled(w, r)
+    assert.equal(s.error?.code, DEADLINE.timedOutCode, JSON.stringify(s))
+    await noHoldCalls(w)
+    assert.deepEqual((await pending(p.client)).filter((e) => JSON.stringify(e).includes(name)), [])
+  })
 }

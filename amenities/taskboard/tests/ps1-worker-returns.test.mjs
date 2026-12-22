@@ -235,3 +235,17 @@ test('AUD-RISK-RETURN (reverse) a return released to the task\'s own Session sta
     assert.deepEqual([reportFacts(w, report), projectPublications(w, report), mainWakes(w, report)], [[], [], []], 'restart ' + restart)
   }
 })
+
+test('S6c a worker the owner stopped in its own DSH is no stop of the task: its return is released to the task\'s session as any, the task is not stopped and may start and order work', async (t) => {
+  const w = await world(t)
+  const { taskId, sessionId } = await boundWorker(w, TASK.ownBound, { ownSession: true })
+  const report = next('fbtest s6 stopped worker')
+  const event = turnFinished(sessionId, report)
+  event.payload.outcome = 'stopped'
+  event.payload.turnFinal.reason = 'stopped'
+  const out = await offer(w, event, true)
+  assert.deepEqual([out.intercepted, out.controls.released.length], [true, 1])
+  assert.notEqual(port(w).taskStanding(taskId).stopped, true)
+  assert.equal((await port(w).check({ taskId })).ok, true, 'a new worker')
+  assert.equal((await port(w).workSession({ taskId, targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, sessionId, order: true })).ok, true, 'an order to that worker')
+})

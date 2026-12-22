@@ -226,7 +226,7 @@ test('PS1W-C2-ST-01 the Task directs its own worker: start -> message -> redirec
     const { out, calls } = await observe(() => call(W.B, W.x, raw, withTask(own, TASK.B), { via: VIA.native }))
     assert.equal(valueOf(out, raw)?.ok, true, raw + ': ' + json(out))
     assert.deepEqual(calls, [[W.fakes.x.label, raw, own]], raw + ': sent once, without taskId')
-    assert.deepEqual((await workLog()).map((e) => [e.method, e.args]), [['workSession', { taskId: TASK.B, ...epochOf(W.x), sessionId: worker }]], raw)
+    assert.deepEqual((await workLog()).map((e) => [e.method, e.args]), [['workSession', { taskId: TASK.B, ...epochOf(W.x), sessionId: worker, ...([RAW.message, RAW.redirect].includes(raw) ? { order: true } : {}) }]], raw + ': an order says so')
   }
 })
 

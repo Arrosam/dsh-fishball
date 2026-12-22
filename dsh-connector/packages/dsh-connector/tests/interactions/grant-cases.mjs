@@ -108,6 +108,29 @@ export function registerGrantCases(sdk) {
       for (const other of others) await assertOffered(w, p, sid, SHELL, command, { command, ...other })
     }
   })
+  // RV-C6 (the formal review of 2026-12-22, #12): the session itself may run with full access (DSH's Auto preset).
+  row(sdk, 'RV-C6-01', 'DT (the asking session\'s sandbox mode x prefix / exact grant)', 'every permission offer names the session\'s sandboxMode; in a danger-full-access session no prefix grant covers a call, an exact one does; back in workspace-write the prefix covers again', async (t) => {
+    const { w, p, sid } = await start(t)
+    const mode = (name) => w.call('setSandbox', { sessionId: sid, mode: name })
+    for (const name of ['read-only', 'workspace-write', 'danger-full-access']) {
+      await mode(name)
+      const r = await assertOffered(w, p, sid, SHELL, tok('c6m'))
+      assert.equal(r.d.sandboxMode, name)
+    }
+    await mode('workspace-write')
+    const base = tok('c6')
+    assert.ok(accepted((await granted(w, p, sid, SHELL, base + ' a', prefixGrant(base))).reply))
+    await assertCovered(w, p, sid, SHELL, base + ' b')
+    await mode('danger-full-access')
+    await assertOffered(w, p, sid, SHELL, base + ' c')
+    const exact = tok('c6x')
+    const r = await asked(w, p, sid, { tool: SHELL, text: exact })
+    assert.ok(accepted(await answer(p, r, A.grant(exactGrant()))))
+    await decided(w, exact, sid)
+    await assertCovered(w, p, sid, SHELL, exact)
+    await mode('workspace-write')
+    await assertCovered(w, p, sid, SHELL, base + ' d')
+  })
   row(sdk, 'GRT-08s', 'EP (a trailing *)', 'the * is dropped: grants_list shows the prefix without it; it covers', async (t) => {
     const { w, p, sid } = await start(t)
     const base = tok('g8s')

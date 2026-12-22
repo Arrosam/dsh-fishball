@@ -163,7 +163,7 @@ async function settledAs(eventId, state, where) {
   assert.ok(await until(async () => { record = await w.h.call('ps1wLedger', { eventId }); return record?.state === state }, HARNESS.budget.routeMs, HARNESS.budget.pollMs), where + ': the ledger ends ' + state + ': ' + json(record))
 }
 
-for (const cold of [false, true]) test('RV-C2-ST events accepted but undelivered when the address changes' + (cold ? ', then a cold restart' : '') + ': a permission, a question, a report and a message for the Task, the Project and main each reach their own lane once, as information only; the ledger records end admitted; answering them is refused, nothing sent', OPTIONS, async () => {
+for (const cold of [false, true]) test('RV-C2-ST events accepted but undelivered when the address changes' + (cold ? ', then a cold restart' : '') + ': a permission, a question, a report and a message for the Task, the Project and main each reach their own lane once, as information only; the ledger records end admitted; answering them is refused, nothing sent', OPTIONS, async (t) => {
   const rows = [
     { who: 'the Task', session: w.A.sessionId, one: await w.worker(w.A.taskId), accept: w.on.task(w.A.sessionId) },
     { who: 'the Project', session: w.P, one: await w.worker(await w.card('c2' + cold)), accept: w.on.P },
@@ -181,7 +181,13 @@ for (const cold of [false, true]) test('RV-C2-ST events accepted but undelivered
   await w.repoint()
   if (cold) await w.restart()
   else for (const release of releases) await release()
-  for (const row of rows) await admittedAll(w.h, row.session, row.events.map((event) => event.eventId), row.who)
+  for (const row of rows) await admittedAll(w.h, row.session, row.events.map((event) => event.eventId), row.who).catch(async (error) => {
+    const states = []
+    for (const event of row.events) states.push([event.type, event.eventId.slice(-6), await w.h.call('ps1wLedger', { eventId: event.eventId })])
+    const pending = (await w.h.call('w03Queue').catch(() => [])) ?? []
+    t.diagnostic(row.who + ': ' + json({ states, live: await w.h.call('ps1wTurns', { sessionId: row.session }), records: (await w.h.call('w03Watched')).filter((r) => row.events.some((e) => json(r).includes(e.eventId))).map((r) => [r.target, r.class, r.dueAtMs, r.delivery, r.key.length]), pending: json(pending).slice(0, 1500) }))
+    throw error
+  })
   await w.settle()
   for (const row of rows) for (const event of row.events) {
     const where = row.who + ' ' + event.type
@@ -197,7 +203,7 @@ for (const cold of [false, true]) test('RV-C2-ST events accepted but undelivered
   assert.deepEqual([byMain.value.code, byMain.sent], [FORBIDDEN, []], 'main\'s answer: ' + json(byMain.value))
 })
 
-test('RV-C2-ST an event still undecided when the address changes (the board\'s port was away, so it was never routed nor queued) stays history: nobody gets it, main included; one delivered before the change keeps its outcome and is not told again', OPTIONS, async () => {
+test('RV-C2-ST an event still undecided when the address changes (the board\'s port was away; the board ends the old binding) reaches its last Project once, as information only; one delivered before the change keeps its outcome and is not told again', OPTIONS, async () => {
   const one = await w.worker(w.A.taskId)
   const before = messageEvent(w.fake, { worker: one.sessionId })
   w.fake.enqueue(before)
@@ -208,10 +214,12 @@ test('RV-C2-ST an event still undecided when the address changes (the board\'s p
   await w.settle()
   await w.nothingRecorded(undecided.eventId, 'no port')
   await w.repoint()
+  await w.detach(one)
   assert.deepEqual(await w.h.call('ps1wPortRegister', {}), { ok: true })
-  await w.settle(2)
-  await w.nothingRecorded(undecided.eventId, 'history')
-  for (const sessionId of [w.A.sessionId, w.P]) assert.deepEqual(await admitted(w.h, sessionId, undecided.eventId), [], 'history')
+  await admittedAll(w.h, w.P, [undecided.eventId], 'the Project')
+  assertInformationOnly(await textOf(w.P, undecided.eventId), 'undecided')
+  await settledAs(undecided.eventId, 'admitted', 'undecided')
+  await w.settle()
   await w.never([undecided.eventId, before.eventId], 'main')
   assert.equal((await admitted(w.h, w.A.sessionId, before.eventId)).length, 1, 'told once')
   assert.doesNotMatch(await textOf(w.A.sessionId, before.eventId), /\binformation only\b/i)
@@ -284,6 +292,8 @@ test('RV-C5-ST two lost starts on one target, P\'s task then Q\'s: the first unk
 // ------------------------------------------------------------------------------------------------- C7
 
 test('RV-C7-ST a permission and a question main was handed whose ledger record names no owner (from before routing), their worker held by a Project\'s task: main\'s reminder lists them, the Task\'s answer is refused with nothing sent, main\'s is sent once', OPTIONS, async () => {
+  // The Task's Session is cold after an earlier restart: opened, it has its tools again.
+  await w.h.call('turn', { sessionId: w.A.sessionId })
   const rows = []
   for (const [type, raw] of [[E.permission, RAW.approvalAnswer], [E.question, RAW.questionAnswer]]) {
     const one = await w.worker(null)

@@ -53,6 +53,8 @@ export function ops(input) {
     return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt ?? null } : null
   }
   function workAnswer(args) {
+    // An order (a message or a redirect) is refused while the task is stopped (contracts TaskWorkTarget.order).
+    if (args?.order === true && state.tasks.get(args.taskId)?.stopped === true) return { ok: false, code: W.stopped, field: W.field.taskId }
     const b = state.work.find((x) => x.taskId === args?.taskId && matches(x, args ?? {}))
     if (!b) return { ok: false, code: W.notBound, field: W.field.sessionId }
     const given = args.stepId === undefined ? null : args.stepId
@@ -85,6 +87,14 @@ export function ops(input) {
       async workSession(args) { record(W.method.workSession, args); return state.script.work.length ? state.script.work.shift() : workAnswer(args) },
       workOwner: read(W.method.workOwner, ownerAnswer),
       lastWork: read(W.method.lastWork, lastAnswer),
+      /** The board lifts the Stop: the standing first, then its view is published. */
+      async ownerContinued(args) {
+        record(W.method.ownerContinued, args)
+        const row = state.tasks.get(args?.taskId)
+        const resumed = row?.stopped === true
+        if (resumed) { row.stopped = false; (await board()).instance.boardQueue.setSource(VIEW_OF()) }
+        return { ok: true, resumed }
+      },
       async bindTaskSession({ taskId, taskSessionId }) {
         const row = state.tasks.get(taskId) ?? { projectId: W.defaultProject, open: true, closing: false }
         state.tasks.set(taskId, { ...row, taskSessionId })
@@ -180,6 +190,16 @@ export function ops(input) {
       const withdrawn = clone(await boardQueue.withdrawProjectTask(from, taskId))
       boardQueue.setSource(VIEW_OF())
       return withdrawn
+    },
+    /** The owner's Stop of the Session's running turn; the board latches its Stop `latchAfterMs` after the turn ended. */
+    async ps1wOwnerStop({ sessionId, taskId, latchAfterMs }) {
+      const live = ctx.agents.get(sessionId)
+      live.cancel({ kind: 'user' })
+      input.model.holds?.get(sessionId)?.()
+      input.model.holds?.delete(sessionId)
+      await world.whenIdle(live)
+      setTimeout(() => { state.tasks.get(taskId).stopped = true }, latchAfterMs)
+      return true
     },
     /** Lets a held model turn go (the base op `release` is another world's here). */
     ps1wRelease: ({ sessionId }) => { const resolve = input.model.holds?.get(sessionId); input.model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },

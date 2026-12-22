@@ -2,8 +2,8 @@
  * The owner's model for task Sessions (`fishball-core` setting `taskModel.{provider, model, reasoningEffort}`), on a
  * booted DSH with core. Black box, from the requirements:
  * - unset or incomplete: task Sessions run main's effective model and effort;
- * - model only: that model with its own default effort; a supported effort: both, exactly; an unsupported one: the
- *   model with its default effort;
+ * - model only: that model with its own default effort; a supported effort: both, exactly; an unsupported one
+ *   (the owner, 2026-12-22): the task's turn ends in an error without any request, never on the model's default;
  * - an unavailable model is never replaced by main's: the task's turn fails in DSH's model error, no request is made;
  * - a change reaches an idle task at once without waking it, a running task after its turn, a reopened task on resume;
  * - main and Project Sessions never follow the setting; a retired `model` value is never read into it.
@@ -92,9 +92,6 @@ test('TM-2 DT the task model and effort reach idle and new tasks; main and the P
   const rows = [
     ['model only', { model: M.lite }, await control(M.lite)],
     ['supported effort', { model: M.lite, reasoningEffort: E.quick }, route(M.lite, E.quick)],
-    ['effort of another model', { model: M.lite, reasoningEffort: E.depth3 }, await control(M.lite)],
-    ['effort on a model without efforts', { model: M.plain, reasoningEffort: E.quick }, await control(M.plain)],
-    ['effort on a model without a default effort', { model: M.noDefault, reasoningEffort: E.unknown }, await control(M.noDefault)],
   ]
   for (const [name, value, expected] of rows) {
     await setTaskModel({ provider: L.provider, ...value })
@@ -104,6 +101,52 @@ test('TM-2 DT the task model and effort reach idle and new tasks; main and the P
     await runsOn(world.mainId, MAIN, name + ', main')
     await runsOn(world.projectId, MAIN, name + ', Project')
   }
+})
+
+/** RV-S10: the owner's chosen effort its model does not support. */
+const UNSUPPORTED = Object.freeze([
+  ['effort of another model', { provider: L.provider, model: M.lite, reasoningEffort: E.depth3 }],
+  ['effort on a model without efforts', { provider: L.provider, model: M.plain, reasoningEffort: E.quick }],
+  ['effort on a model without a default effort', { provider: L.provider, model: M.noDefault, reasoningEffort: E.unknown }],
+])
+
+test('RV-S10-DT a task model with an effort it does not support: an idle and a new task\'s turn end in an error with no request on any model; main and the Project run on; corrected, the next turn runs on the choice', OPTIONS, async () => {
+  await setTaskModel(undefined)
+  const a = await task('effort')
+  for (const [name, value] of UNSUPPORTED) {
+    await setTaskModel(value)
+    await quiet()
+    const failed = await turn(a.sessionId)
+    assert.deepEqual(failed.calls, [], name + ': no request')
+    assert.equal(failed.ends.length, 1, name)
+    assert.equal(failed.ends[0].kind, 'error', name + ': ' + json(failed.ends))
+    const taskId = id('effort-new')
+    const made = await call('tmTask', { taskId, text: 'brief ' + taskId })
+    assert.equal(made.ok, true, name + ', the Session itself is created: ' + json(made))
+    assert.ok(await until(async () => (await call('s07Ends', { sessionId: made.sessionId })).length > 0, WAIT.ms, WAIT.pollMs), name + ', new task: its turn ends')
+    assert.deepEqual([await calls(made.sessionId), (await call('s07Ends', { sessionId: made.sessionId })).at(-1).kind], [[], 'error'], name + ', new task')
+    await runsOn(world.mainId, MAIN, name + ', main')
+    await runsOn(world.projectId, MAIN, name + ', Project')
+    await setTaskModel({ provider: L.provider, model: M.lite, reasoningEffort: E.quick })
+    await quiet()
+    for (const sessionId of [a.sessionId, made.sessionId]) await runsOn(sessionId, route(M.lite, E.quick), name + ', corrected')
+  }
+})
+
+test('RV-S10-ST a turn already running when the unsupported effort is chosen finishes on what it began with; the next one ends in an error', OPTIONS, async () => {
+  await setTaskModel({ provider: L.provider, model: M.lite, reasoningEffort: E.quick })
+  const a = await task('effort-busy')
+  const from = (await calls(a.sessionId)).length
+  const step = [{ tool: 'fbtest_tm_no_such_tool', args: {} }]
+  await call('startTurn', { sessionId: a.sessionId, scripts: [step, [{ text: 'done' }]], holdAt: 1 })
+  assert.ok(await until(() => call('held', { sessionId: a.sessionId }), WAIT.ms, WAIT.pollMs), 'harness: the turn is held')
+  await setTaskModel(UNSUPPORTED[0][1])
+  await quiet()
+  await call('release', { sessionId: a.sessionId })
+  assert.equal(await call('idle', { sessionId: a.sessionId }), true)
+  assert.deepEqual((await calls(a.sessionId)).slice(from), [route(M.lite, E.quick), route(M.lite, E.quick)], 'the running turn')
+  const failed = await turn(a.sessionId)
+  assert.deepEqual([failed.calls, failed.ends.map((end) => end.kind)], [[], ['error']])
 })
 
 test('TM-3 ST a change records the model on an idle task without waking it', OPTIONS, async () => {
@@ -188,4 +231,12 @@ test('TM-8 EP an answer\'s image is judged by the receiving agent\'s model, not 
   const image = [{ type: 'image', mediaType: 'image/png', data: 'AA==' }]
   assert.equal((await admit(reads, image)).ok, true)
   assert.equal((await admit(blind, image)).ok, false)
+})
+
+test('RV-S10-EP control, main\'s own default with an unsupported effort: main, the Project and a task that follows main all run on the model\'s default effort, as before', OPTIONS, async () => {
+  await setTaskModel(undefined)
+  const a = await task('effort-main')
+  const expected = await control(M.lite)
+  await call('s07SetDefault', { selection: { provider: L.provider, model: M.lite, reasoningEffort: E.depth3 } })
+  for (const [who, sessionId] of [['main', world.mainId], ['Project', world.projectId], ['task', a.sessionId]]) await settlesOn(sessionId, expected, who)
 })

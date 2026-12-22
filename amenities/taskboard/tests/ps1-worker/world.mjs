@@ -6,7 +6,6 @@
  * and a bridge whose session_stop answers and session states a case sets.
  */
 import assert from 'node:assert/strict'
-import { WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
 import { TB2A, clone, indexWorld, json, makeDoc, pid, projectRecord, taskRecord, tid } from '../tb2a/world.mjs'
 
 export { clone, json }
@@ -66,10 +65,10 @@ export async function until(check, label, timeoutMs = 4000) {
  * replace members before the instance is published.
  */
 export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance } = {}) {
-  const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(), stopPlan: new Map(), order: [], stopActivity: [], seq: 100, turns: new Map() }
+  const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(), stopPlan: new Map(), order: [], stopActivity: [], epoch: TARGET.endpointEpoch, seq: 100, turns: new Map() }
   const subscribe = (set) => (fn) => { set.add(fn); return () => set.delete(fn) }
   const summary = ([sessionId, state]) => ({ sessionId, title: 'fbtest worker', workspaceId: null, running: state === 'running', runningSubagents: 0, pendingInteraction: state === 'waiting' })
-  const targets = () => ({ version: 1, targets: [{ ...TARGET, kind: 'remote', state: 'connected', runningSessions: [...io.workers].filter(([, s]) => s !== 'idle').map(([sessionId, state]) => ({ sessionId, title: 'fbtest worker', state })) }] })
+  const targets = () => ({ version: 1, targets: [{ ...TARGET, endpointEpoch: io.epoch, kind: 'remote', state: 'connected', runningSessions: [...io.workers].filter(([, s]) => s !== 'idle').map(([sessionId, state]) => ({ sessionId, title: 'fbtest worker', state })) }] })
   function extend(instance, state) {
     const port = () => state.registeredPorts.at(-1)
     const view = () => state.queueCalls.setSource.at(-1)
@@ -180,11 +179,12 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     },
     act: (manager, action, args) => w.manage(manager, W1.task, { action, ...args }),
     infoOf,
-    async own(taskId, name, args) {
+    /** opts.signal: the turn's own cancellation, as DSH hands it to a tool. */
+    async own(taskId, name, args, opts = {}) {
       const sessionId = sessionOf(taskId)
       const key = taskId + sessionId
       if (!taskInfos.has(key)) taskInfos.set(key, await base.taskInfo(taskId, sessionId))
-      const out = await base.callProject(taskInfos.get(key), name, args)
+      const out = await base.callProject(taskInfos.get(key), name, args, opts)
       await settle()
       return out
     },
@@ -200,7 +200,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     },
     async worker(taskId, sessionId, state = 'idle', extra = {}) {
       io.workers.set(sessionId, state)
-      const out = await port().attach({ taskId, ...extra, targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, sessionId })
+      const out = await port().attach({ taskId, ...extra, targetId: TARGET.targetId, endpointEpoch: io.epoch, sessionId })
       assert.equal(out?.ok, true, 'precondition: attach: ' + json(out))
       await w.observe()
       return out.bindingId
@@ -215,13 +215,14 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
         ? turn(io.mainEnds, base.state.mainSessionId, {}, outcome, () => hand(io.project, mine))
         : turn(io.projectEnds, base.doc().projects.find((p) => p.id === projectId).projectSessionId, { projectId }, outcome, () => hand(io.project, mine))
     },
-    /** The owner continues a stopped task in its own session: typed words, or a card answer core hands in (card true). */
+    /** The owner continues a stopped task: typed words in its own session, or (card true) they send answers of its cards, which core reports. */
     async ownerSays(taskId, { card = false } = {}) {
+      if (card) { accepted(await port().ownerContinued({ taskId, sessionId: sessionOf(taskId) })); return settle() }
+      await w.says(taskId, { kind: 'user' })
+    },
+    /** A user message of source taken into taskId's own session. */
+    async says(taskId, source) {
       const { agent, handlers } = await base.taskInfo(taskId, sessionOf(taskId))
-      const origin = WAKE_ORIGIN.cardAnswer
-      const source = card
-        ? wakeSource([{ seq: 1, origin, class: wakeClassOf(origin, false), source: 'fishball-core', key: 'fbtest-card-key', blocks: [0, 1] }])
-        : { kind: 'user' }
       const data = { id: next('owner message'), role: 'user', content: [{ type: 'text', text: next('owner words') }], source }
       const event = { type: 'user/message', seq: ++io.seq, time: Date.now(), data }
       for (const { name, fn } of handlers) if (name === 'session/event') fn(agent.session, event)
@@ -238,6 +239,8 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     /** Core goes away and comes back over the same board: the row attaches again. */
     async leave() { base.provide(undefined); infos.clear(); taskInfos.clear(); await settle() },
     async comeBack() { base.provide(base.instance); await settle(12) },
+    /** The same DSH at another address: a new endpoint epoch. */
+    async repoint(epoch) { io.epoch = epoch; await w.observe() },
     /** One owner route of the page. */
     async ownerPost(route, body) {
       const fetch = base.state.routes.get('POST ' + route)

@@ -20,6 +20,11 @@ const TOLD = Object.freeze({ approval_answer: [/high/i, /reason/i, /grant/i, /gr
 const REMOVED = Object.freeze({ refusal: 'allow-needs-low-risk', key: 'allowNeedsLowRisk', owner: /owner can switch|owner switched/i })
 
 export function registerHighRiskContractCases(sdk) {
+  caseTest(sdk, 'RV-C6-K1', 'permission payload', 'a permission offer may name the asking session\'s sandboxMode: declared, optional, a string (the formal review of 2026-12-22, #12)', (mod) => {
+    const schema = mod.payloadSchemaOf('permission')
+    assert.equal(schema.properties.sandboxMode?.type, 'string')
+    assert.equal(schema.required.includes('sandboxMode'), false)
+  })
   caseTest(sdk, ID, 'refusal', 'REFUSAL.grantNeedsLowRisk is grant-needs-low-risk; REFUSAL has no allowNeedsLowRisk / allow-needs-low-risk (H1, 2026-11-30)', (mod) => {
     assert.equal(mod.REFUSAL.grantNeedsLowRisk, 'grant-needs-low-risk')
     assert.equal(Object.hasOwn(mod.REFUSAL, REMOVED.key), false)
