@@ -173,7 +173,7 @@ window.__ModuleLoader__.load({
           void read(abort.signal).then((next) => { if (next && !abort.signal.aborted) setAnswer(next) })
           return () => abort.abort()
         }, [board, language])
-        const labelOf = ({ kind, name }) => (kind === BOARD.suggestions.memo ? t('memoSource') : name)
+        const labelOf = ({ kind, project }) => (kind === BOARD.suggestions.memo ? t('memoSource') : project)
         const press = async (item, { detail, clientX, clientY, currentTarget }) => {
           if (pressing.current) return
           pressing.current = true

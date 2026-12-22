@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
         /** The report and Project-session lookups' query keys (the host's ROUTE.*Param) and the page view service's client name. */
         taskSessionQuery: '?taskId=',
         projectSessionQuery: '?projectId=',
-        /** The emptied board's next steps: its query (main's session, the language shown), how far its round got and the source without a name. */
+        /** The emptied board's next steps: its query (main's session, the language shown), how far its round got and the source without a Project. */
         suggestions: Object.freeze({
           query: ({ sessionId, language }) => '?' + new URLSearchParams({ sessionId, lang: language }),
           phase: Object.freeze({ loading: 'loading', ready: 'ready', none: 'none', failed: 'failed' }),

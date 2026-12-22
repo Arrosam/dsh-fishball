@@ -58,12 +58,13 @@ const newestFirst = (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
 
 /**
  * The records a suggestion may rest on, newest first per kind: finished tasks of visible Projects, main's memos and
- * the visible Projects. `data` is all the model reads of one; `stamp` tells a later change of it; `name` is the label's.
+ * the visible Projects. `data` is all the model reads of one; `stamp` tells a later change of it; `project`
+ * is the name of the Project it is or is in, the label's: never `name`, which beside a task's id reads as its title.
  */
 function sourcesOf(doc) {
   const view = projection(doc)
   const shown = visibleProjectIds(view)
-  const named = (kind, id, stamp, name, data) => ({ kind, id, stamp, name, data: { id, type: TYPE[kind], ...data } })
+  const named = (kind, id, stamp, project, data) => ({ kind, id, stamp, project, data: { id, type: TYPE[kind], ...data } })
   return {
     tasks: doc.tasks.filter((task) => task.status === STATUS.done && shown.has(task.project_id)).toSorted(newestFirst)
       .map((task) => named(KIND.task, task.id, task.version, view.byId.get(task.project_id).name, { title: task.title, project: view.path(task.project_id) })),
@@ -259,8 +260,8 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     // A board that can no longer be written never settles its round.
     if (IN_PROGRESS.includes(phase)) return answer(store.canWrite() ? SUGGESTION.loading : PHASE.failed)
     if (phase !== PHASE.ready) return answer(phase)
-    const items = standingPicks(doc, picks).map(({ pick, index, source: { kind, id, name } }) => ({
-      index, title: pick.title, source: { kind, id, ...(name === undefined ? {} : { name }) },
+    const items = standingPicks(doc, picks).map(({ pick, index, source: { kind, id, project } }) => ({
+      index, title: pick.title, source: { kind, id, ...(project === undefined ? {} : { project }) },
     }))
     return items.length > 0 ? answer(PHASE.ready, items) : answer(PHASE.none)
   }

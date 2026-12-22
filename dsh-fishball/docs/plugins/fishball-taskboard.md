@@ -1314,14 +1314,15 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
 - **Answer:** `{"suggestions":[{title, sourceId}]}`. A pick is kept when its title is one line of at most 120 code points with at least
   one visible character and none the owner cannot see (only the joiners and presentation marks its emoji or script needs, where
   they belong; a run of spaces becomes one), not a repeat, and its `sourceId` was in this request; others are dropped, at most 2 kept, none left is `none`. One code fence
-  around the JSON is allowed. Any other shape, or an answer over 16384 characters, is `failed`. The source label comes from the board's own record. Only title, `sourceId` and the source's version are saved.
+  around the JSON is allowed. Any other shape, or an answer over 16384 characters, is `failed`. The source label comes from the board's own record: `project`, the name of the Project a task is in or a
+  Project's own; a memo has none. Only title, `sourceId` and the source's version are saved.
 - **Reads** check every pick again: one whose source changed, went or was archived is left out and not replaced. `phase` is
   `active` (nothing to show: a task is open, or the archive cannot be read), `loading`, `ready`, `none` or `failed`. Suggestions never
   enter the board view, `taskboard_read`, a Project tool or a prompt; a changed record only publishes a fresh board frame.
 - **On Home** the section "Next steps" shows up to two whole-row buttons (source label, title, quote mark; a long title wraps; named by the source and "Quote {title} in Fishball chat") or
   one line: "Generating suggestions…", "No suggestions", "Couldn’t generate suggestions". It has no fish, retry or explanation,
   and only Default's Home on main shows it. The page reads it again with every board frame. Pressing one reads once more and, if
-  the round and its source still stand, quotes `{"suggestion", "source":{kind, id, name?}}` into main's composer through
+  the round and its source still stand, quotes `{"suggestion", "source":{kind, id, project?}}` into main's composer through
   `insertQuote`: no preview or confirmation, the draft stays, nothing is sent, no task or session is made. Otherwise the
   suggestion stays where it is and the quote refusal line shows. Hover follows docs/project-icon.md.
 - **Language:** the one main's page last reported (`lang`), until DSH's language setting changes; without one, that setting.
@@ -1346,7 +1347,7 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
 | `POST /api/fishball-taskboard/project/start` | `{projectId|id, brief:{goal, criteria, background}}` or `{projectId|id, goal, criteria, background}` → `{ok, revision, project, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; non-empty brief validation naming the field; migrates a legacy Project with a complete brief; refuses Default 400 `default-project`, unknown 404 `project-not-found`, archived 409 `project-archived`, deleting 409 `project-deleting`; retries `start-failed` reusing stored reserved session/requestId/brief; identical complete brief replay idempotent; changed/partial brief fields 400 `invalid-input` naming the field; no `icon` field |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
-| `GET /api/fishball-taskboard/suggestions?sessionId=<main>&lang=<ui locale>` | `{ok, epoch, phase, items:[{index, title, source:{kind, id, name?}}]}` (§4 Next steps); 409 `not-manager` for any session but main |
+| `GET /api/fishball-taskboard/suggestions?sessionId=<main>&lang=<ui locale>` | `{ok, epoch, phase, items:[{index, title, source:{kind, id, project?}}]}` (§4 Next steps); 409 `not-manager` for any session but main |
 | `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
 | `GET /api/fishball-taskboard/project-session?projectId=<id>` | `{ok, projectId, sessionId}`: the committed bound active Project session for a non-Default Project (the archived Project still answers its binding); 400 `invalid-input` field `projectId` when missing/blank; 409 `project-session-unavailable` for unknown/Default/legacy/starting/start-failed/unbound Projects |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
