@@ -4,7 +4,7 @@
  * `{drawnIcon, iconColor, iconRevision}` change and on attach; core keeps the latest value in memory
  * only (the board persists it, so a restart republishes), reports it in the status snapshot (the
  * page stream's `strip` frame `mainIcon`) and offers it to every target (targets/offer.js, embed-UI's
- * `identity.set`).
+ * `identity.set`), with main's look where the connector takes one (look.js).
  *
  * `set` checks the shape defensively and ignores a malformed value (the previous one stays). The
  * board already holds the icon to the strict SVG whitelist, and every drawer (the connector, the
@@ -42,8 +42,7 @@ function normalised(value) {
 /**
  * @returns {{set(value: object | null): void, value(): object | null, offered(): object | null, onChange(fn: Function): () => void}}
  *   `value()` is the kept `{drawnIcon, iconColor, iconRevision}` or null; `offered()` the same as
- *   embed-UI's `identity.set` argument `icon` (`{drawnIcon, iconColor, revision}` or null), one object
- *   per kept value, since the offer compares values by identity (targets/offer.js).
+ *   embed-UI's `identity.set` argument `icon` (`{drawnIcon, iconColor, revision}` or null).
  */
 export function createMainIcon() {
   const listeners = new Set()
@@ -65,3 +64,4 @@ export function createMainIcon() {
 }
 
 export { MAIN_ICON } from './constants.js'
+export { identityArguments } from './look.js'

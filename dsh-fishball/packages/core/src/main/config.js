@@ -13,8 +13,9 @@
  * is an unknown key, kept by DSH and never read.
  *
  * MAIN APPEARANCE (docs/design/main-session-appearance): `appearance.icon` and `appearance.color`, the main
- * session's icon and theme colour, saved together by core's settings card (one mutate) and read only by the
- * browser parts (ui/src/main-appearance.js), which also validate them; `brandStyle` then only seeds the look of an
+ * session's icon and theme colour, saved together by core's settings card (one mutate) and read through
+ * ui/src/main-appearance.js, which also validates them, by the browser parts and by the look core sends to a
+ * connected DSH (main-icon/look.js); `brandStyle` then only seeds the look of an
  * owner who has not saved one. Loose: a malformed stored value is presentation and never stops startup.
  *
  * HIGH-RISK (the user, 2026-11-30): `approvals.highRiskNeedsUser`, on by default: a high-risk allow

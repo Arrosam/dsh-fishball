@@ -67,13 +67,14 @@ export const TARGET_SESSIONS = Object.freeze({
 })
 
 /**
- * A volatile offer to a target (offer.js): each offer's tool takes one argument, named here by the
- * offer's kind (`runtime.offers`): the quick access URL (K1 `set_access_url({url})`) and main's
- * self-drawn icon (embed-UI `identity.set({icon})`, amenities/taskboard/docs/project-icon.md).
+ * A volatile offer to a target (offer.js) by its kind (`runtime.offers`): the quick access URL (K1
+ * `set_access_url({url})`) and main's identity (embed-UI `identity.set({icon, appearance?})`: its self-drawn icon,
+ * amenities/taskboard/docs/project-icon.md, and its look, docs/design/connected-look).
  */
 export const OFFER = Object.freeze({
   kind: Object.freeze({ quickAccess: 'quickAccess', mainIcon: 'mainIcon' }),
-  argument: Object.freeze({ quickAccess: 'url', mainIcon: 'icon' }),
+  /** `set_access_url`'s one argument; `identity.set`'s are main-icon/look.js's. */
+  urlArgument: 'url',
   /** A refusal without a string code, as `refused` reports it (offer.js). */
   unknownCode: 'unknown',
 })

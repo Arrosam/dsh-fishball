@@ -4,6 +4,8 @@
  * latest value it was given, so these are the shape checks it applies before keeping one.
  */
 export const MAIN_ICON = Object.freeze({
+  /** embed-UI's `identity.set` arguments: the drawing, and the look an older connector's schema does not have (look.js). */
+  argument: Object.freeze({ icon: 'icon', look: 'appearance' }),
   /** `fishballInstance.mainIcon` (contracts index.d.ts `FishballInstance.mainIcon`). */
   member: 'mainIcon',
   /** The fields a value may carry (p_default's three); any other key makes it malformed. */

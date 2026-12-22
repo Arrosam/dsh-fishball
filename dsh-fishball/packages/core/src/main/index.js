@@ -47,7 +47,7 @@
 import path from 'node:path'
 import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
+import { SEAM_BRAND, SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { ASK_FRAME, QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
@@ -100,6 +100,7 @@ import { createTaskTools } from '../task-tools.js'
 import { OWN_SCHEDULE } from '../schedule/constants.js'
 import { openScheduleOwners } from '../schedule/store.js'
 import { createOwnSchedules } from '../schedule/tools.js'
+import { APPEARANCE } from '../settings/constants.js'
 import { MCP, PROJECT_SESSION, PROJECT_SESSIONS, REASON, TASK_TOOL } from '../../contracts/constants.js'
 import { connectorSourceView, createWakeDriver, restoredMessages, WAKE_DRIVER } from '../wake-queue/driver.js'
 import { BOARD_QUEUE, createBoardQueue, createProjectTurns, createTaskTurns } from '../wake-queue/board.js'
@@ -959,11 +960,13 @@ export async function apply(ctx, config) {
   // poll only while a page watches it (targets/sessions.js).
   const page = createPageStream(ctx, logger)
   ctx.effect(() => () => page.dispose())
-  // Main's self-drawn icon, before the targets, which offer it to every connector (main-icon/index.js).
+  // Main's self-drawn icon, before the targets, which offer it to every connector (main-icon/index.js) with main's
+  // look: its saved appearance, or the retired logo setting's colour while none is saved (main-icon/look.js).
   const mainIcon = createMainIcon()
+  const savedLook = () => ({ [APPEARANCE.setting]: setting('appearance'), [SEAM_BRAND.setting]: setting('brandStyle') })
   targets = createTargets(ctx, {
     tables: targetTables, identityRecords: records, events, recovered: recovery.promise, bridgeOptions, watch: page, mainIcon,
-    settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl') },
+    settings: { clientId, clientMetadataUrl: () => setting('metadataUrl'), name: () => setting('name'), quickAccessUrl: () => setting('quickAccessUrl'), look: savedLook },
     logger: ctx.logger(TARGET_LOG.name),
   })
   ctx.effect(() => mainIcon.onChange(() => targets.offerChanged(OFFER.kind.mainIcon)))
@@ -1271,7 +1274,7 @@ export async function apply(ctx, config) {
   ctx.provide(MAIN.service, instance)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
-  followSettings(ctx, { targets, session, taskModels, setting, clientId, warn })
+  followSettings(ctx, { targets, session, taskModels, setting, savedLook, clientId, warn })
 
   // The instance must be discoverable for plugins to register. Publication to the driver is
   // separate: do not dispatch while the ledger, journal or legacy answer claims are restoring.
@@ -1466,12 +1469,13 @@ function idInForce(read, generated, logger) {
  * the local listener; each change is compared with the last value seen, so an unrelated save
  * changes nothing.
  */
-function followSettings(ctx, { targets, session, taskModels, setting, clientId, warn }) {
+function followSettings(ctx, { targets, session, taskModels, setting, savedLook, clientId, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
   let nameKey = JSON.stringify(setting('name'))
   const quickAccessChanged = changeOf(() => setting('quickAccessUrl'))
+  const lookChanged = changeOf(() => JSON.stringify(savedLook()))
   const changed = () => {
     const nextLink = snapshot()
     const nextName = JSON.stringify(setting('name'))
@@ -1480,7 +1484,7 @@ function followSettings(ctx, { targets, session, taskModels, setting, clientId, 
     linkKey = nextLink
     nameKey = nextName
     // The instance's target (the parent's URL) and its presence are read by the collection itself.
-    targets.settingsChanged({ link, name, quickAccess: quickAccessChanged() })
+    targets.settingsChanged({ link, name, quickAccess: quickAccessChanged(), look: lookChanged() })
   }
   ctx.on(MAIN.event.volatileUpdate, changed)
   ctx.on(MAIN.event.settingsUpdated, changed)

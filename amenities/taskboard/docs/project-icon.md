@@ -100,7 +100,10 @@ background-image, overlay or other change; the brand accent (`--fb-tb-accent`) i
   attach (the board persists them, so a restart republishes). Optional member: an older core without it is skipped.
 - core keeps the latest value in memory, adds it to the page stream `strip` frame as `mainIcon` (null when none) and offers it to every
   connected target through embed-UI's contributed tool `embed-ui.identity.set` (args `{icon: {drawnIcon, iconColor, revision} | null}`), sent on
-  connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model.
+  connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model. A connector whose
+  schema also takes `appearance` gets main's resolved look with it, and then the drawing only while it is the icon the owner chose, with
+  `iconColor` null (fishball-core contracts/README.md "Main identity"); clears keep their revision.
 - connector (embed-UI tool, state): stored per calling principal key in memory; a call whose `revision` is lower than the stored one is refused
-  `stale` and changes nothing; disconnect keeps it; clears per "Clearing" below. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`.
-  `FishballIcon` / `FrameChrome` draw the principal's icon when present (whitelisted SVG nodes), else the fish.
+  `stale` and changes nothing; disconnect keeps it; clears per "Clearing" below. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`
+  and `appearances: {[principalKey]: {icon, color}}`. `FishballIcon` / `FrameChrome` draw the principal's look, else its icon
+  (whitelisted SVG nodes), else the fish.

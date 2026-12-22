@@ -286,7 +286,11 @@ answer route takes `{cardId, answers}` only. See
 board's latest self-drawn icon of main (p_default), set on each change and on attach. Core keeps it in
 memory only, reports it as the page stream `strip` frame's `mainIcon` (null when none) and offers it to
 every connected target through embed-UI's contributed `embed-ui.identity.set({icon: {drawnIcon, iconColor,
-revision} | null})`, on connect, on each tools list and on change, like `set_access_url`; the tool is
+revision} | null})`, on connect, on each tools list and on change, like `set_access_url`. When the connector's listed
+input schema has `appearance`, core sends main's resolved look instead, `{icon, appearance: {icon, color}}`, also on a
+saved change of core's `appearance` (or `brandStyle`): `appearance.icon` is the icon the Fishball page shows (a preset or
+`drawing`), `appearance.color` a preset's key or `#rrggbb`, and `icon` carries the drawing only while it is the one shown
+(`iconColor` null), else the board's versioned clear or null (src/main-icon/look.js); the tool is
 withheld from the model and the operation-scoped bridge. A value without `drawnIcon` is none: `null` (never
 drawn, or the board detached), or with an `iconRevision` the board's versioned clear, offered as
 `{drawnIcon: null, iconColor: null, revision}` so a replay of the cleared icon is refused stale; a malformed

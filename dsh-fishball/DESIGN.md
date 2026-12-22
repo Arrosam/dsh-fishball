@@ -59,6 +59,15 @@ current look (the drawing and its colour, else the fish in magenta, a DeepSeek-l
 brand mark, the main session row and the main reply avatar draw the icon on a 24px tile of the colour; the tag's hard
 shadow and the fish eye take the colour; fishball-page publishes it on `<html>` as `--fishball-theme` for the task
 board's 30% hover tint. Nothing else is recoloured. The shared rules live in fishball-ui's `src/main-appearance.js`.
+Until core's settings have answered, the brand mark, the row and the avatar keep an empty seat; a failed read shows the
+default (the module's `appearance-settings` region, one rule for the page and the brand).
+
+**The look in a connected DSH (user, 2026-12-23; design branch `design/connected-look`, `docs/design/connected-look`).**
+Core sends each connected DSH the resolved look, never the setting, as the optional `appearance: {icon, color}` of
+embed-UI's `identity.set` (`src/main-icon/look.js`), when the connector's listed schema has it; an older connector gets
+`{icon}` as before. It is sent on connect, on a saved change, when main's drawing changes and after a reconnect, never by
+polling. The connector validates it against closed lists, keeps it in memory per paired agent and draws that agent's
+sidebar entry and window header with the same tile code, at the slots' own sizes; the rest of that DSH is not recoloured.
 
 ## Private Skills: the one exception to "never writes local files" (SK, 2026-11-10)
 
