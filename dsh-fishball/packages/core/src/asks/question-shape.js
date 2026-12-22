@@ -33,8 +33,8 @@ export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: array
 const isString = (value) => typeof value === 'string'
 export const nonBlank = (value) => isString(value) && value.trim() !== ''
 export const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-/** A refused operation of the ask services: `{ok: false, code}`. */
-export const refusal = (code) => ({ ok: false, code })
+/** A refused operation of the ask services: `{ok: false, code, reason?}` (`reason`: QUESTION_CARD.sendRefusal). */
+export const refusal = (code, reason) => ({ ok: false, code, ...(reason === undefined ? {} : { reason }) })
 const optional = (value, valid) => value === undefined || valid(value)
 const isBoolean = (value) => typeof value === 'boolean'
 const unique = (values) => new Set(values).size === values.length
@@ -296,6 +296,17 @@ export function answerLine(question, answer) {
 }
 
 /** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
+/** The approving option `answer` selects on `question`, or undefined: the one reading of "this answer approves". */
+export const approvingOptionOf = (question, { selected }) => question?.options?.find((option) => option[QUESTION_CARD.approveFlag] === true && selected.includes(option.label))
+
+/**
+ * Whether any of a send's `answers` (as posted, not yet checked by answersOf) selects an approving option without the
+ * click's evidence (QUESTION_CARD.clickedFlag). `selected` alone never approves: core cannot tell a click from an option
+ * a client inferred from typed text.
+ */
+export const approvesUnclicked = (questions, answers) => Array.isArray(answers) && answers.some((item) => Array.isArray(item?.selected)
+  && item[QUESTION_CARD.clickedFlag] !== true && approvingOptionOf(questions.find(({ id }) => id === item.id), item) !== undefined)
+
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its

@@ -265,8 +265,9 @@ question or a provider's review card only, while a plain question card takes tex
 (the owner, 2026-12-16).
 An option may carry `approve: true` (at most one, single-choice questions only; the question then
 needs `request: {sessionId, requestId}`, the one request it approves, and `choiceRequired: true`; core reads every
-other option of such a question as `needsNote: true`, so a rejection always carries the user's text): a delivered answer
-picking it records the question in the card's `approvedIds` (`approvedRequests` on a settled stub); core's high-risk gate spends it once
+other option of such a question as `needsNote: true`, so a rejection always carries the user's text): an answer picking it
+must state the owner's click (`clicked: true`, never delivered; else 400 with reason `approve-not-clicked`), and once delivered
+it records the question in the card's `approvedIds` (`approvedRequests` on a settled stub); core's high-risk gate spends it once
 (`usedApprovalIds`, kept on settled stubs too) when an allow with risk `high` cites it as
 `userApproval: {cardId, questionId}` (DESIGN, high-risk row).
 See [DESIGN](<../../../DESIGN.md#fishball-question-cards>).

@@ -56,13 +56,15 @@ export interface FishballQuestionCard {
 
 /**
  * One card's part of a send: any non-empty set of the card's still-pending questions (the full
- * batch included). A skip is an empty selection without custom text.
+ * batch included). A skip is an empty selection without custom text. `clicked: true` is required on an answer that
+ * selects an `approve` option: the owner clicked it (else refused, reason `approve-not-clicked`); it is evidence for
+ * core and never part of the delivered answer.
  */
 export interface FishballQuestionReply {
   readonly cardId: string
   /** Echo the offered card version, including the provider's question binding. */
   readonly version: string
-  readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]
+  readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string; readonly clicked?: true }[]
 }
 
 /**

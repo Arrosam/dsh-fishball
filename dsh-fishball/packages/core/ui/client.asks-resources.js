@@ -52,6 +52,8 @@ window.__ModuleLoader__.load({
         // must pick an option (text alone is held back), an option that is sent only with text beside it.
         choiceRequiredFlag: 'choiceRequired',
         needsNoteFlag: 'needsNote',
+        // The answer field core requires on an approving answer: the owner clicked that option (QUESTION_CARD.clickedFlag).
+        clickedFlag: 'clicked',
         /**
          * The invisible mark a single-choice pick puts in DSH's composer (the owner, 2026-12-15: 「单选选项会给消息框注入一个
          * 不可见 0 宽字符，通过这个字符来判断选项，只要这个字符在就生效」), core QUESTION_CARD.composerMark restated. It makes the

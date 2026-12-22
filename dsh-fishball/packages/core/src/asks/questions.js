@@ -16,7 +16,7 @@ import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
 import { attachmentPartsOf } from './attachments.js'
-import { answerLine, answersOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
+import { answerLine, answersOf, approvesUnclicked, approvingOptionOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const ok = Object.freeze({ ok: true })
@@ -514,16 +514,19 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   /**
    * The questions a delivered reply approved (high-risk.js): the user picked the option the card
    * marked `approve`. Only an admitted reply counts, so an answer DSH never delivered
-   * to Fishball approves nothing; a skip or free text never does.
+   * to Fishball approves nothing; a skip or free text never does. `clicked`: the send carried the click's evidence
+   * (Q.clickedFlag), which checkCards requires. An answer an earlier build queued has none: it still approves, except
+   * by an option that also needs a note, the one shape whose pick that build could infer from typed text alone.
    */
-  const approvedBy = (record, { answers }) => answers.filter(({ id, selected }) => selected.length === 1
-    && record.questions.find((question) => question.id === id)?.options?.some((option) => option.label === selected[0] && option[Q.approveFlag] === true))
-    .map(({ id }) => id)
+  const approvedBy = (record, answers, clicked) => answers.filter((answer) => {
+    const option = approvingOptionOf(record.questions.find(({ id }) => id === answer.id), answer)
+    return option !== undefined && answer.selected.length === 1 && (clicked || option[Q.needsNoteFlag] !== true)
+  }).map(({ id }) => id)
 
   const missingProviders = new Set()
   /** Project only verified admission, preserving a legacy share or the queue outcome when the
-   * provider is missing. A provider refusal is terminal: return only its untaken answers. */
-  async function settle(record, answers, rest = {}) {
+   * provider is missing. A provider refusal is terminal: return only its untaken answers. `clicked`: approvedBy's. */
+  async function settle(record, answers, rest = {}, clicked = false) {
     let taken = answers
     let refusal
     if (record.source) {
@@ -549,7 +552,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       }
     }
     const completed = confirmedIds(record, { answers: taken })
-    const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, { answers: taken })])]
+    const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, taken, clicked)])]
     const skipped = [...new Set([...skippedIds(record), ...taken.filter(isSkip).map(({ id }) => id)])]
     const returned = refusal === undefined ? {} : { returnedAnswers: returnedWith(record, answers.slice(taken.length), reasonOf(refusal)) }
     await save(record, settledOr(record, { ...record, ...rest, ...returned, skippedIds: skipped, answeredIds: completed, approvedIds }))
@@ -679,9 +682,11 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (!answers || (record.source && answers.some(isSkip))) return invalid()
       const open = new Set(pendingOf(record).map(({ id }) => id))
       for (const answer of answers) {
+      if (approvesUnclicked(record.questions, input)) return refusal(REFUSAL.invalidArguments, Q.sendRefusal.notClicked)
         if (record.withdrawnIds?.includes(answer.id)) return expired()
         if (!open.has(answer.id)) return refusal(REFUSAL.alreadySettled)
-        checked.push({ record, answer, sessionId: issuer.sessionId, cardId, version, questionId: answer.id })
+        const approves = approvingOptionOf(record.questions.find(({ id }) => id === answer.id), answer) !== undefined
+        checked.push({ record, answer, sessionId: issuer.sessionId, cardId, version, questionId: answer.id, ...(approves ? { [Q.clickedFlag]: true } : {}) })
       }
     }
     return { ok: true, members: checked }
@@ -760,7 +765,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   const issuesRecords = (sessionId) => ownsSession(sessionId) || nonBlank(taskOf(sessionId)) || projectOfSession(sessionId) !== undefined
   const isCurrent = ({ payloadRef }) => !closed && issuesRecords(payloadRef.sessionId)
   async function settleAnswer({ seq, key, summary, payloadRef, target }, outcome) {
-    const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished } = payloadRef
+    const { sessionId, submissionId, cardId, questionId, version, answer, projected, requestHash, closed: finished, [Q.clickedFlag]: clicked = false } = payloadRef
     // A retired manager's outcome is not applied (as before). A task lane's outcome always is: it was admitted or
     // dismissed in its own Session (Q04 checked that identity), and it touches only that Session's own card. Its binding
     // is not read here: a replay at start can run before the board registers its port, and an outcome resolved
@@ -778,7 +783,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       // claimed (not open to a second answer, nor to a new block on it) until both landed, and a report that fails leaves
       // this outcome unapplied for replayAnswers, so the board never misses it. A repeated report is a no-op there.
       if (record.taskId !== undefined) await feedbackAnswered({ taskId: record.taskId, sessionId, cardId, questionId, answer })
-      if (!await settle(record, [answer], { receipts, returnedAnswers })) throw new Error(Q.answerUnavailable)
+      if (!await settle(record, [answer], { receipts, returnedAnswers }, clicked)) throw new Error(Q.answerUnavailable)
     } else if (outcome === WAKE_STORE.outcome.discarded) {
       // User Stop is terminal but never approves a request or calls a provider.
       const answeredIds = confirmedIds(record, { answers: [answer] })

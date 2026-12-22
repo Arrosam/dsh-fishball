@@ -82,6 +82,15 @@ export const QUESTION_CARD = Object.freeze({
   choiceRequiredFlag: 'choiceRequired',
   needsNoteFlag: 'needsNote',
   /**
+   * The answer field stating that the user clicked the selected approving option. A high-risk approval may only come
+   * from that click, and `selected` alone cannot tell one from a client that read typed text as the option (it did, on
+   * an approval whose only option was both `approve` and `needsNote`), so core takes no approving answer without it
+   * (questions.js checkCards). Evidence for core only: never part of the delivered answer.
+   */
+  clickedFlag: 'clicked',
+  /** Why a send was refused `invalid-arguments`, where the code alone would not tell the user what to do (`reason`). */
+  sendRefusal: Object.freeze({ notClicked: 'approve-not-clicked' }),
+  /**
    * The invisible mark fishball-ui's deck puts in DSH's composer while a single-choice option is selected (the
    * owner's ruling, 2026-12-15): it makes the draft non-blank, so DSH's own Send button takes an answer with no
    * text. Only an option that needs no note puts it there (the owner's second ruling, 2026-12-15: accepting a review
