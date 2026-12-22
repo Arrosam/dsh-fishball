@@ -5,8 +5,8 @@
  * 2026-11-21 (2e1dbfd4: the amenities ship with Fishball; core and fishball-ui name the board nowhere),
  * the user's decision of 2026-11-30 (fishball-board deleted from the repository), the owner's decision of
  * 2026-12-05 (the fishball-amenities umbrella is deleted; fishball-core depends on and bundles the
- * amenities and inserts their rows; the release packs fishballShared, heartbeat, taskboard, consultant,
- * core), and the test restructure
+ * amenities and inserts their rows; the release packs fishballShared, heartbeat, taskboard,
+ * core; fishball-consultant was removed by the owner on 2026-12-22, PS1-ADVISOR), and the test restructure
  * (docs/testing/README.md, 2026-11-22: tests/ folders never ship; fishball-test-helpers is private and no
  * package under test imports it). A value marked "harness" is a budget or plumbing, not an oracle.
  */
@@ -22,19 +22,18 @@ export const FISHBALL = Object.freeze({
   ui: 'fishball-ui',
   heartbeat: 'fishball-heartbeat',
   taskboard: 'fishball-taskboard',
-  consultant: 'fishball-consultant',
   helpers: 'fishball-test-helpers',
 })
 /** The private test tools no shipped file may reach: Fishball's helpers and the neutral dsh-test-support both sides use. */
 export const TEST_TOOLS = Object.freeze([FISHBALL.helpers, 'dsh-test-support'])
 /** Every package under test (fishball-test-helpers is a test tool, not one of them). */
-export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant])
+export const NAMES = Object.freeze([FISHBALL.library, FISHBALL.core, FISHBALL.ui, FISHBALL.heartbeat, FISHBALL.taskboard])
 /**
- * The amenities, the one list every rule reads (DESIGN.md: heartbeat, taskboard and consultant, each
+ * The amenities, the one list every rule reads (DESIGN.md: heartbeat and taskboard, each
  * its own package, depended on and bundled by fishball-core since 2026-12-05): each finds core only
  * through the optional `fishballInstance` service (design §9.1), never by import.
  */
-const AMENITIES = Object.freeze([FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant])
+const AMENITIES = Object.freeze([FISHBALL.heartbeat, FISHBALL.taskboard])
 /**
  * PLAT-EP-07 rows 1, 2, 3/7b and 7c as one expected policy (never derived from actual imports): each
  * rule names the packages it binds and what their code and manifests may never reach (a package never
@@ -55,7 +54,7 @@ export const BOUNDARY_POLICY = Object.freeze([
  * repository.directory every manifest names; it is read from the catalogue by name, never written here.
  */
 /** The released packages, in publish order: the library, the amenities, then core, which bundles them. */
-export const RELEASED = Object.freeze([FISHBALL.library, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.consultant, FISHBALL.core])
+export const RELEASED = Object.freeze([FISHBALL.library, FISHBALL.heartbeat, FISHBALL.taskboard, FISHBALL.core])
 export const LIBRARIES = Object.freeze([FISHBALL.library])
 /**
  * A package shipped inside another's tarball (fishball-core's manifest `files` lists `ui/`; fishball-ui is
@@ -254,7 +253,6 @@ export const SETS = Object.freeze([
   Object.freeze({ key: 'standalone', pkgs: Object.freeze([FISHBALL.core]), other: null }),
   Object.freeze({ key: 'heartbeat', pkgs: Object.freeze([FISHBALL.heartbeat]), other: FISHBALL.taskboard }),
   Object.freeze({ key: 'taskboard', pkgs: Object.freeze([FISHBALL.taskboard]), other: FISHBALL.heartbeat }),
-  Object.freeze({ key: 'consultant', pkgs: Object.freeze([FISHBALL.consultant]), other: FISHBALL.heartbeat }),
 ])
 export const INSTALL_DOC = Object.freeze({
   fence: /^\s*```/,
@@ -294,15 +292,15 @@ export const BUDGET = Object.freeze({ toolMs: 300000, checkCaseMs: 1800000, chec
  * PACKAGES keys in publish order (each amenity before core, which bundles it) and INSTALL_SETS
  * (core's set installs everything; each amenity can be installed alone).
  */
-export const CONSULTANT_RELEASE = Object.freeze({
-  member: 'consultant',
+export const RELEASE_CATALOG = Object.freeze({
+  members: Object.freeze(['heartbeat', 'taskboard']),
   carrier: 'core',
-  packages: Object.freeze(['fishballShared', 'heartbeat', 'taskboard', 'consultant', 'core']),
-  installSets: Object.freeze({ standalone: Object.freeze(['core']), heartbeat: Object.freeze(['heartbeat']), taskboard: Object.freeze(['taskboard']), consultant: Object.freeze(['consultant']) }),
+  packages: Object.freeze(['fishballShared', 'heartbeat', 'taskboard', 'core']),
+  installSets: Object.freeze({ standalone: Object.freeze(['core']), heartbeat: Object.freeze(['heartbeat']), taskboard: Object.freeze(['taskboard']) }),
 })
 
 export const CASE = Object.freeze({
-  consultant: 'REL-CONSULTANT',
+  catalog: 'REL-CATALOG',
   plat: 'PLAT-EP-07', host: 'HOST-EP-03', shelve: 'SHELVE-EP-01', tests: 'REL-TESTS', helpers: 'REL-HELPERS',
   oracle: 'REL-ORACLE', layout: 'REL-EP-01', sums: 'REL-EP-02', extras: 'REL-EP-03', manifest: 'REL-EP-04', engines: 'REL-DT-01', peers: 'REL-DT-02',
   links: 'REL-EP-05', bundling: 'REL-DT-03', closure: 'REL-EP-06', junk: 'REL-EP-08', dryRun: 'REL-EP-09', check: 'REL-ST-01',

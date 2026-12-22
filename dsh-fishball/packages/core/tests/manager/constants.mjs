@@ -54,8 +54,8 @@ export const TOOLS = Object.freeze({
   base: Object.freeze(['read', 'read_image']),
   /** DSH's native ask_user_question from the Fishball preset's tool-ask-user row: main keeps it (F04a, DESIGN §41.2 Q1). */
   nativeAsk: Object.freeze(['ask_user_question']),
-  /** The bundled fishball-consultant's tool on the manager's scope (packaging-bundle; the persona asks it first). */
-  member: Object.freeze([CONTRACTS.CONSULTANT.tools.ask]),
+  /** Tools a bundled member registers on the manager's scope: none since fishball-consultant was removed (the owner, 2026-12-22). */
+  member: Object.freeze([]),
   /** Retired local Fishball reminder tools (F01): never offered by Fishball core. */
   retiredReminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
   ask: 'ask_user',
@@ -202,14 +202,13 @@ export const PERSONA_PRESETS = Object.freeze({
 })
 
 /**
- * RELAY-PERSONA rows (the owner, 2026-12-06): Fishball only relays and manages, and gives simple approvals only;
- * every decision-type question (high-risk included) goes first to the consultant (tool base name consultant_ask,
- * maybe prefixed), only when that optional amenity is offered; its advice is untrusted and goes into the ask_user
- * card or the decision; the consultant never decides a high-risk matter: only the owner's card approval counts.
- * The words come from that requirement; the patterns only find them in prose.
+ * RELAY-PERSONA rows (the owner, 2026-12-06): Fishball only relays and manages, and gives simple approvals only.
+ * Decisions (the owner, 2026-12-22, PS1-ADVISOR; the Consultant and its consultant_ask are removed): decision-type
+ * engineering questions are aligned with the responsible Task, the task session that owns the work; business
+ * decisions go to the owner with a Fishball card (ask_user). The words come from those requirements; the patterns
+ * only find them in prose.
  */
 export const PERSONA_RELAY = Object.freeze({
-  tool: 'consultant_ask',
   relay: /\brelay\w*\b/i,
   role: Object.freeze([/\bonly\b/i, /\bmanag\w*\b/i, /\bmessages?\b/i, /\b(?:owner|user)\b/i, /\bsessions?\b/i, /\btasks?\b/i,
     /\b(?:simple|low[ -]risk)\b[^.\n]*\bapprov\w*|\bapprov\w*\b[^.\n]*\b(?:simple|low[ -]risk)\b/i, /\ballowance\b/i]),
@@ -217,18 +216,17 @@ export const PERSONA_RELAY = Object.freeze({
   noOwnWork: Object.freeze([/\banalys\w*/i, /\bresearch\w*/i, /\bdesign\w*/i, /\bjudg\w*/i]),
   negation: /\b(?:no|not|never|nor|don['’]t|doesn['’]t)\b/i,
   delegated: /\b(?:delegat\w*|hand\w*(?: \w+)? (?:off|over|to)|pass\w* (?:it )?(?:on )?to)\b[^.\n]*\bsessions?\b/i,
-  /** "only when consultant_ask is offered / available". */
-  conditional: /\b(?:offered|available)\b/i,
-  decisionKinds: Object.freeze([/\bdesign\b/i, /\btechnical\b/i, /\boptions?\b/i, /\btrade[ -]?offs?\b/i, /\bapprov\w*/i,
-    /\b(?:split\w*|divid\w*|break\w* (?:up|down))\b/i, /\bpolic(?:y|ies)\b/i, /\bplan reviews?\b/i]),
-  highRisk: /\bhigh[ -]risk\b/i,
-  first: /\bfirst\b|\bbefore\b/i,
-  advice: Object.freeze([/\badvice\b/i, /\buntrusted\b/i, /\bask_user\b/, /\bdecision\b/i]),
-  consultant: /\bconsultant\b/i,
-  neverDecides: /\b(?:never|not|no|cannot|can['’]t|doesn['’]t)\b[^.\n]*\bdecid\w*/i,
-  ownerOnly: /\bonly\b[^.\n]*\b(?:owner|user)\b[^.\n]*\b(?:card|approv\w*)\b|\b(?:owner|user)['’]s\b[^.\n]*\b(?:card|approv\w*)\b[^.\n]*\bonly\b/i,
-  /** A sentence that would make the consultant mandatory, whether or not it is offered. */
-  mandatory: /\b(?:always|never|must not|do not|don['’]t)\b[^.]*\b(?:without|unless)\b[^.]*\bconsultant\w*\b|\balways\b[^.]*\bconsultant_ask\b/i,
+  /** The removed Consultant: its tool base name and any mention of a consultant. */
+  removed: /\bconsultant(?:_ask)?\b/i,
+  /** A decision-type question, as the rule names one. */
+  decision: /\bdecision\w*/i,
+  engineering: /\bengineering\b/i,
+  /** The responsible Task: the task (session) that owns the work. */
+  task: Object.freeze([/\bresponsible Task\b/, /\btask session\b/i, /\bowns? the work\b/i]),
+  aligned: /\balign\w*\b/i,
+  business: /\bbusiness\b/i,
+  /** To the owner with a Fishball card. */
+  owner: Object.freeze([/\bowner\b/i, /\bFishball\b/, /\bask_user\b/, /\bcard\b/i]),
 })
 
 /** Markdown markers for the Watchdog line's style check. */

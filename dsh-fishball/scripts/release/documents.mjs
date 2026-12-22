@@ -20,9 +20,11 @@ Supported: DeepSeek Harness (DSH) ${SDKS.join(' and ')}.
 
 ## Standalone Fishball DSH
 
-\`fishball-core\` includes \`fishball-ui\` and bundles and loads \`${name('heartbeat')}\`, \`${name('taskboard')}\` and
-\`${name('consultant')}\`. Remove an older \`fishball-amenities\` first (\`dsh plugin --profile ${PROFILE} remove fishball-amenities\`):
+\`fishball-core\` includes \`fishball-ui\` and bundles and loads \`${name('heartbeat')}\` and \`${name('taskboard')}\`.
+Remove an older \`fishball-amenities\` first (\`dsh plugin --profile ${PROFILE} remove fishball-amenities\`):
 it would insert the same rows and DSH would not start.
+Fishball Consultant was removed: decisions belong to the responsible Task, Project or the owner. If you
+installed \`fishball-consultant\` on its own, remove it (\`dsh plugin --profile ${PROFILE} remove fishball-consultant\`).
 
 ${installBlocks('standalone', name)}
 
@@ -37,13 +39,6 @@ ${installBlocks('heartbeat', name)}
 ${name('taskboard')}:
 
 ${installBlocks('taskboard', name)}
-
-${name('consultant')}:
-
-${installBlocks('consultant', name)}
-
-When provided by fishball-core, Consultant can be disabled as a row, not removed separately.
-Consultant runs a tool-less subagent inside Fishball; choose its model in Plugins → fishball-consultant.
 
 For the DSH-side connector plugins, see the \`dsh-connector\` repository. For running Fishball as a hosted child inside your main DSH, see the \`dsh-fishball-instance\` repository.
 `

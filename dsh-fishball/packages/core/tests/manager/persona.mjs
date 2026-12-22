@@ -8,9 +8,9 @@
  *   watchdog_session_start instead of session_start, with purpose and approvable scope; watchdog_brief covers only what
  *   a running session asks after the brief; the guidance is conditional and the session_start guidance stays;
  * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's default.
- * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decision-type
- *   questions (high-risk included) go first to consultant_ask when it is offered; its untrusted advice goes into the
- *   ask_user card or the decision; the consultant never decides a high-risk matter, only the owner's card approval counts.
+ * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decisions
+ *   (the owner, 2026-12-22, PS1-ADVISOR, the Consultant removed): engineering decision-type questions are aligned with
+ *   the responsible Task, the task session that owns the work; business decisions go to the owner with a Fishball card.
  * The words come from those decisions; the patterns only find them in prose. EP over each rule; DT Watchdog offered / not.
  */
 import assert from 'node:assert/strict'
@@ -211,24 +211,22 @@ export function registerPersonaCases() {
     assert.match(wakeLine, /non-Default Project/i, 'non-Default facts route to the Project session')
     assert.match(wakeLine, /never you/i, 'non-Default manager facts never wake main')
   })
-  // | consultant_ask offered | a decision-type question (high-risk included) goes                         |
-  // | yes                    | first to consultant_ask; its untrusted advice into the ask_user card or decision |
-  // | no                     | as before (decide / ask the owner); nothing makes the consultant mandatory      |
-  test(name('RELAY-PERSONA-DT-01', 'consultant offered: every persona line naming consultant_ask carries the "offered/available" condition'), async () => {
-    const lines = linesNaming(await persona(), RL.tool)
-    assert.ok(lines.length >= 1, 'no persona line names ' + RL.tool)
-    assert.deepEqual(lines.filter((l) => !RL.conditional.test(l)), [])
+  // Decisions (the owner, 2026-12-22, PS1-ADVISOR): the Consultant is removed. One rule, two partitions:
+  // | question kind | goes to                                                             |
+  // | engineering   | aligned with the responsible Task, the task session that owns the work |
+  // | business      | the owner, with a Fishball ask_user card                             |
+  const decisionRule = async () => personaLines(await persona()).filter((l) => RL.decision.test(l) && RL.engineering.test(l) && RL.business.test(l)).join('\n')
+  test(name('RELAY-PERSONA-DT-01', 'the Consultant is removed: no persona line names consultant_ask or a consultant'), async () => {
+    assert.deepEqual(personaLines(await persona()).filter((l) => RL.removed.test(l)), [])
   })
-  test(name('RELAY-PERSONA-EP-02', 'consultant offered: every decision-type question (design/technical choices, options, trade-offs, approvals, splitting work, policy, plan reviews), high-risk included, goes to consultant_ask first; its advice is untrusted and included in the ask_user card or the decision'), async () => {
-    const rule = linesNaming(await persona(), RL.tool).join('\n')
-    expectWords(rule, [...RL.decisionKinds, RL.highRisk, RL.first, ...RL.advice])
+  test(name('RELAY-PERSONA-EP-02', 'engineering decision-type questions are aligned with the responsible Task, the task session that owns the work'), async () => {
+    const rule = await decisionRule()
+    assert.ok(rule, 'no persona line states the decision rule for engineering and business decisions')
+    expectWords(rule, [RL.aligned, ...RL.task])
   })
-  test(name('RELAY-PERSONA-DT-02', 'consultant not offered: no sentence makes the consultant mandatory (always / never without it)'), async () => {
-    assert.deepEqual(sentencesOf(await persona()).filter((s) => RL.mandatory.test(s)), [])
-  })
-  test(name('RELAY-PERSONA-EP-03', 'the consultant never decides a high-risk matter: Fishball brings its advice to the owner with ask_user, and only the owner\'s card approval counts'), async () => {
-    const rule = matchingRules(await persona(), RL.consultant).split('\n').filter((l) => RL.highRisk.test(l)).join('\n')
-    assert.ok(rule, 'no line speaks of the consultant and high risk')
-    expectWords(rule, [RL.neverDecides, RL.ownerOnly, /\bask_user\b/, /\badvice\b/i])
+  test(name('RELAY-PERSONA-EP-03', 'business decisions go to the owner with a Fishball ask_user card'), async () => {
+    const rule = await decisionRule()
+    assert.ok(rule, 'no persona line states the decision rule for engineering and business decisions')
+    expectWords(rule, RL.owner)
   })
 }

@@ -87,7 +87,6 @@
     "dsh-fishball/packages/core",
     "amenities/heartbeat",
     "amenities/taskboard",
-    "amenities/consultant",
     "dsh-fishball/packages/shared",
     "dsh-fishball/packages/test-helpers",
     "dsh-fishball/packages/integration-*",

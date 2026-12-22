@@ -2,8 +2,7 @@
  * The members fishball-core bundles (owner decision 2026-12-05, quoted in constants.mjs): black-box
  * rows read from manifests, bundle patches (as the current DSH's own overlay loader reads them), DSH's
  * own bundle inspection, the npm pack listing and the shipped files' import specifiers. The expected
- * roster is ../support/members.mjs; every member, the consultant included, passes the same rows, and
- * only its expected patch rows differ.
+ * roster is ../support/members.mjs; every member passes the same rows.
  *
  * Techniques: Equivalence Partitioning per member (AM-EP; the partitions are the three members),
  * Decision Tables for dsh.client (AM-DT-01: browser code yes/no × dsh.client present; the library is

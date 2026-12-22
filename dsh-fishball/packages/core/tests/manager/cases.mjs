@@ -265,7 +265,7 @@ export function registerManagerCases() {
     assert.equal(f.postB.json?.sessionId, f.managerA)
     assert.equal(f.getB.json?.sessionId, f.managerA)
   })
-  test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image with directory context, DSH\'s native ask_user_question, core\'s own and the bundled consultant\'s consultant_ask'), async () => {
+  test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image with directory context, DSH\'s native ask_user_question and core\'s own'), async () => {
     const f = await read('managerTurn')
     assertManagerDirectory(f.managerTurn[0])
     const tools = f.managerTurn[0]?.tools ?? []

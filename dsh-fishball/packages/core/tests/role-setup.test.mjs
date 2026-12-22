@@ -45,7 +45,7 @@ const S03 = Object.freeze({
   refusal: ROLE_SERVICE.refusal,
   board: 'fishball-taskboard',
   /** A fixture extension plugin (any non-board package) and other real producer names. */
-  ext: 'fbtest-s03-ext', other: 'fbtest-s03-other', nonBoard: Object.freeze(['fbtest-s03-other', 'fishball-heartbeat', 'fishball-consultant']),
+  ext: 'fbtest-s03-ext', other: 'fbtest-s03-other', nonBoard: Object.freeze(['fbtest-s03-other', 'fishball-heartbeat']),
   prefix: 'session-fishball-task-',
   tools: Object.freeze({ main: 'fbtest_s03_main_probe', task: 'fbtest_s03_task_probe', late: 'fbtest_s03_late_probe', message: 'message_user', card: 'ask_user', cardWithdraw: 'ask_user_withdraw' }),
   persona: 'You are Fishball',

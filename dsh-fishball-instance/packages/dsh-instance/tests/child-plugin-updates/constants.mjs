@@ -109,6 +109,6 @@ export const FIX = Object.freeze({
 export const OWN = Object.freeze({
   managed: Object.freeze(['fishball-core', 'fishball-ui']),
   withdrawn: 'fishball-amenities',
-  hidden: Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'fishball-consultant', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard', 'dsh-instance']),
+  hidden: Object.freeze(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'fishball-heartbeat', 'fishball-shared', 'fishball-taskboard', 'dsh-instance']),
   vendor: (name) => 'file:./' + path.posix.join('vendor', name),
 })

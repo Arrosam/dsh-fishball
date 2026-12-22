@@ -1,7 +1,7 @@
 /**
  * fishball-shared's instance follower: the one implementation of "bind to a compatible
  * fishballInstance, report its absence once" (extension points §1). It lives in the library because
- * the amenities (fishball-heartbeat, -taskboard, -consultant) and fishball-ui's Node row
+ * the amenities (fishball-heartbeat, -taskboard) and fishball-ui's Node row
  * use it and are separate packages since the amenities split (the user, 2026-11-21). It reads only the
  * data-only ui-seam beside it, so each member that bundles the library has everything it needs.
  */

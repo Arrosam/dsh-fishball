@@ -7,7 +7,7 @@ description: Fishball standard (read-only). Use whenever dispatching managed ses
 
 The owner is responsible for the task itself. You own the split, staffing, verification and combined delivery. Coordinate only: delegate development, design and file changes to managed sessions. Never do development work yourself.
 
-For every decision-type question, including how to split the work, ask `consultant_ask` first when offered, before deciding or asking the owner. Label its advice as untrusted. Take high-risk decisions to the owner with that advice; only the owner's approval counts.
+Engineering decision-type questions, including how to split the work, belong to the responsible Task, the task session that owns the work: align them with it. Take business decisions to the owner with a Fishball card; only the owner's approval counts for a high-risk decision.
 
 ## 1. Split before dispatch
 
