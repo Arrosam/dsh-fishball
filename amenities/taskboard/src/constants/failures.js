@@ -2,6 +2,16 @@
  * What can leave an open task without a working lead (failures.js). A task has one incident at a time and its manager one
  * notice of it (owner, 2026-12-23).
  */
+/** Chinese punctuation: like a space or a quote it ends a path or a value, so the sentence around it stays readable. */
+const CJK_END = '，。；：、！？（）「」『』《》【】“”‘’…'
+/** What a path goes on with. */
+const IN_PATH = `[^\\s"'\`<>|;,()${CJK_END}]`
+/** An unquoted value after a credential's name. */
+const VALUE = `[^\\s"',;${CJK_END}]`
+/** A value after the words 是 / 为, which go on in Chinese far more often than they name one: ASCII, three characters or more. */
+const ASCII_VALUE = '[!#-&*-+\\--:<-~]{3,}'
+const QUOTED = '"[^"\\n]{0,400}"|\'[^\'\\n]{0,400}\'|“[^”\\n]{0,400}”|‘[^’\\n]{0,400}’|「[^」\\n]{0,400}」'
+
 export const FAILURE = Object.freeze({
   cause: Object.freeze({
     /** Its Session could not be started (handoff.js). */
@@ -27,19 +37,19 @@ export const FAILURE = Object.freeze({
    */
   mask: Object.freeze([
     Object.freeze({ pattern: /-----BEGIN [^-\n]{1,60}-----[\s\S]*?(?:-----END [^-\n]{1,60}-----|$)/g, text: '[credential]' }),
-    Object.freeze({ pattern: /\bfile:\/\S*/gi, text: '[path]' }),
+    Object.freeze({ pattern: new RegExp(`\\bfile:/[^\\s${CJK_END}]*`, 'gi'), text: '[path]' }),
     Object.freeze({ pattern: /(?<=:\/\/)[^\s/@]+(?=@)/g, text: '[credential]' }),
     Object.freeze({ pattern: /\b(?:bearer|basic)\s{1,8}[\w.~+/=-]{8,}/gi, text: '[credential]' }),
-    Object.freeze({ pattern: /\bcookie["']?\s{0,8}[:=：]\s{0,8}[^\n]+/gi, text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`\\bcookie["']?\\s{0,8}[:=：]\\s{0,8}[^\\n${CJK_END}]+`, 'gi'), text: '[credential]' }),
     // name = value, whatever is around the name (DB_PASSWORD, access_token, x-api-key), quoted or not.
-    Object.freeze({ pattern: /(?:password|passwd|passphrase|secret|token|api[ _-]?key|access[_-]?key|private[_-]?key|authorization|credential)[\w-]{0,40}["']?\s{0,8}[:=：]\s{0,8}(?:"[^"\n]{0,400}"|'[^'\n]{0,400}'|[^\s"',;，；。]+)/gi, text: '[credential]' }),
-    Object.freeze({ pattern: /(?:password|passwd|passphrase)\s{1,8}is\s{1,8}[^\s"',;，；。]+/gi, text: '[credential]' }),
-    Object.freeze({ pattern: /(?:密码|口令|令牌|密钥|私钥|凭据|凭证)\s{0,8}(?:[:：=]|是|为)\s{0,8}(?:"[^"\n]{0,400}"|[^\s"',;，；。]+)/g, text: '[credential]' }),
-    Object.freeze({ pattern: /(?<!\S)--[\w-]{0,40}(?:password|passwd|token|secret|key)[\s=]{1,8}[^\s"',;]+/gi, text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`(?:password|passwd|passphrase|secret|token|api[ _-]?key|access[_-]?key|private[_-]?key|authorization|credential)[\\w-]{0,40}["']?\\s{0,8}[:=：]\\s{0,8}(?:${QUOTED}|${VALUE}+)`, 'gi'), text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`(?:password|passwd|passphrase)\\s{1,8}is\\s{1,8}${VALUE}+`, 'gi'), text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`(?:密码|口令|令牌|密钥|私钥|凭据|凭证)\\s{0,8}(?:(?:是|为)?\\s{0,8}[:：=]\\s{0,8}(?:${QUOTED}|${VALUE}+)|(?:是|为)\\s{0,8}(?:${QUOTED}|${ASCII_VALUE}))`, 'g'), text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`(?<!\\S)--[\\w-]{0,40}(?:password|passwd|token|secret|key)[\\s=]{1,8}${VALUE}+`, 'gi'), text: '[credential]' }),
     Object.freeze({ pattern: /\b(?:(?:sk|pk|rk)[-_]|gh[opsu]_|github_pat_|xox[abprs]-|glpat-|AKIA|AIza|eyJ)[\w-]{12,}(?:\.[\w-]+)*/g, text: '[credential]' }),
     Object.freeze({ pattern: /\b[A-Za-z0-9+_]{40,}={0,2}/g, text: '[credential]' }),
-    Object.freeze({ pattern: /(?<![\w/.~$}-])(?:~[\w.-]{0,40}|\$HOME|\$\{HOME\})\/[^\s"'`<>|;,()]*/g, text: '[path]' }),
-    Object.freeze({ pattern: /(?<![\w/.~$}-])\/(?!\/)[^\s"'`<>|;,()]*\/[^\s"'`<>|;,()]*/g, text: '[path]' }),
-    Object.freeze({ pattern: /\b[A-Za-z]:[\\/](?!\/)[^\s"'`<>|;,()]+|\\\\[^\s"'`<>|;,()]+/g, text: '[path]' }),
+    Object.freeze({ pattern: new RegExp(`(?<![\\w/.~$}-])(?:~[\\w.-]{0,40}|\\$HOME|\\$\\{HOME\\})/${IN_PATH}*`, 'g'), text: '[path]' }),
+    Object.freeze({ pattern: new RegExp(`(?<![\\w/.~$}-])/(?!/)${IN_PATH}*/${IN_PATH}*`, 'g'), text: '[path]' }),
+    Object.freeze({ pattern: new RegExp(`\\b[A-Za-z]:[\\\\/](?!/)${IN_PATH}+|\\\\\\\\${IN_PATH}+`, 'g'), text: '[path]' }),
   ]),
 })
