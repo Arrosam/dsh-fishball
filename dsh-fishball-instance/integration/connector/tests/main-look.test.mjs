@@ -39,8 +39,8 @@ const circle = (r) => ({
 const FIRST = circle(8)
 const SECOND = circle(6)
 /** The board's revisions: one per drawing and per clear of one (project-icon.md "Stored / published shape"). */
-const REVISION = Object.freeze({ first: 1, second: 2, clear: 3, again: 4 })
-const DRAWN = look('drawing', CUSTOM.sent, FIRST.at(REVISION.again))
+const REVISION = Object.freeze({ first: 1, second: 2, clear: 3, again: 4, afterRestart: 5, afterLiveRestart: 6 })
+const drawn = (drawing, revision) => look('drawing', CUSTOM.sent, drawing.at(revision))
 
 eachSdk((sdk) => {
   let pair
@@ -97,9 +97,9 @@ eachSdk((sdk) => {
   step('drawing', "main's own drawing shows only once chosen, in the saved colour, never its own; a redraw replaces it", async () => {
     await draws({ svg: FIRST.svg, color: 'mint' }, REVISION.first)
     await saves({ icon: 'drawing', color: CUSTOM.typed })
-    await arrives(look('drawing', CUSTOM.sent, FIRST.at(REVISION.first)), 'the chosen drawing (the drawing alone must have sent nothing)')
+    await arrives(drawn(FIRST, REVISION.first), 'the chosen drawing (the drawing alone must have sent nothing)')
     await draws({ svg: SECOND.svg }, REVISION.second)
-    await arrives(look('drawing', CUSTOM.sent, SECOND.at(REVISION.second)), 'the redraw')
+    await arrives(drawn(SECOND, REVISION.second), 'the redraw')
   })
 
   step('clear', 'clearing the drawing shows Fishball in the kept colour while the choice stays saved; a new drawing returns without a save', async () => {
@@ -107,27 +107,49 @@ eachSdk((sdk) => {
     await arrives(look('fishball', CUSTOM.sent), 'the cleared drawing')
     assert.deepEqual(await pair.saved(), { icon: 'drawing', color: CUSTOM.typed }, 'the clear changed the saved choice')
     await draws({ svg: FIRST.svg }, REVISION.again)
-    await arrives(DRAWN, 'the new drawing')
+    await arrives(drawn(FIRST, REVISION.again), 'the new drawing')
   })
 
-  // The connector restarts while Fishball is down, so what it shows afterwards can only come from the restarted Fishball.
-  step('Fishball restart', 'offline keeps the look, a restarted connector starts without one, and a restarted Fishball sends it again without a save', async (t) => {
+  const stopsFishball = async () => {
     await pair.fishball.stop()
     await pair.entryWhen((entry) => entry.connected === false)
-    assert.deepEqual(await pair.look(), DRAWN, 'the look of an offline Fishball')
+  }
+  /**
+   * The stream shows nothing between the last look and a redraw made now, so nothing else was sent before it:
+   * a stray look (the fish before the board handed over its drawing) would be the next one instead.
+   */
+  const onlyThenRedraws = async (drawing, revision, what) => {
+    await draws({ svg: drawing.svg }, revision)
+    await arrives(drawn(drawing, revision), what)
+  }
+
+  // The connector restarts while Fishball is down, so what it shows afterwards can only come from the restarted Fishball.
+  step('Fishball restart', "offline keeps the look, a restarted connector starts without one, and a restarted Fishball's first and only look is the drawing, without a save", async () => {
+    const before = drawn(FIRST, REVISION.again)
+    await stopsFishball()
+    assert.deepEqual(await pair.look(), before, 'the look of an offline Fishball')
     await pair.stopConnector()
     await pair.startConnector()
     assert.equal((await pair.entryWhen(Boolean)).paired, true, 'precondition: the pairing survives the restart')
     assert.deepEqual(await pair.look(), NO_LOOK, 'a restarted connector')
     await pair.fishball.start()
-    t.diagnostic('looks after the restart: ' + show((await pair.stream.through(pair.key, DRAWN)).map((seen) => seen.appearance)))
-    assert.deepEqual(await pair.look(), DRAWN)
+    await arrives(before, 'the first look of a restarted Fishball')
+    await onlyThenRedraws(SECOND, REVISION.afterRestart, 'the only look of a restarted Fishball before a redraw')
+  })
+
+  step('Fishball restart, connector up', 'the look is never anything but the drawing while Fishball restarts and reconnects', async () => {
+    const before = drawn(SECOND, REVISION.afterRestart)
+    await stopsFishball()
+    await pair.fishball.start()
+    await pair.entryWhen((entry) => entry.connected)
+    assert.deepEqual(await pair.look(), before, 'the look after the reconnect')
+    await onlyThenRedraws(FIRST, REVISION.afterLiveRestart, 'the look changed during the restart')
   })
 
   step('connector restart', "the connector's DSH restarts under a running Fishball: the look comes back with the reconnect", async () => {
     await pair.stopConnector()
     await pair.startConnector()
-    await arrives(DRAWN, 'the look after the reconnect')
+    await arrives(drawn(FIRST, REVISION.afterLiveRestart), 'the look after the reconnect')
   })
 
   step('unpair', 'removing the token entry drops the look and the drawing', async () => {

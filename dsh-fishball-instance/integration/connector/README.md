@@ -21,8 +21,9 @@ The instance against the **real** `dsh-agent-connector` from the in-tree connect
   connected DSH, with no doubles. A real DSH with the connector and a real standalone Fishball (core with its
   amenities) paired to it by a token (`tests/support/look-pair.mjs`). It checks the listed `embed-ui.identity.set`
   schema, then reads the connector's UI snapshot (route and stream) over: pairing, a saved preset, a custom colour,
-  main's own drawing (`set_project_icon`) drawn, redrawn, cleared and drawn again, a restart of each DSH, and
-  unpairing. No browser: what the shell draws is the connector package's own tests.
+  main's own drawing (`set_project_icon`) drawn, redrawn, cleared and drawn again, a restart of each DSH
+  (a restarted Fishball never shows the fish before its drawing), and unpairing. No browser: what the shell draws is
+  the connector package's own tests.
 
 ## What it needs
 

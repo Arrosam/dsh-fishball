@@ -67,7 +67,8 @@ stream (the module's `appearance-settings` region, one rule for the page and the
 Core sends each connected DSH the resolved look, never the setting, as the optional `appearance: {icon, color}` of
 embed-UI's `identity.set` (`src/main-icon/look.js`), when the connector's listed schema has it; an older connector gets
 `{icon}` as before. It is sent on connect, on a saved change, when main's drawing changes and after a reconnect, never by
-polling. The connector validates it against closed lists, keeps it in memory per paired agent and draws that agent's
+polling. A look that uses the drawing is held back while no board is there to tell it (after a start, and when the board
+detaches as Fishball stops), at most 5 s, so the fish never replaces a drawing the connected DSH still shows. The connector validates it against closed lists, keeps it in memory per paired agent and draws that agent's
 sidebar entry and window header with the same tile code, at the slots' own sizes; the rest of that DSH is not recoloured. Until its page has heard from the connector the slot
 stays an empty seat (user, 2026-12-23: no default icon on refresh); then an agent without a look is the plain fish.
 

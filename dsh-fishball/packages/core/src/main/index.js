@@ -1272,6 +1272,10 @@ export async function apply(ctx, config) {
 
   // The two services (K3 index.d.ts, MULTI-0 apiVersion 2; F-STATUS).
   ctx.provide(MAIN.service, instance)
+  // From when the board can attach (dependants get the service once this row is active, not at `provide`): without
+  // one, main's look stops waiting for its drawing (main-icon/look.js).
+  ctx.inject([MAIN.service], () => { mainIcon.awaitBoard() })
+  ctx.effect(() => mainIcon.dispose)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
   followSettings(ctx, { targets, session, taskModels, setting, savedLook, clientId, warn })

@@ -8,6 +8,11 @@ export const MAIN_ICON = Object.freeze({
   argument: Object.freeze({ icon: 'icon', look: 'appearance' }),
   /** `fishballInstance.mainIcon` (contracts index.d.ts `FishballInstance.mainIcon`). */
   member: 'mainIcon',
+  /**
+   * How long core waits for a board's word: from when one can attach (it hands over what it has at once, none
+   * included), and again from when one detaches. Without a board no word comes.
+   */
+  boardWaitMs: 5000,
   /** The fields a value may carry (p_default's three); any other key makes it malformed. */
   fields: Object.freeze(['drawnIcon', 'iconColor', 'iconRevision']),
   /** A drawn icon's `viewBox`: `[minX, minY, size, size]`. */

@@ -18,7 +18,7 @@ export const TOOL = Object.freeze({
 export const MAIN_ICON = Object.freeze({
   member: 'mainIcon',
   snapshotKeys: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon']),
-  op: Object.freeze({ member: 'mainIconMember', set: 'mainIconSet', watch: 'mainIconWatch', emits: 'mainIconEmits' }),
+  op: Object.freeze({ member: 'mainIconMember', set: 'mainIconSet', watch: 'mainIconWatch', emits: 'mainIconEmits', provided: 'mainIconProvidedAt' }),
   /** JSON cannot carry these; ext.mjs revives the marker strings into the values before `set`. */
   special: Object.freeze({ nan: '\u0000fbtest:NaN', infinity: '\u0000fbtest:Infinity', undefined: '\u0000fbtest:undefined' }),
 })
@@ -54,6 +54,15 @@ export const LOOK = Object.freeze({
 /** The arguments a connector with `appearance` in its schema gets; `icon` is `geometry(...)`, `offered(clearAt(n))` or null. */
 export const look = (icon, color, payload = null) => ({ [TOOL.identityArgument]: payload, [LOOK.argument]: { icon, color } })
 
+/** A saved choice; the retired Logo setting; a versioned clear and its offer; what a connector without `appearance` gets. */
+export const stored = (icon, color) => ({ appearance: { icon, color } })
+export const DEEPSEEK = Object.freeze({ brandStyle: LOOK.legacy.style })
+export const CLEAR = Object.freeze({ value: clearAt(5), payload: offered(clearAt(5)) })
+export const legacy = (value) => ({ [TOOL.identityArgument]: offered(value) })
+
+/** After `fishballInstance` is provided, how long core waits for the board's first word before it sends a look that may need it. */
+export const FIRST_WORD_MS = 5000
+
 /** Test data and harness waits only. */
 export const FIXTURE = Object.freeze({
   name: Object.freeze({ office: 'Office-DSH', lab: 'Lab-DSH' }),
@@ -61,5 +70,6 @@ export const FIXTURE = Object.freeze({
   bridgePlugin: 'fbtest-project-icon-bridge',
   refusal: 'stale',
   invalid: 'invalid-arguments',
+  boardRow: 'fbtest-board-row',
 })
-export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
+export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, holdMs: 1200, lateMs: 1500, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })

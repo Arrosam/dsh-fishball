@@ -10,6 +10,7 @@
  *   target; one accepted call per value and connection; calls to one target one after the other, always the latest value; a
  *   refused or failed one again on the next event only; a disconnect or a lost tool forgets what was accepted;
  * - which form a target gets follows its own latest tools list.
+ * What is held back until the board has spoken: ./look-wait.mjs; here the board has always spoken, except under a preset.
  *
  * Every save goes through DSH's settings service to the running core row (world.mjs `save`, `choose`), as the settings card's.
  *
@@ -26,19 +27,13 @@ import { corePatch } from '../support/core-world.mjs'
 import { SEAM_TARGETS } from '../support/targets-oracle.mjs'
 import { PATH, TARGET } from '../settings/constants.mjs'
 import { set, unset } from '../settings/page.mjs'
-import { FIXTURE, HARNESS, ICON, LOOK, TOOL, clearAt, geometry, look, offered } from './constants.mjs'
-import { chosen, iconWorld, notSent, quiet, reconnected, relisted, sentArgs, target, untilCount } from './world.mjs'
+import { CLEAR, DEEPSEEK, FIXTURE, HARNESS, ICON, LOOK, TOOL, geometry, legacy, look, stored } from './constants.mjs'
+import { chosen, iconWorld, lookTarget, notSent, quiet, reconnected, relisted, sentArgs, target, untilCount } from './world.mjs'
 import { legacyTool, lookTool, nestedTool } from './wire.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 8 }
 const show = (v) => JSON.stringify(v)
-const stored = (icon, color) => ({ appearance: { icon, color } })
-const DEEPSEEK = Object.freeze({ brandStyle: LOOK.legacy.style })
-const CLEAR = Object.freeze({ value: clearAt(5), payload: offered(clearAt(5)) })
 const redrawn = (icon, iconRevision) => ({ ...icon, iconRevision })
-/** What a connector without `appearance` gets for the kept value `value`. */
-const legacy = (value) => ({ [TOOL.identityArgument]: offered(value) })
-const lookTarget = (name = FIXTURE.name.office, identity = lookTool) => target(name, { identity })
 
 /** A world with core's `settings` saved and one connected target that shows the look, which already got `first`. */
 async function lookWorld(settings, first, { drawing = null, ...options } = {}) {
@@ -114,11 +109,7 @@ function registerResolvedCases() {
       const { w, office } = await resolver()
       await w.choose(...MARKER)
       await shows(office, look(...MARKER), 'before the row')
-      await w.save([unset(PATH.appearance)])
-      await w.save([
-        settings.brandStyle === undefined ? unset(PATH.brand) : set(PATH.brand, settings.brandStyle),
-        ...Object.entries(settings.appearance ?? {}).map(([key, value]) => set([...PATH.appearance, key], value)),
-      ])
+      await w.saveOnly(settings)
       await w.set(drawing)
       await settledOn(office, expected, row)
     })
@@ -179,7 +170,7 @@ function registerEventCases() {
     await sentArgs(office, 5, look('fishball', 'magenta'), 'brandStyle removed')
   })
 
-  caseTest('MAIN-LOOK-ST-02', 'the drawing chosen', 'the drawing · Leaf saved with no drawing → fishball · leaf on connect; A drawn late → its geometry without its colour; B → B; only B\'s own colour changes → nothing; a versioned clear → fishball · leaf with the clear, once; drawn again → the drawing returns; the board detaches (null) → fishball · leaf, icon null; the saved choice stays the drawing', T, async () => {
+  caseTest('MAIN-LOOK-ST-02', 'the drawing chosen', 'the drawing · Leaf saved with no drawing → fishball · leaf on connect; A drawn late → its geometry without its colour; B → B; only B\'s own colour changes → nothing; a versioned clear → fishball · leaf with the clear, once; drawn again → the drawing returns; the board detaches (null) → after the wait fishball · leaf, icon null (./look-wait.mjs); the saved choice stays the drawing', T, async () => {
     const { w, office } = await lookWorld(stored('drawing', 'leaf'), look('fishball', 'leaf'))
     await w.set(ICON.a)
     await sentArgs(office, 2, look('drawing', 'leaf', geometry(ICON.a)), 'drawn after connect')
@@ -219,6 +210,7 @@ function registerEventCases() {
 
   caseTest('MAIN-LOOK-ST-04', 'saves during a call', 'a call to one target in flight, then four more saves: that target gets no second call until the first is answered, then the last value only; another target meanwhile gets every change in order. A value left and returned to during a call → no further call. A drawing among saves during a call → the last state only', T, async () => {
     const w = await iconWorld()
+    await w.set(null)
     const office = await lookTarget()
     const lab = await lookTarget(FIXTURE.name.lab)
     for (const t of [office, lab]) { await w.connect(t); await sentArgs(t, 1, look('fishball', 'magenta'), 'on connect') }
@@ -265,6 +257,7 @@ function registerEventCases() {
   caseTest('MAIN-LOOK-EP-02', 'the parent', 'a hosted Fishball tells its parent DSH as well as an added one: on connect, on a save and on a drawing, once each', T, async () => {
     const parent = await lookTarget()
     const w = await iconWorld({ parent: { target: parent, secret: parent.fake.addEntry().secret }, settings: stored('drawing', 'leaf') })
+    await w.set(null)
     await w.until(TARGET.parentId, (v) => v.state === SEAM_TARGETS.state.connected, 'the parent connected')
     const lab = await lookTarget(FIXTURE.name.lab)
     await w.connect(lab)
@@ -279,42 +272,49 @@ function registerEventCases() {
 
 // ---- refusals, connections, a restart
 function registerConnectionCases() {
-  for (const [kind, label] of [['refuse', 'refused'], ['fail', 'failed']]) {
-    caseTest('MAIN-LOOK-DT-02', label, 'a ' + label + ' call is not repeated by itself (' + HARNESS.noTimerMs / 1000 + ' s); the next tools list repeats it; a ' + label + ' save followed by another save → the new value; a ' + label + ' save followed by a drawing event → sent again; ' + label + ' with a newer save waiting → the newer one; once accepted, a tools list sends nothing', T, async () => {
+  // The board's first word after a start, or the end of the wait for it, is one event for every target (lead, 2026-12-23).
+  for (const [kind, label, event, happens] of [
+    ['refuse', 'refused', 'the end of the wait for a board', async () => {}],
+    ['fail', 'failed', 'the board\'s first word (null)', (w) => w.set(null)],
+  ]) {
+    caseTest('MAIN-LOOK-DT-02', label, 'a call ' + label + ' on connect is made once more at ' + event + ', then not by itself (' + HARNESS.noTimerMs / 1000 + ' s); the next tools list repeats it; a ' + label + ' save followed by another save → the new value; a ' + label + ' save followed by a drawing event → sent again; ' + label + ' with a newer save waiting → the newer one; once accepted, a tools list sends nothing', T, async () => {
       const w = await iconWorld({ settings: stored('rocket', 'violet') })
       const office = await lookTarget()
       office[kind]()
       await w.connect(office)
-      await sentArgs(office, 1, look('rocket', 'violet'), 'on connect, ' + label)
-      await notSent(office, 1, 'no event', HARNESS.noTimerMs)
+      await untilCount(office.identityArgs, 1, 'on connect, ' + label)
+      await happens(w)
+      await sentArgs(office, 2, look('rocket', 'violet'), event)
+      assert.deepEqual(office.identityArgs()[0], look('rocket', 'violet'), 'on connect')
+      await notSent(office, 2, 'no event', HARNESS.noTimerMs)
       office.accept()
       await relisted(office)
-      await sentArgs(office, 2, look('rocket', 'violet'), 'the next tools list')
+      await sentArgs(office, 3, look('rocket', 'violet'), 'the next tools list')
 
       office[kind]()
       await w.choose('flag', 'coral')
-      await sentArgs(office, 3, look('flag', 'coral'), 'a save, ' + label)
+      await sentArgs(office, 4, look('flag', 'coral'), 'a save, ' + label)
       office.accept()
       await w.choose('book', 'coral')
-      await sentArgs(office, 4, look('book', 'coral'), 'the next save')
+      await sentArgs(office, 5, look('book', 'coral'), 'the next save')
 
       office[kind]()
       await w.choose('flask', 'mint')
-      await sentArgs(office, 5, look('flask', 'mint'), 'another save, ' + label)
+      await sentArgs(office, 6, look('flask', 'mint'), 'another save, ' + label)
       office.accept()
       await w.set(ICON.a)
-      await sentArgs(office, 6, look('flask', 'mint'), 'the next drawing event')
+      await sentArgs(office, 7, look('flask', 'mint'), 'the next drawing event')
 
       office[kind]()
       const held = office.hold()
       await w.choose('chat', 'amber')
-      await untilCount(office.identityArgs, 7, 'the save in flight')
+      await untilCount(office.identityArgs, 8, 'the save in flight')
       office.accept()
       await w.choose('folder', 'amber')
       held.release()
-      await sentArgs(office, 8, look('folder', 'amber'), 'the save that waited')
+      await sentArgs(office, 9, look('folder', 'amber'), 'the save that waited')
       await relisted(office)
-      await notSent(office, 8, 'a tools list after acceptance')
+      await notSent(office, 9, 'a tools list after acceptance')
     })
   }
 
@@ -345,16 +345,18 @@ function registerConnectionCases() {
     await sentArgs(office, 2, look('drawing', '#00aaff', geometry(ICON.b)), 'back online')
   })
 
-  caseTest('MAIN-LOOK-ST-08', 'restart', 'the drawing · #0AF saved and shown → Fishball restarts on the same home, before the board has spoken: fishball · #00aaff; the board republishes the drawing → the drawing · #00aaff', T, async () => {
-    const { w, office } = await lookWorld({}, look('drawing', 'mint', geometry(ICON.a)), { drawing: ICON.a })
+  caseTest('MAIN-LOOK-ST-08', 'restart', 'the drawing · #0AF shown with a board that hands the drawing over as it attaches and detaches as the DSH stops: stopping sends nothing; started again on the same home → the drawing · #00aaff once, never the fish', T, async () => {
+    const w = await iconWorld({ board: ICON.a })
+    const office = await lookTarget()
+    await w.connect(office)
+    await sentArgs(office, 1, look('drawing', 'mint', geometry(ICON.a)), 'on connect')
     await w.choose('drawing', '#0AF')
     const shown = look('drawing', '#00aaff', geometry(ICON.a))
     await sentArgs(office, 2, shown, 'saved')
     await w.h.stop()
-    const again = await iconWorld({ home: w.home })
-    await sentArgs(office, 3, look('fishball', '#00aaff'), 'after the restart')
-    await again.set(ICON.a)
-    await sentArgs(office, 4, shown, 'the board republished')
+    await notSent(office, 2, 'stopping')
+    await iconWorld({ home: w.home, board: ICON.a })
+    await sentArgs(office, 3, shown, 'after the restart')
   })
 }
 

@@ -24,6 +24,9 @@ export function ops(args) {
   const instance = () => ctx.get(CORE_WORLD.services.instance)
   const status = () => ctx.get(CORE_WORLD.services.status)
   const watch = { seen: [], off: null }
+  /** When core last provided `fishballInstance` (again after core was off and on). */
+  let providedAt = null
+  ctx.inject([CORE_WORLD.services.instance], () => { providedAt = Date.now() })
   return {
     ...coreOps(args),
     [MAIN_ICON.op.member]: () => typeof instance()?.[MAIN_ICON.member]?.set,
@@ -39,5 +42,6 @@ export function ops(args) {
       return true
     },
     [MAIN_ICON.op.emits]: () => watch.seen,
+    [MAIN_ICON.op.provided]: () => providedAt,
   }
 }

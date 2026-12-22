@@ -87,7 +87,7 @@ function instanceOf(ctx) {
  * @param {object} deps.events the interception service (events/index.js): `intake`, `retire`, `sweepSoon`
  * @param {Promise<void>} deps.recovered settles once the ledger's recovery ran
  * @param {object} deps.settings `{clientId, clientMetadataUrl, name, quickAccessUrl?, look?}` live reads of core's settings
- * @param {{offered(): object | null, value(): object | null}} [deps.mainIcon] main's self-drawn icon (main-icon/index.js),
+ * @param {{offered(): object | null, value(): object | null, heard(): boolean}} [deps.mainIcon] main's self-drawn icon (main-icon/index.js),
  *   offered with main's look to every target, the parent included. Without it no such offer is made.
  * @param {object} deps.bridgeOptions the façade options every target shares
  * @param {{watching(): boolean, onWatch(fn: (watching: boolean) => void): () => void}} [deps.watch] whether a

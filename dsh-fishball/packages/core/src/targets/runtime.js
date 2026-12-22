@@ -36,7 +36,7 @@ const ORIGIN = TARGETS.toolName.origin
  * @param {Promise<void>} options.recovered settles once the ledger's recovery ran
  * @param {object} options.bridgeOptions the façade's shared options (logger, attachments, imagesSupported, toolText, guard, markerKey)
  * @param {(serverName: string) => void} options.onServerName the link discovered a (new) server name
- * @param {Object<string, {tool: string, args: (listed: object) => object}>} [options.offers] this epoch's
+ * @param {Object<string, {tool: string, args: (listed: object) => object | undefined}>} [options.offers] this epoch's
  *   volatile offers by kind (offer.js, `OFFER.kind`): `quickAccess` and `mainIcon` to every target
  * @param {object} [options.watch] whether a Fishball page watches (targets/index.js `deps.watch`)
  */

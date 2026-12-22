@@ -16,7 +16,8 @@ import { OFFER } from './constants.js'
 /**
  * @param {object} link the epoch's link (`status`, `tools`, `onStatus`, `onTools`, `callTool`)
  * @param {{tool: string, args: (listed: object) => object, isRetired: () => boolean, refused?: (code: string) => void}} options
- *   `args` the call's arguments for the tool as this connector lists it
+ *   `args` the call's arguments for the tool as this connector lists it; undefined: none to send yet, its next
+ *   change announces them
  * @returns {{announce(): void, dispose(): void}}
  */
 export function createOffer(link, { tool, args, isRetired, refused }) {
@@ -37,6 +38,7 @@ export function createOffer(link, { tool, args, isRetired, refused }) {
       const target = listed()
       if (target === undefined) return
       const next = args(target)
+      if (next === undefined) return
       const text = JSON.stringify(next)
       if (accepted === text) return
       const epoch = connection

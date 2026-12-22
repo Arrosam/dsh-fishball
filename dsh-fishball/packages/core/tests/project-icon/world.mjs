@@ -17,12 +17,13 @@ import { until } from 'fishball-test-helpers/wait'
 import { bootCore, NATIVE_MANAGER } from '../support/core-world.mjs'
 import { SEAM_TARGETS, connectorTools, credentialNamesOf } from '../support/targets-oracle.mjs'
 import { CORE, PATH } from '../settings/constants.mjs'
-import { set } from '../settings/page.mjs'
+import { set, unset } from '../settings/page.mjs'
 import { childRow, fakeTarget, wireHome } from '../wire/world.mjs'
 import { FIXTURE, HARNESS, MAIN_ICON, TOOL } from './constants.mjs'
-import { legacyTool, wireProblem } from './wire.mjs'
+import { legacyTool, lookTool, wireProblem } from './wire.mjs'
 
 const EXTENSION = path.join(import.meta.dirname, 'ext.mjs')
+const BOARD_ROW = path.join(import.meta.dirname, 'fixtures', 'board-row.mjs')
 const booted = []
 after(async () => { for (const h of booted.splice(0).reverse()) await h.stop().catch(() => {}) })
 
@@ -71,6 +72,8 @@ export async function target(name, { identity = legacyTool } = {}) {
     fake,
     identityArgs: () => argsOf(TOOL.identity),
     accessArgs: () => argsOf(TOOL.accessUrl),
+    /** When the last identity.set call arrived. */
+    lastAt: () => fake.callsOf(TOOL.identity).at(-1)?.at,
     problems: () => script.problems,
     overlapped: () => script.overlapped,
     /** How many `tools/list` requests the fake answered. */
@@ -94,18 +97,24 @@ export async function target(name, { identity = legacyTool } = {}) {
   }
 }
 
+/** A fake target DSH that shows the main-session look (or lists `identity`). */
+export const lookTarget = (name = FIXTURE.name.office, identity = lookTool) => target(name, { identity })
+
 /** The two ops of one Save of the settings card (../wire/appearance-config.mjs reads them off the card itself). */
 export const chosen = (icon, color) => [set(PATH.appearanceIcon, icon), set(PATH.appearanceColor, color)]
 
 /**
  * One booted core DSH with this area's ops, standalone unless `parent` ({target, secret}) makes it a hosted child of that
  * fake. `quickAccessUrl` and `settings` are stored in core's settings before the first start; `home` starts an earlier
- * world's home again.
+ * world's home again; `board` (a mainIcon value) adds the stand-in board (./fixtures/board-row.mjs) that says it on attach.
  */
-export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome(), parent } = {}) {
+export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome(), parent, board } = {}) {
   const profileConfig = { ...NATIVE_MANAGER, ...settings, ...(quickAccessUrl === undefined ? {} : { quickAccessUrl }) }
-  const hosted = parent === undefined ? {} : { overlay: [childRow({ targetUrl: parent.target.fake.url() })], handoff: parent.secret }
-  const h = await bootCore(home, { profileConfig, extension: EXTENSION, ...hosted })
+  const overlay = [
+    ...(parent === undefined ? [] : [childRow({ targetUrl: parent.target.fake.url() })]),
+    ...(board === undefined ? [] : [{ insert: [{ id: FIXTURE.boardRow, name: BOARD_ROW, config: { value: board } }] }]),
+  ]
+  const h = await bootCore(home, { profileConfig, extension: EXTENSION, overlay, ...(parent === undefined ? {} : { handoff: parent.secret }) })
   booted.push(h)
   const view = async (targetId) => (await h.call('targets')).targets.find((t) => t.targetId === targetId)
   const w = {
@@ -122,9 +131,22 @@ export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome
     async save(ops) { assert.deepEqual(await w.write(ops), { ok: true }, 'DSH refused ' + JSON.stringify(ops)) },
     /** What the settings card's Save sends: the icon and the colour in one write. */
     choose: (icon, color) => w.save(chosen(icon, color)),
+    /** Core's look settings are exactly `settings` ({appearance?, brandStyle?}). */
+    async saveOnly({ appearance = {}, brandStyle }) {
+      await w.save([unset(PATH.appearance)])
+      await w.save([
+        brandStyle === undefined ? unset(PATH.brand) : set(PATH.brand, brandStyle),
+        ...Object.entries(appearance).map(([key, value]) => set([...PATH.appearance, key], value)),
+      ])
+    },
     saved: async () => (await h.call('settings', { ns: CORE.namespace })).value,
     watch: () => h.call(MAIN_ICON.op.watch),
     emits: () => h.call(MAIN_ICON.op.emits),
+    /** When core last provided `fishballInstance` (ms epoch; the DSH runs on this machine). */
+    providedAt: () => h.call(MAIN_ICON.op.provided),
+    /** Core off, then on again in the running DSH: a fresh start of core, with no word from a board. */
+    async coreOff() { await h.call('disableCoreAt') },
+    async coreOn() { assert.equal(await h.call('enableCore'), true, 'core did not start again') },
     tools: () => h.call('managerTools'),
     bridgeCall: (input) => h.call('bridgeCall', input),
     /** Adds `t.fake`'s URL (or `url`), enters a fresh token; resolves the connected view. */

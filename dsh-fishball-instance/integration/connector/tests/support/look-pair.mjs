@@ -101,13 +101,6 @@ class LookStream {
     }, POLL_MS)
   }
 
-  /** Every look up to and including `expected`. */
-  async through(key, expected) {
-    const seen = []
-    do seen.push(await this.next(key)); while (!isDeepStrictEqual(seen.at(-1), expected))
-    return seen
-  }
-
   close() { this.#abort.abort() }
 }
 
