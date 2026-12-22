@@ -3,7 +3,6 @@ import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
-import { ownerAnswered } from './exchanges.js'
 import { revisedUnit, unitOf, unitsOf, withActivity, withTask } from './tasks.js'
 import { firedWatch, isScheduledWatch, watchReplied } from './watches.js'
 
@@ -32,8 +31,6 @@ const FEEDBACK = Object.freeze({
   linkedHook: Object.freeze(['kind', 'cardId', 'questionId']),
   /** Where a linked hook keeps the card question it waits on: `{cardId, questionId}`. */
   cardField: 'card',
-  /** The activity line of an owner's answer that resolved a block. */
-  received: 'User feedback received',
 })
 /**
  * What a dependency hook waits for (Task Board v4): a work task being done, or a watching task's watch firing (the
@@ -174,18 +171,6 @@ export function unlockBlock(doc, taskId, unitId, at, details = {}) {
   if (!hook) return doc
   const block = { ...unit.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
   return withTask(doc, task, revisedUnit(task, unit, { block }, at))
-}
-
-/**
- * The owner's answer `{selected, custom?}` resolving the unit's pending userFeedback hook, main's projected question
- * (panels.js) or a task's linked one (service.js feedbackAnswered): unlocked with the answer as its evidence, and logged.
- */
-export function answeredBlock(doc, taskId, unitId, at, { selected, custom }) {
-  const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
-  // A question its manager escalated (exchanges.js) settles the Task's request too, as the owner's decision.
-  const escalated = unitOf(doc.tasks.find((task) => task.id === taskId), unitId)?.block?.escalates
-  const resolved = withActivity(unlockBlock(doc, taskId, unitId, at, { answer }), taskId, ACTIVITY.owner, FEEDBACK.received, at)
-  return escalated === undefined ? resolved : ownerAnswered(resolved, taskId, unitId, escalated, answer, at)
 }
 
 /** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */

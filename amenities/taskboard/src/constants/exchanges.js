@@ -39,6 +39,8 @@ export const EXCHANGE_TEXT = Object.freeze({
   startFirst: `This task has no task session yet. Start it with ${TOOL.task} {action: "${TASK_ACTION.start}", taskId}.`,
   stepNeeded: 'This task runs a procedure, so only one of its steps can be blocked. Ask the task to repeat the request with the stepId that waits.',
   activity: Object.freeze({
+    /** An owner's answer that resolved a block. */
+    feedback: 'User feedback received',
     message: 'message to the task session', request: (id) => `asked its Project (${id})`, answered: (id) => `Project answered ${id}`,
     escalated: (id) => `${id} sent to the owner`, stopped: 'stopped by its Project manager', resumed: 'resumed by its Project manager',
   }),

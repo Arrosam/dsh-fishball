@@ -15,7 +15,7 @@ import { ACTIVITY } from './constants/presentation.js'
 import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
 import { isClosed, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { checkNoOwnerQuestion, HOOK, normalizeBlock } from './blocks.js'
+import { checkNoOwnerQuestion, HOOK, normalizeBlock, unlockBlock } from './blocks.js'
 import { nonblank, refusal, taskText } from './input.js'
 import {
   hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, unitsOf, withActivity, withExchange, withNotice, withTask, withTasks,
@@ -40,10 +40,11 @@ export const requestsView = (tasks) => tasks.flatMap((task) => openRequests(task
   taskId: task.id, requestId: id, ...(stepId === undefined ? {} : { stepId }), question: text,
 })))
 
-/** Every open request and the newest settled entries, so a card never grows without bound. */
+/** Every request that still waits (open, or escalated to the owner) and the newest settled entries, so a card never grows without bound. */
 function kept(entries) {
-  const settled = new Set(entries.filter((item) => !isOpen(item)).slice(-EXCHANGE_LIMIT.settled))
-  return entries.filter((item) => isOpen(item) || settled.has(item))
+  const waits = (item) => isOpen(item) || item.state === EXCHANGE_STATE.escalated
+  const settled = new Set(entries.filter((item) => !waits(item)).slice(-EXCHANGE_LIMIT.settled))
+  return entries.filter((item) => waits(item) || settled.has(item))
 }
 const added = (doc, task, entry, line, at) => withActivity(
   withTask(doc, task, { ...task, exchanges: kept([...(task.exchanges ?? []), entry]) }), task.id, ACTIVITY.exchange, line, at)
@@ -155,6 +156,18 @@ export function ownerAnswered(doc, taskId, unitId, exchangeId, answer, at) {
   const item = task?.exchanges?.find((entry) => entry.id === exchangeId)
   if (item === undefined || isClosed(task) || !hasTaskSession(task)) return settled
   return toTask(settled, task, item.id, noticeOf(item.id, EXCHANGE_BY.owner), EXCHANGE_TEXT.ownerAnswer(item, answer), unitId === task.id ? undefined : unitId)
+}
+
+/**
+ * The owner's answer `{selected, custom?}` resolving the unit's pending userFeedback hook, main's projected question
+ * (panels.js) or a task's linked one (service.js feedbackAnswered): unlocked with the answer as its evidence, and logged.
+ */
+export function answeredBlock(doc, taskId, unitId, at, { selected, custom }) {
+  const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
+  // A question its manager escalated (exchanges.js) settles the Task's request too, as the owner's decision.
+  const escalated = unitOf(doc.tasks.find((task) => task.id === taskId), unitId)?.block?.escalates
+  const resolved = withActivity(unlockBlock(doc, taskId, unitId, at, { answer }), taskId, ACTIVITY.owner, EXCHANGE_TEXT.activity.feedback, at)
+  return escalated === undefined ? resolved : ownerAnswered(resolved, taskId, unitId, escalated, answer, at)
 }
 
 /** An escalated request whose owner question was replaced by hand (its block is no longer the unit's) waits for nobody: withdrawn. */
