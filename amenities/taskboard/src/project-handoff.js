@@ -66,6 +66,12 @@ export function boundProjectSessionId(project) {
   return bound || project.projectSessionStatus === SESSION.status.active ? sessionId : null
 }
 
+/** Whether DSH's archive holds this Session now; false while the archive cannot be read (projectArchiveKnown). */
+export function isArchivedSession(sessionId) {
+  const ids = archivedIds()
+  return Array.isArray(ids) && ids.includes(sessionId)
+}
+
 /** Whether this Project's Project Session is archived now, read from core/DSH on use. */
 export function projectSessionArchived(project) {
   const sessionId = projectSessionIdOf(project)
@@ -78,9 +84,14 @@ export function projectSessionArchived(project) {
       if (typeof answer === 'boolean') return answer
     }
   } catch { /* fall back to the registry set */ }
-  const ids = archivedIds()
-  return Array.isArray(ids) && ids.includes(sessionId)
+  return isArchivedSession(sessionId)
 }
+
+/**
+ * Whether DSH's archive can be read now. Until its registry is up projectSessionArchived answers false for every
+ * Project, which reads as "not archived"; a caller that must not act on that guess asks here first.
+ */
+export const projectArchiveKnown = () => Array.isArray(archivedIds())
 
 /** Whether this Project's live Agent is running now; never stored and false for sessionless Projects. */
 export function projectSessionRunning(project) {

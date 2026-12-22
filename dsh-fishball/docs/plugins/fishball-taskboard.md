@@ -95,6 +95,8 @@ The stored value:
   ownerReopens?: [{submissionId, taskId, sessionId, expectedVersion, instruction, noticeId}], // U13a first-message reopen receipts
   closings?: Closing[],              // L09 displaced unfinished close journals
   handoffs?: HandoffRequest[],       // S04a card-creation handoff journal (optional; not part of revision): incomplete requests are never pruned
+  suggestions?: { epoch, phase: 'active'|'pending'|'running'|'ready'|'none'|'failed', picks?: [{title, sourceId, stamp}] },
+                                    // the emptied board's next steps (§4 Next steps); not part of revision, never in the board view
   reset: null | { at },             // the one-time alpha reset ran (§8)
   migration: { from: 'v3_2' | null, at, report?, backup? },  // the one-time v3.2 → v4 migration ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first

@@ -11,6 +11,7 @@ import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { isRecord, nonblank, refusal } from './input.js'
 import { KIND_STATUSES, taskKind } from './constants/statuses.js'
+import { SUGGESTION } from './constants/suggestions.js'
 import { latchDependencyChanges } from './blocks.js'
 import { assertForest, fenceDeletion } from './projects.js'
 import { pruneClosedTasks } from './prune.js'
@@ -90,6 +91,10 @@ const validConversionIntent = (watchId, intent) => WATCH_ID_PATTERN.test(watchId
   && typeof intent.at === 'number' && Number.isFinite(intent.at)
   && (intent.scheduleId === undefined || nonblank(intent.scheduleId))
 
+/** The next-step suggestions' record: its round, its phase and, once ready, the picks (src/suggestions.js). */
+const validSuggestions = (value) => isRecord(value) && Number.isSafeInteger(value.epoch) && SUGGESTION.phases.includes(value.phase)
+  && (value.picks === undefined || (Array.isArray(value.picks) && value.picks.every((pick) => isRecord(pick) && nonblank(pick.title) && nonblank(pick.sourceId))))
+
 /** Structural checks only, so corrupt data is refused (never repaired) and a later, smaller field bound never makes a board unreadable. */
 function assertDoc(value) {
   if (!isRecord(value) || !Number.isSafeInteger(value.revision)) broken()
@@ -151,6 +156,8 @@ function assertDoc(value) {
   // unfinished journals live in the optional `closings` list with the same shape.
   if (!(value.closing == null || validClosing(value.closing))) broken()
   if (value.closings !== undefined && !(Array.isArray(value.closings) && value.closings.every(validClosing))) broken()
+  // Optional on boards saved before suggestions existed; a board without them never emptied under this version.
+  if (value.suggestions !== undefined && !validSuggestions(value.suggestions)) broken()
   assertForest(value)
   // A procedure belongs to the board (null) or to a live Project; a Project deletion removes its own.
   const projects = new Set(value.projects.map((project) => project.id))
@@ -184,6 +191,7 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
   const queue = serialQueue()
   let writesUncertain = false
   let deriveFacts
+  let trackClearing
 
   // Like the dependency latch: record edges in the SAME commit, including direct updater/close
   // writes that bypass boardStore. Only the current binding can supply worker observations.
@@ -191,6 +199,16 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
     if (deriveFacts || !domain.global.get().facts) broken()
     deriveFacts = derive
     return () => { if (deriveFacts === derive) deriveFacts = undefined }
+  }
+
+  /**
+   * `track(doc)` keeps the record of the board emptying (src/suggestions.js) in the SAME commit as whatever emptied or
+   * filled it, so no close, drop, move or deletion can pass it by. It holds no content: the revision stays.
+   */
+  function bindClearing(track) {
+    if (trackClearing) broken()
+    trackClearing = track
+    return () => { if (trackClearing === track) trackClearing = undefined }
   }
 
   /**
@@ -208,7 +226,8 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
       const sourced = deriveFacts && (latched.tasks !== before.tasks || latched.bindings !== before.bindings)
         ? deriveFacts(latched) : latched
       // A new approval must already protect its task by the time pruning runs.
-      const proposed = sourced === before ? before : pruneClosedTasks(sourced, limits().closedTasks, before)
+      const pruned = sourced === before ? before : pruneClosedTasks(sourced, limits().closedTasks, before)
+      const proposed = trackClearing ? trackClearing(pruned) : pruned
       const content = CONTENT.some((name) => proposed[name] !== before[name])
       const after = proposed === before ? before : { ...proposed, revision: before.revision + (content ? 1 : 0) }
       if (after !== before) {
@@ -239,7 +258,7 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
 
   return Object.freeze({
     read: () => domain.global.get(),
-    change, restamp, bindFacts,
+    change, restamp, bindFacts, bindClearing,
     canWrite: () => !writesUncertain,
     onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     close: () => domain.close(),
