@@ -13,7 +13,7 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { asksModel } from './support/asks-model.mjs'
 import { deckLive } from './support/deck-live.mjs'
-import { MANAGER, entryKey, free, qCard, wireAnswer } from './support/deck-cards.mjs'
+import { HOOK, MANAGER, entryKey, free, qCard, wireAnswer } from './support/deck-cards.mjs'
 import { deckCase, sendAgain, show, untilValue } from './support/deck-steps.mjs'
 
 /** Test data: a parent Project with a child Project and the child's task; `round` of a Session. */
@@ -81,6 +81,8 @@ async function posted(d, count) {
   assert.equal(bodies.length, count, 'POSTs: ' + show(bodies))
   return bodies
 }
+/** Whether the deck's Retry is the element an owner's click at its centre reaches (not while the card still slides back). */
+const RETRY_REACHABLE = '(() => { const el = document.querySelector(' + show(HOOK.answerRetry) + '); if (!el) return false; const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) })()'
 for (const [viewer, issuer, list, named] of [
   ['main', 'parent', [FILE], SESSION.main], ['main', 'task', [FILE, IMAGE], SESSION.main], ['parent', 'child', [FILE], SESSION.parent], ['parent', 'task', [FILE], SESSION.parent],
   ['main', 'main', [FILE], undefined], ['parent', 'parent', [FILE], undefined], ['main', 'parent', [], undefined],
@@ -99,6 +101,8 @@ deckCase('UPLOADDECK-ST-01', 'no answer, then Retry', 'R2.1/R2.4: a Project\'s c
   await d.enter()
   const [first] = await posted(d, 1)
   assert.deepEqual(withoutSubmission(first), bodyOf(card, [FILE.part], SESSION.main))
+  // The refused card slides back to the front with the Retry on it: a click before it lands meets the moving card's edge.
+  assert.equal(await untilValue(() => d.run(RETRY_REACHABLE), Boolean), true, 'the offered Retry can be clicked')
   await d.reply(REPLY)
   await sendAgain(d, true)
   assert.deepEqual(await posted(d, 2), [first, first])
