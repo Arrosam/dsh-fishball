@@ -364,12 +364,24 @@ window.__ModuleLoader__.load({
         `.${S.folderIcon}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.folder)}}`,
         `.${S.projectAvatar}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.avatar)}}`,
         `.${S.projectIcon}{display:block;flex:none}`,
-        `.${S.projectIdentity}{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}`,
+        // A name's own width before the actions share its row: where both do not fit, the actions wrap under it whole.
+        `.${S.projectIdentity}{flex:1 1 ${BOARD.projectNamePx}px;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}`,
         `.${S.projectName}{max-width:100%;padding:0;border:0;background:none;font:var(--dsw-font-xs-strong-13);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}`,
         `.${S.projectName}:hover{text-decoration:underline}`,
         `.${S.projectState}{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
         `.${S.projectState}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.projectActions}{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-inline-start:auto;min-width:0}`,
+        // Open and Back share one fixed seat (docs/design/taskboard-child-persistence), so the strip lays out alike with
+        // either and neither moves its neighbours; a long parent name ellipsizes inside it (its title holds the whole).
+        `.${S.sessionSlot}{flex:none;box-sizing:border-box;width:${BOARD.sessionSlotPx}px;overflow:hidden;white-space:nowrap}`,
+        `.${S.sessionSlot}>svg{flex:none}`,
+        // Back while its lookup is under way: DSH's Button draws only the native disabled state, which would drop the focus.
+        `.${S.sessionSlot}[aria-disabled="true"]{opacity:.4;cursor:not-allowed}`,
+        `.${S.backLabel}{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
+        // A Project session's root heads its strip with the browsing page's gap, not Home's: the strip keeps its height on the page.
+        `.${S.cockpit}:has(>.${S.projectHeader}){gap:8px}`,
+        // Likewise its title stays one line, as the directory's is; the strip under it shows the whole name.
+        `.${S.cockpit}:has(>.${S.projectHeader}) .${S.heading}{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.projectMore}{position:relative;display:inline-flex}`,
         `.${S.projectMenu}{position:absolute;top:100%;inset-inline-end:0;z-index:4;display:grid;gap:2px;min-width:150px;margin:2px 0 0;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.menuItem}{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:none;font:inherit;color:var(--dsw-alias-state-error-primary);text-align:start;cursor:pointer}`,

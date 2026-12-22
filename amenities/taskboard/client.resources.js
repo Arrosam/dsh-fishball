@@ -149,6 +149,10 @@ window.__ModuleLoader__.load({
         /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
         panePx: 12,
         smallIcon: 14,
+        /** The Project strip's one seat for Open Project session and Back: the design's 136px, widened for DSH's small button around the English Open (139px). */
+        sessionSlotPx: 140,
+        /** The width a Project's name and state keep in the strip before the actions wrap under them (CSS px). */
+        projectNamePx: 160,
         /** The owner's Drop / Reopen slot (CSS px): the action and the Cancel replacing it share it, so the way back covers the pressed control. */
         slotPx: 28,
         fishPx: 44,
@@ -263,6 +267,8 @@ window.__ModuleLoader__.load({
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
         styleId: 'fishball-taskboard-style',
+        /** Log lines of the board's own failures (never shown to the owner). */
+        log: Object.freeze({ entryOpen: 'fishball-taskboard: open on entry failed' }),
         /** Fishball's magenta (fishball-ui's brand), or DSH's accent under the DeepSeek brand. Fills and marks only: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum. */
         accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
         /** The onboarding welcome's smiling fish (dsh-instance client.onboarding.js `FISH_MARK`, hero view box, `smileEye`), restated: change both together. */
@@ -320,6 +326,7 @@ window.__ModuleLoader__.load({
           // SVG (its revision), the picker's current drawn entry and the board root's theme colour.
           projectSeat: 'data-fishball-project-seat', iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
           iconCurrent: 'data-fishball-icon-current', theme: 'data-fishball-theme',
+          backTarget: 'data-fishball-back-target',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -327,7 +334,7 @@ window.__ModuleLoader__.load({
         action: Object.freeze({
           resume: 'resume', settings: 'settings', back: 'back',
           toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
-          openProjectSession: 'open-project-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
+          openProjectSession: 'open-project-session', backSession: 'back-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
           saveProjectName: 'save-project-name', cancelProjectName: 'cancel-project-name', archiveProject: 'archive-project',
           confirmArchive: 'confirm-archive-project', unarchiveProject: 'unarchive-project', moreProject: 'more-project',
           startWithBrief: 'start-with-brief', confirmStartBrief: 'confirm-start-brief', retryStart: 'retry-start', retryProject: 'retry-project',
@@ -385,6 +392,7 @@ window.__ModuleLoader__.load({
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area', dialogText: 'fb-tb-dialog-text',
           tileWrap: 'fb-tb-tile-wrap', tileArchived: 'fb-tb-tile-archived',
+          sessionSlot: 'fb-tb-session-slot', backLabel: 'fb-tb-back-label',
           archivedSection: 'fb-tb-archived-projects', archivedToggle: 'fb-tb-archived-toggle', archivedTiles: 'fb-tb-archived-tiles', archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
           watchCard: 'fb-tb-watch-card', watchTop: 'fb-tb-watch-top', watchTitleRow: 'fb-tb-watch-title-row', watchLine: 'fb-tb-watch-line', watchSub: 'fb-tb-watch-sub', watchPending: 'fb-tb-watch-pending',
           watchActions: 'fb-tb-watch-actions', watchChip: 'fb-tb-watch-chip', watchMuted: 'fb-tb-watch-muted', watchPanelWrap: 'fb-tb-watch-panel-wrap',
@@ -412,6 +420,7 @@ window.__ModuleLoader__.load({
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. A notice is queued for Fishball.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
         // PS1 Project header, icons, lifecycle and Home archived list.
         projectSession: 'Project session', openProjectSession: 'Open Project session', openProjectSessionOf: 'Open Project session: {name}',
+        backTo: 'Back to {name}', mainSession: 'Main session',
         changeProjectIcon: 'Change Project icon (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
         enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started. Retry start, then open it.',
         enterUnavailable: 'Not done: {name} has no Project session to open.',
@@ -507,6 +516,7 @@ window.__ModuleLoader__.load({
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         projectSession: '项目会话', openProjectSession: '打开项目会话', openProjectSessionOf: '打开项目会话：{name}',
+        backTo: '返回{name}', mainSession: '主会话',
         changeProjectIcon: '更改项目图标（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
         enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动，请重试启动后再进入。',
         enterUnavailable: '未完成：{name} 没有可打开的项目会话。',

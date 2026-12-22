@@ -11,9 +11,9 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
-      ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
+      ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine, list,
     }) {
-      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
+      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
       const BRIEF_FIELDS = Object.freeze([
         Object.freeze({ key: 'goal', label: 'briefGoal', area: false }),
@@ -83,6 +83,36 @@ window.__ModuleLoader__.load({
       const RETRY_START = Object.freeze({ retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })
       /** That line's retry: the Project's Retry start request wearing RETRY_START, sent through `write`. */
       const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, RETRY_START)) } })
+      /**
+       * Why a Project's session cannot be entered now, per its state (never created or started here: the design's
+       * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start through `write`;
+       * any other state (archived, legacy, unavailable) has no session to open. One rule for a Home tile and Back.
+       */
+      const entryRefusalOf = (t, project, defaultProjectId, write) => {
+        const state = projectStateOf(project, defaultProjectId)
+        if (state === BOARD.projectState.starting) return { text: t('enterStarting', { name: project.name }) }
+        if (state === BOARD.projectState.startFailed) return { text: t('enterStartFailed', { name: project.name }), error: true, ...retryStartOutcome(write, project.id) }
+        return { text: t('enterUnavailable', { name: project.name }), error: true }
+      }
+      /**
+       * Says why a Project cannot be entered (`entryRefusalOf`) in `write`'s line. The line speaks of that Project in that
+       * state, so once a live frame moves the Project on (Starting became Active) it goes, a retried start's own failure
+       * with it; any other line `write` shows by then is left alone.
+       */
+      function useEntryRefusal(t, board, write) {
+        const refused = React.useRef(null)
+        React.useEffect(() => {
+          const { line, id, state } = refused.current ?? {}
+          const shown = write.outcome
+          if (!line || !shown || (shown !== line && shown.retryAction !== RETRY_START.retryAction)) return
+          if (projectStateOf(list(board.projects).find((project) => project.id === id), board.defaultProjectId) !== state) write.clear()
+        }, [board.projects])
+        return (project) => {
+          const line = entryRefusalOf(t, project, board.defaultProjectId, write)
+          refused.current = { line, id: project.id, state: projectStateOf(project, board.defaultProjectId) }
+          write.say(line)
+        }
+      }
 
       /**
        * The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own.
@@ -158,8 +188,13 @@ window.__ModuleLoader__.load({
        * A Project page's header: Default gets only its editable icon/name metadata (no strip, Open, Archive or
        * Delete); a non-Default Project gets the session strip, lifecycle actions, icon picker and archived banner.
        * Every write posts to the owner route by canonical projectId; live board frames repaint name/icon/state.
+       * `own`: the header is the board's root on that Project's own session (docs/design/taskboard-child-persistence):
+       * there is no Open of itself; in its place a non-root Project (`parent`, its parent_project_id's record) returns
+       * to its direct parent's session, one level per press, never by history; `toMain` asks the page for main (the
+       * session of a Default parent) and answers whether it could.
+       * `onLeave` calls back when the board's session goes off screen.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef }) {
+      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, onLeave }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
@@ -188,9 +223,20 @@ window.__ModuleLoader__.load({
         const over = overChars(nameDraft, BOARD.projectNameChars)
         const nameReady = sendable(nameDraft, BOARD.projectNameChars)
         const briefReady = BRIEF_FIELDS.every((field) => brief[field.key].trim() !== '')
-        const canOpen = canOpenProjectSession(project, defaultId)
+        const canOpen = !own && canOpenProjectSession(project, defaultId)
+        const backTo = own ? parent : undefined
         const canArchive = !archived && project.projectSessionStatus === BOARD.projectState.active
+        const refuseEntry = useEntryRefusal(t, board, write)
 
+        // The session lookup under way, one at a time (a ref: a quick second press or a line's Retry holds an older draw's state).
+        const lookup = React.useRef(undefined)
+        const endLookup = () => { lookup.current = undefined; setOpening(false) }
+        // The owner left the session (DSH keeps this body mounted) or this place: a slow answer must not take them away
+        // from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
+        React.useEffect(() => {
+          const off = onLeave(() => { if (lookup.current) { endLookup(); write.clear() } })
+          return () => { off(); lookup.current = undefined }
+        }, [])
         // Focus returns to the Project title action once the editor/dialog has closed (archive/unarchive/rename).
         React.useEffect(() => {
           if (editingName || archiveOpen || !pendingFocus.current) return
@@ -236,13 +282,32 @@ window.__ModuleLoader__.load({
             after: () => { pendingFocus.current = true; setEditingName(false) },
           })
         }
-        const openSession = async () => {
-          if (opening) return
+        /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
+        const openSession = async (target) => {
+          if (lookup.current) return
+          const mine = lookup.current = {}
+          const current = () => lookup.current === mine
           setOpening(true)
-          const line = await projectOpenLine(t, project, page)
-          setOpening(false)
-          if (line) write.say({ ...line, retry: () => { void openSession() } })
+          const line = await projectOpenLine(t, target, page, current)
+          if (!current()) return
+          endLookup()
+          if (line) write.say({ ...line, retry: () => { void openSession(target) } })
           else write.clear()
+        }
+        /**
+         * Back to the direct parent's session. A Default parent is main; any other parent goes through the same verified
+         * lookup as Open. A parent that cannot be opened keeps this session and board, with the reason in the line:
+         * nothing is started, no level is skipped and main is never a fallback.
+         */
+        const goBack = () => {
+          if (lookup.current) return
+          if (backTo.id === defaultId) {
+            if (toMain?.() === true) write.clear()
+            else write.say({ text: t('openProjectUnavailable'), error: true, retry: goBack })
+            return
+          }
+          if (!canOpenProjectSession(backTo, defaultId)) { refuseEntry(backTo); return }
+          void openSession(backTo)
         }
         const retryStart = async () => {
           await write.send(projectStartRequest(project.id, { after: () => { titleRef.current?.focus?.({ preventScroll: true }) } }))
@@ -309,7 +374,9 @@ window.__ModuleLoader__.load({
         const picker = pickerOpen
           ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
-        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy })
+        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy || opening })
+        // Back's label names its target: main for a Default parent, else the parent; the full text stays readable on hover.
+        const backLabel = backTo ? t('backTo', { name: backTo.id === defaultId ? t('mainSession') : backTo.name }) : undefined
 
         if (isDefault) {
           // Default Project has no separate Project session: only its editable icon/name metadata is shown.
@@ -354,12 +421,17 @@ window.__ModuleLoader__.load({
               h(IconTrashOutlineRegular, { size: BOARD.smallIcon }), t('deleteProject')))
           : null
         const actions = [
-          canOpen ? button(t('openProjectSession'), () => { void openSession() }, { key: 'open-session', variant: BOARD.variant.primary, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
+          canOpen ? button(t('openProjectSession'), () => { void openSession(project) }, { key: 'open-session', variant: BOARD.variant.primary, className: S.sessionSlot, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
+          backTo ? button(h(React.Fragment, null, h(IconChevronLeftOutlineRegular, { size: BOARD.smallIcon }), h('span', { className: S.backLabel }, backLabel)), goBack, {
+            key: 'back-session', variant: BOARD.variant.primary, className: S.sessionSlot, title: backLabel, 'aria-label': backLabel,
+            // Not `disabled`: that would drop the focus of the press that started the lookup (`goBack` ignores a second one).
+            'aria-disabled': opening, [HOOK.action]: BOARD.action.backSession, [HOOK.backTarget]: backTo.id,
+          }) : null,
           state === BOARD.projectState.unavailable ? button(t('startWithBrief'), () => setBriefOpen((open) => !open), {
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
           }) : null,
           state === BOARD.projectState.startFailed ? button(t('retryStart'), () => { void retryStart() }, { key: 'retry-start', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.retryStart }) : null,
-          canArchive ? button(t('archiveProject'), () => { write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.archiveProject }) : null,
+          canArchive ? button(t('archiveProject'), () => { write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject }) : null,
           !archived ? h('span', { key: 'more', className: S.projectMore, ref: menuRef },
             iconButton(t('moreProjectActions'), IconChevronDownOutlineRegular, () => setMenuOpen((open) => !open), {
               [HOOK.action]: BOARD.action.moreProject, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, 'aria-controls': menuId, disabled: write.busy,
@@ -369,12 +441,13 @@ window.__ModuleLoader__.load({
           h('div', { className: classes(S.projectHeader, S.enter), onKeyDown },
             banner,
             h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
-              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip), actions.length ? h('div', { className: S.projectActions }, actions) : null,
+              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip),
+              actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, retryStartOutcome }
+      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, useEntryRefusal }
     }
     return { part }
   },
