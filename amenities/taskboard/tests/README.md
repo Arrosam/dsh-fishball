@@ -26,7 +26,7 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
   wake / held notices, a held manager turn), [system/cases.mjs](<system/cases.mjs>) (`inputs`: a table inside one case,
   each input labelled in its failure),
   [system/owner.mjs](<system/owner.mjs>), [system/waiting.mjs](<system/waiting.mjs>), [system/judge.mjs](<system/judge.mjs>) (the step judge;
-  ext.mjs scripts its model call).
+  ext.mjs scripts its model call), [suggestions/world.mjs](<suggestions/world.mjs>) (the empty-board next steps).
   Each row retires its tasks afterwards (dropping them before targets reconnect or the pause lifts, so retiring never
   wakes Fishball and delays the next row's owner turn); Projects keep unique names. `fresh-install.test.mjs` uses scenario homes seeded
   with old domain files (the fail-closed row needs macOS `chflags` and skips elsewhere).

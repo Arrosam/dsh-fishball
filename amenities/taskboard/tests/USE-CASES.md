@@ -256,3 +256,38 @@ oracle now ends "…need(s) you;" (the headline goes on with the streak); the en
 | TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake (its first repeat) carries "repeat 1" |
 | TBPF-ST-03 | procedure-flow | UC | (updated) the completed procedure's wake entry has a Why line and an option filing the review (awaiting_review), no fixed sentence |
 | TBO-BVA-13 / TBO-ST-12 (assertOneReopenWake) | owner-reopen, owner-action-delivery | EP | (updated) the reopen entry's options name taskboard_attach, watching and dropped, never awaiting_review |
+
+## Empty-board next steps (the lead's requirements of 2026-12-22, SUG n; design docs/design/empty-board-suggestions)
+
+Oracle values: [suggestions/names.mjs](<suggestions/names.mjs>). The world ([suggestions/world.mjs](<suggestions/world.mjs>)) counts
+every session-less model request; a scripted answer cites a source by `{{type:title}}`, filled with the id the request gave it.
+[suggestions/ext.mjs](<suggestions/ext.mjs>) tells of an archive change with DSH's own workspace events, which the fake core lacks.
+TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words are gone.
+
+| id | file | technique | case |
+|---|---|---|---|
+| TBNS-ST-01 | suggestions-state | ST | a fresh empty board: none, no request |
+| TBNS-DT-01 | suggestions-state | DT | each open status alone keeps the board non-empty; closing it: epoch + 1, loading |
+| TBNS-DT-02 | suggestions-state | DT, ST | done, dropped, a memo and an unassigned session do not count; zero → zero starts nothing |
+| TBNS-BVA-01 | suggestions-state | BVA | the one request comes 3000 ms after the board emptied; reads in both languages never ask |
+| TBNS-ST-02, ST-03 | suggestions-state | ST | 1 → 0 → 1 → 0 asks once, for the last round; new work ends the round, aborts the request and drops its late answer |
+| TBNS-ST-04, ST-09 | suggestions-state | ST | archiving the last open Project empties the board, by route or in DSH's list, read or unread; archived content is never sent; restoring aborts |
+| TBNS-EP-01 | suggestions-state | EP | the source label comes from the record, never from the model |
+| TBNS-DT-03, ST-05 | suggestions-state | DT, ST | a source edited, deleted, renamed, dropped or archived after / before the answer lands is withdrawn; none left reads none |
+| TBNS-DT-04, EP-02 | suggestions-state | DT | not-manager (409) for any session but main; 503 without a core |
+| TBNS-UC-01 | suggestions-state | UC | revision, tasks, sessions, main's log, prompt and notices untouched; the record in no other view |
+| TBNS-RS-01..03 | suggestions-restart | ST | a waiting round asks once after a restart (DSH's default model while main has no Agent); one in flight reads failed; ready, failed and none are kept |
+| TBNS-ST-06, ST-07 | suggestions-restart | ST | a board saved without the record, empty and open; a failing write sends no request |
+| TBNS-DT-05 | suggestions-model | DT | no done task and no memo: none without a request; one memo is enough |
+| TBNS-ST-08 | suggestions-model | ST | the language: latest page, else DSH's setting, else English |
+| TBNS-UC-02, EP-03 | suggestions-model | UC, EP | the request's shape, sources and order; hostile text stays data |
+| TBNS-BVA-02 | suggestions-model | BVA | exactly 4096 bytes / one more / one huge memo: whole sources only |
+| TBNS-DT-06, EP-04 | suggestions-model | DT, EP | main's current route; anthropic none, unlisted or unknown failed, without a request; error, rate limit and timeout failed after one |
+| TBNS-EP-05, EP-06 | suggestions-model | EP, BVA | items kept or dropped (1 / 120 / 121 code points, …); the JSON structure and its fence |
+| TBNS-V-EP-01, UC-01, UC-02 | suggestions-view | EP, UC | the section's texts and place, the suggestion buttons (en, zh), the read |
+| TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
+| TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once; not verified, refused or overtaken by work: nothing inserted |
+| TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
+
+Not covered: a main session and DSH both without any model choice (DSH always has a default), an archive state core cannot
+tell (no harness hook), and native Enter / Space activation (the scripted page has none; the button is native).

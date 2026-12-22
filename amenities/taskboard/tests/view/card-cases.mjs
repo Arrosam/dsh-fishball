@@ -1,12 +1,12 @@
 /**
  * The cards and summary in a Project (TBQ-*; the lead's requirements of 2026-11-30 A–C, C §4 card, HOME Q1, BAR): counts
- * (the bar is status-bar-cases'), Home's clean board with no bar, the read-only board, the quote button, running and wake
+ * (the bar is status-bar-cases'), Home's empty board with no bar, the read-only board, the quote button, running and wake
  * lines, a closed task's details disclosure (DISCLOSE), other conversations.
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, DISCLOSE, FIXTURE, HOOK, MOTION, Q } from './constants.mjs'
+import { AP, DISCLOSE, FIXTURE, HOME, HOOK, MOTION, Q } from './constants.mjs'
 import { session } from './page.mjs'
 import { P, assertCloses, assertOpens, id, norm, onBoard, openCompleted, ownBy, ownText, reducedMotion, rowOf, show } from './board-readers.mjs'
 
@@ -26,11 +26,11 @@ export function registerCardCases() {
     }
   })
   for (const [label, tasks] of [['an empty board', []], ['only done and dropped tasks', [P(1, 'done'), P(2, 'dropped')]]]) {
-    caseTest('TBQ-EP-02', label, '(updated, HOME Q1) no open task: at Home [data-fishball-board-clean] with the svg fish and "' + Q.copy.clean + '"; no status bar or segment', async (c) => {
+    caseTest('TBQ-EP-02', label, '(updated, next steps, 2026-12-22) no open task: Home has no [' + H.clean + '], no fish outside its title band and none of ' + show(Q.copy.clean) + '; no status bar or segment', async (c) => {
       const tab = await onBoard(c, tasks, { open: null })
-      assert.ok(tab.byAttr(H.clean)[0], 'no [' + H.clean + ']: ' + tab.text().slice(0, 300))
-      assert.equal(tab.byAttr(H.fish)[0]?.tag, HOOK.svg, 'an svg [' + H.fish + ']')
-      assert.ok(norm(tab.text()).includes(Q.copy.clean), 'the text "' + Q.copy.clean + '"')
+      const band = tab.byAttr(HOME.hook.sticky)
+      assert.deepEqual([tab.byAttr(H.clean).length, tab.byAttr(H.fish).length], [0, tab.byAttr(H.fish, undefined, band).length], 'no clean board, no fish of its own')
+      for (const text of Q.copy.clean) assert.ok(!tab.text().includes(text), 'shows "' + text + '"')
       assert.deepEqual(noBar(tab), [0, 0], 'no status bar, no segment')
     })
   }
