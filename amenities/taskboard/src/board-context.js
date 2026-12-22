@@ -101,14 +101,17 @@ export const managerStopped = (doc, taskId, at) => (isStopped(doc, taskId) ? doc
   : withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.managerStop, at } })))
 /** `doc` with the manager's own stop lifted; the owner's Stop is never a manager's to lift. */
 export const managerResumed = (doc, taskId) => (isManagerStopped(doc, taskId) ? withoutTaskStop(doc, taskId) : doc)
+/** A whole-task close journal (or deletion claim) still in flight holds the task as closing; a step close does not. */
+const isWholeTaskClosing = (doc, taskId) => claimOf(doc)?.tasks.has(taskId) === true
+  || closingJournals(doc).some((closing) => closing.taskId === taskId && closing.step !== true)
 /**
  * A task Session's turn that ended abnormally (`TURN_OUTCOME.interrupted`: an error or a cut the owner did not make):
  * its manager is told once, since nobody leads the task's workers until that Session goes on. Not for a task its manager
  * or owner stopped, or one being closed: that end was asked for.
  */
-function taskFailed(doc, { taskId, sessionId }, key, closing) {
+function taskFailed(doc, { taskId, sessionId }, key) {
   const task = boundTask(doc, taskId, sessionId)
-  if (!task || isClosed(task) || closing || isStopped(doc, taskId)) return doc
+  if (!task || isClosed(task) || isWholeTaskClosing(doc, taskId) || isStopped(doc, taskId)) return doc
   return tellFailure(doc, task, SCHEDULE.notice.failed + key)
 }
 /**
@@ -553,9 +556,7 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
 function projection(doc, { stateOf, held, stopping }, available) {
   const holds = held(doc)
   const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: workersOf(doc, task, stateOf) }]))
-  /** A whole-task close journal (or deletion claim) still in flight holds the task as closing; a step close does not. */
-  const wholeTaskClosing = (taskId) => claimOf(doc)?.tasks.has(taskId) === true
-    || [doc.closing, ...(Array.isArray(doc.closings) ? doc.closings : [])].some((closing) => closing?.taskId === taskId && closing.step !== true)
+  const wholeTaskClosing = (taskId) => isWholeTaskClosing(doc, taskId)
   const stopped = new Set(doc.tasks.filter((task) => hasTaskSession(task) && isStopped(doc, task.id)).map((task) => task.taskSessionId))
   // Only what would wake a stopped task is held: its context (the stop notice above all) still rides its next input.
   const laneHeld = (record) => record.target?.sessionId !== undefined && !isContext(record)
@@ -722,7 +723,7 @@ function settleFact(doc, record, outcome, at) {
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
-    if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, outcome === FACT.admitted)
+    if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, outcome === FACT.admitted)
     if (outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
     // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
     if (ref.outcome === STATUS.dropped) continue
@@ -965,7 +966,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const ended = end && !repeat ? withConsumedTurn(derived, fact) : derived
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: withoutFailure(ended, taskId) }
-      return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, holds(doc).has(taskId)) : ended }
+      return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end) : ended }
     })
     if (stopping && !projectStop) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.

@@ -166,10 +166,10 @@ const OWN_OPTION = Object.freeze({
   stepAttach: option(`Staff it → start a work session with ${WORK_TOOL.start}, your taskId and stepId, and brief it with the step's redo note, if any.`),
   stepSkip: option(`Not needed → ${TOOL.step} {taskId, action: "skip", stepId}.`),
   stepDone: option(`Its last report meets the step's instruction (and the step judge's note, if any) → ${TOOL.step} {taskId, action: "done", stepId} (a review step's done carries its review).`),
-  stepPrompt: option((own) => `Unfinished → prompt work session ${sessionIds(own)} with ${WORK_TOOL.message} and your taskId.`),
+  stepPrompt: option((own) => `Unfinished → prompt work session ${sessionIds(own)} with ${WORK_TOOL.message}, your taskId and this stepId.`),
   stepRedo: option(`The work must be redone → ${TOOL.step} {taskId, action: "redo", stepId, note} instead of done, then start a work session with ${WORK_TOOL.start}, your taskId and stepId, and brief it.`),
   stepAsk: option(`Needs the owner personally (a high-risk approval) → file ${HOST.askUser}, then ${TOOL.step} {taskId, action: "block", stepId, block: {reason, hook: {kind: "${HOOK.feedback}", cardId, questionId}}} naming that card and question (quiet until they answer).`, undefined, STATUS.blocked),
-  stepResume: option(`Resume it → prompt its work session with ${WORK_TOOL.message}, or start one with ${WORK_TOOL.start}, your taskId and stepId.`),
+  stepResume: option(`Resume it → prompt its work session with ${WORK_TOOL.message}, or start one with ${WORK_TOOL.start}, either way with your taskId and this stepId.`),
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} {taskId, action: "done" or "skip", stepId}.`),
   stepReblock: option(`The wait continues → ${TOOL.step} {taskId, action: "block", stepId, block: {reason, hook}} with a new block: it replaces the resolved one.`, undefined, STATUS.blocked),
 })

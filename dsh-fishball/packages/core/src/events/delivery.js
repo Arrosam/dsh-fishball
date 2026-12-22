@@ -444,7 +444,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
      * could not be read can be). Resolves once tried; never rejects.
      */
     async republish() {
-      if (!closed) await flush([])
+      if (!closed && unpublished.length > 0) await flush([])
     },
     /**
      * @param {readonly object[]} refs - the items' `payloadRef`s.

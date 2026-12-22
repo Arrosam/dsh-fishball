@@ -297,9 +297,10 @@ const NO_IDS = Object.freeze({})
  * for a core without a board, make every request main's, as before W04.
  */
 export class RequestScope {
-  constructor({ ownerOf = () => null, check = () => UNROUTED } = {}) {
+  constructor({ ownerOf = () => null, check = () => UNROUTED, heldByMain = () => false } = {}) {
     this.ownerOf = ownerOf
     this.check = check
+    this.heldByMain = heldByMain
   }
 
   /** The role whose words the reminder uses (`SESSION_ROLE`). */
@@ -335,10 +336,8 @@ export class RequestScope {
 
   /**
    * The ids the answer to a read `request` adds for this scope's caller, or undefined when it is not this
-   * scope's. Main's: a worker no task owns, or a request its task's answer check refuses as expired (routed to
-   * main, under an earlier binding, not in the ledger, or its latest offer in no state Fishball holds for its
-   * owner, e.g. discarded by a Stop or still with an interceptor), which main's own tools answer, since the
-   * task's cannot; also one of a Default task without its own Session, whose manager main is; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
+   * scope's. Main's: a worker no task owns, or a request main itself was handed before a task held the worker
+   * (`heldByMain`), which main's own tools still answer, since the task's cannot; also one of a Default task without its own Session, whose manager main is; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
    * @returns {Readonly<object>|undefined}
    */
   claim(request, unknown) {
@@ -347,8 +346,11 @@ export class RequestScope {
     if (owner === null) return NO_IDS
     const verdict = this.verdict(owner, request, unknown)
     if (verdict === undefined || verdict.code === WORK_ANSWERS.refusal.settled) return undefined
-    // PS1-WORKER: a Default task's request is main's own while that task has no Session; any other its task answers is the task's.
-    return verdict.ok !== true || owner.projectId === PROJECT_SESSION.defaultProjectId ? NO_IDS : undefined
+    // PS1-WORKER: exactly what main's answer tools accept (main/index.js authorizeApproval), so it is never reminded of a
+    // request it may not answer, such as one raised under a worker's earlier binding.
+    if (owner.projectId === PROJECT_SESSION.defaultProjectId) return NO_IDS
+    const { targetId, endpointEpoch } = request.view
+    return verdict.ok !== true && this.heldByMain({ targetId, endpointEpoch, sessionId: request.sessionId, requestId: request.descriptor.approvalId }) ? NO_IDS : undefined
   }
 
   /** Whether this scope's Session still serves it when the reads return; main's is its agent scope alone. */

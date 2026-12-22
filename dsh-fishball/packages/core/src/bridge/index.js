@@ -580,6 +580,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       return undefined
     }
     const own = listed.filter((session) => ownerOf(session) === task.taskId)
+    // The task may have moved to another Project while the connector answered: its sessions are then no longer shown here.
+    const moved = taskRequest(args, isOwnerPort, projectId)
+    if (moved.refused !== undefined) return moved.refused
     return { ...result, [PROJECT.listField]: limit === undefined ? own : own.slice(0, limit) }
   }
 

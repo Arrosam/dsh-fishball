@@ -63,7 +63,8 @@ export const requestFact = (task, item, ...key) => ({
  * How often a request was handed to its manager (`count`) and whether one telling is still queued (`pending`), for the
  * Project it was last addressed to: at most EXCHANGE_LIMIT.tells, then it only stands in that manager's live view.
  */
-const firstTelling = (task) => ({ count: 0, pending: true, projectId: task.project_id })
+/** `told`: how often the manager took the request in, and the notice (`noticeId`) of the telling still on its way. */
+const firstTelling = (task, { noticeId }) => ({ count: 0, pending: true, noticeId, projectId: task.project_id })
 
 /** An exchange needs an open task led by its own Session; a manager's refusal says how to start one. */
 function checkLed(task) {
@@ -92,11 +93,13 @@ export function askManager(doc, task, { question, stepId }, at, newId) {
   checkLed(task)
   if (stepId !== undefined && (!nonblank(stepId) || stepId === task.id || unitOf(task, stepId) === undefined)) throw refusal(CODE.stepNotFound, 'stepId')
   if (openRequests(task).length >= EXCHANGE_LIMIT.open) throw refusal(CODE.limitReached, 'question')
-  const entry = {
+  const asked = {
     id: newId(ID.exchange), kind: EXCHANGE_KIND.request, state: EXCHANGE_STATE.open, text: textOf(question, 'question'), at,
-    ...(stepId === undefined ? {} : { stepId }), told: firstTelling(task),
+    ...(stepId === undefined ? {} : { stepId }),
   }
-  return { doc: withNotice(added(doc, task, entry, EXCHANGE_TEXT.activity.request(entry.id), at), requestFact(task, entry)), exchange: entry }
+  const fact = requestFact(task, asked)
+  const entry = { ...asked, told: firstTelling(task, fact) }
+  return { doc: withNotice(added(doc, task, entry, EXCHANGE_TEXT.activity.request(entry.id), at), fact), exchange: entry }
 }
 
 function openRequest(task, requestId) {
@@ -142,8 +145,10 @@ export function escalateRequest(doc, task, { requestId, reason, ownerQuestion },
  * After `task` moved: each open request is told to its new manager (the old lane's copy is obsolete by its stamp). A
  * repeated call for the same move changes nothing.
  */
-export const readdressRequests = (doc, task) => openRequests(task).filter((item) => item.told.projectId !== task.project_id).reduce((next, item) => withNotice(
-  withExchange(next, task.id, item.id, { told: firstTelling(task) }), requestFact(task, item, task.project_id, task.version)), doc)
+export const readdressRequests = (doc, task) => openRequests(task).filter((item) => item.told.projectId !== task.project_id).reduce((next, item) => {
+  const fact = requestFact(task, item, task.project_id, task.version)
+  return withNotice(withExchange(next, task.id, item.id, { told: firstTelling(task, fact) }), fact)
+}, doc)
 
 /**
  * The owner's answer to an escalated request: settled as the owner's decision and handed to the Task's Session at once, in
@@ -190,15 +195,18 @@ export function redeliver(doc, { key, summary, payloadRef }) {
   })
 }
 
-/** One telling left the queue: `admitted` counts it as handed to the manager. */
-export function settleTelling(doc, taskId, exchangeId, admitted) {
+/** The telling with notice `key` left the queue: `admitted` counts it as handed to the manager. */
+export function settleTelling(doc, taskId, exchangeId, key, admitted) {
   const item = doc.tasks.find((task) => task.id === taskId)?.exchanges?.find((entry) => entry.id === exchangeId)
-  if (item?.told?.pending !== true) return doc
+  // A task may move away and back: an earlier telling's late outcome is not the present one's.
+  if (item?.told?.pending !== true || item.told.noticeId !== key) return doc
   return withExchange(doc, taskId, exchangeId, { told: { ...item.told, count: item.told.count + (admitted ? 1 : 0), pending: false } })
 }
 
 /** At the manager's completed turn end `key`: each still open request that turn left unanswered is told again, within the cap. */
 export const retoldRequests = (doc, task, key) => openRequests(task)
   .filter(({ told }) => !told.pending && told.count < EXCHANGE_LIMIT.tells)
-  .reduce((next, item) => withNotice(
-    withExchange(next, task.id, item.id, { told: { ...item.told, pending: true } }), requestFact(task, item, key)), doc)
+  .reduce((next, item) => {
+    const fact = requestFact(task, item, key)
+    return withNotice(withExchange(next, task.id, item.id, { told: { ...item.told, pending: true, noticeId: fact.noticeId } }), fact)
+  }, doc)

@@ -1090,6 +1090,7 @@ export async function apply(ctx, config) {
   const owners = Object.freeze({
     ownerOf: ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } }),
     check: (request) => events.answers.check(request),
+    heldByMain: (request) => events.answers.heldByMain(request),
   })
   /** The Session the board binds `taskId` to now, or undefined when it binds none or cannot be read (`targetOfTask`'s refusals). */
   const taskSessionOf = (taskId) => {
@@ -1267,6 +1268,7 @@ export async function apply(ctx, config) {
     projectTurns,
     taskRecoverable: taskRecoverableFor,
     opened: (isLive) => { boardOpening.isLive = isLive },
+    boardChanged: () => { void events.republish() },
   })
 
   // Cordis traces the caller through both levels. Accessors let it wrap nested services

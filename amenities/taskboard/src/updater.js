@@ -23,6 +23,8 @@ import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
+/** Ends the receipt of a return that went to its task's own Session; without it the return is its manager's notice. */
+const TO_TASK = ':task'
 const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
   report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(BOARD_TEXT.listSeparator)}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
@@ -144,13 +146,16 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       const text = clip(report.text, LIMITS.reportChars)
       const taskIds = taskIdsOf(bindings)
       const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, text), wake: false, ...reportAddress(doc, bindings) }
-      outcome = { toTask: toOwnSessions(doc, bindings), notice }
-      if (doc.receipts.includes(receipt)) return {}
+      // A re-offered event (a restart before core's own record closed) keeps the route its first commit chose: the task may
+      // have gained its Session since, and the same return must not reach its manager and then the task too.
+      const settled = [receipt, receipt + TO_TASK].find((entry) => doc.receipts.includes(entry))
+      outcome = { toTask: settled === undefined ? toOwnSessions(doc, bindings) : settled !== receipt, notice }
+      if (settled !== undefined) return {}
       const at = now()
       const lastReport = { at, outcome: report.outcome, text, truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
       const ids = new Set(bindings.map((binding) => binding.bindingId))
       const next = {
-        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts),
+        ...doc, receipts: [...doc.receipts, outcome.toTask ? receipt + TO_TASK : receipt].slice(-LIMITS.receipts),
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
       const logged = log(next, taskIds, ACTIVITY.return, lastReport.text, at)
