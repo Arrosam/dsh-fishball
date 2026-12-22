@@ -427,9 +427,10 @@ window.__ModuleLoader__.load({
 
     /**
      * What `selection` runs as in DSH's catalog: its words, and whether the catalog lacks the model or its effort.
-     * The words follow core's rule (manager/session.js effectiveSelection): an unsupported effort is the model's default.
+     * The words follow core's rule: an unsupported effort is the model's default (manager/session.js effectiveSelection), but
+     * the owner's `own` choice for tasks is shown as saved, since it runs as that or not at all.
      */
-    function effectiveView(kit, catalog, selection) {
+    function effectiveView(kit, catalog, selection, own) {
       const choice = kit.modelChoices(catalog.value).find((entry) => entry.value === kit.modelValue(selection))
       const reasoning = choice?.reasoning
       const effort = reasoning?.efforts.find((entry) => entry.id === selection.reasoningEffort)
@@ -437,7 +438,7 @@ window.__ModuleLoader__.load({
       const known = catalog.status === kit.catalog.ready
       return {
         words: [choice?.label ?? selection.provider + ' / ' + selection.model,
-          effort?.name ?? (choice ? reasoning && kit.copy.word('modelDefault') : saved)].filter(Boolean).join(' · '),
+          effort?.name ?? (choice && !(own && saved !== undefined) ? reasoning && kit.copy.word('modelDefault') : saved)].filter(Boolean).join(' · '),
         unavailable: known && choice === undefined,
         droppedEffort: choice !== undefined && saved !== undefined && effort === undefined ? saved : undefined,
       }
@@ -455,13 +456,13 @@ window.__ModuleLoader__.load({
       const own = modelSelection(at(card.value, SHARED.path.taskModel))
       const inherited = own === undefined
       const effective = own ?? modelSelection(main.value)
-      const view = effective && effectiveView(kit, catalog, effective)
+      const view = effective && effectiveView(kit, catalog, effective, !inherited)
       const save = (selection) => void immediate.save(selectionOps(SHARED.path.taskModel, selection))
       return h(kit.Card, { k: 'fb.card.taskModel', state: card.state, saved: immediate.saved, 'data-fishball-task-model': true },
         h(kit.ModelRows, { k: 'fb.taskModel', effortKey: 'fb.taskEffort', value: own, disabled: card.disabled, unsetLabel: kit.copy.word('followMain'),
           effortUnsetLabel: kit.copy.word('modelDefault'), groups: catalog.value?.groups ?? [], status: catalog.status, onChange: save }),
         h(kit.Line, null,
-          h(kit.StateLine, { tone: view?.unavailable ? 'bad' : 'idle', 'data-fishball-task-model-effective': true }, kit.copy.word('modelInUse', { model: view?.words ?? kit.copy.word('notSet') })),
+          h(kit.StateLine, { tone: view?.unavailable || (!inherited && view?.droppedEffort !== undefined) ? 'bad' : 'idle', 'data-fishball-task-model-effective': true }, kit.copy.word('modelInUse', { model: view?.words ?? kit.copy.word('notSet') })),
           h(kit.KitTag, { tone: inherited ? 'plain' : 'accent', 'data-fishball-task-model-source': true }, kit.copy.word(inherited ? 'fromMain' : 'fromHere')),
           inherited ? null : h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: card.disabled, onClick: () => save(undefined) }, kit.copy.word('resetToMain'))),
         h(kit.FieldError, { text: !inherited && view.unavailable ? kit.copy.word('taskModelUnavailable') : null }),

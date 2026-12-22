@@ -114,6 +114,8 @@ export const MAIN = Object.freeze({
     recover: 'recovering the acceptance ledger',
     resume: 'resuming pending notices',
     taskTurnEnd: 'publishing a task turn end',
+    /** The error a task Session's turn ends in while the owner's own task model cannot run at the chosen effort. */
+    taskEffort: ({ provider, model, reasoningEffort }) => `The task session model ${provider}/${model} does not support the reasoning effort "${reasoningEffort}". Choose another effort or model for task sessions in Fishball's settings.`,
     taskResume: 'resuming a task session',
     projectTurnEnd: 'publishing a project turn end',
     projectResume: 'resuming a project session for an answer',

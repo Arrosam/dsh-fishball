@@ -233,7 +233,8 @@ export function fishballDirectoryOf(ctx) {
  *   activateAttached(): Promise<object>, clear(): Promise<object>, sessionId(): string|undefined,
  *   onChange(fn: (sessionId: string|undefined) => void): () => void,
  *   resolveAgent(id: string, next: Function): any, applyModel(): Promise<void>,
- *   effectiveModelOf(source: () => object|undefined): () => Promise<{provider: string, model: string, reasoningEffort?: string}|undefined>,
+ *   effortRefused(live: object, selection: object|undefined): Promise<boolean>,
+ *   effectiveModelOf(source: () => object|undefined, strict?: () => boolean): () => Promise<{provider: string, model: string, reasoningEffort?: string}|undefined>,
  *   syncModel(live: object, selection: object|undefined): void}>}
  *   start reads the durable record (never creates a Session by itself); activate and
  *   activateAttached reject with ManagerSessionError. effectiveModelOf and syncModel are the shared
@@ -370,15 +371,16 @@ export function createManagerSession(ctx, options) {
    * used (R-FIX F06: last write wins), and that newer read's own promise is awaited instead. No caller starts
    * another read for being overtaken, so overlapping callers never leapfrog each other.
    * @param {() => object|undefined} source - the configured selection now; undefined when there is none
+   * @param {() => boolean} [strict] - whether that selection is used as it is, an unsupported effort included (`effortRefused`)
    */
-  function modelReader(source) {
+  function modelReader(source, strict = () => false) {
     let reads = 0
     let newest
 
     /** Begins one read of the source and its effort; it becomes the newest read. */
     function begin() {
       const read = ++reads
-      const promise = effectiveSelection(source()).then((selection) => ({ read, selection }))
+      const promise = (strict() ? Promise.resolve(source()) : effectiveSelection(source())).then((selection) => ({ read, selection }))
       newest = { read, promise }
       return promise
     }
@@ -397,10 +399,19 @@ export function createManagerSession(ctx, options) {
    * An effective-selection function over `source`, for Sessions other than main (task-model.js): each call starts
    * one read, and a read overtaken meanwhile resolves to the newer read's answer. Never rejects.
    */
-  function effectiveModelOf(source) {
-    const reader = modelReader(source)
+  function effectiveModelOf(source, strict) {
+    const reader = modelReader(source, strict)
     return async () => (await reader.latest()).selection
   }
+
+  /**
+   * Whether `selection` names a model this DSH routes with an effort that model does not support. Used strictly it must
+   * fail rather than run on another effort (a task Session's own choice, main/index.js); an unroutable model fails by itself.
+   * False while `live` still runs a turn on what was chosen before (task-model.js applies a change after it).
+   */
+  const effortRefused = async (live, selection) => selection?.reasoningEffort !== undefined
+    && sameSelection(selectionOf(modelPortOf(live).current()), selection) && !await routable(selection)
+    && await routable({ provider: selection.provider, model: selection.model })
 
   function agentOptions(selection) {
     return selection === undefined ? {} : { ...selection }
@@ -1018,6 +1029,7 @@ export function createManagerSession(ctx, options) {
     applyModel,
     currentModel,
     effectiveModelOf,
+    effortRefused,
     syncModel,
   })
 }
