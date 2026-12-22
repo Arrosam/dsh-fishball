@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A } from './tb2a/world.mjs'
-import { P, QUESTION, T1, W1, accepted, fixture, json, next, refused, seedSession, until, world } from './ps1-worker/world.mjs'
+import { P, QUESTION, T1, W1, accepted, fixture, holdEnsures, json, next, refused, seedSession, until, world } from './ps1-worker/world.mjs'
 import { activeWatch, coordinatorHarness } from './watch-slice-a/helpers.mjs'
 
 const A = W1.action
@@ -148,9 +148,10 @@ test('PS1W-START-CONC-01 concurrent starts of one task reserve once and end with
 
 test('PS1W-START-ST-03 a restart finishes a start left incomplete, with the setting still off and the same reserved id; a task nobody started gets no session', async (t) => {
   const before = await world(t)
-  before.planTaskEnsure(() => ({ reject: 'fbtest-interrupted' }))
-  refused(await before.act(P.own, A.start, { taskId: T1.own }), 'fbtest-interrupted')
-  const [reserved] = reservedIds(before)
+  // Interrupted, not failed: core never answered the first boot (a recorded failure waits for its manager: ps1-worker-start-failure).
+  holdEnsures(before)
+  before.act(P.own, A.start, { taskId: T1.own }).catch(() => {})
+  const reserved = await until(() => before.doc().handoffs?.[0]?.items[0].sessionId, 'the start is journaled')
   const after = await world(t, { doc: before.doc() })
   await until(() => after.sessionOf(T1.own), 'recovery binds the task')
   assert.equal(after.sessionOf(T1.own), reserved)
@@ -205,14 +206,15 @@ for (const [label, spoil] of [
   })
 }
 
-test('PS1W-START-REG-03 after a restart with the setting off, the manager\'s own failed start of one batch task is finished and the other task\'s automatic handoff is not', async (t) => {
+test('PS1W-START-REG-03 after a restart with the setting off, neither the manager\'s own failed start of one batch task nor the other task\'s failed automatic handoff is run again; the manager\'s next start works for its task alone', async (t) => {
   const { off, one, two } = await failedBatch(t)
   off.planTaskEnsure(() => ({ reject: 'fbtest-start-failed' }))
   refused(await off.act(P.own, A.start, { taskId: one }), 'fbtest-start-failed')
   const after = await world(t, { doc: off.doc() })
-  await until(() => after.sessionOf(one), 'recovery finishes the start')
-  await after.settle()
-  assert.deepEqual([[...new Set(ensured(after))], after.sessionOf(two)], [[one], null])
+  await after.settle(12)
+  assert.deepEqual([ensured(after), after.sessionOf(one), after.sessionOf(two)], [[], null, null])
+  accepted(await after.act(P.own, A.start, { taskId: one }))
+  assert.deepEqual([ensured(after), after.sessionOf(two)], [[one], null])
 })
 
 test('PS1W-START-REG-04 a late start is briefed from the card as it stands: a requirement added before it, and one added between a failed start and its retry, are in the brief', async (t) => {

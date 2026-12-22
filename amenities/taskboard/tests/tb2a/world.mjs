@@ -124,6 +124,12 @@ function fakeScope(agent) {
   return { scope, tools, sections, contexts, handlers, effects }
 }
 
+/** One registration in list; its disposer withdraws it (core withdrawn, or the row gone). */
+function registerIn(list, entry) {
+  list.push(entry)
+  return () => { const at = list.indexOf(entry); if (at >= 0) list.splice(at, 1) }
+}
+
 async function waitFor(predicate, label, timeoutMs = 4000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
@@ -179,9 +185,9 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       enqueueWake: async (input) => { state.mainWakes.push(clone(input)) },
       onTurnEnd: (fn) => { state.listeners.turnEnd.push(fn); return () => {} },
       ownerInputBlocks: async (_session, turn) => { state.ownerInputCalls.push({ turn }); return clone(state.ownerWordsByTurn[turn] ?? []) },
-      registerSetup: (pluginId, fn) => { state.mainSetups.push({ pluginId, fn }); return () => {} },
-      registerTaskSetup: (pluginId, fn) => { state.taskSetups.push({ pluginId, fn }); return () => {} },
-      registerProjectSetup: (pluginId, fn) => { state.projectSetups.push({ pluginId, fn }); return () => {} },
+      registerSetup: (pluginId, fn) => { return registerIn(state.mainSetups, { pluginId, fn }) },
+      registerTaskSetup: (pluginId, fn) => { return registerIn(state.taskSetups, { pluginId, fn }) },
+      registerProjectSetup: (pluginId, fn) => { return registerIn(state.projectSetups, { pluginId, fn }) },
     },
     // Recorded so a row can offer an event to the board's interceptor as core would (PS1-WORKER B4); never answered here.
     events: { intercept: (registration, handler) => { state.intercepts.push({ registration, handler }); return () => {} }, observeTurnFinished: () => () => {} },
@@ -300,11 +306,12 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   const instance = extend(base, state)
   const listeners = []
   const effects = []
+  let published = instance
   const ctx = {
     logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
     storage: { domain: { open: async () => domain } },
     connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
-    get: (name) => (name === FISHBALL_HOST.service ? instance : undefined),
+    get: (name) => (name === FISHBALL_HOST.service ? published : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
@@ -317,7 +324,9 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   const hostEmit = (name, ...args) => { for (const item of [...listeners]) if (item.name === name) item.fn(...args) }
 
   const w = {
-    row, state, core, instance, domain, hostEmit, warnings: state.warnings,
+    row, state, core, instance, domain, hostEmit,
+    /** Core publishes next (undefined: core is gone, as when Fishball stops or reloads). */
+    provide(next) { published = next; w._mainInfo = undefined; hostEmit(FISHBALL_HOST.serviceEvent, FISHBALL_HOST.service) }, warnings: state.warnings,
     doc: () => state.doc,
     revision: () => state.doc.revision,
     writes: () => state.writes,

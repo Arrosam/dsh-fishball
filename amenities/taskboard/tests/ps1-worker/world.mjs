@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
 import { TB2A, clone, indexWorld, json, makeDoc, pid, projectRecord, taskRecord, tid } from '../tb2a/world.mjs'
 
-export { json }
+export { clone, json }
 /** The requirement's words. */
 export const W1 = Object.freeze({
   task: 'taskboard_task', ask: 'taskboard_ask_project', update: 'taskboard_update', step: 'taskboard_step', read: 'taskboard_read',
@@ -235,6 +235,9 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
       await settle()
       return taken
     },
+    /** Core goes away and comes back over the same board: the row attaches again. */
+    async leave() { base.provide(undefined); infos.clear(); taskInfos.clear(); await settle() },
+    async comeBack() { base.provide(base.instance); await settle(12) },
     /** One owner route of the page. */
     async ownerPost(route, body) {
       const fetch = base.state.routes.get('POST ' + route)
@@ -276,6 +279,29 @@ export async function procedureTask(w) {
   await w.taskTurn(id)
   await w.taskTurn(id)
   return { id, left, right, workers, later: w.task(id).procedure.stages[1].steps[0].id }
+}
+/** A new work task's arguments. */
+export const work = (extra = {}) => ({ title: next('work'), goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background', status: TB2A.status.inProgress, ...extra })
+/** The tasks core was asked to ensure a session for, in order. */
+export const ensured = (w) => w.taskCalls.ensure.map((call) => call.request.taskId)
+/** Every session id core was ever asked for, for one task (over several boots of one board). */
+export const sessionsOf = (worlds, taskId) => [...new Set(worlds.flatMap((w) => w.taskCalls.ensure.filter((c) => c.request.taskId === taskId).map((c) => c.request.sessionId)))]
+/** Holds every ensure of world w until the returned release; core's own work then runs. */
+export function holdEnsures(w) {
+  const gate = Promise.withResolvers()
+  const member = w.core.instance.taskSessions
+  const { ensure } = member
+  member.ensure = async (request) => { await gate.promise; return ensure(request) }
+  return gate.resolve
+}
+const BOARD_ROUTE = '/api/fishball-taskboard/board'
+/** leadFailure as the page's board and taskboard_read show it (undefined: absent); both must agree. */
+export async function failureOf(w, id, manager = P.own) {
+  const response = await w.state.routes.get('GET ' + BOARD_ROUTE)(new Request('http://localhost' + BOARD_ROUTE))
+  const views = [(await response.json()).tasks, accepted(await w.manage(manager, W1.read, { taskIds: [id] })).tasks].map((tasks) => tasks.find((x) => x.id === id))
+  for (const view of views) assert.ok(view, 'the task is shown')
+  assert.deepEqual(views[0].leadFailure, views[1].leadFailure, 'the board and taskboard_read agree')
+  return views[0].leadFailure
 }
 export function refused(out, code, field, label = '') {
   assert.equal(out?.ok, false, label + ' refused: ' + json(out))

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts } from './tb2a/world.mjs'
-import { P, QUESTION, T1, TARGET, W1, accepted, fixture, json, next, refused, until, world } from './ps1-worker/world.mjs'
+import { P, QUESTION, T1, TARGET, W1, accepted, ensured, failureOf, fixture, holdEnsures, json, next, refused, sessionsOf, until, work, world } from './ps1-worker/world.mjs'
 import { S04A, fakeCore, handoffOf, item as batchItem, memoryDomain, openBoard } from './s04a/world.mjs'
 import { coordinatorHarness, makeWatchInput } from './watch-slice-a/helpers.mjs'
 import { ids } from './unit/scheduler.mjs'
@@ -15,12 +15,8 @@ import { answer as answerOf } from './v4-support.mjs'
 const A = W1.action
 const S = TB2A.status
 const BLOCK = Object.freeze({ reason: 'fbtest wait', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' } })
-const work = (extra = {}) => ({ title: next('work'), goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background', status: S.inProgress, ...extra })
 const on = (t, options = {}) => world(t, { taskSessions: true, ...options })
-const ensured = (w) => w.taskCalls.ensure.map((call) => call.request.taskId)
 const unled = (w, taskIds) => taskIds.filter((id) => w.sessionOf(id) !== null)
-/** Every session id core was ever asked for, for one task (over several boots of one board). */
-const sessionsOf = (worlds, taskId) => [...new Set(worlds.flatMap((w) => w.taskCalls.ensure.filter((c) => c.request.taskId === taskId).map((c) => c.request.sessionId)))]
 
 // ---------------------------------------------------------------------------------------------------- N1
 
@@ -118,15 +114,6 @@ for (const [label, make] of Object.entries(BATCH)) {
 
 // ---------------------------------------------------------------------------------------------------- N3
 
-/** Holds every ensure of world w until the returned release; core's own work then runs. */
-function holdEnsures(w) {
-  const gate = Promise.withResolvers()
-  const member = w.core.instance.taskSessions
-  const { ensure } = member
-  member.ensure = async (request) => { await gate.promise; return ensure(request) }
-  return gate.resolve
-}
-
 test('PS1W-ON-CONC-01 the manager starts a task while its automatic creation is in flight: one reserved id, one bound session', async (t) => {
   const w = await on(t)
   const release = holdEnsures(w)
@@ -178,8 +165,8 @@ for (const [state, arrange] of Object.entries(JOURNAL)) for (const taskSessions 
     assert.deepEqual([item.state, Boolean(item.lastError), first.sessionOf(item.taskId)], [state === 'failed' ? 'reserved' : state, state === 'failed', bound ? item.sessionId : null], 'precondition: ' + json(item))
     const second = await world(t, { doc: first.doc(), taskSessions })
     await second.settle(12)
-    assert.equal(second.sessionOf(item.taskId), bound || taskSessions ? item.sessionId : null, 'after the restart')
-    if (!taskSessions) assert.deepEqual(ensured(second), [], 'off: an automatic handoff is not recovered')
+    assert.equal(second.sessionOf(item.taskId), bound || (taskSessions && state !== 'failed') ? item.sessionId : null, 'after the restart')
+    if (!taskSessions || state === 'failed') assert.deepEqual(ensured(second), [], 'neither an automatic handoff while off nor a recorded failure is run again')
     const out = accepted(await second.act(P.own, A.start, { taskId: item.taskId }))
     assert.equal(out.session.sessionId, item.sessionId)
     assert.equal(second.sessionOf(item.taskId), item.sessionId)
@@ -192,16 +179,6 @@ for (const [state, arrange] of Object.entries(JOURNAL)) for (const taskSessions 
 }
 
 // ---------------------------------------------------------------------------------------------------- N4
-
-const ROUTE = '/api/fishball-taskboard/board'
-/** leadFailure as the page's board and taskboard_read show it (undefined: absent); both must agree. */
-async function failureOf(w, id, manager = P.own) {
-  const response = await w.state.routes.get('GET ' + ROUTE)(new Request('http://localhost' + ROUTE))
-  const views = [(await response.json()).tasks, accepted(await w.manage(manager, W1.read, { taskIds: [id] })).tasks].map((tasks) => tasks.find((x) => x.id === id))
-  for (const view of views) assert.ok(view, 'the task is shown')
-  assert.deepEqual(views[0].leadFailure, views[1].leadFailure, 'the board and taskboard_read agree')
-  return views[0].leadFailure
-}
 
 for (const [label, manager] of [['a Project', P.own], ['main', P.default]]) {
   test('PS1W-LEAD-ST-01 a failed automatic start of ' + label + '\'s task is on its view as leadFailure {kind start, code}; each retry by the manager uses the same reserved id, a failing one shows its own code, a successful one clears it', async (t) => {

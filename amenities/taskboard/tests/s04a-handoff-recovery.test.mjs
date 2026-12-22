@@ -29,7 +29,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { until } from 'fishball-test-helpers/wait'
-import { S04A, expectedBrief, fakeCore, handoffOf, item, json, memoryDomain, openBoard, reservedSessionId } from './s04a/world.mjs'
+import { S04A, expectedBrief, fakeCore, handoffOf, item, json, memoryDomain, openBoard, reservedSessionId, cutBatch } from './s04a/world.mjs'
 
 const BUDGET = Object.freeze({ untilMs: 5_000, pollMs: 10 })
 const R = Object.freeze({ one: 'fbtest-s04a-request-one', two: 'fbtest-s04a-request-two', three: 'fbtest-s04a-request-three' })
@@ -331,18 +331,16 @@ test('S04a-4 partial progress in one batch: after a stop only the incomplete ite
   const core1 = fakeCore()
   core1.setPlan((request) => request.position === 0
     ? { admitted: true, briefAdmitted: true }
-    : { bind: false, reject: { code: 'fbtest-s04a-down' } })
+    : { wait: new Promise(() => {}) })
   const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('partial a'), item('partial b')]
-  const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
-  assert.equal(added.ok, true, 'precondition: add: ' + json(added))
+  const added = await cutBatch(first.doc, R.one, () => first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one }), [S04A.state.admitted, S04A.state.reserved])
   const [cardA, cardB] = added.created
   assert.equal(cardA.handoff.ok, true, 'precondition: A handed off: ' + json(cardA.handoff))
-  assert.deepEqual(cardB.handoff, { ok: false, code: 'fbtest-s04a-down' }, 'precondition: B failed')
   const before = JSON.parse(json(first.doc()))
   const recordBefore = handoffOf(before, R.one)
   assert.deepEqual(recordBefore.items.map((entry) => entry.state), [S04A.state.admitted, S04A.state.reserved], 'precondition: different progress')
-  assert.equal(recordBefore.items[1].lastError, 'fbtest-s04a-down', 'B remembers its failure')
+  assert.equal(recordBefore.items[1].lastError, undefined, 'B was interrupted, not refused (a refusal waits: ps1-worker-start-failure)')
   const admittedAtA = recordBefore.items[0].admittedAt
   const core2 = fakeCore()
   core2.setPlan((request) => {
@@ -384,15 +382,13 @@ test('S04a-4 two incomplete items at different progress: recovery attempts each 
   const core1 = fakeCore()
   core1.setPlan((request) => request.position === 0
     ? { admitted: false }
-    : { reject: { code: 'fbtest-s04a-late', afterBind: true } })
+    : { cutAfterBind: true })
   const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('gap a'), item('gap b')]
-  const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
-  assert.equal(added.ok, true, 'precondition: add: ' + json(added))
+  const added = await cutBatch(first.doc, R.one, () => first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one }), [S04A.state.queued, S04A.state.bound])
   const before = JSON.parse(json(first.doc()))
   const recordBefore = handoffOf(before, R.one)
-  assert.deepEqual(recordBefore.items.map((entry) => entry.state), [S04A.state.queued, S04A.state.bound], 'precondition: queued vs bound-and-failed')
-  assert.equal(recordBefore.items[1].lastError, 'fbtest-s04a-late', 'B remembers the late failure')
+  assert.deepEqual(recordBefore.items.map((entry) => entry.state), [S04A.state.queued, S04A.state.bound], 'precondition: queued vs bound and cut')
   const core2 = fakeCore()
   core2.setPlan((request) => ({ admitted: true, briefAdmitted: request.position === 0 }))
   const cold = await openBoard(t, domain, core2, undefined, { taskSessions: true })
@@ -423,11 +419,10 @@ test('S04a-RECOVER-1 service.recoverHandoffs() continues only incomplete journal
   const core1 = fakeCore()
   core1.setPlan((request) => request.position === 0
     ? { admitted: true, briefAdmitted: true }
-    : { bind: false, reject: { code: 'fbtest-s04a-down' } })
+    : { wait: new Promise(() => {}) })
   const first = await openBoard(t, domain, core1, undefined, { taskSessions: true })
   const items = [item('recover a'), item('recover b')]
-  const added = await first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one })
-  assert.equal(added.ok, true, 'precondition: add: ' + json(added))
+  const added = await cutBatch(first.doc, R.one, () => first.service.add({ tasks: items.map((entry) => entry.task) }, [], { requestId: R.one }), [S04A.state.admitted, S04A.state.reserved])
   const before = JSON.parse(json(first.doc()))
   const recordBefore = handoffOf(before, R.one)
   const core2 = fakeCore()

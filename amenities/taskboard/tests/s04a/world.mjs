@@ -6,6 +6,7 @@
  * wait), simulating core's calls into the board port without restating core's evidence rules. No production source is
  * read beyond the package's public store/service exports the existing v4 service rows use.
  */
+import { until } from 'fishball-test-helpers/wait'
 import { openStore, emptyDoc } from '../../src/store.js'
 import { createService } from '../../src/service.js'
 import { TASK_OWNER_LINE } from '../work-brief.mjs'
@@ -37,6 +38,7 @@ export function reservedSessionId(requestId, position) {
  * Core's taskSessions boundary double. `plan(request)` returns what this ensure attempt does:
  *   wait?: Promise            awaited before anything (a held / interrupted attempt)
  *   reject?: {code, afterBind?} reject (optionally after binding the card through the board port)
+ *   cutAfterBind?: boolean    bind the card, then never answer (the host stopped there)
  *   bind?: boolean            call the board port's bindTaskSession first (default true)
  *   admitted?: boolean        answer {admitted:true, state:'admitted'} instead of queued
  *   briefAdmitted?: boolean   call the board port's briefAdmitted once bound (as core does when it observes the brief)
@@ -66,6 +68,7 @@ export function fakeCore() {
           call.bound = clone(bound)
           state.binds.push({ taskId: request.taskId, taskSessionId: request.sessionId, answer: clone(bound) })
           if (bound?.ok !== true) throw Object.assign(new Error('fbtest s04a bind refused'), { code: bound?.code })
+          if (spec.cutAfterBind) await new Promise(() => {})
           if (spec.reject?.afterBind) throw Object.assign(new Error('fbtest s04a ensure rejected'), { code: spec.reject.code })
           if (spec.briefAdmitted) {
             call.briefAdmitted = clone(await state.port.briefAdmitted({
@@ -125,6 +128,18 @@ export function expectedBrief(card) {
   const text = (value) => ({ type: 'text', text: value })
   const head = 'Fishball task ' + card.id + ': ' + card.title + '\n\nGoal:\n' + card.goal + '\n\nAcceptance criteria:\n' + card.criteria + '\n\nBackground:\n' + card.background
   return card.ownerWords?.length ? [text(head), text(TASK_OWNER_LINE), ...card.ownerWords] : [text(head)]
+}
+
+/**
+ * A batch add (started by `add`) cut by a stop: waits until its journal items reach `states`, never for its answer.
+ * Answers the cards as the call would have named them once every item is handed off.
+ */
+export async function cutBatch(doc, requestId, add, states) {
+  add().catch(() => {})
+  const reached = () => json(handoffOf(doc(), requestId)?.items.map((entry) => entry.state)) === json(states)
+  if (!await until(reached, 5_000, 10)) throw new Error('fbtest s04a: the batch never reached ' + json(states) + ': ' + json(handoffOf(doc(), requestId)))
+  const record = handoffOf(doc(), requestId)
+  return { ok: true, created: record.created.map((card, i) => ({ ...clone(card), handoff: { ok: true, taskSessionId: record.items[i].sessionId } })) }
 }
 
 /** The handoff record of `requestId` in a stored board document. */

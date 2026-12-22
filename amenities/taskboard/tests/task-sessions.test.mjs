@@ -169,9 +169,10 @@ test('CANCEL-OFF-RECOVERY setting-off recoverHandoffs is a no-op even for an inc
 
 test('CANCEL-OPTIN-RECOVERY opt-in recovery retries the incomplete journal item through ensure with its original reserved session and binds the card', async (t) => {
   const enabled = await indexWorld(t, { config: { taskSessions: true } })
-  enabled.planTaskEnsure(() => ({ reject: 'fbtest-opt-recovery-incomplete' }))
-  const added = await enabled.callMain(T.add, { tasks: [validTask('incomplete opt in')] }, { callId: 'call-opt-earlier' })
-  assert.equal(added?.ok, true, 'precondition: enabled add committed cards: ' + json(added))
+  // The first boot stopped before core answered: an interruption, not a recorded failure (which waits for its manager).
+  enabled.core.instance.taskSessions.ensure = () => new Promise(() => {})
+  enabled.callMain(T.add, { tasks: [validTask('incomplete opt in')] }, { callId: 'call-opt-earlier' })
+  await until(() => enabled.doc().handoffs?.length === 1, 3_000, 10)
   const earlier = enabled.doc()
   const item = earlier.handoffs[0].items[0]
   assert.equal(item.state, 'reserved', 'precondition: incomplete journal item')
