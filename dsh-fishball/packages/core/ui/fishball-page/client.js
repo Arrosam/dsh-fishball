@@ -380,6 +380,8 @@ window.__ModuleLoader__.load({
         bodyColor: 'var(--dsw-alias-label-primary)',
       }),
       settings: 'fishball-core',
+      /** DSH's ConfigFormSnapshot `status` before its first answer. */
+      formLoading: 'loading',
       iconAttr: 'data-fishball-main-icon',
       themeVar: '--fishball-theme',
       avatarVar: Object.freeze({ light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark' }),
@@ -995,10 +997,11 @@ window.__ModuleLoader__.load({
         `${root} ${message}::after{content:"Fishball";position:absolute;top:0;left:36px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         `${root} ${PAGE.main} ${OWNER.row} [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}`,
         `${root} ${avatarOf}{content:"";position:absolute;left:2px;top:22px;width:24px;height:24px}`,
-        // Fishball's fish (task views, and any view before the look is published), its eye the theme
-        // colour (DRAWN.eyeVar, syncAppearance), else magenta.
+        // Fishball's fish (task views), its eye the theme colour (DRAWN.eyeVar, syncAppearance), else magenta.
         `${root} ${avatarOf}{background:var(${DRAWN.eyeVar},${fishEye}) center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
-        // The main conversation: the main session's appearance tile, a picture of its own (no mask), by DSH's palette.
+        // The main conversation: the main session's appearance tile, a picture of its own (no mask), by DSH's palette;
+        // nothing until the look is published (mountAppearance).
+        `${root}[${PAGE.mainView}]:not([${AVATAR.iconAttr}]) ${avatarOf}{background:none}`,
         `${root}[${PAGE.mainView}][${AVATAR.iconAttr}] ${avatarOf}{background:var(${AVATAR.avatarVar.light}) center/contain no-repeat;-webkit-mask:none;mask:none}`,
         `${root}[${PAGE.mainView}][${AVATAR.iconAttr}] ${DRAWN_ICON.dark} ${avatarOf}{background-image:var(${AVATAR.avatarVar.dark})}`,
         `${root} ${message}>[data-slot="conversation.chat.node"]>*{padding:8px 14px;border-radius:var(--dsw-radius-xs) var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-xl);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);min-width:0}`,
@@ -1281,13 +1284,24 @@ window.__ModuleLoader__.load({
     /**
      * Keeps `appearance` (a cell of `{look, drawn}`) on the main session's look: its chosen icon and theme colour in
      * core's settings form (followed live) over main's drawing, the candidate (`mainIcon`, a cell), and publishes it
-     * on <html> (syncAppearance) until disposed. A form that is missing, or a namespace the Host does not serve,
-     * reads as nothing saved, so a DSH without core's row still shows Fishball's fish in magenta.
+     * on <html> (syncAppearance) until disposed. The cell stays null until the settings have answered, so a refresh
+     * never shows the default look before the saved one. A form that is missing, a namespace the Host does not serve
+     * and a settings read that failed all read as nothing saved, so the page still shows Fishball's fish in magenta.
      */
     function mountAppearance(ctx, mainIcon, appearance) {
       let form
-      try { form = ctx.configForms?.get?.(AVATAR.settings) } catch { form = undefined }
+      let settings
+      try {
+        form = ctx.configForms?.get?.(AVATAR.settings)
+        settings = ctx.configForms?.describe?.()
+      } catch { form = undefined }
+      // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
+      const waiting = () => {
+        const read = settings?.getSnapshot?.()
+        return form?.getSnapshot?.()?.status === AVATAR.formLoading && read !== undefined && read.view === undefined && read.error === null
+      }
       const sync = () => {
+        if (appearance.get() === null && waiting()) return
         const drawn = mainIcon.get()
         const look = appearanceLookOf(appearanceChoiceOf(form?.getSnapshot?.()?.value, drawn), drawn)
         const current = appearance.get()
@@ -1296,7 +1310,8 @@ window.__ModuleLoader__.load({
         syncAppearance(document.documentElement, look, drawn)
       }
       sync()
-      const stops = [typeof form?.subscribe === 'function' ? form.subscribe(sync) : () => {}, mainIcon.subscribe(sync)]
+      const follow = (source) => (typeof source?.subscribe === 'function' ? source.subscribe(sync) : () => {})
+      const stops = [follow(form), follow(settings), mainIcon.subscribe(sync)]
       return () => {
         for (const stop of stops) stop()
         syncAppearance(document.documentElement, null)
@@ -3467,7 +3482,7 @@ window.__ModuleLoader__.load({
           const answered = useCell(session.answered)
           const state = useCell(gate)
           const narrow = useNarrow()
-          const { look, drawn } = useCell(appearance)
+          const shown = useCell(appearance)
           const settled = useCell(statusLoad.settled)
           const box = React.useRef(null)
           const status = navStatus(text, { starting: !answered, unavailable: sessionUnavailable({ lookupFailed, selectFailed, assigned }), gate: state })
@@ -3494,8 +3509,9 @@ window.__ModuleLoader__.load({
             h(SessionRow, {
               wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
               // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
-              navIcon: look.icon,
-              icon: h(AppearanceTile, { look, drawn }), meta: status === null ? rowMeta(text, at, now) : null,
+              navIcon: shown?.look.icon,
+              // Its seat stays empty, at its size, until the settings have answered (mountAppearance).
+              icon: shown ? h(AppearanceTile, shown) : h('span', { style: { width: MAIN_APPEARANCE.tilePx, height: MAIN_APPEARANCE.tilePx } }), meta: status === null ? rowMeta(text, at, now) : null,
               onClick: () => session.back(),
             }),
             status === null ? null : h(React.Fragment, null,

@@ -28,12 +28,12 @@ import { ICON } from '../project-icon/constants.mjs'
 import { COLOR_KEYS, DEEPSEEK_HEX, DRAWING, FISH_EYE, HOOK, ICONS, PALETTE, SCHEMES, SIZE, accentOf, dataText, holds, stored, tileOf } from './constants.mjs'
 
 const show = (v) => JSON.stringify(v)
-const VARS = Object.freeze(Object.values(HOOK.vars))
-const TASK = Object.freeze({ taskId: 't_fbtest_appearance', sessionId: 'session-fbtest-appearance-task' })
-const MAIN_VIEW_HOOK = 'data-fishball-main-view'
-const PROJECT_VIEW_HOOK = 'data-fishball-project-view'
+export const VARS = Object.freeze(Object.values(HOOK.vars))
+export const TASK = Object.freeze({ taskId: 't_fbtest_appearance', sessionId: 'session-fbtest-appearance-task' })
+export const MAIN_VIEW_HOOK = 'data-fishball-main-view'
+export const PROJECT_VIEW_HOOK = 'data-fishball-project-view'
 const READY_HOOK = 'data-fishball-session'
-const nodesOf = (node) => findAll([node], () => true)
+export const nodesOf = (node) => findAll([node], () => true)
 
 /** The <html> hooks of the shown look: icon key, theme colour, eye and both avatar tiles. */
 function assertRoot(p, { icon, color }, why) {
@@ -64,10 +64,10 @@ function assertRow(p, { icon, color }, why) {
   assert.deepEqual(nodes.filter((n) => n.props['data-primitive'] === DSH_MARK.primitive), [], why + ': DSH\'s mark drawn')
   if (icon === 'fishball') assert.deepEqual(nodes.filter((n) => n.tag === 'path' && n.props.d === FISH_EYE).map((n) => String(n.props.fill).toLowerCase()), [accentOf(color)], why + ': the main row\'s fish eye')
 }
-const assertLook = (p, look, why) => { assertRoot(p, look, why); assertRow(p, look, why) }
+export const assertLook = (p, look, why) => { assertRoot(p, look, why); assertRow(p, look, why) }
 /** The built-in Project icons; each is the main appearance preset of the same name (one shared path, 2026-12-22). */
 const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
-const pathOf = (icon) => MAIN_APPEARANCE.glyphs[icon][0].attrs.d
+export const pathOf = (icon) => MAIN_APPEARANCE.glyphs[icon][0].attrs.d
 /** Waits for the main view, then opens TASK's conversation. */
 async function openTask(p) {
   assert.ok(await until(async () => { await p.page.settle(); return typeof p.view()?.openTask === 'function' && p.html.hasAttribute(MAIN_VIEW_HOOK) }, 1500, 10), 'main view not ready')
@@ -77,16 +77,33 @@ async function openTask(p) {
   assert.equal(p.html.hasAttribute(READY_HOOK), true, 'task view not ready')
 }
 /** The Fishball reply row's computed ::before in the shown view. */
-const avatarOf = async (p, scheme) => (await measureRows(p.rootState(), p.page.styles(), scheme === 'dark')).reply.before
+export const avatarOf = async (p, scheme) => (await measureRows(p.rootState(), p.page.styles(), scheme === 'dark')).reply.before
 /** The avatar is an unmasked tile picture with `tile`'s surface and ink, holding `drawn` (SVG text). */
-function assertTileAvatar(before, tile, drawn, why) {
+export function assertTileAvatar(before, tile, drawn, why) {
   assert.equal(before.mask, 'none', why + ': the tile is masked')
   const svg = before.backgroundSvg ?? ''
   assert.ok(holds(svg, tile.surface) && holds(svg, tile.ink), why + ': not the tile ' + show(tile) + ': ' + show(before))
   assert.ok(svg.includes(drawn), why + ': the tile does not draw ' + drawn + ': ' + svg)
 }
+/** ICON.colored()'s one shape, as SVG text. */
+const CIRCLE = '<circle'
+const PROJECT_DRAWING = ICON.colored('amber', 7)
+/** Each view but main: how to open it, its <html> marker (none for a task) and what its avatar is. */
+export const OTHER_VIEWS = [
+  ['Project, built-in icon', (p) => openProject(p, { icon: 'flag' }), PROJECT_VIEW_HOOK, (before, scheme, why) => {
+    assert.ok(before.maskSvg?.includes(pathOf('flag')), why + ': not the Project\'s flag: ' + show(before))
+    assert.equal(before.backgroundImage, 'none', why + ': a picture painted into the Project\'s icon')
+  }],
+  ['Project, own drawing', (p) => openProject(p, { icon: 'flag', ...PROJECT_DRAWING }), PROJECT_VIEW_HOOK, (before, scheme, why) => assertTileAvatar(before, PALETTE.amber[scheme], CIRCLE, why)],
+  ['task', openTask, null, (before, scheme, why) => {
+    assert.ok(before.maskSvg?.includes(AVATAR.fish.body), why + ': not the fish: ' + show(before))
+    assert.ok(before.backgroundSvg?.includes(FISH_EYE), why + ': no fish eye: ' + show(before))
+    // The eye alone, never a tile behind it. Its colour is --fishball-fish-eye (MA-PAGE-ST-04), not this row's.
+    assert.equal(before.backgroundSvg.includes(AVATAR.fish.body), false, why + ': a whole tile painted into the fish')
+  }],
+]
 /** Everything main's look put on <html>. */
-const rootSnapshot = (p) => ({ icon: p.html.getAttribute(HOOK.mainIcon), vars: VARS.map((name) => p.rootVar(name)) })
+export const rootSnapshot = (p) => ({ icon: p.html.getAttribute(HOOK.mainIcon), vars: VARS.map((name) => p.rootVar(name)) })
 
 export function registerPageAppearanceCases() {
   // ================================================================ EP: each icon, each colour
@@ -136,28 +153,12 @@ export function registerPageAppearanceCases() {
   }
 
   // ================================================================ DT: the reply avatar, view × scheme × saved appearance (browser)
-  // The circle is ICON.colored()'s one shape; the fish is AVATAR.fish. Project icon and colours differ from every saved look.
-  const CIRCLE = '<circle'
+  // The fish is AVATAR.fish. The Project's icon and colours (OTHER_VIEWS) differ from every saved look.
   const SAVED = [
     ['{rocket, violet}', { settings: stored('rocket', 'violet') }, 'violet', pathOf('rocket')],
     ['{chat, #0AF}', { settings: stored('chat', '#0AF') }, '#0AF', MAIN_APPEARANCE.glyphs.chat[0].attrs.d],
     ['{drawing, leaf}, a drawing', { settings: stored(DRAWING, 'leaf'), mainIcon: ICON.colored('mint', 1) }, 'leaf', CIRCLE],
     ['{drawing, leaf}, no drawing', { settings: stored(DRAWING, 'leaf'), mainIcon: null }, 'leaf', AVATAR.fish.body],
-  ]
-  const PROJECT_DRAWING = ICON.colored('amber', 7)
-  /** Each view but main: how to open it, its <html> marker (none for a task) and what its avatar is. */
-  const OTHER_VIEWS = [
-    ['Project, built-in icon', (p) => openProject(p, { icon: 'flag' }), PROJECT_VIEW_HOOK, (before, scheme, why) => {
-      assert.ok(before.maskSvg?.includes(pathOf('flag')), why + ': not the Project\'s flag: ' + show(before))
-      assert.equal(before.backgroundImage, 'none', why + ': a picture painted into the Project\'s icon')
-    }],
-    ['Project, own drawing', (p) => openProject(p, { icon: 'flag', ...PROJECT_DRAWING }), PROJECT_VIEW_HOOK, (before, scheme, why) => assertTileAvatar(before, PALETTE.amber[scheme], CIRCLE, why)],
-    ['task', openTask, null, (before, scheme, why) => {
-      assert.ok(before.maskSvg?.includes(AVATAR.fish.body), why + ': not the fish: ' + show(before))
-      assert.ok(before.backgroundSvg?.includes(FISH_EYE), why + ': no fish eye: ' + show(before))
-      // The eye alone, never a tile behind it. Its colour is --fishball-fish-eye (MA-PAGE-ST-04), not this row's.
-      assert.equal(before.backgroundSvg.includes(AVATAR.fish.body), false, why + ': a whole tile painted into the fish')
-    }],
   ]
   const viewRow = (scheme, view, saved, title, fn) => caseTest('MA-PAGE-DT-02', [view, scheme, saved].join(', '), title, async (c) => {
     if (!hasChrome()) { c.skip('no Chromium binary'); return }

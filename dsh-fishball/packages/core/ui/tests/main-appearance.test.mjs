@@ -3,7 +3,9 @@
 import { registerModelCases } from './main-appearance/model.mjs'
 import { registerBrandAppearanceCases } from './main-appearance/brand.mjs'
 import { registerPageAppearanceCases } from './main-appearance/page.mjs'
+import { registerUnansweredCases } from './main-appearance/unanswered.mjs'
 
 registerModelCases()
 registerBrandAppearanceCases()
 registerPageAppearanceCases()
+registerUnansweredCases()

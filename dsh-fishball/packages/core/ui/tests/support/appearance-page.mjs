@@ -60,6 +60,35 @@ function pageStream() {
     get count() { return subscribers.size },
   }
 }
+/**
+ * DSH's settings read behind core's form, not answered yet (dsh-client-ui-settings settings-mirror.ts, config-form.ts,
+ * 0.3.0-rc.2): the form stays 'loading' until the read holds a view; a read that fails leaves it so and shows only in
+ * `describe()`. `forms(native)` is appearancePage's `forms` option; `describe: false` gives one
+ * without that method, as an older face.
+ */
+export function settingsRead({ describe = true } = {}) {
+  const mirror = store({ status: 'loading', view: undefined, error: null })
+  const form = store({ status: 'loading', value: undefined, base: undefined, user: undefined, revision: undefined, writable: false })
+  // The form derives from the read before any later listener hears of it, as DSH's does (it subscribes when made).
+  mirror.subscribe(() => {
+    const { view } = mirror.getSnapshot()
+    if (view === undefined) return
+    const row = view.namespaces.find((one) => one.ns === NS)
+    if (row === undefined) form.set({ ...form.getSnapshot(), status: 'unavailable', writable: true })
+    // A section the form cannot decode keeps its last status and value.
+    else if (row.value !== null) form.set({ status: AVATAR.form.ready, value: row.value, base: {}, user: row.value, revision: row.revision, writable: true })
+  })
+  const answer = (namespaces) => mirror.set({ status: 'ready', view: { namespaces, writable: true, hasDocument: true }, error: null })
+  return {
+    form, mirror,
+    forms: (native) => ({ get: (id) => (id === NS ? form : native.get(id)), ...(describe ? { describe: () => mirror } : {}) }),
+    /** The Host answers with core's section `value` (null: one the form cannot decode). */
+    answer: (value) => answer([{ ns: NS, value, revision: AVATAR.form.revision }]),
+    /** The Host answers, but serves no core namespace. */
+    unserved: () => answer([]),
+    fail: () => mirror.set({ status: 'idle', view: undefined, error: 'fbtest: settings read failed' }),
+  }
+}
 /** A strip frame with main's candidate. */
 export const stripFrame = (mainIcon) => ({ on: true, mainIcon })
 /** PROJECT's synced board record (name, built-in icon, no drawn-icon fields unless given). */
@@ -78,14 +107,16 @@ export const taskboardFrame = (projects) => ({ managerSessionId: MAIN, board: { 
 /**
  * One Fishball page. Options: `settings` core's form value (undefined: a served form with no value yet), `mainIcon`
  * the first strip frame's candidate (no strip frame when undefined), `sessions` more listed session ids (a task
- * session), `wide` the Project sessions list's owner prop, `projects` a first taskboard frame's Project records.
+ * session), `wide` the Project sessions list's owner prop, `projects` a first taskboard frame's Project records,
+ * `forms(native)` the page's whole `configForms` instead of the served form (settingsRead().forms, or a broken face).
  */
-export async function appearancePage(t, { settings = {}, mainIcon, sessions = [], wide = true, projects } = {}) {
+export async function appearancePage(t, { settings = {}, mainIcon, sessions = [], wide = true, projects, forms } = {}) {
   const stream = pageStream()
   if (mainIcon !== undefined) stream.deliver(TOPIC.strip, stripFrame(mainIcon))
   if (projects !== undefined) stream.deliver(TOPIC.taskboard, taskboardFrame(projects))
   const rootStyle = inlineStyle()
   const writes = new Set()
+  const published = []
   const provided = new Map()
   const current = store({ key: null })
   const snap = (value) => ({ status: AVATAR.form.ready, value, revision: AVATAR.form.revision, writable: true })
@@ -97,8 +128,12 @@ export async function appearancePage(t, { settings = {}, mainIcon, sessions = []
     prepare(sandbox, ctx) {
       sandbox.document.documentElement.style = rootStyle
       recordWrites(sandbox.document.documentElement, writes)
+      for (const [target, method] of [[sandbox.document.documentElement, 'setAttribute'], [rootStyle, 'setProperty']]) {
+        const own = target[method].bind(target)
+        target[method] = (name, value, ...rest) => { published.push([name, value]); return own(name, value, ...rest) }
+      }
       const native = ctx.configForms
-      ctx.configForms = { get: (id) => (id === NS ? form : native.get(id)) }
+      ctx.configForms = forms ? forms(native) : { get: (id) => (id === NS ? form : native.get(id)) }
       // A Cordis client context's inject: the callback runs on a scope where the service is present.
       ctx.inject = (names, fn) => {
         const effects = []
@@ -133,6 +168,8 @@ export async function appearancePage(t, { settings = {}, mainIcon, sessions = []
     view: () => provided.get(VIEW_SERVICE),
     /** Every attribute name the page ever wrote on <html>. */
     htmlWrites: () => [...writes],
+    /** Every [name, value] the page ever set on <html> (attributes and inline custom properties), in order. */
+    published: (name) => published.filter(([one]) => one === name).map(([, value]) => value),
     /** <html>'s written attributes and inline style, for a document laid out in a browser (brand/avatar.mjs measureRows). */
     rootState: () => ({ attrs: [...writes].filter((n) => html.hasAttribute(n)).map((n) => [n, html.getAttribute(n)]), style: rootStyle.cssText }),
     styleValues: () => [...rootStyle.values.values()],
