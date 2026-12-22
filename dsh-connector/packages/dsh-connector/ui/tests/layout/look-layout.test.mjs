@@ -12,7 +12,10 @@
  * - LOOK-LAYOUT-DT-04 (window x scheme): the hosted and a quick access window's header draw their own tile at 18 px.
  * - LOOK-LAYOUT-ST-01: with an older, offline hosted entry first in the list, the hosted row and its open window keep
  *   their name and tile while the hosted Fishball is away and when it is back.
- * Everything changes live: one page load per row.
+ * - LOOK-LAYOUT-ST-02 (scheme and sidebar width; the owner, 2026-12-23): the page is refreshed. Until the snapshot stream
+ *   answers (its requests fail, so the browser itself retries) the row and the open window's header hold an empty seat of
+ *   the icon's size; then the look comes in, nothing moves, and no other icon was ever in the document.
+ * All but the refresh changes live: one page load per row.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -24,6 +27,7 @@ import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
 import { sleep } from 'dsh-connector-test-helpers/wait'
 import { K1 } from '../../../tests/sidebar/constants.mjs'
+import { SURFACE } from '../../../tests/ui/constants.mjs'
 import { agent, comeBack, eventually, leave, snapshot } from '../../../tests/sidebar/steps.mjs'
 import { LOOK, SCHEMES, accentOf, assertAccent, assertPaint, drawn, lookOf, paintOf, preset } from '../../../tests/ui/appearance-support.mjs'
 import { CHROME, PX } from './constants.mjs'
@@ -173,6 +177,69 @@ forEachVersion((sdk) => {
       assert.equal(await page.tab.call(ROW, SEAT.older), null, what + ': the older entry has a row')
     }
   })
+
+  /** Page-side: the window's title (its header's first text) and the mark before it. */
+  const TITLE = `const titleOf = (head) => [...(head?.querySelectorAll('*') ?? [])].find((e) => !e.children.length && e.textContent.trim())`
+  /** Page-side, before the page's own scripts: every distinct mark the sidebar row and the header ever hold, as the DOM changes. */
+  const RECORD = `(() => {
+    ${TITLE}
+    const marks = window.__fbtestMarks = { row: [], header: [] }
+    const of = (root) => { const all = [root, ...root.querySelectorAll('*')], look = all.find((e) => e.hasAttribute('${SEAT.look}')); return look ? look.getAttribute('${SEAT.look}') : all.some((e) => e.matches('svg, path')) ? 'another icon' : 'empty' }
+    const note = (key, root) => { if (!root) return; const mark = of(root); if (marks[key].at(-1) !== mark) marks[key].push(mark) }
+    new MutationObserver(() => {
+      note('row', document.querySelector('nav [data-fishball-mark]')?.closest('[data-slot-item]'))
+      note('header', titleOf(document.querySelector('[data-fishball-embed] header'))?.previousElementSibling)
+    }).observe(document, { childList: true, subtree: true, attributes: true })
+  })()`
+  /** Page-side: the row's and the header's seat (the empty one's own box, or the tile) and what stands beside each. */
+  const SEATS = `() => {
+    ${TITLE}
+    const box = (el) => { const b = el.getBoundingClientRect(); return { left: b.left, top: b.top, width: b.width, height: b.height } }
+    const start = (el) => el ? { left: box(el).left, top: box(el).top } : null
+    const slot = document.querySelector('nav [data-fishball-mark]')?.closest('[data-slot-item]')
+    const head = document.querySelector('[data-fishball-embed] header')
+    if (!slot || !head) return null
+    /** The seat: the outermost boxed element of the mark. */
+    const name = titleOf(head), mark = name.previousElementSibling
+    const seatOf = (root) => [root, ...root.querySelectorAll('*')].find((e) => e.getBoundingClientRect().width > 0)
+    const button = slot.closest('button'), title = [...button.querySelectorAll('span')].find((e) => e.textContent && !e.children.length)
+    return {
+      row: { seat: box(seatOf(slot)), button: box(button), title: start(title), background: getComputedStyle(seatOf(slot)).backgroundColor, icons: slot.querySelectorAll('svg, path').length },
+      header: { seat: box(seatOf(mark)), box: box(head), title: start(name), icons: [mark, ...mark.querySelectorAll('*')].filter((e) => e.matches('svg, path')).length },
+    }
+  }`
+  for (const [scheme, collapsed] of [['light', false], ['dark', true]]) {
+    const size = collapsed ? SEAT.collapsed : SEAT.expanded
+    rowOf(sdk, 'LOOK-LAYOUT-ST-02', scheme + ', ' + size + 'px', `${scheme}, sidebar ${collapsed ? 'collapsed' : 'expanded'}: the page refreshed, the stream not answering yet → empty seats of ${size} px (row) and ${SEAT.header} px (header) → it answers → the look in the same place; no other icon at any time`, async (t) => {
+      const page = await lookPage(t, sdk, scheme)
+      const args = preset('rocket', 'violet')
+      await page.send('hosted', args)
+      const { tab } = page
+      const collapse = `(() => { const b = [...document.querySelectorAll('button')].find((e) => e.getAttribute('aria-label') === '${SEAT.collapse}'); b?.click(); return Boolean(b) })()`
+      await tab.beforeLoad(RECORD)
+      await tab.block(['*' + SURFACE.routes.events[1] + '*'])
+      await tab.navigate(await tab.evaluate('location.href'))
+      assert.ok(await eventually(() => tab.evaluate(`Boolean(window.__fbtestMarks && document.querySelector('nav [data-fishball-mark]'))`).catch(() => false)), 'no hosted row after the refresh')
+      if (collapsed) await tab.evaluate(collapse)
+      await sleep(CHROME.settleMs)
+      await tab.evaluate(`document.querySelector('nav [data-fishball-mark]').closest('button').click()`)
+      assert.ok(await eventually(() => tab.call(SEATS)), 'no hosted window header')
+      await sleep(CHROME.settleMs)
+      const waiting = await tab.call(SEATS)
+      assert.deepEqual([waiting.row.icons, waiting.header.icons], [0, 0], 'an icon before the first snapshot')
+      assert.equal(waiting.row.background, 'rgba(0, 0, 0, 0)', 'the empty seat is painted')
+      for (const [what, seat, want] of [['row', waiting.row.seat, size], ['header', waiting.header.seat, SEAT.header]]) assert.deepEqual([seat.width, seat.height], [want, want], what + ': the empty seat')
+      await tab.block([])
+      assert.ok(await eventually(async () => (await tab.evaluate('window.__fbtestMarks')).header.length > 1), 'the stream never came back')
+      await sleep(CHROME.settleMs)
+      const now = await tab.call(SEATS)
+      assert.deepEqual([now.row.seat, now.row.button, now.row.title], [waiting.row.seat, waiting.row.button, waiting.row.title], 'the row moved')
+      assert.deepEqual([now.header.seat, now.header.box, now.header.title], [waiting.header.seat, waiting.header.box, waiting.header.title], 'the header moved')
+      assertTile((await page.row('hosted')).tile, args.appearance, size, scheme, 'row')
+      assertTile(await page.header(), args.appearance, SEAT.header, scheme, 'header')
+      assert.deepEqual(await tab.evaluate('window.__fbtestMarks'), { row: ['empty', 'rocket'], header: ['empty', 'rocket'] }, 'every mark in the document')
+    })
+  }
 
   for (const scheme of SCHEMES) {
     rowOf(sdk, 'LOOK-LAYOUT-DT-01', scheme, scheme + ': ' + LOOKS.length + ' looks on the hosted and both quick access rows, sidebar expanded (16 px) and collapsed (18 px): size, seat, glyph, surface, ink and eye', async (t) => {

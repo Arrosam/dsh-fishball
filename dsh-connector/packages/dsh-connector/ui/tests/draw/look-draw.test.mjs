@@ -4,8 +4,9 @@
  *   data-fishball-agent-look="<icon>" and data-fishball-agent-accent="<#rrggbb>" on the hosted row, on every quick
  *   access row and in their window headers, Open Fishball with the row hidden included; keyed by principal only, never
  *   by name, URL or position. On the sidebar it keeps the mark hook, the important wag, the light's dot and the label;
- * - the no-instance hint and its header stay the generic fish; before the first value the plain fish; while the page has
- *   no frame or the agent is offline the last look stays; an older Fishball's icon is drawn as before (no look hooks);
+ * - the no-instance hint and its header stay the generic fish; before the first snapshot an empty seat
+ *   (look-first-cases.mjs); while the page has no further frame or the agent is offline the last look stays; an older
+ *   Fishball's icon is drawn as before (no look hooks);
  * - the page re-checks what it reads: an appearance that is no record draws the plain fish, an unknown icon fishball, an
  *   unknown colour magenta, malformed geometry fishball in its colour; received text never reaches markup or CSS.
  * Techniques: decision tables (seat x whose look; look x light), EP (icons, colours, tampered snapshots), state
@@ -21,27 +22,18 @@ import { fakeTimers } from '../../../tests/oauth-web/fakes.mjs'
 import { fishEntries, mountFish, mountHostedFish, mountMain, openThenLoseInstance, routePathOf, world } from './cases.mjs'
 import { ATTR, FIXTURE, PORTAL, SLOT, TOOL, WAIT, WINDOW } from './constants.mjs'
 import { BAD_ICONS, DRAWN, SEATS, assertNothingHostile, glyphNodes, hasFish, hostedOf, iconOf, json, mountSeat, seatNodes, setIcon, setIdentity, tamperedPage } from './drawn-icon-support.mjs'
+import { registerLookFirstCases } from './look-first-cases.mjs'
+import { HOOK, drawnLook, shows } from './look-support.mjs'
 import { expectEntries, mountAccess, windowsWorld } from './window-cases.mjs'
 import { attrOf, byTag, row, subtreeOf, textIn, withAttr } from './world.mjs'
 
-const HOOK = Object.freeze({ look: 'data-fishball-agent-look', accent: 'data-fishball-agent-accent', legacy: 'data-fishball-drawn-icon', dot: 'data-fishball-dot', wag: 'fb-wag' })
 const draw = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), { timeout: WAIT.testMs }, fn)
 const online = (p) => [p, { online: true }]
 const F = FIXTURE.fishball
 /** Two Fishballs of one name: only their keys tell them apart. */
 const [A, B] = [WINDOW.agent(1, F.name), WINDOW.agent(2, F.name)]
-const drawnLook = (color, revision = 1, d = undefined) => ({ icon: iconOf({ iconColor: null, revision }, d), appearance: lookOf(LOOK.drawing, color) })
 const classesOf = (node) => String(node?.props.className ?? '').split(/\s+/)
 
-/** Waits until `nodes()` draws exactly `look` ({icon, color}): one tile, its hooks, its glyph. Null: the plain fish and no look hook. */
-async function shows(page, nodes, look, what) {
-  const tiles = () => nodes().filter((n) => n.props?.[HOOK.look] !== undefined)
-  const read = () => tiles().map((n) => [attrOf(n, HOOK.look), attrOf(n, HOOK.accent)])
-  const want = look ? [[look.icon, accentOf(look.color)]] : []
-  const glyphRight = () => (look?.icon ?? 'fishball') === 'fishball' ? hasFish(nodes()) && !glyphNodes(nodes()).length : !hasFish(nodes()) && Boolean(glyphNodes(nodes()).length) === (look.icon === LOOK.drawing)
-  assert.ok(await page.waitFor(() => json(read()) === json(want) && glyphRight()), `${what}: want ${json(want)}, got ${json(read())}, fish ${hasFish(nodes())}, drawing ${glyphNodes(nodes()).length}`)
-  return tiles()[0]
-}
 /** The hosted world (row and window of the paired Fishball) with one seat mounted: `expect(look, what)` reads it. */
 async function hostedSeat(t, sdk, seat, { hosted = hostedOf(F.key), page: pageOptions } = {}) {
   const { w, page } = await world(t, sdk, { host: { hosted }, page: pageOptions, quickAccess: false })
@@ -70,7 +62,7 @@ export function registerLookDrawCases(sdk) {
       const look = key === owner.key ? lookOf('rocket', 'violet') : null
       draw(sdk, 'LOOK-DRAW-DT-01', 'hosted ' + seat + ': ' + label, `the hosted ${seat}: ${label} → ${look ? 'the rocket tile' : 'the plain fish'}`, async (t) => {
         const s = await hostedSeat(t, sdk, seat, { hosted: hostedOf(key) })
-        await s.expect(null, 'before the first value')
+        await s.expect(null, 'nothing stated yet')
         await setIdentity(s.w, owner, preset('rocket', 'violet'))
         await s.page.settle()
         await s.expect(look, label)
@@ -205,11 +197,17 @@ export function registerLookDrawCases(sdk) {
       }
     })
   }
-  // The page has no frame: the tab is hidden, or the stream dropped and its reconnect is pending.
+  // The page has no frame: the tab is hidden, or the stream dropped (its retry pending) or closed.
   const NO_FRAME = [
     ['hidden tab', () => ({}), (page) => { page.setHidden(true); return () => page.setHidden(false) }],
     ['stream dropped', () => ({ timers: fakeTimers() }), async (page, { timers }) => {
       await page.streams.find((s) => new URL(s.url).pathname === routePathOf('events') && !s.closed).loseConnection()
+      return () => { for (const ms of new Set(timers.delays())) timers.fire(ms) }
+    }],
+    ['stream closed for good', () => ({ timers: fakeTimers() }), (page, { timers }) => {
+      const source = page.streams.find((s) => new URL(s.url).pathname === routePathOf('events') && !s.closed)
+      source.close()
+      source.deliver('error', {})
       return () => { for (const ms of new Set(timers.delays())) timers.fire(ms) }
     }],
   ]
@@ -293,4 +291,5 @@ export function registerLookDrawCases(sdk) {
 
 forEachVersion((version) => {
   registerLookDrawCases(version)
+  registerLookFirstCases(version)
 })

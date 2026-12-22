@@ -238,7 +238,10 @@ A principal's `appearances` entry as embed-UI draws it (docs/design/connected-lo
 | LOOK-DRAW-DT-02 | DT (look × light) | the tile stays the mark; dot, wag and label as with the fish; only the first quick access row is lit |
 | LOOK-DRAW-EP-01 | EP | nine icons (all different) and eleven colours, live |
 | LOOK-DRAW-ST-01…05 | ST | preset, drawing and an older Fishball's icon; reordered, renamed, moved; the row hidden; no instance (generic fish); offline |
-| LOOK-DRAW-ST-06 | ST (hidden tab, stream dropped × hosted, first, second agent) | the last look stays until the next frame |
+| LOOK-DRAW-ST-06 | ST (hidden tab, stream dropped, stream closed × hosted, first, second agent) | the last look stays until the next frame |
 | LOOK-DRAW-EP-02…04 | EP | tampered snapshots: no record → the fish, unknown icon → fishball, unknown colour → magenta, malformed geometry → fishball; prototype-named principal keys; no received text, no error |
 | LOOK-LAYOUT-DT-01…04 | DT, in Chromium over a real DSH, light and dark | sizes (16 / 18 / header 18, glyph ⅔), surface, ink and eye; rest / hover / selected rows and :root as without a look; unread and important; both window headers |
+| LOOK-FIRST-DT-01 (look-first-cases.mjs) | DT (row, header × the first snapshot) | a page loading: an empty seat, then the look, an older Fishball's drawing or the fish; every render recorded, nothing else ever drawn |
+| LOOK-FIRST-ST-01…05 | ST | the stream closed for good before a frame (the fish at once), retried or malformed (still waiting); a page loaded hidden; no instance (generic fish at once); a shell later than the shared store's frame; quick access rows |
 | LOOK-LAYOUT-ST-01 | ST, in Chromium over a real DSH | an older offline hosted entry first in the list: the hosted row and open window keep name and tile while the Fishball is away and back |
+| LOOK-LAYOUT-ST-02 | ST, in Chromium over a real DSH | the page refreshed with the stream failing at first: empty seats of 16 / 18 / 18 px, then the look in the same place; every DOM change recorded |
