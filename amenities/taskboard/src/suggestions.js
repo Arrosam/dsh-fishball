@@ -21,14 +21,21 @@ import { projection, visibleProjectIds } from './projects.js'
 const { phase: PHASE, kind: KIND, sourceType: TYPE } = SUGGESTION
 const IN_PROGRESS = Object.freeze([PHASE.pending, PHASE.running])
 
+const hasSession = (project) => projectSessionIdOf(project) !== null
+
+/** Whether some Project may be archived and nobody can tell: nothing is then shown or asked, since its records could not be told apart. */
+const archiveUnread = (doc) => !projectArchiveKnown() && doc.projects.some(hasSession)
+
 /**
- * Home's open tasks (archived Projects left out), or undefined while the archive that decides it cannot be read: the
- * record then waits and nothing is shown or asked, since an archived Project's records could not be told apart.
+ * Home's open tasks (archived Projects left out). While the archive is unread only those certain to show count (no session
+ * on the way to them, so nothing to archive), and undefined says the rest decide; no open task anywhere is empty either way.
  */
 function openCount(doc) {
-  if (!projectArchiveKnown() && doc.projects.some(projectSessionIdOf)) return undefined
-  const shown = visibleProjectIds(projection(doc))
-  return doc.tasks.filter((task) => !isClosed(task) && shown.has(task.project_id)).length
+  const unread = archiveUnread(doc)
+  const open = doc.tasks.filter((task) => !isClosed(task))
+  const shown = visibleProjectIds(projection(doc), unread ? hasSession : undefined)
+  const count = open.filter((task) => shown.has(task.project_id)).length
+  return unread && count === 0 && open.length > 0 ? undefined : count
 }
 
 const withState = (doc, epoch, phase, picks) => ({ ...doc, suggestions: { epoch, phase, ...(picks === undefined ? {} : { picks }) } })
@@ -151,19 +158,21 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
   const checks = new Set()
   const failed = (error) => logger.warn(LOG.suggestionsFailed, error?.code ?? error?.name)
 
+  function stopWaiting() {
+    clearTimeout(waiting?.timer)
+    waiting = undefined
+  }
+
   /** Keep the timer and the request to the stored round: a task that opened, or a newer round, ends both. */
   function follow() {
     const doc = store.read()
-    if (waiting !== undefined && !isAt(doc, waiting.epoch, PHASE.pending)) {
-      clearTimeout(waiting.timer)
-      waiting = undefined
-    }
+    if (waiting !== undefined && !isAt(doc, waiting.epoch, PHASE.pending)) stopWaiting()
     if (asking !== undefined && !isAt(doc, asking.epoch, PHASE.running)) {
       asking.abort.abort()
       asking = undefined
     }
     // An archive that cannot be read holds the round; becoming readable is a service event, which comes back here.
-    if (disposed || waiting !== undefined || doc.suggestions?.phase !== PHASE.pending || openCount(doc) === undefined) return
+    if (disposed || waiting !== undefined || doc.suggestions?.phase !== PHASE.pending || archiveUnread(doc)) return
     const { epoch } = doc.suggestions
     const timer = setTimeout(() => void ask(epoch).catch(failed), SUGGESTION.debounceMs)
     timer.unref?.()
@@ -189,9 +198,9 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     let request
     await store.change((doc) => {
       if (disposed || !isAt(doc, epoch, PHASE.pending)) return {}
-      if (openCount(doc) === undefined) {
+      if (archiveUnread(doc)) {
         // The archive went away during the wait: hold the round again, as follow does.
-        waiting = undefined
+        stopWaiting()
         return {}
       }
       const next = prepared(doc)
@@ -246,7 +255,7 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     const doc = store.read()
     const { epoch = SUGGESTION.firstEpoch, phase = PHASE.active, picks } = doc.suggestions ?? {}
     const answer = (word, items = []) => ({ ok: true, epoch, phase: word, items })
-    if (openCount(doc) !== 0) return answer(PHASE.active)
+    if (archiveUnread(doc) || openCount(doc) !== 0) return answer(PHASE.active)
     // A board that can no longer be written never settles its round.
     if (IN_PROGRESS.includes(phase)) return answer(store.canWrite() ? SUGGESTION.loading : PHASE.failed)
     if (phase !== PHASE.ready) return answer(phase)
@@ -260,8 +269,13 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     store.bindClearing(trackClearing), store.onChange(follow),
     // The language a page last showed holds until the owner changes DSH's own setting.
     language.onChange(() => { shownLanguage = undefined }),
-    // DSH's registry coming up (or going) is what makes the archive readable: no poll is needed.
-    on(HOST.serviceEvent, (name) => { if (name === HOST.workspaceRegistry) archiveChanged() }),
+    // DSH's registry coming up (or going) is what makes the archive readable: no poll is needed. The wait starts again, since
+    // the time before it was not known to be empty.
+    on(HOST.serviceEvent, (name) => {
+      if (name !== HOST.workspaceRegistry) return
+      stopWaiting()
+      archiveChanged()
+    }),
     on(HOST.sessionArchived, archiveChanged), on(HOST.sessionUnarchiving, ({ sessionId }) => awaitUnarchived(sessionId)),
   ]
   // A request left running by an earlier binding or a crash may have been paid for: failed, never sent again.
@@ -274,7 +288,7 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
       disposed = true
       for (const release of releases) release()
       for (const timer of checks) clearTimeout(timer)
-      clearTimeout(waiting?.timer)
+      stopWaiting()
       asking?.abort.abort()
     },
   })
