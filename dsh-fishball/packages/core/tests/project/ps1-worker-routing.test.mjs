@@ -214,7 +214,7 @@ test('PS1W-C4-EP-01 every connector type from the worker of P\'s task without a 
   assert.equal(await turns(W.main), mainTurns, 'main started no turn')
 })
 
-test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A\'s task lane; P\'s task -> P stamped; Q\'s task -> Q stamped; the Default task -> main stamped {p_default, taskId}; a worker detached from P\'s task -> P stamped {P, null}; unbound worker, null source, binding on an earlier epoch -> main unstamped; each lane admits only its own and renders only its own markers', OPTIONS, async () => {
+test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A\'s task lane; P\'s task -> P stamped; Q\'s task -> Q stamped; the Default task -> main stamped {p_default, taskId}; a worker detached from P\'s task, or bound to it under an earlier epoch of the same target -> P stamped {P, null}; unbound worker, null source -> main unstamped; each lane admits only its own and renders only its own markers', OPTIONS, async () => {
   const x = W.fakes.x
   const detached = await worker(TASK.P1, 'dt-detached')
   const [binding] = (await W.h.call('ps1wWork')).filter((b) => b.sessionId === detached)
@@ -229,7 +229,7 @@ test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A
     { label: 'unbound worker', worker: await worker(null, 'dt-u'), accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
     { label: 'null source', worker: null, accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
     { label: 'detached binding of P\'s task', worker: detached, accept: onP, owner: W.P, stamp: { projectId: PROJECT.P, taskId: null } },
-    { label: 'binding on an earlier epoch of X', worker: old, accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
+    { label: 'binding on an earlier epoch of X', worker: old, accept: onP, owner: W.P, stamp: { projectId: PROJECT.P, taskId: null } },
   ]
   for (const row of rows) {
     row.marker = marker('dt')

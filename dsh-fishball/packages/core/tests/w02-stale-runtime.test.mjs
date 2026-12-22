@@ -14,7 +14,8 @@
  *   'unknown-target' and sends nothing; an attach the board accepted (ok) stands even if the epoch retired before core saw
  *   the answer: the start is answered as a success and nothing is undone.
  * - Control: without a retirement the same start is checked, sent and attached with the runtime's targetId and
- *   endpointEpoch; a refused attach is undone (stop, then release).
+ *   endpointEpoch; a refused attach is undone (stop, then release), except SESSION_ALREADY_BOUND (the lead, 2026-12-23):
+ *   that session works for another task, so it is never this start's to stop.
  *
  * Level: integration of createTargetRuntime (src/targets/runtime.js) over the wire area's scripted link (no network), with a
  * stand-in task port whose check and attach can be held: the harness shape of targets-runtime-task-start.test.mjs.
@@ -32,7 +33,7 @@ import { linkScope } from './wire/running-sessions-link.mjs'
 const SCRIPTED = path.join(import.meta.dirname, 'wire', 'running-sessions-link.mjs')
 const RUNTIME = path.join(import.meta.dirname, '..', 'src', 'targets', 'runtime.js')
 const START = TASK_START.tools.sessionStart
-const CODE = Object.freeze({ stale: 'unknown-target', alreadyBound: 'SESSION_ALREADY_BOUND' })
+const CODE = Object.freeze({ stale: 'unknown-target', taskClosed: 'TASK_CLOSED', alreadyBound: 'SESSION_ALREADY_BOUND' })
 /** Test data. */
 const RECORD = Object.freeze({ id: 't-fbtestwzerotwoaaaa', endpointEpoch: 'e-fbtestwzerotwoaaaa' })
 const SESSION = 'fbtest-w02-started-session'
@@ -155,20 +156,30 @@ test('W02-RT-D1 the board\'s check is held across the retirement: unknown-target
   assert.deepEqual(p.seen.attach, [], 'no attach')
 })
 
-test('W02-RT-D2 a refused attach (SESSION_ALREADY_BOUND) answered after the retirement: the stale unknown-target naming the sessionId, no undo (no stop, no release). Control: the same refusal without a retirement is undone (stop, then release)', async (t) => {
-  await t.test('control: undone', async (t) => {
+test('W02-RT-D2 a refused attach (TASK_CLOSED) answered after the retirement: the stale unknown-target naming the sessionId, no undo (no stop, no release). Control: the same refusal without a retirement is undone (stop, then release); SESSION_ALREADY_BOUND never is', async (t) => {
+  await t.test('control: bound to another task, not undone', async (t) => {
     const p = port()
     p.state.attachAnswer = { ok: false, code: CODE.alreadyBound, field: 'sessionId' }
     const w = await world(t, p.taskStart)
     const value = await w.start()
     await settle()
     assert.equal(value?.code, CODE.alreadyBound, JSON.stringify(value))
+    assert.equal(value.sessionId, SESSION, 'names the session')
+    assert.deepEqual(names(w.calls).filter((n) => n !== MCP.tools.sessionsList), [START], 'no stop, no release')
+  })
+  await t.test('control: undone', async (t) => {
+    const p = port()
+    p.state.attachAnswer = { ok: false, code: CODE.taskClosed, field: 'taskId' }
+    const w = await world(t, p.taskStart)
+    const value = await w.start()
+    await settle()
+    assert.equal(value?.code, CODE.taskClosed, JSON.stringify(value))
     assert.deepEqual(w.calls.filter((c) => c.name !== MCP.tools.sessionsList).map((c) => [c.name, c.name === START ? null : c.args?.sessionId]), [[START, null], [MCP.tools.sessionStop, SESSION], [MCP.tools.sessionRelease, SESSION]])
   })
   await t.test('retired before the refusal arrives', async (t) => {
     const p = port()
     p.hold.attach = true
-    p.state.attachAnswer = { ok: false, code: CODE.alreadyBound, field: 'sessionId' }
+    p.state.attachAnswer = { ok: false, code: CODE.taskClosed, field: 'taskId' }
     const w = await world(t, p.taskStart)
     const pending = w.start()
     await settle()
