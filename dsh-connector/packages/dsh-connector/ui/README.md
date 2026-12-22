@@ -45,7 +45,8 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
 - **An agent's look.** A Fishball sends its main session's icon and theme colour through
   `identity.set`'s `appearance`, and its sidebar entry and window header draw them as its own page
   does: the icon on a rounded tile of the slot's size, light or dark with this DSH. The drawing code
-  is Fishball's own, copied in by `scripts/client-stamps.mjs`. The look stays while the agent is
+  is Fishball's own, copied in by `scripts/client-stamps.mjs`. Until the page has heard from the connector the slot is an empty seat of the same size, so
+  a refresh never shows the fish first; a connector that does not answer shows the fish. The look stays while the agent is
   offline and goes when it is unpaired or the connector restarts, until the agent sends it again.
 - **Self-drawn icons.** An older Fishball sends only `icon`: its entry and header draw that icon on
   the same tile in its palette colour, or in the label colour without one. Without one the fish is

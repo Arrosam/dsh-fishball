@@ -661,7 +661,7 @@ window.__ModuleLoader__.load({
      * to D0). The managed session rows show the connector's own icon, drawn by dsh-agent-connector (DESIGN.md §28).
      */
     function FishballIcon({ size, unread, decorative = false, principal }) {
-      const { look, drawn, glyph, hooks } = useIdentity(principal)
+      const { waiting, look, drawn, glyph, hooks } = useIdentity(principal)
       const props = {
         className: [look ? AGENT_MARK.tile : CLS.mark, unread ? CLS.wag : null].filter(Boolean).join(' '), 'aria-hidden': true,
         // `decorative`: a brand glyph in the window's chrome (its header, the hint's well). It carries
@@ -669,20 +669,29 @@ window.__ModuleLoader__.load({
         // so the hook keeps meaning exactly that fish.
         ...(decorative ? {} : { 'data-fishball-mark': true }), ...hooks,
       }
+      // The seat alone, at its size, so nothing moves when the mark arrives.
+      if (waiting) return h('span', { ...props, className: CLS.markBox }, h(AgentTile, { size }))
       return look ? h(AgentTile, { look, drawn, size, ...props }) : appearanceGlyphSvg(h, glyph, size, props)
     }
 
     /**
      * The connector snapshot's `icons` and `appearances` as last stated. A frame without `windows` (a hidden tab, a
      * reconnect: the empty state) states nothing, so it keeps them, as followHosted keeps its entry: a gap never
-     * turns an agent's mark back into the fish. The shell's apply follows the snapshot into it (followIdentities);
-     * before that, and without the shell, it is empty.
+     * turns an agent's mark back into the fish. The shell's apply follows the snapshot into it (followIdentities).
+     * Undefined until the page has heard from the connector: an agent's mark then waits, so a page refresh never
+     * shows the fish before the agent's own look (as Fishball's page waits for its settings).
      */
     const NO_IDENTITIES = Object.freeze({ icons: Object.freeze({}), appearances: Object.freeze({}) })
-    const knownIdentities = valueStore(NO_IDENTITIES)
-    /** `principal`'s mark from the known identities (AGENT_MARK): a tile's `{look, drawn}` or a bare `glyph`, and its hooks. */
+    const knownIdentities = valueStore(undefined)
+    /**
+     * `principal`'s mark from the known identities (AGENT_MARK): a tile's `{look, drawn}` or a bare `glyph`, and its
+     * hooks; `waiting` before there are any. Null is an agent not known yet (or not paired); undefined is a mark that
+     * stands for no agent (the no-instance hint), which is the fish at once.
+     */
     function useIdentity(principal) {
-      const known = React.useSyncExternalStore(knownIdentities.subscribe, knownIdentities.get)
+      const heard = React.useSyncExternalStore(knownIdentities.subscribe, knownIdentities.get)
+      if (heard === undefined && principal !== undefined) return { waiting: true, hooks: {} }
+      const known = heard ?? NO_IDENTITIES
       const of = (records) => (typeof principal === 'string' && Object.hasOwn(records, principal) ? records[principal] : undefined)
       const entry = of(known.icons)
       const appearance = of(known.appearances)
@@ -699,20 +708,28 @@ window.__ModuleLoader__.load({
       const accent = color === null ? FISHBALL_ACCENT : DRAWN_ICON.tones[color][DRAWN_ICON.tone.seed]
       return { glyph: appearanceGlyphOf({ icon, accent }, drawn), hooks }
     }
-    /** Follows the snapshot's `icons` and `appearances` into knownIdentities (above); its disposer empties it. */
+    /**
+     * Follows the snapshot's `icons` and `appearances` into knownIdentities (above); its disposer empties it. The
+     * store calls its listeners for a frame, and for a stream that closed: without any frame yet, that is a connector
+     * that does not answer, and the fish is shown rather than an endless empty seat.
+     */
     function followIdentities(store) {
       const stated = (records) => (isDrawnRecord(records) ? records : {})
-      let seen = JSON.stringify(knownIdentities.get())
+      let seen
       const update = () => {
         const snapshot = store.get()
-        if (!Array.isArray(snapshot?.windows)) return
+        if (!Array.isArray(snapshot?.windows)) {
+          if (knownIdentities.get() === undefined) knownIdentities.set(NO_IDENTITIES)
+          return
+        }
         const next = { icons: stated(snapshot.icons), appearances: stated(snapshot.appearances) }
         const text = JSON.stringify(next)
         if (text !== seen) { seen = text; knownIdentities.set(next) }
       }
       const unsubscribe = store.subscribe(update)
-      update()
-      return () => { unsubscribe(); knownIdentities.set(NO_IDENTITIES) }
+      // The store may hold a frame already (the marks part shares it).
+      if (Array.isArray(store.get()?.windows)) update()
+      return () => { unsubscribe(); knownIdentities.set(undefined) }
     }
 
     /** The fish's light as a dot on its mark (§13.6): no timer, no animation of its own. */
@@ -1309,7 +1326,7 @@ window.__ModuleLoader__.load({
           // A hidden tab's empty state names no agents: the row, and so its agent, stay as last stated.
           const first = React.useRef(undefined)
           if (Array.isArray(snapshot?.windows)) first.current = snapshot.quickAccess?.[0]?.key
-          return entry?.show ? entry.key : first.current
+          return entry?.show ? entry.key : first.current ?? null
         }
         const AttentionMark = makeMark(PlainMark, useMarkPrincipal)
         const disposePortal = available.page ? ctx.slots.register(
