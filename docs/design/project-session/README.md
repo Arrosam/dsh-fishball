@@ -293,3 +293,17 @@ Copy lives in existing locale resources (`client.resources.js`, asks resources) 
 8. **Q8 Delete vs Archive and DSH-side unarchive (decided, folded into Q1).** Delete stays destructive (archives removed sessions, then drops tasks into Default); Archive/Unarchive is the simple Project-session suspend of §6.2 using DSH's existing archive/unarchive. No custom DSH archive listeners, `session-unarchiving` rejection or sidebar reconciliation; DSH-side archive/unarchive of a Project session is ordinary DSH behavior reflected in Project pages from `archivedSessionIds`.
 9. **Q9 Memos / procedures scope (decided, adopted recommendation).** Procedures available to the own Project stay usable by its Project session; memos remain main-only and the Project session has no memo tool, so no Project sees another Project's memos or procedures.
 10. **Q10 Owner card and review surfaces (answered by owner, 2026-12-19; implemented in W10/W11).** Owner: 「主会话中显示且可回答全部卡片，Project 会话内只显示当前 Project 及子 Project（同一scope）内发的卡片。母一级的会话显示当前及子级的卡片。」 Implemented as §4: the real asks frame carries `projects`/`projectSessions`/`viewers`; main conversation displays and can answer all cards (main-, Project- and task-issued across all Projects) and all review/feedback rows; Project conversation P displays and can answer only cards/rows whose live scope Project is P or a sub-Project (parent sees own+descendant, child excludes parent/sibling), excluding main-issued/unscoped and Default rows; task conversations have no deck. Review/feedback rows carry the task's current `projectId` and are filtered by viewer scope in core; answers from any scope route to the card's issuer round/lane, first accepted answer settles the round everywhere, duplicate/stale fail, and Q&A copies are pinned at send to the owning Project log (Default→main, non-Default→bound Project session, missing binding writes none). Viewing/answering a non-main card in main adds no main wake or copy beyond the card's issuer delivery.
+
+## 11. Owner decisions of 2026-12-20 to 2026-12-22 (supersede conflicting sentences above)
+
+The implemented contract is DESIGN §42.11. In short: a Project is a manager and a task's own session is the engineering lead; only the task session starts and directs workers; Watchdog and Consultant are removed; Task sessions may run on their own model.
+
+| Question | Decision |
+|---|---|
+| Existing Project sessions | Stay as they are; no migration |
+| main's Clear (new session id) | Existing Project sessions stay under the old main |
+| Project preset and tools | Read-only `fishball-project` preset with its own tool root, not main's composition |
+| Default Project | Display root of main's board only, not the data parent of top-level Projects |
+| Who starts work for a Default task | main starts that task's session (`taskboard_task`), which starts the workers |
+| Task requests | Task → its manager first; the manager answers as the Project or escalates one owner question and the task is blocked |
+| Supervision | Reports and run events, never transcripts |

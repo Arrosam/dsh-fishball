@@ -373,7 +373,7 @@ legacy aliases and mapped to them.
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own`, B07's restricted `taskboard_step` and U12's `taskboard_report_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own`, B07's restricted `taskboard_step` , U12's `taskboard_report_own` and PS1-WORKER's `taskboard_ask_project`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -494,6 +494,8 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Memos (`taskboard_memo`) | yes (main only) | no | no |
 | Procedure library (`taskboard_procedure`) | Default-owned procedures; list Default's available set | own Project's procedures; list own + ancestors + global; foreign/global/ancestor refused `project-not-owned` | no |
 | Update a task (`taskboard_update`), incl. done/dropped under §3.1 and move out | Default direct tasks only | own direct tasks only | no (own block/submit/append/report/steps below) |
+| Manage a task's own session (`taskboard_task`: start, message, answer, escalate, stop, resume) | Default direct tasks only | own direct tasks only | no |
+| Ask the manager (`taskboard_ask_project`) | no | no | own card only |
 | Append a requirement (`taskboard_append`) | Default direct tasks only | own direct tasks only | own card only (`taskboard_append_own`, B06) |
 | Publish the latest report (`taskboard_report_own`) | no | no | own open card only (U12) |
 | Request acceptance (`awaiting_review` with review) | Default direct tasks under the status rules | own direct tasks under the status rules | own card only (`taskboard_submit_own`, L02) |
@@ -748,9 +750,8 @@ queued/admitted bound active session, is 409 `project-session-unavailable`; succ
 binding here; the UI hides Open for archived Projects). It never resolves from a work session,
 title or model text.
 
-**Current limits.** Explicit give-up / abnormal-exit failure facts (L05/L12) do not exist on the
-board yet; the only manager outcome facts currently produced are final-approval completion and the
-owner's Drop. The Project create path supplies host owner words only; optional brief `attachments`
+**Current limits.** The manager outcome facts are final-approval completion, the owner's Drop and (DESIGN
+§42.11) a task session's abnormal turn end; there is no separate give-up action (L05). The Project create path supplies host owner words only; optional brief `attachments`
 remain a stored-shape field not yet wired into create. Core's fixed role personas still contain some
 pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8).
 
