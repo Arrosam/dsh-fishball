@@ -180,8 +180,6 @@ window.__ModuleLoader__.load({
         const [brief, setBrief] = React.useState(EMPTY_BRIEF)
         const [instruction, setInstruction] = React.useState('')
         const [opening, setOpening] = React.useState(false)
-        // The session lookup under way, one at a time (a ref: a quick second press or a line's Retry holds an older draw's state).
-        const lookup = React.useRef(undefined)
         const write = useProjectWrite(t)
         const iconPicker = useProjectIconPicker(project, write)
         const pickerOpen = iconPicker.open
@@ -203,6 +201,8 @@ window.__ModuleLoader__.load({
         const canArchive = !archived && project.projectSessionStatus === BOARD.projectState.active
         const refuseEntry = useEntryRefusal(t, board, write)
 
+        // The session lookup under way, one at a time (a ref: a quick second press or a line's Retry holds an older draw's state).
+        const lookup = React.useRef(undefined)
         const endLookup = () => { lookup.current = undefined; setOpening(false) }
         // The owner left the session (DSH keeps this body mounted) or this place: a slow answer must not take them away
         // from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
