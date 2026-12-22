@@ -56,6 +56,8 @@ export const WAKE_TEXT = Object.freeze({
    * A task's own Session is told that its owner pressed Stop on its turn (split task B05, owner decision 2026-12-19):
    * the board holds its reminders until the notice is read, and the task decides itself whether to go on or ask the owner why.
    */
+  /** A task's own Session was reminded STALL.taskReminders times in vain (stall.js): its manager's notice, once. */
+  unhandled: (task, unit, count) => `Task board: task ${task.id} ${JSON.stringify(task.title)}${unit === task ? '' : ` (step ${unit.id} ${JSON.stringify(unit.name)})`}: its task session was reminded ${count} times in a row and nothing about the task changed, so it is not reminded any more. Decide: ${TOOL.task} {action: "message", taskId, text} to ask what holds it up or tell it how to go on (that starts its reminders again), block the task with a hook if it should wait, or ask the owner.`,
   ownerStopped: `Task board: the owner had stopped your turn (Stop) and has now let this task go on. What arrived meanwhile was held and follows. Do what the owner's latest words say; if they leave it unclear whether the work should go on as before, ask them with an ${HOST.askUser} card.`,
   /** FIX-WAKELOOP M1-R1: one current step's option on its procedure task's strengthened entry. */
   stepOption: (step, texts) => `On step ${step.id} ${JSON.stringify(step.name)}: ${texts.join(' Or: ')}`,

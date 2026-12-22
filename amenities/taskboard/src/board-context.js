@@ -18,7 +18,7 @@ import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, un
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
-import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, stallBlocked, stands, unjudged } from './stall.js'
+import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
 
@@ -363,6 +363,22 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
             wake.stall = stall
           }
           quiet = blocking || backingOff(wake.stall, at)
+        } else {
+          if (restart.get(id) === wake.admission) Object.assign(wake, consumed(wake))
+          const judging = ownTurn !== undefined && unjudged(wake)
+          const mark = wake.stall !== undefined || judging ? leadMark(doc, task) : undefined
+          if (!stands(wake.stall, mark)) delete wake.stall
+          if (judging) {
+            const stall = remindedAgain(wake, mark)
+            wake.judgedSeq = wake.admission
+            if (stall === undefined) delete wake.stall
+            else wake.stall = stall
+            if (remindedOut(stall)) {
+              const noticeId = newId(SCHEDULE.notice.unhandled)
+              facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, text: WAKE_TEXT.unhandled(task, unit, stall.count), ...managerAddress(task) }
+            }
+          }
+          quiet = remindedOut(wake.stall)
         }
         // A new edge at a completed turn end of its own lane joins that turn's follow-up below; any other is told now
         // (a reopened procedure's new edges for main wait for main's next follow-up instead).
@@ -423,16 +439,15 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
  * FIX-WAKELOOP: `doc` after a manager lane's turn end that is not judged (stopped by the owner, failed, cut, or ended while
  * the board is paused; `end`: core's turn-end fact): the admissions of that lane's units are consumed unjudged
  * (stall.js consumed), so the next completed turn, often the owner's own, never counts a wake the manager did not answer.
- * A task's own turn end (`end.taskId`) concerns no manager lane.
+ * A task's own turn end (`end.taskId`) consumes that task's own reminders alone.
  */
 function withConsumedTurn(doc, end) {
-  if (end.taskId !== undefined) return doc
   let wakes = doc.wakes
   for (const task of doc.tasks) {
-    if (!managerTurn(task, end)) continue
+    if (end.taskId === undefined ? !managerTurn(task, end) : end.taskId !== task.id) continue
     for (const unit of taskUnits(task)) {
       const wake = wakes[unit.id]
-      if (wake === undefined || toTaskOnly(wake) || !unjudged(wake)) continue
+      if (wake === undefined || toTaskOnly(wake) !== (end.taskId !== undefined) || !unjudged(wake)) continue
       wakes = { ...wakes, [unit.id]: consumed(wake) }
     }
   }
@@ -748,8 +763,8 @@ function settleFact(doc, record, outcome, at) {
       if (outcome === FACT.admitted) {
         rest.admission = seq
         // FIX-WAKELOOP: what the task looked like when this wake was admitted, judged at its lane's turn end (stall.js).
-        const admittedTask = toTaskOnly(current) ? undefined : next.tasks.find((task) => task.id === taskId)
-        if (admittedTask) rest.admittedMark = handlingMark(next, admittedTask)
+        const admittedTask = next.tasks.find((task) => task.id === taskId)
+        if (admittedTask) rest.admittedMark = (toTaskOnly(current) ? leadMark : handlingMark)(next, admittedTask)
         if (ref.turn && rest.owner) rest.owner = { ...rest.owner, nextRepeat: (rest.owner.nextRepeat ?? FACT.firstRepeat) + 1 }
       }
       next = { ...next, wakes: { ...next.wakes, [id]: rest } }

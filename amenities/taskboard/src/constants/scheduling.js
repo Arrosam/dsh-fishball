@@ -38,7 +38,7 @@ export const COMPLETION = Object.freeze({ pending: 'completionPending' })
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
   maxTimerMs: 3_600_000,
-  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:', reopen: 'reopen:', move: 'move:', exchange: 'exchange:', failed: 'failed:', separator: ':' }),
+  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:', reopen: 'reopen:', move: 'move:', exchange: 'exchange:', failed: 'failed:', unhandled: 'unhandled:', separator: ':' }),
   /** Re-read attached targets: a session that starts by itself sends no event. */
   pollMs: 15000,
   /** Only for failed durable publication of source facts, never for delivery. */
@@ -58,6 +58,8 @@ export const SCHEDULE = Object.freeze({
  * - `backoff`: the delay of the unit's next follow-up after its n-th ineffective answer, min(maxMs, firstMs·factor^(n−1)).
  */
 export const STALL = Object.freeze({
+  /** A task's own Session: after this many reminders in a row that changed nothing it is reminded no more and its manager is told. */
+  taskReminders: 3,
   promptAfter: 1,
   blockAfter: 2,
   maxIneffective: 4,
