@@ -6,7 +6,7 @@
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { NOTICES, observeProducers, ownedRegistration, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
-import { wakeRefusal } from './store.js'
+import { WAKE_STORE, wakeRefusal } from './store.js'
 
 /**
  * The board's queue capability (createBoardQueue), an additive `fishballInstance` member (apiVersion 2)
@@ -130,6 +130,11 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
       return view.settle(record, outcome)
     },
   })
+  /** The board hears of a withdrawal as of any other outcome: a notice withdrawn for a close that is then refused is owed again. */
+  async function withdraw(obsolete, view) {
+    const gone = await queue.discard(obsolete)
+    for (const record of gone) await Promise.resolve(view.settle(record, WAKE_STORE.outcome.discarded)).catch(warn)
+  }
   function changed(next) {
     const previous = registration
     registration = next
@@ -142,7 +147,7 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
     if (attached && queue.unapplied().some(({ members }) => members.some(board))) void queue.replayOutcomes().catch(warn)
     // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
     const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
-    if (obsolete.length && registration === next && next.isLive()) void queue.discard(obsolete).catch(warn)
+    if (obsolete.length && registration === next && next.isLive()) void withdraw(obsolete, view).catch(warn)
   }
   const service = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
