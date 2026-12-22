@@ -9,8 +9,7 @@
  *   DSH's default; an unknown or broken id → invalid-arguments "Invalid arguments: preset: expected one
  *   of [<usable ids>]" before anything is created (no session, the attachment's hostRef still usable);
  *   check order: message size, model/effort, preset, attachments, create;
- * - preset × model: an explicit model is applied exactly as without a preset;
- * - dshConnectorSessions.start takes args.preset with the same semantics and refusal.
+ * - preset × model: an explicit model is applied exactly as without a preset.
  *
  * Oracles: DSH's own registry and session record, read by the extension. Techniques: Use Case,
  * Equivalence Partitioning (preset absent / default / non-default / unknown / broken), Decision Table
@@ -146,20 +145,6 @@ export function registerPresetsWireCases(sdk) {
       assert.ok(requests.length > 0, label + ': no turn')
       assert.deepEqual([...new Set(requests.map((r) => r.model))], [model], label + ': model')
     }
-  })
-
-  row(sdk, 'dshConnectorSessions.start (EP)', 'start({principalKey, args: {preset}}) with a usable id → ok, the session is on that preset and managed by the principal; an unknown id → {ok: false, code: invalid-arguments, message: the preset refusal}, nothing created', async (t) => {
-    const { w, p, roster } = await setup(t, sdk)
-    const ok = await w.call('presetServiceStart', { principalKey: p.principalKey, args: startArgs(await folder(w), { preset: S.preset.named }) })
-    assert.equal(ok.value?.ok, true, JSON.stringify(ok))
-    await w.call('waitIdle', { sessionId: ok.value.sessionId })
-    assert.equal(await w.call('sessionPreset', { sessionId: ok.value.sessionId }), S.preset.named)
-    const listed = (await okCall(p.client, TOOL.sessionsList, { limit: S.listLimit })).sessions.map((x) => x.sessionId)
-    assert.ok(listed.includes(ok.value.sessionId), 'the principal does not manage the started session')
-    const before = await w.call('placementState')
-    const refused = await w.call('presetServiceStart', { principalKey: p.principalKey, args: startArgs(await folder(w), { preset: S.unknown }) })
-    assert.deepEqual(refused.value, { ok: false, code: REFUSAL.invalidArguments, message: S.refusal(usableIds(roster)) })
-    assert.deepEqual(await w.call('placementState'), before)
   })
 
   row(sdk, 'presets_list → session_start (UC)', 'every usable id presets_list lists starts a session; every unusable one is refused with the preset refusal', async (t) => {

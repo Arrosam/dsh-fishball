@@ -1,21 +1,17 @@
 /**
  * Requirements-first SESSION-PRESETS contract rows (oracles: presets-constants.mjs): K1's definition
  * of presets_list and session_start's new optional preset, read through the public mcp-schema
- * exports and checked with each SDK's own validator; the K3 declaration of dshConnectorSessions'
- * start args.
+ * exports and checked with each SDK's own validator.
  * EP: the new name vs its neighbours; session_start with / without preset / preset of another type.
  * BVA: empty / one / several presets; optional name and description absent / present; zero
  * properties in the input vs one argument.
  * DT: success branch vs refusal branch of the oneOf output (each admits only its own shape).
  */
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 import { caseTest, declarationText } from './cases.mjs'
 import { assertSchemaMatrix } from './schema-matrix.mjs'
 import { PRESETS_FIXTURE as F, SESSION_PRESETS as P } from './presets-constants.mjs'
 import { validatorFor } from './schema-module.mjs'
-import { FOLDER as K3_FOLDER } from '../k3-host-services/constants.mjs'
 
 export function registerPresetsContractCases(sdk) {
   caseTest(sdk, 'PRESETS-EP-01', 'names', `TOOL.${P.key} is ${P.name}; TOOL_NAMES / TOOLS list it right after ${P.after}`, (mod) => {
@@ -72,12 +68,5 @@ export function registerPresetsContractCases(sdk) {
     assert.ok(text.includes(P.start.mentions), text)
     const sentences = text.split(/(?<=[.!?])\s+/)
     assert.ok(sentences.some((s) => P.start.override.every((re) => re.test(s))), 'no sentence says model and reasoningEffort override the preset: ' + text)
-  })
-  caseTest(sdk, 'PRESETS-EP-04', 'sessions.d.ts', 'K3: dshConnectorSessions\' SessionStartArgs declares readonly preset?: string', () => {
-    const file = path.join(K3_FOLDER.hostServices, P.declaration.file)
-    const text = fs.readFileSync(file, 'utf8')
-    const body = text.match(new RegExp('interface\\s+' + P.declaration.args + '\\s*\\{([^}]*)\\}'))?.[1]
-    assert.ok(body, 'no ' + P.declaration.args + ' in ' + file)
-    assert.match(body, P.declaration.member)
   })
 }

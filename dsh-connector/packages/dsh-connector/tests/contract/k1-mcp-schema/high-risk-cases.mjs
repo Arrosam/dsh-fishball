@@ -29,7 +29,9 @@ export function registerHighRiskContractCases(sdk) {
     ['risk high and a reason', { ...base, risk: 'high', reason: 'deploy needed' }, true],
     ['risk low and a reason', { ...base, risk: 'low', reason: 'read only' }, true],
     ['a reason only (a reject with no risk)', { ...base, outcome: 'rejected', reason: 'no' }, true],
-    ['neither (a user or delegate settlement)', base, true],
+    ['neither (a user settlement)', { ...base, by: 'user' }, true],
+    ['a delegate\'s settlement (removed 2026-12-22)', { ...base, by: 'delegate' }, false],
+    ['a delegate field (removed 2026-12-22)', { ...base, delegate: { name: 'x', toolName: 'bash', reason: 'x' } }, false],
     ['an unknown risk', { ...base, risk: 'medium', reason: 'x' }, false],
     ['a non-string reason', { ...base, risk: 'high', reason: 1 }, false],
   ]) {

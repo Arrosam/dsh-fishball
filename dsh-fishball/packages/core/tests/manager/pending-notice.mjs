@@ -14,8 +14,8 @@
  *   scheduled reminder") and, when a request was left out by D1, that such requests are not listed;
  *   "Clears when: …"; one item per listed request numbered "1.", "2.": kind, JSON-quoted target name,
  *   "session <sessionId>" + JSON-quoted title, "waiting <age>", "reminded <r>×", "approvalId <id>" or
- *   "questionId <id>", "offer <offerId>"; a detail line (permission: "tool <toolName>", "delegate <name>
- *   <outcome>" when present, tool and delegate names plain or JSON-quoted (connector data); question: its
+ *   "questionId <id>", "offer <offerId>"; a detail line (permission: "tool <toolName>", plain or
+ *   JSON-quoted (connector data); an older connector's `delegate` field is ignored; question: its
  *   question count and the JSON-quoted first question); an
  *   "Answer with: <callable tool name> {…}" line naming sessionId, approvalId|questionId and offerId with
  *   their values (approval_answer for a permission, question_answer otherwise; the target-qualified name
@@ -75,6 +75,7 @@ export const FIX = Object.freeze({
   sessionId: 'fbtest-s1', title: 'FBTEST session one',
   now: R.clockStart,
   cardId: 'fbtest-card-1', otherCardId: 'fbtest-card-2',
+  /** What a connector older than 2026-12-22 may still put on a permission offer. */
   delegate: Object.freeze({ name: 'FBTEST-Watchdog', outcome: 'passed' }),
   toolName: 'fbtest_bash',
   questions: Object.freeze([{ id: 'q-first', question: 'FBTEST first "question"?' }, { id: 'q-second', question: 'FBTEST second?' }]),
@@ -166,7 +167,7 @@ function assertItem(notice, d, { view = A, title = FIX.title, age, reminded = 1,
   if (kind === 'permission') {
     // The tool name is connector-supplied data, so it may be shown JSON-quoted like the other untrusted text.
     assert.ok([d.toolName, JSON.stringify(d.toolName)].some((name) => rest.includes('tool ' + name)), 'no "tool <toolName>" in ' + JSON.stringify(rest))
-    if (d.delegate) assert.ok([d.delegate.name, JSON.stringify(d.delegate.name)].some((name) => rest.includes(`delegate ${name} ${d.delegate.outcome}`)), 'no delegate in ' + JSON.stringify(rest))
+    if (d.delegate) assert.ok(!rest.includes('delegate') && !rest.includes(d.delegate.name), 'the delegate is shown in ' + JSON.stringify(rest))
   }
   if (kind === 'question') {
     assert.ok(new RegExp('\\b' + d.questions.length + ' question').test(rest), 'no question count in ' + JSON.stringify(rest))
@@ -194,7 +195,7 @@ function assertShape(notice, { n, k, oldest }) {
 
 export function registerPendingNoticeCases() {
   // ============================================================== PEND-WN-UC-01
-  row('PEND-WN-UC-01', 'main', 'a permission (tool, delegate), a two-question question and a plan review, waiting 1h 30m / 5m / 2d 3h, after the owner\'s message → one wake notice: the exact headline (3, reminder 1, oldest 2d 3h), Why now naming the owner\'s message, Clears when, three numbered items with every fact and a target-qualified Answer-with call, lettered options without C (no card), the quiet exit', async () => {
+  row('PEND-WN-UC-01', 'main', 'a permission (tool; an older connector's delegate field, not shown), a two-question question and a plan review, waiting 1h 30m / 5m / 2d 3h, after the owner\'s message → one wake notice: the exact headline (3, reminder 1, oldest 2d 3h), Why now naming the owner\'s message, Clears when, three numbered items with every fact and a target-qualified Answer-with call, lettered options without C (no card), the quiet exit', async () => {
     const permission = waiting('permission', AGE.ninety, { toolName: FIX.toolName, delegate: FIX.delegate })
     const question = waiting('question', AGE.five, { questions: FIX.questions })
     const plan = waiting('plan', AGE.twoDays)
