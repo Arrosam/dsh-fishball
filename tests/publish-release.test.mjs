@@ -12,10 +12,10 @@ import { RELEASE, distTagFor, repositoryOf, verify } from '../scripts/publish-re
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = fileURLToPath(new URL('../scripts/publish-release.mjs', import.meta.url));
 const EXIT = Object.freeze({ ok: 0, failed: 1, pending: 2, usage: 64 });
-// The 11 release packages in publish order (owner decision 2026-12-05: the amenities umbrellas are gone,
+// The 10 release packages in publish order (owner decision 2026-12-05: the amenities umbrellas are gone,
 // their members are dependencies of the host packages, so the members come before their hosts).
 const ORDER = Object.freeze(['dsh-connector-shared', 'fishball-shared', 'dsh-connector-adapter', 'dsh-connector-watchdog',
-  'dsh-agent-connector', 'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant', 'fishball-core',
+  'dsh-agent-connector', 'fishball-heartbeat', 'fishball-taskboard', 'fishball-core',
   'dsh-instance', 'dsh-fishball-bundle']);
 // Each release package's folder, for the dependency-order check against the real manifests.
 const FOLDERS = Object.freeze({
@@ -26,7 +26,6 @@ const FOLDERS = Object.freeze({
   'dsh-agent-connector': 'dsh-connector/packages/dsh-connector',
   'fishball-heartbeat': 'amenities/heartbeat',
   'fishball-taskboard': 'amenities/taskboard',
-  'fishball-consultant': 'amenities/consultant',
   'fishball-core': 'dsh-fishball/packages/core',
   'dsh-instance': 'dsh-fishball-instance/packages/dsh-instance',
   'dsh-fishball-bundle': '.',
@@ -67,8 +66,7 @@ const DEPS = Object.freeze({
   'dsh-agent-connector': { dependencies: ['dsh-connector-adapter', 'dsh-connector-watchdog', 'dsh-connector-shared'] },
   'fishball-heartbeat': { dependencies: ['fishball-shared'] },
   'fishball-taskboard': { optionalDependencies: ['fishball-shared'] },
-  'fishball-consultant': { dependencies: ['fishball-shared'] },
-  'fishball-core': { dependencies: ['fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant', 'fishball-shared', C.outsider] },
+  'fishball-core': { dependencies: ['fishball-heartbeat', 'fishball-taskboard', 'fishball-shared', C.outsider] },
   'dsh-instance': { dependencies: ['fishball-core'], devDependencies: ['dsh-fishball-bundle'] },
   'dsh-fishball-bundle': { dependencies: ['dsh-agent-connector', 'dsh-instance'] },
 });

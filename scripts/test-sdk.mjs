@@ -5,7 +5,7 @@ import { SDK } from '../dsh-fishball-instance/packages/test-helpers/src/constant
 export function family(pkg, release = false) {
   if (pkg.dir.startsWith('dsh-fishball-instance/')) return 'instance'
   if (pkg.dir.startsWith('dsh-connector/') || pkg.name.startsWith('dsh-connector-')) return 'connector'
-  if (pkg.dir.startsWith('dsh-fishball/') || pkg.name.startsWith('fishball-') && (release || pkg.name !== 'fishball-consultant')) return 'fishball'
+  if (pkg.dir.startsWith('dsh-fishball/') || pkg.name.startsWith('fishball-')) return 'fishball'
   return 'plain'
 }
 

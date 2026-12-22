@@ -1,15 +1,15 @@
 # fishball-core tests: members (AM-*)
 
 The packages fishball-core depends on and bundles since the owner's decision of 2026-12-05 (quoted in
-[constants.mjs](<constants.mjs>)): fishball-heartbeat, fishball-taskboard and fishball-consultant, each its own
+[constants.mjs](<constants.mjs>)): fishball-heartbeat and fishball-taskboard, each its own
 package and DSH bundle at 1.3.1, plus their library fishball-shared. Core's own cordis.patch.yml
 inserts every member row with its id unchanged; a member installed alone uses its own patch. Ported from the
 deleted fishball-amenities' `tests/packages` (the umbrella's side is now core's). Entry
 [../members.test.mjs](<../members.test.mjs>); rows in [cases.mjs](<cases.mjs>).
 
 **Roster.** [../support/members.mjs](<../support/members.mjs>), written from the requirements and never read
-from a manifest or patch. `MemberContract.expectedRows()` is the one row a member inserts; `ConsultantContract`
-adds its agent preset (config.id and the nested advisor are compared). Every member has browser code now
+from a manifest or patch. `MemberContract.expectedRows()` is the one row a member inserts. fishball-consultant was
+removed (the owner, 2026-12-22) and is checked absent with the deleted umbrella (`NOT_CARRIED`). Every member has browser code now
 (fishball-heartbeat got its own settings client).
 
 **How it is observed.** Members and the library are core's dependencies, reached by name. Manifests are read as

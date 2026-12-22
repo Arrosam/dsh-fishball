@@ -16,7 +16,7 @@ shared across the two sides.
 | module | what | users |
 |---|---|---|
 | `ui-seam` | the frozen fishball-core / fishball-ui contract: status words, the `fishballInstance.ui` seam, `SEAM_TARGETS` and its routes, `SEAM_BRAND`, `SEAM_PAIRING`, the page's one live connection `SEAM_PAGE_STREAM` | fishball-core, fishball-ui |
-| `instance-follower` | `FISHBALL_HOST` (the v2 `fishballInstance` host contract), `FOLLOWER_LOG`, `followCore` (bind and report in one call), `followInstance`, `reportCoreMissing` | the amenities (heartbeat, taskboard, consultant), fishball-ui's Node row and its view streams |
+| `instance-follower` | `FISHBALL_HOST` (the v2 `fishballInstance` host contract), `FOLLOWER_LOG`, `followCore` (bind and report in one call), `followInstance`, `reportCoreMissing` | the amenities (heartbeat, taskboard), fishball-ui's Node row and its view streams |
 | `session-running` | `sessionRunning`, `sessionWaiting`, `SESSION_RUNNING`: whether a `sessions_list` summary runs (DSH's spinner) or waits on the owner (DSH's warning dot, which beats running) | fishball-core's session sidebar, fishball-taskboard's session state |
 | `wall-clock` | calendar arithmetic over IANA zones: plain dates, local wall-clock instants (gap → none, overlap → earlier) | none since F01 retired core's reminders; kept pending an owner decision |
 | `notify-transport` | best-effort sidebar notices over embed-UI: parent or connected targets, epoch-bound, no retry, clipped to 4000 code points | fishball-core's asks, fishball-taskboard's notices |

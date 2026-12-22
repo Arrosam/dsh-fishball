@@ -1,7 +1,7 @@
 # fishball-core tests: package icons (PI-*)
 
 fishball-core's icon (the family reference) and the icons of the members it bundles (fishball-heartbeat,
-fishball-taskboard, fishball-consultant). Ported on 2026-12-05 from the deleted fishball-amenities'
+fishball-taskboard). Ported on 2026-12-05 from the deleted fishball-amenities'
 `tests/icons` and fishball-integration-amenities' family rows: core now depends on the members, so both halves
 are this package's. The requirement and DSH's manifest-icon rule (dsh-app-boot `readPluginMeta`: a relative path
 inside the package, a regular file ≤ 256 KiB, a base64 data URL) and the ICON-SET base (the user, 2026-11-18) are

@@ -33,7 +33,7 @@ export const RELEASE = Object.freeze({
   order: Object.freeze([
     'dsh-connector-shared', 'fishball-shared',
     'dsh-connector-adapter', 'dsh-connector-watchdog', 'dsh-agent-connector',
-    'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant', 'fishball-core',
+    'fishball-heartbeat', 'fishball-taskboard', 'fishball-core',
     'dsh-instance', 'dsh-fishball-bundle',
   ]),
   registry: 'https://registry.npmjs.org',

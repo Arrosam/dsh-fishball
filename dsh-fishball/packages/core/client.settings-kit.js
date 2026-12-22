@@ -121,8 +121,6 @@ window.__ModuleLoader__.load({
         "p.fb.card.journal": "How many delivered notices Fishball remembers so the same notice is not delivered twice, and how large its file may grow.",
         "l.fb.card.heartbeat": "Heartbeat",
         "p.fb.card.heartbeat": "Keeps Fishball's prompt cache warm while it is idle, with short useful turns.",
-        "l.fb.card.consultant": "Consultant",
-        "p.fb.card.consultant": "A second model Fishball can ask for an opinion. It gives advice only.",
         "l.fb.card.taskboard": "Task board",
         "p.fb.card.taskboard": "Fishball's tasks and the sessions working on them.",
         "l.fb.card.plugins": "Fishball plugins",
@@ -190,8 +188,6 @@ window.__ModuleLoader__.load({
         "t.fb.hb.inARow": "Heartbeat turns allowed with no other turn between them; then the cache cools until a real turn. Each one is a paid model turn. Empty turns heartbeats off.",
         "l.fb.hb.compactAbove": "Compact above",
         "t.fb.hb.compactAbove": "When heartbeats stop and the cache cools, Fishball's context is compacted once if it is longer than this. Default 256000 tokens.",
-        "l.fb.consultant.model": "Consultant model",
-        "t.fb.consultant.model": "The model Fishball asks for a second opinion, from Fishball's DSH model list, with an effort if offered. No default: empty turns the consultant off.",
         "l.fb.tb.autoModel": "Auto-update model",
         "t.fb.tb.autoModel": "When set, each time a task's session returns, its report and the tasks' titles, notes and status go to this model, which adds notes, never statuses. Off: no request; Fishball still wakes.",
         "l.cn.phone.cloudflared": "cloudflared",
@@ -378,8 +374,6 @@ window.__ModuleLoader__.load({
         "p.fb.card.journal": "Fishball 记住多少条已交付的通知以免重复交付，以及记录文件最大可以多大。",
         "l.fb.card.heartbeat": "心跳",
         "p.fb.card.heartbeat": "Fishball 空闲时用简短而有用的轮次保持提示缓存的热度。",
-        "l.fb.card.consultant": "顾问",
-        "p.fb.card.consultant": "Fishball 可以征求意见的第二个模型。它只给建议。",
         "l.fb.card.taskboard": "任务板",
         "p.fb.card.taskboard": "Fishball 的任务，以及在做这些任务的会话。",
         "l.fb.card.plugins": "Fishball 插件",
@@ -447,8 +441,6 @@ window.__ModuleLoader__.load({
         "t.fb.hb.inARow": "中间没有其他轮次时，最多连续发送的心跳轮次；之后缓存会冷却，直到下一个真实轮次。每次心跳都是一次计费的模型轮次。留空即关闭心跳。",
         "l.fb.hb.compactAbove": "超过即压缩",
         "t.fb.hb.compactAbove": "心跳停止、缓存冷却时，如果 Fishball 的上下文超过这个长度，会先压缩一次。默认 256000 token。",
-        "l.fb.consultant.model": "顾问模型",
-        "t.fb.consultant.model": "Fishball 征求第二意见时使用的模型，取自 Fishball 所在 DSH 的模型列表；模型提供时可选推理强度。没有默认值：留空即关闭顾问。",
         "l.fb.tb.autoModel": "自动更新模型",
         "t.fb.tb.autoModel": "设置后，任务关联的会话每次返回时，其报告以及相关任务的标题、备注和状态会发给这个模型，它只追加备注，从不改状态。关闭：不发请求；Fishball 仍会被唤醒。",
         "l.cn.phone.cloudflared": "cloudflared",
@@ -1134,7 +1126,7 @@ window.__ModuleLoader__.load({
       }
 
 
-      // ---- models (one picker for every model field: DSH default model, consultant, watchdog, task board)
+      // ---- models (one picker for every model field: DSH default model, watchdog, task board)
 
       /** DSH's model catalog (remote.models.catalog), read once per mount. */
       function useModelCatalog() {

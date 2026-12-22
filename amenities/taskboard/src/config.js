@@ -6,7 +6,7 @@
  * Each field is `.volatile()`: DSH's settings service serves and writes only volatile fields, so this
  * is what puts them on the row's settings page. A volatile field arrives as a live reference, so the
  * board reads the current value at each check (`boardLimits`) and a change applies at the next write
- * without remounting the row. `loose` (as consultant's Config) reads a stored value the schema refuses
+ * without remounting the row. `loose` (as core's own settings) reads a stored value the schema refuses
  * as unset instead of failing the row's parse, so a bad value never stops the board from loading.
  */
 import Schema from '@deepseek-ai/schemastery'

@@ -22,7 +22,8 @@ dsh-agent-connector (managed DSH)       -> dsh-connector-adapter, dsh-connector-
                                            (+ @modelcontextprotocol/client for the adapter: declared, not bundled,
                                             so no zod copy shadows the profile's; owner, 2026-12-06)
 dsh-instance (parent)                   -> places fishball-core in the child (bundled/ tarball)
-fishball-core (Fishball DSH / child)    -> fishball-heartbeat, fishball-taskboard, fishball-consultant, fishball-shared
+fishball-core (Fishball DSH / child)    -> fishball-heartbeat, fishball-taskboard, fishball-shared
+                                           (fishball-consultant until its removal, the owner, 2026-12-22)
 ```
 
 - Members are `dependencies` **and** `bundleDependencies` of their host, as the umbrellas bundled
@@ -59,8 +60,8 @@ this branch; the next release bumps all 11 together (docs/RELEASING.md step 1). 
 keep their published versions; npm deprecation is the owner's call.
 
 Publish order: dsh-connector-shared, fishball-shared, dsh-connector-adapter, dsh-connector-watchdog,
-dsh-agent-connector, fishball-heartbeat, fishball-taskboard, fishball-consultant, fishball-core,
-dsh-instance, dsh-fishball-bundle (members before their hosts).
+dsh-agent-connector, fishball-heartbeat, fishball-taskboard, fishball-core,
+dsh-instance, dsh-fishball-bundle (members before their hosts; fishball-consultant was removed on 2026-12-22).
 
 ## Migration for installed users
 

@@ -9,8 +9,7 @@
     "fishball-ui": "1.3.1",
     "fishball-shared": "1.3.1",
     "fishball-heartbeat": "1.3.1",
-    "fishball-taskboard": "1.3.1",
-    "fishball-consultant": "1.3.1"
+    "fishball-taskboard": "1.3.1"
   },
   "devDependencies": {
     "fishball-test-helpers": "1.3.1"

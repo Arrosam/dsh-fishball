@@ -26,8 +26,8 @@ Release **1.3.1** (V3). The Fishball tarballs carry this version. This is a fres
 reads, migrates and accepts nothing from an earlier Fishball release. The older "dsh-fishball (df)"
 preview is archived at tag `archive/df-preview-2026-10-23`.
 
-`npm run pack:v3` from the monorepo root builds the five release tarballs (`fishball-shared`,
-`fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`, `fishball-core`)
+`npm run pack:v3` from the monorepo root builds the four release tarballs (`fishball-shared`,
+`fishball-heartbeat`, `fishball-taskboard`, `fishball-core`)
 into `dsh-fishball/.runtime/release/1.3.1/`, with `SHA256SUMS`, an offline pnpm store, `INSTALL.md`
 (install and uninstall, from npm or offline) and `PUBLISH.md` (the publish commands). When published,
 packages go to npm under the `latest` tag by the maintainer only. The connector's npm name is
@@ -43,7 +43,6 @@ These are the **Fishball-side** packages (installed in a Fishball DSH: either a 
 | [`fishball-core`](packages/core) | One plugin with 2 components: **`fishball-core`** (manager session, Project/task session roles and handoff, presets, persona, private Skills, creator-only own schedules, MCP link, Connect, interception, status, viewer-scoped ask cards, guard rows, bundle settings page) and **`fishball-ui`** (`./ui/`, Fishball page with main and Project conversations, Recommended tab (standalone only), the instance-run child's Plugins page notice, sidebar targets & pairing views, ask cards, brand row). |
 | [`fishball-heartbeat`](../amenities/heartbeat/README.md) | Amenity: keeps Fishball's prompt cache warm with useful heartbeat turns while it is idle; its own settings page. Its own bundle; installed with `fishball-core`. |
 | [`fishball-taskboard`](../amenities/taskboard/README.md) | Amenity: Fishball's task board, Projects with their own Project sessions, task moves and review panels, and main-only memo pad, with the right sidebar's **Task board** tab. Its own bundle; installed with `fishball-core`. |
-| [`fishball-consultant`](../amenities/consultant/README.md) | Amenity: advisory-only second opinions from a tool-less subagent of Fishball's own session. Its own bundle; installed with `fishball-core`. |
 | [`fishball-shared`](packages/shared) | A library inside the Fishball-side tarballs (the core/ui seam and the amenities' instance follower). Not a plugin. |
 
 ### Related projects
@@ -56,9 +55,11 @@ The DSH-side connector and hosted runner are in this [monorepo](../README.md); t
 
 Not in this release: fold-notify (its notify function is `dsh-connector-ui`'s `notify` tool) and the
 hosted settings bundle. Watchdog now ships as `dsh-connector-watchdog` in [`dsh-connector`](../dsh-connector/README.md) (installed with `dsh-agent-connector`, which bundles it). The amenities (`fishball-heartbeat`,
-`fishball-taskboard`, `fishball-consultant`) ship in this release inside `fishball-core`, which
+`fishball-taskboard`) ship in this release inside `fishball-core`, which
 depends on and bundles them (the owner, 2026-12-05), and come into the hosted child with it. The repository root is not a
-plugin. See [docs/package-layout.md](<docs/package-layout.md>).
+plugin. The Consultant (`fishball-consultant`) was removed (the owner, 2026-12-22, PS1-ADVISOR): engineering
+decisions belong to the responsible Task, business decisions to the owner ([DESIGN.md](<DESIGN.md#fishball-consultant-removed-2026-12-22>)).
+See [docs/package-layout.md](<docs/package-layout.md>).
 
 ## Supported DSH versions
 
@@ -78,7 +79,7 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
    `dsh-connector-ui` packages), and delete `<DSH_HOME>/fishball/` if an earlier release left it.
    Nothing is migrated.
 
-2. **Install Fishball into your main DSH profile.** You do not install `fishball-core` or its amenities separately: `dsh-agent-connector` includes its UI component (`dsh-connector-ui`), and `dsh-instance` automatically installs `fishball-core` (including `fishball-ui`, and bundling `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant`) into its private child DSH.
+2. **Install Fishball into your main DSH profile.** You do not install `fishball-core` or its amenities separately: `dsh-agent-connector` includes its UI component (`dsh-connector-ui`), and `dsh-instance` automatically installs `fishball-core` (including `fishball-ui`, and bundling `fishball-heartbeat`, `fishball-taskboard`) into its private child DSH.
 
    - **Option A — From npm (the usual way):** install the bundle `dsh-fishball-bundle`, as the
      [root README's install step](../README.md#1-install) shows. That page is the one source for the
@@ -172,7 +173,7 @@ served over https.
 
 Each host installs and loads its amenities: `dsh-agent-connector` depends on and bundles
 `dsh-connector-adapter` and `dsh-connector-watchdog`, and `fishball-core` depends on and bundles
-`fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant`; each host's patch inserts its
+`fishball-heartbeat` and `fishball-taskboard`; each host's patch inserts its
 members' rows.
 
 - **All-in-one embedded bundle (`dsh-fishball-bundle`):** already includes `dsh-agent-connector` (with its adapter and Watchdog) and `dsh-instance` (which installs `fishball-core`, with its amenities, in its child DSH)—do not install any of those packages separately alongside it.
@@ -198,7 +199,7 @@ members' rows.
 - **The choice:** sync only copies the list. Fishball has no model setting of its own: it always
   follows its hosting DSH's current default model (startup/restart and every change included).
   `dsh-instance`'s first-run onboarding wizard or **fishball-core's settings** (DSH default model)
-  sets that DSH default model; consultant, Watchdog and task-board model choices stay independent.
+  sets that DSH default model; Watchdog and task-board model choices stay independent.
 
 ## Use a connector from another DSH
 
