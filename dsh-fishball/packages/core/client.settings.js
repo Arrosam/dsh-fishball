@@ -928,7 +928,8 @@ window.__ModuleLoader__.load({
           setStale(false)
         }
         setOutcome(ok ? LOOK.status.saved : LOOK.status.failed)
-        statusRef.current?.focus()
+        // The pressed Save, now disabled, dropped the focus to the body. An owner who moved on meanwhile keeps theirs.
+        if (document.activeElement === document.body) statusRef.current?.focus()
       }
       const status = writing ? outcome
         : dirty ? (stale ? LOOK.status.stale : outcome === LOOK.status.failed ? outcome : LOOK.status.dirty)
