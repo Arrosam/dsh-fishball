@@ -31,7 +31,7 @@ Install dsh-connector-adapter either through the connector or on its own, not bo
 ${installBlocks('adapter', packages)}
 
 dsh-connector-watchdog was removed (owner decision, PS1-ADVISOR): if an older one is installed on its own, remove it
-(`dsh plugin --profile ${PROFILE} remove dsh-connector-watchdog`); supervision is done by Fishball's session hierarchy.
+(\`dsh plugin --profile ${PROFILE} remove dsh-connector-watchdog\`); supervision is done by Fishball's session hierarchy.
 `
 }
 
