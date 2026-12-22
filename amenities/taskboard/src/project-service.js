@@ -5,8 +5,8 @@
  *
  * PS1 Project lifecycle (docs/design/project-session): create/start commit the Project, its reserved
  * Session id, immutable brief and single handoff record atomically, then run core's reentrant ensure;
- * a failed start leaves the record with start-failed and the same reserved id for a later retry. Default
- * Project is sessionless. Legacy non-default Projects without session/brief refuse session actions
+ * a failed start leaves the record with start-failed and the same reserved id for an explicit retry (never an
+ * automatic one). Default Project is sessionless. Legacy non-default Projects without session/brief refuse session actions
  * (project-session-unavailable) until an explicit start with a complete brief migrates them; nothing is
  * silently minted. Live archive state comes from core/DSH; archive/unarchive only act on bound Project
  * Sessions of the current Project and descendants, with no board revision or task/card mutation.
@@ -97,6 +97,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   // Deletions run one at a time (their own queue; each claim is taken on the close queue).
   const deletions = serialQueue()
   const ensuring = new Map()
+  /** The Project Session ids of each archive/unarchive call core has not answered yet, one array per call. */
+  const archiving = new Set()
   const core = typeof instance === 'function' ? instance : () => instance ?? projectCore()
   /** Archive state is live in core/DSH, not the board document; a frame publish refreshes open pages. */
   const archivedProject = (project) => {
@@ -105,6 +107,11 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       return answer === true
     } catch { return false }
   }
+  /**
+   * Whether this Project's Session is being archived or unarchived now. A start let in meanwhile would settle active
+   * with its brief blocked by the archive, a state neither Retry start nor unarchive can leave.
+   */
+  const archiveUnderway = (project) => [...archiving].some((sessionIds) => sessionIds.includes(project.projectSessionId))
   /** Publish a fresh board frame after archive-state changes that do not write the board. */
   const publishFrame = () => {
     if (typeof notify !== 'function') return
@@ -115,7 +122,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const project = projectById(doc, id, field)
     if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, field)
     if (claimOf(doc)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
-    if (archivedProject(project)) throw refusal(CODE.projectArchived, field)
+    if (archiveUnderway(project) || archivedProject(project)) throw refusal(CODE.projectArchived, field)
     return project
   }
 
@@ -180,9 +187,14 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     })
   }
 
-  /** Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker. */
+  /**
+   * Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker.
+   * An ensure that ends after this service's core went away (Fishball stopping, core reloading) was interrupted, not
+   * refused: nothing is written, since a recorded failure is never recovered automatically and an interruption must be.
+   */
   async function settleHandoffFailure(projectId, sessionId, requestId, code) {
     await board.write((doc) => {
+      if (core() == null) return {}
       const project = doc.projects.find((item) => item.id === projectId)
       if (!project || project.projectSessionId !== sessionId || project.projectHandoff?.requestId !== requestId) return {}
       const current = project.projectHandoff
@@ -217,6 +229,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
       return projectAnswer(projectId, { ok: true, sessionId })
     }
+    // Again here: recovery and a replayed create have no start preconditions.
+    if (archiveUnderway(project)) throw refusal(CODE.projectArchived, 'projectId')
     const pss = projectSessionsCapability()
     if (typeof pss?.ensure !== 'function') {
       await settleHandoffFailure(projectId, sessionId, requestId, CODE.projectSessionUnavailable)
@@ -352,6 +366,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         const result = changeProjectIcon(doc, args.id, icon, field)
         return result.doc === doc ? {} : { doc: result.doc }
       })
+      // An archive or deletion may have started, and even finished, while the icon was written.
+      startableProject(board.read(), args.id, field)
     }
     return finishHandoff(args.id)
   }
@@ -400,8 +416,12 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   }
 
   /**
-   * Restart recovery for all non-claimed, non-settled Project handoffs. Each Project decides from its
-   * committed record and core's actual Session store/history; ensure is reentrant and idempotent.
+   * Restart/refresh recovery of the non-claimed Project handoffs an interruption left unfinished. Each Project
+   * decides from its committed record and core's actual Session store/history; ensure is reentrant and idempotent.
+   * A start recorded as failed is left alone however often this runs (owner's decision, 2026-12-22): starting it
+   * runs a brief nobody asked to run now, so it waits for Retry start or a manager's start. The status alone says so,
+   * before binding (handoff failed) and after it (handoff kept at bound/queued/admitted). A retry keeps start-failed
+   * until it settles, so one cut off by a restart is, on the record, still the failure it was retrying and waits too.
    */
   async function recoverProjects() {
     const doc = board.read()
@@ -409,6 +429,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const pending = doc.projects.filter((project) => project.id !== DEFAULT_PROJECT
       && nonblank(project.projectSessionId) && project.brief && project.projectHandoff
       && !(claim?.projects.has(project.id))
+      && project.projectSessionStatus !== SESSION_STATUS.startFailed
       && !(project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active))
     return Promise.all(pending.map((project) => finishHandoff(project.id).catch((error) => (
       { ok: false, code: typeof error?.code === 'string' ? canonicalProjectCode(error.code) : CODE.unavailable }
@@ -495,6 +516,16 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return { id: project.id, field, instruction, doc, project }
   }
 
+  /**
+   * A bound start-failed Project may be archived or deleted, but not while a retry of it runs: its record keeps reading
+   * start-failed until the retry settles, so core cannot tell and the protection of a starting Project is kept here.
+   */
+  function refuseWhileRetrying(project, field) {
+    if (ensuring.has(project.id) && project.projectSessionStatus === SESSION_STATUS.startFailed && boundProjectSessionId(project) !== null) {
+      throw refusal(CODE.projectSessionUnavailable, field)
+    }
+  }
+
   /** Current Project and descendants' bound Project Session ids; descendants without one are skipped. */
   function subtreeProjectSessionIds(doc, project, field) {
     if (!nonblank(boundProjectSessionId(project))) throw refusal(CODE.projectSessionUnavailable, field)
@@ -509,12 +540,14 @@ export function createProjectService({ board, closes, scheduler, instance, notif
 
   async function changeArchive(body, unarchive) {
     const target = archiveTarget(body, unarchive)
+    refuseWhileRetrying(target.project, target.field)
     const sessionIds = subtreeProjectSessionIds(target.doc, target.project, target.field)
     const pss = projectSessionsCapability()
     const method = unarchive ? 'unarchive' : 'archive'
     if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
     let result
     let failure
+    archiving.add(sessionIds)
     try {
       result = unarchive
         ? await pss.unarchive({
@@ -522,7 +555,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
           ...(target.instruction === undefined ? {} : { instruction: target.instruction }),
         })
         : await pss.archive({ projectId: target.project.id, projectSessionIds: sessionIds })
-    } catch (error) { failure = error }
+    } catch (error) { failure = error } finally { archiving.delete(sessionIds) }
     // Archive state lives in core/DSH and writes no board document: publish a frame so open Project pages
     // immediately read Archived/active again (even a partial core failure may have changed the archive set).
     publishFrame()
@@ -591,6 +624,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       await closes.enqueue(() => board.change((doc) => {
         if (doc.deletion) throw refusal(CODE.projectDeleting)
         const scope = deletionScope(doc, id, caller)
+        refuseWhileRetrying(projectById(doc, id, 'id'), 'id')
         if (scope.confirm_token !== token) throw refusal(CODE.stale, 'confirm_token')
         const deletion = {
           operation_id: newId(ID.deletion), token, caller, id, project_path: scope.project_path,
@@ -612,7 +646,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     if (typeof pss?.archive !== 'function') throw refusal(CODE.projectSessionUnavailable)
     let result
     let failure
-    try { result = await pss.archive({ projectId: claim.id, projectSessionIds: [...ids] }) } catch (error) { failure = error }
+    try { result = await pss.archive({ projectId: claim.id, projectSessionIds: [...ids], skipLost: true }) } catch (error) { failure = error }
     publishFrame()
     if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)

@@ -679,3 +679,130 @@ test('P2-member unarchive rollback when an id remains archived after the loop: p
   assert.ok(!world.handoffCalls.some(([name]) => name === 'resumeReopen'), 'no resumeReopen on verification failure')
   assert.equal(world.queue.records.length, 0, 'no instruction or notice queued on verification failure')
 })
+
+// C3: a start that failed after its Session was bound. The Project is start-failed and its handoff stays bound/queued/admitted.
+const BOUND_STATES = Object.freeze(['bound', 'queued', 'admitted'])
+const failedStart = (state, overrides = {}) => ({ status: 'start-failed', handoff: { requestId: 'req-A', state, lastError: 'project-brief-undelivered' }, bound: BOUND_STATES.includes(state), ...overrides })
+/** C3 decision table: every (Project status, handoff state) whose Session is not available to archive or unarchive. */
+const UNAVAILABLE = Object.freeze([
+  ...[...BOUND_STATES, 'reserved', 'failed'].map((state) => ['starting', state]),
+  ['start-failed', 'reserved'], ['start-failed', 'failed'],
+  ['active', 'bound'], ['active', 'reserved'], ['active', 'failed'],
+])
+const portWith = (changes) => {
+  const port = makePort()
+  for (const [projectId, change] of Object.entries(changes)) port.setProject(projectId, change)
+  return port
+}
+const idsOf = (registry, method) => registry.calls.filter((call) => call.method === method).map((call) => call.id)
+/** C4: DSH's registry refuses a Session it has no log of (SDK error name). */
+const unknownSession = (id) => Object.assign(new Error('unknown session ' + id), { name: 'WorkspaceUnknownSessionError' })
+/** A registry whose archiveSession throws `errorOf(id)` for the `refused` ids and archives the others. */
+const refusingRegistry = (refused, errorOf = unknownSession) => makeRegistry({ archiveImpl: (id, options, set) => { if (refused.includes(id)) throw errorOf(id); set.add(id) } })
+
+test('C3-member archive/unarchive refusal DT: starting (any state), start-failed never bound, and active bound/reserved/failed stay project-session-unavailable with no registry, reopen or queue call', async (t) => {
+  for (const [status, state] of UNAVAILABLE) {
+    for (const method of ['archive', 'unarchive']) {
+      const label = [method, status, state].join(' ')
+      const w = await memberWorld(t, { port: portWith({ 'proj-A': { status, handoff: { requestId: 'req-A', state } } }), registry: makeRegistry({ archived: method === 'unarchive' ? [S.a] : [] }) })
+      assert.deepEqual(await w.projectSessions[method]({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: false, code: 'project-session-unavailable', projectId: 'proj-A' }, label)
+      assert.deepEqual(w.registry.calls, [], label + ': no registry call')
+      assert.deepEqual(w.handoffCalls, [], label + ': no handoff call')
+      assert.equal(w.queue.calls.length, 0, label + ': nothing queued')
+    }
+  }
+})
+
+test('C3-member archive a failed but bound start: same registry call and verification as an active Project, without having run a brief', async (t) => {
+  for (const state of BOUND_STATES) {
+    const w = await memberWorld(t, { port: portWith({ 'proj-A': failedStart(state) }) })
+    assert.deepEqual(await w.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a, S.main, S.child] }), { ok: true, projectId: 'proj-A', sessions: [S.a, S.child] }, state)
+    assert.deepEqual(w.registry.calls, [S.a, S.child].map((id) => ({ method: 'archiveSession', id, options: { stopActivity: true } })), state + ': archiveSession(id,{stopActivity:true}) in order')
+    assert.deepEqual(w.handoffCalls, [], state + ': no start, check or resume')
+    // Verification is not relaxed for a failed start.
+    const unverified = await memberWorld(t, { port: portWith({ 'proj-A': failedStart(state) }), registry: makeRegistry({ archiveImpl: () => {} }) })
+    assert.deepEqual(await unverified.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: false, code: 'archive-unverified', projectId: 'proj-A' }, state + ': unverified')
+    const failing = await memberWorld(t, { port: portWith({ 'proj-A': failedStart(state) }), registry: refusingRegistry([S.a], () => new Error('archive failed')) })
+    assert.deepEqual(await failing.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a] }), { ok: false, code: 'archive-failed', projectId: 'proj-A' }, state + ': archive error')
+  }
+})
+
+test('C3-member unarchive a failed but bound start: lifts and verifies the archive without checkReopen/resumeReopen; the instruction or notice is queued once per real transition; archive -> unarchive -> archive is reversible', async (t) => {
+  for (const state of BOUND_STATES) {
+    for (const [kind, instruction, wake, text] of [['instruction', 'continue after the retry', true, 'continue after the retry'], ['notice', undefined, false, UNARCHIVED_TEXT]]) {
+      const label = state + ' ' + kind
+      const w = await memberWorld(t, { port: portWith({ 'proj-A': failedStart(state) }) })
+      const request = { projectId: 'proj-A', projectSessionIds: [S.a, S.child], ...(instruction === undefined ? {} : { instruction }) }
+      const expected = { ok: true, projectId: 'proj-A', sessions: [S.a, S.child] }
+      assert.deepEqual(await w.projectSessions.archive(request), expected, label + ': archived')
+      assert.deepEqual(await w.projectSessions.unarchive(request), expected, label + ': unarchived')
+      assert.deepEqual(idsOf(w.registry, 'unarchiveSession'), [S.a, S.child], label + ': lifted in order')
+      assert.deepEqual(w.registry.archivedSessionIds, [], label + ': nothing stays archived')
+      assert.equal(w.queue.records.length, 1, label + ': one record')
+      assertProjectLaneRecord(w.queue.records[0], { projectId: 'proj-A', sessionId: S.a, wake, text, label })
+      assert.deepEqual(await w.projectSessions.unarchive(request), expected, label + ': repeat while unarchived')
+      assert.equal(w.queue.calls.length, 1, label + ': no transition, no second record')
+      assert.deepEqual(await w.projectSessions.archive(request), expected, label + ': archived again')
+      assert.deepEqual(await w.projectSessions.unarchive(request), expected, label + ': second cycle')
+      assert.equal(w.queue.records.length, 2, label + ': a new transition queues a new record')
+      assert.notEqual(w.queue.records[1].key, w.queue.records[0].key, label + ': with its own key')
+      assert.deepEqual(w.handoffCalls, [], label + ': no checkReopen, resumeReopen or ensure')
+    }
+  }
+})
+
+test('C3-member unarchive a failed but bound start: a throwing or unverified unarchive rolls back to archived and queues nothing', async (t) => {
+  for (const [label, unarchiveImpl] of [
+    ['second unarchive throws', (id, set) => { if (id === S.child) throw new Error('unarchive failed'); set.delete(id) }],
+    ['second stays archived', (id, set) => { if (id !== S.child) set.delete(id) }],
+  ]) {
+    const registry = makeRegistry({ archived: [S.a, S.child], unarchiveImpl })
+    const w = await memberWorld(t, { port: portWith({ 'proj-A': failedStart('bound') }), registry })
+    assert.deepEqual(await w.projectSessions.unarchive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child], instruction: 'continue' }), { ok: false, code: 'archive-failed', projectId: 'proj-A' }, label)
+    assert.deepEqual([...registry.archivedSessionIds].sort(), [S.a, S.child].sort(), label + ': both archived again')
+    assert.equal(w.queue.calls.length, 0, label + ': nothing queued')
+    assert.deepEqual(w.handoffCalls, [], label + ': no reopen')
+  }
+})
+
+test('C4-member archive skipLost: a Session DSH does not know is skipped and left out of the answer only for a start-failed owner; the others are still archived and verified', async (t) => {
+  const failed = { 'proj-A': failedStart('bound') }
+  const childFailed = { 'proj-child': failedStart('bound', { handoff: { requestId: 'req-child', state: 'bound' } }) }
+  const rows = [
+    ['only Session lost', failed, [S.a], [S.a], []],
+    ['first lost, the rest archived', failed, [S.a, S.child, S.other], [S.a], [S.child, S.other]],
+    ['active root, failed child lost', childFailed, [S.a, S.child, S.other], [S.child], [S.a, S.other]],
+    ['two failed owners lost', { ...failed, ...childFailed }, [S.a, S.child, S.other], [S.a, S.child], [S.other]],
+    ['nothing lost', failed, [S.a, S.child], [], [S.a, S.child]],
+  ]
+  for (const [label, changes, requested, lost, sessions] of rows) {
+    const w = await memberWorld(t, { port: portWith(changes), registry: refusingRegistry(lost) })
+    assert.deepEqual(await w.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: requested, skipLost: true }), { ok: true, projectId: 'proj-A', sessions }, label)
+    assert.deepEqual(w.registry.calls, requested.map((id) => ({ method: 'archiveSession', id, options: { stopActivity: true } })), label + ': every Session tried once, with DSH\'s own options')
+    assert.deepEqual(w.registry.archivedSessionIds, sessions, label + ': the others are archived')
+  }
+  const unverified = await memberWorld(t, { port: portWith(failed), registry: makeRegistry({ archiveImpl: (id) => { if (id === S.a) throw unknownSession(id) } }) })
+  assert.deepEqual(await unverified.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child], skipLost: true }), { ok: false, code: 'archive-unverified', projectId: 'proj-A' }, 'a skipped Session does not relax verification of the others')
+})
+
+test('C4-member archive skipLost DT: without skipLost, for an active owner\'s Session or for any other error a refused Session is archive-failed', async (t) => {
+  const failed = { 'proj-A': failedStart('bound') }
+  const rows = [
+    ['no skipLost', failed, S.a, {}, unknownSession],
+    ['skipLost false', failed, S.a, { skipLost: false }, unknownSession],
+    ['active root lost', {}, S.a, { skipLost: true }, unknownSession],
+    ['failed root, active child lost', failed, S.child, { skipLost: true }, unknownSession],
+    ['another error', failed, S.a, { skipLost: true }, () => new Error('archive failed')],
+    ['another named error', failed, S.a, { skipLost: true }, () => Object.assign(new Error('busy'), { name: 'WorkspaceBusyError' })],
+    ['only the message names it', failed, S.a, { skipLost: true }, () => new Error('WorkspaceUnknownSessionError')],
+  ]
+  for (const [label, changes, refused, options, errorOf] of rows) {
+    const w = await memberWorld(t, { port: portWith(changes), registry: refusingRegistry([refused], errorOf) })
+    assert.deepEqual(await w.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a, S.child], ...options }), { ok: false, code: 'archive-failed', projectId: 'proj-A' }, label)
+  }
+  for (const [status, state] of UNAVAILABLE) {
+    const w = await memberWorld(t, { port: portWith({ 'proj-A': { status, handoff: { requestId: 'req-A', state } } }), registry: refusingRegistry([S.a]) })
+    assert.deepEqual(await w.projectSessions.archive({ projectId: 'proj-A', projectSessionIds: [S.a], skipLost: true }), { ok: false, code: 'project-session-unavailable', projectId: 'proj-A' }, status + ' ' + state + ': skipLost makes no Project available')
+    assert.deepEqual(w.registry.calls, [], status + ' ' + state + ': no registry call')
+  }
+})

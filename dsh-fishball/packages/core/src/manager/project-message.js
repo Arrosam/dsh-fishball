@@ -113,6 +113,16 @@ export function projectSessionAvailable(record) {
     && record.handoff !== null && PROJECT_RECORD.delivered.includes(record.handoff.state)
 }
 
+/** Whether a normalized Project record's start is recorded as failed. */
+export const projectStartFailed = (record) => record.status === PROJECT_SESSION.status.startFailed
+
+/** Whether that failed start had already bound its session: archivable without a successful start first. */
+export function projectStartFailedBound(record) {
+  const state = record.handoff?.state
+  return projectStartFailed(record) && text(record.sessionId)
+    && (state === PROJECT_SESSION.handoff.bound || PROJECT_RECORD.delivered.includes(state))
+}
+
 const getterOf = (value) => (typeof value === 'function' ? value : () => value)
 
 /**

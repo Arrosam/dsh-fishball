@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { CODE, FAKE_CORE, FIXTURE, PROJECT, ROUTE } from './system/constants.mjs'
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { BRIEF, archiveRoute, createBody, createSettledProject, entryOf, iconRoute, ps1Calls, ps1Wait, refusedRoute, renameRoute, resetPs1, sessionCalls, sessionRoute, setPs1, sorted, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
+import { BOUND_STATES, BRIEF, EXPLICIT_STARTS, archiveFacts, archiveRoute, createBody, createSettledProject, entryOf, iconRoute, ps1Calls, ps1Wait, refusedRoute, renameRoute, resetPs1, seedFailedStart, sessionCalls, sessionRoute, setPs1, sorted, startRoute, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
 
 const world = sharedWorld('tb-ps1-owner-routes')
 const { code, field } = PROJECT
@@ -189,7 +189,8 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     const child = await createSettledProject(tb, FIXTURE.name('ps1 arch child'), root.id)
     const grand = await createSettledProject(tb, FIXTURE.name('ps1 arch grand'), child.id)
     const outside = await createSettledProject(tb, FIXTURE.name('ps1 arch outside'))
-    // Persistent reject keeps the unbound descendant start-failed even if automatic Project recovery retries it.
+    // A failed start is never retried by itself (owner, 2026-12-22), so this unbound descendant stays start-failed; the
+    // persistent reject makes any unexpected ensure fail too.
     const keepUnbound = { ensure: [{ action: 'reject', code: 'fbtest-arch-unbound', repeat: true }] }
     await setPs1(tb, keepUnbound)
     const failed = (await tb.project(createBody(FIXTURE.name('ps1 arch failed'), { parent_project_id: child.id }))).project
@@ -275,6 +276,67 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     await setPs1(tb, { ...keepUnbound, unarchive: [{ action: 'refuse', code: 'fbtest-core-unarchive-fail' }] })
     refusedRoute(await unarchiveRoute(tb, { projectId: root.id }), ROUTE.status.conflict, 'fbtest-core-unarchive-fail')
     assert.deepEqual({ stored: await storedProjects(tb), revision: (await tb.read()).revision }, { stored: refusalBefore.stored, revision: refusalBefore.revision }, 'core refusals change no board state')
+  } finally { await resetPs1(tb) }
+})
+
+for (const state of BOUND_STATES) {
+  row(world, 'PS1-ARCHIVE-FAILED-DT-01-' + state, 'archive a failed start that is ' + state, 'a Project at start-failed+' + state + ' has a session: archive and unarchive reach core once with exactly that session (no skipLost) and succeed, writing nothing', async (tb) => {
+    try {
+      const project = await seedFailedStart(tb, state)
+      const board = await tb.storedBoard()
+      for (const [action, route] of [['archive', archiveRoute], ['unarchive', unarchiveRoute]]) {
+        const from = (await ps1Calls(tb))[action].length
+        const answer = await route(tb, { projectId: project.id })
+        assert.equal(answer.status, ROUTE.status.ok, action + ': ' + answer.text)
+        assert.deepEqual(answer.json, { ok: true, projectId: project.id, sessions: [project.projectSessionId] }, action)
+        assert.deepEqual((await ps1Calls(tb))[action].slice(from).map((call) => call.request), [{ projectId: project.id, projectSessionIds: [project.projectSessionId] }], action + ': one core call')
+        assert.equal((await tb.call('corePs1ArchivedIds')).includes(project.projectSessionId), action === 'archive', action + ': the session in core')
+      }
+      assert.deepEqual(await tb.storedBoard(), board, 'no board write')
+    } finally { await resetPs1(tb) }
+  })
+}
+row(world, 'PS1-ARCHIVE-FAILED-DT-01-unbound', 'archive a start that failed before binding', 'a Project at start-failed+failed has no session: archive and unarchive are refused project-session-unavailable without a core call or a board write', async (tb) => {
+  try {
+    const project = await seedFailedStart(tb, PROJECT.handoff.failed)
+    const before = await archiveFacts(tb)
+    for (const route of [archiveRoute, unarchiveRoute]) refusedRoute(await route(tb, { projectId: project.id }), ROUTE.status.conflict, code.sessionUnavailable)
+    assert.deepEqual(await archiveFacts(tb), before, 'no core call, no write')
+  } finally { await resetPs1(tb) }
+})
+
+const ARCHIVE_FAILS = Object.freeze({ action: 'refuse', hold: true, code: 'fbtest-archive-inflight-failed' })
+for (const { by, id, start } of EXPLICIT_STARTS) {
+  row(world, 'PS1-ARCHIVE-INFLIGHT-ROUTE-01-' + id, by + ' right after the archive request', 'POST project/archive of a start-failed+bound Project has not answered yet: ' + by + ' is refused project-archived with no ensure and no board write; when core\'s archive then fails, ' + by + ' works', async (tb) => {
+    try {
+      const project = await seedFailedStart(tb, PROJECT.handoff.bound)
+      await setPs1(tb, { archive: [ARCHIVE_FAILS] })
+      const before = { board: await tb.storedBoard(), ensure: (await ps1Calls(tb)).ensure.length }
+      const archiving = archiveRoute(tb, { projectId: project.id })
+      archiving.catch(() => {})
+      await ps1Wait(tb, async () => (await tb.call('corePs1Held')) === 1, 'the archive waits in core')
+      refusedWith(await start(tb, project.id), code.archived)
+      assert.deepEqual({ board: await tb.storedBoard(), ensure: (await ps1Calls(tb)).ensure.length }, before, 'no ensure, no write')
+      await tb.call('corePs1Release', {})
+      refusedRoute(await archiving, ROUTE.status.conflict, ARCHIVE_FAILS.code)
+      assert.equal((await start(tb, project.id))?.ok, true, 'the start works once the archive failed')
+      assert.equal((await storedProject(tb, project.id)).projectSessionStatus, PROJECT.status.active)
+    } finally { await resetPs1(tb) }
+  })
+}
+row(world, 'PS1-ARCHIVE-INFLIGHT-ROUTE-02', 'archive and Retry requested together', 'POST project/archive and Retry start of a start-failed+bound Project sent back to back, neither awaited: only one of them reaches core, the other is refused at once', async (tb) => {
+  try {
+    const project = await seedFailedStart(tb, PROJECT.handoff.bound)
+    await setPs1(tb, { archive: [ARCHIVE_FAILS], ensure: [{ action: 'waitAfterBind' }] })
+    const answers = []
+    const requests = [archiveRoute, startRoute].map((route) => route(tb, { projectId: project.id }).then((answer) => { answers.push(answer) }))
+    const held = () => tb.call('corePs1Held')
+    await ps1Wait(tb, async () => answers.length + (await held()) === requests.length, 'each request is answered or waits in core')
+    assert.deepEqual([await held(), answers.length], [1, 1], 'one waits in core, the other is answered')
+    assert.equal(answers[0].status, ROUTE.status.conflict, answers[0].text)
+    assert.ok([code.archived, code.sessionUnavailable].includes(answers[0].json.code), 'start refused by the archive, or archive by the start: ' + answers[0].text)
+    await tb.call('corePs1Release', {})
+    await Promise.all(requests)
   } finally { await resetPs1(tb) }
 })
 

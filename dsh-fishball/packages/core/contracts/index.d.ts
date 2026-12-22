@@ -665,7 +665,7 @@ export type ProjectMessageResult =
  * with the Project prefix); `ensure` is the reentrant fail-closed handoff under the committed
  * reserved id and brief; `standing`/`archived` read the committed binding and DSH's
  * `archivedSessionIds`; `archive`/`unarchive` act only on the given non-Default Project sessions
- * (Default refuses `default-project`); `message` is main's guarded communication to a non-Default
+ * (Default refuses `default-project`), of an active Project or one whose start failed after binding; `message` is main's guarded communication to a non-Default
  * Project session (exact source `fishball-project-message`, never a board write).
  */
 export interface FishballProjectSessions {
@@ -677,7 +677,8 @@ export interface FishballProjectSessions {
     readonly position: number
     readonly brief: readonly ProjectBriefBlock[]
   }): Promise<{ readonly sessionId: string; readonly admitted: boolean; readonly state: 'admitted' | 'queued' }>
-  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[] }): Promise<ProjectArchiveResult>
+  /** `skipLost` (Project deletion): leave out a failed start's session DSH does not know, instead of `archive-failed`. */
+  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly skipLost?: boolean }): Promise<ProjectArchiveResult>
   unarchive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly instruction?: string }): Promise<ProjectArchiveResult>
   standing(projectId: string): ProjectStanding | null
   archived(projectId: string): boolean

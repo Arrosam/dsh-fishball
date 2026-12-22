@@ -240,8 +240,9 @@ export async function apply(ctx, config) {
     void service.recoverHandoffs()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })
-    // PS1: retry every non-settled Project handoff from its committed record under the same reserved id
-    // (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op).
+    // PS1: finish every Project handoff an interruption left open, from its committed record under the same reserved
+    // id (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op). A start
+    // recorded as failed is never retried here (owner, 2026-12-22; project-service.js recoverProjects).
     void service.recoverProjects()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })

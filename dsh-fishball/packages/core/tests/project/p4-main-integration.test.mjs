@@ -1298,3 +1298,100 @@ test('P4-5 model follower: Project follows main default before first input, idle
     }, { board })
   })
 })
+
+// ---------------------------------------------------------------------------------------------
+// 15. A Project start that failed after its Session was bound (C3, C4)
+
+/** Commits a failed start on the board stand-in: the Session stays bound, as the board records a failure after binding. */
+function failBoundStart(board, projectId, state) {
+  const row = board.state.projects.get(projectId)
+  Object.assign(row, { status: 'start-failed', bound: true, handoff: { ...row.handoff, state, lastError: PROJECT_BRIEF.refusal.mismatch } })
+}
+const quiet = () => new Promise((resolve) => setTimeout(resolve, P4.wait.quietMs))
+
+/** Cuts the stored log just before its first line naming the brief, as a stop before the brief was written leaves it. */
+async function cutLogBeforeBrief(w, projectId, sessionId) {
+  const file = await logFileOf(w, sessionId)
+  const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean)
+  const at = lines.findIndex((line) => line.includes(P4.briefPrefix + projectId))
+  assert.ok(at > 0, 'harness: the header and earlier events precede the brief')
+  await writeFile(file, lines.slice(0, at).join('\n') + '\n')
+}
+
+/**
+ * C3 over the real queue and registry: archive and unarchive a failed but bound start, then retry it.
+ * `briefInHistory` false is a start that stopped before its brief was written, so the retry delivers it.
+ */
+async function failedStartRoundTrip(t, { briefInHistory }) {
+  await withP4(t, async (api) => {
+    const board = createBoard()
+    const brief = briefBlocks('projA')
+    const instruction = 'P4 instruction for a failed start'
+    board.seedProject('projA', { brief })
+    let sessionId
+    await api.boot(async (w) => {
+      await postMain(w);
+      ({ sessionId } = await ensureProject(w, board, 'projA', { brief }))
+    }, { board })
+    failBoundStart(board, 'projA', briefInHistory ? 'queued' : 'bound')
+    await api.boot(async (w) => {
+      if (!briefInHistory) await cutLogBeforeBrief(w, 'projA', sessionId)
+      await postMain(w)
+      const ps = w.boardCaller.instance.projectSessions
+      const target = { projectId: 'projA', projectSessionIds: [sessionId] }
+      const answer = { ok: true, projectId: 'projA', sessions: [sessionId] }
+      const deliveriesOf = async () => (await readLog(w, sessionId)).filter((event) => event.type === 'user/message' && wakeItemTexts(event).includes(instruction))
+      assert.deepEqual(await ps.archive(target), answer, 'archived')
+      assert.equal(ps.archived('projA'), true)
+      assert.deepEqual(await ps.unarchive({ ...target, instruction }), answer, 'unarchived')
+      assert.equal(ps.archived('projA'), false)
+      await quiet()
+      assert.equal(w.ctx.agents.get(sessionId), undefined, 'the failed start is not resumed')
+      assert.equal((await deliveriesOf()).length, 0, 'the instruction waits')
+      assert.equal(board.state.projects.get('projA').status, 'start-failed', 'the Project still waits for Retry start')
+      const message = await ps.message({ projectId: 'projA', text: 'x' })
+      assert.deepEqual([message.ok, message.code], [false, PROJECT_MESSAGE.refusal.projectSessionUnavailable], 'a failed start still takes no coordinator message')
+      const retried = await ps.ensure({ projectId: 'projA', sessionId, requestId: 'req-projA', position: 0, brief })
+      assert.deepEqual(retried, briefInHistory ? { sessionId, admitted: true, state: 'admitted' } : { sessionId, admitted: false, state: 'queued' }, 'Retry start succeeds')
+      await waitFor(async () => (await deliveriesOf()).length > 0, { label: 'instruction delivered after the start succeeded' })
+      await waitIdle(w.ctx.agents.get(sessionId), 'Project idle after the instruction')
+      await quiet()
+      assert.equal((await deliveriesOf()).length, 1, 'delivered once')
+      const log = await readLog(w, sessionId)
+      assert.equal(briefEvents(log).length, 1, 'one brief in history')
+      assert.ok(log.indexOf(briefEvents(log)[0]) < log.findIndex((event) => event.type === 'user/message' && wakeItemTexts(event).includes(instruction)), 'the brief comes before the instruction')
+    }, { board })
+  })
+}
+
+test('P4-15b C3 a failed but bound start archives and unarchives with no resume; the unarchive instruction waits on the Project lane and is delivered once, after the brief a later Retry start delivers', { timeout: 120000 }, async (t) => {
+  await failedStartRoundTrip(t, { briefInHistory: false })
+})
+
+test('P4-15d C3 the same when the Retry start only finds its brief already in history: the waiting unarchive instruction is delivered once', { timeout: 120000 }, async (t) => {
+  await failedStartRoundTrip(t, { briefInHistory: true })
+})
+
+test('P4-15c C4 real DSH registry: a bound Session whose log was never written is skipped only with skipLost and a start-failed owner; the known Session beside it is archived', { timeout: 120000 }, async (t) => {
+  await withP4(t, async (api) => {
+    const board = createBoard()
+    board.seedProject('projA')
+    const lost = board.seedProject('projLost').sessionId
+    failBoundStart(board, 'projLost', 'bound')
+    await api.boot(async (w) => {
+      await postMain(w)
+      const { sessionId } = await ensureProject(w, board, 'projA')
+      const ps = w.boardCaller.instance.projectSessions
+      const registry = w.ctx.get('workspaceRegistry')
+      await assert.rejects(async () => registry.archiveSession(lost, { stopActivity: true }), { name: 'WorkspaceUnknownSessionError' }, 'precondition: DSH does not know the Session')
+      const target = { projectId: 'projLost', projectSessionIds: [lost, sessionId] }
+      assert.deepEqual(await ps.archive(target), { ok: false, code: 'archive-failed', projectId: 'projLost' }, 'without skipLost')
+      assert.equal(registry.archivedSessionIds.includes(sessionId), false, 'stopped at the lost Session')
+      assert.deepEqual(await ps.archive({ ...target, skipLost: true }), { ok: true, projectId: 'projLost', sessions: [sessionId] }, 'with skipLost')
+      assert.equal(registry.archivedSessionIds.includes(sessionId), true, 'the known Session is archived')
+      board.state.projects.get('projLost').status = 'active'
+      board.state.projects.get('projLost').handoff.state = 'admitted'
+      assert.deepEqual(await ps.archive({ ...target, skipLost: true }), { ok: false, code: 'archive-failed', projectId: 'projLost' }, 'an active Project never loses a Session silently')
+    }, { board })
+  })
+})

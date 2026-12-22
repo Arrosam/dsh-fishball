@@ -7,7 +7,8 @@
  * Methods (contracts PROJECT_SESSIONS): reserve/ensure delegate to the reentrant fail-closed
  * handoff; standing/archived read the committed 1:1 binding and DSH's archivedSessionIds;
  * archive/unarchive act only on verified bound non-Default Project sessions through DSH's native
- * registry calls; message delegates to project-message.js's guarded queue write.
+ * registry calls, including one whose start failed after binding (it need not run a brief first);
+ * message delegates to project-message.js's guarded queue write.
  */
 import { randomUUID } from 'node:crypto'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
@@ -15,7 +16,7 @@ import { PROJECT_REFUSAL, PROJECT_SESSION, PROJECT_SESSIONS } from '../../contra
 import { boardCallerOf } from '../wake-queue/board.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
 import { digest, projectTarget, wakeRefusal } from '../wake-queue/store.js'
-import { PROJECT_RECORD, createProjectMessage, projectRecordOf, projectSessionAvailable } from './project-message.js'
+import { PROJECT_RECORD, createProjectMessage, projectRecordOf, projectSessionAvailable, projectStartFailed, projectStartFailedBound } from './project-message.js'
 
 export const PROJECT_SESSIONS_MEMBER = Object.freeze({
   services: Object.freeze({ workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
@@ -23,6 +24,8 @@ export const PROJECT_SESSIONS_MEMBER = Object.freeze({
   registryUnarchive: 'unarchiveSession',
   /** DSH's native forced archive also stops the Project session's current activity; no custom hook. */
   archiveOptions: Object.freeze({ stopActivity: true }),
+  /** DSH's name for archiving a session neither live nor stored: a log is first written at the session's first event. */
+  unknownSession: 'WorkspaceUnknownSessionError',
   archiveError: Object.freeze({ unavailable: 'archive-unavailable', failed: 'archive-failed', unverified: 'archive-unverified' }),
   /** Per-transition queue key prefixes: each real archived -> unarchived transition queues once under a fresh cycle id. */
   instructionPrefix: 'fb_project_unarchive_',
@@ -95,7 +98,7 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
     if (found.state === PROJECT_RECORD.state.unknown) return { failure: failure(PROJECT_REFUSAL.projectNotFound, projectId) }
     if (found.state !== PROJECT_RECORD.state.ok) return { failure: failure(PROJECT_REFUSAL.projectSessionUnavailable, projectId) }
     const record = found.record
-    if (!projectSessionAvailable(record)) return { failure: failure(PROJECT_REFUSAL.projectSessionUnavailable, projectId) }
+    if (!projectSessionAvailable(record) && !projectStartFailedBound(record)) return { failure: failure(PROJECT_REFUSAL.projectSessionUnavailable, projectId) }
     if (typeof held.projectIdForSession === 'function') {
       let bound
       try { bound = held.projectIdForSession(record.sessionId) } catch { return { failure: failure(PROJECT_REFUSAL.projectSessionUnavailable, projectId) } }
@@ -115,6 +118,15 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
       }
       return true
     })
+  }
+
+  /** Whether a failed start left this Project session unknown to DSH, so there is nothing to suspend. */
+  function lostFailedStart(held, sessionId, error) {
+    if (error?.name !== PROJECT_SESSIONS_MEMBER.unknownSession || typeof held.projectIdForSession !== 'function') return false
+    let projectId
+    try { projectId = held.projectIdForSession(sessionId) } catch { return false }
+    const found = projectRecordOf(held, projectId)
+    return found.state === PROJECT_RECORD.state.ok && projectStartFailed(found.record)
   }
 
   function registryOf() {
@@ -212,7 +224,10 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
         position: request?.position, brief: request?.brief,
       })
     },
-    /** Archive the verified bound Project sessions of the given non-Default Project subtree. */
+    /**
+     * Archive the verified bound Project sessions of the given non-Default Project subtree. With `skipLost` (a Project
+     * deletion) a failed start's session DSH does not know is left out: otherwise that Project could never be deleted.
+     */
     async archive(request) {
       boardCallerOf(ctx, member, this, PROJECT_SESSIONS.archive)
       const checked = validateRequest(request)
@@ -220,14 +235,19 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
       const { projectId, ids } = checked
       const primary = primaryBinding(projectId)
       if (primary.failure) return primary.failure
-      const sessions = boundProjectSessions(primary.held, ids)
       const registry = registryOf()
       if (typeof registry?.[PROJECT_SESSIONS_MEMBER.registryArchive] !== 'function') {
         return failure(PROJECT_SESSIONS_MEMBER.archiveError.unavailable, projectId)
       }
-      for (const sessionId of sessions) {
-        try { await registry[PROJECT_SESSIONS_MEMBER.registryArchive](sessionId, PROJECT_SESSIONS_MEMBER.archiveOptions) }
-        catch { return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId) }
+      const sessions = []
+      for (const sessionId of boundProjectSessions(primary.held, ids)) {
+        try {
+          await registry[PROJECT_SESSIONS_MEMBER.registryArchive](sessionId, PROJECT_SESSIONS_MEMBER.archiveOptions)
+          sessions.push(sessionId)
+        } catch (error) {
+          if (request.skipLost === true && lostFailedStart(primary.held, sessionId, error)) continue
+          return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
+        }
       }
       if (sessions.length > 0) {
         const archivedNow = registryArchived()
@@ -237,7 +257,10 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
       }
       return Object.freeze({ ok: true, projectId, sessions: Object.freeze(sessions) })
     },
-    /** Unarchive those sessions, then resume the current Project's original session under its id. */
+    /**
+     * Unarchive those sessions, then resume the current Project's original session under its id. A failed start has
+     * nothing to resume: it only stops being archived and waits for Retry start, which verifies its log.
+     */
     async unarchive(request) {
       boardCallerOf(ctx, member, this, PROJECT_SESSIONS.unarchive)
       const checked = validateRequest(request, { instruction: true })
@@ -251,12 +274,15 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
         if (typeof registry?.[PROJECT_SESSIONS_MEMBER.registryUnarchive] !== 'function') {
           return failure(PROJECT_SESSIONS_MEMBER.archiveError.unavailable, projectId)
         }
-        if (typeof handoff?.checkReopen !== 'function' || typeof handoff?.resumeReopen !== 'function') {
-          return failure(PROJECT_SESSION.reopenError.unavailable, projectId)
+        const resumes = projectSessionAvailable(primary.record)
+        if (resumes) {
+          if (typeof handoff?.checkReopen !== 'function' || typeof handoff?.resumeReopen !== 'function') {
+            return failure(PROJECT_SESSION.reopenError.unavailable, projectId)
+          }
+          // Fail closed on the stored log/credential BEFORE any archive state changes (P1 checkReopen).
+          try { await handoff.checkReopen({ projectId, sessionId: primary.record.sessionId }) }
+          catch (error) { return failure(reopenCodeOf(error), projectId) }
         }
-        // Fail closed on the stored log/credential BEFORE any archive state changes (P1 checkReopen).
-        try { await handoff.checkReopen({ projectId, sessionId: primary.record.sessionId }) }
-        catch (error) { return failure(reopenCodeOf(error), projectId) }
         const before = registryArchived()
         if (!Array.isArray(before)) return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
         const wasArchived = sessions.filter((sessionId) => before.includes(sessionId))
@@ -277,8 +303,10 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
           return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
         }
         let resumeCode
-        try { await handoff.resumeReopen({ projectId, sessionId: primary.record.sessionId }) }
-        catch (error) { resumeCode = reopenCodeOf(error) }
+        if (resumes) {
+          try { await handoff.resumeReopen({ projectId, sessionId: primary.record.sessionId }) }
+          catch (error) { resumeCode = reopenCodeOf(error) }
+        }
         if (resumeCode !== undefined) {
           // L07/L08 discipline: a failed explicit resume must not leave an archive lifted with no live session.
           await restoreArchived(registry, wasArchived)

@@ -765,6 +765,7 @@ export async function apply(ctx, config) {
     sessions: projectSessionControls,
     port: taskPorts.port,
     gate: projectBriefGate,
+    onReported: () => driver.recheck(),
     logger,
   })
   const projectSessions = createProjectSessionsMember(ctx, {
