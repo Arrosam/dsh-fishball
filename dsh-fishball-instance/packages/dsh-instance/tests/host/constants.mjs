@@ -154,6 +154,8 @@ export const ROW = Object.freeze({
 export const SESSION_LIKE = /session|approval|question|prompt|^agents?$/i
 /** R-HOST-05 / R1: no token or credential-reference setting in the instance's config. */
 export const SECRET_LIKE = /token|credential|secret|tokenRef|key/i
+/** The shape of a launch's id (a random UUID: no port, address, ticket or secret has it). */
+export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** The 64-hex shape of a lifecycle secret or admission key. */
 export const HEX64 = /\b[0-9a-f]{64}\b/i
 

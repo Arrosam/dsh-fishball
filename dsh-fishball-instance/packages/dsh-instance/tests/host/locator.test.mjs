@@ -13,7 +13,7 @@ import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { drain, settle } from '@dsh-instance/test-helpers/wait'
 import { freePort } from '../exposure/ports.mjs'
 import { readyChildWorld } from '../exposure/ready-child.mjs'
-import { FIXTURE, HEX64, HOSTNAME, K3, ROUTE, TICKET } from './constants.mjs'
+import { FIXTURE, HOSTNAME, K3, ROUTE, TICKET, UUID } from './constants.mjs'
 import { rowWorld } from './row-world.mjs'
 import { homeOf, hostedWorld, load, recordFile } from './worlds.mjs'
 
@@ -264,7 +264,7 @@ eachSdk((sdk) => {
       assert.notEqual(generationOf(w.locator), before)
     })
   }
-  caseTest(sdk, 'GENERATION', 'runtime', 'the real runtime on a fixed port: childGeneration() is undefined with no child, the launch\'s own id (its channels\' instanceId) while attached, another after a restart; it holds no port, origin, ticket or secret', async (t) => {
+  caseTest(sdk, 'GENERATION', 'runtime', 'the real runtime on a fixed port: childGeneration() is undefined with no child, the launch\'s own id (its channels\' instanceId) while attached, another after a restart; a UUID, so no port, origin, ticket or secret', async (t) => {
     const port = await freePort()
     const { runtime } = await readyChildWorld(t, sdk, { childPort: () => port })
     const announced = []
@@ -274,11 +274,11 @@ eachSdk((sdk) => {
     for (let start = 0; start < 2; start++) {
       await runtime.start()
       const [id, origin] = [idOf(runtime, 'childGeneration'), runtime.childOrigin()]
-      assert.ok(isId(id), 'generation: ' + JSON.stringify(id))
+      // Its shape, not a search for the port in it: a random id may hold any few digits by chance.
+      assert.match(String(id), UUID, 'the id is not a UUID')
       assert.equal(id, announced.at(-1))
       const ticket = await runtime.mintTicket({ audience: new URL(origin).host, view: K3.views[0], lang: K3.langs[0] })
-      for (const secret of [String(port), origin, ticket]) assert.equal(id.includes(secret), false, 'the id names the child\'s address or a credential')
-      assert.doesNotMatch(id, HEX64, 'the id has the shape of a lifecycle secret or admission key')
+      assert.ok(![String(port), new URL(origin).host, origin, ticket].includes(id), 'the id is the child\'s address or a credential')
       seen.push(id)
       await runtime.stop()
       assert.equal(idOf(runtime, 'childGeneration'), undefined, 'after the stop')

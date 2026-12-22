@@ -126,6 +126,10 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
       if (!samePort) child.port++
       child.set(CHILD.ready)
     },
+    /** The locator gains generation(): an older instance upgraded in place, under a page opened before. */
+    upgrade() {
+      child.service.generation = () => (child.status.state === CHILD.ready.state && !child.generationUnknown ? FIXTURE.launch + child.launches : null)
+    },
     /** A newer hosted entry recorded (or none): announced through onChange, as the locator does. */
     setAgentEntry(next) { child.entry = next; notify() },
   }
@@ -147,7 +151,7 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
     providerSync: { status: () => ({ state: 'inactive' }), check: async () => ({ ok: false, error: { code: 'fbtest-off' } }), add: async () => ({ ok: false, error: { code: 'fbtest-off' } }) },
   }
   if (agentEntry !== WINDOW.absent) child.service.agentEntry = () => child.entry
-  if (generation !== WINDOW.absent) child.service.generation = () => (child.status.state === CHILD.ready.state && !child.generationUnknown ? FIXTURE.launch + child.launches : null)
+  if (generation !== WINDOW.absent) child.upgrade()
   return child
 }
 

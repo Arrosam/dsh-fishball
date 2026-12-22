@@ -77,6 +77,8 @@ async function away(v, during = () => {}, polls = RESTART.awayPolls) {
   await v.page.settle()
   during(v.w.child)
   await v.polls(polls)
+  // The browser paints this very tree when it reveals the page, before any code of the show has run.
+  assert.ok(!claimsReady(v.view.tree()), 'the hidden window still says ready, so the first paint after the show would')
   const commit = v.commits.length
   v.page.setHidden(false)
   await v.page.settle()
@@ -184,7 +186,9 @@ export function registerRestartCases(sdk) {
     await v.polls(EXPECT.once)
     assert.equal(v.net.held.length, EXPECT.once, 'fixture: no status read was in flight')
     v.net.restore()
-    const was = await away(v, restart)
+    // No time passes while hidden: the hide itself must end the read, not the read's own time limit.
+    const was = await away(v, restart, EXPECT.none)
+    assert.equal(v.sent(ROUTE.status) - was.status, EXPECT.once, 'fresh status reads on show')
     for (const release of v.net.held) release()
     await assertRecovered(v, was)
   })
@@ -310,10 +314,15 @@ export function registerRestartCases(sdk) {
     })
   }
   // Any launch but the window's first needs a frame-ready of its own, however the window met the restart.
+  const starting = CHILD.notReady.find((s) => s.state === 'starting')
+  // The page of an older locator is of a launch nobody could name; the upgraded locator names only the later ones.
+  const olderWindow = (t, sdk) => shownWindow(t, sdk, { child: { generation: WINDOW.absent } })
   const MEETINGS = [
     ['first page never shown', 'the page hid while the first launch\'s frame still loaded', openWindow, (v) => away(v, restart)],
+    ['upgraded while hidden', 'the older locator gained generation() with the restart, while the page was hidden', olderWindow, (v) => away(v, (child) => { child.upgrade(); child.restart() })],
+    ['upgraded, restart seen', 'the older locator gained generation() and a visible page polled each state of the restart', olderWindow, (v) => { v.w.child.upgrade(); return seenRestart(v) }],
     ['found starting', 'the child was starting on show', shownWindow, async (v) => {
-      const was = await away(v, (child) => child.set(CHILD.notReady.find((s) => s.state === 'starting')))
+      const was = await away(v, (child) => child.set(starting))
       v.w.child.set(CHILD.ready)
       await v.polls(EXPECT.once)
       return was
@@ -472,6 +481,19 @@ export function registerRestartCases(sdk) {
     const v = await openWindow(t, sdk)
     assert.ok(v.hidden() && claimsReady(v.view.tree()), 'the tag is not ready while the first frame loads')
     await assertReloads(v, [pressRefresh, switchLanguage])
+  })
+  rowCase(sdk, RESTART.id.visible, 'opened while starting', 'the window opens on a starting child: its state, no iframe; ready → the first launch\'s frame loads under a ready tag, as on any first open', async (t) => {
+    const v = await openWindow(t, sdk, { child: { status: starting }, framed: false })
+    assert.ok(await v.page.waitFor(() => withAttr(v.view.tree(), ATTR.embedState, starting.state).length === EXPECT.once, RESTART.budgetMs), 'no state tag starting')
+    assert.equal(v.frame(), undefined, 'a frame of a child that is starting')
+    v.w.child.set(CHILD.ready)
+    await v.polls(EXPECT.once)
+    assert.ok(await v.page.waitFor(v.frame, RESTART.budgetMs), 'no frame once the child is ready')
+    assert.equal(v.sent(ROUTE.admit), EXPECT.once, 'admit requests of the first open')
+    assert.ok(v.hidden() && claimsReady(v.view.tree()) && v.commits.filter((c) => c.frames.length > 0).every((c) => c.ready), 'the tag is not ready while the first frame loads')
+    await v.signal()
+    assert.equal(v.hidden(), false, 'the first page stayed concealed')
+    await assertReady(v, 'after the first page loaded')
   })
   rowCase(sdk, RESTART.id.visible, 'Refresh after a recovery', 'the restart is over once the replacement loaded: Refresh of the current launch keeps the tag ready, as before any restart', async (t) => {
     const v = await shownWindow(t, sdk)
