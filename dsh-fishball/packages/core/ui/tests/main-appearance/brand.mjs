@@ -120,7 +120,7 @@ export function registerBrandAppearanceCases() {
     }
     assert.equal(p.sources.opened.length, streams, 'a stream was reopened')
   })
-  caseTest('MA-BRAND-ST-02', 'redraw under drawing', 'stored {drawing, slate}: none (fish) → A (mint, rev 1: drawing) → B (amber, rev 2: drawing B) → null (fish); the accent stays slate throughout', async (c) => {
+  caseTest('MA-BRAND-ST-02', 'redraw under drawing', 'stored {drawing, slate}: none (fish) → A (mint, rev 1: drawing) → B (amber, rev 2: drawing B) → null (fish) → C (violet, rev 3: drawing again); the accent stays slate throughout', async (c) => {
     const p = await brandPage(c)
     await shown(p, { settings: stored(DRAWING, 'slate') })
     const slate = accentOf('slate')
@@ -131,6 +131,8 @@ export function registerBrandAppearanceCases() {
     assertBrand(p, { icon: DRAWING, accent: slate, revision: 2 }, 'B')
     await p.deliver('strip', stripOf(null))
     assertBrand(p, { icon: 'fishball', accent: slate }, 'null')
+    await p.deliver('strip', stripOf(ICON.colored('violet', 3)))
+    assertBrand(p, { icon: DRAWING, accent: slate, revision: 3 }, 'C')
   })
   caseTest('MA-BRAND-ST-03', 'live form', 'a candidate (blue) shows; core\'s form then changes live: {} (drawing, blue) → {rocket, coral} → {drawing, #0AF} → {flask, #0891B2} → withdrawn (drawing, blue again); no stream reopened', async (c) => {
     const p = await brandPage(c)

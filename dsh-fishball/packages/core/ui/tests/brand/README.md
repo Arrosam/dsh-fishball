@@ -23,6 +23,7 @@ fishball-core's. Entry file: `../brand.test.mjs`.
 > BRAND-MOTION-02 are rewritten to their counterparts (legacy fish, live appearance, strip brandStyle ignored, accent
 > shadow with the pill still #D40063, the same wag). The mark is a 24px tile `[data-fishball-logo-tile]` with a 16px
 > glyph. The tables below that still name the themes describe the original requirement; the rows follow the re-baseline.
+> Since 2026-12-22 the strip frame carries no `brandStyle` at all; BRAND-DT-02 keeps pinning that a stray one is ignored.
 > The appearance's own rows are in [../main-appearance/](<../main-appearance/README.md>).
 
 ## Use Cases

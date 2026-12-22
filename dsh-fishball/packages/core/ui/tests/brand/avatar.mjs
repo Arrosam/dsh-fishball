@@ -86,11 +86,14 @@ export async function avatarPage(t, { settings = {}, forms = true, value = true,
     /** Changes core's stored section live (a form notification), then lets the page react. */
     async configure(next) { form.set(next); await page.settle() },
     /** The computed pseudo-element styles of the conversation rows in Chromium (`dark`: DSH's body[data-ds-dark-theme]). */
-    measure: ({ dark = false } = {}) => evaluateHtml(documentOf(root(), page.styles(), '', dark), PROBE),
+    measure: ({ dark = false } = {}) => measureRows(root(), page.styles(), dark),
     measureChat: (reduced) => evaluateHtml(documentOf(root(), page.styles()), CHAT_PROBE, reduced, AVATAR.pageAttr),
     measureTail: (reduced) => evaluateHtml(documentOf(root(), [tailStyle, ...page.styles()], tail), TAIL_PROBE, reduced),
   }
 }
+
+/** The computed rows (PROBE) of a page whose <html> is `root` ({attrs, style}), in Chromium. Shared with ../main-appearance/page.mjs. */
+export const measureRows = (root, styles, dark = false) => evaluateHtml(documentOf(root, styles, '', dark), PROBE)
 
 const escapeAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 /** One chat row as DSH marks it: kind, an optional group part, the node slot, and its content (the message row's bubble carries its hook). */

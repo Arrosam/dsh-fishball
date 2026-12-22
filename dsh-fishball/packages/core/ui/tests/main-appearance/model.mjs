@@ -3,7 +3,7 @@
  * fishball-page and core's settings chunk). Black-box from the lead's requirements (2026-12-21); the module's code is
  * not read. Drawn candidates are built with src/drawn-icon.js's drawnIconOf, as the clients feed it.
  * Techniques: EP (each preset icon / colour, custom hex, invalid tokens of each kind), BVA (hex: 3 / 6 digits vs
- * 0, 1, 2, 4, 5, 7, 8; '#' and surrounding spaces; the hex alphabet's edges 0/9/a/f/g), DT (stored icon × candidate;
+ * 0, 1, 2, 4, 5, 7, 8; '#' and surrounding spaces; the hex alphabet's edges 0/9/a/f/g), DT (stored icon, valid / unsaved of each kind × candidate;
  * stored colour × candidate colour × brandStyle; look: colour kind × tile source), exact values (colour mixing).
  */
 import assert from 'node:assert/strict'
@@ -18,6 +18,15 @@ const show = (v) => JSON.stringify(v)
 const drawnOf = (color, revision = 1) => { const value = color ? ICON.colored(color, revision) : ICON.glyph(revision); const out = drawnIconOf(value); assert.ok(out, 'fixture refused'); return out }
 
 const VALID_HEX = Object.freeze(['#0af', '#0AF', '#aBc', '#000', '#fff', '#0891B2', '#0891b2', '#000000', '#FFFFFF', '#09afAF'])
+/** Stored values that hold no valid icon: each reads as never saved. */
+const UNSAVED_ICONS = Object.freeze([
+  ['missing', {}], ['only a colour stored', { [FIELD]: { color: 'blue' } }],
+  ['invalid (preset, other case)', stored('Rocket', 'blue')], ['invalid (drawing, other case)', stored('Drawing', 'blue')],
+  ['invalid (custom)', stored(CUSTOM, 'blue')], ['invalid (whale)', stored('whale', 'blue')], ['invalid (empty)', stored('', 'blue')],
+  ['invalid (null)', stored(null, 'blue')], ['invalid (number)', stored(7, 'blue')],
+  ['appearance a string', { [FIELD]: DRAWING }], ['appearance null', { [FIELD]: null }],
+  ['settings undefined', undefined], ['settings null', null],
+])
 const INVALID_HEX = Object.freeze([
   [' #0af', 'leading space'], ['#0af ', 'trailing space'], ['0af', 'no #'], ['', 'empty'], ['#', '# alone'], ['#0', '1 digit'],
   ['#0a', '2 digits'], ['#0aff', '4 digits'], ['#0afff', '5 digits'], ['#0aff00f', '7 digits'], ['#0aff00ff', '8 digits (alpha)'],
@@ -52,22 +61,16 @@ export function registerModelCases() {
   const ICON_ROWS = [
     ...ICONS.map((icon) => ['preset ' + icon + ', no drawing', stored(icon, 'blue'), null, icon]),
     ['preset rocket, a drawing', stored('rocket', 'blue'), 'mint', 'rocket'],
+    // A saved drawing stays the choice while there is no drawing (2026-12-22); only the look falls back (DT-07, ST-02).
     ['drawing, a drawing', stored(DRAWING, 'blue'), 'mint', DRAWING],
     ['drawing, a drawing without colour', stored(DRAWING, 'blue'), null, DRAWING],
-    ['drawing, no drawing', stored(DRAWING, 'blue'), undefined, 'fishball'],
-    ['missing, a drawing', {}, 'amber', DRAWING],
-    ['missing, no drawing', {}, undefined, 'fishball'],
-    ['invalid (other case), a drawing', stored('Rocket', 'blue'), 'violet', DRAWING],
-    ['invalid (other case), no drawing', stored('Rocket', 'blue'), undefined, 'fishball'],
-    ['invalid (custom), no drawing', stored(CUSTOM, 'blue'), undefined, 'fishball'],
-    ['invalid (whale), no drawing', stored('whale', 'blue'), undefined, 'fishball'],
-    ['invalid (empty), a drawing', stored('', 'blue'), 'mint', DRAWING],
-    ['invalid (null), no drawing', stored(null, 'blue'), undefined, 'fishball'],
-    ['invalid (number), a drawing', stored(7, 'blue'), 'mint', DRAWING],
-    ['appearance a string, a drawing', { [FIELD]: 'rocket' }, 'mint', DRAWING],
-    ['appearance null, no drawing', { [FIELD]: null }, undefined, 'fishball'],
-    ['settings undefined, a drawing', undefined, 'blue', DRAWING],
-    ['settings null, no drawing', null, undefined, 'fishball'],
+    ['drawing, no drawing', stored(DRAWING, 'blue'), undefined, DRAWING],
+    ['drawing without a colour, no drawing', { [FIELD]: { icon: DRAWING } }, undefined, DRAWING],
+    // Nothing valid stored: the look from before the setting, by the drawing alone.
+    ...UNSAVED_ICONS.flatMap(([label, settings]) => [
+      [label + ', a drawing', settings, 'mint', DRAWING],
+      [label + ', no drawing', settings, undefined, 'fishball'],
+    ]),
   ]
   for (const [label, settings, drawing, icon] of ICON_ROWS) {
     caseTest('MA-MODEL-DT-01', label, 'stored icon × candidate: ' + label + ' → icon ' + icon, () => {
@@ -187,5 +190,14 @@ export function registerModelCases() {
     const drawn = drawnOf('mint')
     const look = appearanceLookOf(appearanceChoiceOf(stored(DRAWING, '#0891B2'), drawn), drawn)
     assert.deepEqual([look.icon, look.accent], [DRAWING, '#0891b2'])
+  })
+  caseTest('MA-MODEL-ST-02', 'drawing gone and back', 'stored {drawing, slate}: a drawing → none → a new drawing keeps the choice {drawing, slate} throughout, while the look goes drawing → fishball → drawing', () => {
+    const settings = stored(DRAWING, 'slate')
+    for (const [label, drawn, shown] of [['drawn', drawnOf('mint', 1), DRAWING], ['gone', null, 'fishball'], ['back', drawnOf('amber', 2), DRAWING]]) {
+      const choice = appearanceChoiceOf(settings, drawn)
+      assert.deepEqual({ ...choice }, { icon: DRAWING, color: 'slate' }, label + ': choice')
+      const look = appearanceLookOf(choice, drawn)
+      assert.deepEqual([look.icon, look.accent], [shown, accentOf('slate')], label + ': look')
+    }
   })
 }

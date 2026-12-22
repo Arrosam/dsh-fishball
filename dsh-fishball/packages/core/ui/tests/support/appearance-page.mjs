@@ -62,6 +62,16 @@ function pageStream() {
 }
 /** A strip frame with main's candidate. */
 export const stripFrame = (mainIcon) => ({ on: true, mainIcon })
+/** PROJECT's synced board record (name, built-in icon, no drawn-icon fields unless given). */
+export const projectRecord = (fields = {}) => ({ id: PROJECT.id, name: PROJECT.name, icon: PROJECT.icon, projectSessionId: PROJECT.session, ...fields })
+/** Syncs PROJECT's record with `fields`, then opens its conversation on page `p`. */
+export async function openProject(p, fields) {
+  const record = projectRecord(fields)
+  await p.view().syncProjects([record])
+  const opened = await p.view().openProjectSession({ projectId: record.id, sessionId: record.projectSessionId, name: record.name, icon: record.icon })
+  await p.page.settle()
+  assert.equal(opened, true, 'openProjectSession refused')
+}
 /** A taskboard frame carrying Project records. */
 export const taskboardFrame = (projects) => ({ managerSessionId: MAIN, board: { tasks: [] }, projects, projectSessions: {} })
 
@@ -123,6 +133,8 @@ export async function appearancePage(t, { settings = {}, mainIcon, sessions = []
     view: () => provided.get(VIEW_SERVICE),
     /** Every attribute name the page ever wrote on <html>. */
     htmlWrites: () => [...writes],
+    /** <html>'s written attributes and inline style, for a document laid out in a browser (brand/avatar.mjs measureRows). */
+    rootState: () => ({ attrs: [...writes].filter((n) => html.hasAttribute(n)).map((n) => [n, html.getAttribute(n)]), style: rootStyle.cssText }),
     styleValues: () => [...rootStyle.values.values()],
     rootVar: (name) => rootStyle.getPropertyValue(name),
     /** Main's candidate changes (a strip frame). */

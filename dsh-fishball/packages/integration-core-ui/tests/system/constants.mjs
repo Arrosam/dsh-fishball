@@ -16,7 +16,7 @@ export const SYS = Object.freeze({
   recommendedRoute: '/api/fishball/recommended',
   stripRoute: '/api/fishball/strip?lang=',
   /** MULTI-3 requirement B: the strip route serves targetsView's frame. */
-  frameKeys: Object.freeze(['on', 'title', 'empty', 'notices', 'targets', 'words', 'brandStyle']),
+  frameKeys: Object.freeze(['on', 'title', 'empty', 'notices', 'targets', 'words', 'mainIcon']),
   withdrawnConnect: '/api/fishball/connect',
   unknownTarget: 't-fbtestunknownaaaa',
   coreMissingLine: 'fishball-core-missing',

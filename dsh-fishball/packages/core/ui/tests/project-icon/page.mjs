@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll } from 'fishball-test-helpers/react-shim'
 import { DSH_MARK } from '../support/brand.mjs'
-import { PROJECT, appearancePage } from '../support/appearance-page.mjs'
+import { appearancePage, openProject, projectRecord as record } from '../support/appearance-page.mjs'
 import { DRAWING, HOOK, dataText, stored } from '../main-appearance/constants.mjs'
 import { ICON, INJECTED, MALICIOUS } from './constants.mjs'
 
@@ -115,14 +115,6 @@ export function registerPageIconCases() {
     })
   }
 
-  /** syncProjects([record]) then openProjectSession of that Project (name, built-in icon, no icon fields). */
-  const record = (fields = {}) => ({ id: PROJECT.id, name: PROJECT.name, icon: PROJECT.icon, projectSessionId: PROJECT.session, ...fields })
-  async function openProject(p, fields) {
-    await p.view().syncProjects([record(fields)])
-    const opened = await p.view().openProjectSession({ projectId: PROJECT.id, sessionId: PROJECT.session, name: PROJECT.name, icon: PROJECT.icon })
-    await p.page.settle()
-    assert.equal(opened, true, 'openProjectSession refused')
-  }
   caseTest('PI-PAGE-PROJ-01', 'Project avatar', 'main shows candidate M (no drawn root hooks in the main view); a Project opened whose synced record carries drawn icon P (violet) → the root hooks are P\'s (tile, violet, its revision) and main\'s ' + HOOK.mainIcon + ' stays; a synced record with a new icon Q (no colour) → glyph and Q\'s revision; a record without a drawn icon → no drawn hooks; back to main → none again', async (c) => {
     const m = ICON.colored('mint', 1)
     const p = await appearancePage(c, { mainIcon: m })
