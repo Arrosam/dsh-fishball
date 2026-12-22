@@ -147,7 +147,7 @@ export function createOrdinarySessionFactory(ctx, options, spec) {
   /**
    * DSH's default model, followed live as DSH's controller does for an ordinary session
    * (`agentOptions`): `agents.create` itself applies no default. These accessors are read until the
-   * Session records its first request or a selection. Core's role setup selects main's effective model
+   * Session records its first request or a selection. Core's role setup selects the role's effective model
    * before the first input and follows later changes (S07, task-model.js), so these accessors only
    * cover a composition without that setup.
    */

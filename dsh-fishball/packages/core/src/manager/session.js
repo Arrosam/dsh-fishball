@@ -12,8 +12,9 @@
  * - resolveAgent is the activation owner the question cards need: after a restart only this
  *   module can resume Fishball's Session;
  * - the model is the hosting DSH's current default model (its `agentDefaultModel` service), read
- *   live on each open and effective-model read; Fishball keeps no model setting of its own, so a
- *   change of the DSH default reaches main and, through task-model.js, every open task Session.
+ *   live on each open and effective-model read; main keeps no model setting of its own, so a
+ *   change of the DSH default reaches main and, through task-model.js, every open Project Session and
+ *   every open task Session unless the owner set a task-session model (`taskModel`).
  *   An effort the default's model does not support is dropped, so that model runs on its own
  *   default effort (S07), while an unroutable default is kept as DSH reports it.
  */
@@ -86,13 +87,13 @@ const MANAGER_SESSION = Object.freeze({
   modelEvent: Object.freeze({ selection: 'model/selection', header: 'request/header' }),
   /** Typed refusals of the activation entries; the session route maps any refusal to 503. */
   error: Object.freeze({ unavailable: 'chat-unavailable', session: 'chat-session' }),
-  /** The one log code for a DSH default whose effort its model does not support (S07: the model is kept). */
+  /** The one log code for a configured model whose effort it does not support (S07: the model is kept). */
   effortDropped: 'effort-unsupported',
   unknownErrorName: 'Error',
   ellipsis: '…',
   /** Background log lines (printf format); never a model selection's text, a token or a message. */
   log: Object.freeze({
-    effortDropped: 'DSH\'s default model names an effort its model does not support; the model\'s default effort is used (%s)',
+    effortDropped: 'a configured model names an effort it does not support; the model\'s default effort is used (%s)',
     recordUnreadable: 'the manager session record could not be read (%s)',
     recordTooLarge: 'the manager session record is too large; it is ignored',
     recordNotJson: 'the manager session record is not JSON; it is ignored',
@@ -232,11 +233,11 @@ export function fishballDirectoryOf(ctx) {
  *   activateAttached(): Promise<object>, clear(): Promise<object>, sessionId(): string|undefined,
  *   onChange(fn: (sessionId: string|undefined) => void): () => void,
  *   resolveAgent(id: string, next: Function): any, applyModel(): Promise<void>,
- *   effectiveModel(): Promise<{provider: string, model: string, reasoningEffort?: string}|undefined>,
+ *   effectiveModelOf(source: () => object|undefined): () => Promise<{provider: string, model: string, reasoningEffort?: string}|undefined>,
  *   syncModel(live: object, selection: object|undefined): void}>}
  *   start reads the durable record (never creates a Session by itself); activate and
- *   activateAttached reject with ManagerSessionError. effectiveModel and syncModel are the shared
- *   selection rule and its apply step, for the task Sessions that follow main (task-model.js).
+ *   activateAttached reject with ManagerSessionError. effectiveModelOf and syncModel are the shared
+ *   selection rule and its apply step, for the task and Project Sessions (task-model.js).
  */
 export function createManagerSession(ctx, options) {
   if (!ctx || typeof ctx.get !== 'function') throw usage(MANAGER_SESSION.message.context)
@@ -251,7 +252,7 @@ export function createManagerSession(ctx, options) {
   const recordPath = path.join(directory, MANAGER_SESSION.record.file)
   const cwd = path.join(directory, MANAGER_SESSION.record.cwd)
   const listeners = new Set()
-  // Distinct DSH default selections whose effort was dropped already logged, so one default is reported once,
+  // Distinct configured selections whose effort was dropped already logged, so one selection is reported once,
   // not per activation or per following task.
   const reported = new Set()
   let sessionId
@@ -265,10 +266,8 @@ export function createManagerSession(ctx, options) {
   let activation
   // The sessionId() value listeners last heard, so they hear each change exactly once.
   let announced
-  // The newest read of the DSH default, `{read, promise}`: a validation overtaken by a newer read
-  // never applies its older choice (R-FIX F06: last write wins).
-  let modelReads = 0
-  let latestRead
+  // Main's reads of the DSH default.
+  const mainModel = modelReader(defaultSelection)
   let started = false
   let closed = false
   let stopWatchingAgents
@@ -350,11 +349,11 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The DSH default in the form this DSH can run: when it names an effort its model does not support,
+   * A configured selection in the form this DSH can run: when it names an effort its model does not support,
    * the effort is dropped and the same model is kept on its own default effort (S07, task book step 1),
    * as a session that chose none does. No effort level is assumed here; the model's catalog entry and
    * DSH's prepared call decide. A provider or model DSH does not currently route is returned untouched:
-   * Fishball follows DSH's own default rather than inventing a fallback model.
+   * Fishball never invents a fallback model, so a turn on it ends in DSH's own model error.
    */
   async function effectiveSelection(selection) {
     if (selection === undefined || selection.reasoningEffort === undefined) return selection
@@ -366,34 +365,41 @@ export function createManagerSession(ctx, options) {
   }
 
   /**
-   * The selection the live manager should run on (`selection`, the DSH default in effective form;
-   * `undefined` when DSH reports no default), for the newest read. The effort check is asynchronous,
-   * so the default may change while it runs: an answer overtaken by a newer read is not used, and
-   * that newer read's own promise is awaited instead. No caller starts another read for being
-   * overtaken, so overlapping callers never leapfrog each other: each read is started by one caller.
-   * @param {Promise<object>} [start] a read already begun (`readSelection`); by default a new one
+   * The ordered reads of one configured selection (`source`, e.g. the DSH default) in effective form. The effort
+   * check is asynchronous, so the source may change while it runs: an answer overtaken by a newer read is never
+   * used (R-FIX F06: last write wins), and that newer read's own promise is awaited instead. No caller starts
+   * another read for being overtaken, so overlapping callers never leapfrog each other.
+   * @param {() => object|undefined} source - the configured selection now; undefined when there is none
    */
-  async function latestSelection(start = readSelection()) {
-    let answer = await start
-    while (answer.read !== latestRead.read) answer = await latestRead.promise
-    return answer
-  }
+  function modelReader(source) {
+    let reads = 0
+    let newest
 
-  /** Begins one read of the DSH default and its effort; it becomes the newest read. */
-  function readSelection() {
-    const read = ++modelReads
-    const promise = effectiveSelection(defaultSelection()).then((selection) => ({ read, selection }))
-    latestRead = { read, promise }
-    return promise
+    /** Begins one read of the source and its effort; it becomes the newest read. */
+    function begin() {
+      const read = ++reads
+      const promise = effectiveSelection(source()).then((selection) => ({ read, selection }))
+      newest = { read, promise }
+      return promise
+    }
+
+    /** The newest read's `{read, selection}`, starting from `start`: a read already begun, by default a new one. */
+    async function latest(start = begin()) {
+      let answer = await start
+      while (answer.read !== newest.read) answer = await newest.promise
+      return answer
+    }
+
+    return { latest, newest: () => newest }
   }
 
   /**
-   * The effective selection for the newest DSH default (latestSelection's `selection`): what main runs
-   * on and what task Sessions follow (task-model.js), so both share one rule and one read order. Starts
-   * one read; a read overtaken meanwhile resolves to the newer read's answer.
+   * An effective-selection function over `source`, for Sessions other than main (task-model.js): each call starts
+   * one read, and a read overtaken meanwhile resolves to the newer read's answer. Never rejects.
    */
-  async function effectiveModel() {
-    return (await latestSelection()).selection
+  function effectiveModelOf(source) {
+    const reader = modelReader(source)
+    return async () => (await reader.latest()).selection
   }
 
   function agentOptions(selection) {
@@ -698,7 +704,7 @@ export function createManagerSession(ctx, options) {
     // when DSH reports none, so DSH applies its own default as for any session); the sync below then
     // moves a session that still runs on an earlier default to the current one, and selects nothing
     // when it already runs on it (on 0.2.1 every select appends a log event).
-    let read = await latestSelection()
+    let read = await mainModel.latest()
     const { selection } = read
     await resolvePreset()
     if (closed) unavailable()
@@ -721,7 +727,7 @@ export function createManagerSession(ctx, options) {
     if (closed) unavailable()
     // A read of the default made while the Session opened (`applyModel`) is newer: the latest is
     // applied, never the choice this open started with.
-    if (read.read !== latestRead.read) read = await latestSelection(latestRead.promise)
+    if (read.read !== mainModel.newest().read) read = await mainModel.latest(mainModel.newest().promise)
     if (closed || live.id !== sessionId) unavailable()
     syncModel(live, read.selection)
     agent = live
@@ -932,10 +938,10 @@ export function createManagerSession(ctx, options) {
     if (liveAgent() === undefined) {
       // No live manager to apply to. An open in flight read the default before this change: a
       // newer read makes it apply the newest default (`open`). Without one nothing is read.
-      if (preparation !== undefined) await latestSelection()
+      if (preparation !== undefined) await mainModel.latest()
       return
     }
-    const selection = await effectiveModel()
+    const { selection } = await mainModel.latest()
     // The agent may have closed or been replaced while the catalog was read.
     const live = liveAgent()
     if (live !== undefined) syncModel(live, selection)
@@ -1011,7 +1017,7 @@ export function createManagerSession(ctx, options) {
     resolveAgent,
     applyModel,
     currentModel,
-    effectiveModel,
+    effectiveModelOf,
     syncModel,
   })
 }

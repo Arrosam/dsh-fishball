@@ -24,6 +24,7 @@ uses (dsh-test-support's react-shim has only Children.toArray).
 | [tabs.mjs](<tabs.mjs>) | (1) five tabs, purpose line, tabpanel | SET4-TAB-EP-01, ST-01 | 2 |
 | [immediate.mjs](<immediate.mjs>) | (2) logo segmented, high-risk switch save at once with ✓ Saved | SET4-IMM-DT-01, EP-01 | 6 |
 | [model.mjs](<model.mjs>) | FOLLOWMODEL: the General model/effort control reads and writes the hosting DSH `agent-default-model` form (stale fishball-core.model ignored), no unset option, effort drop/default/hide, en/zh labels | SET4-MOD-* | 9 |
+| [task-model.mjs](<task-model.mjs>) | the Task session model card: Follow main / Model default choices, saved in core only, model in use and its source, reset, unsupported effort, unavailable model, refused catalog, zh | SET-TASKMODEL-* | 6 |
 | [staged.mjs](<staged.mjs>) | (3) identity, wake, events, links, advanced: dirty dots, Discard / Save, validation, one mutate, leaving a dirty tab | SET4-STG-ST-01/02, DT-01, BVA-01 | 18 |
 | [targets.mjs](<targets.mjs>) | (4) list, Add DSH, parent card, folding remote card, token writes, confirmations, Connect / Retry / Cancel | SET4-TGT-* | 17 |
 | [connect-races.mjs](<connect-races.mjs>) | R-FIX-FUI F5 / F6 on a target card's Connect (unchanged behaviour, kept) | CONNECT-ST-01…04, CONNECT-DT-01 | 10 |
