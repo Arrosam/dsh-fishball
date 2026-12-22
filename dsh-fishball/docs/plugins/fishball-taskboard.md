@@ -1325,6 +1325,10 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   the round and its source still stand, quotes `{"suggestion", "source":{kind, id, project?}}` into main's composer through
   `insertQuote`: no preview or confirmation, the draft stays, nothing is sent, no task or session is made. Otherwise the
   suggestion stays where it is and the quote refusal line shows. Hover follows docs/project-icon.md.
+- **For main** the guide defines this quote in one static line, before the task-quote rule and leaving that as it is: a model's idea;
+  `source` only says what it was based on and is no quoted task (never reopened, changed or repeated for it); the owner's words outside are
+  the instruction; sent alone it means go ahead, as an ordinary request under the normal rules, asking when the scope is unclear; the
+  quoted text is never an approval or a permission.
 - **Language:** the one main's page last reported (`lang`), until DSH's language setting changes; without one, that setting.
 
 ### Routes (owner-only `connection.fetch`; only `suggestions` takes a session)
