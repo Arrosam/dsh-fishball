@@ -255,6 +255,7 @@ const closeText = (heading) => ({ before, task, results, overtaken }) => [
   ...sessionLines(results),
 ].join('\n')
 export const CLOSE_TEXT = Object.freeze({
+  taskClosing: 'Your task is being closed or your turn was stopped, so this step was not changed.',
   notice: closeText((task) => `Task board: task ${task.id} ${JSON.stringify(task.title)} is ${task.status}; its sessions were stopped, released and detached, except:`),
   /** A procedure step's end (done, skip, redo or the owner's approval) closes only that step's sessions. */
   stepNotice: closeText((task) => `Task board: a procedure step of task ${task.id} ${JSON.stringify(task.title)} ended; its sessions were stopped, released and detached, except:`),

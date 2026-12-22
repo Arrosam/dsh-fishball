@@ -588,7 +588,10 @@ export async function apply(ctx, config) {
       if (live === undefined) return { ok: true, taskId, sessionId: null, stopped: false }
       if (live.status !== TASK_SESSIONS.agent.running) return { ok: true, taskId, sessionId, stopped: false }
       live.cancel(TASK_SESSIONS.cancel)
-      await live.whenIdle()
+      const timer = Promise.withResolvers()
+      const timeout = setTimeout(timer.resolve, TASK_SESSIONS.stopWaitMs, false)
+      const idle = await Promise.race([live.whenIdle().then(() => true), timer.promise]).finally(() => clearTimeout(timeout))
+      if (!idle) return { ok: false, taskId, sessionId, code: TASK_SESSIONS.stopTimeout }
       return { ok: true, taskId, sessionId, stopped: true }
     },
     async archiveTask(taskId) {

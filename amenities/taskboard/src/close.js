@@ -351,6 +351,33 @@ export function createCloseService({ board, instance, scheduler }) {
    *   `taskSession`: the whole-task close's task-session stop/cleared/archive record (L06)
    */
   const closeTask = (close) => enqueue(() => closeNow(close))
+  /**
+   * A close the task's own turn asks for (its step's; `signal`: that turn's cancellation). A whole-task close stops that very
+   * turn and waits for it to end, so the call must not wait at the queue behind it: it leaves, refused and without effect,
+   * once its turn is cancelled or its task starts closing.
+   */
+  const waitingOwn = new Map()
+  function closeOwn(close, signal) {
+    const { taskId } = close
+    const refused = () => refusal(CODE.taskClosing, 'taskId', undefined, { hint: CLOSE_TEXT.taskClosing })
+    if (signal?.aborted || closingTasks.has(taskId)) return Promise.reject(refused())
+    let left = false
+    const { promise: leaving, reject } = Promise.withResolvers()
+    const leave = () => { left = true; reject(refused()) }
+    if (!waitingOwn.has(taskId)) waitingOwn.set(taskId, new Set())
+    const waiting = waitingOwn.get(taskId)
+    const forget = () => { waiting.delete(leave); signal?.removeEventListener('abort', leave); if (waiting.size === 0) waitingOwn.delete(taskId) }
+    waiting.add(leave)
+    signal?.addEventListener('abort', leave, { once: true })
+    const turn = enqueue(() => {
+      if (left) return undefined
+      // From here on it is this close's turn: it runs to its end like any other.
+      forget()
+      return closeNow(close)
+    })
+    turn.catch(() => {})
+    return Promise.race([turn, leaving]).finally(forget)
+  }
   async function closeNow({ taskId, check, reason, endReason, noticePrefix, change, record = (doc) => doc, notice, ownerApproval, operationId, select, source, intent }) {
     if (!board.canWrite()) throw refusal(CODE.unavailable)
     const current = board.read()
@@ -370,6 +397,7 @@ export function createCloseService({ board, instance, scheduler }) {
     try {
       if (select === undefined) {
         closingTasks.set(taskId, closeIdentity(board.read().tasks.find((task) => task.id === taskId)))
+        for (const leave of waitingOwn.get(taskId) ?? []) leave()
         marked = true
         await board.change((doc) => {
           const task = doc.tasks.find((item) => item.id === taskId)
@@ -518,9 +546,10 @@ export function createCloseService({ board, instance, scheduler }) {
   }
 
   /** A close by a tool write `apply`: checked (after the optional synchronous `ready`: nothing waits in the queue) before any stop, applied again in the detach commit (a refusal there is thrown). */
-  async function closeApplying({ apply, ready, ...close }) {
+  async function closeApplying({ apply, ready, own, ...close }) {
     let refused
-    const done = await closeTask({
+    const closing = own === undefined ? closeTask : (request) => closeOwn(request, own.signal)
+    const done = await closing({
       ...close,
       check: () => {
         if (ready && !ready()) throw refusal(CODE.stale)

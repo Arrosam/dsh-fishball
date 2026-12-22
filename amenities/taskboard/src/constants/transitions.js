@@ -141,6 +141,8 @@ export const CODE = Object.freeze({
   targetUnavailable: 'TARGET_UNAVAILABLE',
   targetAmbiguous: 'TARGET_AMBIGUOUS',
   taskClosed: 'TASK_CLOSED',
+  /** A task's own step call left the close queue: its turn was cancelled or its task is being closed (close.js closeOwn). */
+  taskClosing: 'TASK_CLOSING',
   /** Procedures (docs/design/taskboard-procedure): the library, a task's steps and their attachments. */
   procedureNotFound: 'PROCEDURE_NOT_FOUND',
   procedureNameTaken: 'PROCEDURE_NAME_TAKEN',

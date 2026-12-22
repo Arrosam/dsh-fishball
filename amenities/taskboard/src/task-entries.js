@@ -147,7 +147,7 @@ export const TASK_OPERATIONS = Object.freeze([
       note: `Optional with ${PROCEDURE.stepAction.redo}: why the step is redone, up to ${PROCEDURE.noteChars.max} characters; kept on the step for its next work session.`,
       block: OWN_FIELD.block,
     }),
-    run: (service, args) => service.stepOwn(args),
+    run: (service, args, exec) => service.stepOwn(args, exec?.signal),
   }),
 ])
 

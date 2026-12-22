@@ -174,7 +174,8 @@ export interface FishballInstance extends FishballTargetBound {
    * non-boolean `restore` is `wake-invalid`.
    * L06 additive `stopActivity(taskId)`: board-only (same traced caller check); stops the task's original Session's
    * current live activity (a running Agent is cancelled with a hook cause and its inbox discarded, then idleness is
-   * awaited) without starting a turn, and answers `{ok: true, taskId, sessionId, stopped}`: `stopped` true when a
+   * awaited, up to `TASK_SESSIONS.stopWaitMs`, else `{ok: false, code: 'task-stop-timeout'}`) without starting a turn, and
+   * answers `{ok: true, taskId, sessionId, stopped}`: `stopped` true when a
    * running Agent was cancelled, false for an idle or cold Session; `sessionId` is null when the task has no bound
    * Session or its Session is cold (no live Agent), and the bound Session id when a live Agent answered.
    * `archiveTask(taskId)`: board-only; first retires this task generation's pending wake records and awaiting

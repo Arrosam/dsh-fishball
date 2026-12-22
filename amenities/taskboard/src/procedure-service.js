@@ -84,6 +84,8 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
     const done = await closes.closeApplying({
       taskId: args.taskId, reason: PROCEDURE.reason, endReason: END_REASON.closed, noticePrefix: SCHEDULE.notice.close, ready,
       source: CLOSE_SOURCE.procedure,
+      // The task's own turn waits for this call, and a close of the task waits for that turn (close.js closeOwn).
+      ...(own ? { own } : {}),
       // The check's apply picks what is stopped; the commit plans again on the same queue (another write: overtaken).
       apply: (doc, at) => {
         const committed = stepCommit(doc, args, at, own, scope)
@@ -103,10 +105,10 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
   }
 
   /** A task Session's restricted taskboard_step: its own card only (task-entries.js guard) and only progress actions. */
-  async function stepOwn(args) {
+  async function stepOwn(args, signal) {
     stepArgs(args)
     if (!OWN_STEP_ACTIONS.includes(args.action)) invalid('action')
-    return stepRun(args, undefined, (doc) => doc, true)
+    return stepRun(args, undefined, (doc) => doc, { signal })
   }
 
   const libraryWrite = (change) => board.writeEntry(change, (doc, id) => ({

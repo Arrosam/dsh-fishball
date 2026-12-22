@@ -30,6 +30,12 @@ export const TASK_SESSIONS = Object.freeze({
   /** L06: the hook cancel cause a closing task's live turn is stopped with (never the user's Stop). */
   cancel: Object.freeze({ kind: 'hook', reason: 'fishball-task-close' }),
   agent: Object.freeze({ running: 'running' }),
+  /**
+   * How long a stop waits for the cancelled turn to end (ms), and the code it answers then. A tool of that turn may never
+   * return, and the board's one close queue waits for this answer.
+   */
+  stopWaitMs: 30_000,
+  stopTimeout: 'task-stop-timeout',
 })
 
 /** The no-op lifecycle when the member is composed without task-session close controls (tests, older rows). */
