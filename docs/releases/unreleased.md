@@ -25,6 +25,19 @@ released, and update the links to this file.
   - **Unchanged:** `dshConnectorTools` (a plugin's own `<namespace>.<name>` tools and events),
     `dshConnectorHandover`, `dshConnectorTokens` and `dshConnectorUi`.
 
+- **A command-prefix grant no longer covers a call that asks for `danger-full-access`.** Such a call is always offered
+  again, even when its command matches the prefix. An exact grant is unchanged.
+
+## Changes
+
+- **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
+  existing tasks get no session.
+- **Task sessions lead the work and approve it.** They allow low-risk, reversible requests that serve the task's goal on
+  their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
+  `danger-full-access` always among them, still need your card.
+- **Task sessions have their own model and reasoning effort** in Fishball's settings; unset follows the main chat.
+- **Watchdog and the Consultant are removed.**
+
 ## Upgrade notes
 
 - A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and
