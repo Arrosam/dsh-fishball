@@ -46,13 +46,13 @@ export async function createTask(h, taskId) {
   return out.sessionId
 }
 
-/** One scriptable fake target: ordinary tool calls are accepted; box.script.hold holds a approval_answer, box.script.refuse answers the next approval_answer/prompt_answer with a connector refusal. */
+/** One scriptable fake target: `box.workers` are its managed sessions (sessions_list); ordinary tool calls are accepted; box.script.hold holds a approval_answer, box.script.refuse answers the next approval_answer/prompt_answer with a connector refusal. */
 export async function fakeTarget(name) {
-  const box = { script: { hold: null, refuse: null }, sequence: 0, label: name }
+  const box = { script: { hold: null, refuse: null }, sequence: 0, label: name, workers: new Set() }
   const fake = await startFakeDsh({
     name, tools: connectorTools(K1.TOOLS),
     onTool: async (tool, args) => {
-      if (tool === K1.TOOL.sessionsList) return { sessions: [] }
+      if (tool === K1.TOOL.sessionsList) return { sessions: [...box.workers].map((sessionId) => ({ sessionId, title: 'fbtest-c06 worker', workspaceId: null, running: false, runningSubagents: 0, pendingInteraction: false })) }
       if (tool === K1.TOOL.approvalsList) return { approvals: [] }
       if (tool === RAW.approval) {
         const held = box.script.hold

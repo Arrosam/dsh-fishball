@@ -204,7 +204,8 @@ export function registerProjectWorkBridgeCases() {
       }
       const one = await world({ port: { projects: { x: OWN } } })
       await one.call(raw, argsFor(raw, { taskId: 'x' }))
-      assert.deepEqual(one.portCalls('taskProjectId').map((e) => e.args), ['x'], raw + ': a one-character taskId is looked up')
+      // The list is looked up again after the connector answered (AUD-P2-04): the task may have moved meanwhile.
+      assert.deepEqual(one.portCalls('taskProjectId').map((e) => e.args), raw === LIST ? ['x', 'x'] : ['x'], raw + ': a one-character taskId is looked up')
     }
   })
 

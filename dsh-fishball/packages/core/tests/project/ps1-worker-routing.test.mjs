@@ -103,9 +103,9 @@ async function reminders(sessionId) {
   const { deliveries } = await W.h.call('w03Deliveries', { sessionId })
   return deliveries.flatMap((d) => d.all.filter((i) => i.origin === WAKE_ORIGIN.pendingRequest).map((i) => ({ key: i.key, text: i.text || d.text })))
 }
-async function reminderOf(sessionId, id, where) {
+async function reminderOf(sessionId, id, where, known = new Set()) {
   let found
-  const ok = await until(async () => { found = (await reminders(sessionId)).find((r) => r.text.includes(id)); return Boolean(found) }, HARNESS.budget.deliverMs, HARNESS.budget.pollMs)
+  const ok = await until(async () => { found = (await reminders(sessionId)).find((r) => !known.has(r.key) && r.text.includes(id)); return Boolean(found) }, HARNESS.budget.deliverMs, HARNESS.budget.pollMs)
   assert.ok(ok, where + ': ' + sessionId + ' admitted a reminder naming ' + id + ' (has ' + json(await reminders(sessionId)) + ')')
   return found
 }
@@ -135,10 +135,12 @@ test('PS1W-C5-REM main\'s reminder: at the end of its work turn it lists the req
     // A work turn of P and one of main end with every request still undecided.
     const resultP = resultEvent(x, { worker: rows.P.worker, text: marker('rem-result') })
     const ping = messageEvent(x, { worker: null })
+    const known = new Set((await reminders(W.main)).map((r) => r.key))
     x.enqueue(resultP, ping)
     await admittedAll(W.h, W.P, [resultP.eventId], 'P admits its worker\'s result')
     await admittedAll(W.h, W.main, [ping.eventId], 'main admits a connector message')
-    const reminder = await reminderOf(W.main, rows.D.id, 'main\'s work turn')
+    // The reminder of that very work turn: an earlier turn (one offer's) may have reminded of the other request already.
+    const reminder = await reminderOf(W.main, rows.D.id, 'main\'s work turn', known)
     assert.ok(reminder.text.includes(rows.U.id), 'main lists the unheld worker\'s request: ' + json(reminder.text))
     assert.equal(Number(REMINDER.headline.exec(reminder.text)?.[1]), 2, 'main\'s headline counts its own two: ' + json(reminder.text))
     await settle(2)
@@ -212,7 +214,7 @@ test('PS1W-C4-EP-01 every connector type from the worker of P\'s task without a 
   assert.equal(await turns(W.main), mainTurns, 'main started no turn')
 })
 
-test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A\'s task lane; P\'s task -> P stamped; Q\'s task -> Q stamped; the Default task -> main stamped {p_default, taskId}; unbound worker, null source, detached binding, binding on an earlier epoch -> main unstamped; each lane admits only its own and renders only its own markers', OPTIONS, async () => {
+test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A\'s task lane; P\'s task -> P stamped; Q\'s task -> Q stamped; the Default task -> main stamped {p_default, taskId}; a worker detached from P\'s task -> P stamped {P, null}; unbound worker, null source, binding on an earlier epoch -> main unstamped; each lane admits only its own and renders only its own markers', OPTIONS, async () => {
   const x = W.fakes.x
   const detached = await worker(TASK.P1, 'dt-detached')
   const [binding] = (await W.h.call('ps1wWork')).filter((b) => b.sessionId === detached)
@@ -226,7 +228,7 @@ test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A
     { label: 'Default task without a Session', worker: await worker(TASK.D1, 'dt-d'), accept: isMainTarget, owner: W.main, stamp: { projectId: PS.defaultProject, taskId: TASK.D1 } },
     { label: 'unbound worker', worker: await worker(null, 'dt-u'), accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
     { label: 'null source', worker: null, accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
-    { label: 'detached binding of P\'s task', worker: detached, accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
+    { label: 'detached binding of P\'s task', worker: detached, accept: onP, owner: W.P, stamp: { projectId: PROJECT.P, taskId: null } },
     { label: 'binding on an earlier epoch of X', worker: old, accept: isMainTarget, owner: W.main, stamp: UNSTAMPED },
   ]
   for (const row of rows) {
