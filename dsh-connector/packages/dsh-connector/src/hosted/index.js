@@ -97,7 +97,7 @@ const labelOf = (pair) => {
  * @param {object} ports
  * @param ports.table - the hosted table (`openHostedStore`)
  * @param ports.tokens - C-TOKENS' registry: `createHosted()`, `get(entryKey)`
- * @param ports.pairs - K1 `PairStore`: `pairOf`, `succeed`, `onChange`
+ * @param ports.pairs - K1 `PairStore`: `pairOf`, `byPrincipal`, `succeed`, `onChange`
  * @param ports.routing - the routing composition: `succeedPrincipal`
  * @param ports.writer - K1d `SettingsWriter`: `removeToken`
  * @param ports.notes - K1d `SessionNotes`
@@ -113,7 +113,10 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
   // One succession at a time: two overlapping `retire`s would each check refusals against a state
   // the other is about to change.
   const serial = serialChain()
-  /** The hosted entry `currentHosted` last found connected; in memory only. */
+  /**
+   * The hosted entry whose Fishball last connected or left; in memory only. Taken from the connection's own events,
+   * never from a read: with no DSH page open nobody reads while a Fishball comes and goes.
+   */
   let lastConnected
 
   /**
@@ -307,6 +310,11 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
     },
   })
 
+  const unfollow = presence?.onChange((principalKey) => {
+    const entryKey = pairs.byPrincipal(principalKey)?.entryKey
+    if (entryKey !== undefined && hostedOf(entryKey) !== undefined) lastConnected = entryKey
+  })
+
   return Object.freeze({
     service,
     /** Whether `entryKey` is a current hosted entry (made by `createHosted`, not succeeded); connector-internal. */
@@ -329,7 +337,6 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
         return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
       })
       const connected = eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true)
-      if (connected !== undefined) lastConnected = connected.entryKey
       return (connected ?? eligible.find(({ entryKey }) => entryKey === lastConnected) ?? eligible[0])?.entryKey
     },
     /**
@@ -352,6 +359,7 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
     }),
     /** Ends every background retry and waits for a running `retire`. */
     async close() {
+      unfollow?.()
       retrier.close()
       await serial(async () => {})
     },

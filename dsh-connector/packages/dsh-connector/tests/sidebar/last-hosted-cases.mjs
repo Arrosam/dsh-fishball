@@ -6,14 +6,17 @@
  *   first entry; its reconnecting changes nothing;
  * - none connected since the start → the first eligible entry; the last connected one deleted, disabled or succeeded →
  *   the first remaining eligible one; another one connecting becomes current and stays so when it leaves; a single entry
- *   never changes.
+ *   never changes;
+ * - it is recorded when a connection changes, not when somebody reads the snapshot (LAST-HOSTED-ST-04 reads nothing).
  * Techniques: state transitions over connect / leave / reorder / restart, with the event stream watched for a moment of
  * another entry; a decision table of how the last connected entry stops being eligible. Real DSH, real MCP clients. The
  * drawn row is ../../ui/tests/layout/look-layout.test.mjs LOOK-LAYOUT-ST-01.
  */
 import assert from 'node:assert/strict'
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
-import { fresh, saveTokens } from 'dsh-connector-test-helpers/connector-world/steps'
+import { BUDGET } from 'dsh-connector-test-helpers/connector-world/constants'
+import { connect, fresh, saveTokens } from 'dsh-connector-test-helpers/connector-world/steps'
+import { sleep } from 'dsh-connector-test-helpers/wait'
 import { stream } from '../interactions/multi-agent-cases.mjs'
 import { LOOK, drawn, preset } from '../ui/appearance-support.mjs'
 import { K1, SIDEBAR, SURFACE, URLS } from './constants.mjs'
@@ -145,4 +148,48 @@ export function registerLastHostedCases(sdk) {
     }
     for (const frame of s.all()) assert.deepEqual(frame.hosted, statedOf(a))
   })
+
+  // Nobody looks (lead, 2026-12-23): no DSH page, state route or stream reads anything between a Fishball connecting and
+  // leaving, so what the first read afterwards names can only come from the connection itself. `unseen` is the client's side only.
+  const unseen = {
+    /** The agent's stream is open and the connector answered it. */
+    async connect(t, w, a) {
+      a.client = await connect(t, w, a)
+      a.sub = await a.client.listen({ resourceSubscriptions: [K1.RESOURCE.events.uri] }, { timeout: BUDGET.rpcMs })
+      await okCall(a.client, K1.TOOL.sessionsList, { limit: 1 })
+    },
+    /** Its process goes away; long enough for the connector to notice. The first read asserts that it did. */
+    async leave(a) { await a.client.close(); await sleep(BUDGET.quietMs) },
+  }
+  /** The first read since: one snapshot in which `a` is current, and offline. */
+  async function firstRead(w, a, what) {
+    const snap = await snapshot(w)
+    assert.equal(snap.targets.find((target) => target.key === a.key)?.online, false, 'harness: still online at the first read')
+    assert.deepEqual(snap.hosted, statedOf(a, { url: null }), what)
+  }
+  /** Older first, One and Two behind it, on a connector started after all of them paired and read by nobody since. */
+  async function unreadWorld(t) {
+    const three = await threeHosted(t, sdk)
+    const other = await agent(t, three.w, {})
+    for (const a of [three.older, three.one, three.two, other]) await a.client.close()
+    await three.w.restart()
+    return { ...three, other }
+  }
+  /** [label, steps(world), who is current at the first read]. */
+  const UNSEEN = [
+    ['the live one', ['+two', '-two'], 'two'],
+    ['another agent afterwards', ['+two', '-two', '+other', '-other'], 'two'],
+    ['another agent all along', ['+other', '+two', '-two', '-other'], 'two'],
+    ['two connected, One leaves first', ['+one', '+two', '-one', '-two'], 'two'],
+    ['two connected, Two leaves first', ['+one', '+two', '-two', '-one'], 'one'],
+    ['one after the other', ['+two', '-two', '+one', '-one'], 'one'],
+    ['back again', ['+one', '-one', '+two', '-two', '+two', '-two'], 'two'],
+  ]
+  for (const [label, steps, current] of UNSEEN) {
+    row(sdk, 'LAST-HOSTED-ST-04', label, 'an older offline hosted entry first, the connector restarted and nothing read since: ' + steps.join(' ') + ' → the first read names ' + current, async (t) => {
+      const world = await unreadWorld(t)
+      for (const step of steps) await (step[0] === '+' ? unseen.connect(t, world.w, world[step.slice(1)]) : unseen.leave(world[step.slice(1)]))
+      await firstRead(world.w, world[current], steps.join(' '))
+    })
+  }
 }
