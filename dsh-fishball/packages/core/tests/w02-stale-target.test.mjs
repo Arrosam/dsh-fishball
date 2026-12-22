@@ -61,7 +61,7 @@ const W02 = Object.freeze({
   preset: 'fishball-task',
   task: Object.freeze({ A: 't_A', B: 't_B', G: 't_G' }),
   /** Connector tools a task is never offered (W01 item 1); G checks a created task Session gets none of them. */
-  withheld: Object.freeze([K1.TOOL.sessionsList, K1.TOOL.sessionRelease, K1.TOOL.sessionRedirect]),
+  withheld: Object.freeze([K1.TOOL.sessionsList, K1.TOOL.promptAnswer, K1.TOOL.workspaceCreate]),
   budget: Object.freeze({ connectMs: 60_000, toolsMs: 30_000, epochMs: 30_000, quietMs: 700, quietBudgetMs: 15_000, pollMs: 100 }),
 })
 const OPTIONS = Object.freeze({ timeout: 300_000 })

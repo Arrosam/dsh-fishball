@@ -1,49 +1,47 @@
 /**
- * PROJECT_WORK, the bridge half (owner, 2026-12-21; contracts 'PROJECT_WORK', 'TASK_START', 'TASK_WORK'; core's façade
+ * PROJECT_WORK, the bridge half (owner, 2026-12-21, narrowed by the approved PS1-WORKER model of 2026-12-22: a Project
+ * manages delivery and never directs engineering, so it is offered session_stop, session_release and sessions_list only;
+ * contracts 'PROJECT_WORK', 'TASK_START', 'TASK_WORK'; core's façade
  * 'createBridge(...).mountProject(tools, projectOf)'). Black-box rows over the model's mounted Project tools, with a fake
  * link (fakes.mjs) and a fake task port; no DSH and no connector. Written by the test subagent from the requirement only.
  *
  * Requirement restated (call rules in order; nothing goes to the port's check / attach / workSession or the link before a
  * refusal):
- *   M  a Project scope is offered exactly the PROJECT_WORK tools the target lists (Watchdog's start only when listed),
- *      under the names main's scope gets; never an answer, prompt, grant, workspace_create, inbox or pairing tool;
+ *   M  a Project scope is offered exactly the PROJECT_WORK tools the target lists, under the names main's scope gets; never a
+ *      start, message, redirect, read, answer, listing, prompt, grant, workspace_create, inbox or pairing tool;
  *      projectOf must be a function; the mount answers a disposer;
  *   R1 projectOf(exec) gives no Project (undefined, null, '', a non-string) or throws -> project-not-owned;
- *   R2 workspaces_list / models_list / presets_list need no taskId and are sent as is;
- *   R3 every other tool needs taskId (missing / blank -> invalid-arguments, field taskId); no port -> board-not-loaded;
+ *   R3 every tool needs taskId (missing / blank -> invalid-arguments, field taskId); no port -> board-not-loaded;
  *      port.taskProjectId(taskId) must equal the caller's Project, else task-not-in-project (another Project's, Default's,
  *      unknown); a throwing taskProjectId -> operation-failed;
- *   R4 a start: port.check({taskId, stepId?, projectId}), the start without taskId / stepId / projectId, then
- *      port.attach({taskId, stepId?, targetId, endpointEpoch, sessionId, projectId}); root's start carries no projectId;
- *   R5 a follow-up: port.workSession({taskId, stepId?, targetId, endpointEpoch, sessionId, projectId}) admits it first
+ *   R5 stop and release: port.workSession({taskId, stepId?, targetId, endpointEpoch, sessionId, projectId}) admits it first
  *      (its refusal is answered, nothing sent); the call goes out without taskId / stepId / projectId;
  *   R6 sessions_list {taskId, limit?}: the connector is asked with limit 100 and without taskId; its sessions are kept
  *      where port.workOwner({targetId, endpointEpoch, sessionId}).taskId === taskId, then cut to the caller's limit; a
  *      limit that is not a non-negative safe integer -> invalid-arguments (field limit), nothing sent; a refused or
  *      non-ok connector answer is returned unchanged;
- *   S  schemas: starts and follow-ups gain taskId (required) and stepId (optional); sessions_list gains only taskId
- *      (required); the discovery listings are offered as listed.
- * Techniques: EP (tool classes: start / follow-up / list / discovery; caller answers), BVA (taskId blank / one character;
+ *   S  schemas: stop and release gain taskId (required) and stepId (optional); sessions_list gains only taskId (required).
+ * Techniques: EP (tool classes: follow-up / list / withheld; caller answers), BVA (taskId blank / one character;
  * limit -1, 0, 1, own count, above it, 2^53), decision tables (caller x task Project x port), state transitions (the
  * caller's Project and the task's Project changing between calls; the port withdrawn).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { importBound } from 'fishball-test-helpers/bind'
-import { MCP, PROJECT_WORK, TASK_START, TASK_WORK } from '../../contracts/constants.js'
+import { MCP, TASK_START, TASK_WORK } from '../../contracts/constants.js'
 import { SUBJECT } from './constants.mjs'
 import { FakeLink } from './fakes.mjs'
 import { CORE_TOOL_VISIBILITY } from '../support/targets-oracle.mjs'
 
 const ID = 'PROJWORK-BRIDGE'
 const STARTS = Object.freeze(Object.values(TASK_START.tools))
-const FOLLOW_UPS = Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionRead, MCP.tools.sessionStop, MCP.tools.sessionRelease])
+const FOLLOW_UPS = Object.freeze([MCP.tools.sessionStop, MCP.tools.sessionRelease])
 const LIST = MCP.tools.sessionsList
 const DISCOVERY = Object.freeze([MCP.tools.workspacesList, MCP.tools.modelsList, MCP.tools.presetsList])
-const TASK_TOOLS = Object.freeze([...STARTS, ...FOLLOW_UPS, LIST])
-const OFFERED = Object.freeze([...TASK_TOOLS, ...DISCOVERY])
+const OFFERED = Object.freeze([...FOLLOW_UPS, LIST])
 /** Everything the requirement keeps from a Project ("nothing else from the target"). */
 const WITHHELD = Object.freeze([
+  ...STARTS, MCP.tools.sessionMessage, MCP.tools.sessionRedirect, MCP.tools.sessionRead, ...DISCOVERY,
   MCP.tools.approvalAnswer, MCP.tools.questionAnswer, MCP.tools.approvalsList, MCP.tools.promptsList, MCP.tools.promptAnswer,
   MCP.tools.grantsList, MCP.tools.grantRevoke, MCP.tools.workspaceCreate, MCP.tools.inboxPoll, MCP.tools.inboxAck, MCP.tools.pair,
   MCP.tools.attachmentPut, MCP.tools.attachmentRead,
@@ -84,7 +82,7 @@ const OWN_LISTED = (taskId) => SESSIONS.filter((s) => s.owner === taskId).map((s
  * taskProjectId answers from `projects`, and the façade with the task policy over the port. `order` records every
  * port call and link call in the order they happen. 'policy': 'port' | 'empty' (port() gives none) | 'throws' | 'none'.
  */
-async function world({ tools = ALL_LISTED, schemas = {}, policy = 'port', port: spec = {}, answers = {}, projectOf } = {}) {
+export async function world({ tools = ALL_LISTED, schemas = {}, policy = 'port', port: spec = {}, answers = {}, projectOf } = {}) {
   const order = []
   const projects = { [TASK.own]: OWN, [TASK.own2]: OWN, [TASK.other]: OTHER, [TASK.root]: DEFAULT, ...spec.projects }
   const answer = (name, value) => (args) => { order.push({ at: 'link', name, args: structuredClone(args) }); return typeof value === 'function' ? value(args) : value }
@@ -150,16 +148,16 @@ const requiredSet = (schema) => [...(schema?.required ?? [])].sort()
 
 export function registerProjectWorkBridgeCases() {
   // ---------------------------------------------------------------- M: what is offered
-  caseTest(ID, 'M EP-01', 'a Project scope is offered exactly the eight work tools and three discovery listings the target lists, none of the withheld ones; root still gets every listed tool', async () => {
+  caseTest(ID, 'M EP-01', 'a Project scope is offered exactly session_stop, session_release and sessions_list, none of the withheld ones; main still gets every listed tool but the starts (C3)', async () => {
     const w = await world()
     assert.deepEqual([...w.offered()].sort(), offeredNames(w, OFFERED).sort(), 'the Project offer')
     for (const raw of WITHHELD) assert.equal(w.offered().includes(w.facade.offeredName(raw)), false, raw + ' is never offered to a Project')
     // The link's own mailbox and pairing tools are withheld from every model, root's included (F-FACADE).
-    for (const raw of [...OFFERED, ...WITHHELD].filter((n) => !CORE_TOOL_VISIBILITY.linkOwned.includes(n))) assert.ok(w.offered(w.rootScope).includes(w.facade.offeredName(raw)), 'root keeps ' + raw)
+    for (const raw of [...OFFERED, ...WITHHELD].filter((n) => !CORE_TOOL_VISIBILITY.linkOwned.includes(n))) assert.equal(w.offered(w.rootScope).includes(w.facade.offeredName(raw)), !STARTS.includes(raw), 'main and ' + raw)
   })
 
-  caseTest(ID, 'M EP-02', 'only what the target lists: without Watchdog\'s start (and without session_redirect) neither is offered; a target listing nothing of them offers nothing', async () => {
-    const tools = ALL_LISTED.filter((n) => n !== TASK_START.tools.watchdogSessionStart && n !== MCP.tools.sessionRedirect)
+  caseTest(ID, 'M EP-02', 'only what the target lists: without session_release it is not offered; a target listing nothing of them offers nothing', async () => {
+    const tools = ALL_LISTED.filter((n) => n !== MCP.tools.sessionRelease)
     const w = await world({ tools })
     const wanted = OFFERED.filter((n) => tools.includes(n))
     assert.deepEqual([...w.offered()].sort(), offeredNames(w, wanted).sort())
@@ -191,28 +189,14 @@ export function registerProjectWorkBridgeCases() {
       }
     }
     const w = await world()
-    await w.call(MCP.tools.workspacesList, {})
+    await w.call(LIST, { taskId: TASK.own })
     assert.equal(w.state.projectOfCalls.at(-1), EXEC, 'projectOf reads the very exec of the call')
-  })
-
-  // ---------------------------------------------------------------- R2: discovery
-  caseTest(ID, 'R2 EP', 'the discovery listings need no taskId, read no port and are sent as is, with or without a board port', async () => {
-    for (const policy of ['port', 'none']) {
-      for (const raw of DISCOVERY) {
-        const w = await world({ policy })
-        const args = { fbtestArg: 'x' }
-        const result = await w.call(raw, args)
-        assert.equal(result?.ok, true, raw + ': ' + show(result))
-        assert.deepEqual(w.link.sent(raw).map((c) => c.args), [args], raw + ' sent once, arguments unchanged (' + policy + ')')
-        assert.deepEqual(w.order.filter((e) => e.at !== 'link'), [], raw + ': no port call')
-      }
-    }
   })
 
   // ---------------------------------------------------------------- R3: taskId, port, task's Project
   caseTest(ID, 'R3 EP/BVA', 'a missing or blank taskId is invalid-arguments on field taskId for every task tool, nothing asked or sent; one character reaches the port', async () => {
     const blanks = [{}, { taskId: undefined }, { taskId: null }, { taskId: 7 }, { taskId: '' }, { taskId: ' ' }, { taskId: '\t\n ' }, { taskId: ['t'] }]
-    for (const raw of TASK_TOOLS) {
+    for (const raw of OFFERED) {
       for (const blank of blanks) {
         const w = await world()
         refused(await w.call(raw, argsFor(raw, blank)), CODE.invalid, FIELD.taskId)
@@ -224,9 +208,9 @@ export function registerProjectWorkBridgeCases() {
     }
   })
 
-  caseTest(ID, 'R3 DT port', 'no policy, a policy without a port, or a lookup that throws: board-not-loaded on every task tool, nothing sent', async () => {
+  caseTest(ID, 'R3 DT port', 'no policy, a policy without a port, or a lookup that throws: board-not-loaded on every tool, nothing sent', async () => {
     for (const policy of ['none', 'empty', 'throws']) {
-      for (const raw of TASK_TOOLS) {
+      for (const raw of OFFERED) {
         const w = await world({ policy })
         refused(await w.call(raw, argsFor(raw, { taskId: TASK.own })), CODE.boardNotLoaded)
         assert.deepEqual(w.order, [], policy + ' ' + raw + ': nothing asked or sent')
@@ -235,7 +219,7 @@ export function registerProjectWorkBridgeCases() {
   })
 
   caseTest(ID, 'R3 DT task', 'a task of another Project, of Default, or unknown is task-not-in-project before any check, workSession or connector call; a throwing taskProjectId is operation-failed with nothing sent', async () => {
-    for (const raw of TASK_TOOLS) {
+    for (const raw of OFFERED) {
       for (const taskId of [TASK.other, TASK.root, TASK.unknown]) {
         const w = await world()
         refused(await w.call(raw, argsFor(raw, { taskId, stepId: 's1' })), CODE.notInProject)
@@ -244,45 +228,6 @@ export function registerProjectWorkBridgeCases() {
       const thrown = await world({ port: { projectThrows: true } })
       refused(await thrown.call(raw, argsFor(raw, { taskId: TASK.own })), CODE.failed)
       assert.deepEqual(thrown.effects(), [], raw + ': a throwing taskProjectId sends nothing')
-    }
-  })
-
-  // ---------------------------------------------------------------- R4: starts
-  caseTest(ID, 'R4 DT', 'a start: check {taskId, stepId?, projectId}, the start without taskId/stepId/projectId, attach {taskId, stepId?, target epoch, sessionId, projectId}, in that order', async () => {
-    for (const raw of STARTS) {
-      for (const step of [{}, { stepId: 's1' }]) {
-        const w = await world()
-        const result = await w.call(raw, argsFor(raw, { taskId: TASK.own, ...step }))
-        assert.equal(result?.ok, true, show(result))
-        assert.equal(result.sessionId, STARTED, 'the start answer is returned')
-        assert.deepEqual(w.effects().map((e) => (e.at === 'link' ? e.name : e.at)), ['check', raw, 'attach'])
-        assert.deepEqual(w.portCalls('check')[0].args, { taskId: TASK.own, ...step, projectId: OWN })
-        assert.deepEqual(w.link.sent(raw)[0].args, { ...START_ARGS }, 'the connector sees no taskId, stepId or projectId')
-        assert.deepEqual(w.portCalls('attach')[0].args, { taskId: TASK.own, ...step, ...TARGET, sessionId: STARTED, projectId: OWN })
-      }
-    }
-  })
-
-  caseTest(ID, 'R4 EP', 'the port\'s check refusal (e.g. task-not-in-project after a move) is answered unchanged with nothing sent; a refused attach is undone by stop then release', async () => {
-    for (const raw of STARTS) {
-      const check = { ok: false, code: CODE.notInProject, field: FIELD.taskId }
-      const w = await world({ port: { check } })
-      refused(await w.call(raw, argsFor(raw, { taskId: TASK.own })), CODE.notInProject, FIELD.taskId)
-      assert.deepEqual(w.link.calls, [], raw + ': no start')
-      const undone = await world({ port: { attach: { ok: false, code: CODE.notInProject, field: FIELD.taskId } } })
-      const result = await undone.call(raw, argsFor(raw, { taskId: TASK.own }))
-      refused(result, CODE.notInProject)
-      assert.deepEqual(undone.link.calls.map((c) => c.name), [raw, ...TASK_START.cleanup], raw + ': start, stop, release')
-    }
-  })
-
-  caseTest(ID, 'R4 regression', 'root\'s starts are unchanged: its check and attach carry no projectId', async () => {
-    for (const raw of STARTS) {
-      const w = await world()
-      assert.equal((await w.root(raw, argsFor(raw, { taskId: TASK.root }))).ok, true)
-      assert.deepEqual(w.portCalls('check')[0].args, { taskId: TASK.root })
-      assert.deepEqual(w.portCalls('attach')[0].args, { taskId: TASK.root, ...TARGET, sessionId: STARTED })
-      assert.deepEqual(w.portCalls('taskProjectId'), [], 'root asks no task Project')
     }
   })
 
@@ -353,10 +298,10 @@ export function registerProjectWorkBridgeCases() {
   })
 
   // ---------------------------------------------------------------- S: declared schemas
-  caseTest(ID, 'S EP', 'starts and follow-ups declare taskId required and stepId optional; sessions_list only taskId (required); the discovery listings as listed', async () => {
+  caseTest(ID, 'S EP', 'stop and release declare taskId required and stepId optional; sessions_list only taskId (required)', async () => {
     const base = { type: 'object', properties: { fbtestOwn: { type: 'string' } }, required: ['fbtestOwn'] }
     const w = await world({ schemas: Object.fromEntries(ALL_LISTED.map((n) => [n, base])) })
-    for (const raw of [...STARTS, ...FOLLOW_UPS]) {
+    for (const raw of FOLLOW_UPS) {
       const p = w.parameters(raw)
       assert.equal(p.properties.taskId?.type, 'string', raw)
       assert.equal(p.properties.stepId?.type, 'string', raw)
@@ -368,24 +313,23 @@ export function registerProjectWorkBridgeCases() {
     assert.equal(list.properties.taskId?.type, 'string')
     assert.equal(list.properties.stepId, undefined, 'the list takes no step')
     assert.deepEqual(requiredSet(list), ['fbtestOwn', 'taskId'])
-    for (const raw of DISCOVERY) assert.deepEqual(w.parameters(raw), base, raw + ' as listed')
   })
 
   // ---------------------------------------------------------------- ST: state over calls
   caseTest(ID, 'ST', 'own -> the caller loses its Project -> regains it; a task moved away -> refused; the port withdrawn -> board-not-loaded', async () => {
     const w = await world()
-    const read = MCP.tools.sessionRead
-    assert.equal((await w.call(read, argsFor(read, { taskId: TASK.own }))).ok, true)
+    const stop = MCP.tools.sessionStop
+    assert.equal((await w.call(stop, argsFor(stop, { taskId: TASK.own }))).ok, true)
     w.state.project = undefined
     const before = w.effects().length
-    refused(await w.call(read, argsFor(read, { taskId: TASK.own })), CODE.notProject)
+    refused(await w.call(stop, argsFor(stop, { taskId: TASK.own })), CODE.notProject)
     w.state.project = OTHER
-    refused(await w.call(read, argsFor(read, { taskId: TASK.own })), CODE.notInProject)
-    assert.equal((await w.call(read, argsFor(read, { taskId: TASK.other }))).ok, true, 'now the other Project\'s task is its own')
+    refused(await w.call(stop, argsFor(stop, { taskId: TASK.own })), CODE.notInProject)
+    assert.equal((await w.call(stop, argsFor(stop, { taskId: TASK.other }))).ok, true, 'now the other Project\'s task is its own')
     w.state.project = OWN
-    refused(await w.call(read, argsFor(read, { taskId: TASK.other })), CODE.notInProject)
+    refused(await w.call(stop, argsFor(stop, { taskId: TASK.other })), CODE.notInProject)
     assert.equal(w.effects().length, before + 2, 'only the admitted call asked workSession and was sent')
     w.state.held = undefined
-    refused(await w.call(read, argsFor(read, { taskId: TASK.own })), CODE.boardNotLoaded)
+    refused(await w.call(stop, argsFor(stop, { taskId: TASK.own })), CODE.boardNotLoaded)
   })
 }

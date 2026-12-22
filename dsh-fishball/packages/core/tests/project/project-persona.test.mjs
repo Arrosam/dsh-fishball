@@ -79,15 +79,12 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
 
 // Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project now only creates a child Project; only
 // taskboard_write_watch_hook stays refusal-only (project-not-allowed).
-test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy: default-off new tasks with opt-in/already-bound exception, create-only taskboard_project and refusal-only write_watch_hook, manager facts wake this Project not main, and no stale own-task-session wording', () => {
+test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new task is a board card until this Project starts its session, create-only taskboard_project and refusal-only write_watch_hook, manager facts wake this Project not main, and no stale own-task-session wording', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
-  assert.match(text, /Automatic task sessions are off by default/i, 'states automatic task sessions are off by default')
-  assert.match(text, /taskSessions/i, 'names the taskSessions opt-in setting')
-  assert.match(text, /board card only/i, 'states a new task is a board card only by default')
-  assert.match(text, /already has a bound (?:task )?Session/i, 'states the already-bound task-session exception')
-  assert.match(text, /opt(?:ed)?[ -]?in/i, 'states the opt-in taskSessions exception')
-  assert.match(text, /a task that already has a bound Session keeps it|already has a bound Session keeps it/i, 'the already-bound task keeps its Session')
+  assert.match(text, /taskSessions/i, 'names the taskSessions setting')
+  assert.match(text, /a new task is a board card until you start its task session with taskboard_task/i, 'a new task is a board card until this Project starts its session')
+  assert.match(text, /before any engineering work begins/i, 'the task session comes before any engineering')
   for (const stale of [
     /Each task is managed through the board and its own task session/i,
     /steer their task sessions/i,
@@ -108,7 +105,7 @@ test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy: default-off new tasks with opt-
   assert.ok(facts, 'states manager-level fact routing')
   assert.match(facts, /wake this Project session/i, 'manager-level facts wake this Project session: ' + facts)
   assert.match(facts, /main is not woken/i, 'main is not woken for this Project fact: ' + facts)
-  assert.match(facts, /bound task session directly/i, 'task-session wakes reach a bound task session directly: ' + facts)
+  assert.match(facts, /a task with a task session receives its own wakes/i, 'task-session wakes reach that task session: ' + facts)
 })
 
 test('PS1 applyProjectPersona: mounts project prefix/suffix with runtime context included and hidden entries shadowed; no first-owner welcome context', () => {
@@ -160,11 +157,10 @@ test('PS1 applyProjectPersona regression: task persona still mounts task text an
 // ---------------------------------------------------------------------------------------------------------------
 // PROJECT_WORK persona rows (owner, 2026-12-21; requirement E), written by the test subagent from the requirement:
 // main and Project share one work-placement judgement line; main alone keeps its own p_default direct tasks to one-task
-// chores; the Project persona names its work-session tools and a create-only taskboard_project, and no longer denies
+// chores; the Project persona names its three worker safety tools (PS1-WORKER C1/C6) and a create-only taskboard_project, and no longer denies
 // creating Projects or session tools.
 const PROJECT_WORK_TOOLS = Object.freeze([
-  'session_start', 'watchdog_session_start', 'session_message', 'session_redirect', 'session_read', 'session_stop',
-  'session_release', 'sessions_list',
+  'session_stop', 'session_release', 'sessions_list',
 ])
 const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean)
 /**
@@ -196,7 +192,7 @@ test('PW-PERSONA-02 main only: root keeps its own p_default direct tasks to one-
   assert.equal(linesOf(persona.PROJECT_PERSONA_ROLE).some(rootRule), false, 'the root rule is main\'s alone')
 })
 
-test('PW-PERSONA-03 Project persona: names every work-session tool for its own direct tasks and a create-only taskboard_project (child Project)', () => {
+test('PW-PERSONA-03 Project persona: names its three worker safety tools for its own direct tasks and a create-only taskboard_project (child Project)', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   for (const name of PROJECT_WORK_TOOLS) assert.match(text, new RegExp('\\b' + name + '\\b'), 'names ' + name)
   assert.match(text, /direct tasks/i, 'the work sessions belong to its own direct tasks')

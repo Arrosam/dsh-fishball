@@ -437,6 +437,28 @@ test('P2-recipients project standing.accepts: project match, taskId null, task s
   assert.equal(view().accepts({ key: 'from-taskProjectId', delivery: { projectId: 'proj-A', taskId: 't-open' } }), true, 'uses port.taskProjectId when taskStanding carries no projectId')
 })
 
+test('PS1W-STOP-DT-01 standing(task target) over taskStanding.stopped: true holds the lane; false or absent is current; a non-boolean is an unreadable standing (held unavailable); cleared, it is current again; another task and main are untouched', async (t) => {
+  const own = taskTarget('session-task-stop')
+  const other = taskTarget('session-task-other')
+  const row = { projectId: 'proj-A', open: true, generation: 3 }
+  const port = boardPort({ tasks: { 't-stop': { ...row, taskSessionId: 'session-task-stop' }, 't-other': { ...row, taskSessionId: 'session-task-other' } }, projects: structureClone(PROJECTS) })
+  const read = port.taskStanding
+  let stopped
+  port.taskStanding = (taskId) => { const answer = read(taskId); return taskId === 't-stop' && stopped !== undefined ? { ...answer, stopped } : answer }
+  const w = await openWorld(t, { port })
+  const current = { state: STANDING.current, reason: undefined, identity: { taskId: 't-stop', generation: 3 } }
+  const view = () => viewStanding(w.recipients.standing(own))
+  for (const value of [undefined, false]) { stopped = value; assert.deepEqual(view(), current, 'stopped ' + value) }
+  stopped = true
+  assert.equal(view().state, STANDING.held, 'stopped true holds the lane')
+  assert.notEqual(view().reason, WHY.unavailable, 'a stop is a known state, not an unreadable one')
+  assert.deepEqual(viewStanding(w.recipients.standing(other)), { ...current, identity: { taskId: 't-other', generation: 3 } }, 'another task is untouched')
+  assert.equal(w.recipients.standing(MAIN_TARGET).state, STANDING.current, 'main is untouched')
+  for (const value of ['true', 1, 0, null, {}, []]) { stopped = value; assert.deepEqual(view(), HELD(WHY.unavailable), 'stopped ' + JSON.stringify(value)) }
+  stopped = false
+  assert.deepEqual(view(), current, 'cleared')
+})
+
 test('P2-recipients standing(task target) and main remain unchanged controls', async (t) => {
   const w = await openWorld(t, {
     port: boardPort({ tasks: { 't-open': { taskSessionId: 'session-task-ctrl', projectId: 'proj-A', open: true, generation: 3 } }, projects: structureClone(PROJECTS) }),

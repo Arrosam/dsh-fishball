@@ -59,22 +59,17 @@ export const TASK_START_RULE = Object.freeze({
   sectionBreak: '\n## ',
   startTools: Object.freeze(['session_start', 'watchdog_session_start']),
   /**
-   * C3 (the owner, 2026-12-20: "主会话应该是无法开启会话的，而 Project 会话才能开启会话"): main cannot start sessions, so the
-   * start rule moved from main's persona to the Project persona (`projectRoleExport`), which names only `session_start`:
-   * no role is offered the Watchdog start any more. Main's persona names a start only to say it has none.
+   * PS1-WORKER C6 (the approved model, 2026-12-22): only a task's own Session starts work sessions, so the start rule is
+   * the Task persona's; main's and the Project persona state no part of it. The skill, for the Task, names only
+   * `session_start` and sends a manager to the task's session (`taskboard_task`).
    */
-  projectRoleExport: 'PROJECT_PERSONA_ROLE',
-  projectStartTools: Object.freeze(['session_start']),
-  watchdogStart: 'watchdog_session_start',
-  /** A main-persona line naming a start may only say main cannot start / has none, and that Project sessions start. */
-  mainCannot: /\b(cannot|no)\b[^.]*\bsession_start\b|\bcannot start sessions\b/i,
-  projectsStart: /\bonly Project sessions start\b/i,
-  /**
-   * The skill's rule passage since the same correction: it names only `session_start` (`projectStartTools`), never the
-   * Watchdog start, and states who starts sessions: only a Project session or a task's own task session, never main.
-   */
-  skillWhoStarts: /\bonly a Project session\b[^.]*\btask['’]s own task session\b[^.]*\bstarts sessions\b/i,
-  skillMainCannot: /\bmain cannot start sessions\b/i,
+  taskRoleExport: 'TASK_PERSONA_ROLE',
+  managerRoleExports: Object.freeze(['PERSONA_ROLE', 'PROJECT_PERSONA_ROLE']),
+  taskStartTools: Object.freeze(['session_start']),
+  managerTool: 'taskboard_task',
+  askProject: 'taskboard_ask_project',
+  skillOnlyLead: /\btask session\b[^\n]*\bonly role that starts work sessions\b/i,
+  skillManagers: /\bmain or a Project session\b[^\n]*\bstart that task's session\b/i,
   taskId: 'taskId',
   attachTool: 'taskboard_attach',
   genericLoader: /use the skill tool/i,
@@ -82,21 +77,15 @@ export const TASK_START_RULE = Object.freeze({
   rules: Object.freeze([
     ['taskId required', /\brequire[sd]?\b[^.]*\btaskId\b/i],
     ['stepId optional', /\bstepId\b[^.]*\boptional\b/i],
-    ['stepId follows taskboard_attach', /\bstepId\b[^.]*\bfollows\b[^.]*taskboard_attach/i],
     ['unfinished procedure needs the step', /\bunfinished procedure\b[^.]*\bneeds?\b[^.]*\bstep/i],
     ['the start attaches the new session', /\bstart itself attaches\b[^.]*\bnew session\b/i],
-    ['no attach for a session just started', /\bnever call\b[^.]*taskboard_attach[^.]*\bjust started\b/i],
-    ['a second attach is refused', /\bsecond attach\b[^.]*\brefused\b/i],
+    ['nothing to attach after the start', /\bstart itself attaches\b[^.]*\b(?:nothing to attach|no (?:second )?attach)\b/i],
     ['board-not-loaded is retryable', /\bboard-not-loaded\b[^.]*\bretryable\b/i],
     ['no replacement session in another folder', /\bnever start a replacement session in another folder\b/i],
   ]),
-  /** A sentence naming the attach tool may only forbid calling it. */
-  sentenceBreak: /(?<=[.:;])\s+/,
-  forbids: /\b(never|not)\b/i,
-  call: /\bcall\b/i,
   /**
-   * Rules the change must keep (the Project persona since C3, then the skill). The Watchdog start line ("Pass the same
-   * arguments plus purpose and approvable scope.") is gone with C3: no role is offered watchdog_session_start.
+   * Rules the change must keep (the Task persona since PS1-WORKER, then the skill). The Watchdog start line ("Pass the same
+   * arguments plus purpose and approvable scope.") is gone: no role is offered watchdog_session_start.
    */
   keptPersona: Object.freeze([
     'Never substitute another folder or Ungrouped.',

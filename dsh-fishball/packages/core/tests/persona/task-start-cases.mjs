@@ -1,18 +1,15 @@
 /**
  * Required task start (2026-12-16): the persona (src/persona.js) and the fishball-task-dispatch skill
- * (src/skills/fishball-task-dispatch/SKILL.md) both state the start rule. C3 (the owner, 2026-12-20: main cannot start
- * sessions, only Project sessions can): the persona's rule is the Project persona's (PROJECT_PERSONA_ROLE) and names only
- * session_start; main's persona (PERSONA_ROLE) says it has no start and that only Project sessions start sessions. The
- * skill's rule names only session_start too, and says only a Project session or a task's own task session starts
- * sessions and main cannot (the lead's correction, 2026-12-20).
- * Written from the requirement alone, by the implementing agent (no test subagent was available).
+ * (src/skills/fishball-task-dispatch/SKILL.md) both state the start rule. PS1-WORKER C6 (the approved model, 2026-12-22):
+ * only a task's own Session starts work sessions, so the persona's rule is the Task persona's (TASK_PERSONA_ROLE) and
+ * main's and the Project persona hold no part of it; the skill is for the Task and sends a manager to its session.
  *
  * | id     | technique              | requirement                                                       | expected |
  * |--------|------------------------|-------------------------------------------------------------------|----------|
- * | PTS-01 | DT (document x rule)   | each of the nine parts of the rule, in each document              | one passage of the document names session_start and taskId and matches the part |
- * | PTS-02 | EP (invalid: old rule) | neither document tells Fishball to call taskboard_attach           | every sentence naming the tool with "call" forbids it |
- * | PTS-03 | EP (kept rules)        | F04 removes the loader instruction only                            | folder and skill step rules remain (Project persona); no generic loader instruction |
- * | PTS-05 | DT (role x start)      | C3: main cannot start; neither the Project persona nor the skill has a Watchdog start | main's start lines only say it cannot; no start rule in main's; no Watchdog start in the Project persona or the skill; the skill's rule passage says who starts |
+ * | PTS-01 | DT (document x rule)   | each of the seven parts of the rule, in each document              | one passage of the document names session_start and taskId and matches the part |
+ * | PTS-02 | EP (invalid: old rule) | the Task is never offered taskboard_attach                          | neither document names it |
+ * | PTS-03 | EP (kept rules)        | F04 removes the loader instruction only                            | folder and skill step rules remain (Task persona); no generic loader instruction |
+ * | PTS-05 | DT (role x start)      | only the Task persona holds the start rules; the skill is the Task's | no part of the rule or kept start rule in main's or the Project persona; the skill names the Task as the only starter and sends managers to its session |
  * | PTS-04 | EP (runtime unchanged) | the persona row still carries the persona text                     | PERSONA_ROW.config.prefix is PERSONA_ROLE |
  */
 import assert from 'node:assert/strict'
@@ -24,15 +21,15 @@ import { PERSONA_BOLD, TASK_START_RULE as R } from './constants.mjs'
 const persona = async () => importBound(PERSONA_BOLD.module)
 
 const lines = async (roleExport) => (await persona())[roleExport].split(PERSONA_BOLD.lineBreak)
-/** Each document's passages (the Project persona's lines, the skill's sections) and the start tools its rule names. */
+/** Each document's passages (the Task persona's lines, the skill's sections) and the start tools its rule names. */
 const DOCUMENTS = Object.freeze({
-  persona: Object.freeze({ passages: () => lines(R.projectRoleExport), startTools: R.projectStartTools }),
-  skill: Object.freeze({ passages: async () => (await readFile(R.skillFile, 'utf8')).split(R.sectionBreak), startTools: R.projectStartTools }),
+  persona: Object.freeze({ passages: () => lines(R.taskRoleExport), startTools: R.taskStartTools }),
+  skill: Object.freeze({ passages: async () => (await readFile(R.skillFile, 'utf8')).split(R.sectionBreak), startTools: R.taskStartTools }),
 })
 
 /**
  * The passage stating the rule part `pattern`: among the passages naming the document's start tools and taskId (the
- * Project persona also names session_start in its staffing and preset lines), exactly one matches it.
+ * Task persona also names session_start in its staffing and preset lines), exactly one matches it.
  */
 async function rulePassage(document, pattern) {
   const { passages: all, startTools } = DOCUMENTS[document]
@@ -51,15 +48,12 @@ export function registerTaskStartCases() {
       const passages = new Set(await Promise.all(R.rules.map(([, pattern]) => rulePassage(document, pattern))))
       assert.equal(passages.size, 1, document + ': the rule is split over ' + passages.size + ' passages')
     })
-    caseTest('PTS-02', document, 'never tells Fishball to call ' + R.attachTool, async () => {
-      const sentences = (await DOCUMENTS[document].passages()).join(PERSONA_BOLD.lineBreak).split(R.sentenceBreak)
-      for (const sentence of sentences.filter((s) => s.includes(R.attachTool) && R.call.test(s))) {
-        assert.match(sentence, R.forbids)
-      }
+    caseTest('PTS-02', document, 'never names ' + R.attachTool + ', a tool the Task is not offered', async () => {
+      assert.equal((await DOCUMENTS[document].passages()).join(PERSONA_BOLD.lineBreak).includes(R.attachTool), false)
     })
   }
-  caseTest('PTS-03', 'persona', 'keeps the other start rules (in the Project persona)', async () => {
-    const text = (await persona())[R.projectRoleExport]
+  caseTest('PTS-03', 'persona', 'keeps the other start rules (in the Task persona)', async () => {
+    const text = (await persona())[R.taskRoleExport]
     for (const rule of R.keptPersona) assert.ok(text.includes(rule), 'missing: ' + rule)
     assert.doesNotMatch(text, R.genericLoader)
   })
@@ -67,25 +61,19 @@ export function registerTaskStartCases() {
     const text = await readFile(R.skillFile, 'utf8')
     for (const rule of R.keptSkill) assert.ok(text.includes(rule), 'missing: ' + rule)
   })
-  caseTest('PTS-05', 'persona', 'main cannot start: every line of main\'s persona naming a start says main has none, one says only Project sessions start, and no part of the start rule is main\'s', async () => {
-    const main = await lines(PERSONA_BOLD.roleExport)
-    const naming = main.filter((line) => R.startTools.some((tool) => line.includes(tool)))
-    assert.ok(naming.length > 0, 'main\'s persona says it has no start')
-    for (const line of naming) assert.match(line, R.mainCannot, 'a main line names a start without saying main cannot: ' + line)
-    assert.ok(naming.some((line) => R.projectsStart.test(line)), 'main\'s persona says only Project sessions start sessions')
-    for (const [name, pattern] of R.rules) assert.equal(main.some((line) => pattern.test(line)), false, 'main\'s persona still states the start rule part: ' + name)
-    assert.equal(main.some((line) => line.includes('Pass the same arguments plus purpose and approvable scope.')), false, 'main keeps the Watchdog start line')
-  })
-  caseTest('PTS-05', 'project', 'the Project persona names no Watchdog start', async () => {
-    const text = (await persona())[R.projectRoleExport]
-    assert.equal(text.includes(R.watchdogStart), false, 'the Project persona names ' + R.watchdogStart)
-  })
-  caseTest('PTS-05', 'skill', 'the skill names no Watchdog start, and its start-rule passage says only a Project session or a task\'s own task session starts sessions and main cannot', async () => {
+  for (const role of R.managerRoleExports) {
+    caseTest('PTS-05', role, 'a manager\'s persona holds no part of the start rule, nor the kept placement rules', async () => {
+      const own = await lines(role)
+      for (const [name, pattern] of R.rules) assert.equal(own.some((line) => R.taskStartTools.some((tool) => line.includes(tool)) && pattern.test(line)), false, role + ' still states the start rule part: ' + name)
+      for (const rule of R.keptPersona) assert.equal(own.join('\n').includes(rule), false, role + ' still states: ' + rule)
+    })
+  }
+  caseTest('PTS-05', 'skill', 'the skill is the Task\'s: the only role that starts work sessions; main or a Project session starts that task\'s session with taskboard_task instead; business decisions go to taskboard_ask_project', async () => {
     const text = await readFile(R.skillFile, 'utf8')
-    assert.equal(text.includes(R.watchdogStart), false, 'the skill names ' + R.watchdogStart)
-    const passage = await rulePassage('skill', R.rules[0][1])
-    assert.match(passage, R.skillWhoStarts, 'the rule passage says who starts sessions')
-    assert.match(passage, R.skillMainCannot, 'the rule passage says main cannot start sessions')
+    assert.match(text, R.skillOnlyLead)
+    const managers = text.split('\n').find((line) => R.skillManagers.test(line))
+    assert.ok(managers?.includes(R.managerTool), 'sends a manager to the task\'s session with ' + R.managerTool)
+    assert.ok(text.includes(R.askProject), 'names ' + R.askProject)
   })
   caseTest('PTS-04', undefined, 'the persona row carries the persona text', async () => {
     const module = await persona()

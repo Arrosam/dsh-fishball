@@ -17,8 +17,8 @@ import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
-import { personaText, startLine } from './persona.mjs'
+import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, RETIRED, ROUTE, TOOLS, WORLD } from './constants.mjs'
+import { personaText } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
 const isCoreTool = (name) => [TOOLS.ask, TOOLS.withdraw, TOOLS.message, ...TOOLS.ownSchedules].includes(name) || TOOLS.privateSkill.test(name)
@@ -281,14 +281,14 @@ export function registerManagerCases() {
     for (const word of PERSONA.absent) assert.equal(system.includes(word), false, word + ' still in the persona')
   })
 
-  // WD-PERSONA (the user's decision, 2026-11-22) as changed by C3 (the owner, 2026-12-20: main cannot start sessions): what
-  // the manager's model reads; the persona text rows are persona.mjs.
-  test(name('WD-PERSONA-SYS-01', 'C3: the manager\'s real model request carries main\'s no-start line (naming session_start and watchdog_session_start as absent) and no watchdog_brief instruction'), async () => {
+  // PS1-WORKER C6 (2026-12-22): what the manager's model reads; the persona text rows are persona.mjs.
+  test(name('PS1W-PERSONA-SYS-01', 'the manager\'s real model request carries main\'s no-start rule and none of the start guidance (no workspaces_list placement, preset or taskId start rule)'), async () => {
     const f = await read('managerTurn')
     const system = f.managerTurn.map((r) => r.system).join('\n')
-    assert.ok(system.includes(startLine(await personaText())), 'main\'s no-start line is not in the manager\'s system prompt')
-    for (const word of [WATCHDOG.tools.sessionStart, MCP.tools.sessionStart]) assert.ok(system.includes(word), word + ' missing from the manager\'s system prompt')
-    assert.equal(system.includes(WATCHDOG.tools.brief), false, WATCHDOG.tools.brief + ' is still instructed in the manager\'s system prompt')
+    const rule = (await personaText()).split('\n').find((line) => /\bstart no work sessions\b/i.test(line))
+    assert.ok(rule, 'main\'s persona states it starts no work sessions')
+    assert.ok(system.includes(rule), 'main\'s no-start rule is not in the manager\'s system prompt')
+    for (const word of [MCP.tools.workspacesList, MCP.tools.presetsList, 'workspaceError', MCP.tools.sessionStart + ' requires']) assert.equal(system.includes(word), false, word + ' is still in the manager\'s system prompt')
   })
 
   // ------------------------------------------------------------------ MGR-ID: generated identity (R-ID-10, DESIGN §20)

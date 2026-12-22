@@ -1,10 +1,10 @@
 /**
- * PS1-WORKER (Project sessions get worker tools; owner-approved design change), core's event half: R6 the routing of a
- * worker's connector events to the owning lane, R7 the undecided-request reminders of Project Sessions and main. Written
+ * PS1-WORKER (the approved model, 2026-12-22), core's event half: C4 the routing of a
+ * worker's connector events to the owning lane, C5 main's undecided-request reminder. Written
  * from the lead's PS1-WORKER requirements only (black box; core's src/ was not read for expectations).
  *
  * Requirement facts restated:
- * - R6: an event whose worker is actively bound to task T goes (i) to T's task lane when T has its own committed task
+ * - C4: an event whose worker is actively bound to task T goes (i) to T's task lane when T has its own committed task
  *   Session; (ii) else, T in a non-Default Project P, to P's Project lane {kind: 'project', sessionId} stamped
  *   {projectId: P, taskId: T}, never main's; (iii) else, T in Default, to main's lane stamped {projectId: 'p_default',
  *   taskId: T}; (iv) a worker without an active binding, or a port without workOwner / taskProjectId, goes to main
@@ -12,15 +12,14 @@
  *   same lane, never a second copy; while a live board holds no port yet the event waits and is published once the port
  *   registers (cold restart). A Project-lane record of a task that left the Project or is closed/closing is refused at
  *   hand-over; an archived Project's lane holds its records (never main). A Project-lane item renders only on that lane.
- * - R7: a Project Session's turn-end reminder lists only requests of workers routed to its own Project (answer call with
- *   taskId and the binding's stepId), queued on its own lane; main's excludes requests routed to non-Default Projects and
- *   includes Default-routed and unowned ones.
+ * - C5: main's reminder at a work turn's end includes a Default task's request while that task has no Session and an unheld
+ *   worker's, never one its Task answers; a Project has no answer tool and is not reminded.
  *
  * Level: system (./ps1-worker/fixture.mjs, child ./ps1-worker/world.mjs): Projects P and Q created as the board creates
  * them, a task Session A of task T_A in P (the one task with its own Session), main, a fake target X whose approvals_list
  * answers each worker's live requests, the board stand-in. Observation: core's wake queue file (every record seen, its
  * target and delivery stamp), each Session's admitted wake items and turn counts. Techniques: EP over event types and
- * routing classes, decision table of R6 (i)-(iv) and port shapes, state transitions (archived -> moved/closed ->
+ * routing classes, decision table of C4 (i)-(iv) and port shapes, state transitions (archived -> moved/closed ->
  * unarchived; no port -> port; routed -> replay; routed -> restart -> replay with a changed board answer).
  */
 import assert from 'node:assert/strict'
@@ -37,18 +36,18 @@ import {
 
 const PROJECT = Object.freeze({ P: 'proj_ps1w_route_P', Q: 'proj_ps1w_route_Q' })
 const TASK = Object.freeze({
-  A: 't_ps1w_route_A', P1: 't_ps1w_route_P1', P2: 't_ps1w_route_P2', P3: 't_ps1w_route_P3', Q1: 't_ps1w_route_Q1', D1: 't_ps1w_route_D1',
+  A: 't_ps1w_route_A', P1: 't_ps1w_route_P1', P2: 't_ps1w_route_P2', P3: 't_ps1w_route_P3', Q1: 't_ps1w_route_Q1', D1: 't_ps1w_route_D1', D2: 't_ps1w_route_D2',
 })
 const STEP = 'ps_fbtest_ps1w_route_1'
 /** Test data: an endpoint epoch X never had. */
 const OLD_EPOCH = 'e-fbtestps1woldepoch1'
-const REMINDER = Object.freeze({ headline: /Undecided managed-session requests: (\d+) /, answerWith: 'Answer with: ' })
+const REMINDER = Object.freeze({ headline: /Undecided managed-session requests: (\d+) / })
 const OPTIONS = Object.freeze({ timeout: 300_000 })
 const E = K1.EVENT_TYPE
 
 const W = { fakes: {} }
 /** The board's cards: task, Project (A in P has its own Session; every other task has none). */
-const CARDS = Object.freeze([[TASK.A, PROJECT.P], [TASK.P1, PROJECT.P], [TASK.P2, PROJECT.P], [TASK.P3, PROJECT.P], [TASK.Q1, PROJECT.Q], [TASK.D1, PS.defaultProject]])
+const CARDS = Object.freeze([[TASK.A, PROJECT.P], [TASK.P1, PROJECT.P], [TASK.P2, PROJECT.P], [TASK.P3, PROJECT.P], [TASK.Q1, PROJECT.Q], [TASK.D1, PS.defaultProject], [TASK.D2, PS.defaultProject]])
 async function seedCards() { for (const [taskId, projectId] of CARDS) await W.h.call('ps1wTask', { taskId, projectId, open: true, closing: false }) }
 before(async () => {
   W.h = await bootPs1w()
@@ -97,7 +96,7 @@ async function noneAdmitted(sessionIds, eventIds, where) {
 const texts = async (sessionId) => json(await W.h.call('w03Texts', { sessionId }))
 const settle = (n = 1) => sleep(HARNESS.budget.settleMs * n)
 
-// ------------------------------------------------------------------------------------------------- R7
+// ------------------------------------------------------------------------------------------------- C5
 
 /** The pending-request items `sessionId`'s log admitted: [{key, text}]. */
 async function reminders(sessionId) {
@@ -110,78 +109,85 @@ async function reminderOf(sessionId, id, where) {
   assert.ok(ok, where + ': ' + sessionId + ' admitted a reminder naming ' + id + ' (has ' + json(await reminders(sessionId)) + ')')
   return found
 }
-/** The JSON object of the 'Answer with:' call on the first line after the one naming `id`. */
-function answerCall(text, id) {
-  const lines = text.split('\n')
-  const at = lines.findIndex((l) => l.includes(id))
-  const line = lines.slice(at).find((l) => l.includes(REMINDER.answerWith))
-  assert.ok(at >= 0 && line, 'no Answer-with line for ' + id + ' in ' + json(text))
-  const call = line.slice(line.indexOf(REMINDER.answerWith) + REMINDER.answerWith.length)
-  const start = call.indexOf('{')
-  for (let end = call.indexOf('}', start); end !== -1; end = call.indexOf('}', end + 1)) {
-    try { return JSON.parse(call.slice(start, end + 1)) } catch { /* the object closes later */ }
-  }
-  assert.fail('no JSON call in ' + json(line))
-}
 const turns = async (sessionId) => (await W.h.call('ps1wTurns', { sessionId })).started
 
-test('PS1W-R7-SYS reminders: P\'s work turn ends with its worker\'s request undecided -> one reminder on P\'s Project lane naming only that request (answer call with taskId and the binding\'s stepId), never Q\'s, the Default task\'s or an unbound worker\'s; main\'s reminder lists the Default task\'s and the unbound worker\'s requests and never P\'s or Q\'s', OPTIONS, async () => {
+test('PS1W-C5-REM main\'s reminder: at the end of its work turn it lists the request of a Default task without a Session and that of a worker no task holds, never the one its Task A answers nor P\'s or Q\'s; no reminder ever reaches a Project lane (a Project has no answer tool)', OPTIONS, async () => {
   const x = W.fakes.x
-  const wP = await worker(TASK.P1, 'r7-p', { stepId: STEP })
-  const wQ = await worker(TASK.Q1, 'r7-q')
-  const wD = await worker(TASK.D1, 'r7-d')
-  const wU = await worker(null, 'r7-u')
-  const ids = { P: requestId('r7-p'), Q: requestId('r7-q'), D: requestId('r7-d'), U: requestId('r7-u') }
-  const offers = {
-    P: offerEvent(x, E.permission, { worker: wP, approvalId: ids.P }), Q: offerEvent(x, E.permission, { worker: wQ, approvalId: ids.Q }),
-    D: offerEvent(x, E.question, { worker: wD, approvalId: ids.D }), U: offerEvent(x, E.permission, { worker: wU, approvalId: ids.U }),
+  const rows = {
+    P: { worker: await worker(TASK.P1, 'rem-p', { stepId: STEP }), type: E.permission, lane: () => W.P },
+    Q: { worker: await worker(TASK.Q1, 'rem-q'), type: E.permission, lane: () => W.Q },
+    A: { worker: await worker(TASK.A, 'rem-a'), type: E.permission, lane: () => W.A },
+    D: { worker: await worker(TASK.D1, 'rem-d'), type: E.question, lane: () => W.main },
+    U: { worker: await worker(null, 'rem-u'), type: E.permission, lane: () => W.main },
   }
-  for (const [key, w] of [['P', wP], ['Q', wQ], ['D', wD], ['U', wU]]) x.box.requests.set(w, [offers[key].payload])
+  for (const [key, row] of Object.entries(rows)) {
+    row.id = requestId('rem-' + key.toLowerCase())
+    row.offer = offerEvent(x, row.type, { worker: row.worker, approvalId: row.id })
+    x.box.requests.set(row.worker, [row.offer.payload])
+  }
   try {
-    const before = { P: await turns(W.P), Q: await turns(W.Q), main: await turns(W.main) }
-    x.enqueue(offers.P, offers.Q, offers.D, offers.U)
-    await admittedAll(W.h, W.P, [offers.P.eventId], 'P admits its offer')
-    await admittedAll(W.h, W.Q, [offers.Q.eventId], 'Q admits its offer')
-    await admittedAll(W.h, W.main, [offers.D.eventId, offers.U.eventId], 'main admits the Default task\'s and the unbound worker\'s offers')
+    const before = { P: await turns(W.P), main: await turns(W.main) }
+    x.enqueue(...Object.values(rows).map((row) => row.offer))
+    for (const [key, row] of Object.entries(rows)) await admittedAll(W.h, row.lane(), [row.offer.eventId], key + '\'s offer')
     await turnsEnded(W.h, W.P, before.P + 1, 'P\'s offer turn')
-    await turnsEnded(W.h, W.Q, before.Q + 1, 'Q\'s offer turn')
     await turnsEnded(W.h, W.main, before.main + 1, 'main\'s offer turn')
     await settle()
-    // P's next work turn ends with its request undecided.
-    const resultP = resultEvent(x, { worker: wP, text: marker('r7-result') })
-    x.enqueue(resultP)
-    await admittedAll(W.h, W.P, [resultP.eventId], 'P admits its worker\'s result')
-    const reminderP = await reminderOf(W.P, ids.P, 'P\'s work turn')
-    assert.equal(Number(REMINDER.headline.exec(reminderP.text)?.[1]), 1, 'P\'s headline counts its own request only: ' + json(reminderP.text))
-    for (const other of [ids.Q, ids.D, ids.U]) assert.equal(reminderP.text.includes(other), false, 'P\'s reminder names ' + other)
-    assert.deepEqual(answerCall(reminderP.text, ids.P), { sessionId: wP, approvalId: ids.P, offerId: offers.P.payload.offerId, taskId: TASK.P1, stepId: STEP })
-    const watched = await W.h.call('w03Watched')
-    const reminderRecords = (accept) => watched.filter((r) => r.origin === WAKE_ORIGIN.pendingRequest && accept(r.target))
-    assert.equal(reminderRecords(onP).length, 1, 'one reminder record on P\'s Project lane: ' + json(reminderRecords(onP)))
-    assert.equal(reminderRecords(onP)[0].key, reminderP.key, 'the admitted reminder is that record')
-    // Main's work turn.
+    // A work turn of P and one of main end with every request still undecided.
+    const resultP = resultEvent(x, { worker: rows.P.worker, text: marker('rem-result') })
     const ping = messageEvent(x, { worker: null })
-    x.enqueue(ping)
+    x.enqueue(resultP, ping)
+    await admittedAll(W.h, W.P, [resultP.eventId], 'P admits its worker\'s result')
     await admittedAll(W.h, W.main, [ping.eventId], 'main admits a connector message')
-    const reminderM = await reminderOf(W.main, ids.D, 'main\'s work turn')
-    assert.ok(reminderM.text.includes(ids.U), 'main lists the unbound worker\'s request: ' + json(reminderM.text))
-    for (const other of [ids.P, ids.Q]) assert.equal(reminderM.text.includes(other), false, 'main\'s reminder names ' + other + ': ' + json(reminderM.text))
-    assert.equal(Number(REMINDER.headline.exec(reminderM.text)?.[1]), 2, 'main\'s headline counts its own two: ' + json(reminderM.text))
-    await settle()
-    const all = await W.h.call('w03Watched')
-    for (const r of all.filter((x1) => x1.origin === WAKE_ORIGIN.pendingRequest)) {
-      if (!onP(r.target)) assert.equal(json(r).includes(ids.P), false, 'a reminder record off P\'s lane names P\'s request: ' + json(r.target))
-      if (!isMainTarget(r.target)) for (const own of [ids.D, ids.U]) assert.equal(json(r).includes(own), false, 'a reminder record off main\'s lane names ' + own + ': ' + json(r.target))
-    }
-    for (const s of [W.Q, W.A]) assert.equal((await reminders(s)).some((r) => r.text.includes(ids.P)), false, s + ' was reminded of P\'s request')
+    const reminder = await reminderOf(W.main, rows.D.id, 'main\'s work turn')
+    assert.ok(reminder.text.includes(rows.U.id), 'main lists the unheld worker\'s request: ' + json(reminder.text))
+    assert.equal(Number(REMINDER.headline.exec(reminder.text)?.[1]), 2, 'main\'s headline counts its own two: ' + json(reminder.text))
+    await settle(2)
+    for (const { text } of await reminders(W.main)) for (const key of ['P', 'Q', 'A']) assert.equal(text.includes(rows[key].id), false, 'main is reminded of ' + key + '\'s request: ' + json(text))
+    const records = (await W.h.call('w03Watched')).filter((r) => r.origin === WAKE_ORIGIN.pendingRequest)
+    assert.deepEqual(records.filter((r) => onP(r.target) || onQ(r.target)).map((r) => r.target), [], 'no reminder on a Project lane')
+    for (const s of [W.P, W.Q]) assert.deepEqual(await reminders(s), [], s + ' admitted no reminder')
   } finally {
-    for (const w of [wP, wQ, wD, wU]) x.box.requests.delete(w)
+    for (const row of Object.values(rows)) x.box.requests.delete(row.worker)
   }
 })
 
-// ------------------------------------------------------------------------------------------------- R6
+test('PS1W-C5-REM-ST main\'s reminder over a Default task\'s life: its request is listed while the task has no Session; once its Session is started (it can answer it) main\'s next reminder leaves it out and still lists an unheld worker\'s', OPTIONS, async () => {
+  const x = W.fakes.x
+  const D = { worker: await worker(TASK.D2, 'life-d'), id: requestId('life-d') }
+  const U = { worker: await worker(null, 'life-u'), id: requestId('life-u') }
+  for (const row of [D, U]) {
+    row.offer = offerEvent(x, E.permission, { worker: row.worker, approvalId: row.id })
+    x.box.requests.set(row.worker, [row.offer.payload])
+  }
+  /** One main work turn; answers the reminders it added. */
+  const mainTurn = async (where) => {
+    const known = new Set((await reminders(W.main)).map((r) => r.key))
+    const ping = messageEvent(x, { worker: null })
+    x.enqueue(ping)
+    await admittedAll(W.h, W.main, [ping.eventId], where)
+    let added = []
+    const ok = await until(async () => { added = (await reminders(W.main)).filter((r) => !known.has(r.key)); return added.some((r) => r.text.includes(U.id)) }, HARNESS.budget.deliverMs, HARNESS.budget.pollMs)
+    assert.ok(ok, where + ': main is reminded of the unheld worker\'s request')
+    await settle()
+    return added.map((r) => r.text).join('\n')
+  }
+  try {
+    const before = await turns(W.main)
+    x.enqueue(D.offer, U.offer)
+    await admittedAll(W.h, W.main, [D.offer.eventId, U.offer.eventId], 'main admits both offers')
+    await turnsEnded(W.h, W.main, before + 1, 'main\'s offer turn')
+    await settle()
+    assert.ok((await mainTurn('while D2 has no Session')).includes(D.id), 'listed while its task has no Session')
+    await createTaskSession(W.h, TASK.D2)
+    assert.equal((await mainTurn('after D2\'s Session started')).includes(D.id), false, 'its Task answers it now')
+  } finally {
+    for (const row of [D, U]) x.box.requests.delete(row.worker)
+  }
+})
 
-test('PS1W-R6-EP-01 every connector type from the worker of P\'s task without a task Session (permission, question, plan-review, turn-finished, message, settlement, retirement): each recorded only on P\'s Project lane stamped {projectId: P, taskId}; P admits the waking ones; main no record, no admission, no turn; Q and A nothing', OPTIONS, async () => {
+// ------------------------------------------------------------------------------------------------- C4
+
+test('PS1W-C4-EP-01 every connector type from the worker of P\'s task without a task Session (permission, question, plan-review, turn-finished, message, settlement, retirement): each recorded only on P\'s Project lane stamped {projectId: P, taskId}; P admits the waking ones; main no record, no admission, no turn; Q and A nothing', OPTIONS, async () => {
   const x = W.fakes.x
   const w = await worker(TASK.P1, 'ep')
   const approvalId = requestId('ep')
@@ -206,7 +212,7 @@ test('PS1W-R6-EP-01 every connector type from the worker of P\'s task without a 
   assert.equal(await turns(W.main), mainTurns, 'main started no turn')
 })
 
-test('PS1W-R6-DT-01 routing decision table: T_A with its own Session (in P) -> A\'s task lane; P\'s task -> P stamped; Q\'s task -> Q stamped; the Default task -> main stamped {p_default, taskId}; unbound worker, null source, detached binding, binding on an earlier epoch -> main unstamped; each lane admits only its own and renders only its own markers', OPTIONS, async () => {
+test('PS1W-C4-DT-01 routing decision table: T_A with its own Session (in P) -> A\'s task lane; P\'s task -> P stamped; Q\'s task -> Q stamped; the Default task -> main stamped {p_default, taskId}; unbound worker, null source, detached binding, binding on an earlier epoch -> main unstamped; each lane admits only its own and renders only its own markers', OPTIONS, async () => {
   const x = W.fakes.x
   const detached = await worker(TASK.P1, 'dt-detached')
   const [binding] = (await W.h.call('ps1wWork')).filter((b) => b.sessionId === detached)
@@ -247,7 +253,7 @@ test('PS1W-R6-DT-01 routing decision table: T_A with its own Session (in P) -> A
   }
 })
 
-test('PS1W-R6-DT-02 port shapes: a board port without workOwner, or without taskProjectId (and no standing projectId), sends the worker of P\'s task to main unstamped; the full port routes it to P again', OPTIONS, async () => {
+test('PS1W-C4-DT-02 port shapes: a board port without workOwner, or without taskProjectId (and no standing projectId), sends the worker of P\'s task to main unstamped; the full port routes it to P again', OPTIONS, async () => {
   const x = W.fakes.x
   try {
     for (const omit of [PS.method.workOwner, PS.method.taskProjectId]) {
@@ -270,7 +276,7 @@ test('PS1W-R6-DT-02 port shapes: a board port without workOwner, or without task
   await admittedAll(W.h, W.P, [event.eventId], 'full port')
 })
 
-test('PS1W-R6-ST-01 replay: the very same event of P\'s task\'s worker delivered again adds no record and no admission; P admitted it exactly once, main never', OPTIONS, async () => {
+test('PS1W-C4-ST-01 replay: the very same event of P\'s task\'s worker delivered again adds no record and no admission; P admitted it exactly once, main never', OPTIONS, async () => {
   const x = W.fakes.x
   const w = await worker(TASK.P1, 'replay')
   const event = offerEvent(x, E.permission, { worker: w, approvalId: requestId('replay') })
@@ -285,7 +291,7 @@ test('PS1W-R6-ST-01 replay: the very same event of P\'s task\'s worker delivered
   await noneAdmitted([W.main, W.Q, W.A], [event.eventId], 'replay')
 })
 
-test('PS1W-R6-ST-02 archived P holds its lane: while archived, events of P\'s tasks are recorded on P\'s lane only and admitted by nobody (never main); a task moved to Q and a closing task meanwhile -> refused at hand-over (P never admits them, nor Q or main); after unarchive P admits the one still its own', OPTIONS, async () => {
+test('PS1W-C4-ST-02 archived P holds its lane: while archived, events of P\'s tasks are recorded on P\'s lane only and admitted by nobody (never main); a task moved to Q and a closing task meanwhile -> refused at hand-over (P never admits them, nor Q or main); after unarchive P admits the one still its own', OPTIONS, async () => {
   const x = W.fakes.x
   const archived = await W.h.call('ps1wArchive', { projectId: PROJECT.P, archived: true })
   assert.equal(archived?.ok, true, 'harness: P archived: ' + json(archived))
@@ -317,7 +323,7 @@ test('PS1W-R6-ST-02 archived P holds its lane: while archived, events of P\'s ta
   } finally { await seedCards() }
 })
 
-test('PS1W-R6-ST-03 no port yet: with a live board that holds no port, the event of P\'s task\'s worker is enqueued nowhere (a null-source event still reaches main); once the port registers it is published on P\'s lane stamped and P admits it; main never', OPTIONS, async () => {
+test('PS1W-C4-ST-03 no port yet: with a live board that holds no port, the event of P\'s task\'s worker is enqueued nowhere (a null-source event still reaches main); once the port registers it is published on P\'s lane stamped and P admits it; main never', OPTIONS, async () => {
   const x = W.fakes.x
   const w = await worker(TASK.P1, 'deferred')
   const deferred = offerEvent(x, E.permission, { worker: w, approvalId: requestId('deferred') })
@@ -339,7 +345,7 @@ test('PS1W-R6-ST-03 no port yet: with a live board that holds no port, the event
   await noneAdmitted([W.main, W.Q, W.A], [deferred.eventId], 'published')
 })
 
-test('PS1W-R6-ST-04 cold restart: an event held on archived P\'s lane stays there across a restart in which the board now answers its worker as the Default task\'s and the connector replays it (no main record, no admission); a new event of P\'s task waits while the starting board holds no port and is published on P\'s lane once it registers', OPTIONS, async () => {
+test('PS1W-C4-ST-04 cold restart: an event held on archived P\'s lane stays there across a restart in which the board now answers its worker as the Default task\'s and the connector replays it (no main record, no admission); a new event of P\'s task waits while the starting board holds no port and is published on P\'s lane once it registers', OPTIONS, async () => {
   const x = W.fakes.x
   const w = await worker(TASK.P1, 'restart')
   const archived = await W.h.call('ps1wArchive', { projectId: PROJECT.P, archived: true })

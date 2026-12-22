@@ -41,10 +41,9 @@ export const C = Object.freeze({
   shelved: Object.freeze({
     set: Object.freeze({ status: 'ok', missing: Object.freeze([]) }),
    wakeCategory: /\bTask Board wakes\b/gi,
-    // Required task start, C3 (the owner, 2026-12-20: main cannot start sessions, only Project sessions can): main's start
-    // line now says it has no session_start / watchdog_session_start and may still attach an existing managed session
-    // with the bundled board's taskboard_attach; the start rule itself is the Project persona's.
-    requiredTaskStart: /- You cannot start sessions\b[^\n]*\bsession_start\b[^\n]*\btaskboard_attach\b[^\n]*/,
+    // PS1-WORKER (2026-12-22): main starts no work session; its rule names the bundled board's tools that reach the task's
+    // own session or its Project instead. The start rule itself is the Task persona's.
+    requiredTaskStart: /- You start no work sessions\b[^\n]*\btaskboard_task\b[^\n]*/,
     // P01-1: the fixed main persona deliberately names the board handoff tools (taskboard_add/read/update/project/memo and board tasks) even before the board plugin is present.
     p01Persona: /(?:\*\*Your role\.\*\*[^\n]*|^- Read, check, remember and summarize information\.[^\n]*$|^- Hand work off by creating a board task with taskboard_add:[^\n]*$|^- Manage the board with taskboard_read[^\n]*$|manage its task through the board)/gm,
     mention: /fishball-board|taskboard_|(?<![a-z])board(?![a-z])/i,

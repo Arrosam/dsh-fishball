@@ -82,7 +82,8 @@ export const PERSONA = Object.freeze({
 export const PERSONA_FIX = Object.freeze({
   entry: path.join(CORE_DIR, 'src', 'persona.js'),
   export: 'PERSONA_ROLE',
-  /** C3 (the owner, 2026-12-20): the start guidance (placement, preset, start rules) is the Project persona's. */
+  /** PS1-WORKER C6 (2026-12-22): the start guidance (placement, preset, start rules) is the Task persona's only. */
+  taskExport: 'TASK_PERSONA_ROLE',
   projectExport: 'PROJECT_PERSONA_ROLE',
   /** NO-DIRECT-TO-USER part 2 (the user, 2026-11-30): `escalate` is removed. */
   decisions: Object.freeze(['allow', 'grant', 'reject']),
@@ -159,13 +160,6 @@ export const PERSONA_WATCHDOG = Object.freeze({
   connectorStart: 'session_start',
   /** A sentence that would forbid session_start outright, or make Watchdog's start unconditional. */
   forbidsStart: (start, watchdogStart) => new RegExp(`\\b(?:never|do not|don't|must not)\\b[^.]{0,40}\\b(?:use|call)\\b[^.]{0,20}\\b${start}\\b|\\balways\\b[^.]{0,40}\\b${watchdogStart}\\b`, 'i'),
-  /**
-   * C3 (the owner, 2026-12-20: "主会话应该是无法开启会话的，而 Project 会话才能开启会话"): main cannot start sessions and no role
-   * is offered watchdog_session_start, so main's persona names a start only to say it has none (`cannot`), and says that
-   * only Project sessions start sessions (`projectsStart`); the Watchdog-supervision lines are gone from it.
-   */
-  cannot: /\b(?:cannot|no|not|never)\b/i,
-  projectsStart: /\bonly Project sessions start\b/i,
 
 })
 

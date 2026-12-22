@@ -48,7 +48,7 @@ export async function workerTarget(name, tools = connectorTools(K1.TOOLS)) {
       if (tool === K1.TOOL.sessionStart) { const sessionId = box.next.shift() ?? name + '-worker-' + ++box.n; box.workers.add(sessionId); return { sessionId, managed: true, running: true } }
       if (tool === K1.TOOL.sessionsList) return { sessions: [...box.workers].map((sessionId) => ({ sessionId, title: 'fbtest-ps1w worker', workspaceId: null, running: false, runningSubagents: 0, pendingInteraction: (box.requests.get(sessionId)?.length ?? 0) > 0 })) }
       if (tool === K1.TOOL.approvalsList) return { approvals: structuredClone(box.requests.get(args?.sessionId) ?? []) }
-      if (tool === K1.TOOL.sessionMessage) return { status: 'delivered', running: true }
+      if (tool === K1.TOOL.sessionMessage || tool === K1.TOOL.sessionRedirect) return { status: 'delivered', running: true }
       if (tool === K1.TOOL.sessionRead) return { messages: [{ seq: 1, role: 'assistant', author: String(args?.sessionId), text: 'fbtest-ps1w read of ' + args?.sessionId, images: [] }], truncated: false }
       if (tool === K1.TOOL.sessionStop) return { stopped: true }
       if (tool === K1.TOOL.sessionRelease) { box.workers.delete(args?.sessionId); return { sessionId: args?.sessionId, managed: false } }

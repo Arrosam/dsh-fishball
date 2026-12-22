@@ -1,6 +1,7 @@
 /**
- * PROJECT_WORK, system level (owner, 2026-12-21): every non-Default Project session is offered, on each connected target,
- * the Project work-session tools for its own direct tasks; core wires them as the Project-role setup
+ * PROJECT_WORK, system level (owner, 2026-12-21; narrowed by the approved PS1-WORKER model, 2026-12-22): every non-Default
+ * Project session is offered, on each connected target, exactly session_stop, session_release and sessions_list for its own
+ * direct tasks' workers, and no engineering tool (start, message, redirect, read, answers, listings); core wires them as the Project-role setup
  * 'fishball-core-project-work-sessions', whose caller is this very Agent while the board still binds its Session to the
  * Project it was set up for. Written by the test subagent from the requirement only (black box).
  *
@@ -28,9 +29,9 @@ const RAW = Object.freeze({
   stop: K1.TOOL.sessionStop, release: K1.TOOL.sessionRelease, list: K1.TOOL.sessionsList,
   workspaces: K1.TOOL.workspacesList, models: K1.TOOL.modelsList, presets: K1.TOOL.presetsList,
 })
-/** The requirement's Project set as this target lists it (it lists no Watchdog start). */
-const PROJECT_TOOLS = Object.freeze(Object.values(RAW))
-const WITHHELD = Object.freeze([K1.TOOL.approvalAnswer, K1.TOOL.questionAnswer, K1.TOOL.workspaceCreate, K1.TOOL.approvalsList, K1.TOOL.attachmentRead, K1.TOOL.attachmentPut])
+/** The requirement's Project set (PS1-WORKER C1). */
+const PROJECT_TOOLS = Object.freeze([RAW.stop, RAW.release, RAW.list])
+const WITHHELD = Object.freeze([RAW.message, RAW.redirect, RAW.read, RAW.workspaces, RAW.models, RAW.presets, K1.TOOL.approvalAnswer, K1.TOOL.questionAnswer, K1.TOOL.workspaceCreate, K1.TOOL.approvalsList, K1.TOOL.attachmentRead, K1.TOOL.attachmentPut])
 const CODE = Object.freeze({ notProject: 'project-not-owned', notInProject: 'task-not-in-project', notBound: 'WORK_SESSION_NOT_BOUND' })
 const LIST_MAX = 100
 const PREFIX = 'session-fishball-project-'
@@ -41,21 +42,21 @@ const BUDGET = Object.freeze({ connectMs: 60_000, toolsMs: 30_000, quietMs: 600,
 const OPTIONS = Object.freeze({ timeout: 300_000 })
 const EXTENSION = path.join(import.meta.dirname, 'project-work', 'world.mjs')
 const OVERLAY = Object.freeze([Object.freeze({ id: 'fishball-taskboard', disabled: true })])
-const START_ARGS = Object.freeze({ folder: '/tmp/fbtest-pw', message: 'fbtest-pw brief', attachments: [] })
+/** Workers the board already holds, one per Project's task (a task's own Session started them; a Project cannot). */
+const WORKER = Object.freeze({ a: 'fbtest-pw-worker-a', b: 'fbtest-pw-worker-b' })
 const json = (value) => JSON.stringify(value)
 const linkOwned = new Set(CORE_TOOL_VISIBILITY.linkOwned)
 
 const W = {}
 
 async function fakeTarget(name) {
-  const box = { managed: new Set(), n: 0 }
+  const box = { managed: new Set(Object.values(WORKER)) }
   const fake = await startFakeDsh({
     name, tools: connectorTools(K1.TOOLS),
     onTool: (tool, args) => {
-      if (tool === RAW.start) { const id = name + '-worker-' + ++box.n; box.managed.add(id); return { sessionId: id, managed: true, running: true } }
       if (tool === RAW.list) return { sessions: [...box.managed].map((id) => ({ sessionId: id, title: 'fbtest', workspaceId: null, running: true, runningSubagents: 0, pendingInteraction: false })) }
-      if (tool === RAW.read) return { messages: [], truncated: false }
-      if (tool === RAW.workspaces) return { workspaces: [] }
+      if (tool === RAW.stop) return { stopped: true }
+      if (tool === RAW.release) return { sessionId: args?.sessionId, managed: false }
       return undefined
     },
   })
@@ -105,7 +106,7 @@ function refused(out, code, where) {
   assert.equal(value?.ok, false, where + ': ' + json(value))
   assert.equal(value.code, code, where + ': ' + json(value))
 }
-const owners = () => []
+const owners = () => [[WORKER.a, TASK.a], [WORKER.b, TASK.b]].map(([sessionId, taskId]) => ({ targetId: W.view.targetId, endpointEpoch: W.view.endpointEpoch, sessionId, taskId }))
 const board = () => ({
   projects: { [PROJECT.a]: W.PA, [PROJECT.b]: W.PB },
   tasks: { [TASK.a]: PROJECT.a, [TASK.a2]: PROJECT.a, [TASK.b]: PROJECT.b, [TASK.root]: PROJECT.default },
@@ -117,9 +118,9 @@ before(async () => {
   W.main = (await W.h.call('ensure')).id
   W.PA = sessionId()
   W.PB = sessionId()
-  assert.deepEqual(await W.h.call('pwRegisterPort', board()), { ok: true }, 'harness: the board stand-in')
   W.fake = await fakeTarget('fbtest-pw-x')
   W.view = await connect(W.fake)
+  assert.deepEqual(await W.h.call('pwRegisterPort', board()), { ok: true }, 'harness: the board stand-in')
   for (const id of [W.PA, W.PB]) {
     const out = await W.h.call('pwOpen', { sessionId: id })
     assert.equal(out?.ok, true, 'harness: open ' + id + ': ' + json(out))
@@ -136,7 +137,7 @@ async function toolsOf(id, wanted) {
   return have
 }
 
-test('PW-SYS-EP-01 offered set: each Project session (A and B) is offered exactly the target\'s Project work tools and discovery listings under main\'s names, none of the withheld tools; main keeps its full set', OPTIONS, async () => {
+test('PW-SYS-EP-01 offered set: each Project session (A and B) is offered exactly session_stop, session_release and sessions_list under main\'s names, none of the withheld tools; main keeps every listed tool but the start', OPTIONS, async () => {
   const wanted = PROJECT_TOOLS.map(nameOf)
   const everyConnectorName = new Set(connectorTools(K1.TOOLS).map((t) => nameOf(t.name)))
   for (const [who, id] of [['PA', W.PA], ['PB', W.PB]]) {
@@ -146,25 +147,13 @@ test('PW-SYS-EP-01 offered set: each Project session (A and B) is offered exactl
   }
   const main = (await W.h.call('managerTools')).map((t) => t.name)
   for (const raw of [...PROJECT_TOOLS, ...WITHHELD]) assert.ok(main.includes(nameOf(raw)), 'main still offers ' + raw)
+  assert.equal(main.includes(nameOf(RAW.start)), false, 'main is not offered the start (C3)')
 })
 
-test('PW-SYS-DT-01 own task start: PA\'s session_start for its own task is checked and attached with projectId A, and the target receives it without taskId, stepId or projectId', OPTIONS, async () => {
-  await toolsOf(W.PA, [nameOf(RAW.start)])
-  const { result, calls, port } = await observed(() => call(W.PA, RAW.start, { ...START_ARGS, title: 'fbtest-pw own', taskId: TASK.a }))
-  const value = valueOf(result, 'own start')
-  assert.equal(value?.ok, true, json(value))
-  W.workerA = value.sessionId
-  // Core's own session listing may refresh after a start; only the start itself is this call's.
-  const starts = calls.filter((c) => c.name === RAW.start)
-  assert.equal(starts.length, 1, 'one start reached the target: ' + json(calls.map((c) => c.name)))
-  for (const key of ['taskId', 'stepId', 'projectId']) assert.equal(Object.hasOwn(starts[0].args, key), false, key + ' never reaches the connector')
-  assert.deepEqual(port.filter((e) => e.method === 'check').map((e) => e.args), [{ taskId: TASK.a, projectId: PROJECT.a }])
-  assert.deepEqual(port.filter((e) => e.method === 'attach').map((e) => e.args), [{ taskId: TASK.a, targetId: W.view.targetId, endpointEpoch: W.view.endpointEpoch, sessionId: W.workerA, projectId: PROJECT.a }])
-})
-
-test('PW-SYS-DT-02 foreign tasks: PA\'s start and follow-ups for Project B\'s, Default\'s or an unknown task are task-not-in-project with no port check, binding read or connector call', OPTIONS, async () => {
+test('PW-SYS-DT-02 foreign tasks: PA\'s stop, release and list for Project B\'s, Default\'s or an unknown task are task-not-in-project with no binding read or connector call', OPTIONS, async () => {
+  await toolsOf(W.PA, PROJECT_TOOLS.map(nameOf))
   for (const taskId of [TASK.b, TASK.root, TASK.unknown]) {
-    for (const [raw, args] of [[RAW.start, { ...START_ARGS, title: 'fbtest-pw foreign' }], [RAW.read, { sessionId: W.workerA ?? 'fbtest-pw-none' }], [RAW.list, {}]]) {
+    for (const [raw, args] of [[RAW.stop, { sessionId: WORKER.b }], [RAW.release, { sessionId: WORKER.b }], [RAW.list, {}]]) {
       const { result, calls, port } = await observed(() => call(W.PA, raw, { ...args, taskId }))
       refused(result, CODE.notInProject, raw + ' ' + taskId)
       assert.deepEqual(calls, [], raw + ' ' + taskId + ': no connector call')
@@ -173,26 +162,21 @@ test('PW-SYS-DT-02 foreign tasks: PA\'s start and follow-ups for Project B\'s, D
   }
 })
 
-test('PW-SYS-DT-03 follow-ups: PA reads its own task\'s worker (workSession with projectId A, sent without task fields); PB cannot reach that worker through its own task (WORK_SESSION_NOT_BOUND, nothing sent)', OPTIONS, async () => {
-  assert.ok(W.workerA, 'precondition: PW-SYS-DT-01 started a worker')
-  const own = await observed(() => call(W.PA, RAW.read, { sessionId: W.workerA, taskId: TASK.a }))
-  assert.equal(valueOf(own.result, 'own read')?.ok, true, json(own.result))
-  assert.deepEqual(own.port.map((e) => [e.method, e.args]), [['workSession', { taskId: TASK.a, targetId: W.view.targetId, endpointEpoch: W.view.endpointEpoch, sessionId: W.workerA, projectId: PROJECT.a }]])
-  const reads = own.calls.filter((c) => c.name === RAW.read)
-  assert.equal(reads.length, 1, 'one read sent')
-  for (const key of ['taskId', 'stepId', 'projectId']) assert.equal(Object.hasOwn(reads[0].args, key), false, key + ' never reaches the connector')
-  await toolsOf(W.PB, [nameOf(RAW.read)])
-  const foreign = await observed(() => call(W.PB, RAW.read, { sessionId: W.workerA, taskId: TASK.b }))
-  refused(foreign.result, CODE.notBound, 'PB on A\'s worker')
-  assert.deepEqual(foreign.calls, [], 'nothing sent')
+test('PW-SYS-DT-03 stop and release: PA\'s call on its own task\'s worker asks workSession with projectId A and is sent once without task fields; PB cannot reach that worker through its own task (WORK_SESSION_NOT_BOUND, nothing sent)', OPTIONS, async () => {
+  await toolsOf(W.PB, PROJECT_TOOLS.map(nameOf))
+  for (const raw of [RAW.stop, RAW.release]) {
+    const own = await observed(() => call(W.PA, raw, { sessionId: WORKER.a, taskId: TASK.a }))
+    assert.equal(valueOf(own.result, 'own ' + raw)?.ok, true, json(own.result))
+    assert.deepEqual(own.port.map((e) => [e.method, e.args]), [['workSession', { taskId: TASK.a, targetId: W.view.targetId, endpointEpoch: W.view.endpointEpoch, sessionId: WORKER.a, projectId: PROJECT.a }]])
+    assert.deepEqual(own.calls.filter((c) => c.name === raw).map((c) => c.args), [{ sessionId: WORKER.a }], raw + ': sent once, no task field')
+    const foreign = await observed(() => call(W.PB, raw, { sessionId: WORKER.a, taskId: TASK.b }))
+    refused(foreign.result, CODE.notBound, 'PB on A\'s worker')
+    assert.deepEqual(foreign.calls, [], 'nothing sent')
+  }
 })
 
 test('PW-SYS-EP-02 sessions_list: PA\'s list for its task asks the target for 100 without taskId and shows only that task\'s workers', OPTIONS, async () => {
-  assert.ok(W.workerA, 'precondition: PW-SYS-DT-01 started a worker')
-  const other = await observed(() => call(W.PB, RAW.start, { ...START_ARGS, title: 'fbtest-pw B worker', taskId: TASK.b }))
-  const workerB = valueOf(other.result, 'PB start')?.sessionId
-  assert.equal(typeof workerB, 'string', json(other.result))
-  for (const [caller, taskId, wanted] of [[W.PA, TASK.a, [W.workerA]], [W.PB, TASK.b, [workerB]], [W.PA, TASK.a2, []]]) {
+  for (const [caller, taskId, wanted] of [[W.PA, TASK.a, [WORKER.a]], [W.PB, TASK.b, [WORKER.b]], [W.PA, TASK.a2, []]]) {
     const { result, calls } = await observed(() => call(caller, RAW.list, { taskId }))
     const value = valueOf(result, 'list ' + taskId)
     assert.equal(value?.ok, true, json(value))
@@ -201,16 +185,9 @@ test('PW-SYS-EP-02 sessions_list: PA\'s list for its task asks the target for 10
   }
 })
 
-test('PW-SYS-EP-03 discovery: PA\'s workspaces_list needs no task and reaches the target as is', OPTIONS, async () => {
-  const { result, calls, port } = await observed(() => call(W.PA, RAW.workspaces, {}))
-  assert.equal(valueOf(result, 'workspaces_list')?.ok, true, json(result))
-  assert.deepEqual(calls.map((c) => [c.name, c.args]), [[RAW.workspaces, {}]])
-  assert.deepEqual(port, [])
-})
-
 test('PW-SYS-DT-04 caller: PA\'s definitions run with main\'s or PB\'s Agent as the exec are project-not-owned, nothing sent', OPTIONS, async () => {
   for (const [who, execAs] of [['main', W.main], ['PB', W.PB]]) {
-    for (const [raw, args] of [[RAW.start, { ...START_ARGS, title: 'fbtest-pw hijack', taskId: TASK.a }], [RAW.workspaces, {}], [RAW.list, { taskId: TASK.a }]]) {
+    for (const [raw, args] of [[RAW.stop, { sessionId: WORKER.a, taskId: TASK.a }], [RAW.release, { sessionId: WORKER.a, taskId: TASK.a }], [RAW.list, { taskId: TASK.a }]]) {
       const { result, calls, port } = await observed(() => call(W.PA, raw, args, execAs))
       assert.equal(result?.value?.ok, false, who + ' ' + raw + ': ' + json(result))
       assert.equal(result.value.code, CODE.notProject, who + ' ' + raw + ': ' + json(result))
@@ -220,27 +197,17 @@ test('PW-SYS-DT-04 caller: PA\'s definitions run with main\'s or PB\'s Agent as 
 })
 
 test('PW-SYS-ST-01 board changes: the board re-binds Project A to another Session -> PA is project-not-owned; bound again -> allowed; a task moved to B -> PA refused, PB allowed; moved back -> PA allowed', OPTIONS, async () => {
-  const read = (caller, taskId) => observed(() => call(caller, RAW.workspaces, {})).then(async (d) => ({ discovery: d, list: await observed(() => call(caller, RAW.list, { taskId })) }))
+  const list = (caller, taskId) => observed(() => call(caller, RAW.list, { taskId }))
   await W.h.call('pwBind', { projectId: PROJECT.a, sessionId: sessionId() })
-  const unbound = await read(W.PA, TASK.a)
-  refused(unbound.discovery.result, CODE.notProject, 'unbound discovery')
-  refused(unbound.list.result, CODE.notProject, 'unbound list')
-  assert.deepEqual([unbound.discovery.calls, unbound.list.calls], [[], []])
+  const unbound = await list(W.PA, TASK.a)
+  refused(unbound.result, CODE.notProject, 'unbound list')
+  assert.deepEqual(unbound.calls, [])
   await W.h.call('pwBind', { projectId: PROJECT.a, sessionId: W.PA })
-  const bound = await read(W.PA, TASK.a)
-  assert.equal(valueOf(bound.list.result, 'bound again')?.ok, true, json(bound.list.result))
+  const bound = await list(W.PA, TASK.a)
+  assert.equal(valueOf(bound.result, 'bound again')?.ok, true, json(bound.result))
   await W.h.call('pwMoveTask', { taskId: TASK.a2, projectId: PROJECT.b })
   refused((await observed(() => call(W.PA, RAW.list, { taskId: TASK.a2 }))).result, CODE.notInProject, 'moved away from A')
   assert.equal(valueOf((await observed(() => call(W.PB, RAW.list, { taskId: TASK.a2 }))).result, 'B owns it now')?.ok, true)
   await W.h.call('pwMoveTask', { taskId: TASK.a2, projectId: PROJECT.a })
   assert.equal(valueOf((await observed(() => call(W.PA, RAW.list, { taskId: TASK.a2 }))).result, 'moved back')?.ok, true)
-})
-
-test('PW-SYS-EP-04 regression: main\'s session_start for a Default task is checked and attached without projectId', OPTIONS, async () => {
-  await toolsOf(W.main, [nameOf(RAW.start)])
-  const { result, port } = await observed(() => call(W.main, RAW.start, { ...START_ARGS, title: 'fbtest-pw root', taskId: TASK.root }))
-  const value = valueOf(result, 'main start')
-  assert.equal(value?.ok, true, json(value))
-  assert.deepEqual(port.filter((e) => e.method === 'check').map((e) => e.args), [{ taskId: TASK.root }])
-  assert.deepEqual(port.filter((e) => e.method === 'attach').map((e) => e.args), [{ taskId: TASK.root, targetId: W.view.targetId, endpointEpoch: W.view.endpointEpoch, sessionId: value.sessionId }])
 })

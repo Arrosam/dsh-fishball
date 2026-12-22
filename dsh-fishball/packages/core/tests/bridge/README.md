@@ -10,6 +10,8 @@ Entry [../bridge.test.mjs](<../bridge.test.mjs>).
 | file | rows |
 |---|---|
 | [cases.mjs](<cases.mjs>) | EXT-UC-02 A3, EXT-UC-04 A1, EXT-DT-03 E6/E8 (Fishball side), F-FACADE EP/DT/ST/BVA, K2-AMEND-1 |
+| [project-work.mjs](<project-work.mjs>) | PROJWORK-BRIDGE: a Project scope's session_stop, session_release and sessions_list (PS1-WORKER C1) |
+| [role-tools.mjs](<role-tools.mjs>) | PS1W-BRIDGE: a Task scope's tools (C2), main's offer and order gate (C3), the unchanged X12 client |
 | [rfix.mjs](<rfix.mjs>) | RFIX-F13-EP-01, -BVA-01, -DT-01 |
 
 ## How it is observed

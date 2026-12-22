@@ -75,8 +75,8 @@ class QueuedFacadeWorld extends EventsFacadeWorld {
 
 const listed = (...contributed) => [...TOOLS, ...contributed.flat()]
 /**
- * The session starts (contracts TASK_START.tools). C1 (the owner, 2026-12-20: "主会话应该是无法开启会话的，而 Project 会话才能开启会话"):
- * main cannot start sessions, so main's mount never offers them; a task or Project scope offers its start (required-task-start.mjs).
+ * The session starts (contracts TASK_START.tools). PS1-WORKER C3 (the approved model, 2026-12-22):
+ * only a task's own Session starts work sessions, so main's mount never offers them (required-task-start.mjs).
  */
 const START_TOOLS = Object.values(TASK_START.tools)
 /** Main's model sees neither link-owned tools, nor the attention signal, nor a session start. */
@@ -276,7 +276,7 @@ export function registerFacadeCases() {
     assertNoRawMcp(offered)
   })
 
-  // C1 (the owner, 2026-12-20): main cannot start sessions. A real DSH offers main's model neither start, under any name,
+  // PS1-WORKER C3 (2026-12-22): main cannot start sessions. A real DSH offers main's model neither start, under any name,
   // while every other listed tool stays offered as listed. The start's offered schema (listed + taskId required + stepId
   // optional) is shown where a start is offered, on a task scope's mount (required-task-start.mjs R8).
   caseTest('TASKSTART-BRIDGE F-FACADE EP', 'main offers no start (real DSH)', `${START_TOOLS.join(' and ')} are not offered to main's model (C1); every other listed tool is, exactly as listed`, async (t) => {

@@ -79,7 +79,8 @@ export function assertManagedSessionsWording(text, where) {
 export const TASK_CALLABLE = Object.freeze(new Set([
   'taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own',
   'taskboard_append_own', 'taskboard_report_own', 'taskboard_step',
-  'session_start', 'session_message', 'session_read', 'session_stop',
+  'taskboard_ask_project',
+  'session_start', 'session_message', 'session_redirect', 'session_read', 'session_stop', 'session_release', 'workspaces_list', 'models_list', 'presets_list',
   'approval_answer', 'question_answer', 'ask_user', 'ask_user_withdraw',
   'private_skill_list', 'private_skill_read', 'own_schedule_create', 'own_schedule_list', 'own_schedule_view', 'own_schedule_edit',
 ]))
@@ -87,6 +88,7 @@ export const TASK_CALLABLE = Object.freeze(new Set([
 export const MAIN_ONLY_TASKBOARD = Object.freeze([
   'taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_project', 'taskboard_procedure',
   'taskboard_memo', 'taskboard_attach', 'taskboard_detach', 'taskboard_write_watch_hook', 'taskboard_append',
+  'taskboard_task', 'taskboard_project_message',
 ])
 
 export function assertNoMainOnlyTools(text, where) {

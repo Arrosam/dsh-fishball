@@ -201,10 +201,8 @@ export function registerPtcCases() {
       assert.match(release, /\b(?:done|complet\w*|finish\w*)\b/i)
       assert.match(release, /\bbackground job\b[^.\n]*\bstop\b[^.\n]*\brelease\b/i, 'a finished session must not be kept alive for a background job')
       assert.match(lifecycle, /\bManage only sessions whose target is still open\b/i, 'finished sessions must not stay managed')
-      // C3 (the owner, 2026-12-20): main cannot start sessions, so a new target's own session is started by a Project
-      // session; the one-target rule stands (a new target gets its own session, never a reused one).
-      assert.match(lifecycle, /\bnew target(?:['’]s)?\b[^.\n]*\bsession\b[^.\n]*\bstarted by a Project session\b/i, 'a new target\'s session is its own, started by a Project session')
-      assert.match(lifecycle, /\bnot by you\b/i, 'main does not start the new target\'s session')
+      // PS1-WORKER (2026-12-22): main starts no work session, so new work is a new task; the one-target rule stands.
+      assert.match(lifecycle, /\bnew work\b[^.\n]*\bnew task\b[^.\n]*\bnot\b[^.\n]*\bnew session\b/i, 'new work is a new task, never a new session of main\'s')
       // The positive assertion lives in the skills suite, which mounts the optional provider.
       assert.doesNotMatch(role.text, /\bprivate_skill_\w+\b/i, 'private skill tool instructions do not belong in the role')
       assert.ok(!role.text.includes(FIXTURE.guide), 'taskboard upkeep does not belong in the role')

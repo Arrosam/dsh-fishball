@@ -85,7 +85,7 @@ export function ops(input) {
         const row = state.tasks.get(taskId)
         if (!row) return null
         const withProject = !state.options.omit.includes(W.method.taskProjectId)
-        return { taskSessionId: row.taskSessionId ?? null, generation: 1, open: row.open !== false, closing: row.closing === true, ...(withProject ? { projectId: row.projectId } : {}) }
+        return { taskSessionId: row.taskSessionId ?? null, generation: 1, open: row.open !== false, closing: row.closing === true, ...(row.stopped === undefined ? {} : { stopped: row.stopped }), ...(withProject ? { projectId: row.projectId } : {}) }
       }),
       taskProjectId: read(W.method.taskProjectId, (taskId) => state.tasks.get(taskId)?.projectId ?? null),
       projectHandoffState: (projectId) => { const row = state.projects.get(projectId); return row ? structuredClone(row) : null },
@@ -132,7 +132,7 @@ export function ops(input) {
       return { ok: true }
     },
     ps1wPortWithdraw() { state.withdraw?.(); state.withdraw = null; return true },
-    /** A card as the board holds it: {projectId (default p_default), open, closing, taskSessionId}. */
+    /** A card as the board holds it: {projectId (default p_default), open, closing, stopped, taskSessionId}. */
     ps1wTask({ taskId, ...row }) { state.tasks.set(taskId, { projectId: W.defaultProject, open: true, closing: false, taskSessionId: null, ...state.tasks.get(taskId), ...row }); return true },
     /** A Project the board already committed (active, its handoff admitted) on Session `sessionId`, e.g. after a restart. */
     ps1wSeedProject({ projectId, sessionId, parent = null }) {
