@@ -50,7 +50,7 @@
  *   task's (the board port's `workOwner`) and the task's answer check (W03 events/answers.js `check`)
  *   admits the request's offer for that binding, i.e. W03 routed it to that task under that binding. A
  *   request that check calls answered or ended is nobody's; any other (no owning task, or routed to main
- *   or under an earlier binding) is main's, whose own tools answer it unguarded; one whose owner cannot be
+ *   or under an earlier binding) is main's, as is a Default task's without its own Session (PS1-WORKER); one whose owner cannot be
  *   told now is nobody's this time (not guessed). A task scope reads the approvals of its own workers only;
  *   every scope claims each request once the reads return, before anything is counted, summed up or listed
  *   as waiting, so a reminder never names, counts or lists another's request. A task's watcher follows
@@ -338,7 +338,7 @@ export class RequestScope {
    * scope's. Main's: a worker no task owns, or a request its task's answer check refuses as expired (routed to
    * main, under an earlier binding, not in the ledger, or its latest offer in no state Fishball holds for its
    * owner, e.g. discarded by a Stop or still with an interceptor), which main's own tools answer, since the
-   * task's cannot; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
+   * task's cannot; also one of a Default task without its own Session, whose manager main is; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
    * @returns {Readonly<object>|undefined}
    */
   claim(request, unknown) {

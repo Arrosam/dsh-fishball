@@ -50,7 +50,7 @@ const RISK_HIGH = '- High risk: delete/overwrite outside its workspace or delete
 const START_GUIDANCE = [
   `- Workspace placement: use a verified workspaceId from ${T.workspacesList} or its registered absolute path as folder, never a display name. If unknown or refused, ask for its ID or path before starting. Never substitute another folder or Ungrouped. For an explicit folder request, use that existing absolute path. On workspaceError, report the failure and existing session ID; do not start a replacement. Use a model string from ${T.modelsList}.`,
   `- Pass ${T.sessionStart}'s preset only as a usable id from ${T.presetsList}, and only when the user or task calls for one; omit it for DSH's default.`,
-  `- ${T.sessionStart} requires ${START_ARG.taskId}. ${START_ARG.stepId} is optional and follows ${BOARD.attach}'s rules: a task with an unfinished procedure needs the step. The start itself attaches the new session to that task and step; never call ${BOARD.attach} for a session you just started, since a second attach is refused. A ${TASK_START.refusal.boardNotLoaded} refusal is retryable: retry the same start with the same arguments; never start a replacement session in another folder.`,
+  `- ${T.sessionStart} requires ${START_ARG.taskId}. ${START_ARG.stepId} is optional: a task with an unfinished procedure needs the step. The start itself attaches the new session to that task and step; there is nothing to attach afterwards. A ${TASK_START.refusal.boardNotLoaded} refusal is retryable: retry the same start with the same arguments; never start a replacement session in another folder.`,
 ]
 
 export const FIRST_OWNER_CONTEXT = [

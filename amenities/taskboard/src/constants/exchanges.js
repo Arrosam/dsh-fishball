@@ -28,6 +28,7 @@ export const EXCHANGE_TEXT = Object.freeze({
   answer: (item, text) => `Answer from your Project manager to your request ${item.id} ${JSON.stringify(item.text)} (the Project's decision, not the owner's words, and no approval of a high-risk request):\n\n${text}`,
   resumed: 'Your Project manager lifted its stop of this task. Check the state of your work sessions, then continue.',
   failed: (task) => `Task ${quoted(task)}: its task session's last turn ended abnormally (an error or an interruption), so nobody is leading its work sessions now. Decide: ${TOOL.task} {action: "${TASK_ACTION.message}", taskId, text} to have it continue, or {action: "${TASK_ACTION.stop}", taskId} if its work sessions may be unsafe. Do not take over the engineering work.`,
+  notStopped: `You did not stop this task: it is running, or the owner stopped it and only the owner's message there continues it. To talk to it use action "${TASK_ACTION.message}".`,
   startFirst: `This task has no task session yet. Start it with ${TOOL.task} {action: "${TASK_ACTION.start}", taskId}.`,
   stepNeeded: 'This task runs a procedure, so only one of its steps can be blocked. Ask the task to repeat the request with the stepId that waits.',
   activity: Object.freeze({

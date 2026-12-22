@@ -9,7 +9,7 @@ import { PROJECT } from './constants/projects.js'
 import { isClosed, STATUS, TASK_KIND } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
 import { pendingHook } from './blocks.js'
-import { openRequests } from './exchanges.js'
+import { requestsView } from './exchanges.js'
 import { MEMO_CONTEXT } from './constants/presentation.js'
 import { WATCH_TOOL } from './watch/constants.js'
 import { HOLD_OFF_RULE } from './stall.js'
@@ -28,7 +28,7 @@ function projectGuide(taskSessions) {
   return [
   '**Your Project task board.** You are this Project’s manager: you pass on the owner’s will, split the Project into deliverable tasks, coordinate and supervise. Each task’s own session leads its engineering. Your board scope is your own Project: its direct tasks are yours to manage; its sub-Projects and every other Project (including Default Project) are read-only to you. Main is the overall coordinator and does not write your tasks; coordinator messages from main arrive as input on this session, never as owner words.',
   `- Read your Project with ${TOOL.read}: it returns only your direct tasks, a read-only subtree summary and the procedures available to your Project — no memos, no unassigned sessions and no other Project’s tasks. A foreign project selector is refused project-not-owned; taskIds outside your Project are refused task-not-in-project.`,
-  `- Add tasks in your own Project with ${TOOL.add}: omit project or name your own Project (anything else is refused project-not-owned). Each task needs an explicit status and a complete brief (goal, criteria, background). ${automatic ? 'Every task gets its own Fishball task session briefed with its goal, criteria, background and the owner’s words.' : 'A new task is a board card with no task session yet; you start one when its engineering work should begin (automatic start is the board’s taskSessions setting, now off).'} Create as ${STATUS.inProgress} only work to begin now${automatic ? '' : ' (then ${TASK_START_TEXT.lead} in the same turn)'}, otherwise ${STATUS.blocked} with one hook, or a watching task (kind "${TASK_KIND.watching}", status "${STATUS.watching}"). There is no backlog status.`,
+  `- Add tasks in your own Project with ${TOOL.add}: omit project or name your own Project (anything else is refused project-not-owned). Each task needs an explicit status and a complete brief (goal, criteria, background). ${automatic ? 'Every task gets its own Fishball task session briefed with its goal, criteria, background and the owner’s words.' : 'A new task is a board card with no task session yet; you start one when its engineering work should begin (automatic start is the board’s taskSessions setting, now off).'} Create as ${STATUS.inProgress} only work to begin now${automatic ? '' : ' (then ' + TASK_START_TEXT.lead + ' in the same turn)'}, otherwise ${STATUS.blocked} with one hook, or a watching task (kind "${TASK_KIND.watching}", status "${STATUS.watching}"). There is no backlog status.`,
   `- ${TASK_START_TEXT.rule}`,
   ...MANAGER_RULES,
   `- Manage your own direct tasks with ${TOOL.update}, ${TOOL.append}, ${TOOL.attach}, ${TOOL.detach}, ${TOOL.procedure} and ${TOOL.step}. The board guard re-reads your Project and task ownership inside every write; a missing or foreign task is refused task-not-in-project before any change. Only you (for your own Project) or main (for Default) manage a task; another Project cannot write yours, and you cannot write another Project’s or Default’s tasks.`,
@@ -81,7 +81,7 @@ export function renderProjectBoard(view, scope) {
     pendingReviews,
     waitingCards,
     // Requests its task sessions filed that wait for this manager's answer (exchanges.js).
-    openRequests: view.tasks.flatMap((task) => openRequests(task).map(({ id, text, stepId }) => ({ taskId: task.id, requestId: id, ...(stepId === undefined ? {} : { stepId }), question: text }))),
+    openRequests: requestsView(view.tasks),
   }
   return PROJECT_PROMPT.heading + '\n' + JSON.stringify(snapshot)
 }

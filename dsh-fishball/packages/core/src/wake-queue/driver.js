@@ -61,7 +61,7 @@ import { buildProjectMessage, buildWakeMessage, completeWakeItems, freezeWakeMes
 import { isWakeMessageId, messageIdOf, projectMessageIdOf } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
 
-const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending' })
+const HELD_REASON = Object.freeze({ unavailable: 'unavailable', briefPending: 'brief-pending', stopped: 'stopped' })
 
 /**
  * - `retryMs`: a failed activation, hand-over or reconciliation is checked again after this long (and at any
@@ -106,7 +106,7 @@ export const WAKE_DRIVER = Object.freeze({
   heldReason: HELD_REASON,
   /** A held lane whose board standing could not be read: no closing/archived state is known, so a direct owner input still enters. */
   inputAllowedHeldReason: HELD_REASON.unavailable,
-  inputAllowedHeldReasons: Object.freeze([HELD_REASON.unavailable, HELD_REASON.briefPending]),
+  inputAllowedHeldReasons: Object.freeze([HELD_REASON.unavailable, HELD_REASON.briefPending, HELD_REASON.stopped]),
   /** The log's reason for withdrawing records of a current lane: they carry another delivery identity. */
   identityChanged: 'identity-changed',
   /** The log's reason for giving up a continuation admitted in another Session incarnation (id or creation time). */
