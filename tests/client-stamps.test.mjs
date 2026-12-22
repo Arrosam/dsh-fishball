@@ -6,6 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STAMP, chunksOf, clientFiles, digestOf, staleMessage, staleStamps, stamped, writeStamps } from '../scripts/client-stamps.mjs';
+import { regionOf } from './support/region.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPTS = Object.freeze({
@@ -37,6 +38,12 @@ const C = Object.freeze({
   skippedFolders: Object.freeze(['node_modules', 'tests', 'spikes', '.hidden']),
   timeoutMs: 60_000,
 });
+/** Fishball's regions a connected DSH draws main's look with, each with a text only that region holds, and the shell that carries them. */
+const REGIONS = Object.freeze([
+  Object.freeze({ name: 'drawn-icon', source: 'dsh-fishball/packages/core/ui/src/drawn-icon.js', own: '#d8e7ff' }),
+  Object.freeze({ name: 'main-appearance', source: 'dsh-fishball/packages/core/ui/src/main-appearance.js', own: 'magenta' }),
+]);
+const SHELL = 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js';
 const RUNNER = Object.freeze({
   workspaces: Object.freeze(['packages/*']),
   app: Object.freeze({ name: '@fixture/stamped-app', dir: 'packages/app' }),
@@ -230,6 +237,22 @@ test('node scripts/client-stamps.mjs stamps the repository it lives in, from any
   assert.deepEqual(staleStamps(repo), []);
   assertStampedWith(read(client), digestOf(client));
   assert.deepEqual(clientFiles(elsewhere), []);
+});
+
+test('node scripts/client-stamps.mjs copies both Fishball regions into the connector shell: a drifted copy of either is rewritten', (t) => {
+  const sources = REGIONS.map(({ source }) => source);
+  const original = read(join(REPO, SHELL));
+  for (const { name, own } of REGIONS) {
+    const repo = scratch(t);
+    for (const file of [relative(REPO, SCRIPTS.stamps), ...sources]) put(repo, file, read(join(REPO, file)));
+    const { text, begin, finish } = regionOf(join(REPO, SHELL), name);
+    const drifted = text.slice(begin, finish).replace(own, '');
+    assert.notEqual(drifted, text.slice(begin, finish), 'control: ' + own + ' is in the region ' + name);
+    const shell = put(repo, SHELL, text.slice(0, begin) + drifted + text.slice(finish));
+    const { status, output } = spawnNode([join(repo, relative(REPO, SCRIPTS.stamps))], repo);
+    assert.equal(status, 0, output);
+    assert.equal(read(shell), original, name);
+  }
 });
 
 function runnerWorkspace(t) {

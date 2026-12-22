@@ -1,12 +1,13 @@
 /**
  * MAIN-APPEARANCE-REGION: the main-session appearance model (dsh-fishball/packages/core/ui/src/main-appearance.js) is
  * copied as its `main-appearance` region into the classic browser modules that cannot import it: fishball-ui's sidebar
- * brand (client.brand.js), fishball-page (fishball-page/client.js) and core's settings chunk (client.settings.js). This
+ * brand (client.brand.js), fishball-page (fishball-page/client.js), core's settings chunk (client.settings.js) and, since a
+ * connected DSH shows main's look (2026-12-23), the connector's browser shell (client.shell.js). This
  * root row (the root may read every side as files) pins that each copy is the source's region exactly, that
  * staleStamps reports none of them, and that the model's magenta is the brand chunk's own accent
  * (BRAND.accent.fishball.color, #EC0A6E, not the count badge's #D40063). Requirements: the lead's "Main-session
  * appearance" (2026-12-21).
- * Techniques: EP over the three copies; exact equality (a one-character drift fails); one value parity.
+ * Techniques: EP over the four copies; exact equality (a one-character drift fails); one value parity.
  */
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -22,7 +23,8 @@ const UI = join(CORE, 'ui')
 const REGION = Object.freeze({
   name: 'main-appearance',
   source: join(UI, 'src', 'main-appearance.js'),
-  clients: Object.freeze([join(UI, 'client.brand.js'), join(UI, 'fishball-page', 'client.js'), join(CORE, 'client.settings.js')]),
+  clients: Object.freeze([join(UI, 'client.brand.js'), join(UI, 'fishball-page', 'client.js'), join(CORE, 'client.settings.js'),
+    join(ROOT, 'dsh-connector', 'packages', 'dsh-connector', 'ui', 'src', 'client', 'client.shell.js')]),
 })
 
 test('MAIN-APPEARANCE-REGION-1: each client\'s main-appearance region, de-indented, equals the source region exactly', () => {
@@ -30,7 +32,7 @@ test('MAIN-APPEARANCE-REGION-1: each client\'s main-appearance region, de-indent
   for (const client of REGION.clients) assert.deepEqual(regionOf(client, REGION.name).body, source, client)
 })
 
-test('MAIN-APPEARANCE-REGION-2: staleStamps(repository root) reports none of the three clients (no stale copy)', () => {
+test('MAIN-APPEARANCE-REGION-2: staleStamps(repository root) reports none of the clients (no stale copy)', () => {
   const stale = staleStamps(ROOT)
   assert.deepEqual(stale.filter((file) => REGION.clients.includes(file)), [], 'stale: ' + JSON.stringify(stale))
 })

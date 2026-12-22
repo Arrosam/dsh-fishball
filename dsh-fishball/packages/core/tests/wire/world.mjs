@@ -23,7 +23,7 @@ import { SEAM_TARGETS, connectorTools, credentialNamesOf } from '../support/targ
 import { C, MULTI } from './constants.mjs'
 
 /** The hosted stand-in row with `child` ({targetUrl}) as its config. */
-const childRow = (child) => ({ insert: [{ id: C.childRow, name: C.childStandIn, config: child }] })
+export const childRow = (child) => ({ insert: [{ id: C.childRow, name: C.childStandIn, config: child }] })
 export const HOME_LABEL = 'fbwire'
 
 /**

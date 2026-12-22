@@ -37,11 +37,29 @@ export const offered = (value) => (value === null ? null : { drawnIcon: value.dr
 /** The kept value of a versioned clear at revision `iconRevision`. */
 export const clearAt = (iconRevision) => ({ drawnIcon: null, iconColor: null, iconRevision })
 
+/** The offer's drawing beside an appearance: the geometry and its revision, never its own colour. */
+export const geometry = (value) => ({ ...offered(value), iconColor: null })
+
+/** The main-session look on the wire (`appearance: {icon, color}`): the names and preset hexes of the requirements. */
+export const LOOK = Object.freeze({
+  argument: 'appearance',
+  icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+  drawing: 'drawing',
+  colors: Object.freeze({ magenta: '#EC0A6E', coral: '#DE5946', amber: '#D78017', leaf: '#579538', mint: '#009579', blue: '#3974ED', violet: '#8756CB', slate: '#697991' }),
+  hex: /^#[0-9a-f]{6}$/,
+  /** A drawing's own palette colours. */
+  palette: Object.freeze(['mint', 'blue', 'amber', 'violet']),
+  legacy: Object.freeze({ style: 'deepseek', hex: '#4d6bfe' }),
+})
+/** The arguments a connector with `appearance` in its schema gets; `icon` is `geometry(...)`, `offered(clearAt(n))` or null. */
+export const look = (icon, color, payload = null) => ({ [TOOL.identityArgument]: payload, [LOOK.argument]: { icon, color } })
+
 /** Test data and harness waits only. */
 export const FIXTURE = Object.freeze({
   name: Object.freeze({ office: 'Office-DSH', lab: 'Lab-DSH' }),
   quickAccessUrl: 'https://fb.example/?token=fbtest-icon-owner',
   bridgePlugin: 'fbtest-project-icon-bridge',
   refusal: 'stale',
+  invalid: 'invalid-arguments',
 })
-export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
+export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
