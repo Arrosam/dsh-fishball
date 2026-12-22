@@ -113,6 +113,8 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
   // One succession at a time: two overlapping `retire`s would each check refusals against a state
   // the other is about to change.
   const serial = serialChain()
+  /** The hosted entry `currentHosted` last found connected; in memory only. */
+  let lastConnected
 
   /**
    * Whether a record's succession committed: marked, and its old pair is gone (the commit record;
@@ -313,18 +315,22 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
      * The one hosted entry the hosted Fishball's sidebar URL belongs to, or undefined; connector-internal.
      * The sidebar's Fishball entry uses only this entry's `set_access_url` offer: the first entry in
      * settings order that is hosted (hostedOf), enabled, paired, and not marked for succession — the one connected now when there is one,
-     * else the first. A prepared succession marks the old entry before anything moves (module comment), so
+     * else the one last seen connected since this connector started, else the first. A prepared succession marks the old entry before anything moves (module comment), so
      * from then on its successor is the current one. Connected first because older hosted entries whose
      * retirement has not run yet (an instance reinstalled while its succession was pending) stay eligible,
      * and only the live Fishball sends its URL (found in the lab, 2026-12-06: "Refused" from the
-     * running Fishball while an older offline entry came first).
+     * running Fishball while an older offline entry came first). The last connected next, so that Fishball
+     * stays the entry's, with its look and its URL, while it restarts (found in the lab, 2026-12-23: the entry
+     * turned into an older entry's plain fish for those seconds).
      */
     currentHosted: () => {
       const eligible = tokens.list().filter(({ entryKey }) => {
         const hosted = hostedOf(entryKey)
         return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
       })
-      return (eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true) ?? eligible[0])?.entryKey
+      const connected = eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true)
+      if (connected !== undefined) lastConnected = connected.entryKey
+      return (connected ?? eligible.find(({ entryKey }) => entryKey === lastConnected) ?? eligible[0])?.entryKey
     },
     /**
      * Run once at start (C-WIRE), after the token registry's start sync: settles every succession

@@ -10,6 +10,8 @@
  *   keeps its paint in each, and :root and body gain no property or attribute;
  * - LOOK-LAYOUT-DT-03 (light x scheme): unread adds the dot beside an unchanged tile, important also moves it; opening ends both;
  * - LOOK-LAYOUT-DT-04 (window x scheme): the hosted and a quick access window's header draw their own tile at 18 px.
+ * - LOOK-LAYOUT-ST-01: with an older, offline hosted entry first in the list, the hosted row and its open window keep
+ *   their name and tile while the hosted Fishball is away and when it is back.
  * Everything changes live: one page load per row.
  */
 import assert from 'node:assert/strict'
@@ -22,7 +24,7 @@ import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
 import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
 import { sleep } from 'dsh-connector-test-helpers/wait'
 import { K1 } from '../../../tests/sidebar/constants.mjs'
-import { agent, eventually, snapshot } from '../../../tests/sidebar/steps.mjs'
+import { agent, comeBack, eventually, leave, snapshot } from '../../../tests/sidebar/steps.mjs'
 import { LOOK, SCHEMES, accentOf, assertAccent, assertPaint, drawn, lookOf, paintOf, preset } from '../../../tests/ui/appearance-support.mjs'
 import { CHROME, PX } from './constants.mjs'
 import { noBrowser, openDsh } from './world.mjs'
@@ -31,6 +33,7 @@ const SEAT = Object.freeze({
   extension: path.join(import.meta.dirname, 'instance-fixture', 'index.js'), scenario: 'look-layout',
   /** The three agents, in sidebar order: the hosted Fishball and two quick access agents. */
   names: Object.freeze({ hosted: 'Look Hosted', first: 'Look First', second: 'Look Second' }),
+  older: 'Look Older',
   /** A reserved name: opening the window frames nothing. */
   url: 'https://quick-access.example.invalid/board',
   expanded: 16, collapsed: 18, header: 18, glyph: 2 / 3,
@@ -99,11 +102,12 @@ function assertTile(tile, look, size, scheme, why) {
 
 /**
  * A DSH with exactly the three agents online, and its page open in `scheme`. `send(who, args)` is identity.set by that
- * agent; `row(who)` and `header()` measure once the page drew what `want` accepts.
+ * agent; `row(who)` and `header()` measure what the page shows. `older` puts a paired, offline hosted entry first.
  */
-async function lookPage(t, sdk, scheme) {
+async function lookPage(t, sdk, scheme, { older = false } = {}) {
   const w = await scenario(sdk, SEAT.scenario, { env: { [ENV.extension]: SEAT.extension } })
   assert.equal((await saveTokens(w, [])).ok, true)
+  if (older) await agent(t, w, { hosted: true, name: SEAT.older })
   const agents = {}
   for (const [who, name] of Object.entries(SEAT.names)) {
     agents[who] = await agent(t, w, { hosted: who === 'hosted', listen: true, name })
@@ -121,6 +125,8 @@ async function lookPage(t, sdk, scheme) {
     tab, row,
     header: () => tab.call(HEADER),
     root: () => tab.call(PAGE_ROOT),
+    leave: (who) => leave(w, agents[who]),
+    comeBack: (who) => comeBack(t, w, agents[who]),
     call: (who, tool, args) => okCall(agents[who].client, tool, args),
     /** Sends a look and waits for the row to state it (the paint is the oracle, read after). */
     async send(who, args) {
@@ -150,6 +156,24 @@ function rowOf(sdk, id, part, title, fn) {
 }
 
 forEachVersion((sdk) => {
+  rowOf(sdk, 'LOOK-LAYOUT-ST-01', 'away and back', 'an older offline hosted entry is first in the list; the hosted Fishball leaves with its window open → its row and header keep their name and tile, no row of the older one → back → the same', async (t) => {
+    const [scheme] = SCHEMES
+    const page = await lookPage(t, sdk, scheme, { older: true })
+    const args = drawn(LOOK.custom)
+    await page.send('hosted', args)
+    await page.open('hosted')
+    for (const [what, step] of [['connected', async () => {}], ['away', () => page.leave('hosted')], ['back', () => page.comeBack('hosted')]]) {
+      await step()
+      // Long enough for a frame naming another entry to be drawn.
+      await sleep(CHROME.settleMs)
+      const row = await page.row('hosted')
+      assert.ok(row, what + ': the hosted row lost its name')
+      assertTile(row.tile, args.appearance, SEAT.expanded, scheme, what + ', row')
+      assertTile(await page.header(), args.appearance, SEAT.header, scheme, what + ', header')
+      assert.equal(await page.tab.call(ROW, SEAT.older), null, what + ': the older entry has a row')
+    }
+  })
+
   for (const scheme of SCHEMES) {
     rowOf(sdk, 'LOOK-LAYOUT-DT-01', scheme, scheme + ': ' + LOOKS.length + ' looks on the hosted and both quick access rows, sidebar expanded (16 px) and collapsed (18 px): size, seat, glyph, surface, ink and eye', async (t) => {
       const page = await lookPage(t, sdk, scheme)

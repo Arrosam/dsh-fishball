@@ -241,3 +241,4 @@ A principal's `appearances` entry as embed-UI draws it (docs/design/connected-lo
 | LOOK-DRAW-ST-06 | ST (hidden tab, stream dropped × hosted, first, second agent) | the last look stays until the next frame |
 | LOOK-DRAW-EP-02…04 | EP | tampered snapshots: no record → the fish, unknown icon → fishball, unknown colour → magenta, malformed geometry → fishball; prototype-named principal keys; no received text, no error |
 | LOOK-LAYOUT-DT-01…04 | DT, in Chromium over a real DSH, light and dark | sizes (16 / 18 / header 18, glyph ⅔), surface, ink and eye; rest / hover / selected rows and :root as without a look; unread and important; both window headers |
+| LOOK-LAYOUT-ST-01 | ST, in Chromium over a real DSH | an older offline hosted entry first in the list: the hosted row and open window keep name and tile while the Fishball is away and back |

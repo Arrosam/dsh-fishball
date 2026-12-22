@@ -23,10 +23,11 @@ export async function sidebarWorld(sdk) {
 /**
  * One agent: a hosted entry (the hosted service's createHosted) or a token made on the settings page, then the
  * stock client authenticated with it, paired (unless `pair: false`) and listening (`listen: true`, "connected").
- * `id` is the client id, a fresh one by default (one Fishball on two DSHs, or pairing again, keeps its id).
+ * `id` is the client id, a fresh one by default (one Fishball on two DSHs, or pairing again, keeps its id);
+ * `instance` is the hosted entry's instance (a reinstall's entries share it).
  */
-export async function agent(t, w, { hosted = false, pair = true, listen = false, label = SIDEBAR.label.agent, name, id = fresh() } = {}) {
-  const made = hosted ? (await w.service(SURFACE.service.tokens, 'createHosted', fresh(SIDEBAR.instance))).value : await createToken(w, label)
+export async function agent(t, w, { hosted = false, pair = true, listen = false, label = SIDEBAR.label.agent, name, id = fresh(), instance = fresh(SIDEBAR.instance) } = {}) {
+  const made = hosted ? (await w.service(SURFACE.service.tokens, 'createHosted', instance)).value : await createToken(w, label)
   assert.ok(made?.entryKey, 'no entry made: ' + JSON.stringify(made))
   const a = { entryKey: made.entryKey, id, value: made.value }
   if (!pair) return a
@@ -50,6 +51,17 @@ export async function listenOn(t, w, a) {
   const sub = await a.client.listen({ resourceSubscriptions: [K1.RESOURCE.events.uri] }, { timeout: BUDGET.rpcMs })
   t.after(() => sub.close().catch(() => {}))
   assert.ok(await eventually(async () => (await entryOf(w, a.entryKey))?.connected === true), 'the agent did not connect')
+}
+
+/** The agent's process goes away ("disconnected"), and the state route says so. */
+export async function leave(w, a) {
+  await a.client.close()
+  assert.ok(await eventually(async () => (await entryOf(w, a.entryKey))?.connected === false), 'the agent did not disconnect')
+}
+/** The same agent (its id and token) connects again. */
+export async function comeBack(t, w, a) {
+  a.client = await connect(t, w, a)
+  await listenOn(t, w, a)
 }
 
 export const entryOf = async (w, key) => (await stateOf(w)).entries.find((entry) => entry.key === key)
