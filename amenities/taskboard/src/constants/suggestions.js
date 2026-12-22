@@ -8,6 +8,21 @@ const TITLE_CHARS = Object.freeze({ max: 120 })
 const { language: LANGUAGE } = REVIEW_CARD
 const LANGUAGE_NAME = Object.freeze({ [LANGUAGE.en]: 'English', [LANGUAGE.zh]: 'Simplified Chinese' })
 
+/** The Indic viramas, beside which a joiner picks the letter's form. */
+const VIRAMA = '\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca'
+/** Unicode tag characters spelling `region`, as the three subdivision flags carry them after a black flag. */
+const tagged = (region) => [...region].map((letter) => String.fromCodePoint(0xe0000 + letter.codePointAt(0))).join('')
+/** Every place in a title where a character nobody sees belongs, with the characters around it that make it belong. */
+const TITLE_JOINS = [
+  `\\u{1F3F4}(?:${['gbeng', 'gbsct', 'gbwls'].map(tagged).join('|')})\\u{E007F}`,
+  // An emoji, its presentation and skin tone, and more of them joined to it.
+  '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?(?:\\u200D\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?)*',
+  '[0-9#*]\\uFE0F\\u20E3',
+  // Persian and its neighbours break a join inside a word; the word before may be Latin or a number.
+  '(?<=[\\p{L}\\p{N}\\p{M}])\\u200C(?=\\p{Script=Arabic})',
+  `(?<=[${VIRAMA}])[\\u200C\\u200D]|(?<=\\p{L})\\u200D(?=[${VIRAMA}])`,
+].join('|')
+
 export const SUGGESTION = Object.freeze({
   phase: PHASE,
   phases: Object.freeze(Object.values(PHASE)),
@@ -21,10 +36,13 @@ export const SUGGESTION = Object.freeze({
   picks: PICKS,
   titleChars: TITLE_CHARS,
   /**
-   * What refuses a title: control characters and line or paragraph separators (it is one line), and bidi controls, which
-   * can make it read as something else. Other format characters stay: emoji and some scripts are joined by them.
+   * The owner sees a title and main is sent it, so it may carry nothing unseen (Unicode tags alone can spell a whole
+   * instruction): with the joiners and presentation marks that belong (`titleJoins`) taken out, any control, format,
+   * private or unassigned character, separator or blank refuses it. `titleSpaces`: the page draws a run as one space.
    */
-  titleRefused: /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u,
+  titleJoins: new RegExp(TITLE_JOINS, 'gu'),
+  titleUnseen: /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u,
+  titleSpaces: /\p{Zs}+/gu,
   /** A title shows something: one character that is no space, mark, format or ignorable one, nor one of the two blank symbols. */
   titleVisible: /[^\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u,
   recent: Object.freeze({ tasks: 5, memos: 3 }),
