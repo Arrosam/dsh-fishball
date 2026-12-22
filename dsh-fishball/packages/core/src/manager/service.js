@@ -804,9 +804,9 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
     }))
   }
   /**
-   * Calls `listener(sessionId)` after each change of `sessionId()`; returns the unsubscribe, which the calling
-   * plugin's disposal also runs. `sessionId()` names main only once it is attached to its workspace, after every
-   * `registerSetup` callback has run, so a view that shows the id can only learn it from here.
+   * Calls `listener(sessionId)` when main is attached or replaced by a clear (session.js `announce`); returns the
+   * unsubscribe, which the calling plugin's disposal also runs. `sessionId()` names main only once it is attached to
+   * its workspace, after every `registerSetup` callback has run, so a view that shows the id can only learn it here.
    */
   function onSessionChange(listener) {
     const owner = callerOf(ctx, manager, this, MEMBER.sessionChange)

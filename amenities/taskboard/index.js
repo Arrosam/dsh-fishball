@@ -273,9 +273,9 @@ export async function apply(ctx, config) {
     returnsReady.resolve(returns)
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
-    // Every frame names main's session, and the tab shows the board on that session only. Core names it once main is
-    // attached, after the setup below has run, so a page opened first (any restart) holds a frame without it and
-    // refuses main until this sends the next one. An older core without the member gives only the setup's own notice.
+    // Every frame names main's session, and the tab recognises main by it. Core names it once main is attached, after
+    // the setup below has run, so a page opened first (any restart) holds a frame without it and refuses main until
+    // this sends the next one. An older core without the member gives only the setup's own notice.
     if (typeof manager.onSessionChange === 'function') disposers.push(manager.onSessionChange(() => { if (current()) notifyChanged() }))
 
     // Board authority by role (split task B01, PS1): the role is the identity core initialised the Session with, never a
