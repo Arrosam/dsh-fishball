@@ -2,15 +2,17 @@
 // language and route, that nothing of main is touched, and which answers count. Equivalence classes and boundary values of
 // the answer; the exact byte budget; the first rows need a board without done tasks or memos and a DSH no page has spoken to.
 import assert from 'node:assert/strict'
+import { caseTest } from 'fishball-test-helpers/cases'
 import { FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
+import { sleep } from 'fishball-test-helpers/wait'
 import { archiveRoute, createSettledProject } from './ps1/system-helpers.mjs'
-import { FIXTURE, JUDGE_FIXTURE, MODEL, PROJECT, STATUS, TOOL } from './system/constants.mjs'
+import { FIXTURE, JUDGE, JUDGE_FIXTURE, MODEL, PROJECT, STATUS, TOOL, WAIT } from './system/constants.mjs'
 import { inputs } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { SUG, SUG_WAIT } from './suggestions/names.mjs'
 import {
-  SUG_WORLD, answerOf, bytesOf, callCount, callsFrom, callsWhen, close, epochOf, memo, oneOf, openTask, pickOf, round, selectModel, settled, shown, slot, sourcesOf,
-  stillCalls, suggestRow, taskSlot, titlesOf,
+  SUG_WORLD, answerOf, bytesOf, callCount, callsFrom, callsWhen, close, epochOf, heldRound, memo, oneOf, openTask, pickOf, round, selectModel, settled, shown, slot, sourcesOf,
+  stillCalls, stored, suggestRow, taskSlot, titlesOf,
 } from './suggestions/world.mjs'
 
 const world = sharedWorld('tb-suggest-model', SUG_WORLD)
@@ -141,17 +143,55 @@ suggestRow(world, 'TBNS-DT-06', 'routes', 'SUG 6: the request goes to main\'s cu
   await settled(tb, epoch + 1)
   assert.equal(only(await callsFrom(tb, from)).provider, claude)
 })
-suggestRow(world, 'TBNS-EP-04', 'model failures', 'SUG 6: an error finish, a rate limit and a model that never answers read failed after exactly one request: no retry, no other model; the unanswered request is aborted', async (tb) => {
+suggestRow(world, 'TBNS-EP-04', 'model failures', 'SUG 6: an error finish and a rate limit read failed after exactly one request: no retry, no other model', async (tb) => {
   const failing = (failure) => ({ script: [], finish: { kind: 'error', failure: { message: JUDGE_FIXTURE.prose, ...failure } } })
   await inputs([
-    ['an error', failing({ code: JUDGE_FIXTURE.failCode })], ['a rate limit', failing(JUDGE_FIXTURE.rateLimit)], ['a timeout', { script: [], hold: true }],
-  ], async (label, answer) => {
-    const { record, from } = await round(tb, answer, { waitMs: SUG_WAIT.timeoutMs })
+    ['an error', failing({ code: JUDGE_FIXTURE.failCode })], ['a rate limit', failing(JUDGE_FIXTURE.rateLimit)],
+  ], async (_label, answer) => {
+    const { record, from } = await round(tb, answer)
     assert.equal(record.phase, PHASE.failed)
     assert.equal((await shown(tb)).phase, PHASE.failed)
     await stillCalls(tb, from, 1, 'no retry')
-    if (answer.hold) assert.equal((await callsWhen(tb, from, 1))[0].aborted, true, label)
   })
+})
+
+/** The deadline rows wait in real time, so the two boards wait side by side. */
+const second = sharedWorld('tb-suggest-deadline', SUG_WORLD)
+/** Until `ms` after the request reached the model. */
+const sleepUntil = (call, ms) => sleep(Math.max(0, call.at + ms - Date.now()))
+/** A held request that is still waited for past the step judge's deadline and just before its own. */
+async function waitedFor(tb, title) {
+  const { epoch, from } = await heldRound(tb, oneOf(title))
+  const [call] = await callsWhen(tb, from, 1)
+  for (const ms of [JUDGE.deadlineMs + SUG_WAIT.marginMs, SUG.requestMs - SUG_WAIT.marginMs]) {
+    await sleepUntil(call, ms)
+    const [record, view, [now]] = [await stored(tb), await shown(tb), await callsWhen(tb, from, 1)]
+    assert.deepEqual([record.epoch, record.phase, view.phase, now.aborted], [epoch, SUG.stored.running, PHASE.loading, false], 'still waiting ' + ms + ' ms after the request')
+  }
+  return { epoch, from, call }
+}
+caseTest('TBNS-BVA-03', 'request deadline', 'SUG 6: past the step judge\'s ' + JUDGE.deadlineMs + ' ms and just before its own ' + SUG.requestMs + ' ms the request is still waited for (loading, running, not aborted) and an answer then is shown; at ' + SUG.requestMs + ' ms without one the round reads failed and the request is aborted; its late answer changes nothing and nothing is asked again', { timeout: WAIT.testMs * 2 }, async () => {
+  await Promise.all([
+    (async () => {
+      const tb = await world()
+      const { epoch } = await waitedFor(tb, 'fbtest slow answer')
+      await tb.call('judgeRelease')
+      await settled(tb, epoch)
+      assert.deepEqual(titlesOf(await shown(tb)), ['fbtest slow answer'])
+    })(),
+    (async () => {
+      const tb = await second()
+      const { epoch, from, call } = await waitedFor(tb, 'fbtest too late')
+      const record = await settled(tb, epoch)
+      const elapsed = Date.now() - call.at
+      assert.ok(elapsed >= SUG.requestMs - SUG_WAIT.marginMs / 2 && elapsed <= SUG.requestMs + SUG_WAIT.slackMs, 'failed after ' + elapsed + ' ms')
+      assert.equal(record.phase, PHASE.failed)
+      assert.equal((await callsWhen(tb, from, 1))[0].aborted, true)
+      // The abort lets the held model go on, so its valid answer comes after the deadline.
+      await stillCalls(tb, from, 1, 'no retry')
+      assert.deepEqual([await stored(tb), (await shown(tb)).phase], [record, PHASE.failed])
+    })(),
+  ])
 })
 
 // ---------------------------------------------------------------- the answer (SUG 8)

@@ -95,14 +95,14 @@ export const bytesOf = (call) => Buffer.byteLength(call.system) + Buffer.byteLen
  * One whole round: a task opened (`round.task`), then closed as the last open one, `answer` (or answer(task)) scripted.
  * Answers the task, the settled record and every request made for the round.
  */
-export async function round(tb, answer, { label = 'round', status, waitMs } = {}) {
+export async function round(tb, answer, { label = 'round', status } = {}) {
   const task = await openTask(tb, label)
   const before = await epochOf(tb)
   await tb.call('judgeReset')
   await tb.call('judgeAnswers', { answers: [typeof answer === 'function' ? answer(task) : answer] })
   const from = await callCount(tb)
   await close(tb, task.id, status)
-  const record = await settled(tb, before + 1, waitMs)
+  const record = await settled(tb, before + 1)
   return { task, record, from, calls: await callsFrom(tb, from) }
 }
 /** A round whose request is held in flight: {task, epoch, from}; `tb.call('judgeRelease')` lets it answer. */

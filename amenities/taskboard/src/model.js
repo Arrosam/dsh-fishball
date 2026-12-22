@@ -189,11 +189,11 @@ export function createModelPort(ctx) {
     return prepareListed(llm, route, tokens, signal)
   }
 
-  /** One request (`{system, data, tools?}`) and what `read` takes of its reply; a failure before dispatch reads model-unavailable. */
+  /** One request (`{system, data, tools?, timeoutMs?}`) and what `read` takes of its reply; a failure before dispatch reads model-unavailable. */
   async function dispatch(model, request, read, signal) {
-    const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
+    const { system, tools, timeoutMs = UPDATE_LIMIT.timeoutMs } = request
+    const deadline = AbortSignal.timeout(timeoutMs)
     const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
-    const { system, tools } = request
     let fallback = WHY.modelUnavailable
     try {
       bounded.throwIfAborted()
@@ -235,7 +235,7 @@ export function createModelPort(ctx) {
     },
     /** One judge request (`request`: `{data, tools}`) and its one tool call. */
     call: (model, request, signal) => dispatch(model, { ...request, system: SYSTEM }, readCall, signal),
-    /** One request without tools (`request`: `{system, data}`) and its text. */
-    complete: (model, { system, data }, signal) => dispatch(model, { system, data }, readText, signal),
+    /** One request without tools (`request`: `{system, data, timeoutMs}`, its own deadline) and its text. */
+    complete: (model, { system, data, timeoutMs }, signal) => dispatch(model, { system, data, timeoutMs }, readText, signal),
   }
 }

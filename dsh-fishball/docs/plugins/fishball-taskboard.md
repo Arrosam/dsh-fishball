@@ -1302,7 +1302,9 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   is aborted and a late answer dropped.
 - **Model:** the provider and model main runs on now (its live Agent's `model.current()`, else DSH's `agentDefaultModel`), never
   another one, no retry. The `anthropic` provider is billed per token and never called (`none`); no model is `failed`.
-- **Request:** one session-less request without tools, on the step judge's port and limits (§7). The user message is only
+- **Request:** one session-less request without tools, on the step judge's port and limits (§7) but with its own 120 s
+  deadline (the judge keeps 30 s): closing the last task also wakes main, which may hold a local model first. Past it the round
+  is `failed` and never asked again. The user message is only
   `{sources:[{id, type:'completed_task', title, project} | {id, type:'memo', text} | {id, type:'project', path}]}`: the 5 newest
   `done` tasks of visible Projects, the 3 newest memos, the visible Projects. System text and data share 4096 bytes; an entry
   that does not fit is left out. With neither a done task nor a memo nothing is sent (`none`).

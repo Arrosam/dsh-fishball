@@ -23,6 +23,8 @@ export const SUGGESTION = Object.freeze({
   /** A title is one line: control characters and line or paragraph separators refuse it. */
   titleBreak: /[\p{Cc}\p{Zl}\p{Zp}]/u,
   recent: Object.freeze({ tasks: 5, memos: 3 }),
+  /** The request's own deadline (the owner, 2026-12-22): closing the last task also wakes main, which may hold a local model first. */
+  timeoutMs: 120000,
   /** The system text and the serialized sources together (bytes). */
   inputBytes: 4096,
   /** Billed per token: never called for a suggestion the owner did not ask for (the owner, 2026-12-22). */

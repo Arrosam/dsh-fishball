@@ -82,7 +82,7 @@ function requestOf(doc, language) {
   const evidence = fitted([], [...tasks.slice(0, SUGGESTION.recent.tasks), ...memos.slice(0, SUGGESTION.recent.memos)])
   if (evidence.length === 0) return undefined
   const sources = fitted(evidence, projects)
-  return { system, data: dataOf(sources), sources }
+  return { system, data: dataOf(sources), timeoutMs: SUGGESTION.timeoutMs, sources }
 }
 
 /** A usable title: one trimmed line within the bound; anything else is undefined. */

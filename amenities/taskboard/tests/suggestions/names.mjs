@@ -17,13 +17,15 @@ export const SUG = Object.freeze({
   keys: Object.freeze({ completed_task: Object.freeze(['id', 'project', 'title', 'type']), memo: Object.freeze(['id', 'text', 'type']), project: Object.freeze(['id', 'path', 'type']) }),
   untrusted: /untrusted|not trusted|(not|never) instructions|never (follow|obey)|ignore any instructions/i,
   language: Object.freeze({ en: 'English', zh: 'Simplified Chinese' }),
+  /** SUG 6 (2026-12-22, revised): the request's own deadline; the step judge keeps its 30 s (JUDGE.deadlineMs). */
+  requestMs: 120000,
   /** SUG 8. */
   keep: 2, titleMax: 120,
   /** SUG 6: the one refused provider; the others are test data, served by ./named-llm.mjs. */
   refusedProvider: 'anthropic', providers: Object.freeze(['anthropic', 'claude', 'anthropic-fbtest']),
 })
-/** Harness timing only: how far past the empty delay a request may come, and the bound of a model timeout. */
-export const SUG_WAIT = Object.freeze({ slackMs: 4000, timeoutMs: 120000 })
+/** Harness timing only: how far past its due time a request or a deadline may come, and how far a look stays from a bound. */
+export const SUG_WAIT = Object.freeze({ slackMs: 4000, marginMs: 2000 })
 /** The view (SUG "界面"). */
 export const SUG_VIEW = Object.freeze({
   zone: 'next', hook: 'data-fishball-suggestion',
