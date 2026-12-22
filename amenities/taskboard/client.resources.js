@@ -313,7 +313,7 @@ window.__ModuleLoader__.load({
           projectStrip: 'data-fishball-project-strip', projectMeta: 'data-fishball-project-meta', projectState: 'data-fishball-project-state',
           projectName: 'data-fishball-project-name', projectNameInput: 'data-fishball-project-name-input', projectAvatar: 'data-fishball-project-avatar',
           projectGlyph: 'data-fishball-project-glyph', projectPicker: 'data-fishball-project-picker', iconOption: 'data-fishball-icon-option',
-          projectLine: 'data-fishball-project-line', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
+          projectLine: 'data-fishball-project-line', projectLineName: 'data-fishball-project-line-name', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
           unarchiveInput: 'data-fishball-unarchive-input', projectMenu: 'data-fishball-project-menu', startBrief: 'data-fishball-start-brief',
           archivedSection: 'data-fishball-archived-projects', archivedToggle: 'data-fishball-archived-toggle', archivedProject: 'data-fishball-archived-project',
           // Self-drawn icons and the theme: the seat of the icon (the box of a tile or folder row), its palette key, the drawn
@@ -381,7 +381,7 @@ window.__ModuleLoader__.load({
           projectStrip: 'fb-tb-project-strip', projectMeta: 'fb-tb-project-meta', projectAvatar: 'fb-tb-project-avatar', projectIdentity: 'fb-tb-project-identity',
           projectName: 'fb-tb-project-name', projectState: 'fb-tb-project-state', projectActions: 'fb-tb-project-actions', projectMore: 'fb-tb-project-more',
           projectMenu: 'fb-tb-project-menu', menuItem: 'fb-tb-menu-item', projectPicker: 'fb-tb-project-picker', projectOptions: 'fb-tb-project-options',
-          projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line',
+          projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line', projectLineName: 'fb-tb-project-line-name',
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area', dialogText: 'fb-tb-dialog-text',
           tileWrap: 'fb-tb-tile-wrap', tileArchived: 'fb-tb-tile-archived',

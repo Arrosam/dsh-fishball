@@ -192,7 +192,8 @@ window.__ModuleLoader__.load({
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
             h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id) }))),
             // Why a tile could not enter, in place beside the tiles (the board, its filter, scroll and focus stay put).
-            h(ProjectLine, { t, outcome: view.entry.outcome, disabled: view.entry.busy })),
+            // A sentence that already names its Project carries no `projectId`, so the name is never doubled.
+            h(ProjectLine, { t, outcome: view.entry.outcome, disabled: view.entry.busy, name: forest.byId.get(view.entry.outcome?.projectId)?.name })),
           archivedRoots.length > 0 ? h('section', { key: 'archived', className: S.archivedSection, [HOOK.archivedSection]: true, 'aria-label': t('archivedCount', { n: archivedRoots.length }) },
             disclosure({ className: S.archivedToggle, open: archivedOpen, label: t('archivedCount', { n: archivedRoots.length }), 'aria-controls': archivedId, onClick: () => view.flip(BOARD.flip.archived), [HOOK.archivedToggle]: true, [HOOK.action]: BOARD.action.toggleArchived }, chevron(), t('archivedCount', { n: archivedRoots.length })),
             archivedOpen ? h('ul', { id: archivedId, className: classes(S.tiles, S.archivedTiles, S.enter) }, archivedRoots.map((project) => h(ProjectTile, { key: project.id, view, project, needs: 0, counts: null, archived: true }))) : null) : null,
@@ -311,7 +312,7 @@ window.__ModuleLoader__.load({
         const write = useWrite(t)
         // A Home tile's entry (`enterProject`): its line stays beside the tiles; one entry at a time, so a quick
         // second press (or Enter then Space) never starts a second lookup.
-        const entry = useProjectWrite(t, list(board.projects))
+        const entry = useProjectWrite(list(board.projects))
         const entering = React.useRef(false)
         // Each tile entry's attempt number: any board move (an archived tile, a row's path, a screen), Default's press
         // and unmount (leaving the page or switching session remounts the tab) supersede it, and its lookup is checked
@@ -462,7 +463,7 @@ window.__ModuleLoader__.load({
           try {
             const line = await projectOpenLine(t, project, page, current)
             if (!current()) return undefined
-            if (line) entry.say(line)
+            if (line) entry.say({ ...line, projectId: project.id })
             else entry.clear()
           } finally { if (current()) entering.current = false }
           return undefined

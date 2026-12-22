@@ -385,6 +385,8 @@ window.__ModuleLoader__.load({
         `.${S.projectOption}:is([aria-pressed="true"],[aria-current]){border-color:${accentVar};background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
         `.${S.projectLine}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;flex:1 0 100%}`,
         `.${S.projectLine} .${S.notice},.${S.projectLine} .${S.error}{flex:1;min-width:0}`,
+        // Home's failed Project on its own line, so a long name is cut without pushing the sentence or Retry away.
+        `.${S.projectLineName}{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.archivedBanner}{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border:1px solid ${mix(warnVar, BOARD.mix.reviewBorder)};border-radius:var(--dsw-radius-md);background:${mix(warnVar, BOARD.mix.summary, layer)}}`,
         `.${S.archivedText}{margin:0;font:var(--dsw-font-xs-strong-13)}`,
         `.${S.unarchiveForm}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}`,

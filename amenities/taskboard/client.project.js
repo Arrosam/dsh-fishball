@@ -28,19 +28,20 @@ window.__ModuleLoader__.load({
         return BOARD.handoff.code.test(shown) ? shown : BOARD.handoff.failed
       }
       /**
-       * A failed Project write's line: lowercase canonical code when the server named one, else the generic retry line.
+       * A failed Project write's line: lowercase canonical code when the server named one, else the generic retry line;
+       * undefined when it was done. It holds the copy's key and values, not its text, so a shown line follows the language.
        * project/start answers 200 `ok: true` once the Project is committed even when its session could not start
        * (`handoff.ok: false`): that is a failure here, marked `startFailed`.
        */
-      function projectFailure(t, { status, body }, staleText) {
+      function projectFailure({ status, body }, staleText) {
         if (status === BOARD.http.ok && body?.ok === true) {
-          return body.handoff?.ok === false ? { text: t('startNotDone', { code: handoffCodeOf(body.handoff.code) }), error: true, startFailed: true } : undefined
+          return body.handoff?.ok === false ? { copy: 'startNotDone', vars: { code: handoffCodeOf(body.handoff.code) }, error: true, startFailed: true } : undefined
         }
         const code = typeof body?.code === 'string' && body.code !== '' ? body.code.toLowerCase() : undefined
-        if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
-        if (code === BOARD.code.stale) return { text: t(staleText ?? 'projectChanged'), error: true }
-        if (code) return { text: t('refused', { code, hint: body.hint ?? '' }), error: true }
-        return { text: t('failed'), error: true }
+        if (code === BOARD.code.unavailable) return { copy: 'unavailable', error: true }
+        if (code === BOARD.code.stale) return { copy: staleText ?? 'projectChanged', error: true }
+        if (code) return { copy: 'refused', vars: { code, hint: body.hint ?? '' }, error: true }
+        return { copy: 'failed', error: true }
       }
 
       /**
@@ -50,7 +51,7 @@ window.__ModuleLoader__.load({
        * `projects`: the live board's. A start may succeed elsewhere (another tab, Fishball, a restart), so a start
        * failure's line goes once the Project it started is active; that Project need not be the surface's own.
        */
-      function useProjectWrite(t, projects) {
+      function useProjectWrite(projects) {
         const [busy, setBusy] = React.useState(false)
         const [outcome, setOutcome] = React.useState(undefined)
         const alive = React.useRef(true)
@@ -63,7 +64,7 @@ window.__ModuleLoader__.load({
           const result = await request(req.path, req.payload)
           if (!alive.current) return { ok: false, result }
           setBusy(false)
-          const failure = projectFailure(t, result, req.stale)
+          const failure = projectFailure(result, req.stale)
           if (failure === undefined) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
           // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
           setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
@@ -83,10 +84,19 @@ window.__ModuleLoader__.load({
       /** That line's retry: the Project's Retry start request wearing RETRY_START, sent through `write`. */
       const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, RETRY_START)) } })
 
-      /** The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own. */
-      const ProjectLine = ({ t, outcome, disabled }) => (outcome
+      /**
+       * The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own.
+       * Its sentence is the outcome's `copy` with `vars` (a failed write), else its ready `text`. `name`: the failed Project's, where the place
+       * does not tell it (Home's one line sits under the last tile and would read as that tile's).
+       */
+      const ProjectLine = ({ t, outcome, disabled, name }) => (outcome
         ? h('div', { className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
-          h(Notice, { text: outcome.text, error: outcome.error }),
+          h(Notice, {
+            text: h(React.Fragment, null,
+              name ? h('strong', { className: S.projectLineName, title: name, [HOOK.projectLineName]: true }, name) : null, name ? ' ' : null,
+              outcome.copy ? t(outcome.copy, outcome.vars) : outcome.text),
+            error: outcome.error,
+          }),
           outcome.retry ? button(t(outcome.retryLabel ?? 'retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: outcome.retryAction ?? BOARD.action.retryProject }) : null)
         : null)
 
@@ -162,7 +172,7 @@ window.__ModuleLoader__.load({
         const [brief, setBrief] = React.useState(EMPTY_BRIEF)
         const [instruction, setInstruction] = React.useState('')
         const [opening, setOpening] = React.useState(false)
-        const write = useProjectWrite(t, board.projects)
+        const write = useProjectWrite(board.projects)
         const iconPicker = useProjectIconPicker(project, write)
         const pickerOpen = iconPicker.open
         const titleRef = React.useRef(null)
