@@ -10,7 +10,7 @@ import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, isRecord, refusal } from './input.js'
-import { handoffInFlight } from './handoff.js'
+import { cancelClosedHandoffs, handoffInFlight } from './handoff.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -404,7 +404,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
     followUp({ wakes, facts }, task, resumed.length ? newId(SCHEDULE.notice.wake) : undefined, resumed, managerAddress(task))
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
-  const settledDoc = withdrawStranded(doc)
+  const settledDoc = cancelClosedHandoffs(withdrawStranded(doc), at)
   const derived = settledDoc === doc && isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...settledDoc, wakes, facts }
   // A manager's completed turn that left a Task's request unanswered is told of it again (exchanges.js, capped).
   const next = turn === undefined ? derived : doc.tasks.filter((task) => managerTurn(task, turn)).reduce((result, task) => retoldRequests(result, task, turn.key), derived)

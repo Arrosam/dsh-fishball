@@ -12,6 +12,11 @@
  *   user-approval-required. A workspace-write escalation needs no card. A request core no longer holds is treated alike. A
  *   justification that only mentions danger-full-access forces nothing. approvals.highRiskNeedsUser off: sent as given.
  *
+ * - RV-C6 (2026-12-22, formal review #12): a request of a session that itself runs with full access (the offer's
+ *   sandboxMode) is treated as a full-access one; another mode, or a connector that does not name it, changes nothing.
+ * - RV-C3 (#3): a question that asks for an approval (intent.kind 'approval', DSH's computer use) is no manager's: if one
+ *   arrives all the same, neither main's nor a Task's question_answer is sent.
+ *
  * Level: system (./ps1-worker/lanes.mjs), cards through the real ask_user, frame and answer routes (../c06/fixture.mjs).
  * Techniques: DT (request marks x decision and risk x caller x setting), state transitions (raised -> card -> approved ->
  * allowed -> reused; no Session -> started -> reminded -> allowed).
@@ -160,7 +165,7 @@ test('PS1W-R5-ST-02 a task without a Session: the Project gets the request; the 
 
 // ------------------------------------------------------------------------------------------------- APR-1
 
-const FULL_MARKS = [['DSH\'s reason', escalation(FULL)], ['the call\'s argument', permissions(FULL)]]
+const FULL_MARKS = [['DSH\'s reason', escalation(FULL)], ['the call\'s argument', permissions(FULL)], ['RV-C6 the session\'s sandboxMode', { sandboxMode: FULL }]]
 /** Who answers: the Task its own worker's, main an unheld worker's; each files its own card. */
 const CALLERS = Object.freeze({
   Task: async () => ({ task: w.A, asker: w.A, worker: (await w.worker(w.A.taskId)).sessionId, lane: w.on.task(w.A.sessionId) }),
@@ -174,7 +179,7 @@ async function raisedFor(caller, marks) {
 }
 
 for (const [who, callerOf] of Object.entries(CALLERS)) {
-  test('PS1W-APR-1-DT-' + who + ' danger-full-access (by DSH\'s reason or the call\'s argument) answered by ' + who + ': allow low, allow high without a card and grant low are user-approval-required, nothing sent; allow high with the owner\'s card and reject are sent once', OPTIONS, async () => {
+  test('PS1W-APR-1-DT-' + who + ' danger-full-access (by DSH\'s reason, the call\'s argument or the session\'s sandboxMode) answered by ' + who + ': allow low, allow high without a card and grant low are user-approval-required, nothing sent; allow high with the owner\'s card and reject are sent once', OPTIONS, async () => {
     const caller = await callerOf()
     for (const [name, marks] of FULL_MARKS) {
       const req = await raisedFor(caller, marks)
@@ -188,6 +193,7 @@ for (const [who, callerOf] of Object.entries(CALLERS)) {
     const caller = await callerOf()
     for (const [name, marks] of [
       ['workspace-write reason', escalation('workspace-write')], ['workspace-write argument', permissions('workspace-write')], ['plain', {}],
+      ['RV-C6 sandboxMode workspace-write', { sandboxMode: 'workspace-write' }], ['RV-C6 sandboxMode read-only', { sandboxMode: 'read-only' }],
       ['justification mentions it', escalation('workspace-write', 'not ' + FULL + ', only the workspace')],
       ['reason mentions it', { reason: 'fbtest: explains what escalate sandbox to ' + FULL + ' means' }],
       ['command mentions it', { arguments: JSON.stringify({ command: 'grep -r sandbox_permissions=' + FULL + ' .' }) }],
@@ -212,3 +218,29 @@ test('PS1W-APR-1-ST-setting approvals.highRiskNeedsUser off: the Task\'s allow l
   } finally { await set(true) }
   await refused(caller.task, argsOf(await raisedFor(caller, escalation(FULL)), D.allow, LOW), NEEDED, 'on again')
 })
+
+for (const [who, callerOf] of Object.entries(CALLERS)) {
+  test('RV-C3-DT-' + who + ' a question event asking for an approval (computer use; with and without a remembered choice; as the second question of a batch) answered by ' + who + ': refused, nothing sent; an ordinary question is sent', OPTIONS, async () => {
+    const caller = await callerOf()
+    const approval = (remember) => ({
+      id: 'cua-app-access', question: 'Allow computer use to control Mail?', options: ['Allow', 'Deny', 'Always allow'].map((label) => ({ label })),
+      intent: { kind: 'approval', approve: 'Allow', reject: 'Deny', ...(remember ? { remember: { approve: 'Always allow' } } : {}) },
+    })
+    const plain = { id: 'fbtest-q', question: 'Which colour?' }
+    const name = nameOf(w.x, K1.TOOL.questionAnswer)
+    if (caller.task) await waitTools(w.h, caller.task.sessionId, [name], 'the Task\'s question tool')
+    for (const [label, questions, sent] of [['remember', [approval(true)], false], ['no remember', [approval(false)], false], ['second of a batch', [plain, approval(true)], false], ['ordinary', [plain], true]]) {
+      const request = requestId('c3')
+      const event = offerEvent(w.fake, K1.EVENT_TYPE.question, { worker: caller.worker, approvalId: request })
+      const payload = { ...event.payload, questions }
+      w.fake.enqueue({ ...event, payload, payloadDigest: createHash('sha256').update(JSON.stringify(payload)).digest('hex') })
+      await recordedWhere(w.h, event.eventId, caller.lane, label)
+      await admittedAll(w.h, caller.asker.sessionId, [event.eventId], label)
+      const args = { sessionId: caller.worker, questionId: request, offerId: K1.formatOfferId(request, K1.OFFER_ID.firstRevision), answers: questions.map((q) => ({ id: q.id, selected: q.options ? [q.options[0].label] : [], ...(q.options ? {} : { custom: 'blue' }) })) }
+      const { result, calls } = await observed([w.fake], () => (caller.task ? w.h.call('call', { sessionId: caller.task.sessionId, name, via: 'definition', args: { ...args, taskId: caller.task.taskId } }) : w.h.call('managerCall', { tool: name, args })))
+      const value = caller.task ? result.value : JSON.parse(result.result.text)
+      assert.equal(value?.ok, sent, label + ': ' + json(value))
+      assert.deepEqual(calls.filter((c) => c.name === K1.TOOL.questionAnswer).map((c) => c.args), sent ? [args] : [], label)
+    }
+  })
+}

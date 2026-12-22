@@ -391,11 +391,10 @@ export function createInterception({ ledger, registry, delivery, link, logger })
     recover,
     /**
      * MULTI-1 (PLAN-MULTI §3.1, §5): a target epoch was retired. Its events still waiting for
-     * Fishball stop being eligible in the queue; their records stay in the ledger as read-only
-     * history (state `fishball`, never delivered, never acked). Sends nothing.
+     * Fishball are delivered as information only (delivery.js `retire`); they are never acked. Sends nothing.
      */
     retire(retired) {
-      delivery.retire(retired)
+      void delivery.retire(retired)
       ledger.sweepSoon()
     },
     /** A target epoch stopped being live without a retirement (its runtime stopped): see `retire`'s sweep. */

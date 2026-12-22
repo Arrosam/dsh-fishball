@@ -36,6 +36,15 @@ export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'f
  */
 export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId', projectField: 'projectId', detachedField: 'detached', rerouteField: 'workReroute' })
 
+/**
+ * An event whose target epoch was retired before it was taken in (delivery.js `retire`). `field`: the ledger record's mark,
+ * epoch milliseconds; `note`: what its reader is told first.
+ */
+export const RETIRED_EPOCH = Object.freeze({
+  field: 'epochRetiredAt',
+  note: 'Fishball notice: the address of the DSH this came from changed after it was received. It is information only: nothing can be answered, sent or stopped under the old address. If the work goes on, the worker must be attached to its task again.',
+})
+
 /** Retired Task Board v2 events can still arrive from a persisted mailbox. */
 export const RETIRED_BOARD_EVENT = Object.freeze({
   types: Object.freeze(['work-lifecycle', 'work-arm-request']),

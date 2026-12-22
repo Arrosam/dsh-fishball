@@ -142,6 +142,8 @@ export const TASK = Object.freeze({
   args: TASK_START.args,
   refusal: TASK_START.refusal,
   cleanup: TASK_START.cleanup,
+  /** The attach refusal of a session another task holds (the board's `SESSION_ALREADY_BOUND`, contracts TASK_START attach). */
+  boundElsewhere: 'SESSION_ALREADY_BOUND',
   startedSession: 'sessionId',
   schema: Object.freeze({
     properties: Object.freeze({
@@ -158,6 +160,8 @@ export const TASK = Object.freeze({
     /** `sessionId` and `cleanup` are fields of the same answer. */
     undone: 'The session started, but attaching it to the task was refused (see code), so it was stopped and then released (see sessionId and cleanup).',
     leftover: 'The session started, but attaching it to the task was refused (see code), and stopping or releasing it failed (see cleanup): the session in sessionId may still be running and managed by you. Check it before you start another.',
+    /** The start was sent and its answer never came (events/starts.js lost starts). */
+    answerLost: 'The start was sent, but its answer was lost, so a session may be running for your task without being attached to it. Do not start another blindly. If it exists, its events go to your Project manager, who can attach it to your task or stop it: tell your manager with taskboard_report_own.',
     /** The turn was cancelled while the start ran: it is followed to its end without it (bridge/index.js `call`). */
     cancelled: 'Your turn was stopped while the session was starting. The start is still followed: the session is attached to the task, or stopped and released when it cannot be. Read your task before you start another.',
     /** W02 (`staleStart`): the start reached the target's endpoint, whose connection was stopped or retired before the attach. */
@@ -194,6 +198,7 @@ export const MAIN_SCOPE = Object.freeze({
   withheld: Object.freeze(Object.values(TASK_START.tools)),
   orders: Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect]),
   answers: Object.freeze([MCP.tools.approvalAnswer, MCP.tools.questionAnswer, MCP.tools.promptAnswer]),
+  former: 'This session worked for a Project\'s task, and it is not yours to direct. Nothing was sent. Tell that Project (taskboard_project_message); you may only read, stop or release the session.',
   ownerUnknown: 'Whether a task holds this session cannot be read now, so nothing was sent. Try again when the task board is loaded.',
   listFull: 'You manage more sessions there than one list shows, and this one has raised no event yet, so whose it is cannot be told. Nothing was sent. Release sessions you no longer need, then try again.',
   notManagedRoot: 'This is not one of the sessions you manage on that DSH (sessions_list), so whose it is is not known. Nothing was sent. If it is a subagent\'s session, name the session it belongs to.',

@@ -8,8 +8,8 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import {
-  HARNESS, admitted, bootPs1w, connect, createProject, createTaskSession, epochOf, isMainTarget, isProjectTarget, isTaskTarget, json, mailboxEvent, marker,
-  offerEvent, recordsOf, requestId, resultEvent, retirementEvent, settlementEvent, messageEvent, workerId, workerTarget,
+  HARNESS, admitted, bootPs1w, connect, connected, createProject, createTaskSession, epochOf, isMainTarget, isProjectTarget, isTaskTarget, json, mailboxEvent, marker,
+  offerEvent, recordsOf, reauthorize, requestId, resultEvent, retirementEvent, settlementEvent, messageEvent, workerId, workerTarget,
 } from './fixture.mjs'
 
 const E = K1.EVENT_TYPE
@@ -35,10 +35,12 @@ export function everyEvent(fake, worker) {
 export const handoverEvent = (fake, worker) => mailboxEvent(fake, E.handover, { sourceSessionId: worker, payload: { sessionId: worker, note: marker('handover') } })
 
 /** The world of one test file; `label` keeps its Project and task ids apart. */
-export async function lanesWorld(label) {
+export async function lanesWorld(label, { profileConfig } = {}) {
   const project = Object.freeze({ P: 'proj_' + label + '_P', Q: 'proj_' + label + '_Q' })
   const task = (name) => 't_' + label + '_' + name
-  const h = await bootPs1w()
+  let live = await bootPs1w(undefined, profileConfig)
+  /** The running host, whichever process it is now. */
+  const h = { call: (...args) => live.call(...args), stop: () => live.stop() }
   const w = { h, project, task, main: (await h.call('ensure')).id }
   assert.deepEqual(await h.call('ps1wPortRegister', {}), { ok: true }, 'harness: the stand-in is the only port')
   await h.call('w03WatchStart')
@@ -48,8 +50,40 @@ export async function lanesWorld(label) {
   w.card = async (name, projectId = project.P, more = {}) => { await h.call('ps1wTask', { taskId: task(name), projectId, open: true, closing: false, ...more }); return task(name) }
   /** A card with its own Session; answers {taskId, sessionId}. */
   w.led = async (name, projectId) => { const taskId = await w.card(name, projectId); return { taskId, sessionId: await createTaskSession(h, taskId) } }
-  w.fake = await workerTarget('fbtest-' + label + '-x')
-  w.x = await connect(h, w.fake)
+  w.fakes = []
+  /** A further fake target DSH, connected; answers {fake, view}. */
+  w.target = async (name) => { const fake = await workerTarget('fbtest-' + label + '-' + name); w.fakes.push(fake); return { fake, view: await connect(h, fake) } }
+  ;({ fake: w.fake, view: w.x } = await w.target('x'))
+  /**
+   * The owner changes `view`'s address: the same DSH (its managed sessions and open requests) under a new endpoint epoch.
+   * Answers {fake, view}; the default target's are also kept as w.fake / w.x.
+   */
+  w.repoint = async (from = w.fake, view = w.x) => {
+    const fake = await workerTarget(from.label)
+    for (const id of from.box.workers) fake.box.workers.add(id)
+    for (const [id, list] of from.box.requests) fake.box.requests.set(id, list)
+    fake.box.sequence = 1_000
+    w.fakes.push(fake)
+    const changed = await h.call('targetAction', { op: 'setUrl', args: [view.targetId, fake.url(), { confirmed: true }] })
+    assert.equal(changed?.ok, true, 'harness: setUrl: ' + json(changed))
+    const now = await reauthorize(h, view.targetId, fake)
+    assert.notEqual(now.endpointEpoch, view.endpointEpoch, 'harness: a new endpoint epoch')
+    if (from === w.fake) Object.assign(w, { fake, x: now })
+    return { fake, view: now }
+  }
+  /** The host closed and booted again on the same home, the board as it was; `whileDown` runs in between. */
+  w.restart = async (whileDown) => {
+    const held = await h.call('ps1wDump')
+    const { home } = live
+    await live.stop()
+    await whileDown?.()
+    live = await bootPs1w(home, profileConfig)
+    await h.call('ensure')
+    await h.call('w03WatchStart')
+    await h.call('ps1wLoad', held)
+    assert.deepEqual(await h.call('ps1wPortRegister', {}), { ok: true }, 'harness: the board is back')
+    w.x = await connected(h, w.x.targetId)
+  }
   w.bind = async (taskId, sessionId, stepId = null) => h.call('ps1wSeed', { binding: { taskId, ...epochOf(w.x), stepId, sessionId } })
   /** A worker X lists as managed, bound to `taskId` (null: none); answers {sessionId, bindingId}. */
   w.worker = async (taskId, stepId = null) => {
@@ -80,6 +114,6 @@ export async function lanesWorld(label) {
     }
   }
   w.archive = async (projectId, archived) => { const out = await h.call('ps1wArchive', { projectId, archived }); assert.equal(out?.ok, true, 'harness: archive ' + archived + ': ' + json(out)) }
-  w.stop = async () => { await h.stop(); await w.fake.stop().catch(() => {}) }
+  w.stop = async () => { await h.stop(); for (const fake of w.fakes) await fake.stop().catch(() => {}) }
   return w
 }

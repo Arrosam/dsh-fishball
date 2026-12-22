@@ -499,8 +499,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * target epoch, read from the board as it is now, before core sends anything. Every other case is one code, so a
      * task learns nothing about another task's workers. The call's step must be the binding's own: a binding on a step
      * needs that step named on every call (owner, 2026-12-18), and a binding without one takes none (absent or null).
+     * An `order` (new work for the worker) is refused while the task is stopped, as a start is; reading, stopping and
+     * releasing it is not.
      */
-    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId }) => {
+    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId, order }) => {
       // Without a task id activeBindings would answer every task's bindings.
       if (typeof taskId !== 'string') invalid(WORKER.taskField)
       const scope = portScope(projectId)
@@ -511,6 +513,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (binding === undefined) throw refusal(CODE.workSessionNotBound, WORKER.sessionField)
       const boundStep = binding.stepId ?? null
       if ((stepId ?? null) !== boundStep) throw refusal(CODE.workSessionNotBound, WORKER.stepField)
+      if (order === true) checkStartable(store.read(), taskId)
       return { ok: true, bindingId: binding.bindingId, stepId: boundStep }
     }),
     /**
@@ -528,11 +531,17 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     /** PS1-WORKER: the task that held a worker no task holds now, for its late events (contracts `lastWork`). */
     lastWork(args) {
       if (!isRecord(args)) return null
+      if (![args.targetId, args.endpointEpoch, args.sessionId].every(nonblank)) return null
       const doc = store.read()
       const key = sessionKey(args)
-      const last = doc.bindings.filter((item) => !isActive(item) && sessionKey(item) === key && doc.tasks.some((task) => task.id === item.taskId))
-        .reduce((newest, item) => (newest === undefined || item.endedAt >= newest.endedAt ? item : newest), undefined)
-      return last === undefined ? null : { taskId: last.taskId, stepId: last.stepId ?? null, bindingId: last.bindingId, endedAt: last.endedAt }
+      const known = doc.bindings.filter((item) => item.targetId === args.targetId && item.sessionId === args.sessionId && doc.tasks.some((task) => task.id === item.taskId))
+      const ended = known.filter((item) => !isActive(item) && sessionKey(item) === key)
+      // The DSH's address changed (a new epoch) while the session itself went on: the binding under the old one tells whose
+      // work it is, whether or not the board has closed it yet. It gives nobody control back (workOwner stays exact).
+      const candidates = ended.length > 0 ? ended : known.filter((item) => item.endpointEpoch !== args.endpointEpoch)
+      const when = (item) => item.endedAt ?? item.attachedAt
+      const last = candidates.reduce((newest, item) => (newest === undefined || when(item) >= when(newest) ? item : newest), undefined)
+      return last === undefined ? null : { taskId: last.taskId, stepId: last.stepId ?? null, bindingId: last.bindingId, endedAt: when(last) }
     },
   })
 

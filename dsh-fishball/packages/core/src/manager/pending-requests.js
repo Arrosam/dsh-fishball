@@ -296,10 +296,11 @@ const NO_IDS = Object.freeze({})
  * for a core without a board, make every request main's, as before W04.
  */
 export class RequestScope {
-  constructor({ ownerOf = () => null, check = () => UNROUTED, heldByMain = () => false } = {}) {
+  constructor({ ownerOf = () => null, check = () => UNROUTED, heldByMain = () => false, ownerDecides = () => false } = {}) {
     this.ownerOf = ownerOf
     this.check = check
     this.heldByMain = heldByMain
+    this.ownerDecides = ownerDecides
   }
 
   /** The role whose words the reminder uses (`SESSION_ROLE`). */
@@ -342,13 +343,15 @@ export class RequestScope {
   claim(request, unknown) {
     const owner = this.ownerOfWorker(request.view, request.sessionId, unknown)
     if (owner === undefined) return undefined
+    const { targetId, endpointEpoch } = request.view
+    // A grant DSH asks the owner for is answered on that session's own card alone.
+    if (this.ownerDecides({ targetId, endpointEpoch, sessionId: request.sessionId, requestId: request.descriptor.approvalId })) return undefined
     if (owner === null) return NO_IDS
     const verdict = this.verdict(owner, request, unknown)
     if (verdict === undefined || verdict.code === WORK_ANSWERS.refusal.settled) return undefined
     // PS1-WORKER: exactly what main's answer tools accept (main/index.js authorizeApproval), so it is never reminded of a
     // request it may not answer, such as one raised under a worker's earlier binding.
     if (owner.projectId === PROJECT_SESSION.defaultProjectId) return NO_IDS
-    const { targetId, endpointEpoch } = request.view
     return verdict.ok !== true && this.heldByMain({ targetId, endpointEpoch, sessionId: request.sessionId, requestId: request.descriptor.approvalId }) ? NO_IDS : undefined
   }
 

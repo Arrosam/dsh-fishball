@@ -10,6 +10,8 @@ export const PS1W_WORLD = Object.freeze({
   }),
   /** The port calls that are work (a refusal must come before any of them). */
   work: Object.freeze(['check', 'attach', 'workSession']),
+  /** Core's acceptance ledger table (contracts LEDGER). */
+  ledger: Object.freeze({ domain: 'fishball_core_events', table: 'acceptance' }),
   notBound: 'WORK_SESSION_NOT_BOUND', field: Object.freeze({ sessionId: 'sessionId', stepId: 'stepId' }),
   bindingPrefix: 'fbtest-ps1w-binding-',
   failure: 'fbtest-ps1w: board read failed',

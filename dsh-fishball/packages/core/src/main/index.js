@@ -405,7 +405,12 @@ export async function apply(ctx, config) {
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane,
     activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive() || taskPorts.seen(),
     archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
-    starts, handedOverSince: (request) => events.answers.handedOverSince(request),
+    starts,
+    history: {
+      handedOverSince: (request) => events.answers.handedOverSince(request),
+      routedTask: (worker) => events.answers.routedTask(worker),
+      seenBefore: (worker, at) => events.answers.seenBefore(worker, at),
+    },
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
@@ -901,6 +906,7 @@ export async function apply(ctx, config) {
     const targetId = caller?.[C.targetId]
     const endpointEpoch = caller?.[C.endpointEpoch]
     if (!nonBlank(targetId) || !nonBlank(endpointEpoch)) return ANSWER_CALL.allowed
+    if (events.answers.ownerDecides({ targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] })) return ANSWER_CALL.forbidden
     let owner
     try {
       owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
@@ -939,7 +945,7 @@ export async function apply(ctx, config) {
     taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
-    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), mainMay: authorizeApproval }),
+    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), formerWork: (worker) => recipients.formerWork(worker), mainMay: authorizeApproval }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
@@ -1017,7 +1023,7 @@ export async function apply(ctx, config) {
     table: ledger,
     link: ports,
     // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
-    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, present: presentOf },
+    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, present: presentOf, recheck: () => driver.recheck() },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())
@@ -1097,6 +1103,7 @@ export async function apply(ctx, config) {
     ownerOf: ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } }),
     check: (request) => events.answers.check(request),
     heldByMain: (request) => events.answers.heldByMain(request),
+    ownerDecides: (request) => events.answers.ownerDecides(request),
   })
   /** The Session the board binds `taskId` to now, or undefined when it binds none or cannot be read (`targetOfTask`'s refusals). */
   const taskSessionOf = (taskId) => {

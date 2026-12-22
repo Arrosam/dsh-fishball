@@ -72,6 +72,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
     const done = await board.write((doc, at) => {
       const task = managed(doc, taskId, scope)
       if (isScheduledWatch(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
+      checkNotOwnerStopped(doc, task, FIELD.taskId)
       const pending = openHandoffOf(doc, taskId)
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.
       // So is one whose first turn failed before its brief was taken in (an unavailable model): the brief goes again.

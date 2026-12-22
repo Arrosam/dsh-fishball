@@ -107,12 +107,13 @@ export function ops(input) {
       return { mainId, tasks }
     },
     /** Preset board standing change: open and/or generation (and optionally the Session). */
-    l00SetStanding({ taskId, open, generation, closing, taskSessionId }) {
+    l00SetStanding({ taskId, open, generation, closing, taskSessionId, stopped }) {
       const row = state.rows.get(taskId)
       if (!row) throw new Error('no standing row for ' + taskId)
       if (open !== undefined) row.open = open
       if (generation !== undefined) row.generation = generation
       if (closing !== undefined) row.closing = closing
+      if (stopped !== undefined) row.stopped = stopped
       if (taskSessionId !== undefined) row.taskSessionId = taskSessionId
       return clone(portStanding(taskId))
     },

@@ -52,6 +52,8 @@ export function createEvents({ table, link, fishball, logger, now = Date.now }) 
     enqueueForProject: (projectId, input, taskId) => fishball.enqueueForProject(projectId, input, taskId),
     ownerOf: (event) => fishball.ownerOf?.(event) ?? null,
     present: (event) => fishball.present(event),
+    recheck: () => fishball.recheck?.(),
+    now,
   })
   return Object.freeze({
     ...createInterception({ ledger, registry, delivery, link, logger }),

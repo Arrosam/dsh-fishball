@@ -71,6 +71,12 @@ export async function connect(h, fake) {
   await h.call('credSet', { ref: credentialNamesOf(await viewOf()).tokenRef, value: fake.addEntry().secret })
   return connected(h, added.targetId)
 }
+/** A known target's new address answers with its own token: entered as the owner does; waits until connected. */
+export async function reauthorize(h, targetId, fake) {
+  const view = (await h.call('targets')).targets.find((t) => t.targetId === targetId)
+  await h.call('credSet', { ref: credentialNamesOf(view).tokenRef, value: fake.addEntry().secret })
+  return connected(h, targetId)
+}
 /** Waits until target `targetId` is connected with a name; answers its view. */
 export async function connected(h, targetId) {
   let view

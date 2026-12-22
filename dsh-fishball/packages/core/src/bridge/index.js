@@ -425,19 +425,28 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     if (checked.ok !== true) return checked
     // From here until the attach is decided, core holds this target's unowned events (events/starts.js).
     const end = taskStart.begin?.(target, task[TASK.args.taskId])
-    let undone
+    const outcome = {}
     try {
       const result = await start(withoutTaskArguments(args))
       const sessionId = result?.[TASK.startedSession]
-      if (typeof sessionId !== 'string' || sessionId === '') return result
-      if (closed) return staleStart(sessionId)
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        if (result?.ok !== false || result.message !== TEXT.maybeSent) return result
+        outcome.answerLost = true
+        return refusal(result.code, { message: TASK.text.answerLost })
+      }
+      if (closed) {
+        outcome.undoneSessionId = sessionId
+        return staleStart(sessionId)
+      }
       const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
       // An attach the board accepted was written while this epoch was still current (the board checks it at the write),
       // so the start stands even if the epoch retired since: that binding is the retired epoch's, as any other is then.
       if (attached.ok === true) return result
-      undone = sessionId
+      // The session already works for another task: nothing of this start is left to undo, and it is not this task's to stop.
+      if (attached.code === TASK.boundElsewhere) return refusal(attached.code, { ...attached, sessionId })
+      outcome.undoneSessionId = sessionId
       return closed ? staleStart(sessionId) : await undoStart(attached, sessionId)
-    } finally { end?.(undone) }
+    } finally { end?.(outcome) }
   }
 
   /**
@@ -482,7 +491,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const { refused, port, task } = taskRequest(args, isWorkPort, projectId)
     if (refused !== undefined) return refused
     const worker = { ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args[FACADE.sessionArgument] }
-    const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
+    const admitted = await askPort(LOG.portWork, () => port.workSession(MAIN_SCOPE.orders.includes(name) ? { ...worker, order: true } : worker), { message: TEXT.notSent })
     if (admitted.ok !== true) return admitted
     const sent = withoutTaskArguments(args)
     // C06 invariant: every guarded tool offered to a task (WORK.offered) must also be in WORK.answers so it
@@ -658,7 +667,10 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       if (port === undefined) return refusal(TASK.refusal.boardNotLoaded, { message: MAIN_SCOPE.ownerUnknown })
       try {
         const owner = port.workOwner({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId })
-        return owner === null || owner === undefined ? undefined : refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+        if (owner !== null && owner !== undefined) return refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+        // A worker is one task's one-time executor: detached, or cut off by a new address, it is still not main's to use.
+        const former = workAnswers?.formerWork?.({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }) ?? null
+        return former === null ? undefined : refusal(CODE.forbidden, { taskId: former.taskId, message: MAIN_SCOPE.former })
       } catch (error) {
         logger?.warn(LOG.portFailed, LOG.portOwner, codeOf(error))
         return refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })

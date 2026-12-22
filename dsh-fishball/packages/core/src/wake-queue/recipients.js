@@ -48,7 +48,9 @@ export const WAKE_RECIPIENTS = Object.freeze({
 })
 
 /** No start is known to run (events/starts.js), for a composition without the guarded start. */
-const NO_STARTS = Object.freeze({ inFlight: () => false, undoneTask: () => undefined })
+const NO_STARTS = Object.freeze({ inFlight: () => false, undoneTask: () => undefined, lostTask: () => undefined })
+/** What the acceptance ledger knows of a worker (events/answers.js), for a composition without one: nothing. */
+const NO_HISTORY = Object.freeze({ handedOverSince: () => false, routedTask: () => undefined, seenBefore: () => false })
 const { standing: STANDING } = WAKE_DRIVER
 const heldFor = (reason) => Object.freeze({ state: STANDING.held, reason })
 const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
@@ -118,7 +120,7 @@ const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, starts = NO_STARTS, handedOverSince = () => false, admission = createTaskAdmission({ port, archived }) }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, starts = NO_STARTS, history = NO_HISTORY, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
   /** Project Agents prepared by their role setup and not yet disposed: the only Agents a project lane accepts. */
@@ -259,19 +261,32 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
   function formerOwner(held, event, sessionId) {
     if (event.type === MCP.eventTypes.handover || typeof held.taskProjectId !== 'function') return null
     const undone = starts.undoneTask(event.source, sessionId)
+    const worker = { targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }
     let last
     let projectId
     try {
-      last = held.lastWork?.({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) ?? null
+      last = held.lastWork?.(worker) ?? null
       if (undone !== undefined && !(last?.endedAt > undone.endedAt)) last = { ...undone, stepId: null, bindingId: null }
+      // No binding explains it: an event of it already routed to a task does, else a start whose answer was lost.
+      const other = last === null ? history.routedTask(worker) ?? (event.type === undefined ? undefined : starts.lostTask(event.source, sessionId, (at) => history.seenBefore(worker, at))) : undefined
+      if (other !== undefined) last = { ...other, stepId: null, bindingId: null }
       projectId = last === null ? null : held.taskProjectId(last.taskId)
     } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
     if (last === null || !isProjectId(projectId) || projectId === DEFAULT_PROJECT) return null
-    if (handedOverSince({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId, since: last.endedAt })) return null
+    if (history.handedOverSince({ ...worker, since: last.endedAt })) return null
     return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
   }
 
   return Object.freeze({
+    /**
+     * The non-Default Project's former worker `sessionId` (`formerOwner`) for main's own orders; null when it is none.
+     * Throws `wake-unavailable` while that cannot be told.
+     */
+    formerWork({ targetId, endpointEpoch, sessionId }) {
+      const held = port()
+      if (typeof held?.workOwner !== 'function') return null
+      return formerOwner(held, { source: { targetId, endpointEpoch } }, sessionId)
+    },
     async activate(target) {
       if (target === MAIN_TARGET) return activateMain()
       if (target?.kind === 'project') return activateProject(target)

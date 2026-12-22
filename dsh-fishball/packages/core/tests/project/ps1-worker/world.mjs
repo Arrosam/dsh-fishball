@@ -42,11 +42,15 @@ export function ops(input) {
     const b = state.work.find((x) => matches(x, args))
     return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId } : null
   }
-  /** The newest ended binding of the worker whose task the board still has (contracts lastWork). */
+  /**
+   * The newest ended binding of the worker whose task the board still has; without one on that exact epoch, its newest
+   * binding (active or ended) under another epoch of the same target (contracts lastWork).
+   */
   function lastAnswer(args) {
-    const ended = state.work.filter((b) => !b.active && state.tasks.has(b.taskId) && b.targetId === args?.targetId && b.endpointEpoch === args?.endpointEpoch && b.sessionId === args?.sessionId)
-    const b = ended.sort((x, y) => y.endedAt - x.endedAt || y.order - x.order)[0]
-    return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt } : null
+    const own = state.work.filter((b) => state.tasks.has(b.taskId) && b.targetId === args?.targetId && b.sessionId === args?.sessionId)
+    const newest = (list) => list.sort((x, y) => (y.endedAt ?? Infinity) - (x.endedAt ?? Infinity) || (y.order ?? 0) - (x.order ?? 0))[0]
+    const b = newest(own.filter((x) => !x.active && x.endpointEpoch === args.endpointEpoch)) ?? newest(own.filter((x) => x.endpointEpoch !== args.endpointEpoch))
+    return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt ?? null } : null
   }
   function workAnswer(args) {
     const b = state.work.find((x) => x.taskId === args?.taskId && matches(x, args ?? {}))
@@ -181,6 +185,17 @@ export function ops(input) {
     ps1wRelease: ({ sessionId }) => { const resolve = input.model.holds?.get(sessionId); input.model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
     /** The board publishes a change of its view, as after any committed write. */
     async ps1wChanged() { (await board()).instance.boardQueue.setSource(VIEW_OF()); return true },
+    /** What the board holds durably, and the same given back to a new process. */
+    ps1wDump: () => clone({ tasks: [...state.tasks], projects: [...state.projects], work: state.work, bindings: state.bindings }),
+    ps1wLoad({ tasks, projects, work, bindings }) { Object.assign(state, { tasks: new Map(tasks), projects: new Map(projects), work, bindings }); return true },
+    /** The acceptance ledger's record of `eventId` ({state, reason, workOwner?}); `strip` first rewrites it as a version without routing kept it. */
+    async ps1wLedger({ eventId, strip = false }) {
+      const table = ctx.storageDomain.get(W.ledger.domain)?.table(W.ledger.table)
+      const found = () => [...(table?.entries() ?? [])].find(([, record]) => record.eventId === eventId)
+      if (strip && found()) await table.update(found()[0], ({ workOwner: _owner, ...record }) => record)
+      const record = found()?.[1]
+      return record ? clone({ state: record.state, reason: record.reason ?? null, routed: Object.hasOwn(record, 'workOwner') }) : null
+    },
     ps1wWork: () => state.work.map((b) => ({ ...b })),
     /** One-shot answers: the next check / attach / workSession answers these. */
     ps1wScript({ check = [], attach = [], work = [] } = {}) { state.script = { check: [...check], attach: [...attach], work: [...work] }; return true },

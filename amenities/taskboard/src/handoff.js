@@ -154,6 +154,17 @@ export function pruneHandoffs(records, max = LIMITS.handoffRequests) {
   return records.filter((record) => keep.has(record))
 }
 
+/**
+ * A task closed before its Session was bound has nothing left to start: its open item ends with it, so it is no longer kept
+ * as unfinished. A bound one keeps its item, whose brief a reopened task still needs.
+ */
+export function cancelClosedHandoffs(doc, at) {
+  const open = new Set(doc.tasks.filter((task) => !isClosed(task)).map((task) => task.id))
+  return handoffRecords(doc).reduce((next, { requestId, items }) => items
+    .filter((item) => item.state === HANDOFF.state.reserved && !open.has(item.taskId))
+    .reduce((result, { position }) => markHandoffCancelled(result, { requestId, position, at }), next), doc)
+}
+
 /** Record, in the same write that binds the card, that the journal item reached its binding. */
 export function markHandoffBound(doc, taskId, sessionId, at) {
   const records = handoffRecords(doc)

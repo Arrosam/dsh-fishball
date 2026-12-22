@@ -37,7 +37,7 @@ const OPTIONS = Object.freeze({ timeout: L00.budget.testMs })
 const D = L00.dsh
 const json = JSON.stringify
 const marker = (label) => 'l06:' + label + ':' + randomUUID()
-const FAIL = Object.freeze({ notFound: 't_l06_no_such_task', mainNotifier: 'fbtest-legacy-notifier' })
+const FAIL = Object.freeze({ boundMs: 90_000, notFound: 't_l06_no_such_task', mainNotifier: 'fbtest-legacy-notifier' })
 const H = {}
 before(async () => {
   H.h = await bootCore(undefined, {
@@ -135,6 +135,24 @@ test('L06-C1 stopActivity: an idle live task Session answers stopped:false; a ru
 })
 
 // ================================================================= L06-C2: archiveTask clears this generation and force-archives
+test('RV-C8-BVA stopActivity of a task Session whose Agent never becomes idle answers within a bound: ok:false with a code; released later, a stop answers as usual', OPTIONS, async () => {
+  const { taskA, A } = await freshOne('bound')
+  await call('startTurn', { sessionId: A, holdAt: 1, text: marker('never-idle') })
+  assert.ok(await until(() => call('held', { sessionId: A }), L00.budget.deliverMs, L00.budget.pollMs), 'precondition: A\'s model request is held')
+  const from = Date.now()
+  // The model request ignores the cancellation, so the Agent stays busy for as long as it is held.
+  const out = await Promise.race([call('l06StopActivity', { taskId: taskA }), sleep(FAIL.boundMs, 'no answer')])
+  try {
+    assert.notEqual(out, 'no answer', 'stopActivity did not answer within ' + FAIL.boundMs + ' ms')
+    assert.equal((await observe([A]))[A].status, 'running', 'harness: A is still busy')
+    assert.equal(out.value?.ok, false, 'after ' + (Date.now() - from) + ' ms: ' + json(out))
+    assert.equal(typeof out.value.code, 'string', json(out))
+    assert.ok(out.value.code.length > 0)
+  } finally { await call('release', { sessionId: A }) }
+  assert.ok(await until(async () => (await observe([A]))[A].status === D.idle, L00.budget.deliverMs, L00.budget.pollMs), 'A idles once released')
+  assert.deepEqual(await call('l06StopActivity', { taskId: taskA }), { value: { ok: true, taskId: taskA, sessionId: A, stopped: false } })
+})
+
 test('L06-C2 archiveTask: clears the task Session\'s generation-1 pending records and awaitingRequest continuation, leaves task B / generation 2 / main untouched, calls DSH archiveSession(sessionId, {stopActivity:true}), archives when listed, and an old wake replay cannot re-enqueue or restart A', OPTIONS, async (t) => {
   const { taskA, taskB, A, B } = await freshPair('c2')
   const baseA = (await observe([A]))[A]

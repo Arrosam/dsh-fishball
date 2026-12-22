@@ -18,8 +18,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import {
-  HARNESS, admitted, admittedAll, bootPs1w, connect, createTaskSession, epochOf, isTaskTarget, json, marker, messageEvent,
-  offerEvent, recordedWhere, recordsOf, requestId, resultEvent, turnsEnded, workerId, workerTarget,
+  HARNESS, admitted, admittedAll, bootPs1w, connect, createTaskSession, epochOf, isTaskTarget, json, marker, messageEvent, nameOf, observed,
+  offerEvent, recordedWhere, recordsOf, requestId, resultEvent, turnsEnded, waitTools, workerId, workerTarget,
 } from './ps1-worker/fixture.mjs'
 
 const TASK = Object.freeze({ A: 't_ps1w_stop_A', B: 't_ps1w_stop_B' })
@@ -104,4 +104,23 @@ test('PS1W-STOP-SYS-01 a stopped task: its workers\' permission, question, resul
     W.fake.box.requests.delete(wA)
     await W.h.call('ps1wTask', { taskId: TASK.A, stopped: false })
   }
+})
+
+test('RV-C4-DT the stopped Task\'s own calls on its worker: session_message and session_redirect are refused TASK_STOPPED, nothing sent; session_read, session_stop and session_release are sent; after the resume all five are', OPTIONS, async () => {
+  const names = [K1.TOOL.sessionMessage, K1.TOOL.sessionRedirect, K1.TOOL.sessionRead, K1.TOOL.sessionStop, K1.TOOL.sessionRelease]
+  await waitTools(W.h, W.A, names.map((raw) => nameOf(W.x, raw)), 'A\'s tools')
+  try {
+    for (const stopped of [true, false]) {
+      await W.h.call('ps1wTask', { taskId: TASK.A, stopped })
+      for (const raw of names) {
+        const sessionId = await worker(TASK.A, 'c4')
+        const args = { sessionId, ...([K1.TOOL.sessionMessage, K1.TOOL.sessionRedirect].includes(raw) ? { message: 'fbtest stopped', attachments: [] } : raw === K1.TOOL.sessionRead ? { maxMessages: 5, maxBytes: 4096 } : {}) }
+        const { result, calls } = await observed([W.fake], () => W.h.call('call', { sessionId: W.A, name: nameOf(W.x, raw), via: 'definition', args: { ...args, taskId: TASK.A } }))
+        const refused = stopped && names.indexOf(raw) < 2
+        assert.equal(result.value?.ok, !refused, raw + ' stopped ' + stopped + ': ' + json(result.value))
+        if (refused) assert.equal(result.value.code, 'TASK_STOPPED', raw)
+        assert.deepEqual(calls.filter((c) => c.name === raw).map((c) => c.args), refused ? [] : [args], raw + ' stopped ' + stopped)
+      }
+    }
+  } finally { await W.h.call('ps1wTask', { taskId: TASK.A, stopped: false }) }
 })

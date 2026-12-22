@@ -237,6 +237,7 @@ async function p3World(t, options = {}) {
           list: () => clone(liveCards),
           async onAnswer(answer) {
             calls.push(clone(answer))
+            if (providerOptions.fail !== undefined) throw Object.assign(new Error("fbtest: the provider refused"), { reason: providerOptions.fail })
             if (providerOptions.remove !== false) liveCards = liveCards.filter((card) => card.cardId !== answer.cardId)
           },
         },
@@ -1320,4 +1321,132 @@ test("P3-HR-2 bound task cards (taskId + projectId) and main cards still approve
   assert.equal(Object.hasOwn(offSent[0], HIGH_RISK.argument), false)
   assert.equal(Object.hasOwn(offSent[0].answer, HIGH_RISK.argument), false)
   assert.deepEqual(offSent[0].answer, { decision: "allow", risk: "high", reason: "FBTEST reason" })
+})
+
+// ==================================================================== RV-C9: a direct projected question
+// The formal review's #4 (2026-12-22): the owner's answer to an escalated request is the task's, so it is given to the
+// provider at once and never passes through the manager's lane. | card | lane | provider | : direct -> onAnswer now, no record;
+// not direct -> as before (P3-CARD-7).
+const DIRECT = Object.freeze({ source: "fbtest-c9-provider", refusal: "FBTEST that request is no longer open" })
+const directCard = (name, projectId, more = {}) => ({ cardId: "fbtest-c9-" + name, projectId, askedAt: 1, direct: true, question: { id: "c9-" + name, question: "FBTEST Delete " + name + "?", options: [{ label: "Yes" }, { label: "No" }] }, ...more })
+const c9World = (t, more = {}) => p3World(t, { projectOf: { [SESSION.projA]: PROJECT.A }, projectSessionOf: { [PROJECT.A]: SESSION.projA }, ...more })
+const yes = (card, custom) => [{ id: card.question.id, selected: ["Yes"], ...(custom === undefined ? {} : { custom }) }]
+const answerOf = (card, custom) => ({ cardId: card.cardId, questionId: card.question.id, selected: ["Yes"], ...(custom === undefined ? {} : { custom }) })
+function assertNoLane(w, where) {
+  assert.deepEqual(w.state.projectEnqueues, [], where + ": nothing on the Project's lane")
+  assert.deepEqual(w.state.taskEnqueues, [], where + ": nothing on a task's lane")
+  assert.deepEqual(w.queue.pending(), [], where + ": nothing on main's lane")
+}
+
+for (const [who, projectId, sessionOf] of [["a Project", PROJECT.A, () => SESSION.projA], ["Default Project", PROJECT.DEFAULT, (w) => w.state.main]]) {
+  test("RV-C9-DT " + who + "'s direct card: the owner's answer reaches provider.onAnswer at once, while the manager is busy (its lane admits nothing), with no record or wake on any lane; another card of the round stays open and is answered the same way", OPTIONS, async (t) => {
+    const w = await c9World(t)
+    const [one, two] = [directCard("one", projectId), directCard("two", projectId)]
+    const provider = await w.registerProvider(DIRECT.source, [], [one, two])
+    const first = await w.submitLane(sessionOf(w), one.cardId, yes(one, "FBTEST custom"), { settle: false, close: false })
+    assert.equal(first.result?.ok, true, json(first.result))
+    assert.deepEqual(provider.calls, [answerOf(one, "FBTEST custom")], "given at once, before any lane settled")
+    assertNoLane(w, "the first")
+    assert.equal(w.listed(one.cardId), null, "answered")
+    assert.ok(w.listed(two.cardId), "the other stays open")
+    const second = await w.submitLane(sessionOf(w), two.cardId, yes(two), { settle: false, close: false })
+    assert.equal(second.result?.ok, true, json(second.result))
+    assert.deepEqual(provider.calls, [answerOf(one, "FBTEST custom"), answerOf(two)])
+    assertNoLane(w, "the second")
+  })
+}
+
+test("RV-C9-ST a direct card whose Project's lane cannot take a record (archived): the answer still reaches the provider once", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  w.cardsOptions.enqueueForProject = async () => { throw Object.assign(new Error("fbtest: archived"), { code: "wake-unavailable" }) }
+  const card = directCard("archived", PROJECT.A)
+  const provider = await w.registerProvider(DIRECT.source, [], [card])
+  const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false, close: false })
+  assert.equal(result?.ok, true, json(result))
+  assert.deepEqual(provider.calls, [answerOf(card)])
+  assert.equal(w.listed(card.cardId), null)
+})
+
+test("RV-C9-ST a direct card beside the Project's own open ask_user card: the direct answer is given at once, the own card stays open and later goes through the Project's lane as before", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  const card = directCard("beside", PROJECT.A)
+  const provider = await w.registerProvider(DIRECT.source, [], [card])
+  const own = await w.askProject(SESSION.projA, PROJECT.A, [Q.one])
+  const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false, close: false })
+  assert.equal(result?.ok, true, json(result))
+  assert.deepEqual(provider.calls, [answerOf(card)])
+  assertNoLane(w, "the direct answer")
+  assert.ok(w.listed(own), "the own card stays open")
+  const later = await w.submitLane(SESSION.projA, own, [{ id: Q.one.id, selected: ["One"] }])
+  assert.equal(later.result?.ok, true, json(later.result))
+  assert.ok(w.state.projectEnqueues.length >= 1, "the own answer goes through the lane")
+  assert.equal(json(w.state.projectEnqueues).includes(card.cardId), false, "which never carries the direct one")
+  assert.equal(provider.calls.length, 1)
+})
+
+test("RV-C9-DT the provider refuses a direct answer: the owner gets it back with the reason, the card open and answerable again, no lane used", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  const card = directCard("refused", PROJECT.A)
+  const options = { fail: DIRECT.refusal, remove: false }
+  const provider = await w.registerProvider(DIRECT.source, [], [card], options)
+  const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card, "FBTEST words"), { settle: false, close: false })
+  assert.deepEqual(provider.calls, [answerOf(card, "FBTEST words")])
+  const listed = w.listed(card.cardId)
+  assert.ok(listed, "the card is back: " + json(result))
+  const shown = json([result, listed])
+  assert.ok(shown.includes(DIRECT.refusal), "with the reason: " + shown)
+  assert.ok(json(listed).includes("FBTEST words"), "with the owner's words: " + json(listed))
+  assertNoLane(w, "refused")
+  delete options.fail
+  const again = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false, close: false })
+  assert.equal(again.result?.ok, true, "answerable again: " + json(again.result))
+  assert.deepEqual(provider.calls.at(-1), answerOf(card))
+})
+
+test("RV-C9-ST the provider goes away between the frame and the answer: refused, nothing on a lane, nothing lost; back again, the same card is answered", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  const card = directCard("away", PROJECT.A)
+  const gone = await w.registerProvider(DIRECT.source, [], [card])
+  const body = w.answerBody(SESSION.projA, card.cardId, yes(card))
+  gone.dispose()
+  const refused = await w.questions.answer(body)
+  assert.equal(refused?.ok, false, json(refused))
+  assert.deepEqual(gone.calls, [])
+  assertNoLane(w, "unavailable")
+  const back = await w.registerProvider(DIRECT.source, [], [card])
+  assert.ok(w.listed(card.cardId), "nothing lost")
+  const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false, close: false })
+  assert.equal(result?.ok, true, json(result))
+  assert.deepEqual(back.calls, [answerOf(card)])
+})
+
+test("RV-C9-ST an exact retry of a direct submission answers the same and calls onAnswer once, also when both arrive together", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  const [one, two] = [directCard("retry", PROJECT.A), directCard("twice", PROJECT.A)]
+  const provider = await w.registerProvider(DIRECT.source, [], [one, two])
+  const body = w.answerBody(SESSION.projA, one.cardId, yes(one))
+  const first = await w.questions.answer(body)
+  assert.equal(first?.ok, true, json(first))
+  assert.deepEqual(await w.questions.answer(clone(body)), first, "the same answer")
+  const both = w.answerBody(SESSION.projA, two.cardId, yes(two))
+  const [a, b] = await Promise.all([w.questions.answer(both), w.questions.answer(clone(both))])
+  assert.equal(a?.ok, true, json(a))
+  assert.deepEqual(b, a)
+  assert.deepEqual(provider.calls, [answerOf(one), answerOf(two)], "one onAnswer each")
+})
+
+test("RV-C9-EP control: a projected card without direct (absent or false) still waits for its lane's admission before onAnswer", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  for (const more of [{ direct: undefined }, { direct: false }]) {
+    const card = directCard("lane" + String(more.direct), PROJECT.A, more)
+    const provider = await w.registerProvider(DIRECT.source + String(more.direct), [], [card])
+    const before = w.state.projectEnqueues.length
+    const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false })
+    assert.equal(result?.ok, true, json(result))
+    assert.equal(w.state.projectEnqueues.length, before + 1)
+    assert.deepEqual(provider.calls, [], "not before admission")
+    await w.settleLane(SESSION.projA)
+    assert.deepEqual(provider.calls, [answerOf(card)])
+    provider.dispose()
+  }
 })

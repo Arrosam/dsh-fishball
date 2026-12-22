@@ -58,7 +58,7 @@
  * `recover`; without it, `recover` enqueues every live `fishball` record as before.
  */
 import { MCP, REASON, STATE, TEXT } from '../../contracts/constants.js'
-import { LOG, WORK_ROUTE } from './constants.js'
+import { LOG, RETIRED_EPOCH, WORK_ROUTE } from './constants.js'
 import { codeOf } from './diagnostics.js'
 import { CONNECTOR_WAKE, laneKindOf, laneTaskOf, projectOwnerOf, taskOwnerOf, wakes, wakeInputOf } from './wake.js'
 
@@ -98,9 +98,11 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  * @param options.present - `(event) => ContentBlock[]`: the model-facing framing of one event (the
  *   bridge's untrusted block; owned by the wiring, not by this module).
  * @param options.live - `(source) => boolean`: whether an event's target epoch is current.
+ * @param options.now - the clock, epoch milliseconds.
+ * @param options.recheck - `() => void`: let the queue's driver look again at which of its items may be delivered.
  * @param options.logger - `{info, warn}` background log; never given payloads.
  */
-export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, live = () => true, logger }) {
+export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, live = () => true, now = Date.now, recheck = () => {}, logger }) {
   /**
    * Keys this run enqueued (or is enqueuing) and not settled for good, so one record is published
    * once even when the interception's recovery moves it here before `recover` reads the ledger.
@@ -294,7 +296,8 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
   }
 
   /** `eligible` of one ledger record (undefined: not eligible). */
-  const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key) && live(record.event.source)
+  const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key)
+    && (live(record.event.source) || record[RETIRED_EPOCH.field] !== undefined)
 
   /**
    * W03: whether an item may be shown in the lane `target` (the queue record's own target; none: no lane check): an
@@ -345,6 +348,11 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     if (!eligible(ref, target)) return undefined
     const record = ofRef(ref)
     handed.add(record.key)
+    if (record[RETIRED_EPOCH.field] !== undefined) return [...textBlock(RETIRED_EPOCH.note), ...presented(record)]
+    return presented(record)
+  }
+
+  function presented(record) {
     if (!wakes(record.event.type)) return textBlock(TEXT.silentSummary([TEXT.silentLine(record.event)]))
     try {
       return present(record.event)
@@ -382,7 +390,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     let owner
     try { owner = ownerOf(record.event) } catch { /* Not readable now: undecided, so it waits for the board like a new record. */ }
     const ownerless = owner === null || owner?.[WORK_ROUTE.detachedField] === true
-    if (ownerless || !live(record.event.source)) return finish(record.key, STATE.discarded, REASON.deliveryRetired)
+    if (ownerless || !(live(record.event.source) || record[RETIRED_EPOCH.field] !== undefined)) return finish(record.key, STATE.discarded, REASON.deliveryRetired)
     const moved = await ledger.move(record.key, (current) => current.state === STATE.fishball, (current) => ({
       [WORK_ROUTE.field]: owner, [WORK_ROUTE.rerouteField]: (current[WORK_ROUTE.rerouteField] ?? 0) + 1,
     }))
@@ -411,7 +419,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
       holdAdmitted()
       const keys = []
       for (const record of ledger.inOrder([STATE.fishball])) {
-        if (!live(record.event.source) || published.has(record.key)) continue
+        if (!eligibleRecord(record) || published.has(record.key)) continue
         claim(record)
         keys.push(record.key)
       }
@@ -469,15 +477,23 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
       await Promise.all(writes)
     },
     /**
-     * MULTI-1: a target epoch was retired. Its records stop being eligible at once (`eligible`
-     * reads `live`) and stay in the ledger as history; this run forgets the ones not handed.
-     * One already handed is left to its own outcome. Sends nothing.
+     * MULTI-1: a target epoch was retired (the DSH's address changed, or the target was removed). What was accepted under
+     * it and not taken in yet still goes to the lane it is for, marked as information that can no longer be answered
+     * (`RETIRED_EPOCH`), and settles there like any item; otherwise a report would vanish and its record stay open for
+     * good. The mark is durable, so a restart delivers it too. Sends nothing.
      */
-    retire(retired) {
-      for (const key of published) {
-        const record = ledger.get(key)
-        if (record !== undefined && !handed.has(key) && retired(record.event.source)) forget(record)
+    async retire(retired) {
+      // An unrouted record this run never published is older history (it was never anyone's), so it stays that.
+      const waiting = ledger.inOrder([STATE.fishball]).filter((record) => retired(record.event.source) && (published.has(record.key) || routed(record)))
+      for (const { key } of waiting) {
+        await ledger.move(key, (current) => current.state === STATE.fishball, () => ({ [RETIRED_EPOCH.field]: now() }))
+          .catch((error) => logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error)))
       }
+      if (closed || waiting.length === 0) return
+      const unclaimed = waiting.map(({ key }) => ledger.get(key)).filter((record) => !published.has(record.key) && eligibleRecord(record))
+      unclaimed.forEach(claim)
+      await flush(unclaimed.map(({ key }) => key))
+      recheck()
     },
     /** Stop publishing before the ledger's owner closes it; nothing more becomes eligible. */
     close() { closed = true },
