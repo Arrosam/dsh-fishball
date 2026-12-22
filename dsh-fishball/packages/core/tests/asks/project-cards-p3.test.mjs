@@ -237,6 +237,7 @@ async function p3World(t, options = {}) {
           list: () => clone(liveCards),
           async onAnswer(answer) {
             calls.push(clone(answer))
+            await providerOptions.during?.(answer)
             if (providerOptions.fail !== undefined) throw Object.assign(new Error("fbtest: the provider refused"), { reason: providerOptions.fail })
             if (providerOptions.remove !== false) liveCards = liveCards.filter((card) => card.cardId !== answer.cardId)
           },
@@ -1359,6 +1360,8 @@ for (const [who, projectId, sessionOf] of [["a Project", PROJECT.A, () => SESSIO
 test("RV-C9-ST a direct card whose Project's lane cannot take a record (archived): the answer still reaches the provider once", OPTIONS, async (t) => {
   const w = await c9World(t)
   w.cardsOptions.enqueueForProject = async () => { throw Object.assign(new Error("fbtest: archived"), { code: "wake-unavailable" }) }
+  // The cards module takes its ports when it is made.
+  await w.restart()
   const card = directCard("archived", PROJECT.A)
   const provider = await w.registerProvider(DIRECT.source, [], [card])
   const { result } = await w.submitLane(SESSION.projA, card.cardId, yes(card), { settle: false, close: false })
@@ -1444,7 +1447,26 @@ test("RV-C9-EP a direct answer with attachments is invalid-arguments: no onAnswe
   assert.deepEqual([result?.ok, result?.code], [false, "invalid-arguments"], json(result))
   assert.deepEqual(provider.calls, [])
   assert.deepEqual(w.entries(), before, "nothing written")
+  assert.deepEqual(w.state.admitCalls, [], "refused before any file is stored (MUT C03)")
   assertNoLane(w, "attachments")
+  assert.ok(w.listed(card.cardId))
+})
+
+test("C04-ST a card that becomes direct while the owner's file is being stored: refused as files-not-taken, no onAnswer, nothing written, the card still open", OPTIONS, async (t) => {
+  const w = await c9World(t)
+  const card = directCard("turns-direct", PROJECT.A, { direct: false })
+  const provider = await w.registerProvider(DIRECT.source, [], [card])
+  const before = w.entries()
+  const body = w.answerBody(SESSION.projA, card.cardId, yes(card), { attachments: [PNG] })
+  const admit = w.cardsOptions.admitAttachments
+  w.cardsOptions.admitAttachments = async (...args) => { const out = await admit(...args); provider.setCards([{ ...card, direct: true }]); return out }
+  // The cards module takes its ports when it is made.
+  await w.restart()
+  const result = await w.questions.answer(body)
+  assert.equal(w.state.admitCalls.length, 1, "harness: it changed during the upload")
+  assert.deepEqual([result?.ok, result?.code, result?.reason], [false, "invalid-arguments", "files-not-taken"], json(result))
+  assert.deepEqual(provider.calls, [])
+  assert.deepEqual(w.entries(), before, "nothing written")
   assert.ok(w.listed(card.cardId))
 })
 
@@ -1538,3 +1560,29 @@ test("RV2-R2-ST a Task's deck beside a direct card in main's: each answer says w
   assert.notEqual(roundOf(w, SESSION.taskA), first.body.deckId, "a new round")
   await answersTruly(w, SESSION.taskA, later, [{ id: HIGH_RISK.id, selected: ["Approve"] }], "the Task's later card")
 })
+
+// ==================================================================== C-R8: a card that comes while a direct answer is delivered
+for (const [name, arrives] of [["a new card of that session appears", true], ["control: none does", false]]) {
+  test("C-R8-ST held answers, then the last direct card; while its provider takes the answer " + name + ": closed:" + !arrives + ", the same to an exact retry, also after a restart" + (arrives ? "; the new card is in the round that goes on and is answered" : "; the held answer went with the close"), OPTIONS, async (t) => {
+    const w = await c9World(t)
+    const [first, late] = [directCard("racing", PROJECT.A), directCard("racing-late", PROJECT.A, { askedAt: 2 })]
+    const newcomer = await w.registerProvider(DIRECT.source + "-late", [], [])
+    const provider = await w.registerProvider(DIRECT.source, [], [first], { during: () => { if (arrives) newcomer.setCards([late]) } })
+    const own = await w.askProject(SESSION.projA, PROJECT.A, [Q.one])
+    assert.equal((await w.submitLane(SESSION.projA, own, [{ id: Q.one.id, selected: ["One"] }], { settle: false, close: false })).result.closed, false, "held")
+    const { result, body } = await w.submitLane(SESSION.projA, first.cardId, yes(first), { settle: false, close: false })
+    assert.deepEqual([result.ok, result.closed], [true, !arrives], json(result))
+    assert.deepEqual(await w.questions.answer(clone(body)), result, "an exact retry")
+    await w.restart()
+    assert.deepEqual(await w.questions.answer(clone(body)), result, "an exact retry after a restart")
+    assert.equal(provider.calls.length, 1, "delivered once")
+    if (arrives) {
+      assert.equal(roundOf(w, SESSION.projA), body.deckId, "the round goes on")
+      const next = await w.submitLane(SESSION.projA, late.cardId, yes(late), { settle: false, close: false })
+      assert.deepEqual([next.result.ok, next.result.closed], [true, true], "the new card is answered and ends the round: " + json(next.result))
+      assert.equal(newcomer.calls.length, 1)
+    }
+    await w.settleLane(SESSION.projA)
+    assert.ok(w.stored(own).value.answeredIds?.length > 0, "the held answer went with the close")
+  })
+}

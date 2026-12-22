@@ -36,7 +36,7 @@ export function ops(input) {
   const instance = () => ctx.get(CORE_WORLD.services.instance)
   const state = {
     log: [], tasks: new Map(), projects: new Map(), work: [], bindings: 0, withdraw: null,
-    script: { check: [], attach: [], work: [] }, options: { omit: [], throws: [] }, attachHold: null,
+    script: { check: [], attach: [], work: [] }, options: { omit: [], throws: [] }, attachHold: null, turnEnds: [],
   }
   const record = (method, args) => state.log.push({ method, args: clone(args), at: Date.now() })
 
@@ -135,6 +135,12 @@ export function ops(input) {
         Object.assign(row, { bound: true, status: W.project.status.active, handoff: { ...row.handoff, state: W.project.handoff.admitted } })
         return { ok: true, settled: true }
       },
+      async projectWaiting(args) {
+        record(W.method.projectWaiting, args)
+        const failure = state.script.waiting?.shift()
+        if (failure === 'throws') throw new Error(W.failure)
+        return failure ?? { ok: true, revision: 1 }
+      },
       projectSessionIdFor: (projectId) => sessionOfProject(projectId),
       projectIdForSession: read(W.method.projectIdForSession, (sessionId) => {
         for (const [projectId, row] of state.projects) if (row.sessionId === sessionId) return projectId
@@ -183,6 +189,28 @@ export function ops(input) {
       return true
     },
     ps1wProject({ projectId, ...change }) { const row = state.projects.get(projectId); if (!row) return false; Object.assign(row, change); return true },
+    /** A Project whose session does not run, as the board answers it: `never` started, start-`failed` or still `starting`. */
+    ps1wUnstarted({ projectId, how }) {
+      const base = { projectId, parent: null, bound: false }
+      state.projects.set(projectId, how === 'never' ? { ...base, sessionId: null, status: null, handoff: null, messageId: '' } : {
+        ...base, sessionId: 'session-fishball-project-' + projectId, messageId: W.project.briefPrefix + projectId,
+        ...(how === 'failed' ? { status: 'start-failed', handoff: { requestId: 'fbtest-ps1w-req-' + projectId, state: 'failed', lastError: 'QUOTA' } }
+          : { status: W.project.status.starting, handoff: { requestId: 'fbtest-ps1w-req-' + projectId, state: W.project.handoff.reserved } }),
+      })
+      return true
+    },
+    ps1wScriptWaiting({ answers }) { state.script.waiting = answers; return true },
+    /** Records every turn end core tells the board of, a task's and a Project's; ps1wTurnEnds answers them. */
+    async ps1wWatchTurnEnds() {
+      const { boardQueue } = (await board()).instance
+      const note = (fact) => { state.turnEnds.push(clone(fact)) }
+      await boardQueue.onTaskTurnEnd(note)
+      await boardQueue.onProjectTurnEnd(note)
+      return true
+    },
+    ps1wTurnEnds: ({ sessionId }) => state.turnEnds.filter((fact) => fact.sessionId === sessionId),
+    /** Ends the running turn of a Session with a cancel of `kind`. */
+    ps1wCancel({ sessionId, kind }) { ctx.agents.get(sessionId).cancel({ kind }); input.model.holds?.get(sessionId)?.(); input.model.holds?.delete(sessionId); return true },
     /** A work binding as the board holds it ({taskId, stepId?, targetId, endpointEpoch, sessionId}); answers its bindingId. */
     ps1wSeed({ binding }) { return seed(binding) },
     ps1wDetach({ bindingId }) { const b = state.work.find((x) => x.bindingId === bindingId); if (b) Object.assign(b, { active: false, endedAt: Date.now(), order: ++state.bindings }); return Boolean(b) },

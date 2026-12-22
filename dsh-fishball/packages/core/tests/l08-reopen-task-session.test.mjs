@@ -604,3 +604,29 @@ test('L08-C6 EP/BVA/DT: non-board callers, missing/blank ids or an invalid gener
   assert.equal(await callsMark(task.sessionId), callsBefore, 'closing refusal made no model request')
   await call('l08SetStanding', { taskId: task.taskId, closing: false })
 })
+
+// ================================================================================ C-R4: a Session whose old turn never ends
+// The review of f08cff6b0: a reopen waited for that turn without a bound, and every other task's reopen waited behind it.
+test('C-R4-ST reopening a task whose old turn does not end is refused task-reopen-still-running after 30 s; another task\'s reopen behind it then succeeds; once the old turn ended the first one reopens under its own Session, the only one', OPTIONS, async () => {
+  const [stuck, other] = [await newTask('stuck'), await newTask('behind')]
+  await closeTask(other)
+  await call('startTurn', { sessionId: stuck.sessionId, holdAt: 1, text: marker('stuck-turn') })
+  assert.ok(await until(() => call('held', { sessionId: stuck.sessionId }), B.applyMs, 100), 'harness: the old turn is held')
+  const sessions = await call('sessions')
+  await call('l08SetStanding', { taskId: stuck.taskId, open: false, generation: L08_CORE.generation.first, closing: false })
+  const from = Date.now()
+  const refused = await Promise.race([call('l08Reopen', { taskId: stuck.taskId, sessionId: stuck.sessionId, generation: L08_CORE.generation.first }), new Promise((resolve) => setTimeout(resolve, 60_000, 'no answer'))])
+  const seconds = (Date.now() - from) / 1000
+  try {
+    assert.notEqual(refused, 'no answer', 'the reopen did not answer within 60 s')
+    assert.equal((refused.value ?? refused.error)?.code, 'task-reopen-still-running', json(refused))
+    assert.ok(seconds >= 28 && seconds <= 40, 'after about 30 s: ' + seconds)
+    assert.equal(await call('held', { sessionId: stuck.sessionId }), true, 'harness: the old turn still runs')
+    await reopenOk(other)
+  } finally { await call('release', { sessionId: stuck.sessionId }) }
+  let last
+  assert.ok(await until(async () => { last = await call('l08Reopen', { taskId: stuck.taskId, sessionId: stuck.sessionId, generation: L08_CORE.generation.first }); return last.value?.ok === true }, B.applyMs, 500), 'reopens once the old turn ended: ' + json(last))
+  assert.deepEqual([last.value.sessionId, last.value.generation], [stuck.sessionId, L08_CORE.generation.first + 1])
+  assert.equal(await call('l08Live', { sessionId: stuck.sessionId }), true)
+  assert.deepEqual((await call('sessions')).filter((id) => !sessions.includes(id) && id !== other.sessionId), [], 'no other Session was made')
+})

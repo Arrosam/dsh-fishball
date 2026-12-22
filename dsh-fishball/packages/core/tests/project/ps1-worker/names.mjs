@@ -5,7 +5,7 @@ export const PS1W_WORLD = Object.freeze({
   defaultProject: 'p_default',
   /** The board stand-in's methods core calls; every call is logged in order with its arguments and time. */
   method: Object.freeze({
-    check: 'check', attach: 'attach', workSession: 'workSession', workOwner: 'workOwner', lastWork: 'lastWork', ownerContinued: 'ownerContinued',
+    check: 'check', attach: 'attach', workSession: 'workSession', workOwner: 'workOwner', lastWork: 'lastWork', ownerContinued: 'ownerContinued', projectWaiting: 'projectWaiting',
     projectIdForSession: 'projectIdForSession', taskProjectId: 'taskProjectId', taskStanding: 'taskStanding', lookup: 'taskIdForSession',
   }),
   /** The port calls that are work (a refusal must come before any of them). */

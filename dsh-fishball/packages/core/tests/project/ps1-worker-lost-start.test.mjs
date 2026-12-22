@@ -22,8 +22,11 @@
  * restarted / handed over).
  */
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { after, before, test } from 'node:test'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { importBound } from 'fishball-test-helpers/bind'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { HARNESS, PS1W_WORLD as PS, json, marker, messageEvent, nameOf, observed, offerEvent, recordedWhere, requestId, waitTools, workerId } from './ps1-worker/fixture.mjs'
@@ -207,15 +210,18 @@ test('RV-T2-ST an uncertain session: main\'s approval, question and prompt answe
   await sentByMain(target, RAW.sessionRelease, argsFor(RAW.sessionRelease, worker), 'handed over')
 })
 
-test('RV-T2-DT main orders a session that raised no event: its listed title equals an open lost start\'s -> refused as not known whose, nothing sent; another title, or that title on a target without a lost start -> sent', OPTIONS, async () => {
+test('RV-T2-DT main orders a session that raised no event: its listed title equals an open lost start\'s -> refused as not known whose, nothing sent; another title, or that title on a target without a lost start, or with a Default task\'s only (MUT C14) -> sent', OPTIONS, async () => {
   const [target, calm] = [await w.target('silent'), await w.target('calm')]
   const { worker, title } = await lostStart(await w.led('t2s'), target)
+  const ofDefault = await w.target('silentdefault')
+  const main = await lostStart(await w.led('t2sd', PS.defaultProject), ofDefault)
   for (const raw of ORDERS) {
     const { value, sent } = await mainCall(target, raw, argsFor(raw, worker))
     assert.deepEqual([value.ok, sent], [false, []], raw + ': ' + json(value))
     assert.match(json(value), NOT_KNOWN, raw + ': ' + json(value))
     await sentByMain(target, raw, argsFor(raw, stranger(target, 'fbtest another silent one')), 'another title')
     await sentByMain(calm, raw, argsFor(raw, stranger(calm, title)), 'no lost start there')
+    await sentByMain(ofDefault, raw, argsFor(raw, main.worker), 'a Default task\'s lost start')
   }
 })
 
@@ -313,4 +319,190 @@ test('RV2-N9-DT a Default task\'s lost start locks nothing: main answers and mes
     await sentByMain(target, RAW.approvalAnswer, argsFor(RAW.approvalAnswer, sessionId, request), name)
     await sentByMain(target, RAW.sessionMessage, argsFor(RAW.sessionMessage, sessionId), name)
   }
+})
+
+// ------------------------------------------------------------------------------------------- C-R1, C11 (the review of f08cff6b0)
+// Time passes by core's own clock: a start is lost with that clock set back, so it is that old once a restart sets it right.
+
+const clockAt = (minutes) => w.h.call('ps1wClock', { aheadMs: minutes * MINUTE })
+/** The stored starts file of this home as text ('' when there is none). */
+function storedStarts(home = w.h.home) {
+  const file = startsFile(home)
+  return file === undefined ? '' : fs.readFileSync(file, 'utf8')
+}
+function startsFile(home) {
+  const found = fs.readdirSync(home, { recursive: true }).map(String).find((file) => path.basename(file) === 'fishball_core_starts.json')
+  return found === undefined ? undefined : path.join(home, found)
+}
+/** A new request of `sessionId` is main's, and main answers it. */
+async function mainAnswers(target, sessionId, title, where) {
+  const request = requestId('r1')
+  await lands(target, offer(target, sessionId, title, request), w.on.main, where)
+  await sentByMain(target, RAW.approvalAnswer, argsFor(RAW.approvalAnswer, sessionId, request), where)
+}
+
+test('C-R1-ST an unmatched start lost an hour ago, then a restart: the session main managed before it is still main\'s (answer and message sent), and so is one first seen after it', OPTIONS, async () => {
+  const target = await w.target('hour')
+  const managed = stranger(target, 'fbtest managed by main')
+  try {
+    await clockAt(-60)
+    await lostStart(await w.led('hour'), target)
+    await clockAt(-40)
+    await mainAnswers(target, managed, 'fbtest managed by main', 'before the restart')
+  } finally { await clockAt(0) }
+  await w.restart()
+  await reconnected(target)
+  await mainAnswers(target, managed, 'fbtest managed by main', 'the same session after the restart')
+  await sentByMain(target, RAW.sessionMessage, argsFor(RAW.sessionMessage, managed), 'the same session after the restart')
+  await mainAnswers(target, stranger(target, 'fbtest new after it'), 'fbtest new after it', 'a new session')
+})
+
+test('C-R1-BVA a restart 4 minutes after the lost start keeps the other six: at 9 minutes a new session is uncertain to main, at 11 it is main\'s', OPTIONS, async () => {
+  const target = await w.target('rest')
+  try {
+    await clockAt(-4)
+    await lostStart(await w.led('rest'), target)
+  } finally { await clockAt(0) }
+  await w.restart()
+  await reconnected(target)
+  try {
+    await clockAt(5)
+    const near = stranger(target, 'fbtest nine')
+    const request = requestId('r1')
+    await lands(target, offer(target, near, 'fbtest nine', request), w.on.main, '9 minutes')
+    await unknownToMain(target, near, { [RAW.approvalAnswer]: request }, '9 minutes')
+    await clockAt(7)
+    await mainAnswers(target, stranger(target, 'fbtest eleven'), 'fbtest eleven', '11 minutes')
+  } finally { await clockAt(0) }
+})
+
+test('C-R1-ST an unmatched start older than the ledger\'s retention is gone from the stored table after a restart, and its title claims nothing; a younger one stays', OPTIONS, async () => {
+  const { LEDGER } = await import('fishball-core/contracts')
+  const target = await w.target('retention')
+  const days = LEDGER.finishedRetentionMs / (24 * 60 * MINUTE)
+  assert.ok(days >= 1, 'harness: the retention in days: ' + days)
+  const old = []
+  try {
+    for (const [name, ago] of [['past', days + 1], ['within', days - 1]]) {
+      await clockAt(-ago * 24 * 60)
+      old.push(await lostStart(await w.led('keep' + name), target))
+    }
+  } finally { await clockAt(0) }
+  const [past, within] = old
+  for (const { title } of old) assert.ok(storedStarts().includes(title), 'harness: stored: ' + title)
+  await w.restart()
+  await reconnected(target)
+  assert.ok(await until(() => !storedStarts().includes(past.title), HARNESS.budget.routeMs, HARNESS.budget.pollMs), 'the old one is cleaned up')
+  assert.ok(storedStarts().includes(within.title), 'the younger one stays')
+  await lands(target, offer(target, past.worker, past.title), w.on.main, 'past the retention')
+  await lands(target, offer(target, within.worker, within.title), w.on.P, 'within it')
+})
+
+test('C11-ST a start whose answer came leaves nothing behind: its title is not stored; after a restart another session with that title is main\'s and main answers it, and no new session is uncertain', OPTIONS, async () => {
+  const target = await w.target('answered')
+  const task = await w.led('answered')
+  const title = marker('answered')
+  const name = nameOf(target.view, RAW.sessionStart)
+  await waitTools(w.h, task.sessionId, [name], 'the start tool')
+  const out = await w.h.call('call', { sessionId: task.sessionId, name, via: 'definition', args: { folder: '/tmp/fbtest-lost', title, message: 'fbtest-lost', attachments: [], taskId: task.taskId } })
+  assert.equal(out.value?.ok, true, 'harness: the start is answered: ' + json(out))
+  assert.ok(await until(() => !storedStarts().includes(title), HARNESS.budget.routeMs, HARNESS.budget.pollMs), 'not stored')
+  await w.restart()
+  await reconnected(target)
+  await mainAnswers(target, stranger(target, title), title, 'the same title')
+  await mainAnswers(target, stranger(target, 'fbtest unrelated'), 'fbtest unrelated', 'another title')
+})
+
+// ------------------------------------------------------------------------------------------- C-R7
+
+/** Main's allow of `request` is refused, nothing sent. */
+async function refusedToMain(target, sessionId, request, where) {
+  const { value, sent } = await mainCall(target, RAW.approvalAnswer, argsFor(RAW.approvalAnswer, sessionId, request))
+  assert.deepEqual([value.code, sent], ['forbidden', []], where + ': ' + json(value))
+}
+
+for (const [name, spoke] of [['before its worker ever spoke', false], ['after its first request was the Project\'s, never attached', true]]) {
+  test('C-R7-ST a DSH removed and added again after a lost start, ' + name + ': under the new target id the session with the exact title is still the Project\'s, main gets no record and may not answer; the owner\'s handover there makes it main\'s', OPTIONS, async () => {
+    const target = await w.target('again' + spoke)
+    const { worker, title } = await lostStart(await w.led('again' + spoke), target)
+    if (spoke) await lands(target, offer(target, worker, title), w.on.P, 'under the old target')
+    const again = await w.readd(target.fake, target.view)
+    const request = requestId('r7')
+    const events = [await lands(again, offer(again, worker, title, request), w.on.P, 'under the new target'), await lands(again, report(again, worker), w.on.P, 'a later event')]
+    await w.never(events.map((event) => event.eventId), 'main')
+    await refusedToMain(again, worker, request, 'under the new target')
+    await lands(again, handoverEvent(again.fake, worker), w.on.main, 'the handover')
+    await mainAnswers(again, worker, title, 'after the handover')
+  })
+}
+
+test('C-R7-DT two DSHs that are both listed are never mixed: a lost start on the first, unmatched or already claimed, gives the second one\'s session of that title, or of that very id, to main, who answers it', OPTIONS, async () => {
+  const [first, second] = [await w.target('listedone'), await w.target('listedtwo')]
+  const open = await lostStart(await w.led('listedopen'), first)
+  await mainAnswers(second, stranger(second, open.title), open.title, 'unmatched, that title')
+  await lands(first, offer(first, open.worker, open.title), w.on.P, 'claimed on the first')
+  second.fake.box.workers.add(open.worker)
+  second.fake.box.titles.set(open.worker, open.title)
+  await mainAnswers(second, open.worker, open.title, 'claimed, that id and title')
+  await lands(first, report(first, open.worker), w.on.P, 'the first keeps its own')
+})
+
+// ------------------------------------------------------------------------------------------- C-R9
+
+test('C-R9-ST one malformed record among the stored starts: core starts, the good one is still claimed, exactly one log line names the bad one, whose content is not lost (in place or set aside)', OPTIONS, async (t) => {
+  const own = await lanesWorld('ps1w_badstart')
+  t.after(() => own.stop().catch(() => {}))
+  const shared = w
+  w = own
+  try {
+    const target = await w.target('bad')
+    const { worker, title } = await lostStart(await w.led('bad'), target)
+    const { home } = w.h
+    const [key, mark] = ['fbtest-bad-start', 'fbtest-bad-content']
+    await w.restart(() => {
+      const file = startsFile(home)
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+      assert.equal(Object.keys(stored.tables.starts).length, 1, 'harness: one good record')
+      stored.tables.starts[key] = { [mark]: true }
+      fs.writeFileSync(file, JSON.stringify(stored))
+    })
+    await reconnected(target)
+    assert.ok(await until(async () => json(await w.h.call('logs', {})).includes(key), HARNESS.budget.routeMs, HARNESS.budget.pollMs), 'a log line names it')
+    const named = (await w.h.call('logs', {})).filter((line) => String(line.text ?? json(line)).includes(key))
+    assert.equal(named.length, 1, 'one log line names it: ' + json(named))
+    const kept = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.includes('fishball_core_starts')).some((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8').includes(mark))
+    assert.ok(kept, 'its content is not lost')
+    await lands(target, offer(target, worker, title), w.on.P, 'the good one')
+  } finally { w = shared }
+})
+
+test('C-R1-BVA at most STARTS.kept unmatched starts, the oldest dropped first, stored ones too: 100 stored are all kept over a restart, of 101 the oldest goes; live, one more start drops the oldest', async () => {
+  const root = path.join(import.meta.dirname, '..', '..', 'src', 'events')
+  const { createStarts } = await importBound(path.join(root, 'starts.js'))
+  const { STARTS } = await importBound(path.join(root, 'constants.js'))
+  assert.ok(Number.isSafeInteger(STARTS.kept) && STARTS.kept > 0, 'STARTS.kept')
+  const source = { targetId: 'fbtest-t', endpointEpoch: 'fbtest-e' }
+  const now = () => 10_000_000
+  const storeOf = (count) => {
+    const rows = new Map(Array.from({ length: count }, (_, i) => ['s' + i, { targetId: source.targetId, taskId: 'task' + i, title: 'title ' + i, startedAt: now() - (count - i) * 1_000 }]))
+    return { rows, all: () => [...rows].map(([id, start]) => ({ id, ...start })), record: async (id, start) => { rows.set(id, start) }, forget: async (id) => { rows.delete(id) } }
+  }
+  const claimed = (starts, i) => starts.lostTask(source, 'worker' + i, 'title ' + i, () => false)?.task?.taskId
+  const make = (store) => createStarts({ settled() {}, titles: async () => new Map(), store, now })
+  const full = storeOf(STARTS.kept)
+  const atLimit = make(full)
+  assert.equal(full.rows.size, STARTS.kept)
+  assert.equal(claimed(atLimit, 0), 'task0', 'at the limit the oldest is kept')
+  const over = storeOf(STARTS.kept + 1)
+  const past = make(over)
+  await Promise.resolve()
+  assert.deepEqual([over.rows.size, over.rows.has('s0')], [STARTS.kept, false], 'past it the oldest is gone from the store')
+  assert.equal(claimed(past, 0), undefined)
+  assert.equal(claimed(past, 1), 'task1')
+  const live = storeOf(STARTS.kept)
+  const running = make(live)
+  for (const n of ['a', 'b']) running.begin(source, 'live-' + n, 'live ' + n)({ answerLost: true })
+  await Promise.resolve()
+  assert.equal(live.rows.has('s0'), false, 'live: the oldest is dropped once more start')
+  assert.equal(running.lostTask(source, 'worker-live', 'live b', () => false)?.task?.taskId, 'live-b', 'the newest is kept')
 })

@@ -10,11 +10,15 @@ import { ops as w03Ops } from '../../w03/world.mjs'
 
 export { prepare, ready } from '../../w03/world.mjs'
 
-const BOARD_FILE = '**/fishball_task_scopes_v4.json'
+export const BOARD_FILE = '**/fishball_task_scopes_v4.json'
 const textOf = (content) => (Array.isArray(content) ? content.map((block) => block?.text ?? '').join('\n') : '')
 
 export function ops(input) {
   const { ctx, world, model } = input
+  /** While set, every model request of a Project session fails with this code. */
+  let projectFailure = null
+  const respond = model.respond.bind(model)
+  model.respond = (options) => (projectFailure !== null && String(options.sessionId).startsWith('session-fishball-project-') ? [{ fail: projectFailure }] : respond(options))
   return {
     ...w03Ops(input),
     /** The stored board document; null while it is being written. */
@@ -32,6 +36,7 @@ export function ops(input) {
         messages: events.filter((e) => e.type === 'user/message').map((e) => ({ text: textOf(e.data?.content), wakes: decodeWakeSource(e.data).map((item) => item.class) })),
       }
     },
+    oaFailProjects({ code }) { projectFailure = code; return true },
     oaHeld: ({ sessionId }) => typeof model.holds?.get(sessionId) === 'function',
     oaRelease({ sessionId }) { const resolve = model.holds?.get(sessionId); model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
   }

@@ -184,3 +184,27 @@ deckCase('DECK-ATTACH-ST-04', 'draft edited meanwhile', 'UI-5: text and an image
   assert.deepEqual(await x.d.setDrafts(), [], 'the edited draft was cleared')
   assert.equal((await x.d.input()).draft, 'FBTEST typed meanwhile')
 })
+
+// ============================================================================ C-R5: an answer that takes no files
+/** Core refuses a direct answer with files: `reason: 'files-not-taken'` beside the code (the review of f08cff6b0, R5). */
+const NOT_TAKEN = Object.freeze({ status: 400, json: { ok: false, code: 'invalid-arguments', reason: 'files-not-taken' } })
+const SAYS = Object.freeze({
+  en: [/\bfiles?\b[^.]*\bcannot be sent\b/i, /\btext only\b/i, /\btask\W+s own view\b/i],
+  zh: [/不能带附件/, /只发送文字/, /任务自己的页面/],
+})
+for (const [lang, words] of Object.entries(SAYS)) {
+  deckCase('C-R5-DT-01', lang, 'text and a file sent, refused as files-not-taken → the card is back in front and says that files cannot be sent with this answer, to send text only or to add them in the task\'s own view; draft and file stay; the file removed, the text alone is accepted', async (t) => {
+    const x = await attachedWith(t, { list: [ATT.file], lang })
+    await x.d.reply(NOT_TAKEN)
+    await x.d.enter()
+    const s = await until(x.d, (y) => y.deck?.front?.key === entryKey(x.card) && (y.deck?.front?.refused ?? []).length > 0)
+    assert.equal(s.deck.front.refused.length, 1, 'one refusal line')
+    for (const word of words) assert.match(show(s.deck.front.refused[0]), word)
+    await assertNoneLeft(x.d, [ATT.file.id], lang)
+    assert.equal((await x.d.input()).draft, ATT.words, 'the draft is kept')
+    await x.d.setAttachments([])
+    await x.d.reply({ status: 200, json: { ok: true } })
+    await x.d.enter()
+    await assertPosts(x.d, [answerBody(x.card, x.q, [], ATT.words, [ATT.file.part]), answerBody(x.card, x.q, [], ATT.words)], lang)
+  })
+}

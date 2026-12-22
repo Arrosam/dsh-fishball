@@ -1,0 +1,117 @@
+/**
+ * PS1-WORKER round 5 (the lead, 2026-12-23) with the real core and the real board (./owner-answer/harness.mjs), black box:
+ * - A a request of a worker whose task's Project was never started (a Project of 1.3.1): main hears once that the Project must be
+ *   started, never what was asked, and may not answer it; main starts the Project with a brief and the request reaches it;
+ * - B a new Project whose first turn fails in a model error is a failed start: main hears it once and a restart runs nothing;
+ *   the owner's or main's retry runs the same session on with its brief once in its history; a completed turn makes it active.
+ * Techniques: state transitions (never started -> told -> started -> delivered; failed -> restarted -> retried), DT (who retries).
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { after, before, test } from 'node:test'
+import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { connected, json, nameOf, offerEvent, requestId, workerTarget, connect } from './ps1-worker/fixture.mjs'
+import { BUDGET, board, boot, call, carrying, createProject, history, idle, next, quiet, restart, sleep, taskOf, when } from './owner-answer/harness.mjs'
+
+const OPTIONS = Object.freeze({ timeout: 400_000 })
+const START_ROUTE = '/api/fishball-taskboard/project/start'
+const CODE = 'QUOTA'
+const brief = () => ({ goal: next('goal'), criteria: 'fbtest criteria', background: 'fbtest background' })
+let h
+let main
+let fake
+let target
+before(async () => {
+  ({ h, main } = await boot({ taskSessions: false }))
+  fake = await workerTarget('fbtest-project-start')
+  target = await connect(h, fake)
+}, OPTIONS)
+after(async () => { await h?.stop(); await fake?.stop().catch(() => {}) })
+
+const projectOf = async (id) => (await board()).projects.find((project) => project.id === id)
+/** Main's waking messages that name the Project; its live board context is none. */
+const heard = async (id) => (await carrying(main, id)).filter((message) => message.wakes.length > 0 && !message.text.includes('Task Board snapshot'))
+async function heardOnce(id, where) {
+  await when(async () => (await heard(id)).length > 0, where + ': main hears it')
+  await sleep(BUDGET.quietMs)
+  await idle(main)
+  const messages = await heard(id)
+  assert.equal(messages.length, 1, where + ': once: ' + json(messages))
+  return messages[0].text
+}
+
+test('RV5-A-REAL a permission request under a never started Project: main hears once that this Project must be started, without a word of the request; its allow is refused, nothing sent; main starts it with a brief and the request is delivered to the Project\'s session once', OPTIONS, async () => {
+  const project = await createProject()
+  const { created: [{ id: taskId }] } = await call(project.session, 'taskboard_add', { tasks: [{ title: next('task'), ...brief() }] })
+  const worker = 'fbtest-worker-' + next('w').replace(/\W+/g, '-')
+  fake.box.workers.add(worker)
+  await call(project.session, 'taskboard_attach', { taskId, sessionId: worker, target: target.targetId })
+  await quiet(main, project.session)
+  // The Project as 1.3.1 left it: it has no session, brief or start.
+  ;({ h, main } = await restart(async (home) => {
+    const [file] = await Array.fromAsync(fs.promises.glob('**/fishball_task_scopes_v4.json', { cwd: home }))
+    const stored = JSON.parse(fs.readFileSync(path.join(home, file), 'utf8'))
+    const document = stored.global?.value ?? stored.global ?? stored.value ?? stored
+    const row = document.projects.find((item) => item.id === project.id)
+    for (const key of ['projectSessionId', 'projectSessionStatus', 'brief', 'projectHandoff', 'firstTurn', 'startNotice']) delete row[key]
+    fs.writeFileSync(path.join(home, file), JSON.stringify(stored))
+  }))
+  target = await connected(h, target.targetId)
+  await quiet(main)
+  const [approvalId, words] = [requestId('real'), next('secret wish')]
+  fake.enqueue(offerEvent(fake, K1.EVENT_TYPE.permission, { worker, approvalId, prompt: words }))
+  const text = await heardOnce(project.id, 'waiting')
+  assert.match(text, /\bstart/i, text)
+  for (const secret of [approvalId, words, worker]) assert.equal(text.includes(secret), false, 'names no part of the request: ' + text)
+  const allow = { sessionId: worker, approvalId, offerId: K1.formatOfferId(approvalId, K1.OFFER_ID.firstRevision), answer: { decision: 'allow', risk: 'low', reason: 'fbtest' } }
+  const refused = await h.call('managerCall', { tool: nameOf(target, K1.TOOL.approvalAnswer), args: allow })
+  assert.match(refused.result.text, /forbidden/)
+  assert.match(refused.result.text, /start that Project first/i)
+  assert.deepEqual(fake.callsOf(K1.TOOL.approvalAnswer), [])
+  await call(main, 'taskboard_project', { action: 'start', id: project.id, ...brief() })
+  const started = await when(async () => { const row = await projectOf(project.id); return row.projectSessionStatus === 'active' ? row : undefined }, 'started')
+  await when(async () => (await carrying(started.projectSessionId, approvalId)).length > 0, 'the request reaches the Project')
+  await sleep(BUDGET.quietMs)
+  assert.equal((await carrying(started.projectSessionId, approvalId)).length, 1, 'once')
+  assert.deepEqual(await carrying(main, approvalId), [], 'never main')
+  assert.equal((await taskOf(taskId)).project_id, project.id, 'harness: the task stayed there')
+})
+
+for (const by of ['the owner', 'main']) test('RV5-B-REAL a new Project whose first turn fails in a model error: start-failed with its code, main told once; a restart runs nothing and tells nothing more; the retry by ' + by + ' runs the same session on, its brief once in its history, and a completed turn makes it active', OPTIONS, async () => {
+  const words = brief()
+  const name = next('Failing')
+  await h.call('oaFailProjects', { code: CODE })
+  await call(main, 'taskboard_project', { action: 'create', name, ...words })
+  const failed = await when(async () => { const row = (await board()).projects.find((project) => project.name === name); return row?.projectSessionStatus === 'start-failed' ? row : undefined }, 'start-failed')
+  assert.equal(failed.projectHandoff.lastError, CODE)
+  assert.match(await heardOnce(failed.id, 'failed'), new RegExp(CODE))
+  const session = failed.projectSessionId
+  await idle(session)
+  const before = await history(session)
+  assert.equal(before.started, 1, 'one failed turn')
+  await quiet(main)
+  // The new process answers normally: any turn it started of itself would complete.
+  ;({ h, main } = await restart())
+  target = await connected(h, target.targetId)
+  await quiet(main)
+  await sleep(BUDGET.quietMs)
+  assert.equal((await history(session)).started, 1, 'the restart runs nothing')
+  assert.equal((await projectOf(failed.id)).projectSessionStatus, 'start-failed')
+  assert.equal((await heard(failed.id)).length, 1, 'told once, the restart included')
+  if (by === 'main') await call(main, 'taskboard_project', { action: 'start', id: failed.id })
+  else {
+    const out = await h.request(START_ROUTE, { method: 'POST', body: { projectId: failed.id } })
+    assert.equal(out.json?.ok, true, json(out.json))
+  }
+  await when(async () => (await history(session)).started === 2, 'a new turn of the same session')
+  await idle(session)
+  const row = await when(async () => { const now = await projectOf(failed.id); return now.projectSessionStatus === 'active' ? now : undefined }, 'active')
+  assert.equal(row.projectSessionId, session, 'the same session')
+  assert.equal(row.projectHandoff.lastError, undefined, 'the error is over')
+  await sleep(BUDGET.quietMs)
+  const now = await history(session)
+  assert.equal(now.started, 2, 'one new turn')
+  assert.equal(now.messages.filter((message) => message.text.includes(words.goal)).length, 1, 'the brief is there once: ' + json(now.messages))
+  assert.equal((await heard(failed.id)).length, 1, 'main is told nothing more')
+})

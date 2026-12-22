@@ -78,6 +78,7 @@ export async function lanesWorld(label, { profileConfig } = {}) {
     assert.equal(removed?.ok, true, 'harness: removed: ' + json(removed))
     const again = await w.target(from.label.split('-').at(-1))
     for (const id of from.box.workers) again.fake.box.workers.add(id)
+    for (const [id, title] of from.box.titles) again.fake.box.titles.set(id, title)
     again.fake.box.sequence = 2_000
     assert.notEqual(again.view.targetId, view.targetId, 'harness: a new target id')
     if (from === w.fake) Object.assign(w, { fake: again.fake, x: again.view })

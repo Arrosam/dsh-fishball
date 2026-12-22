@@ -129,3 +129,27 @@ test('AUD-P2-03 an earlier version\'s unstamped pending main item of a Default t
   assert.equal(json([w.main.followups, w.main.requests]).includes(key), false, SESSION.main + ' admits nothing of it')
   await now.close()
 })
+
+test('C17-ST an event whose lane refuses it as unavailable just after the board said it changed (that call found nothing waiting yet): it is queued without a further event or change', async (t) => {
+  const f = await ledgerWorld(t, P)
+  const lanes = laneList()
+  const [asked, gate] = [Promise.withResolvers(), Promise.withResolvers()]
+  let tries = 0
+  const events = f.run({ async enqueueForProject(...args) {
+    tries += 1
+    if (tries > 1) return lanes.enqueueForProject(...args)
+    asked.resolve()
+    await gate.promise
+    throw Object.assign(new Error('fbtest: no Project Session yet'), { code: 'wake-unavailable' })
+  } })
+  await events.recover()
+  const taken = events.intake(f.event, SOURCE)
+  await asked.promise
+  // The Project's Session is there now: the board says so while the first try is still under way.
+  const changed = events.republish()
+  gate.resolve()
+  await Promise.all([taken, changed])
+  await f.w.clock.flush()
+  assert.deepEqual(lanes.queued.map((x) => x.projectId), [P], 'queued once')
+  await events.close()
+})

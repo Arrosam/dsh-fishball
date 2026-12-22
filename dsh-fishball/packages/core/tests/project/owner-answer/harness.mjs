@@ -18,6 +18,7 @@ const BRIEF = Object.freeze({ goal: 'fbtest goal', criteria: 'fbtest criteria', 
 
 let h
 let main
+let booting
 let unique = 0
 export const next = (label) => 'fbtest ' + label + ' OA' + ++unique + 'Z'
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -44,7 +45,18 @@ export async function quiet(...sessionIds) {
 
 /** Boots the one world of this test file (config: the board row's settings); answers its handle and main's session id. */
 export async function boot(config) {
-  h = await bootCore(undefined, { packages: [BOARD], extension: EXTENSION, profileConfig: HARNESS.profileConfig, overlay: config === undefined ? [] : [{ id: BOARD.name, config }] })
+  booting = { packages: [BOARD], extension: EXTENSION, profileConfig: HARNESS.profileConfig, overlay: config === undefined ? [] : [{ id: BOARD.name, config }] }
+  h = await bootCore(undefined, booting)
+  main = (await h.call('ensure')).id
+  return { h, main }
+}
+
+/** The host closed and booted again on the same home; `whileDown(home)` runs in between. Answers as `boot`. */
+export async function restart(whileDown) {
+  const { home } = h
+  await h.stop()
+  await whileDown?.(home)
+  h = await bootCore(home, booting)
   main = (await h.call('ensure')).id
   return { h, main }
 }

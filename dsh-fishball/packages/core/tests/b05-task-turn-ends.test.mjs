@@ -109,11 +109,14 @@ async function failedTurn(sessionId, code = DATA.failure) {
 }
 /** The fact has exactly the members of the contract, for task taskId's Session sessionId, ending with outcome. */
 function factShape(f, { taskId, sessionId, outcome, errorCode }, label) {
-  assert.deepEqual(Object.keys(f).sort(), [...B05.keys, ...(errorCode === undefined ? [] : ['errorCode'])].sort(), label + ': the members: ' + json(f))
+  // An interrupted turn here is always one that ended in its own error (RV5-B).
+  const error = outcome === B05.outcome.interrupted
+  assert.deepEqual(Object.keys(f).sort(), [...B05.keys, ...(error ? ['error'] : []), ...(errorCode === undefined ? [] : ['errorCode'])].sort(), label + ': the members: ' + json(f))
   assert.equal(f.taskId, taskId, label + ': taskId')
   assert.equal(f.sessionId, sessionId, label + ': sessionId')
   assert.equal(f.outcome, outcome, label + ': outcome')
   assert.equal(f.errorCode, errorCode, label + ': errorCode')
+  assert.equal(f.error, error ? true : undefined, label + ': error')
   for (const key of ['turn', 'seq']) assert.ok(Number.isSafeInteger(f[key]) && f[key] >= 0, label + ': ' + key + ' an integer: ' + json(f))
   for (const key of ['startedAtMs', 'endedAtMs']) assert.ok(Number.isFinite(f[key]), label + ': ' + key + ' a time: ' + json(f))
   assert.ok(f.startedAtMs <= f.endedAtMs, label + ': started before it ended: ' + json(f))
