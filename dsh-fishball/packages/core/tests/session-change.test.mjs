@@ -17,6 +17,8 @@ import { roleServiceWorld, sessionPort } from './manager/role-setup-service.mjs'
 const SC = Object.freeze({
   member: 'onSessionChange', plugin: 'fishball-taskboard', other: 'fbtest-sesschg-other',
   id: Object.freeze({ a: 'session-fishball-fbtest-sesschg-a', b: 'session-fishball-fbtest-sesschg-b' }),
+  /** The refusal code once core has closed (contracts/index.d.ts onSessionChange). */
+  closed: 'closed',
 })
 const { a: A, b: B } = SC.id
 /** In-process cases settle in milliseconds; a bound keeps a hang from holding the file. */
@@ -79,11 +81,11 @@ caseTest('SESSCHG-ST-02', 'plugin unloaded', 'unloading the calling plugin ends 
   assert.deepEqual(shared.calls, told(A), 'the other plugin')
 })
 
-caseTest('SESSCHG-ST-03', 'service closed', 'after the service is closed a new registration throws and is never told', OPTIONS, async (t) => {
+caseTest('SESSCHG-ST-03', 'service closed', 'after the service is closed a new registration is refused `closed` and is never told', OPTIONS, async (t) => {
   const { port, service, manager } = await world(t)
   await service.close()
   const seen = recorder(manager)
-  assert.throws(() => manager.onSessionChange(seen.listener))
+  assert.throws(() => manager.onSessionChange(seen.listener), { code: SC.closed })
   port.set(A)
   assert.deepEqual(seen.calls, [])
 })
