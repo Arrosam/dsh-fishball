@@ -31,7 +31,7 @@ Use DSH checkpoint/replay and live projection frames in every window. Extend Pag
 
 ## Presentation
 
-**Own session only**, even folded. Remove the trailing hidden spinner/count and descendant rail roll-up (Page:3618–3627,3951). A child error must not implicate its parent. Keep tree activity, inherited times and auto-expansion logic; manually folded children require expansion to inspect. Group-only or unavailable rows get no light.
+**Own session only**, even folded. Remove the descendant rail roll-up (Page:3951). *Corrected by the owner's brief, 2026-12-23: a folded parent's trailing hidden spinner/count (Page:3618–3627) stays exactly as it was.* A child error must not implicate its parent. Keep tree activity, inherited times and auto-expansion logic; manually folded children require expansion to inspect. Group-only or unavailable rows get no light.
 
 Reuse the 12 × 12 px lane centred at (10,18) from the row start, before all indentation, even empty. Keep 36 px rows, 2 px gaps, 20 px icon seats, 14 px ellipsized names and 12 px times; hide Project times at ≤200 px list width. On the icon rail centre the same slot at (23,2) on the 24 px seat, with a fixed cutout (Page:293–311,3317–3352,3383–3388,3640–3656).
 
