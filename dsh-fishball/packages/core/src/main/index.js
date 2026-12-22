@@ -491,14 +491,9 @@ export async function apply(ctx, config) {
   const ownTaskModel = () => selectionOf(settings('taskModel'))
   const taskModel = () => ownTaskModel() ?? defaultModelOf(ctx)
   const followersOf = (source, strict) => createModelFollowers({ effective: session.effectiveModelOf(source, strict), sync: session.syncModel })
-  // The owner's own choice for tasks is used as it is, or not at all (owner, 2026-12-22): an effort its model does not
-  // support ends the turn in an error, like a model that is not available, instead of running on the model's default.
+  // The owner's own choice for tasks is used as it is, or not at all (owner, 2026-12-22): DSH ends a turn whose model does
+  // not support the effort in an error (UNSUPPORTED_REASONING_EFFORT) before any request, like an unavailable model's.
   const taskModels = followersOf(taskModel, () => ownTaskModel() !== undefined)
-  const refuseUnsupportedEffort = (agentCtx, live) => agentCtx.on(HOST.preStep, async (_payload, next) => {
-    const own = ownTaskModel()
-    if (await session.effortRefused(live, own)) throw new Error(MAIN.text.taskEffort(own))
-    return next()
-  }, { prepend: true })
   const projectModels = followersOf(() => defaultModelOf(ctx))
   /** The live Agent of `taskId`'s committed task Session, or undefined when cold/unknown. */
   const liveTaskAgent = (taskId) => {
@@ -528,7 +523,6 @@ export async function apply(ctx, config) {
     briefGate.watch(agentCtx, live)
     recipients.prepareTask(agentCtx, live)
     briefGate.prepare(live)
-    refuseUnsupportedEffort(agentCtx, live)
     await taskModels.follow(agentCtx, live)
   })
   /** Whether `sessionId` is under the id prefix core reserves for task Sessions (task-session.js). */
