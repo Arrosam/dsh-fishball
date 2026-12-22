@@ -180,7 +180,7 @@ window.__ModuleLoader__.load({
          * PS1 built-in Project icons (docs/design/project-session §2.1/§7). A classic browser chunk cannot import
          * the host's PROJECT_ICONS or core's fishball-page copy, so the ids and SVG paths are restated here; the
          * bundle parity test and taskboard tests tie this copy to amenities/taskboard/src/constants/projects.js and
-         * dsh-fishball/packages/core/ui/fishball-page/client.js PROJECT.icons/shapes (change all together).
+         * dsh-fishball/packages/core/ui/fishball-page/client.js PROJECT_ICONS / PROJECT.shapes (change all together).
          */
         projectIcons: Object.freeze({
           ids: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
