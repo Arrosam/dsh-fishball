@@ -860,8 +860,9 @@ window.__ModuleLoader__.load({
      * the draft. The saved choice is appearanceChoiceOf (an owner who never saved sees the current look). An
      * clean draft (its values equal the saved choice's) follows the saved choice; a dirty one is never replaced, only
      * flagged when the saved choice changes or, while it shows Session drawing, main redraws (design README "图标与颜色的
-     * 关系": the preview then shows the new drawing, and the owner is told to check it before saving). Clean is always
-     * that comparison, never whether the owner has edited. The card never reports to the page's dirty registry
+     * 关系": the preview then shows the new drawing, and the owner is told to check it before saving). A chosen Session
+     * drawing that is not the saved icon returns to the saved icon when main clears the drawing: there is nothing left
+     * to choose. Clean is always that comparison, never whether the owner has edited. The card never reports to the page's dirty registry
      * (kit.useDirtyReport): the owner chose that leaving the settings editor with a dirty draft is not intercepted,
      * so the draft is simply dropped; the card's own dirty mark, status and Save / Discard are the warning.
      */
@@ -871,10 +872,12 @@ window.__ModuleLoader__.load({
       const drawnId = drawnKey(drawn)
       const saved = appearanceChoiceOf(card.value, drawn)
       const [draft, setDraft] = React.useState(() => draftOf(saved))
-      const [status, setStatus] = React.useState(LOOK.status.clean)
-      // Whether a Save's write is in flight. Its own state, not status === saving: a stale notice (main redraws, the
-      // saved choice moves) rewrites status mid-write, and must not release the lock the write holds.
-      const [writing, setWriting] = React.useState(false)
+      // What the last Save came to (clean: none since the last edit), and whether the draft's basis moved under it.
+      // Two states: a conflict both moves the saved choice and fails the Save, and "try again" must not hide the
+      // notice, or the next press overwrites the other side unread; nor may a notice release a running Save's lock.
+      const [outcome, setOutcome] = React.useState(LOOK.status.clean)
+      const [stale, setStale] = React.useState(false)
+      const writing = outcome === LOOK.status.saving
       // The saved choice and drawing the draft was last compared with: a draft equal to that choice was clean before it moved.
       const basis = React.useRef({ saved, drawnId })
       // Whether the owner typed in the hex field since the draft was last reset (then Custom keeps that text).
@@ -887,38 +890,48 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const was = basis.current
         basis.current = { saved, drawnId }
-        const current = choiceOfDraft(draft)
-        if (sameChoice(current, was.saved) || sameChoice(current, saved)) {
+        const onDrawing = draft.icon === MAIN_APPEARANCE.drawing
+        const next = onDrawing && drawn === null ? { ...draft, icon: saved.icon } : draft
+        if (sameChoice(choice, was.saved) || sameChoice(choiceOfDraft(next), saved)) {
           typedHex.current = false
           setDraft(draftOf(saved))
-        } else if (!sameChoice(saved, was.saved) || current.icon === MAIN_APPEARANCE.drawing) setStatus(LOOK.status.stale)
+          setStale(false)
+        } else {
+          setDraft(next)
+          if (onDrawing || !sameChoice(saved, was.saved)) setStale(true)
+        }
       }, [saved.icon, saved.color, drawnId])
       if (!invalid) lastValid.current = choice.color
       const look = appearanceLookOf({ icon: choice.icon, color: lastValid.current }, drawn)
       const discard = () => {
         typedHex.current = false
         setDraft(draftOf(saved))
-        setStatus(LOOK.status.clean)
+        setStale(false)
+        setOutcome(LOOK.status.clean)
       }
       const edit = (change) => {
         const next = { ...draft, ...change }
         setDraft(next)
+        setOutcome(LOOK.status.clean)
         // Back to the saved values is clean again: a stale notice no longer applies to a draft that changes nothing.
-        setStatus((current) => (sameChoice(choiceOfDraft(next), saved) ? LOOK.status.clean : current === LOOK.status.stale ? current : LOOK.status.dirty))
+        if (sameChoice(choiceOfDraft(next), saved)) setStale(false)
       }
-      const announce = (next) => { setStatus(next); statusRef.current?.focus() }
       const save = async () => {
         if (!dirty || invalid || writing) return
-        setWriting(true)
-        setStatus(LOOK.status.saving)
+        setOutcome(LOOK.status.saving)
         const ok = await card.write([op(SHARED.path.appearanceIcon, choice.icon), op(SHARED.path.appearanceColor, choice.color)])
-        setWriting(false)
-        announce(ok ? LOOK.status.saved : LOOK.status.failed)
+        if (ok) {
+          // What was written, also when main cleared the drawing (and so the draft's icon) while it was on its way.
+          setDraft(draftOf(choice))
+          setStale(false)
+        }
+        setOutcome(ok ? LOOK.status.saved : LOOK.status.failed)
+        statusRef.current?.focus()
       }
-      const statusText = status === LOOK.status.saving ? kit.copy.word('saving')
-        : status === LOOK.status.failed ? t('appearance.failed')
-          : status === LOOK.status.stale && dirty ? t('appearance.stale')
-            : dirty ? t('appearance.dirty') : status === LOOK.status.saved ? t('appearance.saved') : t('appearance.clean')
+      const status = writing ? outcome
+        : dirty ? (stale ? LOOK.status.stale : outcome === LOOK.status.failed ? outcome : LOOK.status.dirty)
+          : outcome === LOOK.status.saved ? outcome : LOOK.status.clean
+      const statusText = writing ? kit.copy.word('saving') : t('appearance.' + status)
       const colorName = (color) => (isPreset(color) ? t('appearance.color.' + color) : color)
       const iconName = (icon) => t('appearance.icon.' + icon)
       const busy = card.disabled || writing
