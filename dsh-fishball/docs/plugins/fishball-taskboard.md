@@ -1301,7 +1301,7 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   finished round stands, and a leftover `running` is `failed`, never sent again. A task that opens ends the round: the request
   is aborted and a late answer dropped.
 - **Model:** the provider and model main runs on now (its live Agent's `model.current()`, else DSH's `agentDefaultModel`), never
-  another one, no retry. The `anthropic` provider is billed per token and never called (`none`); no model is `failed`.
+  another one, no retry. The `anthropic` provider is billed per token and never called (`none`); no model, or one that cannot be read, is `failed`.
 - **Request:** one session-less request without tools, on the step judge's port and limits (§7) but with its own 120 s
   deadline (the judge keeps 30 s): closing the last task also wakes main, which may hold a local model first. Past it the round
   is `failed` and never asked again. The user message is only

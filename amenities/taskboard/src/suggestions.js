@@ -167,15 +167,28 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     waiting = { epoch, timer }
   }
 
+  /** What a due round asks and whom, with the phase it moves to; anything that throws here fails the round, which nothing else would settle. */
+  function prepared(doc) {
+    try {
+      const request = requestOf(doc, shownLanguage ?? language.read())
+      if (request === undefined) return { phase: PHASE.none }
+      const route = mainModel()
+      if (SUGGESTION.meteredProviders.includes(route?.provider)) return { phase: PHASE.none }
+      return { phase: route === undefined || openCount(doc) === undefined ? PHASE.failed : PHASE.running, route, request }
+    } catch (error) {
+      failed(error)
+      return { phase: PHASE.failed }
+    }
+  }
+
   async function ask(epoch) {
     let route
     let request
     await store.change((doc) => {
       if (disposed || !isAt(doc, epoch, PHASE.pending)) return {}
-      route = mainModel()
-      request = requestOf(doc, shownLanguage ?? language.read())
-      if (request === undefined || SUGGESTION.meteredProviders.includes(route?.provider)) return { doc: withState(doc, epoch, PHASE.none) }
-      return { doc: withState(doc, epoch, route === undefined || openCount(doc) === undefined ? PHASE.failed : PHASE.running) }
+      const next = prepared(doc)
+      ;({ route, request } = next)
+      return { doc: withState(doc, epoch, next.phase) }
     })
     // Only a durable `running` of this round, still standing after the queue, is sent.
     if (disposed || !isAt(store.read(), epoch, PHASE.running)) return
