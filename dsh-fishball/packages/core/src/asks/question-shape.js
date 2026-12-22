@@ -295,7 +295,6 @@ export function answerLine(question, answer) {
   return isSkip(answer) ? S.skipped(question) : S.answered(question, [...answer.selected, ...(answer.custom ? [answer.custom] : [])].join(S.choiceSeparator))
 }
 
-/** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
 /** The approving option `answer` selects on `question`, or undefined: the one reading of "this answer approves". */
 export const approvingOptionOf = (question, { selected }) => question?.options?.find((option) => option[QUESTION_CARD.approveFlag] === true && selected.includes(option.label))
 
@@ -307,6 +306,7 @@ export const approvingOptionOf = (question, { selected }) => question?.options?.
 export const approvesUnclicked = (questions, answers) => Array.isArray(answers) && answers.some((item) => Array.isArray(item?.selected)
   && item[QUESTION_CARD.clickedFlag] !== true && approvingOptionOf(questions.find(({ id }) => id === item.id), item) !== undefined)
 
+/** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its

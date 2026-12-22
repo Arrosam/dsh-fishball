@@ -15,7 +15,7 @@ import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
 import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
-import { attachmentPartsOf } from './attachments.js'
+import { attachmentPartsOf, hasUploads } from './attachments.js'
 import { answerLine, answersOf, approvesUnclicked, approvingOptionOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
@@ -125,6 +125,7 @@ const isCopies = (record) => record[Q.deck.copies] !== undefined
 const accepted = (closed) => ({ ok: true, queued: true, closed })
 const expired = () => refusal(REFUSAL.expired)
 const invalid = () => refusal(REFUSAL.invalidArguments)
+const fileUnavailable = () => refusal(REFUSAL.invalidArguments, Q.sendRefusal.fileUnavailable)
 const answerBlocks = ({ summary, payloadRef }) => [textBlock(summary), ...(payloadRef.attachments ?? [])]
 
 function matchesAnswer(key, summary, payloadRef) {
@@ -151,9 +152,12 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   its driver before replay/start. prepare(live) runs before restored inbox copies are released.
  * @param {string} options.imageDirectory absolute directory of core's copies of card images (main:
  *   <profile home>/fishball/question-images); a card's copies go when it settles
- * @param {(agent: object, parts: object[]) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>} [options.admitAttachments]
+ * @param {(agent: object, parts: object[], uploader?: object) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>} [options.admitAttachments]
  *   the durable blocks of a send's composer attachments for the manager's agent (attachments.js
  *   `createAnswerAttachments`), or the send's refusal; without it a send with attachments is refused
+ * @param {(sessionId: string) => object | null | undefined} [options.viewerOf] the deck scope of a Project conversation as
+ *   the asks frame names it (question-shape.js viewerScopeOf); without it no Project conversation may answer another
+ *   Session's card with its own uploads
  * @param {(sessionId: string) => string | null} [options.taskOf] the board task a session is bound to now (task-tools.js
  *   `taskOf`), or null; without it no session is a task's, so no task card is current
  * @param {(taskId: string, events: object[], sessionId: string) => Promise<void>} [options.enqueueForTask] the one entry
@@ -187,7 +191,7 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   cannot take the report, and the answer's outcome then stays unapplied (see settleAnswer)
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
-  admitAttachments = async () => refusal(REFUSAL.operationFailed), taskOf = () => null,
+  admitAttachments = async () => refusal(REFUSAL.operationFailed), viewerOf = () => null, taskOf = () => null,
   projectOf = () => null, projectSessionOf = () => null,
   enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)),
   enqueueForProject = () => Promise.reject(new Error(Q.answerUnavailable)), taskProjectOf,
@@ -678,11 +682,11 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         return refusal(REFUSAL.alreadySettled)
       }
       if (versionOf(record) !== version) return expired()
+      if (approvesUnclicked(record.questions, input)) return refusal(REFUSAL.invalidArguments, Q.sendRefusal.notClicked)
       const answers = answersOf(record.questions, input, { projected: Boolean(record.source) })
       if (!answers || (record.source && answers.some(isSkip))) return invalid()
       const open = new Set(pendingOf(record).map(({ id }) => id))
       for (const answer of answers) {
-      if (approvesUnclicked(record.questions, input)) return refusal(REFUSAL.invalidArguments, Q.sendRefusal.notClicked)
         if (record.withdrawnIds?.includes(answer.id)) return expired()
         if (!open.has(answer.id)) return refusal(REFUSAL.alreadySettled)
         const approves = approvingOptionOf(record.questions.find(({ id }) => id === answer.id), answer) !== undefined
@@ -708,16 +712,30 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     return { origin: WAKE_ORIGIN.cardAnswer, source: Q.deck.source, key: answerKey(payloadRef), wake: false, summary, payloadRef }
   }
 
+  /**
+   * Whether conversation `viewer` may lend its uploads to an answer of `members`: the card's own Session, or a
+   * conversation whose deck shows every one of those cards (main's: all; a Project's: its subtree). Receipts stay bound
+   * to the Session that uploaded them; this only bounds which Session a send may name for them.
+   */
+  function mayUploadFrom(viewer, issuer, members) {
+    if (viewer === issuer.sessionId || currentSession(viewer)) return true
+    const scope = projectOfSession(viewer) === undefined ? viewerScopeOf(null) : viewerScopeOf(viewerOf(viewer) ?? null)
+    return members.every(({ record }) => viewerScopeIncludes(scope, scopeProjectOf(record)))
+  }
+
   /** Accept one immutable submission. An exact retry, even after admission/compaction, returns
    * its original result without resolving an expired upload or touching the next round. `sessionId` names the round's
-   * issuing Session (C02), main's or a task's, and every card must be that issuer's; the answers go to its lane only. */
+   * issuing Session (C02), main's or a task's, and every card must be that issuer's; the answers go to its lane only.
+   * `uploadSessionId` names the conversation whose composer staged the send's files (the issuing Session when absent). */
   function answer(body) {
     if (!validRound(body) || !nonBlank(body.submissionId)) return Promise.resolve(invalid())
-    const { sessionId, deckId, submissionId, cards, attachments } = structuredClone(body)
+    const { sessionId, deckId, submissionId, cards, attachments, uploadSessionId } = structuredClone(body)
     const parts = attachmentPartsOf(attachments)
-    if (!requestedCards(cards) || !parts) return Promise.resolve(invalid())
+    if (!requestedCards(cards) || !parts || (uploadSessionId !== undefined && !nonBlank(uploadSessionId))) return Promise.resolve(invalid())
     const round = { sessionId, deckId }
-    const requestHash = digest([round, cards, parts])
+    // Hashed only when given, so a send of an earlier build still retries as itself.
+    const requestHash = digest([round, cards, parts, ...(uploadSessionId === undefined ? [] : [uploadSessionId])])
+    const uploadedIn = hasUploads(parts) ? uploadSessionId ?? sessionId : sessionId
     return run(async () => {
       const issuer = issuerOfSession(sessionId)
       if (issuer === undefined) return expired()
@@ -732,13 +750,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         // Admitted for the issuing Session's own Agent: the one the answer is delivered to.
         const agent = await resolveAgent(sessionId)
         if (agent?.id !== sessionId || !stillIssuer(issuer)) return expired()
-        admission = await admitAttachments(agent, parts)
-        if (!admission.ok) return refusal(admission.code)
+        // Checked before that Session is resolved: a send can neither wake nor probe a conversation it may not name.
+        if (!mayUploadFrom(uploadedIn, issuer, checked.members)) return fileUnavailable()
+        const uploader = uploadedIn === sessionId ? agent : await resolveAgent(uploadedIn)
+        if (uploader?.id !== uploadedIn) return fileUnavailable()
+        admission = await admitAttachments(agent, parts, uploader)
+        if (!admission.ok) return refusal(admission.code, admission.reason)
         if (!stillIssuer(issuer)) return expired()
         // Projected questions can change during upload, independently of the card writer.
         live = projectedFor(sessionId)
         checked = checkCards(issuer, cards, live)
         if (!checked.ok) return checked
+        if (!mayUploadFrom(uploadedIn, issuer, checked.members)) return fileUnavailable()
       }
       const providers = providersOf(sessionId, live)
       // A projected waiting-provider question (a task board review or feedback row) is an owner decision whose

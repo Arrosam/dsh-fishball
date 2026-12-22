@@ -3,8 +3,9 @@
  * from DSH's composer is the native composer experience, images included, so they reach Fishball exactly
  * as a normal message would carry them). The parts arrive in DSH's composer wire shape (constants.js
  * ANSWER_ATTACHMENT) and are admitted with DSH's own services, the steps DSH's session controller takes for
- * a prompt (dsh-api-session-controller commands.ts `prompt`): a staged upload's receipt resolves for the
- * receiving agent only (`fileUploads.resolve`), an image is refused while the model reads no images, and
+ * a prompt (dsh-api-session-controller commands.ts `prompt`): a staged upload's receipt resolves only for the
+ * agent whose composer uploaded it (`fileUploads.resolve`; one deck answers other conversations' cards, so that is
+ * not always the receiving agent: questions.js `answer` decides which one a send may name), an image is refused while the model reads no images, and
  * `attachments.admitPromptContent` stores the images and returns the durable blocks a user message holds.
  * Core cannot import DSH's controller, so those three steps are restated over the public services.
  * Receipts are not bound to the message (`fileUploads.bindPrompt` keys them by a browser prompt's request id,
@@ -12,7 +13,7 @@
  */
 import { MCP } from '../../contracts/constants.js'
 import { isRecord, refusal } from './question-shape.js'
-import { ANSWER_ATTACHMENT } from './constants.js'
+import { ANSWER_ATTACHMENT, QUESTION_CARD } from './constants.js'
 
 const { refusal: REFUSAL } = MCP
 const TYPE = ANSWER_ATTACHMENT.type
@@ -34,23 +35,27 @@ export function attachmentPartsOf(value) {
   return value.every((part) => isRecord(part) && Object.hasOwn(SHAPES, part.type) && SHAPES[part.type](part)) ? value : undefined
 }
 
+/** Whether any of a send's parts is a staged upload, resolved in the Session that uploaded it. */
+export const hasUploads = (parts) => parts.some(({ type }) => type === TYPE.file)
+
 /**
  * @param {object} options
  * @param {() => object | undefined} options.attachments DSH's attachment store (`admitPromptContent`, `isAttachmentError`), read on use
  * @param {() => object | undefined} options.fileUploads DSH's upload service (`resolve(agent, receiptId)`), read on use
  * @param {() => Promise<boolean>} options.imagesSupported whether the manager's current model reads images
- * @returns {{admit: (agent: object, parts: object[]) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>}}
- *   `admit`: the durable content blocks of `parts`, in order, for `agent`'s session, or the refusal of the send
+ * @returns {{admit: (agent: object, parts: object[], uploader?: object) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>}}
+ *   `admit`: the durable content blocks of `parts`, in order, for `agent`'s session, or the refusal of the send;
+ *   `uploader`: the agent whose Session holds the parts' receipts, `agent` itself by default
  */
 export function createAnswerAttachments({ attachments, fileUploads, imagesSupported }) {
-  async function admit(agent, parts) {
+  async function admit(agent, parts, uploader = agent) {
     if (parts.length === 0) return { ok: true, content: [] }
     const store = attachments()
     const uploads = fileUploads()
-    if (store === undefined || (uploads === undefined && parts.some(({ type }) => type === TYPE.file))) return refusal(REFUSAL.operationFailed)
+    if (store === undefined || (uploads === undefined && hasUploads(parts))) return refusal(REFUSAL.operationFailed)
     // A file part becomes what its staged receipt names (a file, or an image DSH stored at upload).
-    const resolved = parts.map((part) => (part.type === TYPE.file ? uploads.resolve(agent, part.receiptId) : part))
-    if (resolved.some((part) => part === undefined)) return refusal(REFUSAL.invalidArguments)
+    const resolved = parts.map((part) => (part.type === TYPE.file ? uploads.resolve(uploader, part.receiptId) : part))
+    if (resolved.some((part) => part === undefined)) return refusal(REFUSAL.invalidArguments, QUESTION_CARD.sendRefusal.fileUnavailable)
     if (resolved.some(({ type }) => type === TYPE.image) && !(await imagesSupported())) return refusal(REFUSAL.imagesUnsupported)
     try { return { ok: true, content: await store.admitPromptContent(resolved) } } catch (error) {
       if (store.isAttachmentError?.(error)) return refusal(REFUSAL.invalidArguments)

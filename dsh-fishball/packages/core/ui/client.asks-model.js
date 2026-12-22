@@ -388,12 +388,14 @@ window.__ModuleLoader__.load({
       const submissionId = () => globalThis.crypto.getRandomValues(new Uint32Array(ASKS_UI.submissionWords)).join('-')
       /**
        * The one POST body for one answered question (the owner, 2026-12-11: at once, one card, one answer), with the
-       * composer's serialized `attachments` when it carried any (the field is left out otherwise).
+       * composer's serialized `attachments` when it carried any (the field is left out otherwise). DSH keeps an upload
+       * with the conversation it was made in, so the body names that one (`composerSessionId`) when it is not the card's own.
        */
-      const answerBodyOf = (entry, answer, attachments = []) => ({
+      const answerBodyOf = (entry, answer, attachments = [], composerSessionId = entry.card.sessionId) => ({
         sessionId: entry.card.sessionId, deckId: entry.deckId, submissionId: submissionId(),
         [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, version: entry.card.version, answers: [answer] }],
         ...(attachments.length > 0 ? { [ASKS_UI.attachmentsField]: attachments } : {}),
+        ...(attachments.length > 0 && composerSessionId !== entry.card.sessionId ? { [ASKS_UI.uploadSessionField]: composerSessionId } : {}),
       })
 
       /**
@@ -472,10 +474,10 @@ window.__ModuleLoader__.load({
           const options = this.question.options ?? []
           const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
           if (indexes.some((index) => index < 0)) return null
-          const { text, picks } = this.rule.returned(indexes, selected, custom)
-          if (!text) return null
           // An earlier build could make this very answer from typed text alone (rejects), so its pick is not taken as a click.
           if (indexes.some((index) => options[index][ASKS_UI.approveFlag] === true && needsNote(this.question, index))) return null
+          const { text, picks } = this.rule.returned(indexes, selected, custom)
+          if (!text) return null
           const recovered = this.wireAnswerOf(text, { text, picks })
           return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
         }

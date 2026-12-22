@@ -86,6 +86,8 @@ window.__ModuleLoader__.load({
         // composer experience, images included): the body's field for them, in DSH's command-attachment wire shape
         // (SubmitAttachment), which DSH's conversation service (`conversation`) serializes from the draft's ids.
         attachmentsField: 'attachments',
+        // Beside it, the conversation whose composer uploaded them, when that is not the card's own (core resolves them there).
+        uploadSessionField: 'uploadSessionId',
         conversation: 'conversation',
         /**
          * Storage keys. sessionStorage: the deck's open state and order (together they say which card is expanded),

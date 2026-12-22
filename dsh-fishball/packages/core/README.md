@@ -251,7 +251,8 @@ main-issued/unscoped and Default rows excluded), and task/unknown/Default-id ses
 Each answer is posted under the card's issuer round (`sessionId`, `deckId`), not the viewing
 session, and is queued on that issuer's lane (main queue, task lane, or Project lane with a
 `{projectId, taskId:null}` stamp); first accepted answer settles the card in every scope. Send
-`{sessionId, deckId, submissionId, cards, attachments?}` to `POST /api/fishball/asks/answer`,
+`{sessionId, deckId, submissionId, cards, attachments?, uploadSessionId?}` to `POST /api/fishball/asks/answer`
+(`uploadSessionId`: the conversation whose composer uploaded the files, when not the card's own; its deck must show the card),
 echoing each card's version; retry uncertain results with the identical body; success
 `{ok: true, queued: true, closed}` means stored, not admitted. Answers and permitted skips remain
 private to the round, with no timeout; completing the last question closes the round atomically;

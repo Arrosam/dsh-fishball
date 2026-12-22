@@ -89,6 +89,12 @@ export interface FishballQuestionSend extends FishballDeckClose {
     | { readonly type: 'file'; readonly receiptId: string }
     | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
   )[]
+  /**
+   * The conversation whose composer uploaded the `file` parts, when it is not the issuing Session: DSH's receipts belong
+   * to that Session, and core resolves them there and nowhere else. It must be a conversation whose deck shows every card
+   * of the send (main's, or a Project's whose subtree holds them); the files are delivered to the issuing Session.
+   */
+  readonly uploadSessionId?: string
 }
 
 /** Durable acceptance, never a model-delivery receipt. Empty dismissal returns closed: false. */

@@ -89,7 +89,7 @@ export const QUESTION_CARD = Object.freeze({
    */
   clickedFlag: 'clicked',
   /** Why a send was refused `invalid-arguments`, where the code alone would not tell the user what to do (`reason`). */
-  sendRefusal: Object.freeze({ notClicked: 'approve-not-clicked' }),
+  sendRefusal: Object.freeze({ notClicked: 'approve-not-clicked', fileUnavailable: 'file-unavailable' }),
   /**
    * The invisible mark fishball-ui's deck puts in DSH's composer while a single-choice option is selected (the
    * owner's ruling, 2026-12-15): it makes the draft non-blank, so DSH's own Send button takes an answer with no
