@@ -375,6 +375,8 @@ window.__ModuleLoader__.load({
         // either and neither moves its neighbours; a long parent name ellipsizes inside it (its title holds the whole).
         `.${S.sessionSlot}{flex:none;box-sizing:border-box;width:${BOARD.sessionSlotPx}px;overflow:hidden;white-space:nowrap}`,
         `.${S.sessionSlot}>svg{flex:none}`,
+        // Back while its lookup is under way: DSH's Button draws only the native disabled state, which would drop the focus.
+        `.${S.sessionSlot}[aria-disabled="true"]{opacity:.4;cursor:not-allowed}`,
         `.${S.backLabel}{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         // A Project session's root heads its strip with the browsing page's gap, not Home's: the strip keeps its height on the page.
         `.${S.cockpit}:has(>.${S.projectHeader}){gap:8px}`,

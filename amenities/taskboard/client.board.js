@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      ProjectSeat, useProjectWrite, ProjectLine, retryStartOutcome, entryRefusalOf,
+      ProjectSeat, useProjectWrite, ProjectLine, useEntryRefusal,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -277,9 +277,10 @@ window.__ModuleLoader__.load({
        * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
        * headed by Default's name), or the Project whose own Project session shows it.
        * `arrivals` (`createArrivals`) keeps the board open on the session a Back leads to; `arrival` numbers this
-       * session's entries that show the board, each of which puts it back at `root`.
+       * session's entries that show the board, each of which puts it back at `root`. `onLeave` calls back when the
+       * board's session goes off screen.
        */
-      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival }) {
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
@@ -315,30 +316,24 @@ window.__ModuleLoader__.load({
         // second press (or Enter then Space) never starts a second lookup.
         const entry = useProjectWrite(t)
         const entering = React.useRef(false)
-        // Each tile entry's attempt number: any board move (an archived tile, a row's path, a screen), Default's press
-        // and unmount (leaving the page or switching session remounts the tab) supersede it, and its lookup is checked
-        // against it before the page is asked to switch, so a slow answer never overrides the owner's later choice.
+        // Each tile entry's attempt number: any board move (an archived tile, a row's path, a screen), Default's press,
+        // leaving the session (DSH keeps this body mounted then, so unmounting alone would not tell) and unmount
+        // supersede it, and its lookup is checked against it before the page is asked to switch, so a slow answer never
+        // overrides the owner's later choice.
         const entryAttempt = React.useRef(0)
         const dropEntry = () => { entryAttempt.current += 1; entering.current = false }
-        React.useEffect(() => () => dropEntry(), [])
-        // The Project and state a refusal line speaks of: once a live frame moves that Project on (Starting became
-        // Active, a retried start began), the line no longer holds and goes.
-        const refusedFor = React.useRef(null)
         React.useEffect(() => {
-          const refused = refusedFor.current
-          if (!refused) return
-          const project = list(board.projects).find((item) => item.id === refused.id)
-          if (projectStateOf(project, board.defaultProjectId) === refused.state) return
-          refusedFor.current = null
-          entry.clear()
-        }, [board.projects])
+          // The line of an abandoned entry goes with it, as it does when the entry itself is what leaves.
+          const off = onLeave(() => { if (entering.current) { dropEntry(); entry.clear() } })
+          return () => { off(); dropEntry() }
+        }, [])
+        const refuseEntry = useEntryRefusal(t, board, entry)
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
           t, forest, root,
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
-            refusedFor.current = null
             dropEntry()
             entry.clear()
             if (!keepOutcome) write.clear()
@@ -451,11 +446,7 @@ window.__ModuleLoader__.load({
             return undefined
           }
           if (entering.current || entry.busy) return undefined
-          if (!canOpenProjectSession(project, board.defaultProjectId)) {
-            refusedFor.current = { id: project.id, state: projectStateOf(project, board.defaultProjectId) }
-            return entry.say(entryRefusalOf(t, project, board.defaultProjectId, entry))
-          }
-          refusedFor.current = null
+          if (!canOpenProjectSession(project, board.defaultProjectId)) return refuseEntry(project)
           const attempt = ++entryAttempt.current
           const current = () => entryAttempt.current === attempt
           entering.current = true
@@ -520,7 +511,7 @@ window.__ModuleLoader__.load({
           band: h(React.Fragment, null,
             h(ProjectHeader, {
               key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
-              own, parent: forest.byId.get(project.parent_project_id), toMain,
+              own, parent: forest.byId.get(project.parent_project_id), toMain, onLeave,
             }),
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
@@ -545,17 +536,24 @@ window.__ModuleLoader__.load({
       }
 
       /** The tab on one session: the board on main and on a Project session (rooted at its Project), a short note on any other (no board data there). */
-      const makeTab = (ctx, feed, t, arrivals) => function TaskboardTab({ sessionId, inputActions }) {
+      const makeTab = (ctx, feed, t, arrivals) => function TaskboardTab({ sessionId, inputActions, useTabInfo }) {
         const language = useLanguage(ctx)
         const { board, lost, closed, recovered, unavailable } = useFeed(feed)
         const arrival = React.useSyncExternalStore(arrivals.subscribe, () => arrivals.countOf(sessionId))
+        // DSH's own word on whether this tab is displayed, wherever it is docked or floating (an SDK without it: never known).
+        const visible = useTabInfo?.().tab.visible === true
+        React.useLayoutEffect(() => { arrivals.display(sessionId, visible) }, [visible])
+        React.useLayoutEffect(() => () => { arrivals.closed(sessionId) }, [])
         // Without the board, the tab holds one line in the board's root.
         const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
         if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
         const root = boardRootOf(board, sessionId)
         if (root === undefined) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
         // Keyed by its root: another root's board starts at its own top, never at a place the last one left.
-        return h(ManagerBoard, { key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals, arrival })
+        return h(ManagerBoard, {
+          key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals, arrival,
+          onLeave: (leave) => arrivals.onLeave(sessionId, leave),
+        })
       }
 
       /** Nothing on screen: the session `mounted` reads where DSH offers none. */
@@ -564,10 +562,10 @@ window.__ModuleLoader__.load({
        * Scheme B of docs/design/taskboard-child-persistence (the owner's choice): every entry into a Project session opens
        * its board, rooted at that Project, in that session's right column; once per entry, so a board the owner collapses
        * stays collapsed until the next entry, and the column's own expand or the header checklist reopens it in place.
-       * DSH keeps one right column per session and a pane holds one tab of a page kind, so the open reveals that
-       * session's one board rather than adding a second. That body stays mounted between entries, so each such entry is
-       * also counted (`countOf`) for the board to return to its root. Main is entered as before (its board is left alone)
-       * unless a Back led there (`expect`), so the board stays open all the way up the Project tree.
+       * A board already displayed is not opened again: DSH would flash its pane. The body stays mounted between entries,
+       * so each such entry is also counted (`countOf`) for the board to return to its root. Main is entered as before (its
+       * board is left alone) unless a Back led there (`expect`), so the board stays open all the way up the Project tree.
+       * Leaving for one of DSH's global panels (Plugins, Scheduled tasks) and coming back is an entry too (the owner, 2026-12-22).
        */
       function createArrivals(ctx, showBoard) {
         const source = ctx.sidebarRight?.mounted
@@ -577,12 +575,18 @@ window.__ModuleLoader__.load({
         let served
         // A session whose next entry opens its board whatever its root (Back's target).
         let expected
+        // The on-screen session still awaiting the board's data, and whether its column was expanded when it came up.
+        let awaiting
+        // The sessions whose board is displayed, as last seen while each was on screen.
+        const displayed = new Set()
+        const isExpanded = () => ctx.sidebarRight.isExpanded?.() === true
         // Each session's entries that showed its board, and the mounted tabs following their own session's.
         const counts = new Map()
         const listeners = new Set()
         const countOf = (sessionId) => counts.get(sessionId) ?? 0
         ctx.effect(() => mounted.subscribe(() => {
           const now = mounted.getSnapshot()
+          if (now !== awaiting?.sessionId) awaiting = undefined
           if (now !== served) served = undefined
           // An expectation lasts only until the next arrival: a Back that never reached main must not force a later plain entry open.
           if (now !== undefined && now !== expected) expected = undefined
@@ -592,15 +596,33 @@ window.__ModuleLoader__.load({
           countOf,
           subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
           expect: (sessionId) => { expected = sessionId },
-          /** Session `sessionId`, whose board is rooted at `root`, is drawn: serve its entry once while it is on screen. */
+          /** Calls `leave` whenever another session, or none, is on screen instead of `sessionId`; answers the unsubscribe. */
+          onLeave: (sessionId, leave) => mounted.subscribe(() => { if (mounted.getSnapshot() !== sessionId) leave() }),
+          /** A board tab of `sessionId` came into view or left it. Going off screen hides every tab, which says nothing of the layout: the last word before it stands. */
+          display(sessionId, visible) {
+            if (mounted.getSnapshot() !== sessionId) return
+            if (visible) displayed.add(sessionId)
+            else displayed.delete(sessionId)
+          },
+          /** A board tab of `sessionId` is gone, on screen or off. */
+          closed: (sessionId) => { displayed.delete(sessionId) },
+          /**
+           * Session `sessionId` is drawn, its board rooted at `root` (undefined until the board's data is here, or on a
+           * session without one): serve its entry once while it is on screen.
+           */
           enter(sessionId, root) {
             if (mounted.getSnapshot() !== sessionId || served === sessionId) return
+            if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded() }; return }
             served = sessionId
             const asked = expected === sessionId
             if (asked) expected = undefined
             if (root !== BOARD.home || asked) {
               counts.set(sessionId, countOf(sessionId) + 1)
               for (const listener of listeners) listener()
+              // The owner collapsed the column while the data was on its way: that is their word on this entry.
+              const collapsed = awaiting?.expanded === true && !isExpanded()
+              awaiting = undefined
+              if (collapsed || displayed.has(sessionId)) return
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
               // rather than taking the header (and its checklist) down from inside an effect.
               try { showBoard() } catch (error) { ctx.logger?.warn?.(BOARD.log.entryOpen, error) }
@@ -619,7 +641,7 @@ window.__ModuleLoader__.load({
         const onScreen = React.useSyncExternalStore(arrivals.mounted.subscribe, arrivals.mounted.getSnapshot)
         const root = board === undefined ? undefined : boardRootOf(board, sessionId)
         React.useEffect(() => {
-          if (root !== undefined && onScreen === sessionId) arrivals.enter(sessionId, root)
+          if (onScreen === sessionId) arrivals.enter(sessionId, root)
         }, [root, onScreen, sessionId])
         // Keep any open Fishball Project conversation's live name/icon in step while the header entry is mounted.
         React.useEffect(() => {
@@ -632,8 +654,15 @@ window.__ModuleLoader__.load({
       function apply(ctx) {
         const t = ctx.locale.bind(BOARD.locale)
         const feed = createFeed(ctx)
-        // The header's checklist and an entry's open alike: the board page in the on-screen session's column.
-        const showBoard = () => ctx.sidebarRight.openTab(BOARD.kind)
+        // The header's checklist and an entry's open alike: the on-screen session's board, where it already is. A page is
+        // unique per pane in DSH, not per session, so a plain open would add a second board beside one in the other half
+        // of a split or in a floating panel; naming the board's own tab reveals that one instead. `tabsIn` is on DSH's
+        // controller but not in its declared interface, hence optional: without it the plain open still shows a board.
+        const showBoard = () => {
+          const sidebar = ctx.sidebarRight
+          const held = sidebar.tabsIn?.(sidebar.mounted?.getSnapshot())?.find((tab) => tab.kind === BOARD.kind)
+          sidebar.openTab(BOARD.kind, ...(held ? [{ replaceTab: held.id }] : []))
+        }
         const arrivals = createArrivals(ctx, showBoard)
         ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
         ctx.effect(() => {
@@ -644,7 +673,8 @@ window.__ModuleLoader__.load({
           return () => style.remove()
         }, BOARD.name + ': styles')
         // A page type: opened by kind, one per pane, recognising no resource address. `keepMounted`: the disclosures
-        // and a half-typed Reopen line live in the body's state, so hiding the column or docking must not unmount it (§4).
+        // and a half-typed Reopen line live in the body's state, so hiding the column or docking must not unmount it (§4);
+        // the next entry still puts the board back at its root, and what was half-typed elsewhere goes (`arrive`).
         ctx.effect(() => ctx.sidebarRightTabs.register({
           id: BOARD.name, kind: BOARD.kind, keepMounted: true, title: () => t('title'),
           guide: [{ id: BOARD.guide.id, order: BOARD.guide.order, title: () => t('title'), description: () => t('guideDescription'), icon: IconChecklistOutlineRegular }],
