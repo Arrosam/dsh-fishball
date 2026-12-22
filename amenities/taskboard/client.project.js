@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
       ])
       const EMPTY_BRIEF = Object.freeze({ goal: '', criteria: '', background: '' })
 
-      /** A failed handoff's code as shown: a plain code token only, so an error text, path or secret in its place is never rendered. */
+      /** A failed handoff's code as shown: a plain code token only, so an error message or path in its place is never rendered. */
       const handoffCodeOf = (code) => {
         const shown = typeof code === 'string' ? code.toLowerCase() : ''
         return BOARD.handoff.code.test(shown) ? shown : BOARD.handoff.failed
@@ -45,15 +45,18 @@ window.__ModuleLoader__.load({
 
       /**
        * One Project write at a time with its failure/retry line. `send` resolves `{ ok }`, keeps the failed
-       * request for Retry, and runs `req.after` on success (including a retried success) for focus/state cleanup.
-       * `started`: the Project's session is active; a start may succeed elsewhere (another tab, Fishball, a restart),
-       * so a start failure's line no longer holds then.
+       * request for Retry, and runs `req.after` on success (including a retried success) for focus/state cleanup;
+       * `startFailed` in its answer says the Project was committed but its session did not start.
+       * `projects`: the live board's. A start may succeed elsewhere (another tab, Fishball, a restart), so a start
+       * failure's line goes once the Project it started is active; that Project need not be the surface's own.
        */
-      function useProjectWrite(t, started = false) {
+      function useProjectWrite(t, projects) {
         const [busy, setBusy] = React.useState(false)
         const [outcome, setOutcome] = React.useState(undefined)
         const alive = React.useRef(true)
         React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+        const started = outcome?.startFailed === true && projects.find((project) => project.id === outcome.projectId)?.projectSessionStatus === BOARD.projectState.active
+        React.useEffect(() => { if (started) setOutcome(undefined) }, [started])
         const send = async (req) => {
           setBusy(true)
           setOutcome(undefined)
@@ -63,10 +66,10 @@ window.__ModuleLoader__.load({
           const failure = projectFailure(t, result, req.stale)
           if (failure === undefined) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
           // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
-          setOutcome({ ...failure, retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
-          return { ok: false, result }
+          setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
+          return { ok: false, result, startFailed: failure.startFailed === true }
         }
-        return { busy, outcome: started && outcome?.startFailed ? undefined : outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
+        return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
@@ -158,7 +161,7 @@ window.__ModuleLoader__.load({
         const [brief, setBrief] = React.useState(EMPTY_BRIEF)
         const [instruction, setInstruction] = React.useState('')
         const [opening, setOpening] = React.useState(false)
-        const write = useProjectWrite(t, project.projectSessionStatus === BOARD.projectState.active)
+        const write = useProjectWrite(t, board.projects)
         const iconPicker = useProjectIconPicker(project, write)
         const pickerOpen = iconPicker.open
         const titleRef = React.useRef(null)
@@ -236,11 +239,14 @@ window.__ModuleLoader__.load({
         const submitBrief = async (event) => {
           event?.preventDefault?.()
           if (!briefReady || write.busy) return
-          await write.send({
+          const closeBrief = () => { setBriefOpen(false); setBrief(EMPTY_BRIEF); titleRef.current?.focus?.({ preventScroll: true }) }
+          const { startFailed } = await write.send({
             path: BOARD.route.projectStart,
             payload: { projectId: project.id, goal: brief.goal, criteria: brief.criteria, background: brief.background },
-            after: () => { setBriefOpen(false); setBrief(EMPTY_BRIEF); titleRef.current?.focus?.({ preventScroll: true }) },
+            after: closeBrief,
           })
+          // The brief is stored for good even though the session did not start, so the form is done; Retry re-sends it.
+          if (startFailed) closeBrief()
         }
         const confirmArchive = async () => {
           await write.send({ path: BOARD.route.projectArchive, payload: { projectId: project.id }, after: () => { pendingFocus.current = true } })

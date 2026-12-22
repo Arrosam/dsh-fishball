@@ -6,17 +6,17 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
-import { HOME } from './view/constants.mjs'
+import { DIR, HOME } from './view/constants.mjs'
 import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, activate, archiveDialog, archivedDisclosure, confirmArchiveIn, ensurePicker, findControls, formFields, inputValue, isDisabled, norm, optionForIcon, projectEntryNode, renameProject, show } from './view/tbui-readers.mjs'
+import { PATTERN, activate, activeElementIs, archiveDialog, archivedDisclosure, confirmArchiveIn, ensurePicker, findControls, formFields, inputValue, isDisabled, norm, optionForIcon, pressEscape, projectEntryNode, renameProject, show } from './view/tbui-readers.mjs'
 import { zoneOf } from './view/board-readers.mjs'
 
 /** The requirements' contract (hooks, copy, codes); test data, not read from the client. */
 const PSF = Object.freeze({
   hook: Object.freeze({ line: 'data-fishball-project-line' }),
-  action: Object.freeze({ retryStart: 'retry-start', retry: 'retry-project', openBrief: 'start-with-brief', submitBrief: 'confirm-start-brief' }),
+  action: Object.freeze({ retryStart: 'retry-start', retry: 'retry-project', openBrief: 'start-with-brief', submitBrief: 'confirm-start-brief', title: 'rename-project', icon: 'change-icon', more: 'more-project' }),
   cls: Object.freeze({ error: 'fb-tb-error', header: 'fb-tb-project-header' }),
   role: Object.freeze({ alert: 'alert' }),
   status: Object.freeze({ starting: 'starting', active: 'active', startFailed: 'start-failed' }),
@@ -42,6 +42,7 @@ const LANGS = Object.freeze(['en', 'zh'])
 // ------------------------------------------------------------------------------- the fixture (test data)
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true })
 const alpha = tbuiProject('p_psf_alpha', 'Alpha start', { icon: 'rocket' })
+const other = tbuiProject('p_psf_other', 'Other start', { icon: 'book', status: PSF.status.startFailed })
 const failed = tbuiProject('p_psf_failed', 'Failed start', { icon: 'wrench', status: PSF.status.startFailed })
 const legacy = tbuiProject('p_psf_legacy', 'Legacy start', { icon: 'flask', legacy: true })
 const archived = tbuiProject('p_psf_archived', 'Archived start', { icon: 'flag', archived: true })
@@ -75,8 +76,8 @@ async function pressAsUser(tab, node, what) {
 function assertNoLine(tab, label) {
   assert.deepEqual([linesOf(tab).map((n) => norm(textOf(n))), alertsOf(tab)], [[], []], label + ': no failure line')
 }
-async function mounted(c, projects, { lang = 'en', tasks = [] } = {}) {
-  const tab = await boardTab(c, { open: null, lang })
+async function mounted(c, projects, { lang = 'en', tasks = [], dom = false } = {}) {
+  const tab = await boardTab(c, { open: null, lang, dom })
   installPageView(tab)
   await tab.deliver(tbuiFrame(tasks, projects))
   return tab
@@ -91,7 +92,7 @@ const HEADER = Object.freeze({
   name: 'header Retry start', project: failed, body: Object.freeze({ projectId: failed.id }),
   retry: Object.freeze({ action: PSF.action.retry, label: 'retry' }), where: headerPart,
   async open(c, options) {
-    const tab = await mounted(c, [DEFAULT, alpha, failed], options)
+    const tab = await mounted(c, [DEFAULT, alpha, other, failed], options)
     await tab.openProject(failed.id)
     assert.equal(retryStartButtons(tab).length, 1, 'the header offers Retry start')
     return tab
@@ -102,7 +103,7 @@ const TILE = Object.freeze({
   name: 'Home tile Retry start', project: failed, body: Object.freeze({ projectId: failed.id }),
   retry: Object.freeze({ action: PSF.action.retryStart, label: 'retryStart' }), where: (tab) => [zoneOf(tab, HOME.zone.projects)].filter(Boolean),
   async open(c, options) {
-    const tab = await mounted(c, [DEFAULT, alpha, failed], options)
+    const tab = await mounted(c, [DEFAULT, alpha, other, failed], options)
     await tab.press(projectEntryNode(tab, failed), 'the Start failed tile')
     assert.equal(retryStartButtons(tab).length, 1, 'the tile line offers Retry start')
     return tab
@@ -114,7 +115,7 @@ const BRIEF = Object.freeze({
   retry: Object.freeze({ action: PSF.action.retry, label: 'retry' }), where: headerPart,
   async open(c, options) {
     // A legacy root's page opens on main only from a task row's Project path (taskboard-project-entry).
-    const tab = await mounted(c, [DEFAULT, alpha, legacy], { ...options, tasks: [openTaskIn(1, legacy)] })
+    const tab = await mounted(c, [DEFAULT, alpha, other, legacy], { ...options, tasks: [openTaskIn(1, legacy)] })
     await tab.openProject(legacy.id)
     await tab.press(tab.action(PSF.action.openBrief)[0], 'Start with brief')
     const values = Object.values(PSF.brief)
@@ -287,9 +288,9 @@ export function registerProjectStartFailureLine() {
   }
 
   // ================================================================ R6: active through a live frame
-  for (const place of [HEADER, BRIEF]) {
+  for (const place of PLACES) {
     for (const running of [false, true]) {
-      caseTest('PSF-ST-08', place.name + (running ? ', running' : ', idle'), 'R6 ST (' + place.name + '): the start failure line is shown and a live frame shows the Project active (' + (running ? 'running' : 'idle') + '): the line goes away without a request', async (c) => {
+      caseTest('PSF-ST-08', place.name + (running ? ', running' : ', idle'), 'R6 ST (' + place.name + '): the start failure line is shown and a live frame shows the started Project active (' + (running ? 'running' : 'idle') + '): the line goes away without a request', async (c) => {
         const tab = await sent(c, place, handoffFailed(place.project))
         await tab.deliver(startedFrame(tab, place.project, PSF.status.startFailed))
         assertStartFailure(tab, place)
@@ -307,6 +308,45 @@ export function registerProjectStartFailureLine() {
     assertStartFailure(tab, HEADER)
   })
 
+  for (const place of PLACES) {
+    caseTest('PSF-ST-11', place.name, 'R6 ST (' + place.name + '): line shown → active frame → start-failed frame: the old line does not come back; only a new failed answer shows a line', async (c) => {
+      const tab = await sent(c, place, handoffFailed(place.project))
+      assertStartFailure(tab, place)
+      await tab.deliver(startedFrame(tab, place.project, PSF.status.active))
+      assertNoLine(tab, 'active')
+      await tab.deliver(startedFrame(tab, place.project, PSF.status.startFailed))
+      assertNoLine(tab, 'start-failed again by a frame')
+      // On Home the tile is pressed again for its Retry start; a header offers it by itself.
+      if (place === TILE) await tab.press(projectEntryNode(tab, failed), 'the Start failed tile')
+      tab.answer(TBUI.route.start, () => handoffFailed(place.project, PSF.code.other))
+      await HEADER.send(tab)
+      assertStartFailure(tab, place, PSF.code.other, { label: 'a new failed answer' })
+    })
+    caseTest('PSF-ST-12', place.name, 'R6 ST (' + place.name + '): another start-failed Project becoming active keeps the line; the started Project becoming active then clears it', async (c) => {
+      const tab = await sent(c, place, handoffFailed(place.project))
+      await tab.deliver(startedFrame(tab, other, PSF.status.active))
+      assertStartFailure(tab, place)
+      await tab.deliver(startedFrame(tab, place.project, PSF.status.active))
+      assertNoLine(tab, 'the started Project is active')
+    })
+  }
+  for (const [label, opener] of [['Settings', DIR.action.settings], ['Procedures', DIR.action.procedures]]) {
+    caseTest('PSF-ST-13', label, 'R6 ST (Home tile, ' + label + '): Retry start is pressed, the owner opens ' + label + ' and comes Back, then the failed answer arrives: the line shows; the Project active clears it for good', async (c) => {
+      const tab = await TILE.open(c)
+      const held = await sendHeld(tab, TILE.send)
+      await tab.press(tab.action(opener)[0], label)
+      assert.deepEqual(TILE.where(tab), [], label + ' replaced Home')
+      await tab.press(tab.action(DIR.action.back)[0], 'Back')
+      assert.equal(TILE.where(tab).length, 1, 'Home again')
+      await held.answer(handoffFailed(failed))
+      assertStartFailure(tab, TILE)
+      await tab.deliver(startedFrame(tab, failed, PSF.status.active))
+      assertNoLine(tab, 'active')
+      await tab.deliver(startedFrame(tab, failed, PSF.status.startFailed))
+      assertNoLine(tab, 'start-failed again by a frame')
+    })
+  }
+
   // ================================================================ R7: Start with brief
   caseTest('PSF-ST-10', 'brief handoff failure', 'R7 ST: Start with brief whose handoff fails, then the start-failed frame: the line shows and the form does not; its Retry sends the same request with the same brief', async (c) => {
     const tab = await sent(c, BRIEF, handoffFailed(legacy))
@@ -316,6 +356,57 @@ export function registerProjectStartFailureLine() {
     await pressLineRetry(BRIEF)(tab)
     assert.deepEqual(starts(tab), Array(2).fill(startBody(BRIEF.body)), 'the same project/start request twice')
   })
+  /** Focus a control, then press it, as a click does. */
+  const click = async (tab, action) => {
+    const node = tab.action(action)[0]
+    assert.ok(node, action + ' is shown')
+    tab.elementOf(node).focus()
+    await tab.press(node, action)
+  }
+  const briefFormParts = (tab) => [formFields(tab).length, tab.action(PSF.action.submitBrief).length]
+  const onTitle = (tab) => activeElementIs(tab, tab.action(PSF.action.title))
+  // When the start-failed frame arrives, relative to the failed answer.
+  const FRAME_ORDERS = ['before', 'after', 'never']
+  async function briefFailed(c, order) {
+    const tab = await BRIEF.open(c, { dom: true })
+    const frame = () => tab.deliver(startedFrame(tab, legacy, PSF.status.startFailed))
+    const held = await sendHeld(tab, () => click(tab, PSF.action.submitBrief))
+    if (order === 'before') await frame()
+    await held.answer(handoffFailed(legacy))
+    assertStartFailure(tab, BRIEF)
+    assert.deepEqual(briefFormParts(tab), [0, 0], 'the brief form is closed once the answer failed')
+    assert.ok(onTitle(tab), 'focus is on the Project title button')
+    if (order === 'after') await frame()
+    return tab
+  }
+  for (const order of FRAME_ORDERS) {
+    caseTest('PSF-ST-14', 'frame ' + order, 'R7 ST (start-failed frame ' + (order === 'never' ? 'not yet sent' : order + ' the answer') + '): a failed brief handoff closes the form, puts keyboard focus on the Project title button and keeps both so', async (c) => {
+      const tab = await briefFailed(c, order)
+      assertStartFailure(tab, BRIEF)
+      assert.deepEqual(briefFormParts(tab), [0, 0], 'no brief form')
+      assert.ok(onTitle(tab), 'focus is still on the Project title button')
+    })
+    for (const [label, action] of [['the icon picker', PSF.action.icon], ['the More menu', PSF.action.more]]) {
+      caseTest('PSF-ST-15', label + ', frame ' + order, 'R7 ST (start-failed frame ' + (order === 'never' ? 'not yet sent' : order + ' the answer') + '): after a failed brief handoff, ' + label + ' is opened and ONE Escape closes it', async (c) => {
+        const tab = await briefFailed(c, order)
+        const expanded = () => String(tab.action(action)[0]?.props?.['aria-expanded']) === 'true'
+        await click(tab, action)
+        assert.ok(expanded(), label + ' is open')
+        await pressEscape(tab, tab.all().find((n) => tab.elementOf(n) === tab.activeElement()), expanded)
+        assert.equal(expanded(), false, 'one Escape closed ' + label)
+      })
+    }
+  }
+  for (const [label, action] of [['Retry start', PSF.action.retryStart], ['the line\'s Retry', PSF.action.retry]]) {
+    caseTest('PSF-ST-16', label, 'R4 ST (header, ' + label + '): a failed start does not move focus to the Project title', async (c) => {
+      const tab = await sent(c, HEADER, handoffFailed(failed), { dom: true })
+      assert.equal(onTitle(tab), false, 'not after the first failure')
+      await click(tab, action)
+      assertStartFailure(tab, HEADER)
+      assert.equal(starts(tab).length, 2, 'the retry was sent')
+      assert.equal(onTitle(tab), false, 'not after the retry failed')
+    })
+  }
   for (const lang of LANGS) {
     caseTest('PSF-CHAR-01', 'brief refusal ' + lang, 'R7 characterisation (' + lang + '): a 400 {ok:false, code, hint} on Start with brief keeps the refusal line and the typed brief', async (c) => {
       const tab = await sent(c, BRIEF, refusal(TBUI.code.invalidInput, TBUI.http.badRequest), { lang })

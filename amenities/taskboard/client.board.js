@@ -311,7 +311,7 @@ window.__ModuleLoader__.load({
         const write = useWrite(t)
         // A Home tile's entry (`enterProject`): its line stays beside the tiles; one entry at a time, so a quick
         // second press (or Enter then Space) never starts a second lookup.
-        const entry = useProjectWrite(t)
+        const entry = useProjectWrite(t, list(board.projects))
         const entering = React.useRef(false)
         // Each tile entry's attempt number: any board move (an archived tile, a row's path, a screen), Default's press
         // and unmount (leaving the page or switching session remounts the tab) supersede it, and its lookup is checked
