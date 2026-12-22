@@ -231,48 +231,37 @@ window.__ModuleLoader__.load({
      * set on the document rather than on a single root element.
      */
     const FISHBALL_ACCENT = '#EC0A6E'
+    // The two shared regions below are Fishball's own drawing code, copied in by scripts/client-stamps.mjs: a classic
+    // chunk imports no package module, and the sidebar must draw an agent exactly as its own page does.
+    // #region drawn-icon
     /**
-     * FishMark (fishball app, Surfaces.kt): body and eye on a 24-unit grid. In the sidebar the
-     * body takes the text colour so it reads on light and dark themes; the eye keeps the
-     * app's magenta, the one colour the mark spends.
+     * The drawn-icon whitelist and palette (the contract's restatement in the browser):
+     * - `geometry`: each tag's geometry names (the board stores only those given; absent ones default as SVG does);
+     * - `paint`: the paint every shape carries (`required`, so no seat depends on SVG's black default) or may carry;
+     * - `value`: an attribute's keyword list or character pattern; any other attribute is a number (`number`);
+     *   canonical numbers are JS String(Number) output, so an exponent may carry `+`;
+     * - `tones`: the palette, `[seed, lightSurface, lightInk, darkSurface, darkInk]` (mockup `tones`), indexed by `tone`;
+     * - `dark`: DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`);
+     * - `tile`: with a colour, a rounded tile (`radius` of its side) with the glyph at 2/3 of the seat (the mockup's
+     *   16px glyph on a 24px tile);
+     * - `reactName`: React's names for the hyphenated SVG attributes.
      */
-    const FISH_MARK = Object.freeze({
-      viewBox: '0 0 24 24',
-      body: 'M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z',
-      eye: 'M14.6 7.4 h2 v2 h-2 Z',
-      bodyColor: 'currentColor',
-      eyeColor: FISHBALL_ACCENT,
-    })
-    /**
-     * An agent's self-drawn icon (amenities/taskboard/docs/project-icon.md): the connector
-     * snapshot's `icons[principalKey]` (`{drawnIcon, iconColor, revision}`), drawn in place of the fish.
-     * The connector already whitelisted it (src/ui/constants.js UI_ICON, restated here because this
-     * classic chunk imports no package module: change both together); it is checked again before any
-     * SVG node is created, and anything outside the whitelist draws the fish. Nodes are created with
-     * React, never from text, so no received string reaches markup or CSS.
-     * - `tones`: the palette, `[seed, lightSurface, lightInk, darkSurface, darkInk]` (`tone` indexes it);
-     *   with a colour the glyph sits in the ink at `tile.glyph` of the seat on a rounded surface tile,
-     *   without one it is drawn alone in the seat's label colour (currentColor). The seed replaces the
-     *   fish's magenta eye for that agent; the colour marks identity only (no light, bubble or pill);
-     * - `dark`: DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`).
-     */
-    const DRAWN = Object.freeze({
-      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), maxShapes: 64,
+    const DRAWN_ICON = Object.freeze({
+      field: 'drawnIcon',
+      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), shapes: Object.freeze({ min: 1, max: 64 }),
       geometry: Object.freeze({
-        path: Object.freeze({ required: Object.freeze(['d']) }),
-        // As the taskboard requires them (src/constants/projects.js PROJECT_DRAWN.required): the rest default as SVG does.
-        circle: Object.freeze({ required: Object.freeze(['r']), optional: Object.freeze(['cx', 'cy']) }),
-        rect: Object.freeze({ required: Object.freeze(['width', 'height']), optional: Object.freeze(['x', 'y', 'rx', 'ry']) }),
-        line: Object.freeze({ required: Object.freeze([]), optional: Object.freeze(['x1', 'y1', 'x2', 'y2']) }),
-        polyline: Object.freeze({ required: Object.freeze(['points']) }),
-        polygon: Object.freeze({ required: Object.freeze(['points']) }),
+        path: Object.freeze(['d']),
+        circle: Object.freeze(['cx', 'cy', 'r']),
+        rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
+        line: Object.freeze(['x1', 'y1', 'x2', 'y2']),
+        polyline: Object.freeze(['points']),
+        polygon: Object.freeze(['points']),
       }),
       paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
       value: Object.freeze({
         fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
         'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
         'fill-rule': Object.freeze(['nonzero', 'evenodd']),
-        // Canonical numbers are JS String(Number) output, so an exponent may carry `+`.
         d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
       }),
       number: /^[0-9+\-.eE]+$/,
@@ -284,13 +273,240 @@ window.__ModuleLoader__.load({
       }),
       tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
       dark: 'body[data-ds-dark-theme]',
-      /** The tile's own grid (any size: the svg scales), the glyph's share of it and the corner radius's. */
-      tile: Object.freeze({ side: 24, glyph: 2 / 3, radius: 0.25 }),
-      /** React's names for the hyphenated SVG attributes. */
+      tile: Object.freeze({ glyph: 2 / 3, radius: 0.25, radiusCss: '25%' }),
       reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
-      /** The tile's classes (the sheet below sets each tone's surface and ink, light and dark) and the mark's colour hook. */
-      css: Object.freeze({ tone: 'fb-drawn-tone-', surface: '--fb-drawn-surface', ink: '--fb-drawn-ink', tile: 'fb-drawn-tile', glyph: 'fb-drawn-glyph' }),
-      attr: 'data-fishball-drawn-icon',
+      /** A drawn icon's revision before the first one (no revision received). */
+      noRevision: 0,
+    })
+    const isDrawnRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    const drawnValueAllowed = (name, value) => {
+      const rule = Object.hasOwn(DRAWN_ICON.value, name) ? DRAWN_ICON.value[name] : DRAWN_ICON.number
+      return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
+    }
+    /** One canonical shape, re-validated (its SVG attribute names kept), or null when anything is outside the whitelist. */
+    function drawnShapeOf(shape) {
+      if (!isDrawnRecord(shape) || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
+      const allowed = new Set([...DRAWN_ICON.geometry[shape.tag], ...DRAWN_ICON.paint.required, ...DRAWN_ICON.paint.optional])
+      const entries = Object.entries(shape.attrs)
+      if (!entries.every(([name, value]) => allowed.has(name) && drawnValueAllowed(name, value))) return null
+      if (!DRAWN_ICON.paint.required.every((name) => Object.hasOwn(shape.attrs, name))) return null
+      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(Object.fromEntries(entries)) })
+    }
+    /**
+     * `{drawnIcon, iconColor, iconRevision}` (a Project record or core's `mainIcon`) as the normalised
+     * `{viewBox: [minX, minY, size, size], shapes, color, revision}`, or null: no icon, or one Fishball will not draw.
+     */
+    function drawnIconOf(source) {
+      const icon = isDrawnRecord(source) ? source[DRAWN_ICON.field] : null
+      if (!isDrawnRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN_ICON.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
+      const [, , width, height] = icon.viewBox
+      if (width !== height || width < DRAWN_ICON.size.min || width > DRAWN_ICON.size.max) return null
+      if (!Array.isArray(icon.shapes) || icon.shapes.length < DRAWN_ICON.shapes.min || icon.shapes.length > DRAWN_ICON.shapes.max) return null
+      const shapes = icon.shapes.map(drawnShapeOf)
+      if (shapes.includes(null)) return null
+      return Object.freeze({
+        viewBox: Object.freeze([...icon.viewBox]), shapes: Object.freeze(shapes),
+        color: typeof source.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, source.iconColor) ? source.iconColor : null,
+        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > DRAWN_ICON.noRevision ? source.iconRevision : DRAWN_ICON.noRevision,
+      })
+    }
+    /** What makes two drawn icons look different (null for none): every successful set bumps the revision; the colour is compared too. */
+    const drawnKey = (icon) => (icon === null || icon === undefined ? '' : `${icon.revision}:${icon.color ?? ''}`)
+    /** The main colour's seed (the identity accent), or null without a coloured drawn icon. */
+    const drawnSeedOf = (icon) => (icon?.color ? DRAWN_ICON.tones[icon.color][DRAWN_ICON.tone.seed] : null)
+    /**
+     * The tile's style rules: `.tileClass` (the rounded ground in `surfaceVar`, the glyph in `inkVar`) and one
+     * `.toneClass<name>` per palette colour setting both variables, light or dark by DSH's palette.
+     */
+    function drawnTileRules({ tileClass, toneClass, surfaceVar, inkVar }) {
+      const toneVars = (tone, at) => `${surfaceVar}:${tone[at.surface]};${inkVar}:${tone[at.ink]}`
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${surfaceVar});color:var(${inkVar})}`,
+        ...Object.entries(DRAWN_ICON.tones).flatMap(([name, tone]) => [
+          `.${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.light)}}`,
+          `${DRAWN_ICON.dark} .${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.dark)}}`,
+        ]),
+      ]
+    }
+    /**
+     * The React view of a normalised icon (`h` is React.createElement): the glyph in the seat's colour
+     * (currentColor), or with a colour the palette tile (`tileClass`, `toneClass<color>`, and `tileAttr` set to
+     * the colour when given) with the glyph at 2/3. Nodes come only from drawnIconOf's whitelisted shapes.
+     */
+    function drawnIconView(h, { tileClass, toneClass, tileAttr }) {
+      const glyph = (icon, size) => h('svg', { width: size, height: size, viewBox: icon.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+      return function DrawnIcon({ icon, size }) {
+        if (icon.color === null) return glyph(icon, size)
+        return h('span', { className: `${tileClass} ${toneClass}${icon.color}`, style: { width: size, height: size }, ...(tileAttr ? { [tileAttr]: icon.color } : {}) },
+          glyph(icon, size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion drawn-icon
+
+    // #region main-appearance
+    /**
+     * The main session's chosen icon and theme colour:
+     * - `setting` / `field`: core's config field `appearance: {icon, color}`, both written in one save so the two never
+     *   apply apart; `legacy`: the retired Logo setting (`brandStyle`), read only to show an unsaved owner's current
+     *   look (its DeepSeek theme's blue becomes a Custom colour; its whale is gone);
+     * - `icons`: the preset order; `drawing`: the icon key of main's latest valid drawing (set_project_icon), a
+     *   candidate that never replaces a saved choice;
+     * - `colors`: the presets; `magenta` is fishball-ui's BRAND.accent.fishball.color (the fish eye and the tag's
+     *   hard shadow), not the count pill's darker #D40063; `hex`: what a Custom colour accepts, on the raw text;
+     * - `scheme` / `mix`: a tile's surface and ink. The drawn-icon palette's four colours keep their own pairs
+     *   (DRAWN_ICON.tones); every other colour is mixed into the mode's paper and text colour (the mockup's
+     *   --paper / --ink and its 16% / 40% shares), so a very light or dark Custom colour still has a clear glyph;
+     * - `tilePx`: the tile's side (the glyph is DRAWN_ICON.tile.glyph of it, the mockup's 16px on 24px);
+     * - `glyphs`: each preset's shapes on the 24-unit grid, in the drawn icon's `{tag, attrs}` form (SVG names);
+     *   an `accent` shape takes the accent as its fill (the fish's eye). Chat is outlined in the presets' weight
+     *   so it stays readable at the sidebar's 16px.
+     */
+    const APPEARANCE_PAINT = Object.freeze({ ink: 'currentColor', none: 'none' })
+    const appearanceFilled = (d) => Object.freeze({ tag: 'path', attrs: Object.freeze({ d, fill: APPEARANCE_PAINT.ink, stroke: APPEARANCE_PAINT.none }) })
+    const MAIN_APPEARANCE = Object.freeze({
+      setting: 'appearance',
+      field: Object.freeze({ icon: 'icon', color: 'color' }),
+      legacy: Object.freeze({ setting: 'brandStyle', deepseek: 'deepseek', deepseekColor: '#4D6BFE' }),
+      icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+      defaultIcon: 'fishball',
+      drawing: 'drawing',
+      colors: Object.freeze({
+        magenta: '#EC0A6E', coral: '#DE5946', amber: '#D78017', leaf: '#579538',
+        mint: '#009579', blue: '#3974ED', violet: '#8756CB', slate: '#697991',
+      }),
+      defaultColor: 'magenta',
+      custom: 'custom',
+      hex: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i,
+      /** A short hex's digit count (each digit doubles), the red, green and blue channels' order, and a channel's two digits in base 16. */
+      shortHex: 3, channels: Object.freeze([0, 1, 2]), channelDigits: 2, radix: 16,
+      scheme: Object.freeze({
+        light: Object.freeze({ paper: '#ffffff', ink: '#1c2028' }),
+        dark: Object.freeze({ paper: '#202226', ink: '#f2f4fa' }),
+      }),
+      mix: Object.freeze({ surface: 0.16, ink: 0.4 }),
+      tilePx: 24,
+      viewBox: Object.freeze([0, 0, 24, 24]),
+      glyphs: Object.freeze({
+        fishball: Object.freeze([
+          appearanceFilled('M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z'),
+          Object.freeze({ ...appearanceFilled('M14.6 7.4 h2 v2 h-2 Z'), accent: true }),
+        ]),
+        chat: Object.freeze([
+          Object.freeze({ tag: 'path', attrs: Object.freeze({
+            d: 'M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-6 4v-4.2A3 3 0 0 1 3 14V7a3 3 0 0 1 3-3Z',
+            fill: APPEARANCE_PAINT.none, stroke: APPEARANCE_PAINT.ink, 'stroke-width': '2.4', 'stroke-linejoin': 'round',
+          }) }),
+          appearanceFilled('M7 9.5h2v2H7z M11 9.5h2v2h-2z M15 9.5h2v2h-2z'),
+        ]),
+        folder: Object.freeze([appearanceFilled('M3 6h6l2 2h10v10H3z')]),
+        flag: Object.freeze([appearanceFilled('M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z')]),
+        rocket: Object.freeze([appearanceFilled('M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z')]),
+        book: Object.freeze([appearanceFilled('M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z')]),
+        wrench: Object.freeze([appearanceFilled('M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z')]),
+        flask: Object.freeze([appearanceFilled('M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z')]),
+      }),
+    })
+    /** Whether `text` is a Custom colour as typed: `#` and 3 or 6 hex digits, either case, nothing around it. */
+    const isAppearanceHex = (text) => typeof text === 'string' && MAIN_APPEARANCE.hex.test(text)
+    /** A colour token (a preset key or a Custom hex) as lowercase `#rrggbb`, or null for anything else. */
+    function appearanceHexOf(color) {
+      const hex = Object.hasOwn(MAIN_APPEARANCE.colors, color) ? MAIN_APPEARANCE.colors[color] : isAppearanceHex(color) ? color : null
+      if (hex === null) return null
+      const digits = hex.slice(1).toLowerCase()
+      return '#' + (digits.length === MAIN_APPEARANCE.shortHex ? [...digits].map((digit) => digit + digit).join('') : digits)
+    }
+    /** `a` mixed into `b` by `share` of `a`, channel by channel in sRGB (CSS color-mix in srgb); both `#rrggbb`. */
+    function appearanceMix(a, b, share) {
+      const channels = (hex) => MAIN_APPEARANCE.channels.map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
+      const [from, to] = [channels(a), channels(b)]
+      return '#' + from.map((value, index) => Math.round(value * share + to[index] * (1 - share))
+        .toString(MAIN_APPEARANCE.radix).padStart(MAIN_APPEARANCE.channelDigits, '0')).join('')
+    }
+    /**
+     * The chosen `{icon, color}` the settings card shows: core's stored `appearance` (`settings` is core's config
+     * form value) field by field, else the owner's current look before this setting existed: main's drawing (`drawn`,
+     * drawnIconOf's output, or null) with its palette colour, else the Logo setting's colour. A stored `drawing` stays
+     * the choice while there is no drawing (only the look falls back, appearanceLookOf), so saving a colour then never
+     * replaces it. Colour never follows the icon once one is stored.
+     */
+    function appearanceChoiceOf(settings, drawn) {
+      const M = MAIN_APPEARANCE
+      const stored = settings !== null && typeof settings === 'object' && settings[M.setting] !== null && typeof settings[M.setting] === 'object' ? settings[M.setting] : {}
+      const icon = M.icons.includes(stored[M.field.icon]) || stored[M.field.icon] === M.drawing ? stored[M.field.icon] : drawn ? M.drawing : M.defaultIcon
+      const color = appearanceHexOf(stored[M.field.color]) !== null ? stored[M.field.color]
+        : Object.hasOwn(M.colors, drawn?.color) ? drawn.color
+          : settings?.[M.legacy.setting] === M.legacy.deepseek ? M.legacy.deepseekColor : M.defaultColor
+      return Object.freeze({ icon, color })
+    }
+    /**
+     * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
+     * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
+     */
+    function appearanceLookOf(choice, drawn) {
+      const M = MAIN_APPEARANCE
+      const icon = choice.icon === M.drawing ? (drawn ? M.drawing : M.defaultIcon) : M.icons.includes(choice.icon) ? choice.icon : M.defaultIcon
+      const accent = appearanceHexOf(choice.color) ?? appearanceHexOf(M.defaultColor)
+      const tone = Object.hasOwn(DRAWN_ICON.tones, choice.color) ? DRAWN_ICON.tones[choice.color] : null
+      const pair = (scheme, at) => Object.freeze(tone ? { surface: tone[at.surface], ink: tone[at.ink] }
+        : { surface: appearanceMix(accent, scheme.paper, M.mix.surface), ink: appearanceMix(accent, scheme.ink, M.mix.ink) })
+      return Object.freeze({ icon, accent, light: pair(M.scheme.light, DRAWN_ICON.tone.light), dark: pair(M.scheme.dark, DRAWN_ICON.tone.dark) })
+    }
+    /** A look's glyph as `{viewBox, shapes}` (SVG attribute names): main's drawing, or the preset with the accent filled in. */
+    function appearanceGlyphOf(look, drawn) {
+      if (look.icon === MAIN_APPEARANCE.drawing && drawn) return Object.freeze({ viewBox: drawn.viewBox, shapes: drawn.shapes })
+      const shapes = MAIN_APPEARANCE.glyphs[look.icon].map((shape) => (shape.accent ? { tag: shape.tag, attrs: { ...shape.attrs, fill: look.accent } } : shape))
+      return Object.freeze({ viewBox: MAIN_APPEARANCE.viewBox, shapes })
+    }
+    /**
+     * The tile's style rules: `.tileClass` paints `vars.surface` / `vars.ink` of the light mode, and DSH's dark
+     * palette (DRAWN_ICON.dark) the dark pair; each tile sets the four variables (appearanceTileStyle).
+     */
+    function appearanceTileRules({ tileClass, vars }) {
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${vars.light.surface});color:var(${vars.light.ink})}`,
+        `${DRAWN_ICON.dark} .${tileClass}{background:var(${vars.dark.surface});color:var(${vars.dark.ink})}`,
+      ]
+    }
+    /** A tile's inline custom properties for `look` (the names in `vars`, as appearanceTileRules reads them). */
+    const appearanceTileStyle = (look, vars) => ({
+      [vars.light.surface]: look.light.surface, [vars.light.ink]: look.light.ink, [vars.dark.surface]: look.dark.surface, [vars.dark.ink]: look.dark.ink,
+    })
+    /** A glyph (`{viewBox, shapes}`) as a decorative React svg of `side` px, painted in its seat's colour (`h` is React.createElement; `rest` are the svg's own attributes). */
+    const appearanceGlyphSvg = (h, glyph, side, rest) => h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false', ...rest },
+      glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+    /**
+     * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
+     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes. Without a `look` (the
+     * settings have not answered yet, appearanceSettings) it is an empty seat of the same size, so nothing moves later.
+     */
+    function appearanceTileView(h, { tileClass, vars }) {
+      return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
+        if (!look) return h('span', { style: { width: size, height: size } })
+        return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
+          appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion main-appearance
+    /**
+     * An agent's mark, by its principal key in the connector's snapshot:
+     * - `appearances[key]` (`{icon, color}`, docs/design/connected-look): its main session's look, drawn as its own
+     *   page draws it, on a tile of the seat's size. The `drawing` icon's geometry is `icons[key]`;
+     * - else `icons[key]` (`{drawnIcon, iconColor, revision}`, an older Fishball;
+     *   amenities/taskboard/docs/project-icon.md): the same tile in its palette colour, or without a colour
+     *   the glyph alone in the seat's label colour;
+     * - else the fish, plain, in the label colour with its eye in the accent (or the older icon's colour).
+     * The connector already whitelisted both; the regions check them again before any node is created, and what they
+     * refuse draws the fish. The colour marks identity only (no light, bubble, pill or row).
+     * `tile` / `vars`: the tile's class and custom properties, set on the tile itself; the rest are the mark's hooks.
+     */
+    const AGENT_MARK = Object.freeze({
+      tile: 'fb-agent-tile',
+      vars: Object.freeze({
+        light: Object.freeze({ surface: '--fb-agent-surface', ink: '--fb-agent-ink' }),
+        dark: Object.freeze({ surface: '--fb-agent-surface-dark', ink: '--fb-agent-ink-dark' }),
+      }),
+      look: 'data-fishball-agent-look', accent: 'data-fishball-agent-accent', drawn: 'data-fishball-drawn-icon',
     })
     /**
      * The font the unread count ends on. DSH sets <html lang> to its display language
@@ -307,7 +523,7 @@ window.__ModuleLoader__.load({
     const UNREAD_BADGE = Object.freeze({
       /** The keyframe name of the tail wag (declared once in the style sheet below). */
       wagAnimation: 'fb-wag',
-      fill: FISH_MARK.eyeColor, textColor: '#fff',
+      fill: FISHBALL_ACCENT, textColor: '#fff',
       minWidth: '16px', height: '16px', paddingX: '4px', radius: '8px',
       fontFamily: BRAND_LATIN_FONT, fontSize: '10px', fontWeight: 800,
       cycleSeconds: 2.2, wagOrigin: '70% 40%',
@@ -434,106 +650,69 @@ window.__ModuleLoader__.load({
       `.${CLS.noticeCount}{flex:none;min-width:${UNREAD_BADGE.minWidth};height:${UNREAD_BADGE.height};padding:0 ${UNREAD_BADGE.paddingX};border-radius:${UNREAD_BADGE.radius};background:${UNREAD_BADGE.fill};color:${UNREAD_BADGE.textColor};font:${UNREAD_BADGE.fontWeight} ${UNREAD_BADGE.fontSize}/${UNREAD_BADGE.height} ${UNREAD_BADGE.fontFamily};text-align:center}`,
       // The one accent token (§8.5).
       `:root{--fb-accent:${FISHBALL_ACCENT}}`,
-      // A self-drawn icon's tile (DRAWN): each tone's surface and ink, light, then DSH's dark palette.
-      ...Object.entries(DRAWN.tones).flatMap(([name, tone]) => [
-        `.${DRAWN.css.tone}${name}{${toneVars(tone, DRAWN.tone.light)}}`,
-        `${DRAWN.dark} .${DRAWN.css.tone}${name}{${toneVars(tone, DRAWN.tone.dark)}}`,
-      ]),
-      `.${DRAWN.css.tile}{fill:var(${DRAWN.css.surface})}`,
-      `.${DRAWN.css.glyph}{color:var(${DRAWN.css.ink})}`,
+      // An agent's tile (AGENT_MARK), its light or dark pair by DSH's palette.
+      ...appearanceTileRules({ tileClass: AGENT_MARK.tile, vars: AGENT_MARK.vars }),
     ].join('')
 
+    const AgentTile = appearanceTileView(h, { tileClass: AGENT_MARK.tile, vars: AGENT_MARK.vars })
     /**
-     * Fishball's fish, or the self-drawn icon of the agent `principal` (a principal key) stands for
-     * when the snapshot has one (DRAWN): wags while anything is unread. The fish is plain everywhere it
-     * is drawn, where it keeps the unread pill and the green dot (the user's answer to D0), its eye in
-     * the agent's colour seed when it has one. The managed session rows show the connector's own icon,
-     * drawn by dsh-agent-connector (DESIGN.md §28).
+     * The mark of the agent `principal` (a principal key) stands for (AGENT_MARK), or without one Fishball's fish:
+     * wags while anything is unread. It keeps the unread pill and the green dot whatever it draws (the user's answer
+     * to D0). The managed session rows show the connector's own icon, drawn by dsh-agent-connector (DESIGN.md §28).
      */
     function FishballIcon({ size, unread, decorative = false, principal }) {
-      const { icon, color } = useIdentity(principal)
-      const animation = unread ? CLS.wag : null
-      // `decorative`: a brand glyph in the window's chrome (its header, the hint's well). It carries
-      // no `data-fishball-mark`, which names the fish that stands for the light (the sidebar's),
-      // so the hook keeps meaning exactly that fish.
-      const svg = (viewBox, ...children) => h('svg', {
-        width: size, height: size, viewBox, className: [CLS.mark, animation].filter(Boolean).join(' '), 'aria-hidden': true,
-        ...(decorative ? {} : { 'data-fishball-mark': true }), ...(icon === null ? {} : { [DRAWN.attr]: color ?? '' }),
-      }, ...children)
-      if (icon === null) {
-        return svg(FISH_MARK.viewBox,
-          h('path', { d: FISH_MARK.body, fill: FISH_MARK.bodyColor }),
-          h('path', { d: FISH_MARK.eye, fill: color === null ? FISH_MARK.eyeColor : DRAWN.tones[color][DRAWN.tone.seed] }))
+      const { look, drawn, glyph, hooks } = useIdentity(principal)
+      const props = {
+        className: [look ? AGENT_MARK.tile : CLS.mark, unread ? CLS.wag : null].filter(Boolean).join(' '), 'aria-hidden': true,
+        // `decorative`: a brand glyph in the window's chrome (its header, the hint's well). It carries
+        // no `data-fishball-mark`, which names the fish that stands for the light (the sidebar's),
+        // so the hook keeps meaning exactly that fish.
+        ...(decorative ? {} : { 'data-fishball-mark': true }), ...hooks,
       }
-      if (color === null) return svg(icon.viewBox.join(' '), ...drawnShapes(icon))
-      const { side, glyph, radius } = DRAWN.tile
-      const inset = (side - side * glyph) / 2
-      return svg(`0 0 ${side} ${side}`,
-        h('g', { className: DRAWN.css.tone + color },
-          h('rect', { className: DRAWN.css.tile, width: side, height: side, rx: side * radius }),
-          h('svg', { className: DRAWN.css.glyph, x: inset, y: inset, width: side * glyph, height: side * glyph, viewBox: icon.viewBox.join(' ') }, ...drawnShapes(icon))))
+      return look ? h(AgentTile, { look, drawn, size, ...props }) : appearanceGlyphSvg(h, glyph, size, props)
     }
 
-    /** One tone's surface and ink custom properties for `scheme` (DRAWN.tone.light or .dark). */
-    function toneVars(tone, scheme) {
-      return `${DRAWN.css.surface}:${tone[scheme.surface]};${DRAWN.css.ink}:${tone[scheme.ink]}`
-    }
-    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
-    const allowedValue = (name, value) => {
-      const rule = Object.hasOwn(DRAWN.value, name) ? DRAWN.value[name] : DRAWN.number
-      return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
-    }
-    /** One shape's React props, or null when its tag, an attribute name or a value is outside DRAWN. */
-    function shapeProps(shape) {
-      if (!isRecord(shape) || !Object.hasOwn(DRAWN.geometry, shape.tag) || !isRecord(shape.attrs)) return null
-      const { required, optional = [] } = DRAWN.geometry[shape.tag]
-      const allowed = [...required, ...optional, ...DRAWN.paint.required, ...DRAWN.paint.optional]
-      const names = Object.keys(shape.attrs)
-      if (!names.every((name) => allowed.includes(name) && allowedValue(name, shape.attrs[name]))) return null
-      if (![...required, ...DRAWN.paint.required].every((name) => names.includes(name))) return null
-      return Object.freeze({ tag: shape.tag, props: Object.freeze(Object.fromEntries(names.map((name) => [DRAWN.reactName[name] ?? name, shape.attrs[name]]))) })
-    }
-    /** A snapshot icon's drawing as `{viewBox, shapes}`, or null when there is none this shell will draw. */
-    function drawnIconOf(entry) {
-      const icon = isRecord(entry) ? entry.drawnIcon : null
-      if (!isRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
-      const [, , width, height] = icon.viewBox
-      if (width !== height || width < DRAWN.size.min || width > DRAWN.size.max) return null
-      if (!Array.isArray(icon.shapes) || icon.shapes.length < 1 || icon.shapes.length > DRAWN.maxShapes) return null
-      const shapes = icon.shapes.map(shapeProps)
-      return shapes.includes(null) ? null : Object.freeze({ viewBox: icon.viewBox, shapes })
-    }
-    const drawnShapes = (icon) => icon.shapes.map(({ tag, props }, index) => h(tag, { key: index, ...props }))
-
-    /** No principal, or none with an icon: the fish with its own eye. */
-    const NO_IDENTITY = Object.freeze({ icon: null, color: null })
     /**
-     * The connector snapshot's `icons` as last stated. A frame without `windows` (a hidden tab, a
-     * reconnect: the empty state) states nothing, so it keeps the icons, as followHosted keeps its
-     * entry: a gap never turns an agent's icon back into the fish. The shell's apply follows the
-     * snapshot into it (followIcons); before that, and without the shell, it is empty.
+     * The connector snapshot's `icons` and `appearances` as last stated. A frame without `windows` (a hidden tab, a
+     * reconnect: the empty state) states nothing, so it keeps them, as followHosted keeps its entry: a gap never
+     * turns an agent's mark back into the fish. The shell's apply follows the snapshot into it (followIdentities);
+     * before that, and without the shell, it is empty.
      */
-    const knownIcons = valueStore(Object.freeze({}))
-    /** `principal`'s identity from the known icons: its drawing (or null) and its palette key (or null). */
+    const NO_IDENTITIES = Object.freeze({ icons: Object.freeze({}), appearances: Object.freeze({}) })
+    const knownIdentities = valueStore(NO_IDENTITIES)
+    /** `principal`'s mark from the known identities (AGENT_MARK): a tile's `{look, drawn}` or a bare `glyph`, and its hooks. */
     function useIdentity(principal) {
-      const icons = React.useSyncExternalStore(knownIcons.subscribe, knownIcons.get)
-      const entry = typeof principal === 'string' && Object.hasOwn(icons, principal) ? icons[principal] : undefined
-      if (entry === undefined) return NO_IDENTITY
-      return { icon: drawnIconOf(entry), color: typeof entry?.iconColor === 'string' && Object.hasOwn(DRAWN.tones, entry.iconColor) ? entry.iconColor : null }
+      const known = React.useSyncExternalStore(knownIdentities.subscribe, knownIdentities.get)
+      const of = (records) => (typeof principal === 'string' && Object.hasOwn(records, principal) ? records[principal] : undefined)
+      const entry = of(known.icons)
+      const appearance = of(known.appearances)
+      const drawn = drawnIconOf(entry)
+      if (isDrawnRecord(appearance)) {
+        const { icon, color } = appearance
+        const look = appearanceLookOf({ icon, color: typeof color === 'string' ? color : MAIN_APPEARANCE.defaultColor }, drawn)
+        return { look, drawn, hooks: { [AGENT_MARK.look]: look.icon, [AGENT_MARK.accent]: look.accent } }
+      }
+      const color = typeof entry?.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, entry.iconColor) ? entry.iconColor : null
+      const hooks = drawn === null ? {} : { [AGENT_MARK.drawn]: color ?? '' }
+      const icon = drawn === null ? MAIN_APPEARANCE.defaultIcon : MAIN_APPEARANCE.drawing
+      if (drawn !== null && color !== null) return { look: appearanceLookOf({ icon, color }, drawn), drawn, hooks }
+      const accent = color === null ? FISHBALL_ACCENT : DRAWN_ICON.tones[color][DRAWN_ICON.tone.seed]
+      return { glyph: appearanceGlyphOf({ icon, accent }, drawn), hooks }
     }
-    /** Follows the snapshot's `icons` into knownIcons (above); its disposer empties it. */
-    function followIcons(store) {
-      let seen = JSON.stringify(knownIcons.get())
+    /** Follows the snapshot's `icons` and `appearances` into knownIdentities (above); its disposer empties it. */
+    function followIdentities(store) {
+      const stated = (records) => (isDrawnRecord(records) ? records : {})
+      let seen = JSON.stringify(knownIdentities.get())
       const update = () => {
         const snapshot = store.get()
         if (!Array.isArray(snapshot?.windows)) return
-        const next = isRecord(snapshot.icons) ? snapshot.icons : {}
+        const next = { icons: stated(snapshot.icons), appearances: stated(snapshot.appearances) }
         const text = JSON.stringify(next)
-        if (text !== seen) { seen = text; knownIcons.set(next) }
+        if (text !== seen) { seen = text; knownIdentities.set(next) }
       }
       const unsubscribe = store.subscribe(update)
       update()
-      return () => { unsubscribe(); knownIcons.set(Object.freeze({})) }
+      return () => { unsubscribe(); knownIdentities.set(NO_IDENTITIES) }
     }
 
     /** The fish's light as a dot on its mark (§13.6): no timer, no animation of its own. */
@@ -1113,7 +1292,7 @@ window.__ModuleLoader__.load({
       }))
       const store = snapshotStore(available.ui)
       const hostedTitle = () => t('hostedTitle')
-      ctx.effect(() => followIcons(store), 'fishball: agent icons')
+      ctx.effect(() => followIdentities(store), 'fishball: agent marks')
       ctx.effect(() => ctx.slots.inject(SLOT.main, () => {
         // Subscribed before the quick access rows, so their reconcile of the same frame reads its `show`.
         const hosted = available.page ? followHosted(store) : undefined
@@ -1127,7 +1306,10 @@ window.__ModuleLoader__.load({
         const useMarkPrincipal = () => {
           const snapshot = React.useSyncExternalStore(store.subscribe, store.get)
           const entry = hosted === undefined ? undefined : useHosted()
-          return entry?.show ? entry.key : snapshot?.quickAccess?.[0]?.key
+          // A hidden tab's empty state names no agents: the row, and so its agent, stay as last stated.
+          const first = React.useRef(undefined)
+          if (Array.isArray(snapshot?.windows)) first.current = snapshot.quickAccess?.[0]?.key
+          return entry?.show ? entry.key : first.current
         }
         const AttentionMark = makeMark(PlainMark, useMarkPrincipal)
         const disposePortal = available.page ? ctx.slots.register(

@@ -63,6 +63,11 @@ const CLIENT_COPIES = Object.freeze([
   kitCopy('amenities/consultant', 'fishball-consultant'),
 ])
 
+// The browser parts that draw the main session's look: the sidebar brand, the page and the settings card, and the
+// connector's sidebar entry in a connected DSH (docs/design/connected-look), which ships its own copy like the rest.
+const LOOK_CLIENTS = Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js',
+  'dsh-fishball/packages/core/client.settings.js', 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js'])
+
 /**
  * Shared regions of classic browser modules, which can import no package module: the text between
  * `// #region <name>` and `// #endregion <name>` in `from` (a plain module that exports the same
@@ -71,10 +76,10 @@ const CLIENT_COPIES = Object.freeze([
 const REGION_COPIES = Object.freeze([
   // A self-drawn icon's whitelist, normalised value and palette tile (task t_c2c8b057).
   Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/drawn-icon.js', region: 'drawn-icon',
-    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js', 'dsh-fishball/packages/core/client.settings.js']) }),
+    to: LOOK_CLIENTS }),
   // The main session's chosen icon and theme colour (docs/design/main-session-appearance); it reads the region above.
   Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'main-appearance',
-    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js', 'dsh-fishball/packages/core/client.settings.js']) }),
+    to: LOOK_CLIENTS }),
   // How the page and the brand wait for the settings behind that look; core's settings card has its own form.
   Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'appearance-settings',
     to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js']) }),

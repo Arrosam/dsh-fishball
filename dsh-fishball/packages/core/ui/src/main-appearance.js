@@ -1,10 +1,12 @@
 /**
  * The main session's appearance (docs/design/main-session-appearance, approved at a62f03d2): the icon and
  * theme colour the owner picks in core's settings (Settings → General), shared by core's settings card
- * (client.settings.js), fishball-ui's sidebar brand (client.brand.js) and fishball-page (the main session row,
- * the main reply avatar, the fish eye and the theme colour it publishes for the task board).
+ * (client.settings.js), fishball-ui's sidebar brand (client.brand.js), fishball-page (the main session row,
+ * the main reply avatar, the fish eye and the theme colour it publishes for the task board) and, in a connected
+ * DSH, the connector's sidebar entry and window header (client.shell.js). Core itself resolves the look it sends
+ * there with this module (src/main-icon/look.js, docs/design/connected-look).
  *
- * All three are classic browser modules, which can import no package module, so the main-appearance region
+ * All four clients are classic browser modules, which can import no package module, so the main-appearance region
  * below is copied into each of them verbatim by `node scripts/client-stamps.mjs` (REGION_COPIES), and the
  * appearance-settings region into the brand and the page: edit them here only, then run the script. This module
  * exports the same names for tests. The regions read the drawn-icon region (DRAWN_ICON, drawnIconOf's output)
@@ -140,8 +142,8 @@ function appearanceTileRules({ tileClass, vars }) {
 const appearanceTileStyle = (look, vars) => ({
   [vars.light.surface]: look.light.surface, [vars.light.ink]: look.light.ink, [vars.dark.surface]: look.dark.surface, [vars.dark.ink]: look.dark.ink,
 })
-/** A glyph (`{viewBox, shapes}`) as a decorative React svg of `side` px, painted in its seat's colour (`h` is React.createElement). */
-const appearanceGlyphSvg = (h, glyph, side) => h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+/** A glyph (`{viewBox, shapes}`) as a decorative React svg of `side` px, painted in its seat's colour (`h` is React.createElement; `rest` are the svg's own attributes). */
+const appearanceGlyphSvg = (h, glyph, side, rest) => h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false', ...rest },
   glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
 /**
  * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
