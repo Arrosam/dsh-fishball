@@ -666,11 +666,11 @@ bound Project sessions of the current Project and every descendant Project throu
 `projectSessions.archive` → DSH `archiveSession(sessionId, {stopActivity:true})` for each verified
 non-Default bound Project session, then verifies every archived id is in `archivedSessionIds`. The
 current Project must have a bound Project session or the route refuses `project-session-unavailable`; it may be
-`active` with a delivered brief or `start-failed` after binding, but a starting Project, or a failed one whose
-retry is running, is refused the same way (unarchive too, and delete confirm once the start has bound its
-session; before that there is no session to archive, so the Project can be deleted and its running start answers
+`active` with a delivered brief or `start-failed` after binding, but while a start or retry runs for it, or for any
+Project below it, that has bound its session, the route is refused the same way (unarchive and delete confirm too; before that there is no session to archive, so the Project can be deleted and its running start answers
 `project-not-found`). While core answers an archive or unarchive, a start of any Project
-whose session it covers (Retry start, a manager's `start`, recovery) is refused `project-archived`;
+whose session it covers (Retry start, a manager's `start`, recovery) is refused `project-archived`, and so is any
+start of a Project whose session is archived, a repeated create call included; recovery leaves it for after unarchive;
 descendants without one are skipped; Default refuses `default-project`; a deletion-claimed Project
 refuses `project-deleting`; the core archive codes (`archive-failed`, `archive-unverified`,
 `archive-unavailable`) propagate as 409. It answers `{ok:true, projectId, sessions}` and changes no

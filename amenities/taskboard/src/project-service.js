@@ -112,6 +112,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
    * with its brief blocked by the archive, a state neither Retry start nor unarchive can leave.
    */
   const archiveUnderway = (project) => [...archiving].some((sessionIds) => sessionIds.includes(project.projectSessionId))
+  const archivedOrUnderway = (project) => archiveUnderway(project) || archivedProject(project)
   /** Publish a fresh board frame after archive-state changes that do not write the board. */
   const publishFrame = () => {
     if (typeof notify !== 'function') return
@@ -122,7 +123,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const project = projectById(doc, id, field)
     if (project.id === DEFAULT_PROJECT) throw refusal(CODE.defaultProject, field)
     if (claimOf(doc)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
-    if (archiveUnderway(project) || archivedProject(project)) throw refusal(CODE.projectArchived, field)
+    if (archivedOrUnderway(project)) throw refusal(CODE.projectArchived, field)
     return project
   }
 
@@ -229,8 +230,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
       return projectAnswer(projectId, { ok: true, sessionId })
     }
-    // Again here: recovery and a replayed create have no start preconditions.
-    if (archiveUnderway(project)) throw refusal(CODE.projectArchived, 'projectId')
+    // Again here: recovery and a replayed create have no start preconditions, and no brief may run in an archived Session.
+    if (archivedOrUnderway(project)) throw refusal(CODE.projectArchived, 'projectId')
     const pss = projectSessionsCapability()
     if (typeof pss?.ensure !== 'function') {
       await settleHandoffFailure(projectId, sessionId, requestId, CODE.projectSessionUnavailable)
@@ -517,13 +518,14 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   }
 
   /**
-   * A bound start-failed Project may be archived or deleted, but not while a retry of it runs: its record keeps reading
-   * start-failed until the retry settles, so core cannot tell and the protection of a starting Project is kept here.
+   * A bound start-failed Project may be archived or deleted, but no Project of the subtree while a start of it runs: a
+   * retried record keeps reading start-failed until it settles, and core checks only the subtree's root, so the
+   * protection of a starting Project is kept here. One that has not bound has no Session in the subtree's list yet.
    */
-  function refuseWhileRetrying(project, field) {
-    if (ensuring.has(project.id) && project.projectSessionStatus === SESSION_STATUS.startFailed && boundProjectSessionId(project) !== null) {
-      throw refusal(CODE.projectSessionUnavailable, field)
-    }
+  function refuseWhileStarting(doc, project, field) {
+    const view = projection(doc)
+    const starts = (item) => ensuring.has(item.id) && item.projectSessionStatus !== SESSION_STATUS.active && boundProjectSessionId(item) !== null
+    if (view.descendants(project.id).some((id) => starts(view.byId.get(id)))) throw refusal(CODE.projectSessionUnavailable, field)
   }
 
   /** Current Project and descendants' bound Project Session ids; descendants without one are skipped. */
@@ -540,7 +542,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
 
   async function changeArchive(body, unarchive) {
     const target = archiveTarget(body, unarchive)
-    refuseWhileRetrying(target.project, target.field)
+    refuseWhileStarting(target.doc, target.project, target.field)
     const sessionIds = subtreeProjectSessionIds(target.doc, target.project, target.field)
     const pss = projectSessionsCapability()
     const method = unarchive ? 'unarchive' : 'archive'
@@ -624,7 +626,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       await closes.enqueue(() => board.change((doc) => {
         if (doc.deletion) throw refusal(CODE.projectDeleting)
         const scope = deletionScope(doc, id, caller)
-        refuseWhileRetrying(projectById(doc, id, 'id'), 'id')
+        refuseWhileStarting(doc, projectById(doc, id, 'id'), 'id')
         if (scope.confirm_token !== token) throw refusal(CODE.stale, 'confirm_token')
         const deletion = {
           operation_id: newId(ID.deletion), token, caller, id, project_path: scope.project_path,
