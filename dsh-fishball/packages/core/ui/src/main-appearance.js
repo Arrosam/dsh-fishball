@@ -93,13 +93,14 @@ function appearanceMix(a, b, share) {
 /**
  * The chosen `{icon, color}` the settings card shows: core's stored `appearance` (`settings` is core's config
  * form value) field by field, else the owner's current look before this setting existed: main's drawing (`drawn`,
- * drawnIconOf's output, or null) with its palette colour, else the Logo setting's colour. A stored `drawing`
- * without a drawing reads as the default icon. Colour never follows the icon once one is stored.
+ * drawnIconOf's output, or null) with its palette colour, else the Logo setting's colour. A stored `drawing` stays
+ * the choice while there is no drawing (only the look falls back, appearanceLookOf), so saving a colour then never
+ * replaces it. Colour never follows the icon once one is stored.
  */
 function appearanceChoiceOf(settings, drawn) {
   const M = MAIN_APPEARANCE
   const stored = settings !== null && typeof settings === 'object' && settings[M.setting] !== null && typeof settings[M.setting] === 'object' ? settings[M.setting] : {}
-  const icon = M.icons.includes(stored[M.field.icon]) ? stored[M.field.icon] : drawn ? M.drawing : M.defaultIcon
+  const icon = M.icons.includes(stored[M.field.icon]) || stored[M.field.icon] === M.drawing ? stored[M.field.icon] : drawn ? M.drawing : M.defaultIcon
   const color = appearanceHexOf(stored[M.field.color]) !== null ? stored[M.field.color]
     : Object.hasOwn(M.colors, drawn?.color) ? drawn.color
       : settings?.[M.legacy.setting] === M.legacy.deepseek ? M.legacy.deepseekColor : M.defaultColor
