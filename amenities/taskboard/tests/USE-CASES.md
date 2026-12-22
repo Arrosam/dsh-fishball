@@ -288,18 +288,29 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-V-EP-01, UC-01, UC-02 | suggestions-view | EP, UC | the section's texts and place, the suggestion buttons (en, zh), the read |
 | TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
 | TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once; not verified, refused or overtaken by work: nothing inserted |
+| TBNS-V-EP-04 | suggestions-view | EP | C: the accessible name says the source and what a press does (en, zh); drawn stay source, title, icon |
 | TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
 | TBNS-EP-07, EP-10 | suggestions-answer | EP | R1: 128 KiB of blanks behind a fence, backticks or one character: failed, the thread held < 500 ms (in a worker the test can stop; one in a real DSH) |
 | TBNS-BVA-04 | suggestions-answer | BVA | R1: a valid answer of 16384 UTF-16 units is used, one of 16385 failed (blanks, a dropped item, three-byte characters) |
 | TBNS-EP-08, EP-09 | suggestions-answer | EP | R1: the same picks bare and in every fence and blank; half fences, text outside, another tag, two blocks: failed |
 | TBNS-ST-10, ST-11 | suggestions-model-read | ST | R2: main's model throwing: failed, never asked; the next round is normal (mocked clock, real DSH) |
-| TBNS-ST-12..14, EP-14 | suggestions-archive | ST, EP | R3: the archive unreadable: pending, hidden, no polling; Cordis' registry event continues it with one request, however many events; no matter without a Project session |
-| TBNS-DT-07 | suggestions-archive | DT | R3: work opened meanwhile in Default / a visible Project ends the round, in an archived Project it does not |
+| TBNS-ST-12..14, EP-14 | suggestions-archive | ST, EP | R3: the archive unreadable: pending, hidden, no polling; Cordis' registry event continues it with one request, however many events (updated, B: each starts the wait again); no matter without a Project session |
+| TBNS-DT-07 | suggestions-archive | DT | R3 (updated, B: Default no longer waits for the archive): work opened meanwhile in Default / a visible Project has ended the round once the archive is readable, in an archived Project it does not |
+| TBNS-DT-08 | suggestions-archive | DT | B: archive unreadable, a round waiting / in flight / answered × work in Default / a Project without a session / its child: ended at once, aborted; closed: the next epoch, held, then one request and only the new answer |
+| TBNS-DT-09 | suggestions-archive | DT | B: the same rounds × work in or under a Project with a session × it turns out shown / archived: nothing decided until the archive is readable |
+| TBNS-DT-10 | suggestions-archive | DT | B: no open task anywhere empties the board without the archive; several emptyings ask once, for the last |
+| TBNS-BVA-05 | suggestions-archive | BVA | B: the registry announced during a wait starts it again (at 2000 / 2999 ms, unreadable for a part); another service does not |
+| TBNS-ST-15, ST-16 | suggestions-archive | ST | D: the round gone when its running record is durable (unloaded during that write; open work turned visible during the wait): nothing sent; unloading aborts a request in flight |
 | TBNS-RS-04, RS-05 | suggestions-archive | ST | R3: a restart with a pending round and an unreadable archive (mocked clock, real DSH) |
-| TBNS-EP-11..13 | suggestions-title | EP | R4: invisible-only titles and any bidi control are dropped alone; joined emoji, Persian, CJK, Arabic, Hebrew are kept |
+| TBNS-EP-11, EP-12 | suggestions-title | EP | R4: invisible-only titles and any bidi control are dropped alone |
+| TBNS-EP-13 | suggestions-title | EP | A, R4: flags, joined and toned emoji, keycaps, Persian, Indic scripts with joiners, Thai, Arabic, Hebrew, CJK are kept as written |
+| TBNS-EP-15 | suggestions-title | EP | A: tag characters, invisible characters, misplaced selectors and joiners, private-use characters and lone surrogates inside a readable title drop it |
+| TBNS-EP-16 | suggestions-title | EP | A: any run of spaces is stored as one ordinary space |
 
-The R rows are the independent review's findings (the lead, 2026-12-22). [suggestions/unit.mjs](<suggestions/unit.mjs>) runs the
+The R rows are the independent review's findings (the lead, 2026-12-22), A to D the next round's (2026-12-23). TBNS-V-DT-02's
+"another round" now has an item at the pressed index, so only the epoch tells it apart. [suggestions/unit.mjs](<suggestions/unit.mjs>) runs the
 real store and createSuggestions on a mocked clock, below the host.
 
-Not covered: a main session and DSH both without any model choice (DSH always has a default), the first start of a board
-without a record while the archive is unreadable, and native Enter / Space activation (the scripted page has none; the button is native).
+Not covered: a main session and DSH both without any model choice (DSH always has a default), an archive that
+turns readable without Cordis telling, an archive change during the disk write of the running record itself (the contract looks at the
+durable record; the round then ends at the next reconcile and its answer is dropped), and native Enter / Space activation (the scripted page has none; the button is native).

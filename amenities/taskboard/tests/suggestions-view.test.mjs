@@ -172,7 +172,8 @@ const both = [ITEM.task.title, ITEM.memo.title]
 /** [label, the fresh answer, titles shown afterwards] of a press on the first suggestion that must not quote. */
 const REFUSALS = Object.freeze([
   ['the item is gone', reply(PHASE.ready, [ITEM.memo]), [ITEM.memo.title]],
-  ['another round', reply(PHASE.ready, [ITEM.project], 4), [ITEM.project.title]],
+  // At the pressed index, so only the round tells it apart.
+  ['another round', reply(PHASE.ready, [{ ...ITEM.project, index: ITEM.task.index }], 4), [ITEM.project.title]],
   ['nothing left', reply(PHASE.none), []],
   ['a refused read', { status: 409, json: { ok: false, code: SUG.notManager } }, both],
   ['a server error', { status: 503, json: { ok: false, code: 'board-unavailable' } }, both],

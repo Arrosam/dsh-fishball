@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { sleep } from 'fishball-test-helpers/wait'
+import { deferred, sleep } from 'fishball-test-helpers/wait'
 import { createSettledProject, entryOf } from './ps1/system-helpers.mjs'
 import { inputs } from './system/cases.mjs'
 import { FIXTURE, STATUS, WAIT } from './system/constants.mjs'
@@ -249,6 +249,47 @@ caseTest('TBNS-BVA-05', 'announced during the wait', 'B: the registry announced 
     await u.pass(HOUR)
     assert.deepEqual([u.calls.length, u.record().epoch, ...await titlesRead(u)], [1, epoch, PHASE.ready, ['fbtest new']])
   })
+})
+
+// ---------------------------------------------------------------- D: the moment before a request leaves, and after
+/** A round whose `running` record is being written: `durable()` lets the write end. */
+async function writingRunning(u) {
+  const disk = deferred()
+  let writing = false
+  u.write = (next) => { if (next.suggestions?.phase !== STORED.running) return undefined; writing = true; return disk.promise }
+  await u.empty()
+  await u.pass(SUG.emptyMs)
+  assert.deepEqual([writing, u.calls.length], [true, 0], 'precondition: the write is out')
+  return async () => { u.write = undefined; disk.resolve(); await u.pass(SUG.emptyMs) }
+}
+caseTest('TBNS-ST-15', 'round gone while it is recorded', 'D: nothing is sent when the round no longer stands once its running record is durable: the board unloaded while that write was out, or open work in an archived Project that turned visible, without any event, during the wait, so that the same commit stores active; left alone, the request goes out', async (t) => {
+  await onBoards(t, [
+    ['unloaded', (u) => u.suggestions.dispose(), 0], ['nothing happened', () => {}, 1],
+  ], async (u, change, requests) => {
+    await u.setTask(work(HIDDEN.id))
+    const durable = await writingRunning(u)
+    change(u)
+    await durable()
+    assert.equal(u.calls.length, requests, 'requests, now ' + JSON.stringify(u.record()))
+  })
+  await onBoards(t, [['turned visible during the wait']], async (u) => {
+    await u.setTask(work(HIDDEN.id))
+    await u.empty()
+    await u.pass(SUG.emptyMs - 1)
+    assert.equal(u.record().phase, STORED.pending, 'precondition')
+    u.archive = readable()
+    await u.pass(1)
+    assert.deepEqual([u.calls.length, u.record().phase, (await u.read()).phase], [0, STORED.active, PHASE.active])
+  })
+})
+caseTest('TBNS-ST-16', 'unloaded in flight', 'D: unloading the board while a request is in flight aborts its signal', async (t) => {
+  const u = await unitFor(t, { answer: () => new Promise(() => {}) })
+  await u.empty()
+  await u.pass(SUG.emptyMs)
+  const [[, , signal]] = u.calls
+  assert.equal(signal.aborted, false, 'precondition')
+  u.suggestions.dispose()
+  assert.equal(signal.aborted, true)
 })
 
 const restarted = scenario('tb-suggest-archive', [
