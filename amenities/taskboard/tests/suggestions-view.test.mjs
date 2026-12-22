@@ -13,6 +13,7 @@ import { BOUND, FIXTURE, HOME, HOOK, Q, THEME, V3 } from './view/constants.mjs'
 import { board, boardTab, inChromium, quoteSpy, task, themed, throwingQuoteSpy } from './view/page.mjs'
 import { P, assertTip, norm, pulseOf, show, tips, tr, zoneOf } from './view/board-readers.mjs'
 import { tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { accessibleName } from './view/tbui-readers.mjs'
 
 const { phase: PHASE, kind: KIND } = SUG
 const LANGS = Object.freeze(['en', 'zh'])
@@ -138,6 +139,18 @@ caseTest('TBNS-V-ST-01', 'work appears', 'a frame with an open task removes the 
   assert.deepEqual(titlesShown(tab), [ITEM.project.title])
 })
 
+for (const lang of LANGS) {
+  caseTest('TBNS-V-EP-04', 'accessible name ' + lang, 'a suggestion\'s accessible name says its source and "' + SUG_VIEW.quote[lang]('{title}') + '"; drawn are only the source, the title and the quote icon', async (c) => {
+    const tab = await home(c, { lang })
+    for (const [i, label, title] of [[0, ITEM.task.source.name, ITEM.task.title], [1, SUG_VIEW.memo[lang], ITEM.memo.title]]) {
+      const name = accessibleName(tab, buttonsOf(tab)[i])
+      const quote = norm(SUG_VIEW.quote[lang](title))
+      assert.ok(name.includes(quote) && name.replace(quote, '').includes(label), name)
+      assert.equal(norm(textOf(buttonsOf(tab)[i])).replace(/ /g, ''), norm(label + title).replace(/ /g, ''))
+      assert.equal(findAll([buttonsOf(tab)[i]], (n) => n.tag === HOOK.svg).length, 1)
+    }
+  })
+}
 for (const lang of LANGS) {
   caseTest('TBNS-V-ST-02', 'quote ' + lang, 'a press reads the route again, then calls insertQuote once with the JSON {suggestion, source} and the summary {title, detail: source label, label "' + SUG_VIEW.title[lang] + '"}, and nothing else of the composer; the "Quoted" tip shows, the suggestions stay; no preview, no confirmation', async (c) => {
     const quotes = composerSpy()
