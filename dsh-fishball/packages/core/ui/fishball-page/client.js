@@ -380,8 +380,6 @@ window.__ModuleLoader__.load({
         bodyColor: 'var(--dsw-alias-label-primary)',
       }),
       settings: 'fishball-core',
-      /** DSH's ConfigFormSnapshot `status` before its first answer. */
-      formLoading: 'loading',
       iconAttr: 'data-fishball-main-icon',
       themeVar: '--fishball-theme',
       avatarVar: Object.freeze({ light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark' }),
@@ -538,15 +536,51 @@ window.__ModuleLoader__.load({
       glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
     /**
      * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
-     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes.
+     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes. Without a `look` (the
+     * settings have not answered yet, appearanceSettings) it is an empty seat of the same size, so nothing moves later.
      */
     function appearanceTileView(h, { tileClass, vars }) {
       return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
+        if (!look) return h('span', { style: { width: size, height: size } })
         return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
           appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
       }
     }
     // #endregion main-appearance
+    // #region appearance-settings
+    /** DSH's ConfigFormSnapshot `status` before its first answer. */
+    const APPEARANCE_FORM_LOADING = 'loading'
+    /**
+     * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
+     * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
+     * `waiting()`: whether the settings have not answered yet, so a refresh shows no look before the saved one. It
+     * never goes back to true. A form that is missing, a namespace the Host does not serve and a settings read that
+     * failed are not waited for: they read as nothing saved, and the owner sees the default look.
+     */
+    function appearanceSettings(forms, namespace) {
+      let form
+      let read
+      try {
+        form = forms?.get?.(namespace)
+        read = forms?.describe?.()
+      } catch { form = undefined }
+      let answered = false
+      const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
+      return Object.freeze({
+        snapshot: () => form?.getSnapshot?.(),
+        waiting() {
+          // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
+          const held = read?.getSnapshot?.()
+          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_FORM_LOADING || held === undefined || held.view !== undefined || held.error !== null
+          return !answered
+        },
+        subscribe(listener) {
+          const stops = [follow(form, listener), follow(read, listener)]
+          return () => { for (const stop of stops) stop() }
+        },
+      })
+    }
+    // #endregion appearance-settings
     const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
     const PROJECT = Object.freeze({
       defaultId: 'p_default',
@@ -1284,34 +1318,22 @@ window.__ModuleLoader__.load({
     /**
      * Keeps `appearance` (a cell of `{look, drawn}`) on the main session's look: its chosen icon and theme colour in
      * core's settings form (followed live) over main's drawing, the candidate (`mainIcon`, a cell), and publishes it
-     * on <html> (syncAppearance) until disposed. The cell stays null until the settings have answered, so a refresh
-     * never shows the default look before the saved one. A form that is missing, a namespace the Host does not serve
-     * and a settings read that failed all read as nothing saved, so the page still shows Fishball's fish in magenta.
+     * on <html> (syncAppearance) until disposed. The cell stays null until the settings have answered (the
+     * appearance-settings region), so a refresh never shows the default look before the saved one.
      */
     function mountAppearance(ctx, mainIcon, appearance) {
-      let form
-      let settings
-      try {
-        form = ctx.configForms?.get?.(AVATAR.settings)
-        settings = ctx.configForms?.describe?.()
-      } catch { form = undefined }
-      // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
-      const waiting = () => {
-        const read = settings?.getSnapshot?.()
-        return form?.getSnapshot?.()?.status === AVATAR.formLoading && read !== undefined && read.view === undefined && read.error === null
-      }
+      const settings = appearanceSettings(ctx.configForms, AVATAR.settings)
       const sync = () => {
-        if (appearance.get() === null && waiting()) return
+        if (settings.waiting()) return
         const drawn = mainIcon.get()
-        const look = appearanceLookOf(appearanceChoiceOf(form?.getSnapshot?.()?.value, drawn), drawn)
+        const look = appearanceLookOf(appearanceChoiceOf(settings.snapshot()?.value, drawn), drawn)
         const current = appearance.get()
         if (current !== null && current.drawn === drawn && JSON.stringify(current.look) === JSON.stringify(look)) return
         appearance.set(Object.freeze({ look, drawn }))
         syncAppearance(document.documentElement, look, drawn)
       }
       sync()
-      const follow = (source) => (typeof source?.subscribe === 'function' ? source.subscribe(sync) : () => {})
-      const stops = [follow(form), follow(settings), mainIcon.subscribe(sync)]
+      const stops = [settings.subscribe(sync), mainIcon.subscribe(sync)]
       return () => {
         for (const stop of stops) stop()
         syncAppearance(document.documentElement, null)
@@ -3511,7 +3533,7 @@ window.__ModuleLoader__.load({
               // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
               navIcon: shown?.look.icon,
               // Its seat stays empty, at its size, until the settings have answered (mountAppearance).
-              icon: shown ? h(AppearanceTile, shown) : h('span', { style: { width: MAIN_APPEARANCE.tilePx, height: MAIN_APPEARANCE.tilePx } }), meta: status === null ? rowMeta(text, at, now) : null,
+              icon: h(AppearanceTile, shown ?? {}), meta: status === null ? rowMeta(text, at, now) : null,
               onClick: () => session.back(),
             }),
             status === null ? null : h(React.Fragment, null,

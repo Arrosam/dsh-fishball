@@ -16,23 +16,20 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { brandPage } from '../support/brand-shell.mjs'
 import { brandLook, configure, shown, stripOf } from '../support/appearance-brand.mjs'
 import { THEME as DSH_THEME, parseColour } from '../support/contrast.mjs'
-import { hasChrome, measureAccent, stopMotionBrowser } from '../brand/motion.mjs'
+import { measureAccent, stopMotionBrowser } from '../brand/motion.mjs'
 import { ICON } from '../project-icon/constants.mjs'
 import { COLOR_KEYS, DEEPSEEK_HEX, DRAWING, ICONS, PILL, SIZE, accentOf, stored } from './constants.mjs'
+import { browserRow } from './waiting.mjs'
 
 const show = (v) => JSON.stringify(v)
-const browserRow = (id, row, title, fn) => caseTest(id, row, title, async (c) => {
-  if (!hasChrome()) { c.skip('no Chromium binary'); return }
-  await fn(c)
-})
 
-/** The shown look: icon key, accent on every surface, the tile and its 16px glyph, no whale, no theme hook. */
-function assertBrand(p, { icon, accent, revision }, why) {
+/** The shown look: icon key, accent on every surface, the tile and its 16px glyph, no whale, no theme hook; the rail has no name. */
+export function assertBrand(p, { icon, accent, revision }, why, { rail = false } = {}) {
   const look = brandLook(p)
   assert.equal(look.art, icon, why + ': data-fishball-logo-art')
   assert.equal(look.accent, accent, why + ': data-fishball-logo-accent')
   assert.equal(look.markVar, accent, why + ': --fb-brand-accent on the mark')
-  assert.equal(look.nameVar, accent, why + ': --fb-brand-accent on the name')
+  assert.equal(look.nameVar, rail ? undefined : accent, why + ': --fb-brand-accent on the name')
   assert.equal(look.tiles, 1, why + ': tiles in the mark')
   assert.deepEqual(look.glyphs, [[String(SIZE.glyph), String(SIZE.glyph)]], why + ': the glyph svg in the tile')
   assert.equal(look.fishLogos, 0, why + ': DSH\'s FishLogo drawn')
@@ -41,6 +38,12 @@ function assertBrand(p, { icon, accent, revision }, why) {
   assert.equal(look.revision === undefined ? undefined : String(look.revision), revision === undefined ? undefined : String(revision), why + ': data-fishball-logo-icon-revision')
 }
 const MAGENTA = accentOf('magenta')
+/** Every colour a computed shadow list paints (rgb() or color(srgb …)), as 0..1 channels. */
+const COLOURS = /rgba?\([^)]*\)|color\(srgb[^)]*\)/g
+export const shadowHas = (shadow, hex) => {
+  const want = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
+  return (String(shadow).match(COLOURS) ?? []).some((text) => { const { r, g, b } = parseColour(text); return [r, g, b].every((v, i) => Math.abs(v * 255 - want[i]) < 1) })
+}
 
 export function registerBrandAppearanceCases() {
   // ================================================================ EP: each icon, each colour
@@ -164,12 +167,6 @@ export function registerBrandAppearanceCases() {
   })
 
   // ================================================================ browser: the tag's hard shadow and the pill
-  /** Every colour a computed shadow list paints (rgb() or color(srgb …)), as 0..1 channels. */
-  const COLOURS = /rgba?\([^)]*\)|color\(srgb[^)]*\)/g
-  const shadowHas = (shadow, hex) => {
-    const want = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
-    return (String(shadow).match(COLOURS) ?? []).some((text) => { const { r, g, b } = parseColour(text); return [r, g, b].every((v, i) => Math.abs(v * 255 - want[i]) < 1) })
-  }
   for (const dsh of DSH_THEME.all()) {
     browserRow('MA-BRAND-EP-05', dsh.id, '(Chromium, DSH ' + dsh.id + ') the tag\'s hard shadow is the accent (default magenta, violet, custom #0AF) and never magenta for another colour; the count pill stays ' + PILL, async (c) => {
       for (const [label, settings, accent] of [['default', {}, MAGENTA], ['violet', stored('rocket', 'violet'), accentOf('violet')], ['custom', stored('chat', '#0AF'), '#00aaff']]) {

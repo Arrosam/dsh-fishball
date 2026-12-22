@@ -82,6 +82,8 @@ window.__ModuleLoader__.load({
       }),
       /** The custom properties the tag, the eye and the pill read; the mark and the name set the accent to the theme colour. */
       accentVar: '--fb-brand-accent',
+      /** The accent while there is no look yet (the settings have not answered): the tag then casts no shadow. */
+      accentWaiting: 'transparent',
       badgeVar: '--fb-brand-badge-fill',
       size: 24,
       reducedMotionQuery: '(prefers-reduced-motion:reduce)',
@@ -396,15 +398,52 @@ window.__ModuleLoader__.load({
       glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
     /**
      * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
-     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes.
+     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes. Without a `look` (the
+     * settings have not answered yet, appearanceSettings) it is an empty seat of the same size, so nothing moves later.
      */
     function appearanceTileView(h, { tileClass, vars }) {
       return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
+        if (!look) return h('span', { style: { width: size, height: size } })
         return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
           appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
       }
     }
     // #endregion main-appearance
+
+    // #region appearance-settings
+    /** DSH's ConfigFormSnapshot `status` before its first answer. */
+    const APPEARANCE_FORM_LOADING = 'loading'
+    /**
+     * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
+     * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
+     * `waiting()`: whether the settings have not answered yet, so a refresh shows no look before the saved one. It
+     * never goes back to true. A form that is missing, a namespace the Host does not serve and a settings read that
+     * failed are not waited for: they read as nothing saved, and the owner sees the default look.
+     */
+    function appearanceSettings(forms, namespace) {
+      let form
+      let read
+      try {
+        form = forms?.get?.(namespace)
+        read = forms?.describe?.()
+      } catch { form = undefined }
+      let answered = false
+      const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
+      return Object.freeze({
+        snapshot: () => form?.getSnapshot?.(),
+        waiting() {
+          // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
+          const held = read?.getSnapshot?.()
+          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_FORM_LOADING || held === undefined || held.view !== undefined || held.error !== null
+          return !answered
+        },
+        subscribe(listener) {
+          const stops = [follow(form, listener), follow(read, listener)]
+          return () => { for (const stop of stops) stop() }
+        },
+      })
+    }
+    // #endregion appearance-settings
     /**
      * Each topic's placeholder until its first valid frame; a frame that arrived is a different
      * (frozen) object, so identity tells "not heard yet" from a frame with the same values.
@@ -483,7 +522,7 @@ window.__ModuleLoader__.load({
      */
     function useBrandState(kit, ctx, sources) {
       const lang = kit.useLang(ctx)
-      const settings = useCoreSettings(ctx)
+      const settings = useCoreSettings(sources.settings)
       // The page stream in the page's language (the strip view is drawn in it).
       React.useEffect(() => { sources.strip.use(lang) }, [lang])
       const strip = React.useSyncExternalStore(sources.strip.subscribe, sources.strip.get)
@@ -505,9 +544,10 @@ window.__ModuleLoader__.load({
       const listed = managerRow !== undefined
       const attention = !offline && open > 0
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
-      // The main session's chosen icon and theme colour; main's drawing is only its candidate icon.
+      // The main session's chosen icon and theme colour (none until the settings have answered); main's drawing is
+      // only its candidate icon.
       const drawn = drawnIconOf(strip.frame[DRAWN.field])
-      const look = appearanceLookOf(appearanceChoiceOf(settings.value, drawn), drawn)
+      const look = settings.waiting ? null : appearanceLookOf(appearanceChoiceOf(settings.value, drawn), drawn)
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
       // answered with its first frame, or with a non-live health: a stream that fails at load has
@@ -525,21 +565,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Core's settings (BRAND.settings) as DSH's config form holds them, followed live: `value` (undefined while the
-     * form is missing, loading or not served: the owner's current look then applies, appearanceChoiceOf) and
-     * `answered`, whether the form has settled (so the first look counts as the loaded baseline, not a change).
+     * Core's settings (appearanceSettings) as DSH's config form holds them, followed live: `value` (undefined while the
+     * form is missing, loading or not served: the owner's current look then applies, appearanceChoiceOf), `waiting`,
+     * whether no look may be shown yet, and `answered`, whether the form has settled (so the first look counts as the
+     * loaded baseline, not a change; a failed read is neither waited for nor settled).
      */
-    function useCoreSettings(ctx) {
-      const form = React.useMemo(() => { try { return ctx.configForms?.get?.(BRAND.settings) } catch { return undefined } }, [])
-      const subscribe = React.useCallback((listener) => (typeof form?.subscribe === 'function' ? form.subscribe(listener) : () => {}), [form])
-      const snapshot = React.useSyncExternalStore(subscribe, () => form?.getSnapshot?.())
+    function useCoreSettings(settings) {
+      const snapshot = React.useSyncExternalStore(settings.subscribe, settings.snapshot)
+      const waiting = React.useSyncExternalStore(settings.subscribe, settings.waiting)
       const answered = snapshot === undefined || snapshot === null
         || (snapshot.status !== BRAND.form.loading && (snapshot.value !== undefined || snapshot.status === BRAND.form.unavailable))
-      return { value: snapshot?.value, answered }
+      return { value: snapshot?.value, waiting, answered }
     }
 
-    /** The theme colour as the accent the tag's hard shadow reads (BRAND.accentVar). */
-    const accentStyle = (mark) => ({ [BRAND.accentVar]: mark.look.accent })
+    /** The theme colour as the accent the tag's hard shadow reads (BRAND.accentVar); no colour before there is a look. */
+    const accentStyle = (mark) => ({ [BRAND.accentVar]: mark.look?.accent ?? BRAND.accentWaiting })
 
     /** The mark: art, status light and the V1 count pill; the animation follows the running turn. */
     function makeMark(kit, ctx, sources, cardMotion) {
@@ -559,8 +599,9 @@ window.__ModuleLoader__.load({
         // The face's identity: the chosen icon and theme colour, and a shown drawing's revision. A changed
         // face remounts (its key) and fades in; the first face seen once the state is ready is the
         // baseline, so loading and a remounted mark show what they find without a fade.
-        const drawing = mark.look.icon === MAIN_APPEARANCE.drawing
-        const face = `${mark.look.icon}:${mark.look.accent}:${drawing ? drawnKey(mark.drawn) : ''}`
+        // Until the settings have answered the face is an empty seat (AppearanceTile without a look).
+        const drawing = mark.look?.icon === MAIN_APPEARANCE.drawing
+        const face = `${mark.look?.icon}:${mark.look?.accent}:${drawing ? drawnKey(mark.drawn) : ''}`
         const baseline = React.useRef(null)
         if (!mark.ready) baseline.current = null
         else baseline.current ??= face
@@ -569,7 +610,7 @@ window.__ModuleLoader__.load({
         return h('span', {
           className: C.mark, ref, style: accentStyle(mark),
           'data-fishball-logo-mark': true, 'data-fishball-logo-state': mark.state,
-          'data-fishball-logo-art': mark.look.icon, 'data-fishball-logo-accent': mark.look.accent,
+          'data-fishball-logo-art': mark.look?.icon, 'data-fishball-logo-accent': mark.look?.accent,
           'data-fishball-logo-icon-revision': drawing ? mark.drawn.revision : undefined,
         },
         h('span', { className: art },
@@ -719,6 +760,8 @@ window.__ModuleLoader__.load({
             valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards),
             initial: INITIAL.asks,
           }),
+          // One for every mount of the mark and the name, so a mark mounted again (the rail) never waits again.
+          settings: appearanceSettings(ctx.configForms, BRAND.settings),
         })
         // The deck's motion for the light's replacement (BRAND.swap), filled once its chunks load.
         const cardMotion = kit.cardMotion(ctx, BRAND.classPrefix + ': motion')

@@ -13,17 +13,13 @@
 import assert from 'node:assert/strict'
 import { documentOf, measure } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { hasChrome } from '../brand/motion.mjs'
 import { FOOTER_LOGO } from '../support/brand.mjs'
 import { appearancePage, openProject, settingsRead } from '../support/appearance-page.mjs'
-import { ICON } from '../project-icon/constants.mjs'
-import { DRAWING, HOOK, SCHEMES, SIZE, accentOf, stored, tileOf } from './constants.mjs'
+import { HOOK, SCHEMES, SIZE, tileOf } from './constants.mjs'
 import { MAIN_VIEW_HOOK, OTHER_VIEWS, PROJECT_VIEW_HOOK, TASK, VARS, assertLook, assertTileAvatar, avatarOf, nodesOf, pathOf, rootSnapshot } from './page.mjs'
+import { DEFAULT, FACES, FIRST, SAVED, SETTINGS, browserRow, sized } from './waiting.mjs'
 
 const show = (v) => JSON.stringify(v)
-const DEFAULT = Object.freeze({ icon: 'fishball', color: 'magenta' })
-const SAVED = Object.freeze({ icon: 'rocket', color: 'violet' })
-const SETTINGS = stored(SAVED.icon, SAVED.color)
 const NOTHING = Object.freeze({ icon: null, vars: VARS.map(() => '') })
 const PUBLISHED = Object.freeze([HOOK.mainIcon, ...VARS])
 
@@ -40,10 +36,6 @@ function assertNoLook(p, why) {
   assert.equal(row.props[HOOK.navIcon], undefined, why + ': ' + HOOK.navIcon)
   assert.deepEqual(nodesOf(row).filter((n) => ['svg', 'path', 'img'].includes(n.tag)).map((n) => n.tag), [], why + ': a drawing in the icon seat')
 }
-const browserRow = (id, row, title, fn) => caseTest(id, row, title, async (c) => {
-  if (!hasChrome()) { c.skip('no Chromium binary'); return }
-  await fn(c)
-})
 
 /** The main row's button, its icon seat (its first element) and its name, as laid out; the seat's own drawing counted. */
 const ROW_BOXES = String(function rowBoxes(arg) {
@@ -54,9 +46,6 @@ const ROW_BOXES = String(function rowBoxes(arg) {
   const name = [...row.children].find((el) => el !== seat && el.textContent.trim() !== '')
   return { row: [from.width, from.height], seat: box(seat), name: name ? box(name) : null, svgs: seat.querySelectorAll('svg').length }
 })
-/** React writes a numeric width / height as px; the HTML writer (test-helpers htmlOf) leaves the bare number, which CSS drops. */
-const inPx = (style) => Object.fromEntries(Object.entries(style).map(([name, value]) => [name, ['width', 'height'].includes(name) && typeof value === 'number' ? value + 'px' : value]))
-const sized = (node) => (typeof node === 'string' ? node : { ...node, props: node.props.style ? { ...node.props, style: inPx(node.props.style) } : node.props, children: (node.children ?? []).map(sized) })
 const rowBoxes = (p) => measure(documentOf({ tree: [sized(p.mainRow())], sheets: p.page.styles() }), ROW_BOXES, { kind: FOOTER_LOGO.kindHook, main: FOOTER_LOGO.kind })
 
 export function registerUnansweredCases() {
@@ -100,12 +89,6 @@ export function registerUnansweredCases() {
   }
 
   // ================================================================ (b) the saved look is the first one; (e) a drawing before the answer
-  const FIRST = [
-    ['a preset saved', undefined, SETTINGS, SAVED],
-    ['a preset saved, a drawing first', ICON.colored('mint', 1), SETTINGS, SAVED],
-    ['the drawing saved, a drawing first', ICON.colored('mint', 1), stored(DRAWING, 'leaf'), { icon: DRAWING, color: 'leaf' }],
-    ['nothing saved, a drawing first', ICON.colored('mint', 1), {}, { icon: DRAWING, color: 'mint' }],
-  ]
   for (const [label, drawing, settings, look] of FIRST) {
     caseTest('MA-WAIT-ST-03', label, label + ': nothing is published until the form is ready, then ' + show(look) + ' is the first and only look <html> ever carries', async (c) => {
       const { read, p } = await waitingPage(c)
@@ -149,12 +132,6 @@ export function registerUnansweredCases() {
   }
 
   // ================================================================ (d) faces that will never answer with a section
-  const FACES = [
-    ['no form', () => ({ forms: (native) => ({ ...settingsRead().forms(native), get: (id) => (id === 'fishball-core' ? undefined : native.get(id)) }) })],
-    ['a namespace the Host does not serve', () => { const read = settingsRead(); read.unserved(); return read }],
-    ['a section the form cannot decode', () => { const read = settingsRead(); read.answer(null); return read }],
-    ['no describe()', () => settingsRead({ describe: false })],
-  ]
   for (const [label, make] of FACES) {
     caseTest('MA-WAIT-DT-01', label, label + ' → the default Fishball in magenta on <html> and in the main row, never an empty seat', async (c) => {
       const p = await appearancePage(c, { forms: make().forms })
@@ -188,8 +165,7 @@ export function registerUnansweredCases() {
     read.answer(SETTINGS)
     await p.page.settle()
     assertLook(p, SAVED, 'answered')
-    read.mirror.set({ status: 'loading', view: undefined, error: null })
-    read.form.set({ ...read.form.getSnapshot(), status: 'loading', value: undefined })
+    read.reload()
     await p.page.settle()
     assert.notEqual(p.html.getAttribute(HOOK.mainIcon), null, HOOK.mainIcon + ' was removed')
     assert.ok(VARS.every((name) => p.rootVar(name) !== ''), 'a custom property was removed: ' + show(rootSnapshot(p)))

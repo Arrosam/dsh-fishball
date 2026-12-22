@@ -2,10 +2,14 @@
 // page's <html> hooks and main row), registered once on the current DSH. See main-appearance/README.md.
 import { registerModelCases } from './main-appearance/model.mjs'
 import { registerBrandAppearanceCases } from './main-appearance/brand.mjs'
+import { registerBrandUnansweredCases } from './main-appearance/brand-unanswered.mjs'
 import { registerPageAppearanceCases } from './main-appearance/page.mjs'
+import { registerSettingsRuleCases } from './main-appearance/settings-rule.mjs'
 import { registerUnansweredCases } from './main-appearance/unanswered.mjs'
 
 registerModelCases()
 registerBrandAppearanceCases()
 registerPageAppearanceCases()
 registerUnansweredCases()
+registerBrandUnansweredCases()
+registerSettingsRuleCases()

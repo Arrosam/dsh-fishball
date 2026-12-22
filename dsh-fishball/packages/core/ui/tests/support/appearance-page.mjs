@@ -87,6 +87,8 @@ export function settingsRead({ describe = true } = {}) {
     /** The Host answers, but serves no core namespace. */
     unserved: () => answer([]),
     fail: () => mirror.set({ status: 'idle', view: undefined, error: 'fbtest: settings read failed' }),
+    /** The read starts over: it and the form are loading again, without a value. */
+    reload() { mirror.set({ status: 'loading', view: undefined, error: null }); form.set({ ...form.getSnapshot(), status: 'loading', value: undefined }) },
   }
 }
 /** A strip frame with main's candidate. */

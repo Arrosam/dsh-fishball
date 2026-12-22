@@ -4,10 +4,11 @@
  * (client.settings.js), fishball-ui's sidebar brand (client.brand.js) and fishball-page (the main session row,
  * the main reply avatar, the fish eye and the theme colour it publishes for the task board).
  *
- * All three are classic browser modules, which can import no package module, so the region below is copied
- * into each of them verbatim by `node scripts/client-stamps.mjs` (REGION_COPIES): edit it here only, then run
- * the script. This module exports the same names for tests. The region reads the drawn-icon region
- * (DRAWN_ICON, drawnIconOf's output) only inside its functions, so a target may place it before that region.
+ * All three are classic browser modules, which can import no package module, so the main-appearance region
+ * below is copied into each of them verbatim by `node scripts/client-stamps.mjs` (REGION_COPIES), and the
+ * appearance-settings region into the brand and the page: edit them here only, then run the script. This module
+ * exports the same names for tests. The regions read the drawn-icon region (DRAWN_ICON, drawnIconOf's output)
+ * only inside their functions, so a target may place them before that region.
  */
 import { DRAWN_ICON } from './drawn-icon.js'
 
@@ -144,14 +145,51 @@ const appearanceGlyphSvg = (h, glyph, side) => h('svg', { width: side, height: s
   glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
 /**
  * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
- * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes.
+ * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes. Without a `look` (the
+ * settings have not answered yet, appearanceSettings) it is an empty seat of the same size, so nothing moves later.
  */
 function appearanceTileView(h, { tileClass, vars }) {
   return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
+    if (!look) return h('span', { style: { width: size, height: size } })
     return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
       appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
   }
 }
 // #endregion main-appearance
 
-export { MAIN_APPEARANCE, isAppearanceHex, appearanceHexOf, appearanceMix, appearanceChoiceOf, appearanceLookOf, appearanceGlyphOf, appearanceTileRules, appearanceTileStyle, appearanceGlyphSvg, appearanceTileView }
+// #region appearance-settings
+/** DSH's ConfigFormSnapshot `status` before its first answer. */
+const APPEARANCE_FORM_LOADING = 'loading'
+/**
+ * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
+ * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
+ * `waiting()`: whether the settings have not answered yet, so a refresh shows no look before the saved one. It
+ * never goes back to true. A form that is missing, a namespace the Host does not serve and a settings read that
+ * failed are not waited for: they read as nothing saved, and the owner sees the default look.
+ */
+function appearanceSettings(forms, namespace) {
+  let form
+  let read
+  try {
+    form = forms?.get?.(namespace)
+    read = forms?.describe?.()
+  } catch { form = undefined }
+  let answered = false
+  const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
+  return Object.freeze({
+    snapshot: () => form?.getSnapshot?.(),
+    waiting() {
+      // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
+      const held = read?.getSnapshot?.()
+      answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_FORM_LOADING || held === undefined || held.view !== undefined || held.error !== null
+      return !answered
+    },
+    subscribe(listener) {
+      const stops = [follow(form, listener), follow(read, listener)]
+      return () => { for (const stop of stops) stop() }
+    },
+  })
+}
+// #endregion appearance-settings
+
+export { MAIN_APPEARANCE, isAppearanceHex, appearanceHexOf, appearanceMix, appearanceChoiceOf, appearanceLookOf, appearanceGlyphOf, appearanceTileRules, appearanceTileStyle, appearanceGlyphSvg, appearanceTileView, appearanceSettings }

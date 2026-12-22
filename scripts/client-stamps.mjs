@@ -75,6 +75,9 @@ const REGION_COPIES = Object.freeze([
   // The main session's chosen icon and theme colour (docs/design/main-session-appearance); it reads the region above.
   Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'main-appearance',
     to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js', 'dsh-fishball/packages/core/client.settings.js']) }),
+  // How the page and the brand wait for the settings behind that look; core's settings card has its own form.
+  Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'appearance-settings',
+    to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js']) }),
 ])
 const REGION = Object.freeze({ start: (name) => '// #region ' + name, end: (name) => '// #endregion ' + name })
 
