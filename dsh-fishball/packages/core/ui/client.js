@@ -76,6 +76,8 @@ window.__ModuleLoader__.load({
     const NEEDS_CONFIGURATION = 'needs-configuration'
     /** K1's `expired`: the request was settled or withdrawn elsewhere. */
     const EXPIRED = 'expired'
+    /** Core's own `reason` of a refused card answer (asks/constants.js QUESTION_CARD, restated): said instead of the general sentence. */
+    const SEND_REFUSAL = Object.freeze({ filesNotTaken: 'files-not-taken' })
     const refusalWords = Object.freeze({
       en: {
         [REFUSAL.badRequest]: 'Fishball could not use that request.',
@@ -85,6 +87,7 @@ window.__ModuleLoader__.load({
         [REFUSAL.unavailable]: 'Fishball\'s core is not running, so nothing was done.',
         [REFUSAL.failed]: 'That did not go through. Try again.',
         [REFUSAL.configuration]: 'Connect needs configuration in Fishball settings first.',
+        [SEND_REFUSAL.filesNotTaken]: 'Files cannot be sent with this answer. Send it as text only, or add the files in the task’s own view.',
         code: (text, code) => `${text} (${code})`,
         /** Two sentences as one line. */
         join: (first, second) => `${first} ${second}`,
@@ -97,6 +100,7 @@ window.__ModuleLoader__.load({
         [REFUSAL.unavailable]: 'Fishball 核心未运行，所以没有执行任何操作。',
         [REFUSAL.failed]: '操作没有完成，请重试。',
         [REFUSAL.configuration]: '请先在 Fishball 设置中完成连接配置。',
+        [SEND_REFUSAL.filesNotTaken]: '这个回答不能带附件。请只发送文字，或在任务自己的页面里添加附件。',
         code: (text, code) => `${text}（${code}）`,
         join: (first, second) => `${first}${second}`,
       },
@@ -515,7 +519,8 @@ window.__ModuleLoader__.load({
         if (kind === null) return null
         const words = refusalWords[lang] ?? refusalWords[UI.lang.en]
         const code = typeof answer.body?.code === 'string' ? answer.body.code : null
-        return code === null ? words[kind] : words.code(words[kind], code)
+        const text = Object.values(SEND_REFUSAL).includes(answer.body?.reason) ? words[answer.body.reason] : words[kind]
+        return code === null ? text : words.code(text, code)
       },
       /** Opens core's settings page (`UI.coreSettings`); `ctx` needs `layout`. */
       openCoreSettings(ctx) {
