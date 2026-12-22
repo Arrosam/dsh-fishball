@@ -541,7 +541,8 @@ are owner routes). A Project session gets a refusal-only `taskboard_project` ent
   refuses `default-project`; unknown `id` is `project-not-found`; a claimed deletion `project-deleting`;
   an archived Project `project-archived` (the shared start preconditions also used by the owner start
   route below). A failed ensure leaves `projectSessionStatus: 'start-failed'` (with `lastError`) and the
-  same reserved id, and a later `start` retries it without minting a second session or brief.
+  same reserved id, and a later explicit `start` retries it without minting a second session or brief; a
+  restart or refresh never does (owner's decision, 2026-12-22; Project sessions below).
 - The owner route `POST /api/fishball-taskboard/project/start` is the same shared start path for the UI's
   legacy **Start with brief** and **Retry start** controls (Routes and §3 Project sessions below); its
   body has no `icon` field. It accepts `{projectId|id, brief: {goal, criteria, background}}` or the flat
@@ -566,7 +567,8 @@ are owner routes). A Project session gets a refusal-only `taskboard_project` ent
   membership, bindings, procedures, Project set/paths or bound Project session ids); otherwise `stale`
   (field `confirm_token`) with no stops. The claim snapshots `project_session_ids`; the cascade **first
   archives the removed Projects' bound Project sessions** through core's `projectSessions.archive`
-  (DSH `archiveSession(..., {stopActivity:true})`; if that fails before any task mutation the claim is
+  (DSH `archiveSession(..., {stopActivity:true})`, with `skipLost: true`: a `start-failed` Project's session
+  that DSH does not know, its log lost or never written, is left out instead of failing; if that fails before any task mutation the claim is
   released and the refusal returned; once task/session mutations are recorded the claim stays for
   recovery), **then closes every subtree task** like the owner's Drop (§3.1: stop, detach, release;
   Done becomes Dropped, Dropped stays), **then finalizes in one write** by moving those closed records
@@ -612,7 +614,14 @@ before handing over the brief once as its first ordinary user message via role s
 only when owner words exist, `Owner's words:` + the admitted blocks); returns once queued, not waiting
 for the turn. A stored log with the brief already admitted binds idempotently and reports
 `projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
-reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation
+reentrant ensure only for a non-claimed Project whose start was interrupted (`starting` +
+`reserved`/`bound`, or `active` + `queued`). **Owner's decision (2026-12-22):** a start recorded as failed —
+`start-failed`, whether it failed before binding (`failed`) or after it (`bound`/`queued`/`admitted`) — is
+never retried automatically, however many restarts or refreshes happen; its status, `lastError`, reserved id and
+brief stay for the owner's Retry start or a manager's `start`. An ensure cut off because core went away records
+no failure. A retry of a failed start keeps `start-failed` until it settles, so one cut off by a restart also
+waits for another explicit start (same decision). Reloading only the task board plugin (or only DSH's agent
+loop) during a first start can also show `start-failed`; one Retry start recovers it. A Project session's wake-lane activation
 resumes its original Session via `resumeForProject` only with a committed bound/queued/admitted record
 and a verified stored log; an archived session is not activated until unarchived. The brief is never
 rewritten by rename/icon/task changes and never resent on resume/unarchive.
@@ -656,7 +665,12 @@ board pause/latch (main Stop pauses the board; a task Session's Stop latches tha
 bound Project sessions of the current Project and every descendant Project through core
 `projectSessions.archive` → DSH `archiveSession(sessionId, {stopActivity:true})` for each verified
 non-Default bound Project session, then verifies every archived id is in `archivedSessionIds`. The
-current Project must have a bound Project session or the route refuses `project-session-unavailable`;
+current Project must have a bound Project session or the route refuses `project-session-unavailable`; it may be
+`active` with a delivered brief or `start-failed` after binding, but a starting Project, or a failed one whose
+retry is running, is refused the same way (unarchive too, and delete confirm once the start has bound its
+session; before that there is no session to archive, so the Project can be deleted and its running start answers
+`project-not-found`). While core answers an archive or unarchive, a start of any Project
+whose session it covers (Retry start, a manager's `start`, recovery) is refused `project-archived`;
 descendants without one are skipped; Default refuses `default-project`; a deletion-claimed Project
 refuses `project-deleting`; the core archive codes (`archive-failed`, `archive-unverified`,
 `archive-unavailable`) propagate as 409. It answers `{ok:true, projectId, sessions}` and changes no
@@ -675,7 +689,8 @@ credential (`checkReopen`: `project-reopen-*` failures) before touching archive 
 `unarchiveSession` for the same verified sessions (rolling back previously archived ids if a later
 call/verification fails), then resumes the current Project's original Session under the same
 id/history/model via `resumeReopen` (disposing a stale live Agent first; never creating a
-replacement; brief not resent). On a real archived → unarchived transition of the current Project's
+replacement; brief not resent). A `start-failed` Project is neither checked nor resumed: it only stops being
+archived and waits for Retry start. On a real archived → unarchived transition of the current Project's
 bound Project session (a repeat while already unarchived queues nothing; per-Project unarchive calls
 are serialized so a concurrent double request queues once) core queues one durable record on that
 Project's wake lane (`{kind:'project', sessionId}`, source `fishball-core-project-sessions`, delivery

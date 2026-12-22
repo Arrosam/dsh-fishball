@@ -43,7 +43,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   preset `fishball-project` (dedicated read-only project tool root, read/read_image only, built-in
   compaction, model follows main) and the trusted `{role:'project', projectId}` identity. The first
   brief (goal, criteria, background, host owner words) is sent once as the first ordinary message,
-  never rewritten or resent; failures leave `start-failed` with the same reserved id for retry.
+  never rewritten or resent; failures leave `start-failed` with the same reserved id for an explicit
+  Retry start or `start`; a restart finishes only interrupted starts and never retries a failed one (owner,
+  2026-12-22).
   `taskboard_project_message {project, text}` delivers one coordinator message to a non-Default
   Project session (`fishball-project-message` source, not owner words, no board revision). Project
   archive/unarchive suspend/resume the bound Project sessions of the Project and its descendants via
