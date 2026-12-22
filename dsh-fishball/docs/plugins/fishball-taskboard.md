@@ -611,7 +611,7 @@ creating a replacement. A fresh reserved/failed-before-bind record with no store
 blank ordinary Session under the reserved id in the Project folder, binds it (`bindProjectSession`)
 before handing over the brief once as its first ordinary user message via role setup + `followup`
 (no main history; the brief is `Fishball project <id>` with Goal, Acceptance criteria, Background and,
-only when owner words exist, the same background line + the admitted blocks); returns once queued, not waiting
+only when owner words exist, `Owner's words:` + the admitted blocks); returns once queued, not waiting
 for the turn. A stored log with the brief already admitted binds idempotently and reports
 `projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
 reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation
