@@ -1,6 +1,8 @@
 # Install pages: images and a fuller description for the three community listings
 
 Status: research and proposal only (2026-12-13). No source, catalog or npm change is made by this document.
+Watchdog (`dsh-connector-watchdog`, C4 and its mentions below) was removed later (the owner, 2026-12-22,
+PS1-ADVISOR); the listing texts below that name it are history.
 
 Scope: the three community catalog listings of this monorepo:
 

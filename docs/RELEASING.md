@@ -6,11 +6,11 @@ login or token is used on your machine or stored in GitHub. Each publish also ge
 provenance statement linking it to this public repository and its commit.
 
 Packages, in publish order: `dsh-connector-shared`, `fishball-shared`, `dsh-connector-adapter`,
-`dsh-connector-watchdog`, `dsh-agent-connector`, `fishball-heartbeat`, `fishball-taskboard`,
-`fishball-core`, `dsh-instance`, `dsh-fishball-bundle`. `fishball-consultant` was removed (the owner,
-2026-12-22, PS1-ADVISOR) and is no longer released; its published versions stay on npm.
+`dsh-agent-connector`, `fishball-heartbeat`, `fishball-taskboard`, `fishball-core`, `dsh-instance`,
+`dsh-fishball-bundle`. `fishball-consultant` and `dsh-connector-watchdog` were removed (the owner,
+2026-12-22, PS1-ADVISOR) and are no longer released; their published versions stay on npm.
 
-`dsh-agent-connector` depends on and bundles the adapter and the watchdog, and `fishball-core` the
+`dsh-agent-connector` depends on and bundles the adapter, and `fishball-core` the
 heartbeat and task board, so installing either brings its side's plugins
 ([packaging-bundle](design/packaging-bundle/README.md)). The former umbrellas
 `dsh-connector-amenities` and `fishball-amenities` are no longer released; their published versions
@@ -49,12 +49,12 @@ On npmjs.com, for each package: **package page → Settings → Trusted publishi
 Every field is case-sensitive and npm does not check it when you save. A saved entry cannot be
 edited; delete it and add a new one.
 
-Instead of 11 forms you can use the npm CLI (npm 11.15.0 or newer, account 2FA on, logged in with
+Instead of one form per package you can use the npm CLI (npm 11.15.0 or newer, account 2FA on, logged in with
 `npm login`). The first command asks for 2FA; on the npm web page choose to skip 2FA for the next
 5 minutes and the rest go through:
 
 ```bash
-for p in dsh-connector-shared fishball-shared dsh-connector-adapter dsh-connector-watchdog \
+for p in dsh-connector-shared fishball-shared dsh-connector-adapter \
   dsh-agent-connector fishball-heartbeat fishball-taskboard fishball-core \
   dsh-instance dsh-fishball-bundle; do
   npm trust github "$p" --repo Arrosam/dsh-fishball --file publish.yml --env npm-publish --allow-publish --yes
@@ -104,7 +104,8 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
    - **Embedded** (`dsh-fishball-bundle`): nothing to do. The parent never had an umbrella, and
      `dsh-instance` removes `fishball-amenities` from the Fishball child at its next start.
    - **Standalone managed DSH**: quit DSH, run `dsh plugin --profile <profile> remove dsh-connector-amenities`,
-     then upgrade `dsh-agent-connector`. The adapter and Watchdog keep their saved settings (same row ids).
+     then upgrade `dsh-agent-connector`. The adapter keeps its saved settings (same row id). A separately
+     added `dsh-connector-watchdog` (removed, PS1-ADVISOR) keeps loading until it is removed the same way.
    - **Standalone Fishball DSH**: quit DSH, run `dsh plugin --profile <profile> remove fishball-amenities`,
      then upgrade `fishball-core`. Heartbeat and task board keep their saved settings.
    - Skipping the removal leaves two bundles inserting the same rows, and DSH does not start; removing the

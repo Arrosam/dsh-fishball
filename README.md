@@ -36,7 +36,6 @@ Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your oth
 - **Fewer interruptions.** Hand a session to Fishball and it settles routine permission requests, questions and plan reviews within what you asked for.
 - **One place to answer.** Whatever needs you arrives as question cards above the composer of Fishball's chat: questions are yellow, notices blue, approvals red. Pick an option or type your answer.
 - **A Task Board.** Fishball keeps work and watching tasks in Projects, together with the sessions working on them, so you see what is running, blocked or waiting for you.
-- **A Watchdog.** The bundled Watchdog checks supervised sessions against their goal with its own model and approves permission requests that fall within scope.
 - **Reach it from other agents and your phone.** Claude Code, your own scripts or another DSH connect over MCP with OAuth 2.1, and a phone pairs by scanning a QR code.
 
 **Install in three steps**
@@ -100,7 +99,7 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 | --- | --- |
 | **Hand over / Take back** | Hand any DSH session to Fishball from the session menu, and take it back whenever you want. |
 | **Approvals and questions** | Permission requests, questions and plan reviews go from the session to Fishball, and on to you only when they need you. |
-| **Watchdog** | `dsh-connector-watchdog` checks a managed session against its goal with its own model, and approves permission requests that fall within the allowed scope. |
+| **Supervision** | The session hierarchy supervises: a task’s own session supervises its workers, and a Project supervises its tasks through their reports and run events, never their transcripts. (The separate Watchdog was removed, owner decision PS1-ADVISOR.) |
 | **Progress updates** | Fishball’s final replies and useful worker updates appear directly in chat. The sidebar calls attention to key task changes and new Fishball cards. |
 | **Task board and memo pad** | `fishball-taskboard` keeps Fishball's tasks in Projects (folders), with the sessions working on them, in a sidebar tab. You approve, send back, drop or reopen tasks there; Fishball edits the rest. |
 | **Always warm** | `fishball-heartbeat` keeps Fishball's prompt cache warm with useful turns while it is idle. |
@@ -148,12 +147,11 @@ dsh plugin --profile web add dsh-fishball-bundle@1.3.1
 2. Click the **Fishball** icon in the sidebar (or **Plugins → Fishball → Open Fishball**).
 3. Follow the first-run wizard:
    - **Fishball default model:** your API-key model providers are synced once and you pick the default model and reasoning effort for Fishball's DSH; Fishball always follows that DSH's current default model. OAuth/login providers and non-HTTPS endpoints (such as a local model server) are not copied automatically. Add them inside Fishball.
-   - **Watchdog model:** optionally pick a dedicated model for the Watchdog. It stays off until configured.
    - **Recommended plugins:** optionally install recommended plugins into Fishball.
 4. Manage everything later from **Plugins → Fishball**:
    - **Fishball** tab: runtime status, **Open Fishball**, **Reconnect**, model sync and auto-launch.
    - **Connector** tab: MCP tokens (`dsht_...`), approval page port (default `47615`), display name and safety limits.
-   - **Components:** settings for `dsh-connector-adapter` (cross-DSH servers) and `dsh-connector-watchdog` (model and patrol limits).
+   - **Components:** settings for `dsh-connector-adapter` (cross-DSH servers).
 
 <details>
 <summary><b>Uninstall</b></summary>
@@ -185,7 +183,7 @@ Run Fishball in its own DSH and point it at one or more DSH instances you want i
 dsh plugin --profile web add dsh-agent-connector@1.3.1
 ```
 
-The connector brings and loads `dsh-connector-adapter` and `dsh-connector-watchdog`; their settings are on its plugin page.
+The connector brings and loads `dsh-connector-adapter`; its settings are on the connector's plugin page. Watchdog (`dsh-connector-watchdog`) was removed (owner decision, PS1-ADVISOR): supervision is done by the session hierarchy. A task’s own session supervises its workers, and a Project supervises its tasks through their reports and run events, never their transcripts. Upgrading drops its rows; an older `dsh-connector-watchdog` added on its own keeps loading until you remove it (`dsh plugin --profile web remove dsh-connector-watchdog`).
 
 Start it, open **Plugins → Fishball connector**, and click **New token** under **Tokens**. Enter a label and click **Save**. Copy the `dsht_...` token now, because it is shown only once.
 
@@ -219,7 +217,6 @@ Main DSH (your workspace & sessions)
   │
   ├── dsh-agent-connector        MCP (/api/agent/mcp) + OAuth 2.1 (/api/agent/oauth)
   │     ├── dsh-connector-ui     Sidebar Fishball entry, portal window, Hand over / Take back
-  │     ├── dsh-connector-watchdog  Supervises managed sessions (dedicated model + preset-watchdog)
   │     └── dsh-connector-adapter   Signs this DSH in to other DSH connectors (OAuth PKCE + CIMD)
   └── dsh-instance               Launches & bridges the isolated child DSH
         │
@@ -236,7 +233,6 @@ Requests flow **session → its managing agent → you**. Fishball never imports
 | `dsh-instance` | Runs Fishball in its own private DSH profile attached to the main DSH, syncs API-key model providers, and sets up the hosted token. |
 | `dsh-agent-connector` | Exposes this DSH's sessions over MCP with OAuth, and renders the Fishball portal and **Hand over / Take back** controls. |
 | `dsh-connector-adapter` | Lets this DSH sign in to other DSH connectors through DSH's stock MCP client. Installed with the connector. |
-| `dsh-connector-watchdog` | Supervises a managed session and answers permission requests within the allowed scope. Installed with the connector. |
 | `fishball-core` | The Fishball manager session: preset, persona, reminders, private Skills, linking and the ask cards. |
 | `fishball-heartbeat`, `fishball-taskboard` | Fishball's amenities, each its own package, installed with `fishball-core`. |
 

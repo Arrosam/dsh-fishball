@@ -50,11 +50,13 @@ These are the **Fishball-side** packages (installed in a Fishball DSH: either a 
 The DSH-side connector and hosted runner are in this [monorepo](../README.md); the user-facing bundle is at the monorepo root.
 
 - **[`dsh-fishball-bundle`](https://github.com/Arrosam/dsh-fishball/tree/main)** — All-in-one embedded Fishball bundle (`dsh-fishball-bundle`) and main user-facing project page.
-- **[`dsh-connector`](../dsh-connector/README.md)** — Generic DSH MCP connector plugins (`dsh-agent-connector`, which ships `dsh-connector` and `dsh-connector-ui`, which also bundles `dsh-connector-adapter` and `dsh-connector-watchdog`, plus `dsh-connector-shared`).
+- **[`dsh-connector`](../dsh-connector/README.md)** — Generic DSH MCP connector plugins (`dsh-agent-connector`, which ships `dsh-connector` and `dsh-connector-ui`, which also bundles `dsh-connector-adapter`, plus `dsh-connector-shared`).
 - **[`dsh-fishball-instance`](../dsh-fishball-instance/README.md)** — Hosted Fishball bridge plugin (`dsh-instance`) that installs and runs a Fishball child (`fishball-core`, with its amenities) inside a main DSH with `dsh-agent-connector`.
 
 Not in this release: fold-notify (its notify function is `dsh-connector-ui`'s `notify` tool) and the
-hosted settings bundle. Watchdog now ships as `dsh-connector-watchdog` in [`dsh-connector`](../dsh-connector/README.md) (installed with `dsh-agent-connector`, which bundles it). The amenities (`fishball-heartbeat`,
+hosted settings bundle. Watchdog (`dsh-connector-watchdog`) was removed (the owner, 2026-12-22, PS1-ADVISOR):
+the session hierarchy supervises (a task's own session its workers; a Project its tasks through reports and run events,
+never transcripts; [DESIGN.md](DESIGN.md), "Watchdog: removed"). The amenities (`fishball-heartbeat`,
 `fishball-taskboard`) ship in this release inside `fishball-core`, which
 depends on and bundles them (the owner, 2026-12-05), and come into the hosted child with it. The repository root is not a
 plugin. The Consultant (`fishball-consultant`) was removed (the owner, 2026-12-22, PS1-ADVISOR): engineering
@@ -84,7 +86,7 @@ This is the usual set-up. The commands use the profile `web`; use your own profi
    - **Option A — From npm (the usual way):** install the bundle `dsh-fishball-bundle`, as the
      [root README's install step](../README.md#1-install) shows. That page is the one source for the
      command and the version. The bundle already holds `dsh-agent-connector`, `dsh-instance`,
-     `dsh-connector-adapter` and `dsh-connector-watchdog`. Do not install those packages separately
+     and `dsh-connector-adapter`. Do not install those packages separately
      beside it: that creates duplicate plugin entries.
 
      When offline from npm, `dsh-instance` embeds `fishball-core` (with its amenities) in
@@ -172,11 +174,11 @@ served over https.
 ## Amenities (standalone installs)
 
 Each host installs and loads its amenities: `dsh-agent-connector` depends on and bundles
-`dsh-connector-adapter` and `dsh-connector-watchdog`, and `fishball-core` depends on and bundles
+`dsh-connector-adapter`, and `fishball-core` depends on and bundles
 `fishball-heartbeat` and `fishball-taskboard`; each host's patch inserts its
 members' rows.
 
-- **All-in-one embedded bundle (`dsh-fishball-bundle`):** already includes `dsh-agent-connector` (with its adapter and Watchdog) and `dsh-instance` (which installs `fishball-core`, with its amenities, in its child DSH)—do not install any of those packages separately alongside it.
+- **All-in-one embedded bundle (`dsh-fishball-bundle`):** already includes `dsh-agent-connector` (with its adapter) and `dsh-instance` (which installs `fishball-core`, with its amenities, in its child DSH)—do not install any of those packages separately alongside it.
 - **Manual hosted mode (`dsh-instance` + `dsh-agent-connector`):** nothing more to install on either side.
 - **Standalone Fishball DSH (`fishball-core`) or managed DSH (`dsh-agent-connector`):** the host
   brings its amenities. Do not also install a member directly beside its host: both would insert the
@@ -199,7 +201,7 @@ members' rows.
 - **The choice:** sync only copies the list. Fishball has no model setting of its own: it always
   follows its hosting DSH's current default model (startup/restart and every change included).
   `dsh-instance`'s first-run onboarding wizard or **fishball-core's settings** (DSH default model)
-  sets that DSH default model; Watchdog and task-board model choices stay independent.
+  sets that DSH default model; task-board model choices stay independent.
 
 ## Use a connector from another DSH
 
@@ -288,9 +290,10 @@ link; what it points to is never touched.
 "Nothing to remove" (exit code 0) means that home has no tree. If you removed the package without
 running the command, quit DSH and delete `<DSH_HOME>/fishball/runtime` yourself.
 
-### `dsh-agent-connector`, `dsh-connector-adapter`, `dsh-connector-watchdog`
+### `dsh-agent-connector`, `dsh-connector-adapter`
 
-Remove them like any plugin (the adapter and Watchdog go with the connector) (`dsh plugin --profile web remove <name>`, or on the Plugins page).
+Remove them like any plugin (the adapter goes with the connector; an older separately added
+`dsh-connector-watchdog`, removed in PS1-ADVISOR, is removed the same way) (`dsh plugin --profile web remove <name>`, or on the Plugins page).
 Their data is kept, as for any DSH plugin. Agents using a removed connector lose their access.
 
 ### Fishball plugins in a standalone DSH
