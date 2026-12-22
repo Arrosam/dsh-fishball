@@ -1283,7 +1283,7 @@ export async function apply(ctx, config) {
     projectTurns,
     taskRecoverable: taskRecoverableFor,
     opened: (isLive) => { boardOpening.isLive = isLive },
-    boardChanged: () => { void events.republish() },
+    boardChanged: () => { void events.republish(); void taskGate.resumeSchedules() },
   })
 
   // Cordis traces the caller through both levels. Accessors let it wrap nested services

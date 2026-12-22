@@ -109,10 +109,16 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
   const live = new Map()
 
   /** The descriptor one offer carries (K1 `descriptor`, timer-free). */
+  /** The sandbox mode the asking session's calls run in now, or undefined where DSH cannot tell. */
+  const sandboxModeOf = (session) => {
+    try { return ctx.get(APPROVAL.sandboxPolicy)?.resolve({ session }).mode } catch { return undefined }
+  }
+
   const descriptorOf = (request, title) => Object.freeze({
     approvalId: request.id, offerId: request.offerId, kind: APPROVAL_KIND.approval, prompt: SUMMARY.permission(request.toolName),
     choices: [...ANSWER_DECISIONS], title, at: request.at, toolName: request.toolName, callId: request.callId ?? null,
     reason: request.reason, quotes: [], arguments: request.args.text, argumentsStatus: request.args.status,
+    ...(request.sandboxMode === undefined ? {} : { sandboxMode: request.sandboxMode }),
   })
 
   /**
@@ -143,7 +149,8 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     const args = argumentsOf(req.agent.session, req.callId, req.toolName, readLimits().argumentExcerptBytes)
     const call = { sessionId, toolName: req.toolName, callId: req.callId, args }
     if (managerOf(sessionId) === undefined) return gate.show(via, call)
-    if (grants.cover(sessionId, req.toolName, args.value) !== undefined) return APPROVAL.outcome.allowedOnce
+    const sandboxMode = sandboxModeOf(req.agent.session)
+    if (grants.cover(sessionId, req.toolName, args.value, sandboxMode) !== undefined) return APPROVAL.outcome.allowedOnce
     if (argumentsIncomplete(args.status)) {
       if (req.signal?.aborted) return APPROVAL.outcome.cancelled
       // Decide before publishing an offer, so neither a manager nor the user races it.
@@ -154,7 +161,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     const id = mintId(REQUEST_ID.permission)
     let resolve
     const answered = new Promise((settle) => { resolve = settle })
-    const request = { ...call, id, offerId: formatOfferId(id, OFFER_ID.firstRevision), at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve }
+    const request = { ...call, sandboxMode, id, offerId: formatOfferId(id, OFFER_ID.firstRevision), at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve }
     live.set(id, request)
     const onAbort = () => {
       if (end(id, { cancelled: true })) void routing.withdraw(request.offerId).catch(warn(LOG.withdrawFailed))

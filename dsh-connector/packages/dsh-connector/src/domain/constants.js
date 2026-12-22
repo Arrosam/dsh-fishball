@@ -38,6 +38,8 @@ export const TREE_STOP = Object.freeze({
 /** DSH's approval service (dsh-user-approval, both SDKs): the answerer waterfall and its outcomes. */
 export const APPROVAL = Object.freeze({
   waterfall: 'approval/request',
+  /** DSH's service that tells the sandbox mode a session's calls run in. */
+  sandboxPolicy: 'sandboxPolicy',
   rejectedErrorCode: 'APPROVAL_REJECTED',
   outcome: Object.freeze({ allowedOnce: 'allowed-once', rejected: 'rejected', cancelled: 'cancelled', unavailable: 'unavailable' }),
 })
@@ -51,6 +53,8 @@ export const QUESTION = Object.freeze({
   askTool: 'ask_user_question',
   planTool: 'exit_plan_mode',
   planIntent: 'plan-review',
+  /** The intent of a question that is DSH's own grant (computer use of an application or of system input). */
+  approvalIntent: 'approval',
   /** DSH's error shape for a rejection the gateway forwards to the session's card. */
   errorName: 'UserQuestionError',
   aborted: 'ASK_ABORTED',

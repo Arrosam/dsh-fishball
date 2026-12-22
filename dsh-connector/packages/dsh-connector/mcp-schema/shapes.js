@@ -44,6 +44,8 @@ export const descriptor = () => object(
   },
   {
     arguments: string(), argumentsStatus: oneOfStrings(Object.values(ARGUMENTS_STATUS)), questions: array(questionItem()),
+    // A permission's: the sandbox mode the asking session's calls run in (absent: not known).
+    sandboxMode: string(),
   },
 )
 

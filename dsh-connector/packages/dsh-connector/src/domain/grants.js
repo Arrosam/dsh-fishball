@@ -90,11 +90,11 @@ export function checkGrant(spec, { toolName, args }) {
 }
 
 /** Whether a stored grant covers this call (its session and tool already match). */
-function matches(stored, toolName, args) {
+function matches(stored, toolName, args, sandboxMode) {
   if (stored.kind === GRANT_KIND.exact) return stored.argumentsDigest === argumentsDigest(args)
   // The command text does not say how it runs: the same command asking for full access is another decision (an exact grant
   // names it by its digest), so a prefix never lets it through unseen.
-  if (args?.[GRANT.fullAccess.argument] === GRANT.fullAccess.mode) return false
+  if (args?.[GRANT.fullAccess.argument] === GRANT.fullAccess.mode || sandboxMode === GRANT.fullAccess.mode) return false
   return (commandTextOf(toolName, args) ?? '').startsWith(stored.prefix)
 }
 
@@ -226,12 +226,12 @@ export function createGrants({ table, managerOf, now, timers = globalThis, logge
      * The grant id that covers this call, or undefined. A grant found past its end ends here and
      * covers nothing. A covered call counts one use (a failed count is logged; the call still runs).
      */
-    cover(sessionId, toolName, args) {
+    cover(sessionId, toolName, args, sandboxMode) {
       if (args === undefined) return undefined
       for (const [id, stored] of active()) {
         if (stored.sessionId !== sessionId || stored.toolName !== toolName || !owned(stored)) continue
         if (stored.expiresAt <= now()) { void endAll([id]); continue }
-        if (!matches(stored, toolName, args)) continue
+        if (!matches(stored, toolName, args, sandboxMode)) continue
         void serial(async () => {
           // An end queued before this count wins: the count never writes an ended grant back.
           const current = ended.has(id) ? undefined : table.get(id)

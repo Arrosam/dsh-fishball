@@ -24,6 +24,8 @@ export const TASK_ADMISSION = Object.freeze({
     bindingChanged: 'binding-changed',
     generationChanged: 'generation-changed',
     closing: 'closing',
+    /** PS1-WORKER: the task's manager stopped it; what DSH schedules for it waits for the resume (task-delivery-gate.js). */
+    stopped: 'stopped',
     closed: 'closed',
     archived: 'archived',
     /** No board port (or one without the admission reads) is held: there is no task state to consult. */

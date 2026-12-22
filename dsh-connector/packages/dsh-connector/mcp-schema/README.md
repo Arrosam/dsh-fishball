@@ -726,6 +726,10 @@ Additive (the user's request, 2026-11-30: let a managing agent start a session w
 
 ## DELEGATE removal (2026-12-22): incompatible
 
+A permission offer's descriptor may carry `sandboxMode`, the mode the asking session's calls run in (2026-12-22, additive):
+`danger-full-access` makes every request of that session high risk for Fishball, and no prefix grant covers its calls. A
+question that is DSH's own grant (intent `approval`, computer use) is never offered to a manager.
+
 The owner removed the connector's `dshConnectorSessions` and `dshConnectorToolOverrides` host services. With the
 permission delegates go `DELEGATE_OUTCOME`, `SETTLED_BY.delegate`, a permission offer's optional `delegate` and a
 settlement's optional `delegate`: no connector from this version on sends them. An event an older connector stored
