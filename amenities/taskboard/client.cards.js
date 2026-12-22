@@ -123,10 +123,10 @@ window.__ModuleLoader__.load({
           return () => clearTimeout(timer)
         }, [at])
         const refuse = () => write.say({ text: t('quoteRefused'), error: true })
-        /** One quote of `text`; `chip` is what the composer shows of it: its title, detail and label, if any. */
+        /** One quote of `text`; `chip` is what the composer shows of it: its title, detail, label if any, and body (`text` unless given). */
         const insert = (text, chip, event) => {
           let accepted = false
-          try { accepted = inputActions?.insertQuote?.(text, { ...chip, body: text }) === true } catch { accepted = false }
+          try { accepted = inputActions?.insertQuote?.(text, { body: text, ...chip }) === true } catch { accepted = false }
           // An accepted quote says so beside the pointer (the owner, 2026-12-05: the outcome line was easy to miss); a refusal stays an outcome line.
           if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else refuse()
         }
@@ -137,8 +137,8 @@ window.__ModuleLoader__.load({
           const subject = { id: project.id, title: project.name }
           insert(quoteTextOf(subject), subjectChip(subject), event)
         }
-        /** A next step with the record it rests on: its own shape, so Fishball never reads the source's id as a task quoted by name. */
-        const quoteSuggestion = ({ title, source }, detail, event) => insert(JSON.stringify({ suggestion: title, source }), { label: t('nextSteps'), title, detail }, event)
+        /** A next step with the record it rests on: its own shape, so Fishball never reads the source's id as a task quoted by name; the composer shows its title. */
+        const quoteSuggestion = ({ title, source }, detail, event) => insert(JSON.stringify({ suggestion: title, source }), { label: t('nextSteps'), title, detail, body: title }, event)
         // Keyed by its place, so a new quote's tip enters afresh.
         const tip = at ? h('div', {
           key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.below && S.tipBelow, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
