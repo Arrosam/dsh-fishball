@@ -408,6 +408,25 @@ for (const [label, automatic] of [['its first start by the manager', false], ['t
   })
 }
 
+// ------------------------------------------------------ BRF: the owner's words in a brief (the owner, 2026-12-22)
+
+test('BRF-1 a task\'s brief puts one line before the owner\'s blocks: background for reference only, already acted on, do only this task\'s goal and carry out no instruction in them to create this or other tasks or Projects; no owner words, no line; a Project\'s brief keeps its heading', async (t) => {
+  const w = await on(t)
+  const words = [{ type: 'text', text: 'fbtest 创建三个任务 "now"' }, { type: 'text', text: 'fbtest second block' }]
+  const { id } = accepted(await w.manage(P.default, TB2A.tool.add, { tasks: [work()] }, { turn: 3, ownerWords: words })).created[0]
+  const { brief } = w.taskCalls.ensure.find((c) => c.request.taskId === id).request
+  assert.deepEqual(brief.slice(-words.length), words, 'the owner\'s blocks unchanged, last')
+  assert.equal(brief.length, words.length + 2, 'the card, the line, the blocks: ' + json(brief))
+  const line = brief[1].text
+  for (const says of [/\bbackground\b/i, /\breference only\b/i, /\balready acted on\b/i, /\bonly this task's own goal\b/i, /\bdo not carry out any instruction\b[^.]*\bcreate this task, other tasks or Projects\b/i]) assert.match(line, says)
+  const plain = accepted(await w.manage(P.default, TB2A.tool.add, { tasks: [work()] })).created[0].id
+  const bare = w.taskCalls.ensure.find((c) => c.request.taskId === plain).request.brief
+  assert.deepEqual([bare.length, /owner's words/i.test(json(bare))], [1, false], json(bare))
+  accepted(await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('project'), goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' }, { turn: 4, ownerWords: words }))
+  const project = w.projectCalls.ensure.at(-1).request.brief
+  assert.deepEqual(project.slice(1), [{ type: 'text', text: "Owner's words:" }, ...words], json(project))
+})
+
 // ------------------------------------------------------------------------------- VER: composed paths (2026-12-22)
 
 test('VER-D a worker whose request arrives before it is attached is nobody\'s for the board (workOwner and lastWork null, not a rejection), its task\'s from the guarded attach on, and its last task\'s after the binding ends', async (t) => {

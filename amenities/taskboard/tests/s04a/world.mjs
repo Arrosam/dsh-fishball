@@ -8,6 +8,7 @@
  */
 import { openStore, emptyDoc } from '../../src/store.js'
 import { createService } from '../../src/service.js'
+import { TASK_OWNER_LINE } from '../work-brief.mjs'
 import { archiveStandIn } from '../l03/archive-standin.mjs'
 
 export const S04A = Object.freeze({
@@ -123,7 +124,7 @@ export function item(label, extra = {}) {
 export function expectedBrief(card) {
   const text = (value) => ({ type: 'text', text: value })
   const head = 'Fishball task ' + card.id + ': ' + card.title + '\n\nGoal:\n' + card.goal + '\n\nAcceptance criteria:\n' + card.criteria + '\n\nBackground:\n' + card.background
-  return card.ownerWords?.length ? [text(head), text("Owner's words:"), ...card.ownerWords] : [text(head)]
+  return card.ownerWords?.length ? [text(head), text(TASK_OWNER_LINE), ...card.ownerWords] : [text(head)]
 }
 
 /** The handoff record of `requestId` in a stored board document. */
