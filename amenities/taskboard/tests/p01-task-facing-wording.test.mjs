@@ -22,7 +22,7 @@ import { TOOL } from './system/constants.mjs'
 
 const P01 = Object.freeze({
   mainOnly: Object.freeze(['taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_project', 'taskboard_procedure', 'taskboard_memo', 'taskboard_attach', 'taskboard_detach', 'taskboard_write_watch_hook', 'taskboard_append']),
-  taskTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_step']),
+  taskTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_step']),
   taskWord: 'fbtestP01taskmark',
   option: /^\s*[A-Z]\. /,
   forbidden: Object.freeze([/\brun_code\b/i, /\bptc\b|programmatic tool call/i, /\bheartbeat_focus\b/i, /\bset reminders\b/i]),
@@ -173,5 +173,6 @@ test('P01-TB-GROUP-MAIN grouped main wake on two session-bound task owner notice
   assert.match(grouped, /for an in_progress task choose blocked with a hook/, 'grouped main wake uses main\'s quiet advice: ' + grouped.slice(-500))
   assert.equal(/Call taskboard_read_own|taskboard_submit_own|taskboard_block_own|taskboard_watch_own|start a work session with session_start and your taskId/.test(grouped), false, 'grouped main wake never leaks task-only head/tail or options: ' + grouped)
   assert.match(grouped, /taskboard_update/, 'main entry offers main\'s taskboard_update option: ' + grouped)
-  assert.match(grouped, /session_start or watchdog_session_start/, 'main entry offers main\'s session_start option: ' + grouped)
+  assert.match(grouped, /taskboard_task \{action: "start", taskId\}/, 'main entry offers its task session\'s start: ' + grouped)
+  assert.doesNotMatch(grouped, /\bsession_start\b|\bsession_message\b/, 'main entry offers no work-session tool: ' + grouped)
 })

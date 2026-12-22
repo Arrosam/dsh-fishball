@@ -69,10 +69,11 @@ function fixtureDoc({ withTasks = true } = {}) {
   })
 }
 
-// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project is now a Project tool (create only); only
+// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project is now a Project tool (create only), and PS1-WORKER
+// (2026-12-22) taskboard_task; only
 // taskboard_write_watch_hook stays a refusal entry.
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
-  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project,
+  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project, T.task,
 ].sort())
 const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.writeWatchHook])
 

@@ -17,7 +17,7 @@ const S = TB2A.status
 const BRIEF = Object.freeze({ goal: 'fbtest goal ALPHA', criteria: 'fbtest criteria BETA', background: 'fbtest background GAMMA' })
 const TASK_BRIEF = Object.freeze({ goal: 'fbtest task goal', criteria: 'fbtest task criteria', background: 'fbtest task background' })
 const MAIN_TASK_NAMES = Object.freeze([
-  T.add, T.append, T.attach, T.detach, T.memo, T.procedure, T.project, T.projectMessage, T.read, T.step, T.update,
+  T.add, T.append, T.attach, T.detach, T.memo, T.procedure, T.project, T.projectMessage, T.read, T.step, T.task, T.update,
   T.watchConvert, T.watchPause, T.watchResume, T.setProjectIcon,
 ].sort())
 

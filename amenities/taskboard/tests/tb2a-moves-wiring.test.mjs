@@ -272,7 +272,7 @@ test('TB2A-WIRING-EP: index registers a combined task+Project board port with co
   assert.equal(taskSetup.error, undefined, 'task setup completes: ' + taskSetup.error?.stack)
   assert.deepEqual([...taskSetup.tools.keys()].sort(), [
     'taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own',
-    'taskboard_append_own', 'taskboard_report_own', 'taskboard_step',
+    'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_step',
   ].sort(), 'task role still gets only its own-card operations')
 })
 

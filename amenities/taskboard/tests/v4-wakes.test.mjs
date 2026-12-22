@@ -250,12 +250,12 @@ test('TB4-WK-ST-08: Send back of a reviewed task: in_progress with its idle sess
 
 /**
  * A step's "Needs a session" entry (README §4; the card's label): the entry of that step alone, its step line with no
- * session, offering taskboard_attach (with its stepId) and taskboard_step skip.
+ * session, offering (PS1-WORKER, 2026-12-22) the start of its task session and taskboard_step skip.
  */
 const stepNeedsSession = (text, stepId) => WAKE.entries(text).some((lines) => {
   const steps = lines.filter((l) => l.trim().startsWith('· step '))
   return steps.length === 1 && steps[0].includes(stepId) && steps[0].trim().endsWith(': no session')
-    && lines.some((l) => l.includes('taskboard_attach')) && lines.some((l) => l.includes('taskboard_step skip'))
+    && lines.some((l) => l.includes(WAKE.leadTask)) && lines.some((l) => l.includes('taskboard_step skip'))
 })
 /** The same entry on a task's own lane (P01): task-callable session_start with stepId and taskboard_step skip. */
 const taskStepNeedsSession = (text, stepId) => WAKE.entries(text).some((lines) => {

@@ -635,7 +635,7 @@ for (const { row, label, words, notice, instruct } of INSTRUCTED) {
 const REOPEN_WORDS = 'fbtest wlg reopen and finish S1 first'
 /** M1 oracle: the moves legal for a running procedure's own task, and the ones it must never be offered. */
 const PARENT = Object.freeze({
-  step: 'taskboard_step', start: 'taskId and stepId', drop: 'status "dropped"',
+  step: 'taskboard_step', start: 'taskboard_task {action: "start", taskId}', drop: 'status "dropped"',
   never: Object.freeze(['status "blocked"', '"awaiting_review"', 'status "done"']),
   stops: 'stops',
   /** M1-R1: wording that operates an existing step session, illegal while no session works on the step. */
@@ -677,7 +677,7 @@ test('WLG-M1-01 (Default Project, procedure parent): a running procedure\'s task
   // (c) only the moves legal for a running procedure's task.
   const options = optionLines(entry)
   assert.ok(options.length >= 2, '(c) the entry lists its options: ' + entry)
-  assert.ok(options.some((line) => line.includes(PARENT.step) && line.includes(PARENT.start)), '(c) step work is offered (taskboard_step, a start with taskId and stepId): ' + json(options))
+  assert.ok(options.some((line) => line.includes(PARENT.step) && line.includes(PARENT.start)), '(c) step work is offered (taskboard_step, its task session\'s start): ' + json(options))
   assert.ok(options.some((line) => line.includes(PARENT.drop)), '(c) dropping the whole task is offered: ' + json(options))
   for (const move of PARENT.never) assert.ok(!entry.includes(move), '(c) the parent is never offered ' + move + ': ' + entry)
   assert.ok(!lines[0].includes(STILL.card) && !lines[0].includes(STILL.hook), '(c) no promised self-block on a question card: ' + lines[0])
@@ -703,35 +703,32 @@ test('WLG-M1-01 (Default Project, procedure parent): a running procedure\'s task
 // current step is blocked (TBPS-DT-02), and a reopen resets the steps, so that parent state never exists; the same
 // step options are rendered on the step unit's own strengthened wake (and inlined "On step ..." in the parent's), so
 // the row drives that reachable wake.
-/** Oracle: the start and attach wording that staffs a step (required-start-wording's fresh / existing). */
+/** Oracle (PS1-WORKER, 2026-12-22): a manager staffs a step by its task's own session, and never prompts a work session. */
 const STAFF_STEP = Object.freeze({
-  fresh: 'start a new session with session_start or watchdog_session_start and its taskId and stepId (the start attaches it)',
-  existing: 'taskboard_attach an existing session not yet on the task with its stepId',
-  prompt: 'prompt its session',
+  lead: 'start its task session with taskboard_task {action: "start", taskId}',
+  attach: 'taskboard_attach',
   promptAny: /prompt (its|a step's) session/,
 })
-/** Both sides of the rule: a start and an attach are offered on the step (the options of a strengthened entry). */
+/** The start of the task's own session is offered on the step (the options of a strengthened entry). */
 function assertStaffOffered(options) {
-  assert.ok(options.some((line) => line.includes(STAFF_STEP.fresh)), 'a start of a new session on the step is offered: ' + json(options))
-  assert.ok(options.some((line) => line.includes(STAFF_STEP.existing)), 'an attach of an existing session to the step is offered: ' + json(options))
+  assert.ok(options.some((line) => line.includes(STAFF_STEP.lead)), 'the start of its task session is offered: ' + json(options))
 }
-/** A step that already has a session: a start and an attach are refused STEP_ALREADY_STAFFED, so neither is offered. */
-function assertStaffNotOffered(options) {
-  assert.ok(!options.some((line) => line.includes(STAFF_STEP.fresh)), 'a start of a new session on a staffed step is never offered: ' + json(options))
-  assert.ok(!options.some((line) => line.includes(STAFF_STEP.existing)), 'an attach of an existing session to a staffed step is never offered: ' + json(options))
+/** A step that already has a session: an attach is refused STEP_ALREADY_STAFFED, so none is offered. */
+function assertAttachNotOffered(options) {
+  assert.ok(!options.some((line) => line.includes(STAFF_STEP.attach)), 'an attach of an existing session to a staffed step is never offered: ' + json(options))
 }
-/** A step with no session is never sent to prompt a session (the M1-R1 wordings and any "prompt its / a step's session"). */
+/** A manager is never sent to prompt a session (the M1-R1 wordings and any "prompt its / a step's session"). */
 function assertNoSessionPrompt(entry) {
-  for (const bad of PARENT.unstaffedNever) assert.ok(!entry.includes(bad), 'a step with no session is never offered ' + json(bad) + ': ' + entry)
-  assert.doesNotMatch(entry, STAFF_STEP.promptAny, 'a step with no session is never offered prompting a session')
+  for (const bad of PARENT.unstaffedNever) assert.ok(!entry.includes(bad), 'a manager is never offered ' + json(bad) + ': ' + entry)
+  assert.doesNotMatch(entry, STAFF_STEP.promptAny, 'a manager is never offered prompting a session')
 }
 /** The partitions: the resolved-but-blocked step has no session, or one idle (neither running nor waiting) session. */
 const RESOLVED_STEP = Object.freeze([
-  Object.freeze({ label: 'no session', worker: undefined, line: 'no session', prompts: false }),
-  Object.freeze({ label: 'one idle attached session', worker: TB2B.worker('wlg-m1-02'), line: 'session ' + TB2B.worker('wlg-m1-02'), prompts: true }),
+  Object.freeze({ label: 'no session', worker: undefined, line: 'no session', staffed: false }),
+  Object.freeze({ label: 'one idle attached session', worker: TB2B.worker('wlg-m1-02'), line: 'session ' + TB2B.worker('wlg-m1-02'), staffed: true }),
 ])
 for (const kind of RESOLVED_STEP) {
-  test('WLG-M1-02 (Default Project, procedure step, ' + kind.label + '): a step blocked on a time hook that resolved (unlockedAt set, still blocked), answered by main\'s completed turn without a change, is followed up strengthened with only the moves legal now: ' + (kind.prompts ? 'prompting its idle session, never a start or an attach (refused STEP_ALREADY_STAFFED)' : 'a start or an attach, never prompting a session it does not have'), async (t) => {
+  test('WLG-M1-02 (Default Project, procedure step, ' + kind.label + '): a step blocked on a time hook that resolved (unlockedAt set, still blocked), answered by main\'s completed turn without a change, is followed up strengthened with only the moves legal now: ' + 'its task session\'s start, never prompting a work session' + (kind.staffed ? ', never an attach (refused STEP_ALREADY_STAFFED)' : ''), async (t) => {
     const w = await openTb2b(t)
     const id = await w.add(P_DEFAULT, TB2B.title('wlg resolved step ' + kind.label), { procedure: TEST.procedure })
     await w.tick()
@@ -748,13 +745,9 @@ for (const kind of RESOLVED_STEP) {
     assert.equal(stillLines(entry).length, 1, 'precondition: the strengthened wake: ' + entry)
     assert.ok(entry.includes('(blocked): ' + kind.line), 'precondition: the step line shows ' + json(kind.line) + ': ' + entry)
     const options = optionLines(entry)
-    if (kind.prompts) {
-      assert.ok(options.some((line) => line.includes(STAFF_STEP.prompt)), 'prompting its idle session is offered: ' + json(options))
-      assertStaffNotOffered(options)
-    } else {
-      assertStaffOffered(options)
-      assertNoSessionPrompt(entry)
-    }
+    assertStaffOffered(options)
+    assertNoSessionPrompt(entry)
+    if (kind.staffed) assertAttachNotOffered(options)
   })
 }
 
@@ -762,7 +755,7 @@ for (const kind of RESOLVED_STEP) {
 // blocked as soon as a current step is blocked (see WLG-M1-02's note), so no board reaches this parent; the row
 // hands the exported renderer (procedureStallEntry, as the board context calls it) a hand-built parent and so
 // guards the renderer itself.
-test('WLG-M1-03 (renderer, procedure parent): the strengthened entry of an in_progress parent whose current step is blocked on a resolved hook (unlockedAt set) with no session offers a start or an attach on that step and never prompting its session', () => {
+test('WLG-M1-03 (renderer, procedure parent): the strengthened entry of an in_progress parent whose current step is blocked on a resolved hook (unlockedAt set) with no session offers its task session\'s start on that step and never prompting its session', () => {
   const added = addTasks(emptyDoc(), { tasks: [{ ...WORK_BRIEF, title: 'fbtest wlg resolved parent', status: STATUS.inProgress, procedure: TEST.procedure }] }, SEAM_START, ids())
   const task = added.doc.tasks.find(({ id }) => id === added.created[0].id)
   const resolved = { id: 'block:fbtest-wlg-m1-03', reason: 'fbtest wait a minute', hook: { kind: 'time', at: SEAM_START }, unlockedAt: SEAM_START + 1, resolution: { kind: 'time', at: SEAM_START + 1 } }

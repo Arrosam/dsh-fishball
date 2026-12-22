@@ -4,6 +4,7 @@
 // start -> repeat -> led; restart), concurrency.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { TB2A } from './tb2a/world.mjs'
 import { P, QUESTION, T1, W1, accepted, fixture, json, next, refused, seedSession, until, world } from './ps1-worker/world.mjs'
 import { activeWatch, coordinatorHarness } from './watch-slice-a/helpers.mjs'
 
@@ -168,4 +169,62 @@ test('PS1W-START-EP-04 a scheduled watching task is refused watch-no-task-sessio
   const w = await world(t, { doc: fixture({ tasks: [{ ...h.task(taskId), project_id: P.own }] }) })
   refused(await w.act(P.own, A.start, { taskId }), C.watch)
   assert.deepEqual([w.taskCalls.reserve.length, w.taskCalls.ensure.length], [0, 0])
+})
+
+// ----------------------------------------------------------------------------- regressions (review, 2026-12-22)
+
+const ensured = (w, mark = 0) => w.taskCalls.ensure.slice(mark).map((call) => call.request.taskId)
+/** An automatic batch of two of Own's tasks (setting on) whose ensures both failed, then a board with the setting off. */
+async function failedBatch(t) {
+  const on = await world(t, { taskSessions: true })
+  on.planTaskEnsure(() => ({ reject: 'fbtest-batch-failed' }))
+  const task = (name) => ({ title: next(name), goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background', status: 'in_progress' })
+  const out = accepted(await on.manage(P.own, TB2A.tool.add, { tasks: [task('batch one'), task('batch two')] }), 'precondition: add')
+  const [one, two] = out.created.map((item) => item.id)
+  assert.deepEqual([on.sessionOf(one), on.sessionOf(two)], [null, null], 'precondition: both handoffs failed')
+  const off = await world(t, { doc: on.doc() })
+  assert.deepEqual(ensured(off), [], 'precondition: the setting off recovers no automatic handoff')
+  return { off, one, two }
+}
+
+test('PS1W-START-REG-01 starting one task of a failed automatic batch, the setting now off, ensures only that task', async (t) => {
+  const { off, one, two } = await failedBatch(t)
+  accepted(await off.act(P.own, A.start, { taskId: one }))
+  assert.deepEqual([ensured(off), Boolean(off.sessionOf(one)), off.sessionOf(two)], [[one], true, null])
+})
+
+for (const [label, spoil] of [
+  ['cancelled', (w, two) => w.manage(P.own, W1.update, { id: two, status: TB2A.status.dropped })],
+  ['failing', (w, two) => { w.planTaskEnsure((request) => (request.taskId === two ? { reject: 'fbtest-two-fails' } : {})); return w.act(P.own, A.start, { taskId: two }) }],
+]) {
+  test('PS1W-START-REG-02 the other task of that batch ' + label + ' never blocks this one\'s start', async (t) => {
+    const { off, one, two } = await failedBatch(t)
+    await spoil(off, two)
+    const out = accepted(await off.act(P.own, A.start, { taskId: one }))
+    assert.deepEqual([off.sessionOf(one), out.session.started, off.sessionOf(two)], [out.session.sessionId, true, null])
+  })
+}
+
+test('PS1W-START-REG-03 after a restart with the setting off, the manager\'s own failed start of one batch task is finished and the other task\'s automatic handoff is not', async (t) => {
+  const { off, one, two } = await failedBatch(t)
+  off.planTaskEnsure(() => ({ reject: 'fbtest-start-failed' }))
+  refused(await off.act(P.own, A.start, { taskId: one }), 'fbtest-start-failed')
+  const after = await world(t, { doc: off.doc() })
+  await until(() => after.sessionOf(one), 'recovery finishes the start')
+  await after.settle()
+  assert.deepEqual([[...new Set(ensured(after))], after.sessionOf(two)], [[one], null])
+})
+
+test('PS1W-START-REG-04 a late start is briefed from the card as it stands: a requirement added before it, and one added between a failed start and its retry, are in the brief', async (t) => {
+  const w = await world(t)
+  const [early, between] = [next('early addition'), next('addition before the retry')]
+  accepted(await w.manage(P.own, TB2A.tool.append, { id: T1.own, text: early }), 'append')
+  w.planTaskEnsure(() => ({ reject: 'fbtest-first-fails' }))
+  refused(await w.act(P.own, A.start, { taskId: T1.own }), 'fbtest-first-fails')
+  assert.ok(json(w.taskCalls.ensure.at(-1).request.brief).includes(early), 'the first brief')
+  accepted(await w.manage(P.own, TB2A.tool.append, { id: T1.own, text: between }), 'append')
+  w.planTaskEnsure(() => ({}))
+  accepted(await w.act(P.own, A.start, { taskId: T1.own }))
+  const brief = json(w.taskCalls.ensure.at(-1).request.brief)
+  assert.deepEqual([brief.includes(early), brief.includes(between), reservedIds(w).size], [true, true, 1], brief)
 })

@@ -18,7 +18,11 @@ const DIRECTS = /(?:^|[.;:→(]\s*|\bthen |\bor |\band )(?:start|open|prompt|red
 const DENIES = /\b(?:no|never|not|cannot|only)\b/i
 const MANAGER_START = /taskboard_task\b[^.]{0,30}\baction: ?"start"/
 const sentences = (text) => String(text).split(/\n+|(?<=[.!?])\s+/).filter((s) => s.trim())
+/** A template or a missing value rendered as text. */
+const BROKEN = /\$\{|\bundefined\b|\[object Object\]/
+const rendered = (text, label) => { for (const s of sentences(text)) assert.doesNotMatch(s, BROKEN, label) }
 function managerSafe(text, label) {
+  rendered(text, label)
   for (const s of sentences(text)) {
     assert.ok(!TASK_ONLY.test(s) || DENIES.test(s), label + ' names a task-only tool: ' + s)
     assert.ok(!START_TOOL.test(s) || OF_TASK_SESSION.test(s), label + ' gives the manager session_start: ' + s)
@@ -57,6 +61,17 @@ test('PS1W-WORDS-EP-02 every refusal hint of the status rules leaves work sessio
   for (const code of ['IN_PROGRESS_VIA_RUNNING_SESSION', 'INITIAL_STATUS_REQUIRED', 'INITIAL_STATUS_NOT_ALLOWED', 'PROCEDURE_INCOMPLETE', 'todo']) assert.match(hints[code], MANAGER_START, code)
 })
 
+test('PS1W-WORDS-EP-03 every guide, live context and tool description of main, a Project and a task session renders whole with the taskSessions setting on and off: no template left in it, no undefined', async (t) => {
+  for (const taskSessions of [true, false]) {
+    const w = await world(t, { doc: fixture({ led: [T1.own] }), taskSessions })
+    for (const info of [await w.infoOf(P.default), await w.infoOf(P.own), await w.taskInfoOf(T1.own)]) {
+      rendered(guideText(info), 'guide ' + info.identity.role)
+      for (const { name, text } of evaluateContexts(info)) rendered(text, info.identity.role + ' context ' + name)
+      for (const [name, tool] of info.tools) rendered(tool.description + '\n' + json(tool.parameters), info.identity.role + ' tool ' + name)
+    }
+  }
+})
+
 test('PS1W-WORDS-DT-02 a task session\'s wake offers session_start without a worker, session_message with an idle one, and taskboard_ask_project in both; never taskboard_task', async (t) => {
   const w = await world(t, { doc: fixture({ led: [T1.own] }) })
   const textOf = async () => { await w.taskTurn(T1.own); return (await w.taskTurn(T1.own)).filter((r) => r.wake).map((r) => r.text).join('\n') }
@@ -65,6 +80,7 @@ test('PS1W-WORDS-DT-02 a task session\'s wake offers session_start without a wor
   const idle = await textOf()
   for (const [text, tool] of [[none, 'session_start'], [idle, 'session_message']]) {
     assert.match(text, new RegExp('\\b' + tool + '\\b'), text)
+    rendered(text, 'task wake')
     assert.match(text, /\btaskboard_ask_project\b/, text)
     assert.doesNotMatch(text, /\btaskboard_task\b/, text)
   }

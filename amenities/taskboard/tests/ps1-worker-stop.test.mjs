@@ -53,7 +53,8 @@ test('PS1W-STOP-ST-02 while stopped, no waking record of the task is deliverable
   const [early, late, go] = [next('early'), next('late'), next('go on')]
   accepted(await w.act(P.own, A.message, { taskId: T1.own, text: early }))
   accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
-  await w.taskTurn(T1.own, O.stopped)
+  // Core ends the turn a manager stops as interrupted; stopped is the owner's Stop alone.
+  await w.taskTurn(T1.own, O.interrupted)
   accepted(await w.act(P.own, A.message, { taskId: T1.own, text: late }))
   assert.deepEqual((await w.taskTurn(T1.own)).filter((r) => r.wake), [])
   assert.deepEqual(wakingNow(w, T1.own), [])
@@ -93,15 +94,79 @@ test('PS1W-STOP-EP-02 a task without a session: stop reaches its workers only, f
   accepted(await w.act(P.own, A.stop, { taskId: T1.own2 }), 'no session and no worker')
 })
 
-test('PS1W-STOP-ST-03 the owner\'s Stop stays: after a manager stop and resume the task still gets no follow-up', async (t) => {
+/** The manager's resume is refused and changes nothing. */
+async function resumeRefused(w, taskId, label) {
+  const before = w.frozen()
+  refused(await w.act(P.own, A.resume, { taskId }), W1.code.notStopped, undefined, label)
+  assert.equal(w.frozen(), before, label + ': nothing changed')
+}
+const standing = (w, id) => w.port().taskStanding(id)?.stopped === true
+const followUps = async (w, id) => (await w.taskTurn(id)).filter((r) => r.wake)
+
+test('PS1W-STOP-ST-03 (regression) the owner\'s Stop replaces the manager\'s, in either order: resume is refused NOT_STOPPED_BY_MANAGER, changes nothing and the task still gets no follow-up; resume of a running task is refused too', async (t) => {
   const w = await led(t)
-  await w.taskTurn(T1.own, O.stopped)
-  assert.deepEqual((await w.taskTurn(T1.own2)).length > 0, true, 'precondition: a task nobody stopped is followed up')
+  await resumeRefused(w, T1.own2, 'running')
+  assert.ok((await followUps(w, T1.own2)).length > 0, 'precondition: a task nobody stopped is followed up')
   accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
-  const text = next('resume')
-  accepted(await w.act(P.own, A.resume, { taskId: T1.own, text }))
-  const others = w.deliverable(w.io.task, (r) => r.delivery.taskId === T1.own && r.wake).filter((r) => !w.io.view().present(r, [r]).some((part) => part.text.includes(text)))
-  assert.deepEqual(others, [], 'no follow-up past the owner\'s Stop')
+  await w.taskTurn(T1.own, O.interrupted)
+  await w.taskTurn(T1.own, O.stopped)
+  await resumeRefused(w, T1.own, 'the owner stopped it after the manager')
+  assert.deepEqual(await w.deliverable(w.io.task, (r) => r.delivery.taskId === T1.own && r.wake).map((r) => r.key), [], 'still stopped')
+  await w.taskTurn(T1.own2, O.stopped)
+  await resumeRefused(w, T1.own2, 'the owner stopped it, the manager never did')
+})
+
+test('PS1W-STOP-DT-01 (regression) the port\'s taskStanding carries stopped true only while the manager\'s stop stands: not before, not after resume, not under the owner\'s Stop, never for another task', async (t) => {
+  const w = await led(t)
+  const at = () => [standing(w, T1.own), standing(w, T1.own2)]
+  assert.deepEqual(at(), [false, false], 'nobody stopped')
+  accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
+  assert.deepEqual(at(), [true, false], 'the manager stopped')
+  await w.taskTurn(T1.own, O.interrupted)
+  assert.deepEqual(at(), [true, false], 'its turn ended')
+  accepted(await w.act(P.own, A.resume, { taskId: T1.own }))
+  assert.deepEqual(at(), [false, false], 'resumed')
+  accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
+  await w.taskTurn(T1.own, O.stopped)
+  await w.taskTurn(T1.own2, O.stopped)
+  assert.deepEqual(at(), [false, false], 'the owner\'s Stop is not the manager\'s')
+})
+
+test('PS1W-STOP-ST-04 (regression) a stop while the start is in flight reaches the session once it is bound: the task is latched, core stopActivity is called for it and nothing waking is deliverable; resume works', async (t) => {
+  const w = await world(t)
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const member = w.core.instance.taskSessions
+  const { ensure } = member
+  member.ensure = async (request) => { await gate; return ensure(request) }
+  const starting = w.act(P.own, A.start, { taskId: T1.own })
+  await w.settle()
+  assert.equal(w.sessionOf(T1.own), null, 'precondition: not bound yet')
+  const stopping = w.act(P.own, A.stop, { taskId: T1.own })
+  await w.settle()
+  release()
+  await starting
+  accepted(await stopping, 'stop')
+  await w.settle()
+  assert.ok(w.sessionOf(T1.own), 'bound')
+  assert.equal(standing(w, T1.own), true, 'latched')
+  assert.ok(w.io.stopActivity.some((call) => call.taskId === T1.own && w.sessionOf(T1.own)), 'stopActivity reached it: ' + json(w.io.stopActivity))
+  assert.deepEqual(wakingNow(w, T1.own), [])
+  accepted(await w.act(P.own, A.resume, { taskId: T1.own }))
+  assert.equal(standing(w, T1.own), false)
+})
+
+test('PS1W-STOP-BVA-01 (regression) a message undelivered while the task is stopped survives more than 40 settled entries on the card and is delivered once after resume', async (t) => {
+  const w = await led(t)
+  accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
+  const text = next('kept through a long stop')
+  accepted(await w.act(P.own, A.message, { taskId: T1.own, text }))
+  for (let i = 0; i < 41; i += 1) {
+    const { id } = await w.ask(T1.own)
+    accepted(await w.act(P.own, A.answer, { taskId: T1.own, requestId: id, text: 'fbtest settled ' + i }))
+  }
+  accepted(await w.act(P.own, A.resume, { taskId: T1.own }))
+  assert.equal(withWords([...await w.taskTurn(T1.own), ...await w.taskTurn(T1.own)], text).length, 1)
 })
 
 for (const [label, manager, taskId] of [['its Project', P.own, T1.own], ['main for a Default task', P.default, T1.def]]) {

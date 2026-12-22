@@ -16,7 +16,7 @@ export const W1 = Object.freeze({
   code: Object.freeze({
     invalid: 'invalid-input', notInProject: 'task-not-in-project', closed: 'TASK_CLOSED', noSession: 'TASK_SESSION_UNAVAILABLE',
     unavailable: 'task-session-unavailable', watch: 'watch-no-task-session', requestNotFound: 'REQUEST_NOT_FOUND',
-    settled: 'REQUEST_SETTLED', ownerPending: 'OWNER_QUESTION_PENDING', transition: 'STATUS_TRANSITION_NOT_ALLOWED',
+    settled: 'REQUEST_SETTLED', notStopped: 'NOT_STOPPED_BY_MANAGER', ownerPending: 'OWNER_QUESTION_PENDING', transition: 'STATUS_TRANSITION_NOT_ALLOWED',
     stepRequired: 'STEP_REQUIRED', stepNotFound: 'STEP_NOT_FOUND', limit: 'limit-reached', notOwned: 'task-not-owned',
   }),
   state: Object.freeze({ open: 'open', answered: 'answered', escalated: 'escalated', withdrawn: 'withdrawn' }),
@@ -72,6 +72,9 @@ export async function world(t, { doc = fixture(), taskSessions = false, member =
     const port = () => state.registeredPorts.at(-1)
     const view = () => state.queueCalls.setSource.at(-1)
     io.view = view
+    // Core holds a stopped task's lane (contracts TaskStanding.stopped).
+    const held = (record) => record.target.kind === 'task' && port()?.taskStanding?.(record.delivery.taskId)?.stopped === true
+    io.held = held
     const lane = (list, delivery, target, input) => {
       for (const event of clone([input].flat())) {
         const same = (r) => r.key === event.key && r.delivery.taskId === delivery.taskId && r.delivery.projectId === delivery.projectId
@@ -102,7 +105,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, member =
         async stopActivity(taskId) {
           io.order.push(['stopActivity', taskId])
           const sessionId = port()?.taskSessionIdFor(taskId) ?? null
-          const latched = io.task.filter((r) => r.handed === null && r.wake && r.delivery.taskId === taskId).map((r) => ({ key: r.key, deliverable: view().isCurrent(r) }))
+          const latched = io.task.filter((r) => r.handed === null && r.wake && r.delivery.taskId === taskId).map((r) => ({ key: r.key, deliverable: !held(r) && view().isCurrent(r) }))
           io.stopActivity.push({ taskId, latched })
           return { ok: true, taskId, sessionId, stopped: sessionId !== null }
         },
@@ -140,7 +143,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, member =
   async function hand(list, mine) {
     const view = io.view()
     const got = []
-    for (const record of list.filter((r) => r.handed === null && mine(r))) {
+    for (const record of list.filter((r) => r.handed === null && mine(r) && !io.held(r))) {
       if (view.isObsolete(record)) { record.handed = 'discarded'; await view.settle(record, 'discarded'); continue }
       if (!view.isCurrent(record)) continue
       record.text = view.present(record, [record]).map((part) => part.text ?? '').join('\n')
@@ -219,7 +222,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, member =
       return out
     },
     /** Records on the lanes that a session would get now: not handed, judged current. */
-    deliverable: (list, mine) => list.filter((r) => r.handed === null && mine(r) && io.view().isCurrent(r) && !io.view().isObsolete(r)),
+    deliverable: (list, mine) => list.filter((r) => r.handed === null && mine(r) && !io.held(r) && io.view().isCurrent(r) && !io.view().isObsolete(r)),
     laneOf: (taskId) => io.task.filter((r) => r.delivery.taskId === taskId),
     managerLane: (projectId, taskId) => io.project.filter((r) => r.delivery.projectId === projectId && (taskId === undefined || r.delivery.taskId === taskId || json(r).includes(taskId))),
     questions: () => [...io.waiting.values()].flatMap((provider) => clone(provider.questions?.list?.() ?? [])),

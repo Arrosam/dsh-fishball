@@ -358,3 +358,68 @@ test('PS1W-ESC-EP-01 a bad owner question or reason is invalid-input and writes 
   const minimal = accepted(await w.act(P.own, A.escalate, escalateArgs(T1.own, id, { ownerQuestion: { question: 'fbtest free text?' } })), 'question only')
   assert.equal(minimal.ok, true)
 })
+
+// ----------------------------------------------------------------------------- regressions (review, 2026-12-22)
+
+test('PS1W-ASK-REG-01 a Default task\'s open request is in main\'s live board context until settled; a Project task\'s is not', async (t) => {
+  const w = await led(t)
+  const mine = await w.ask(T1.def)
+  const theirs = await w.ask(T1.own)
+  const live = async () => evaluateContexts(await w.infoOf(P.default)).map((c) => c.text).join('\n')
+  const shown = await live()
+  assert.ok(shown.includes(mine.id) && shown.includes(mine.question), shown)
+  assert.ok(!shown.includes(theirs.id) && !shown.includes(theirs.question), shown)
+  accepted(await w.act(P.default, A.answer, { taskId: T1.def, requestId: mine.id, text: 'fbtest ok' }))
+  assert.ok(!(await live()).includes(mine.question), 'gone once answered')
+})
+
+test('PS1W-ASK-REG-02 a request filed right after a move commits, before the board\'s move observers run, reaches the new manager exactly once and never the old one', async (t) => {
+  const w = await led(t)
+  const { global } = w.domain
+  const { set } = global
+  const question = next('question in the move gap')
+  let asked
+  global.set = async (doc) => {
+    await set(doc)
+    if (!asked && doc.tasks.find((x) => x.id === T1.own).project_id === P.sib) asked = w.own(T1.own, W1.ask, { taskId: T1.own, question })
+  }
+  accepted(await w.manage(P.own, W1.update, { id: T1.own, project_id: P.sib }), 'move')
+  assert.ok(asked, 'precondition: asked in the gap')
+  accepted(await asked, 'ask')
+  assert.equal(withWords(await w.projectTurn(P.sib), question).length, 1, 'the new manager')
+  assert.deepEqual(withWords(await w.projectTurn(P.own), question), [], 'not the old one')
+})
+
+for (const queued of [true, false]) {
+  test('PS1W-FAIL-REG-01 a failed-session notice still pending when the task moves (' + (queued ? 'queued on the old manager\'s lane, not yet read' : 'refused by core\'s queue, published after a restart') + ') reaches the new manager once, not the old one', async (t) => {
+    let w = await led(t)
+    if (!queued) w.core.instance.boardQueue.enqueueForProject = async () => { throw Object.assign(new Error('fbtest queue busy'), { code: 'fbtest-busy' }) }
+    await w.taskTurn(T1.own, W1.outcome.interrupted)
+    assert.equal(w.managerLane(P.own, T1.own).length > 0, queued, 'precondition: where the notice waits')
+    accepted(await w.manage(P.own, W1.update, { id: T1.own, project_id: P.sib }), 'move')
+    if (!queued) w = await world(t, { doc: w.doc() })
+    const failures = async (manager) => [...await w.projectTurn(manager), ...await w.projectTurn(manager)].filter((r) => r.wake && r.text.includes(T1.own) && /abnormal/i.test(r.text)).length
+    assert.deepEqual([await failures(P.sib), await failures(P.own)], [1, 0])
+  })
+}
+
+test('PS1W-FAIL-REG-02 a failure the old manager has read, or a completed turn of the task\'s session has ended, does not follow the task to its new manager', async (t) => {
+  const w = await led(t)
+  for (const [id, settle] of [[T1.own, () => w.projectTurn(P.own)], [T1.own2, () => w.taskTurn(T1.own2)]]) {
+    await w.taskTurn(id, W1.outcome.interrupted)
+    await settle()
+    accepted(await w.manage(P.own, W1.update, { id, project_id: P.sib }), 'move')
+    const got = [...await w.projectTurn(P.sib), ...await w.projectTurn(P.sib)]
+    assert.deepEqual(got.filter((r) => r.wake && r.text.includes(id) && /abnormal/i.test(r.text)), [], id)
+  }
+})
+
+test('PS1W-ESC-REG-01 an escalated block the manager replaces by hand withdraws its request and its owner question; the request is settled', async (t) => {
+  const w = await led(t)
+  const { id } = await w.ask(T1.own)
+  accepted(await w.act(P.own, A.escalate, escalateArgs(T1.own, id)))
+  const block = { reason: 'fbtest wait instead', hook: { kind: 'time', at: new Date(Date.now() + 3_600_000).toISOString() } }
+  accepted(await w.manage(P.own, W1.update, { id: T1.own, status: TB2A.status.blocked, block }), 'replace the block')
+  assert.deepEqual([w.request(T1.own, id).state, w.questions().length, w.task(T1.own).block.hook.kind], [W1.state.withdrawn, 0, 'time'])
+  refused(await w.act(P.own, A.answer, { taskId: T1.own, requestId: id, text: 'fbtest late' }), C.settled)
+})

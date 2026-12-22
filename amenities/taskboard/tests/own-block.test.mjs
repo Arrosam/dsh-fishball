@@ -64,6 +64,8 @@ const B03 = Object.freeze({
   append: 'taskboard_append_own',
   /** U12: the task table's report entry, the task's own latest report. */
   report: 'taskboard_report_own',
+  /** PS1-WORKER (2026-12-22): the task's request to its manager. */
+  ask: 'taskboard_ask_project',
   /** B07: the task table's sixth entry, the restricted own step sharing main's taskboard_step name. */
   step: 'taskboard_step',
   parameters: Object.freeze(['block', 'expectedVersion', 'taskId']), required: 'taskId', optional: 'expectedVersion',
@@ -261,7 +263,7 @@ row(world, 'B03-3', 'refusals', 'EP invalid: whitespace reason, missing hook, a 
   assert.deepEqual(await tb.task(b), bBefore, 'B is untouched')
 })
 
-row(world, 'B03-4', 'declaration', 'A declares taskboard_block_own {taskId, block, expectedVersion?}; a task sees exactly the own read, the own block, (L02) the own submit, (A02) the own watch, (B06) the own append, (U12) the own report and (B07) the own step, main the eleven tools and none of the own-only ones; taskTools.register names exactly those seven', async (tb) => {
+row(world, 'B03-4', 'declaration', 'A declares taskboard_block_own {taskId, block, expectedVersion?}; a task sees exactly the own read, the own block, (L02) the own submit, (A02) the own watch, (B06) the own append, (U12) the own report and (B07) the own step, main the eleven tools and none of the own-only ones; taskTools.register names exactly those and (PS1-WORKER) the request to its Project', async (tb) => {
   const a = await tb.addOne(FIXTURE.title('b03 A'))
   const taskA = await taskSession(tb, a)
   const params = await tb.call('toolParameters', { sessionId: taskA, name: B03.tool })
@@ -269,7 +271,7 @@ row(world, 'B03-4', 'declaration', 'A declares taskboard_block_own {taskId, bloc
   const required = params.required ?? []
   assert.ok(required.includes(B03.required) && !required.includes(B03.optional), 'taskId required, expectedVersion optional: ' + json(required))
   // L02 adds the own submit (taskboard_submit_own) as the task table's third entry, A02 the own watch as its fourth.
-  const ownTools = [B03.read, B03.tool, B03.submit, B03.watch, B03.append, B03.report, B03.step]
+  const ownTools = [B03.read, B03.tool, B03.submit, B03.watch, B03.append, B03.report, B03.ask, B03.step]
   const names = [...new Set([...TOOLS, ...ownTools])]
   assert.deepEqual(await tb.call('visibleTools', { sessionId: taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'a task: the own read, block, submit, (A02) watch, (B06) append, (U12) report and (B07) own step only')
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, TOOLS.includes(n)])), 'main: the eleven tools (own append and step included), no own-only tool')

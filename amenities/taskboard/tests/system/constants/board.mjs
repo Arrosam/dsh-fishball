@@ -18,6 +18,8 @@ export const TOOL = Object.freeze({
   procedure: 'taskboard_procedure', step: 'taskboard_step',
   /** B06 (the lead's requirements, 2026-12-19): one ordered requirement addition appended to a card's brief. */
   append: 'taskboard_append',
+  /** PS1-WORKER (the owner, 2026-12-22): the manager's one tool on a task's own session (start, message, answer, escalate, stop, resume). */
+  task: 'taskboard_task',
   /** PS1/TB2a: no longer mounted on main; kept for the rows asserting its absence or the Project refusal. */
   writeWatchHook: 'taskboard_write_watch_hook',
   /** Watch redesign: manager owner-intent tools mounted for main and Project sessions. */

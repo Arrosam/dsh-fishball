@@ -76,6 +76,8 @@ const B01 = Object.freeze({
   ownAppend: 'taskboard_append_own',
   /** U12: the table's report operation, the task's own latest report. */
   ownReport: 'taskboard_report_own',
+  /** PS1-WORKER (2026-12-22): the task's request to its manager. */
+  askProject: 'taskboard_ask_project',
   /** B07: the table's sixth task operation, the restricted taskboard_step for the task's own step. */
   ownStep: 'taskboard_step',
 })
@@ -159,7 +161,7 @@ async function forcedRefusals(tb, rows) {
   await assertNothingHappened(tb, initial, start, 'after all forced calls')
 }
 
-row(world, 'B01-1', 'main and task roles', 'main creates a Project and retitles a task (read shows both); only main sees the taskboard management tools (the task scope sees only its own step tool of those names); task Sessions and wrongly routed main setups get no management tool; the task table registers only the own-card read (B02), the own block (B03), the own submit (L02), the own watch (A02), the own append (B06), the own report (U12) and the own step (B07)', async (tb) => {
+row(world, 'B01-1', 'main and task roles', 'main creates a Project and retitles a task (read shows both); only main sees the taskboard management tools (the task scope sees only its own step tool of those names); task Sessions and wrongly routed main setups get no management tool; the task table registers only the own-card read (B02), the own block (B03), the own submit (L02), the own watch (A02), the own append (B06), the own report (U12), the request to its Project (PS1-WORKER) and the own step (B07)', async (tb) => {
   const s = await scene(tb)
   const name = FIXTURE.name('b01 project')
   const project = await tb.createProject(name)
@@ -174,7 +176,7 @@ row(world, 'B01-1', 'main and task roles', 'main creates a Project and retitles 
   for (const [label, sessionId] of [['task A', s.taskA], ['task R', s.taskR]]) assert.deepEqual(await visibleTools(tb, sessionId), taskVisibility, label + ' has only its own step among those names')
   const roles = await tb.call('coreTaskRoles')
   assert.ok(roles.taskSetups.length > 0 && roles.taskSetups.every((id) => id === PLUGIN_ID), 'task setups under the board\'s id: ' + json(roles))
-  assert.deepEqual([...new Set(roles.taskTools)].sort(), [B01.ownRead, B01.ownBlock, B01.ownSubmit, B01.ownWatch, B01.ownAppend, B01.ownReport, B01.ownStep].sort(), 'the task table registers only B02\'s own-card read, B03\'s own block, L02\'s own submit, A02\'s own watch, B06\'s own append, U12\'s own report and B07\'s own step: ' + json(roles.taskTools))
+  assert.deepEqual([...new Set(roles.taskTools)].sort(), [B01.ownRead, B01.ownBlock, B01.ownSubmit, B01.ownWatch, B01.ownAppend, B01.askProject, B01.ownReport, B01.ownStep].sort(), 'the task table registers only B02\'s own-card read, B03\'s own block, L02\'s own submit, A02\'s own watch, B06\'s own append, U12\'s own report, PS1-WORKER\'s request to its Project and B07\'s own step: ' + json(roles.taskTools))
 
   // No main-identity control here: a second main would take over the board's one manager for the later rows (B01-4
   // shows the same setup mounting the ten tools for the main identity).
@@ -270,7 +272,7 @@ for (const [label, members] of [
   ['taskTools only', { taskSetup: false, taskTools: true }],
   ['neither member', { taskSetup: false, taskTools: false }],
 ]) {
-  test('B01-4 EP core with ' + label + ': the board binds and main\'s setup with the main identity registers exactly the eleven tools plus set_project_icon', async (t) => {
+  test('B01-4 EP core with ' + label + ': the board binds and main\'s setup with the main identity registers exactly the manager tools plus set_project_icon', async (t) => {
     const { rec, core } = await boundRow(t, members)
     const main = await runBoardSetups(core.mainSetups, MAIN)
     assert.equal(main.error, undefined, 'main setup: ' + main.error?.stack)
@@ -279,8 +281,8 @@ for (const [label, members] of [
     if (!(members.taskSetup && members.taskTools)) return
     assert.ok(rec.taskSetups.length > 0 && rec.taskSetups.every(({ pluginId }) => pluginId === PLUGIN_ID), 'task setups under the board\'s id: ' + json(rec.taskSetups.map((s) => s.pluginId)))
     const task = await runBoardSetups(rec.taskSetups, TASK)
-    const own = [B01.ownRead, B01.ownBlock, B01.ownSubmit, B01.ownWatch, B01.ownAppend, B01.ownReport, B01.ownStep].sort()
-    assert.deepEqual([task.names, [...rec.taskTools].sort()], [own, own], 'the task table registers only the own read, own block, own submit, own watch, own append, own report and own step')
+    const own = [B01.ownRead, B01.ownBlock, B01.ownSubmit, B01.ownWatch, B01.ownAppend, B01.askProject, B01.ownReport, B01.ownStep].sort()
+    assert.deepEqual([task.names, [...rec.taskTools].sort()], [own, own], 'the task table registers only the own read, own block, own submit, own watch, own append, own report, request to its Project and own step')
   })
 }
 
@@ -339,7 +341,7 @@ async function assertRuns(g, counter, args, exec, expected) {
 test('B01-5: TASK_OPERATIONS is frozen and holds only B02\'s taskboard_read_own, B03\'s taskboard_block_own, L02\'s taskboard_submit_own, A02\'s taskboard_watch_own, B06\'s taskboard_append_own, U12\'s taskboard_report_own and B07\'s taskboard_step; the default table gives a task those entries', async (t) => {
   const w = await v4World(t)
   assert.ok(Object.isFrozen(TASK_OPERATIONS))
-  const own = [B01.ownRead, B01.ownBlock, B01.ownSubmit, B01.ownWatch, B01.ownAppend, B01.ownReport, B01.ownStep].sort()
+  const own = [B01.ownRead, B01.ownBlock, B01.ownSubmit, B01.ownWatch, B01.ownAppend, B01.askProject, B01.ownReport, B01.ownStep].sort()
   assert.deepEqual(TASK_OPERATIONS.map((op) => op.name).sort(), own)
   assert.deepEqual(taskEntries({ service: w.service, agent: { id: DATA.session.task }, identity: TASK }).map((e) => e.name).sort(), own)
 })

@@ -180,7 +180,7 @@ test('TB4-WH-ST-03: the live board context lists armed watching tasks {id, title
     return JSON.parse(text.slice(text.indexOf('{')))
   }
   let data = read()
-  assert.deepEqual(Object.keys(data).sort(), ['dependencies', 'feedback', 'watching'], json(data))
+  assert.deepEqual(Object.keys(data).sort(), ['dependencies', 'feedback', 'openRequests', 'watching'], json(data))
   assert.deepEqual(data.watching.find((x) => x.id === timer), { id: timer, title: 'fbtest ctx timer', project_path: data.watching[0].project_path, hook: 'timer', dueAt: w.task(timer).watch.dueAt })
   const doneEntry = data.watching.find((x) => x.id === done)
   assert.deepEqual([doneEntry?.hook, Object.hasOwn(doneEntry ?? {}, 'dueAt')], ['taskDone', false], json(doneEntry))

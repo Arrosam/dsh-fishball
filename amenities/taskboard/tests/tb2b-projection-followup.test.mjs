@@ -34,7 +34,7 @@ test('TB2b-ROLE-UNIT-01 project role renders the same manager options as main an
     ['unattended in_progress', taskFixture('unattended'), [], TOOL.update],
     ['attended in_progress', taskFixture('attended'), worker, TOOL.update],
     ['blocked unlocked', taskFixture('unlocked', { status: STATUS.blocked, block: { id: 'b1', reason: 'wait', hook: { kind: 'time', at: START }, unlockedAt: START } }), [], TOOL.update],
-    ['watching unarmed', taskFixture('watch', { kind: 'watching', status: STATUS.watching }), [], TOOL.attach],
+    ['watching unarmed', taskFixture('watch', { kind: 'watching', status: STATUS.watching }), [], TOOL.task],
     ['procedure complete', taskFixture('proc', { status: STATUS.awaitingReview, procedure: { id: 'pr1', name: 'p', stage: 1, stages: [{ steps: [{ id: 's1', name: 'S', status: STATUS.done }] }] } }), [], TOOL.update],
   ]
   for (const [label, task, sessions, managerMarker] of cases) {

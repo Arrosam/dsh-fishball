@@ -1,12 +1,13 @@
-// TBRS: the required task start in the board's own words (the accepted rule, the lead 2026-12-16; fishball-core
-// contracts TASK_START): session_start and watchdog_session_start both require taskId and attach the session they
-// start, so Fishball never calls taskboard_attach for a session it just started; taskboard_attach stays for an existing
-// session that is not yet on the task. Every text that tells Fishball how to staff work says so: the prompt guide,
-// taskboard_attach's description, the refusal hints that name staffing, and the wake options that offer it.
-// Black box: expected texts are written out here; the subjects are the guide section registerPrompt registers, the
-// tools createTools defines, the TRANSITION_HINT / REMOVED_STATUS_HINT a refusal carries and the entries wakeEntry renders.
+// TBRS: how a task gets staffed, in the board's own words (PS1-WORKER, the owner, 2026-12-22): a task's own session is its
+// engineering lead, the only role that starts and directs work sessions; its manager (main for Default Project, a Project
+// session for its own) starts that session with taskboard_task {action "start"} and never starts or prompts a work session.
+// taskboard_attach stays, for handing over a session that already exists. Every text that says how to staff work says so:
+// the prompt guide, taskboard_attach's description, the refusal hints that name staffing, and the wake options.
+// Black box: the expected call and the retired wordings are written out here; the subjects are the guide section
+// registerPrompt registers, the tools createTools / projectEntries define, the TRANSITION_HINT / REMOVED_STATUS_HINT a
+// refusal carries and the entries wakeEntry renders.
 // EP: one wake entry per unit kind that offers staffing (task unattended / unlocked / watching; step unstaffed /
-// unattended / unlocked); each pinned option, and none of the retired wordings, anywhere.
+// unattended / unlocked); each names the task session's start, and none of the retired wordings, anywhere.
 import assert from 'node:assert/strict'
 import { WORK_BRIEF } from './work-brief.mjs'
 import path from 'node:path'
@@ -25,29 +26,13 @@ import { START, WATCH, addArmedWatching, ids } from './unit/scheduler.mjs'
 const { createTools } = await importBound(path.join(import.meta.dirname, '..', 'src', 'tools.js'))
 const { projectEntries } = await importBound(path.join(import.meta.dirname, '..', 'src', 'project-entries.js'))
 
-/** The expected wording (the accepted rule; the start tools as Fishball sees them, as core's persona names them). */
-const RULE = 'Both session_start and watchdog_session_start require taskId (with stepId for a procedure step) and attach the session they start: never call taskboard_attach for a session you just started. Use taskboard_attach only for an existing session that is not yet on the task.'
-const fresh = (args) => 'start a new session with session_start or watchdog_session_start and ' + args + ' (the start attaches it)'
-const existing = (args) => 'taskboard_attach an existing session not yet on the task' + (args ? ' ' + args : '')
+/** What a manager calls to staff a task. */
+const LEAD = 'taskboard_task {action: "start", taskId}'
+/** What an existing session is attached for. */
+const HAND_OVER = /\btaskboard_attach\b[^.]*\bexisting session\b[^.]*\bnot yet on (?:the|a) task\b/
+/** The wake option that staffs each unit, by its label. */
 const OPTION = Object.freeze({
-  attach: 'Not finished → ' + fresh('its taskId') + ', or ' + existing() + ', and brief it (a running session keeps it quiet).',
-  resume: 'Resume the work → prompt its attached session, ' + fresh('its taskId') + ', or ' + existing() + ' (it returns to in_progress when a session runs).',
-  react: 'React now → ' + fresh('its taskId and, on its procedure, its stepId') + ', or ' + existing() + ', and brief it with the reaction.',
-  stepAttach: 'Staff it → ' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + ", and brief it with the step's redo note, if any.",
-  stepRedo: 'The work must be redone → taskboard_step redo with a note instead of done, then ' + fresh('its taskId and stepId') + ' and brief it.',
-  // FIX-WAKELOOP M1-R1: the EP-03 unlocked step has no session, so it is offered no prompt (wake-loop-guard WLG-M1-02 pins the prompt with a session).
-  stepResume: 'Resume it → ' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + '.',
-})
-const GUIDE = Object.freeze({
-  create: 'Create as in_progress only work that should start now: staff it in this turn with ' + fresh('its taskId') + ' or ' + existing() + ', or let its own task session start its work.',
-  rule: '- ' + RULE,
-  steps: 'Start a new session for each step with its taskId and stepId.',
-  unopened: 'stays unopened until a session starts on a first-stage step.',
-})
-const HINT = Object.freeze({
-  create: 'Create a task in_progress only when you staff it in this turn (' + fresh('its taskId') + ', or ' + existing() + '), else blocked',
-  inProgress: 'Nobody sets in_progress by hand: ' + fresh('its taskId') + ', ' + existing('and make it run') + ', or prompt an attached one;',
-  procedure: 'Change a step instead: staff it (' + fresh('its taskId and stepId') + ', or ' + existing('with its stepId') + '; staffing a first-stage step opens an unopened procedure) or taskboard_step',
+  attach: 'Not finished → ', resume: 'Resume the work → ', react: 'React now → ', stepAttach: 'Staff it → ', stepRedo: 'The work must be redone → ', stepResume: 'Resume it → ',
 })
 /** The retired wordings that sent Fishball to taskboard_attach for any (so also a just-started) session. */
 const RETIRED = Object.freeze([
@@ -60,28 +45,33 @@ const RETIRED = Object.freeze([
   'attach a session to this task and make it run',
   '(attach a session)',
   'Change a step instead with taskboard_attach',
+  // PS1-WORKER: the wordings that had a manager start, brief or prompt a work session.
+  'watchdog_session_start', 'start a new session', 'Start a new session', 'the start attaches it', 'or prompt an attached one', 'prompt its session', 'prompt its attached session',
 ])
 const json = (value) => JSON.stringify(value)
 const assertNoRetired = (text, label) => assert.deepEqual(RETIRED.filter((old) => text.includes(old)), [], label + ' keeps a retired wording: ' + text)
 
 /** The guide section as registerPrompt registers it (a fake prompt registry; no context is assembled). */
-function guide() {
+function guide(taskSessions) {
   const sections = []
   const agentCtx = {
     systemPrompt: { section: ({ text }) => sections.push(text), context: () => {}, getSectionOrder: () => 0 },
     on: () => {}, logger: () => ({ warn: () => {} }),
   }
-  // The accepted wording covers the old automatic task-session split: opt in explicitly (default is off).
-  registerPrompt(agentCtx, { session: { snapshotEvents: () => [] } }, { read: () => emptyDoc() }, true)
+  registerPrompt(agentCtx, { session: { snapshotEvents: () => [] } }, { read: () => emptyDoc() }, taskSessions)
   assert.equal(sections.length, 1, 'one guide section')
   return sections[0]
 }
 
-test('TBRS-EP-01: the guide states the rule as its own line, staffs new work and steps by a start with taskId (stepId), and keeps taskboard_attach for an existing session only', () => {
-  const text = guide()
-  for (const part of Object.values(GUIDE)) assert.ok(text.includes(part), json(part) + ' in the guide: ' + text)
-  assert.ok(text.split('\n').includes(GUIDE.rule), 'the rule is one guide line: ' + text)
-  assertNoRetired(text, 'the guide')
+test('TBRS-EP-01: the guide has a task staffed by its task session (taskboard_task start), says only that session starts work sessions and the reader has no tool to, and keeps taskboard_attach for handing over an existing session', () => {
+  for (const taskSessions of [true, false]) {
+    const text = guide(taskSessions)
+    const line = text.split('\n').find((l) => l.includes(LEAD) && HAND_OVER.test(l))
+    assert.ok(line, 'one guide line carries the rule: ' + text)
+    assert.match(line, /\bonly it starts\b[^.]*\bwork sessions\b/, line)
+    assert.match(line, /\bno tool to start\b[^.]*\bwork session\b/, line)
+    assertNoRetired(text, 'the guide')
+  }
 })
 
 test('TBRS-EP-02: taskboard_attach\'s description carries the rule; its other rules stay', () => {
@@ -93,22 +83,22 @@ test('TBRS-EP-02: taskboard_attach\'s description carries the rule; its other ru
   const attach = defs.find((def) => def.name === 'taskboard_attach')
   assert.ok(attach, 'taskboard_attach is defined: ' + json(defs.map((def) => def.name)))
   const text = String(attach.description)
-  assert.ok(text.startsWith('Attach a managed session to a direct task of your own Project. ' + RULE + ' '), 'the rule after the first sentence: ' + text)
+  assert.ok(/^Hand an existing managed session over to a direct task of your own Project\b/.test(text) && text.includes(LEAD) && HAND_OVER.test(text), 'a hand-over to an own direct task, with the rule: ' + text)
   for (const kept of ['The host verifies the session is one you manage on that DSH', 'a foreign/missing task or worker is refused before any connector call', 'Attaching never changes status by itself', 'Foreign tasks are refused task-not-in-project']) assert.ok(text.includes(kept), json(kept) + ': ' + text)
   const add = defs.find((def) => def.name === 'taskboard_add')
   assert.ok(json(add?.parameters).includes('a procedure ID available to your Project'), 'taskboard_add\'s tasks field: ' + json(add?.parameters))
   for (const def of defs) assertNoRetired(json([def.description, def.parameters]), def.name)
 })
 
-test('TBRS-DT-01: each refusal hint that names staffing says start (it attaches) or attach an existing session; every hint is free of the retired wording', () => {
+test('TBRS-DT-01: each refusal hint that names staffing names the task session\'s start; every hint is free of the retired wording', () => {
   const cases = [
-    [TRANSITION_CODE.initialRequired, TRANSITION_HINT[TRANSITION_CODE.initialRequired], HINT.create],
-    [TRANSITION_CODE.initialNotAllowed, TRANSITION_HINT[TRANSITION_CODE.initialNotAllowed], HINT.create],
-    ['todo', REMOVED_STATUS_HINT.todo, HINT.create],
-    [TRANSITION_CODE.inProgressViaRunning, TRANSITION_HINT[TRANSITION_CODE.inProgressViaRunning], HINT.inProgress],
-    [TRANSITION_CODE.procedureIncomplete, TRANSITION_HINT[TRANSITION_CODE.procedureIncomplete], HINT.procedure],
+    [TRANSITION_CODE.initialRequired, TRANSITION_HINT[TRANSITION_CODE.initialRequired], 'Create a task in_progress only when you staff it in this turn'],
+    [TRANSITION_CODE.initialNotAllowed, TRANSITION_HINT[TRANSITION_CODE.initialNotAllowed], 'Create a task in_progress only when you staff it in this turn'],
+    ['todo', REMOVED_STATUS_HINT.todo, 'Create a task in_progress only when you staff it in this turn'],
+    [TRANSITION_CODE.inProgressViaRunning, TRANSITION_HINT[TRANSITION_CODE.inProgressViaRunning], 'Nobody sets in_progress by hand'],
+    [TRANSITION_CODE.procedureIncomplete, TRANSITION_HINT[TRANSITION_CODE.procedureIncomplete], 'Change a step instead: staff it'],
   ]
-  for (const [code, hint, expected] of cases) assert.ok(String(hint).includes(expected), code + ': ' + hint)
+  for (const [code, hint, start] of cases) assert.ok(String(hint).includes(start) && String(hint).includes(LEAD), code + ': ' + hint)
   for (const [code, hint] of [...Object.entries(TRANSITION_HINT), ...Object.entries(REMOVED_STATUS_HINT)]) assertNoRetired(hint, code)
 })
 
@@ -129,7 +119,7 @@ function board() {
   return { work, waiting, procedure, step: currentSteps(procedure.procedure)[0], watcher: byId(watched.task.id) }
 }
 
-test('TBRS-EP-03: every wake entry that offers staffing offers a start with taskId (stepId on a step) that attaches the session, or taskboard_attach of an existing session', () => {
+test('TBRS-EP-03: every wake entry that offers staffing offers the start of its task session, on that option', () => {
   const b = board()
   const entry = (task, step) => wakeEntry({ task, sessions: [], ...(step ? { step } : {}) })
   const cases = [
@@ -141,7 +131,7 @@ test('TBRS-EP-03: every wake entry that offers staffing offers a start with task
     ['an unlocked step', entry(b.procedure, unlocked(b.step)), [OPTION.stepResume]],
   ]
   for (const [label, text, options] of cases) {
-    for (const option of options) assert.ok(text.includes(option), label + ' offers ' + json(option) + ': ' + text)
+    for (const option of options) assert.ok(text.split('\n').some((line) => line.includes(option) && line.includes(LEAD)), label + ' offers ' + json(option) + ' with ' + LEAD + ': ' + text)
     assertNoRetired(text, label)
   }
 })
