@@ -35,7 +35,8 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
   serve this purpose: its sandbox gives the page no origin of its own, so DSH's own pages cannot
   sign in there. When the hosted child restarts, an open window moves to the new launch's page by
   itself. With an instance whose locator has `generation()`, it also does so when its browser tab was
-  hidden meanwhile, and its header says running again only once that page has loaded.
+  hidden meanwhile, and its header says running again only once that page has loaded, or failed when
+  it can't be opened (Refresh tries again).
 - **The light and the notify prompt.** A dot on the fish while an agent has lit it or a notice is
   waiting; an important one animates the fish. A notice shows as a bubble beside the fish until you
   click it or open the window.

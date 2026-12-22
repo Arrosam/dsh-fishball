@@ -100,8 +100,11 @@ window.__ModuleLoader__.load({
       // Match dsh-instance's RUNTIME_LIMITS.requestTimeoutMs; this classic client can't import
       // the optional instance. Include time queued behind the browser's same-origin streams.
       requestTimeoutMs: 5000,
+      /** How often a restart's admission lost on the network is asked again, `pollMs` after each loss (admissionRequest). */
+      admitRetries: 2,
       loading: 'loading',
       unknown: 'unknown',
+      failed: 'failed',
       /** The instance's page the window frames: the hosted child's chat (its settings are the instance's own page). */
       page: Object.freeze({ chat: 'chat' }),
       /** DSH's pluginNavigation service, which opens a package's own settings page. */
@@ -129,7 +132,8 @@ window.__ModuleLoader__.load({
      * - Otherwise the frame's `src` is only ever `admit`'s one-time URL, asked for afresh for each frame
      *   document (first open, a language change, Refresh, a not-ready state the 1 s status poll saw,
      *   or another launch id, which also shows a restart no poll saw: the page was hidden, or the
-     *   restart was faster than the poll); it is never stored or logged, and the address holds no
+     *   restart was faster than the poll). The answer names the ticket's launch, so a page that is
+     *   already the new launch's is kept. The address is never stored or logged, and it holds no
      *   token (the ticket is redeemed by the child into its own cookie, S4).
      * - `hostnameRefused` is K3's AdmitErrorCode: the page was not opened under a loopback name, so
      *   the view shows the refusal text and no frame (UIM-EP-02 row 4).
@@ -609,6 +613,36 @@ window.__ModuleLoader__.load({
       return cancel
     }
 
+    /**
+     * One admission. A request lost on the network (it failed, or timed out) is asked again up to
+     * `retries` times; the route's own answer, a refusal too, is final. A hidden page sends no retry:
+     * one that comes due then waits a poll interval from the show, so the fresh status comes first and
+     * a newer launch supersedes it unsent.
+     */
+    function admissionRequest(ask, retries, settle) {
+      let left = retries
+      let cancel
+      let timer
+      const attempt = () => {
+        cancel = frameRequest(ask, (result) => {
+          if (result?.answer || left === 0) { settle(result); return }
+          left -= 1
+          wait()
+        })
+      }
+      const wait = () => { timer = setTimeout(retry, FRAME_UI.pollMs) }
+      const retry = () => {
+        if (document.hidden) document.addEventListener?.(VISIBILITY_EVENT, wait, { once: true })
+        else attempt()
+      }
+      attempt()
+      return () => {
+        clearTimeout(timer)
+        document.removeEventListener?.(VISIBILITY_EVENT, wait)
+        cancel()
+      }
+    }
+
     /** Poll one read at a time. A failed first read isn't a lifecycle state; keep trying even
      * after showing the error. A transient failure after a valid read needn't unmount a live chat.
      * `launch` is the last known id of the ready child launch (null from an older instance): an answer
@@ -701,8 +735,8 @@ window.__ModuleLoader__.load({
     }
 
     /** Mounted once per admission. A timeout changes the explanation, not the listener or frame.
-     * `onShown` is called when the framed page reports ready. */
-    function AdmittedFrame({ t, src, onRetry, onShown }) {
+     * `onShown` is called when the framed page reports ready, `onExpired` when the timeout shows. */
+    function AdmittedFrame({ t, src, onRetry, onShown, onExpired }) {
       const frame = React.useRef(null)
       const [phase, setPhase] = React.useState(FRAME_WAIT.waiting)
       React.useLayoutEffect(() => {
@@ -714,6 +748,7 @@ window.__ModuleLoader__.load({
         const showRecovery = () => {
           if (!document.hidden && expired) {
             setPhase((current) => current === FRAME_WAIT.waiting ? FRAME_WAIT.recovery : current)
+            onExpired()
           }
         }
         const timer = setTimeout(() => { expired = true; showRecovery() }, FRAME_WAIT.timeoutMs)
@@ -721,6 +756,7 @@ window.__ModuleLoader__.load({
           const source = frame.current?.contentWindow
           if (!source || event.source !== source || event.origin !== expectedOrigin || !isPageReady(event.data)) return
           clearTimeout(timer)
+          expired = false
           setPhase(FRAME_WAIT.shown)
           onShown()
         }
@@ -807,22 +843,25 @@ window.__ModuleLoader__.load({
      * route `path` afresh whenever the view, the language, the generation (Refresh), readiness or the
      * child's launch changes, because a ticket is single-use and a launch's page lives on that launch's
      * own port (UIM-UC-01 A1, A2). The answer is held only in this component's state for that one
-     * frame document. `{refused}` carries the route's code.
+     * frame document, with the `launch` its ticket belongs to. A request can be answered by a launch the
+     * poll hasn't seen yet, so that page is kept when the poll then names it. An answer without an id
+     * (an older instance) counts for the launch it was asked at. `{refused}` carries the route's code.
      */
-    function useAdmission(path, view, lang, ready, launch, generation) {
+    function useAdmission(path, view, lang, ready, launch, generation, retries) {
       // Filter during render: a passive effect is too late to prevent React from mounting a new
       // frame with the previous single-use URL. Identity distinguishes even en → zh → en.
-      const request = React.useMemo(() => ({ view, lang }), [path, view, lang, ready, launch, generation])
+      const request = React.useMemo(() => ({ view, lang }), [path, view, lang, ready, generation])
       const [admission, setAdmission] = React.useState(undefined)
+      const held = admission?.request === request && (admission.asked === launch || admission.answer.launch === launch) ? admission.answer : undefined
       React.useEffect(() => {
-        if (!ready) return undefined
-        return frameRequest((signal) => send(path, request, signal), (result) => {
+        if (!ready || held !== undefined) return undefined
+        return admissionRequest((signal) => send(path, request, signal), retries, (result) => {
           const answer = result?.ok && typeof result.answer?.url === 'string'
-            ? { url: result.answer.url } : { refused: result?.code ?? null }
-          setAdmission({ request, answer })
+            ? { url: result.answer.url, launch: result.answer.generation ?? launch } : { refused: result?.code ?? null }
+          setAdmission({ request, asked: launch, answer })
         })
-      }, [path, ready, request])
-      return admission?.request === request ? admission.answer : undefined
+      }, [path, ready, request, launch])
+      return held
     }
 
     /**
@@ -880,17 +919,18 @@ window.__ModuleLoader__.load({
         // The launch whose page last reported ready in this window: undefined before any did, null
         // for a launch without an id (an older instance).
         const [shownLaunch, setShownLaunch] = React.useState(undefined)
+        // The admission whose page missed its deadline, by identity: each page has its own.
+        const [expired, setExpired] = React.useState(undefined)
         const ready = status?.status?.state === CHILD_UI.readyState
-        // A ready process isn't a restored connection: after a restart the tag says running again only
-        // once the new launch's page has reported ready, and after a hidden spell only once a poll has.
-        // The launch the window opened with is no restart, so its first load keeps the process's state.
-        const reconnecting = ready && (check.unconfirmed || launch !== (shownLaunch === undefined ? check.firstLaunch : shownLaunch))
-        const state = check?.unreadable ? FRAME_UI.unknown : reconnecting ? FRAME_UI.loading : status?.status?.state ?? FRAME_UI.loading
-        const code = check?.unreadable ? null : status?.status?.code
+        // A restart replaced the page and the new launch's hasn't reported ready. The launch the window
+        // opened with is no restart, so its first load keeps the process's state.
+        const replaced = ready && launch !== (shownLaunch === undefined ? check.firstLaunch : shownLaunch)
         const hostedUrl = frameUrl(useHostedUrl(), page, lang)
-        // A hosted URL is never admitted: its address must not reach the admit route.
-        const admitted = useAdmission(route.admit, page, lang, ready && hostedUrl === undefined, launch, generation)
-        const admission = hostedUrl === undefined ? admitted : ready ? { url: hostedUrl } : undefined
+        // A hosted URL is never admitted: its address must not reach the admit route. Only a restart's
+        // page, which nobody asked for, is retried; a page the user opens keeps its one request.
+        const admitted = useAdmission(route.admit, page, lang, ready && hostedUrl === undefined, launch, generation, replaced ? FRAME_UI.admitRetries : 0)
+        const hosted = React.useMemo(() => ({ url: hostedUrl, launch }), [hostedUrl, launch, ready, generation])
+        const admission = hostedUrl === undefined ? admitted : ready ? hosted : undefined
         // fishball-page reads its fragment once per document, and a fragment-only src change loads no
         // new document, so a hosted URL gets a fresh frame per address (a language change) and per
         // launch (the same address then serves another child). An admission already gets a new
@@ -904,6 +944,16 @@ window.__ModuleLoader__.load({
         // A hostname refusal stays until the page is opened under another name; any other refusal
         // can be asked again with Refresh, as a framed page can be reloaded.
         const hostnameRefused = admission?.refused === CHILD_UI.hostnameRefused
+        // A ready process isn't a restored connection: after a restart the tag says running again only
+        // once the new launch's page has reported ready, failed once that page can't be had, and after
+        // a hidden spell neither before a poll has. Under a refused hostname no page will ever report,
+        // so the process's state is all there is.
+        const reopening = replaced && !hostnameRefused
+        const pageFailed = admission !== undefined && (admission.refused !== undefined || admission === expired)
+        const state = check?.unreadable ? FRAME_UI.unknown
+          : ready && (check.unconfirmed || (reopening && !pageFailed)) ? FRAME_UI.loading
+            : reopening ? FRAME_UI.failed : status?.status?.state ?? FRAME_UI.loading
+        const code = check?.unreadable ? null : status?.status?.code
         if (!check?.unreadable && status?.code === CHILD_UI.instanceMissing) return hintChrome(t, title)
         const body = check?.unreadable && !ready ? null : status === undefined
           ? loadingState(t)
@@ -915,7 +965,7 @@ window.__ModuleLoader__.load({
                 ? emptyState(warningGlyph(), hostnameRefused
                   ? h('p', { role: 'alert', 'data-fishball-hostname-refused': true }, t('hostnameRefused'))
                   : h('p', { role: 'alert', 'data-fishball-admit-refused': admission.refused ?? '' }, t('admitFailed')))
-                : h(AdmittedFrame, { key: frameKey, t, src: admission.url, onRetry: reopen, onShown: () => setShownLaunch(launch) })
+                : h(AdmittedFrame, { key: frameKey, t, src: admission.url, onRetry: reopen, onShown: () => setShownLaunch(admission.launch), onExpired: () => setExpired(admission) })
         return h(FrameChrome, {
           t, title, page, principal, state, code, statusWarning: check?.unreadable,
           canRefresh: !hostnameRefused && (check?.unreadable || (status !== undefined && (!ready || admission !== undefined))),

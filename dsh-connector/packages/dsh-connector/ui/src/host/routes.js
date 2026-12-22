@@ -71,12 +71,13 @@ function withChild(ctx, answer) {
   }
 }
 
+/** The ready launch's id (K3 `generation()`), or null: none is ready, or an older locator without it. */
+const generationOf = (child) => child.generation?.() ?? null
 /**
  * The child's status as the window shows it beside its Retry link (decided #77): no token, no origin.
- * `generation` is the ready launch's id (K3 `generation()`; null from an older locator without it),
- * by which the window notices a restart it did not see.
+ * By `generation` the window notices a restart it did not see.
  */
-const statusOf = (child) => ({ ok: true, status: child.status(), target: child.targetStatus(), generation: child.generation?.() ?? null })
+const statusOf = (child) => ({ ok: true, status: child.status(), target: child.targetStatus(), generation: generationOf(child) })
 
 
 /** The routes, as `{path, methods, fetch}`. */
@@ -92,9 +93,14 @@ export function routes(ctx) {
         if (hostname === undefined) return refused(HTTP.conflict, ADMIT.code.hostnameRefused)
         const body = admitBody(await jsonBody(request))
         if (body === undefined) return refused(HTTP.badRequest, REFUSAL.invalid)
+        const before = generationOf(child)
         let admitted
         try { admitted = await child.admit({ ...body, hostname }) } catch (error) { return admitRefusal(error) }
-        return typeof admitted?.url === 'string' ? json(HTTP.ok, { ok: true, url: admitted.url }) : refused(HTTP.badGateway, REFUSAL.failed)
+        if (typeof admitted?.url !== 'string') return refused(HTTP.badGateway, REFUSAL.failed)
+        // K3's admit answers the URL alone. No id ever returns, so the same id on both sides of it is
+        // the launch the ticket belongs to; when the child changed meanwhile, that can't be told.
+        const generation = before === generationOf(child) ? before : null
+        return json(HTTP.ok, { ok: true, url: admitted.url, generation })
       }),
     },
   ]
