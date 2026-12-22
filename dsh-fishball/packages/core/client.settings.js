@@ -721,6 +721,8 @@ window.__ModuleLoader__.load({
       status: Object.freeze({ clean: 'clean', dirty: 'dirty', saving: 'saving', saved: 'saved', failed: 'failed', stale: 'stale' }),
       /** Glyphs of the card's own marks: the chosen tick, the preview's sidebar toggle and a choice's glyph size. */
       tick: 'M5 12l5 5L20 6', panel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
+      /** The key that picks a focused radio (KeyboardEvent `key`). */
+      pickKey: ' ',
       choicePx: 26, rowPx: 18, tickPx: 10, swatchTickPx: 16, panelPx: 16,
       /** The mockup's stroke weights of the tick and the sidebar toggle, and the tick's ink on a filled swatch. */
       stroke: Object.freeze({ tick: 3, panel: 1.8 }), swatchInk: '#fff',
@@ -946,8 +948,13 @@ window.__ModuleLoader__.load({
       const iconOption = (icon) => {
         const wide = icon === MAIN_APPEARANCE.drawing
         const glyph = appearanceGlyphOf(appearanceLookOf({ icon, color: lastValid.current }, drawn), drawn)
+        const choose = () => edit({ icon })
+        // Shown only because the chosen drawing is missing: a checked radio fires no change, nor, in Chromium, a click
+        // for Space. Bound only then, so an ordinary pick is one edit, and so is a Space that also clicks.
+        const standIn = look.icon === icon && draft.icon !== icon
+          ? { onClick: choose, onKeyDown: (event) => { if (event.key === LOOK.pickKey) choose() } } : {}
         return h('label', { key: icon, className: wide ? K.wideCell : undefined },
-          radio('icon', icon, look.icon === icon, () => edit({ icon }), { 'data-fishball-appearance-icon': icon }),
+          radio('icon', icon, look.icon === icon, choose, { 'data-fishball-appearance-icon': icon, ...standIn }),
           h('span', { className: wide ? K.choice + ' ' + K.wide : K.choice },
             appearanceGlyphSvg(h, glyph, LOOK.choicePx), h('span', null, iconName(icon)), h('i', { className: K.tick }, h(Tick, { size: LOOK.tickPx }))))
       }

@@ -19,6 +19,9 @@
  * Audit fixes (lead, 2026-12-22): R2 a saved Session drawing without a drawing shows Fishball but stays the saved choice
  * (saving a colour writes icon drawing); R3 a Session drawing chosen but not saved returns to the saved icon when main
  * clears the drawing; R4 stale is its own state: a Save refused because the saved value moved says stale, not failed.
+ * Stand-in (lead, 2026-12-23): while Fishball is shown only because the saved drawing is missing, a click on it, or Space, is
+ * the owner's explicit choice of Fishball: one edit, as is every ordinary pick; on the draft's own icon neither does anything.
+ * The browser's events are driven through the rendered handlers here; real input is ./appearance-live.mjs.
  *
  * Techniques: DT (stored appearance × legacy brandStyle × candidate → initial draft), EP / BVA (hex texts:
  * accepted and refused partitions, lengths 2 3 4 5 6 7 8, case, spaces, non-hex), ST (clean → dirty → saved /
@@ -26,7 +29,8 @@
  * again → external change; dirty → stale → clean → dirty), UC (choose → preview → Save), DT (D1: draft icon × clean or
  * dirty × source event → stale notice or not), ST (save lock: pending Save → repaint → write completes), DT (R3: draft
  * edits × main clears the drawing), ST (R2: drawing leaves → colour saved → drawing returns), DT (R4: the other side's
- * value before / after the refusal × refused / transport failure), ST (R4: stale → each way out → a later edit).
+ * value before / after the refusal × refused / transport failure), ST (R4: stale → each way out → a later edit), DT (stand-in:
+ * what each browser sends for a click and for Space × the option's state).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -231,6 +235,7 @@ export function registerAppearanceCases() {
   registerCandidateCases()
   registerClearedDrawingCases()
   registerMissingDrawingCases()
+  registerStandInCases()
   registerExternalCases()
   registerStaleCases()
   registerCleanAgainCases()
@@ -766,6 +771,115 @@ function registerMissingDrawingCases() {
     assertShows(c, looks('fishball', 'blue'), DIRTY)
     await c.press(M.save)
     assert.deepEqual(c.writes(), [write(A.drawing, 'blue')])
+  })
+}
+
+// ------------------------------------------------------------------------------- the stand-in: Fishball shown for a missing drawing
+/**
+ * What a browser sends the radio, in order. A click on a radio that was not checked also changes it, in the same dispatch.
+ * Space on a checked radio: Chromium sends the key events only; another browser may click as well.
+ */
+const GESTURE = Object.freeze({
+  'a mouse click': Object.freeze(['click']),
+  'Space in Chromium': Object.freeze(['keydown', 'keyup']),
+  'Space in a browser that also clicks': Object.freeze(['keydown', 'keyup', 'click']),
+})
+const HANDLER = Object.freeze({ click: 'onClick', change: 'onChange', keydown: 'onKeyDown', keyup: 'onKeyUp' })
+/** One gesture on an icon's radio: each event bubbles from it through its ancestors' handlers, then the card renders. */
+async function gesture(c, icon, types, key = ' ') {
+  let cancelled = false
+  for (const type of types) {
+    const node = c.radio(M.icon, icon)
+    if (!operable(c, node) || (type === 'click' && cancelled)) return
+    const path = [node, ...c.ancestors(node)]
+    for (const sent of type === 'click' && node.props.checked !== true ? ['click', 'change'] : [type]) {
+      const event = { type: sent, key, target: { ...node.props, checked: true }, preventDefault() { cancelled ||= sent.startsWith('key') }, stopPropagation() { event.stopped = true } }
+      for (const at of path) { if (event.stopped) break; at.props[HANDLER[sent]]?.({ ...event, currentTarget: at.props }) }
+    }
+    await c.page.settled()
+  }
+}
+/** Counts the page's React state updates while `act` runs (setter calls, so an update to an equal value counts too). */
+async function updates(c, act) {
+  const { React, shim } = c.page.world
+  const { useState } = React
+  let count = 0
+  React.useState = (initial) => { const [value, set] = useState(initial); return [value, (next) => { count += 1; set(next) }] }
+  shim.rerender()
+  await c.page.settled()
+  count = 0
+  try { await act() } finally { React.useState = useState; shim.rerender(); await c.page.settled() }
+  return count
+}
+/** How many state updates one edit is: a colour pick on a fresh card of the same kind. */
+async function oneEdit(t, options) {
+  const c = await openAppearance(t, options)
+  const count = await updates(c, () => c.pickColor('blue'))
+  assert.ok(count > 0, 'the reference edit updated nothing')
+  return count
+}
+const MISSING = Object.freeze({ core: stored(A.drawing, 'leaf') })
+/** [part, page options, how the card gets there, the checked icon that is also the draft's]. */
+const OWN_ICON = Object.freeze([
+  ['Fishball saved', { core: stored('fishball', 'leaf') }, async () => {}, 'fishball'],
+  ['Session drawing saved and shown', { ...MISSING, candidate: DRAWING.mint }, async () => {}, A.drawing],
+  ['Rocket chosen, not saved', { core: stored('book', 'leaf') }, (c) => c.pickIcon('rocket'), 'rocket'],
+  ['Rocket chosen, its Save refused', { core: stored('book', 'leaf') }, async (c) => { await c.pickIcon('rocket'); c.page.world.mutateAnswer = false; await c.press(M.save) }, 'rocket'],
+  ['Fishball already chosen for the missing drawing', MISSING, (c) => gesture(c, 'fishball', GESTURE['a mouse click']), 'fishball'],
+])
+
+function registerStandInCases() {
+  for (const [part, types] of Object.entries(GESTURE)) {
+    caseTest('APPEAR-STANDIN-DT-01', part, 'Session drawing · Leaf saved, no drawing: ' + part + ' on the checked Fishball is one edit to Fishball (unsaved, still the one checked icon); Save writes fishball with Leaf, and the drawing coming back changes nothing', async (t) => {
+      const expected = await oneEdit(t, MISSING)
+      const c = await openAppearance(t, MISSING)
+      assert.equal(await updates(c, () => gesture(c, 'fishball', types)), expected, 'state updates of one edit')
+      assertShows(c, looks('fishball', 'leaf'), DIRTY, 'chosen:')
+      assert.equal(c.statusLine()[0], A.kind.dirty)
+      await c.press(M.save)
+      assert.deepEqual(c.writes(), [write('fishball', 'leaf')])
+      await c.push(DRAWING.mint)
+      assertShows(c, looks('fishball', 'leaf'), CLEAN, 'the drawing back:')
+      assert.equal(c.drawingRow(), true)
+      assert.equal(c.drawsInMain(DRAWING.mint), false, 'the main row draws the returned drawing')
+    })
+    for (const [state, options] of [['the drawing missing', MISSING], ['Book saved', { core: stored('book', 'leaf') }]]) {
+      // Space on a radio that is not checked clicks it in every browser.
+      const sent = types.includes('click') ? types : [...types, 'click']
+      caseTest('APPEAR-STANDIN-DT-02', part + ', ' + state, state + ': ' + part + ' on Rocket, not checked, is one edit to Rocket', async (t) => {
+        const expected = await oneEdit(t, options)
+        const c = await openAppearance(t, options)
+        assert.equal(await updates(c, () => gesture(c, 'rocket', sent)), expected, 'state updates of one edit')
+        assertShows(c, looks('rocket', 'leaf'), DIRTY)
+      })
+    }
+  }
+  for (const [part, options, arrive, icon] of OWN_ICON) {
+    caseTest('APPEAR-STANDIN-EP-01', part, part + ': a click or Space on that checked option, the draft\'s own icon, updates nothing (draft, buttons, status)', async (t) => {
+      const c = await openAppearance(t, options)
+      await arrive(c)
+      const before = [c.state(), c.buttons(), c.statusLine()]
+      assert.deepEqual(c.checked(M.icon), [icon])
+      for (const [name, types] of Object.entries(GESTURE)) {
+        assert.equal(await updates(c, () => gesture(c, icon, types)), 0, name + ': state updates')
+        assert.deepEqual([c.state(), c.buttons(), c.statusLine()], before, name)
+      }
+    })
+  }
+  caseTest('APPEAR-STANDIN-EP-02', 'other keys', 'with the drawing missing, Tab, Enter, Escape and a letter on the checked Fishball choose nothing', async (t) => {
+    const c = await openAppearance(t, MISSING)
+    for (const key of ['Tab', 'Enter', 'Escape', 'a']) assert.equal(await updates(c, () => gesture(c, 'fishball', ['keydown', 'keyup'], key)), 0, key)
+    assertShows(c, looks('fishball', 'leaf'))
+  })
+  caseTest('APPEAR-STANDIN-ST-01', 'Save in flight', 'with the drawing missing and Blue being saved, a click or Space on Fishball does nothing; the Save ends with Session drawing · Blue stored', async (t) => {
+    const c = await openAppearance(t, MISSING)
+    await c.pickColor('blue')
+    const held = holdWrites(c)
+    await c.press(M.save)
+    for (const [name, types] of Object.entries(GESTURE)) assert.equal(await updates(c, () => gesture(c, 'fishball', types)), 0, name)
+    await held.release()
+    assert.deepEqual(c.writes(), [write(A.drawing, 'blue')])
+    assertShows(c, looks('fishball', 'blue'))
   })
 }
 
