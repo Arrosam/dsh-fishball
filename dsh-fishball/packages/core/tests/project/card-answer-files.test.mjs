@@ -11,11 +11,13 @@
  *       'invalid-arguments', reason: 'file-unavailable'}; so is a named Session whose deck does not show the card (unknown,
  *       another task's, a sibling or child Project), even with its own valid receipt; nothing written. A malformed
  *       uploadSessionId → 400 invalid-arguments. Inline images need no upload.
+ *  G3 the named conversation stops showing the card while the files are being admitted (the card's task moves out of its
+ *       subtree), the card's issuer still valid → the same refusal; without the move the held send is taken.
  *  R2.4 an exact retry answers the original result; the same submissionId with another uploadSessionId → 409 already-settled.
  * The former main is tests/asks/card-answer-former-main.test.mjs (its reset is not reachable through this host).
  * Techniques: DT FILES-DT-01 (issuer × answering conversation), DT FILES-DT-02 (named Session × receipt owner), EP
  * FILES-EP-01 (ineligible conversations), EP / BVA FILES-EP-02 (malformed values), EP FILES-EP-03 (images, mixed order), ST
- * FILES-ST-01 (sent → retried → another uploader → delivered → retried).
+ * FILES-ST-01 (sent → retried → another uploader → delivered → retried), ST FILES-ST-02 (held admission × the task moved).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -44,10 +46,11 @@ const DELIVERED = Object.freeze([Object.freeze({ id: FILES.id, selected: [FILES.
 
 /**
  * The Project tree of every row, by name: `main`; `parent` with `child` (and its `grandchild`) and `sibling` beneath it;
- * `parentTask` and `parentTask2` of parent, `childTask` of child, `defaultTask` of the Default Project (main's).
+ * `parentTask` and `parentTask2` of parent, `childTask` of child, `defaultTask` of the Default Project (main's); `outside`,
+ * a Project beside parent.
  */
 const TREE = Object.freeze({
-  projects: Object.freeze([['parent', undefined], ['child', 'parent'], ['sibling', 'parent'], ['grandchild', 'child']]),
+  projects: Object.freeze([['parent', undefined], ['child', 'parent'], ['sibling', 'parent'], ['grandchild', 'child'], ['outside', undefined]]),
   tasks: Object.freeze([['parentTask', 'parent'], ['parentTask2', 'parent'], ['childTask', 'child'], ['defaultTask', undefined]]),
 })
 /** Runs `scenario(w, who)` over the part of the tree `names` needs; who[name] = {sessionId, taskId?}. */
@@ -62,7 +65,7 @@ function withTree(t, names, scenario) {
     for (const [name, parent] of TREE.projects.filter(([project]) => needed.has(project))) {
       const project = await w.createProject('fbtest files ' + name, ids[parent])
       ids[name] = project.id
-      who[name] = { sessionId: project.sessionId }
+      who[name] = { sessionId: project.sessionId, projectId: project.id }
     }
     for (const [name, project] of TREE.tasks.filter(([task]) => needed.has(task))) {
       const { taskId, taskSessionId } = await w.addTask(project === undefined ? P4.defaultProject : ids[project], 'fbtest files ' + name)
@@ -246,3 +249,48 @@ test('FILES-ST-01 an exact retry answers the original result, before and after d
     assert.deepEqual(await w.delivered(who.parentTask.sessionId, cardId), once, 'delivered once')
   })
 })
+
+// ============================================================================ G3 the board changes during admission (ST)
+/** DSH's attachment store holding every prompt admission until `release()`; `entered` once one waits. */
+function heldStore(w) {
+  const store = w.raw.ctx.get('attachments')
+  const admit = store.admitPromptContent
+  const [entered, released] = [Promise.withResolvers(), Promise.withResolvers()]
+  const put = (value) => Object.defineProperty(store, 'admitPromptContent', { configurable: true, get: () => value })
+  put(async (parts) => { entered.resolve(); await released.promise; return admit(parts) })
+  return { entered: entered.promise, release() { put(admit); released.resolve() } }
+}
+for (const moved of [false, true]) {
+  test('FILES-ST-02 a task\'s card answered from its parent Project with a file; while DSH admits it ' + (moved ? 'the board moves the task to a Project outside → 400 file-unavailable, nothing written, the card pending; its new Project\'s file then goes' : 'nothing changes → 200, the block in the task\'s own Session'), { timeout: FILES.timeout }, async (t) => {
+    await withTree(t, ['parentTask', 'outside'], async (w, who) => {
+      const { parent, parentTask: task, outside } = who
+      const cardId = await w.ask(task, [question()])
+      const { part, block } = await w.upload(parent.sessionId, 'held.txt')
+      const body = await deckBody(w, cardId, parent.sessionId, [part])
+      assert.equal(body[FILES.field], parent.sessionId, 'precondition: the send names the parent Project\'s conversation')
+      const store = heldStore(w)
+      const sent = w.post(body)
+      try {
+        const early = await Promise.race([store.entered, sent])
+        assert.equal(early, undefined, 'harness: answered before its file was admitted: ' + early?.text)
+        if (moved) await w.updateTask(parent.projectId, task.taskId, { project_id: outside.projectId })
+      } finally { store.release() }
+      const answered = await sent
+      if (!moved) {
+        assert.deepEqual([answered.status, answered.json], [STATUS.ok, ANSWER.accepted], answered.text)
+        assert.deepEqual(await w.arrived(task.sessionId, cardId), { answers: DELIVERED, blocks: [block] })
+        assert.deepEqual(await w.delivered(parent.sessionId, cardId), { answers: [], blocks: [] }, 'nothing to the uploader')
+        return
+      }
+      assert.deepEqual([answered.status, answered.json], [STATUS.badRequest, FILES.unavailable], answered.text)
+      assert.deepEqual((await w.entries(cardId, parent.sessionId)).length, 0, 'the parent\'s deck no longer shows the card')
+      await sleep(P4.wait.quietMs)
+      assert.deepEqual(await w.pending(cardId), [FILES.id], 'still pending')
+      for (const [name, { sessionId }] of Object.entries(who)) assert.deepEqual((await w.delivered(sessionId, cardId)).answers, [], 'nothing reached ' + name)
+      const right = await w.upload(outside.sessionId, 'right.txt')
+      const later = await w.post(await deckBody(w, cardId, outside.sessionId, [right.part]))
+      assert.deepEqual([later.status, later.json], [STATUS.ok, ANSWER.accepted], 'a later correct send: ' + later.text)
+      assert.deepEqual(await w.arrived(task.sessionId, cardId), { answers: DELIVERED, blocks: [right.block] })
+    })
+  })
+}
