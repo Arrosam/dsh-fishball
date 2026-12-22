@@ -13,7 +13,7 @@ import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
 import { FAILURE } from './constants/failures.js'
 import { failureRead, failureText, failureUnread, tellAgain, gaveUp, handled, readdressFailure, tellFailure, turnCompleted } from './failures.js'
-import { startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
+import { projectTurnEnded, startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -1015,7 +1015,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
       const consumedDoc = end && !repeat ? withConsumedTurn(derived, fact) : derived
-      const ended = consumedDoc
+      const ended = projectId === undefined ? consumedDoc : projectTurnEnded(consumedDoc, fact)
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: turnCompleted(ended, taskId) }
       return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, now()) : ended }

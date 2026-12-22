@@ -186,6 +186,7 @@ export function createProject(doc, args, newId, options = {}) {
     projectSessionStatus: PROJECT.session.status.starting,
     brief,
     projectHandoff: { requestId, state: PROJECT.session.handoff.reserved },
+    firstTurn: PROJECT.firstTurn.awaited,
   }
   return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id, project }
 }
