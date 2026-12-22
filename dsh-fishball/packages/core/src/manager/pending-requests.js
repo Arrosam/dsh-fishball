@@ -129,6 +129,8 @@ export const PENDING_REQUESTS = Object.freeze({
       [HANDLED.schedule]: () => 'a scheduled reminder',
     }),
     handledJoin: ' and ',
+    /** A task Session told for the first time of what its workers had asked before it led them. */
+    whyFirst: 'your turn ended, and work sessions of your task asked for these before you led them; they are still waiting.',
     why: (handled) => `your turn that handled ${handled} ended while these requests are still undecided.`,
     leftOut: ' Requests that arrived during that turn, and requests you already asked the owner about on an open card, are not listed.',
     clears: 'each request is answered, withdrawn, or its session leaves your management. Ending a turn without that does not clear it: you are reminded again after your next turn that handles new work (not after this one).',
@@ -305,6 +307,8 @@ export class RequestScope {
 
   /** The role whose words the reminder uses (`SESSION_ROLE`). */
   get role() { return SESSION_ROLE.main }
+  /** Whether it is also told, once, after a turn that handled no work. */
+  get hearsFirst() { return false }
 
   /** The owner of worker `sessionId` on `view` now (null: none), or undefined after noting why it could not be told in `unknown`. */
   ownerOfWorker(view, sessionId, unknown) {
@@ -388,6 +392,7 @@ export class TaskRequestScope extends RequestScope {
   }
 
   get role() { return SESSION_ROLE.task }
+  get hearsFirst() { return true }
 
   reads(view, sessionId, unknown) { return this.ownerOfWorker(view, sessionId, unknown)?.taskId === this.taskId }
 
@@ -457,7 +462,8 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     const asked = askedRequests(open)
     const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
     const askedOf = ({ sessionId, descriptor }) => asked.get(askedKey(sessionId, descriptor.approvalId))
-    const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined)
+    // After a turn that handled no work, only what it was never told of.
+    const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined && (ended.work.size > 0 || !reminded.has(requestKey(request))))
     const waiting = live.filter((request) => askedOf(request) !== undefined)
     // A request gone from the live list (settled, or its target unreadable this time) starts again at 1 if it comes back.
     reminded = new Map(live.map(requestKey).filter((key) => reminded.has(key)).map((key) => [key, reminded.get(key)]))
@@ -469,7 +475,7 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     const at = now()
     const text = wakeNotice({
       headline: P.text.headline(listed.length, repeat, ageText(at - Math.min(...listed.map(({ descriptor }) => descriptor.at)))),
-      why: P.text.why(handledText(ended)) + (listed.length < live.length ? P.text.leftOut : ''),
+      why: (ended.work.size > 0 ? P.text.why(handledText(ended)) : P.text.whyFirst) + (listed.length < live.length ? P.text.leftOut : ''),
       clears: P.text.clears,
       items: [
         P.text.itemsLead,
@@ -499,7 +505,8 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
       return
     }
     const ended = admittedOf(fact)
-    if (ended.work.size === 0) return
+    // A brief or its manager's words are no work item, yet a task Session may only have come to lead workers that asked before.
+    if (ended.work.size === 0 && !scope.hearsFirst) return
     const end = { fact, ended }
     latestWorkEnd = end
     void remind(end).catch((error) => logger?.warn(P.log.enqueueFailed, codeOf(error)))

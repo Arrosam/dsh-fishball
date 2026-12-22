@@ -120,6 +120,8 @@ test('RV-S10-DT a task model with an effort it does not support: an idle and a n
     assert.deepEqual(failed.calls, [], name + ': no request')
     assert.equal(failed.ends.length, 1, name)
     assert.equal(failed.ends[0].kind, 'error', name + ': ' + json(failed.ends))
+    assert.equal(failed.ends[0].error?.code, 'UNSUPPORTED_REASONING_EFFORT', name + ' (RV2-N12): ' + json(failed.ends))
+    for (const word of [value.provider, value.model, value.reasoningEffort]) assert.ok(failed.ends[0].error.message.includes(word), name + ', the error names ' + word + ': ' + json(failed.ends))
     const taskId = id('effort-new')
     const made = await call('tmTask', { taskId, text: 'brief ' + taskId })
     assert.equal(made.ok, true, name + ', the Session itself is created: ' + json(made))

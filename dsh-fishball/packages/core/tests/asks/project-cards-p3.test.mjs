@@ -1463,3 +1463,78 @@ test("RV-C9-EP control: a projected card without direct (absent or false) still 
     provider.dispose()
   }
 })
+
+// ==================================================================== RV2-R2: closed means the round really ended
+// The review of 5954a1130, N2: a page locks every card of a round it was told is closed, so `closed: true` for a round that goes
+// on locks each later card of that session until a reload. The page's half is fishball-ui's direct-answer-round.test.mjs.
+const roundOf = (w, sessionId) => { const deck = w.deck(); return sessionId === w.state.main ? deck.deckId : deck.decks.find((entry) => entry.sessionId === sessionId)?.deckId ?? null }
+/** Submits as the page does; the answer's `closed` must say exactly whether the round it names ended (a session without an open card lists no round). */
+async function answersTruly(w, sessionId, cardId, answers, where) {
+  const sent = await w.submitLane(sessionId, cardId, answers, { settle: false, close: false })
+  assert.equal(sent.result?.ok, true, where + ": " + json(sent.result))
+  const now = roundOf(w, sessionId)
+  if (now !== null) assert.equal(sent.result.closed, now !== sent.body.deckId, where + ": closed says whether the round ended: " + json([sent.result, sent.body.deckId, roundOf(w, sessionId)]))
+  return sent
+}
+const HIGH_RISK = Object.freeze({ id: "rv2-approve", question: "FBTEST Allow the high-risk request?", options: [{ label: "Approve", approve: true }, { label: "Decline" }], choiceRequired: true, request: { sessionId: "fbtest-rv2-worker", requestId: "apr_fbtest_rv2" } })
+
+for (const [who, projectId, sessionOf, ask] of [
+  ["main's", PROJECT.DEFAULT, (w) => w.state.main, (w, questions) => w.askMain(questions)],
+  ["a Project's", PROJECT.A, () => SESSION.projA, (w, questions) => w.askProject(SESSION.projA, PROJECT.A, questions)],
+]) {
+  test("RV2-R2-ST " + who + " deck: a direct card answered as the only open one, exactly retried, then later cards of that session (a question, a high-risk approval) in the same tab: none is in a round the page was told is closed, each is answered", OPTIONS, async (t) => {
+    const w = await c9World(t)
+    const card = directCard("only", projectId)
+    const provider = await w.registerProvider(DIRECT.source, [], [card])
+    const sessionId = sessionOf(w)
+    const told = new Set()
+    const note = ({ result, body }) => { if (result.closed) told.add(body.deckId) }
+    const first = await answersTruly(w, sessionId, card.cardId, yes(card), "the direct answer")
+    note(first)
+    assert.equal(first.result.closed, false, "nothing of that session was sent, so its round goes on")
+    assert.deepEqual(await w.questions.answer(clone(first.body)), first.result, "an exact retry answers the same")
+    assert.equal(provider.calls.length, 1)
+    for (const question of [Q.one, HIGH_RISK]) {
+      const later = await ask(w, [question])
+      assert.equal(told.has(roundOf(w, sessionId)), false, question.id + ": its round was not told closed")
+      const sent = await answersTruly(w, sessionId, later, [{ id: question.id, selected: [question.options[0].label] }], question.id)
+      note(sent)
+      assert.equal(sent.result.closed, true, question.id + ": the only card of its round closes it")
+      await w.settleLane(sessionId)
+      assert.equal(w.listed(later), null, question.id + ": answered")
+    }
+  })
+
+  test("RV2-R2-ST " + who + " deck, held answers: an own card answered first waits for the direct one; the direct answer then really ends that round and the held answer goes with it; with another own card still open it does not", OPTIONS, async (t) => {
+    const w = await c9World(t)
+    const cards = [directCard("last", projectId), directCard("middle", projectId)]
+    const sessionId = sessionOf(w)
+    for (const [i, open] of [[0, false], [1, true]]) {
+      const provider = await w.registerProvider(DIRECT.source + i, [], [cards[i]])
+      const own = await ask(w, [Q.one])
+      const other = open ? await ask(w, [HIGH_RISK]) : null
+      const held = await answersTruly(w, sessionId, own, [{ id: Q.one.id, selected: ["One"] }], "the own card")
+      assert.equal(held.result.closed, false, "held while others are open")
+      const direct = await answersTruly(w, sessionId, cards[i].cardId, yes(cards[i]), "the direct card")
+      assert.equal(direct.result.closed, !open, open ? "another card is open" : "the last one")
+      if (open) assert.equal((await answersTruly(w, sessionId, other, [{ id: HIGH_RISK.id, selected: ["Approve"] }], "the last own card")).result.closed, true)
+      await w.settleLane(sessionId)
+      for (const cardId of [own, other].filter(Boolean)) assert.ok(w.stored(cardId).value.answeredIds?.length > 0, "the held answer went with the close")
+      provider.dispose()
+    }
+  })
+}
+
+test("RV2-R2-ST a Task's deck beside a direct card in main's: each answer says whether its own session's round ended; the Task's later card is answerable", OPTIONS, async (t) => {
+  const w = await c9World(t, { taskOf: { [SESSION.taskA]: TASK.A }, taskProjectOf: { [TASK.A]: PROJECT.A } })
+  const card = directCard("beside-task", PROJECT.DEFAULT)
+  await w.registerProvider(DIRECT.source, [], [card])
+  const own = await w.askTask(SESSION.taskA, TASK.A, [Q.one])
+  await answersTruly(w, w.state.main, card.cardId, yes(card), "main's direct card")
+  const first = await answersTruly(w, SESSION.taskA, own, [{ id: Q.one.id, selected: ["One"] }], "the Task's card")
+  await w.settleLane(SESSION.taskA)
+  const later = await w.askTask(SESSION.taskA, TASK.A, [HIGH_RISK])
+  assert.equal(first.result.closed, true, "its only card")
+  assert.notEqual(roundOf(w, SESSION.taskA), first.body.deckId, "a new round")
+  await answersTruly(w, SESSION.taskA, later, [{ id: HIGH_RISK.id, selected: ["Approve"] }], "the Task's later card")
+})
