@@ -545,19 +545,13 @@ window.__ModuleLoader__.load({
       }
     }
     // #endregion main-appearance
+    const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
     const PROJECT = Object.freeze({
       defaultId: 'p_default',
       sessionPrefix: 'session-fishball-project-',
       defaultIcon: 'folder',
-      icons: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
-      shapes: Object.freeze({
-        folder: 'M3 6h6l2 2h10v10H3z',
-        flag: 'M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z',
-        rocket: 'M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z',
-        book: 'M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z',
-        wrench: 'M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z',
-        flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
-      }),
+      /** Each built-in icon's one path: the main appearance's preset of the same name draws the same shape. */
+      shapes: Object.freeze(Object.fromEntries(PROJECT_ICONS.map((id) => [id, MAIN_APPEARANCE.glyphs[id][0].attrs.d]))),
       box: Object.freeze({ width: 24, height: 24 }),
       /** Root hooks for the Project sender name/icon (inherited by the shared Fishball row seat). */
       senderAttr: 'data-fishball-sender-name',
@@ -565,7 +559,6 @@ window.__ModuleLoader__.load({
       /** Root inline custom property carrying the quote CSS string of the live Project name. */
       senderVar: '--fishball-sender-name',
     })
-    const PROJECT_ICONS = PROJECT.icons
     const projectIconOf = (icon) => (PROJECT_ICONS.includes(icon) ? icon : PROJECT.defaultIcon)
     /** Set or clear one root inline custom property across browsers and minimal DOM stubs. */
     function setRootStyle(root, name, value) {
