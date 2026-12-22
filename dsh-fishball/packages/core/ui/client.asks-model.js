@@ -59,6 +59,29 @@ window.__ModuleLoader__.load({
         const listed = Array.isArray(viewer[V.projectIds]) ? viewer[V.projectIds].filter(isText) : NO_LIST
         return Object.freeze({ kind: V.subtree, [V.projectId]: projectId, [V.projectIds]: Object.freeze([...new Set([projectId, ...listed])]) })
       }
+      const PF = V.project
+      /**
+       * PS1-WORKER (owner, 2026-12-20: 「这里要显示 Project 名和头像，不要显示 ID … 其他非当前浏览的 Project 发来的请求，要可以按一下这个
+       * 头像+名称的按钮跳转到对应会话」): the Project a Project-issued card names, read from the frame's `projects` entry:
+       * `{id, name, icon, sessionId, here, openable}`, or null for a card a task or main issued. `name`/`icon` are null while
+       * the frame does not name them (the card then shows a generic label, never the id). `here`: the viewing conversation
+       * is that very Project's. `openable`: not here, and its bound session is active and not archived, so the chip may ask
+       * the page to open it (the page validates the session again before showing it).
+       */
+      function issuerProjectOf(frame, card, scope) {
+        if (typeof card?.taskId === 'string' || !isText(card?.projectId)) return null
+        const projects = isRecord(frame) && Array.isArray(frame[F.projects]) ? frame[F.projects] : NO_LIST
+        const record = projects.find((project) => isRecord(project) && project[FIELD.id] === card.projectId)
+        const sessionId = isText(record?.[FIELD.projectSessionId]) ? record[FIELD.projectSessionId] : null
+        const here = scope.kind === V.subtree && scope[V.projectId] === card.projectId
+        return Object.freeze({
+          id: card.projectId,
+          name: isText(record?.[PF.name]) ? record[PF.name] : null,
+          icon: isText(record?.[PF.icon]) ? record[PF.icon] : null,
+          sessionId, here,
+          openable: !here && sessionId !== null && record[PF.status] === PF.active && record[PF.archived] !== true,
+        })
+      }
       /** Whether a card/row/round of owning Project `projectId` (undefined for main-issued, unscoped ones) is in `scope`. */
       const scopeIncludes = (scope, projectId) => scope.kind === V.all
         || (scope.kind === V.subtree && isText(projectId) && scope[V.projectIds].includes(projectId))
@@ -159,7 +182,7 @@ window.__ModuleLoader__.load({
           .sort((a, b) => a.askedAt - b.askedAt)
         const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
           key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
-          index, of: card.questions.length, answerable: true, deckId: deckIdOf(card.sessionId),
+          index, of: card.questions.length, answerable: true, deckId: deckIdOf(card.sessionId), project: issuerProjectOf(frame, card, scope),
         })))
         const rows = (all ? contributedRows(frame.rows) : contributedRows(frame.rows).filter((row) => scopeIncludes(scope, row.projectId))).map((row) => Object.freeze({
           key: keyOf(row.source, row.id), kind: K.review, title: row.title, row, index: 0, of: 1, answerable: false,

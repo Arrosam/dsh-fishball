@@ -397,8 +397,12 @@ window.__ModuleLoader__.load({
         `.${S.briefArea}{box-sizing:border-box;width:100%;min-height:56px;padding:6px 8px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
         `.${S.dialogText}{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
         `.${S.archiveHead}{color:var(--dsw-alias-label-secondary)}`,
-        // Home Project tiles: each list item holds only its one tile button (no shortcut or icon overlay, no reserved end space).
-        `li.${S.tileWrap}{display:grid;min-width:0}`,
+        // Home Project tiles: each list item holds its one tile button (no shortcut or icon overlay, no reserved end space),
+        // and the board's root also the branch of the tiles beneath it, across the grid's whole width.
+        `li.${S.tileWrap}{display:grid;gap:8px;min-width:0}`,
+        `li.${S.tileWrap}:has(>.${S.branch}){grid-column:1/-1}`,
+        // A tree branch: a Project's children hang from one line under it (main's root tile, a Project page's sub-Projects).
+        `ul.${S.branch}{margin-inline-start:${BOARD.branchPx.line}px;padding-inline-start:${BOARD.branchPx.indent}px;border-inline-start:1px solid var(--dsw-alias-border-l2)}`,
         `.${S.tileArchived} .${S.tileHead} strong{color:var(--dsw-alias-label-secondary)}`,
         `.${S.archivedSection}{display:grid;gap:6px;min-width:0}`,
         `.${S.archivedToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-strong-12);cursor:pointer}`,

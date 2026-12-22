@@ -122,9 +122,11 @@ window.__ModuleLoader__.load({
        * one native button entering its Project (`view.enterProject`), with no other control inside or beside it
        * (docs/design/taskboard-project-entry): one Tab stop, Enter/Space once, one hover face. The icon is changed
        * from the Project page's avatar, so a press anywhere on the tile, its icon included, enters.
+       * `branch` is given for the board's root alone: the list of tiles drawn beneath it (its item holds both), null while
+       * there are none; the root's tile then names no children of its own, since they are nodes of the tree.
        */
-      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false }) {
-        const children = archived ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
+      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false, branch }) {
+        const children = archived || branch !== undefined ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
         const shown = archived ? [] : openStatusesOf(counts)
         const name = tileNameOf(view, project, archived)
         const label = archived ? name
@@ -141,12 +143,24 @@ window.__ModuleLoader__.load({
           archived || totalOf(counts) === 0 ? null : shown.length > 0
             ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))
             : h('span', { className: S.tally }, tallyText(t, counts)),
-          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
+          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null),
+        branch)
+      }
+
+      /**
+       * Main's Projects as a tree (owner, 2026-12-20/22): Default, main's own Project, is the root node and every other
+       * top-level Project's tile hangs beneath it. Display only: those Projects keep their stored parent (null, or
+       * Default's id), so paths, counts, delete, archive and move read the same data as before. A board without a Default
+       * record draws the tiles alone.
+       */
+      function ProjectTree({ root, tiles, tileOf }) {
+        const topLevel = (branch) => h('ul', { className: classes(S.tiles, branch && S.branch) }, tiles.map((project) => tileOf(project)))
+        return root ? h('ul', { className: S.tiles }, tileOf(root, tiles.length > 0 ? topLevel(true) : null)) : topLevel(false)
       }
 
       /**
        * Home's body: a listed status alone (its numeral's tasks across Projects, with the owner's Approve where it applies); else
-       * the zones (Needs you, Running, Blocked; an empty one left out), the root Projects' tiles, unassigned sessions
+       * the zones (Needs you, Running, Blocked; an empty one left out), the Projects' tree (ProjectTree), unassigned sessions
        * and memos. The global procedures open from the cockpit's corner.
        */
       function Home({ view, view: { t }, board }) {
@@ -179,18 +193,21 @@ window.__ModuleLoader__.load({
         // A Project's tile counts what needs the owner anywhere in its subtree.
         const needy = new Map()
         for (const [task, items] of needs) for (const level of forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
-        const roots = forest.children(BOARD.home)
-        const openRoots = roots.filter((project) => project.archived !== true)
-        const countsOfRoot = new Map(openRoots.map((root) => [root.id, countTasks(visibleTasks.filter((task) => forest.path(task.project_id).some((level) => level.id === root.id)))]))
+        const rootProject = forest.byId.get(view.defaultProjectId)
+        // The first level beneath the root: Home's Projects and, as the sidebar's tree does, any stored under Default itself.
+        const topLevel = [...forest.children(BOARD.home), ...(rootProject ? forest.children(rootProject.id) : [])].filter((project) => project !== rootProject)
+        const openRoots = topLevel.filter((project) => project.archived !== true)
+        const countsOfRoot = new Map([...(rootProject ? [rootProject] : []), ...openRoots].map((root) => [root.id, countTasks(visibleTasks.filter((task) => forest.path(task.project_id).some((level) => level.id === root.id)))]))
         const completedRoot = (root) => { const own = countsOfRoot.get(root.id); return totalOf(own) > 0 && openOf(own) === 0 }
         const tiles = openRoots.filter((project) => view.showCompleted || !completedRoot(project))
           .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(countsOfRoot.get(b.id)) - openOf(countsOfRoot.get(a.id)) || a.name.localeCompare(b.name))
         const unassigned = list(board.unassigned)
+        const tileOf = (project, branch) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id), branch })
         return [
           open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
-            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id) }))),
+            h(ProjectTree, { root: rootProject, tiles, tileOf }),
             // Why a tile could not enter, in place beside the tiles (the board, its filter, scroll and focus stay put).
             h(ProjectLine, { t, outcome: view.entry.outcome, disabled: view.entry.busy })),
           archivedRoots.length > 0 ? h('section', { key: 'archived', className: S.archivedSection, [HOOK.archivedSection]: true, 'aria-label': t('archivedCount', { n: archivedRoots.length }) },

@@ -1137,9 +1137,13 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
 ## 4. The UI (Fishball page only)
 
-The right-sidebar **Task board** tab and its header entry appear only on the Fishball manager's
-conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
-board belongs to Fishball and shows no data. **The board has no task editing UI**: there is no task
+The right-sidebar **Task board** tab and its header entry show a board rooted at the conversation's own
+Project (owner decisions 2026-12-20/22): on the Fishball manager's conversation (the page stream's frame
+names `managerSessionId`) Default Project with every top-level Project beneath it, and on a Project
+session (matched by the board's committed `projectSessionId`, never guessed) that Project's page with its
+sub-Projects beneath it, counts covering its subtree alone, the same owner actions, and no way above that
+root. Any other session's tab, a task session's included, says the task board belongs to Fishball and
+shows no data. **The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
 Approve, Reopen, Send back), the Watch Pause/Resume routes and the owner-only Project routes (icon,
@@ -1165,8 +1169,10 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
     chevron shortcut or icon overlay; icons change from the Project page avatar): pressing an open
     non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
     lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
-    that Project (no Back or directory above it); main is Default's session, so main's board is rooted at Default: its top lists every Project tile
-    (Default's included) headed by Default's name (a deeper place's directory keeps the Home mark), and Default's
+    that Project (no Back or directory above it); main is Default's session, so main's board is rooted at Default: its top is headed by Default's name (a deeper place's directory keeps the
+    Home mark) and draws the tiles as a tree, Default's tile the root node (always drawn) and every other top-level
+    Project's tile (stored parent null, or Default) beneath it. This is display only: `parent_project_id` and the
+    delete, archive and move rules are unchanged, and Default's tile counts its stored subtree alone. Default's
     tile (named Open Project session like any openable tile) stays at that root, with no Home › Default
     breadcrumb or Back. A
     Starting, Start failed (with Retry start) or sessionless Project stays put with an inline reason
@@ -1188,7 +1194,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   for `in_progress`, `blocked` and `awaiting_review` only: watching tasks are not in the bar and there
   is no hatched segment (the owner, 2026-12-09). The current
   level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
-  completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
+  completed included) as rows hanging beneath it, then its **direct** tasks in status sections: In progress, Blocked,
   Awaiting review, **Watching** (watching tasks, fired first), Done, Dropped. There is no To do
   section. Open sections start expanded; closed ones start collapsed with condensed rows. A non-Default
   Project's header also carries the **Project session strip**: the Project's built-in icon avatar (opens

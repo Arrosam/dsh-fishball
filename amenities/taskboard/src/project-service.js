@@ -763,12 +763,18 @@ export function createProjectService({ board, closes, scheduler, instance, notif
      * PS1 W10: the Project tree and Session bindings core's asks frame carries so a Project conversation
      * resolves its own-plus-descendants card scope (parent_project_id walks the tree; a reserved or bound
      * session id both identify its Project; Default Project is sessionless). Reads only.
+     * PS1-WORKER (owner, 2026-12-20): also each Project's live display name and icon (legacy records resolve to the
+     * default icon) and its session start status, so a card names its Project as a person reads it, never by its id,
+     * and offers to open its Project session only once that session is active.
      */
     projects() {
       return board.read().projects.map((project) => ({
         id: project.id,
         parent_project_id: project.parent_project_id ?? null,
         projectSessionId: projectSessionIdOf(project),
+        name: project.name,
+        icon: projectIconOf(project),
+        projectSessionStatus: project.projectSessionStatus ?? null,
       }))
     },
   })
