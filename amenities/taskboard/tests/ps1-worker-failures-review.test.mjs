@@ -144,7 +144,9 @@ for (const [who, manager, id] of [['a Project', P.own, T1.own], ['main', P.defau
     await remindedOut(w, id)
     const shown = async (label) => {
       assert.deepEqual(await failureOf(w, id, manager), { kind: 'unhandled', count: LIMIT }, label)
-      assert.match(await live(w, manager), /"leadFailure":\{"kind":"unhandled","count":3\}/, label)
+      // A Project's snapshot lists its cards; main's, which lists none, names the Default tasks nobody leads.
+      const listed = manager === P.default ? json({ taskId: id, kind: 'unhandled', count: LIMIT }) : '"leadFailure":' + json({ kind: 'unhandled', count: LIMIT })
+      assert.ok((await live(w, manager)).includes(listed), label + ': ' + await live(w, manager))
     }
     await shown('unread')
     await reads(w, manager, id, 3)
