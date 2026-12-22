@@ -239,9 +239,12 @@ A principal's `appearances` entry as embed-UI draws it (docs/design/connected-lo
 | LOOK-DRAW-EP-01 | EP | nine icons (all different) and eleven colours, live |
 | LOOK-DRAW-ST-01…05 | ST | preset, drawing and an older Fishball's icon; reordered, renamed, moved; the row hidden; no instance (generic fish); offline |
 | LOOK-DRAW-ST-06 | ST (hidden tab, stream dropped, stream closed × hosted, first, second agent) | the last look stays until the next frame |
-| LOOK-DRAW-EP-02…04 | EP | tampered snapshots: no record → the fish, unknown icon → fishball, unknown colour → magenta, malformed geometry → fishball; prototype-named principal keys; no received text, no error |
+| LOOK-DRAW-EP-02…04 | EP | tampered snapshots: no record → the fish, unknown icon → fishball, unknown colour → magenta, malformed geometry → fishball; no value of another type is converted (tag, attrs, viewBox, icon, colour; a drawing's iconColor of another type is no colour); prototype-named principal keys; no received text, no error |
 | LOOK-LAYOUT-DT-01…04 | DT, in Chromium over a real DSH, light and dark | sizes (16 / 18 / header 18, glyph ⅔), surface, ink and eye; rest / hover / selected rows and :root as without a look; unread and important; both window headers |
 | LOOK-FIRST-DT-01 (look-first-cases.mjs) | DT (row, header × the first snapshot) | a page loading: an empty seat, then the look, an older Fishball's drawing or the fish; every render recorded, nothing else ever drawn |
 | LOOK-FIRST-ST-01…05 | ST | the stream closed for good before a frame (the fish at once), retried or malformed (still waiting); a page loaded hidden; no instance (generic fish at once); a shell later than the shared store's frame; quick access rows |
+| LOOK-FIRST-BVA-01, -ST-06…08 | BVA, ST on a manual clock | the empty seat's 5000 ms of visible time (4999 / 5000; a hanging and a failing stream; opened hidden; hidden meanwhile), the look after it, nothing after the first snapshot, the unmount or the unload; a window opened later |
 | LOOK-LAYOUT-ST-01 | ST, in Chromium over a real DSH | an older offline hosted entry first in the list: the hosted row and open window keep name and tile while the Fishball is away and back |
-| LOOK-LAYOUT-ST-02 | ST, in Chromium over a real DSH | the page refreshed with the stream failing at first: empty seats of 16 / 18 / 18 px, then the look in the same place; every DOM change recorded |
+| LOOK-LAYOUT-ST-02 | ST, in Chromium over a real DSH | the page refreshed with the stream held at first: empty seats of 16 / 18 / 18 px, then the look in the same place; every DOM change recorded |
+| LOOK-LAYOUT-ST-03 | ST, in Chromium in real time | the hanging stream reaches the limit: the fish in the same place, then the look |
+| LOOK-LAYOUT-ST-04 | ST, in Chromium | a stream refused while the page loads: the fish no later than the limit, then the look |

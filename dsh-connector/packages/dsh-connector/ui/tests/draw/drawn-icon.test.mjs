@@ -16,11 +16,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName, forEachVersion } from 'dsh-connector-test-helpers/cases'
+import { uncoercedColors } from '../../../tests/ui/icon-support.mjs'
 import { world } from './cases.mjs'
 import { FIXTURE, WAIT } from './constants.mjs'
-import { BAD_ICONS, DRAWN, SEATS, allPaletteHexes, anyColour, anyHex, assertNothingHostile, expectSeat, glyph, glyphNodes, hostedOf, iconOf, json, mountSeat, setIcon, tamperedPage, textValues, tileOf } from './drawn-icon-support.mjs'
+import { BAD_ICONS, DRAWN, SEATS, allPaletteHexes, anyColour, anyHex, assertNothingHostile, expectSeat, glyph, glyphNodes, hostedOf, iconOf, json, mountSeat, seatNodes, setIcon, tamperedPage, textValues, tileOf } from './drawn-icon-support.mjs'
 
 const draw = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), { timeout: WAIT.testMs }, fn)
+
+const ICON_BLUE = 'blue'
 
 export function registerDrawnIconCases(sdk) {
   // ICON-DRAW-DT: [label, hosted.key, whose icon (null: none), the icon, what the seat draws].
@@ -63,6 +66,27 @@ export function registerDrawnIconCases(sdk) {
       const nodes = await expectSeat(page, view, seat, 'icon')
       assert.ok(!anyHex(nodes, allPaletteHexes) && !anyColour(nodes), 'a palette colour for an unknown iconColor: ' + json(textValues(nodes)))
       assertNothingHostile(page)
+    })
+  }
+
+  for (const seat of SEATS) {
+    draw(sdk, 'ICON-DRAW-DT-03', seat + ': iconColor not coerced', `${seat}: an iconColor of another type that converts to a palette key (lists, an object, …), each after a blue icon → the glyph without a tile or palette colour; no error`, async (t) => {
+      let iconColor = ICON_BLUE
+      const tamper = (state) => ({ ...state, hosted: hostedOf(DRAWN.hostedKey), icons: { [DRAWN.hostedKey]: iconOf({ iconColor }) } })
+      const { w, page } = await world(t, sdk, { host: { hosted: hostedOf(DRAWN.hostedKey) }, page: tamperedPage(tamper) })
+      const view = await mountSeat(page, seat)
+      const shows = async (value, blue, what) => {
+        iconColor = value
+        w.handover.fire()
+        assert.ok(await page.waitFor(() => { const nodes = seatNodes(view, seat); return glyphNodes(nodes).length > 0 && tileOf(nodes, ICON_BLUE) === blue }), what + ': ' + json(textValues(seatNodes(view, seat))))
+        assert.equal(anyHex(seatNodes(view, seat), allPaletteHexes), blue, what)
+      }
+      for (const [label, value] of uncoercedColors()) {
+        await shows(ICON_BLUE, true, 'before ' + label)
+        await shows(value, false, label)
+      }
+      assertNothingHostile(page)
+      assert.deepEqual(page.errors, [])
     })
   }
 

@@ -37,7 +37,7 @@ import { unit, jsonAnswer } from './cases.mjs'
 import { FIXTURE, K2, SURFACE, WAIT } from './constants.mjs'
 import { row as principalRow } from './fakes.mjs'
 import { HOSTED_NAME, pairNamed, quickAccessOf } from './hosted-name-cases.mjs'
-import { ICON, INVALID_ICONS, VALID_ICONS, callBy, clearOf, iconOf, iconsOf, json, noFrame, oneFrame, pathWith, shapeOf, side, stored, streamed } from './icon-support.mjs'
+import { ICON, INVALID_ICONS, VALID_ICONS, callBy, clearOf, coercible, iconOf, iconsOf, json, noFrame, oneFrame, pathWith, shapeOf, side, stored, streamed, uncoerced, uncoercedColors } from './icon-support.mjs'
 import { contribWorld } from './world.mjs'
 
 const T = { timeout: WAIT.testMs }
@@ -98,6 +98,23 @@ export function registerIconCases(sdk) {
     for (const icon of [iconOf({ revision: ICON.revision.second }, side(ICON.side.above)), iconOf({ revision: ICON.revision.second }, pathWith({ style: '1' })), iconOf({ revision: ICON.revision.second, iconColor: 'red' }), iconOf({ revision: ICON.revision.second }, { shapes: [{ tag: 'script', attrs: ICON.paint }] })]) {
       await noFrame(sse, () => refused(w, P, icon, ICON.code.invalid))
     }
+    assert.deepEqual(iconsOf(w), { [P.key]: stored(kept) })
+  })
+
+  // Nothing is converted before it is checked (lead, 2026-12-23): a value that would only read as a valid one is refused.
+  const EACH_WAY = ['sent', 'inProcess']
+  const NOT_ONE = [
+    ...uncoerced({ revision: ICON.clearing.b }, EACH_WAY),
+    ...uncoercedColors(EACH_WAY).flatMap(([label, iconColor]) => [['iconColor as ' + label, iconOf({ iconColor, revision: ICON.clearing.b })], ['a clear\'s iconColor as ' + label, { ...clearOf(ICON.clearing.b), iconColor }]]),
+    ...EACH_WAY.flatMap((kind) => coercible[kind](ICON.clearing.b)).map(([label, revision]) => ['a clear\'s revision as ' + label, clearOf(revision)]),
+    ['a clear\'s drawnIcon as an empty list', { ...clearOf(ICON.clearing.b), drawnIcon: [] }],
+  ]
+  row(sdk, 'ICON-EP-04', 'nothing coerced', NOT_ONE.length + ' icons of a higher revision over a stored one, each with one value of another type that converts to a valid one (lists, wrapper objects, toString, numbers for text and text for numbers) → invalid-icon each; the stored icon kept; no frame', async (t) => {
+    const w = await unit(t, sdk)
+    const kept = iconOf()
+    await accepted(w, P, kept)
+    const sse = await streamed(w)
+    await noFrame(sse, async () => { for (const [label, icon] of NOT_ONE) await t.test(label, () => refused(w, P, icon, ICON.code.invalid)) })
     assert.deepEqual(iconsOf(w), { [P.key]: stored(kept) })
   })
 

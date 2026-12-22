@@ -202,6 +202,7 @@ expected paint are in appearance-support.mjs, the drawings in icon-support.mjs; 
 |---|---|---|
 | LOOK-EP-01…04 | EP, BVA | the empty state; each icon; each colour key, the lowest and highest hex, hex case kept lowercase; every drawing the whitelist accepts |
 | LOOK-EP-05…10 | EP | unknown icons and colours (case, spaces, hex lengths, CSS, markup, URLs, prototype names, non-strings), wrong shapes, non-objects → `invalid-appearance`; every bad icon → `invalid-icon`; nothing changed, no frame |
+| ICON-EP-04, LOOK-EP-11 | EP | nothing is converted before it is checked: lists, wrapper objects, toString, numbers for text and text for numbers, per checked field |
 | LOOK-DT-01 | DT (payload × look kind) | only `drawing` goes with geometry, and that uncoloured; only a preset with null or a versioned clear |
 | LOOK-DT-02 | DT (icon × colour) | chosen independently |
 | LOOK-ST-01…03 | ST, the stream watched | presets; a drawing recoloured at its revision, stale, redrawn; icon null re-admits, a versioned clear does not; both maps in one frame, none for a no-op |

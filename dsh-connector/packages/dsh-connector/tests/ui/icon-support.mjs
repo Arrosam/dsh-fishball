@@ -128,6 +128,47 @@ export const VALID_ICONS = Object.freeze([
   ...['width', 'height', 'rx', 'ry'].map((name) => ['rect ' + name + ' 0 (lower bound)', iconOf({}, { shapes: [shapeOf('rect', { [name]: '0' })] })]),
 ])
 
+/**
+ * Values that are not what a field takes, though converting them would give its valid `value`: a check that coerces lets
+ * them through (lead, 2026-12-23). `sent` survives JSON, so it can also arrive over the wire or in a page's snapshot;
+ * `inProcess` exists only inside one process.
+ */
+export const coercible = Object.freeze({
+  sent: (value) => [
+    ['a list', [value]], ['a nested list', [[value]]], ['an object spelling toString', { toString: value }], ['true', true],
+    typeof value === 'number' ? ['its text', String(value)] : ['a number', Number.isFinite(Number(value)) ? Number(value) : 1],
+  ],
+  inProcess: (value) => [['a wrapper object', Object(value)], ['an object answering toString', { toString: () => value, valueOf: () => value }]],
+})
+const circle = (over = {}, attrs = {}) => ({ shapes: [{ ...shapeOf('circle', { 'stroke-width': '2', 'stroke-linecap': 'round', ...attrs }), ...over }] })
+/** [field, its valid value, the icon carrying `value` there]: every value the whitelist reads, on an icon otherwise valid at `revision`. */
+export const CHECKED_FIELDS = Object.freeze([
+  ['the tag', 'circle', (v, base) => iconOf(base, circle({ tag: v }))],
+  ...[['r', '8'], ['stroke-width', '2'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-linecap', 'round']].map(([name, valid]) => ['attrs ' + name, valid, (v, base) => iconOf(base, circle({}, { [name]: v }))]),
+  ['attrs d', ICON.other, (v, base) => iconOf(base, pathWith({ d: v }))],
+  ['attrs points', ICON.geometry.polygon.points, (v, base) => iconOf(base, { shapes: [shapeOf('polygon', { points: v })] })],
+  ['viewBox x', 0, (v, base) => iconOf(base, { viewBox: [v, 0, ICON.side.fixture, ICON.side.fixture] })],
+  ['viewBox side', ICON.side.fixture, (v, base) => iconOf(base, { viewBox: [0, 0, v, v] })],
+  ['revision', ICON.clearing.b, (v, base) => iconOf({ ...base, revision: v })],
+])
+/** What reads as zero, nothing or a list without being one: a viewBox start, and the containers themselves. */
+const LIKE = Object.freeze([
+  ...[['null', null], ['false', false], ['an empty list', []], ['an empty text', '']].map(([label, v]) => ['viewBox x ' + label, (base) => iconOf(base, { viewBox: [v, 0, ICON.side.fixture, ICON.side.fixture] })]),
+  ['viewBox an object with a length', (base) => iconOf(base, { viewBox: { 0: 0, 1: 0, 2: ICON.side.fixture, 3: ICON.side.fixture, length: 4 } })],
+  ['shapes an object with a length', (base) => iconOf(base, { shapes: { 0: shapeOf('path'), length: 1 } })],
+  ['a shape in a list', (base) => iconOf(base, { shapes: [[shapeOf('path')]] })],
+  ['attrs a list of pairs', (base) => iconOf(base, { shapes: [{ tag: 'circle', attrs: Object.entries(shapeOf('circle').attrs) }] })],
+])
+/** [label, icon] no drawing may pass as, with `base` ({iconColor, revision}) otherwise valid; `kinds` of `coercible`. */
+export const uncoerced = (base, kinds = ['sent']) => [
+  ...CHECKED_FIELDS.flatMap(([field, valid, make]) => kinds.flatMap((kind) => coercible[kind](valid)).map(([label, v]) => [field + ' as ' + label, make(v, base)])),
+  ...LIKE.map(([label, make]) => [label, make(base)]),
+]
+/** [label, iconColor] that is neither a colour nor null: beside a drawing and in a versioned clear. */
+export const uncoercedColors = (kinds = ['sent']) => [
+  ...kinds.flatMap((kind) => coercible[kind](ICON.colors[0])), ['a list of null', [null]], ['an empty list', []], ['false', false], ['0', 0],
+]
+
 /** [label, icon] refused invalid-icon (from an empty store). */
 export const INVALID_ICONS = Object.freeze([
   // the icon itself

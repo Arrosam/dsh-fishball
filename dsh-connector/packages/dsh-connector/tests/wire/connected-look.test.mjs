@@ -9,6 +9,7 @@
  * | LOOK-WIRE-UC-01 | UC | the listing a Fishball detects the capability from: closed, icon required, appearance an optional object |
  * | LOOK-WIRE-ST-01 | ST | preset → custom hex → drawing → recoloured → cleared → redrawn → an older Fishball's {icon} → null: state route and stream agree, one frame each, none for a no-op |
  * | LOOK-WIRE-EP-01 | EP | every malformed look, payload mismatch, non-object, unknown argument and stale call: an error result with its code, nothing changed, no frame |
+ * | LOOK-WIRE-EP-02 | EP | no value of another type is converted before it is checked |
  * | LOOK-WIRE-BVA-01 | BVA | the largest drawing the whitelist allows travels with a look |
  * | LOOK-WIRE-ST-02 | ST | two principals, one renamed to the other's freed name: each its own look; offline and a disabled entry keep it; deleting the entry drops it at once, and a new pairing of the same client starts without a revision floor |
  * | LOOK-WIRE-ST-03 | ST | one Fishball on two DSHs: independent; restarting one empties it alone and admits an older revision |
@@ -22,12 +23,13 @@ import { sleep } from 'dsh-connector-test-helpers/wait'
 import { stream } from '../interactions/multi-agent-cases.mjs'
 import { agent, entryOf, eventually, setEnabled, snapshot, tokensOf } from '../sidebar/steps.mjs'
 import { K1 } from '../sidebar/constants.mjs'
-import { INVALID_COLOR_VALUES, INVALID_ICON_KEYS, INVALID_SHAPES, LOOK, MISMATCHES, NOT_OBJECTS, drawingAt, drawn, lookOf, preset } from '../ui/appearance-support.mjs'
+import { INVALID_COLOR_VALUES, INVALID_ICON_KEYS, INVALID_SHAPES, LOOK, MISMATCHES, NOT_OBJECTS, drawingAt, drawn, lookOf, preset, uncoercedDrawings, uncoercedLooks } from '../ui/appearance-support.mjs'
 import { WAIT } from '../ui/constants.mjs'
 import { ICON, VALID_ICONS, clearOf, iconOf, json, pathWith } from '../ui/icon-support.mjs'
 
 const SCENARIO = Object.freeze({ one: 'look-one', other: 'look-other' })
 const R = ICON.clearing
+const PER_CLIENT = 40
 const OTHER = pathWith({ d: ICON.other })
 const send = (a, args) => call(a.client, LOOK.publicTool, args)
 const stateOf = async (w) => { const { icons, appearances } = await snapshot(w); return { icons, appearances } }
@@ -137,6 +139,21 @@ forEachVersion((sdk) => {
       ['a clear at the drawing\'s revision', preset('rocket', 'mint', R.a)],
       ['an older Fishball\'s older drawing', { icon: iconOf({ revision: R.below }) }],
     ], [ICON.code.stale])
+  })
+
+  row(sdk, 'LOOK-WIRE-EP-02', 'nothing coerced', 'over a cached drawing look: every checked value sent as another type that converts to a valid one, in a look\'s icon and colour, its drawing, and an older Fishball\'s drawing, is refused with its code; nothing changes', async (t) => {
+    const w = await emptyWorld(sdk)
+    const s = await stream(t, w)
+    const drawings = uncoercedDrawings(R.b)
+    for (const [code, list] of [[LOOK.invalid, uncoercedLooks()], [ICON.code.invalid, drawings], [ICON.code.invalid, drawings.map(([label, { icon }]) => ['an older Fishball\'s ' + label, { icon }])]]) {
+      // A Fishball of its own per batch: one client's requests are limited per minute.
+      for (let from = 0; from < list.length; from += PER_CLIENT) {
+        const a = await agent(t, w, { listen: true })
+        assert.equal((await send(a, drawn('coral', R.a))).ok, true)
+        await sleep(WAIT.quietMs)
+        await refuses(w, s, a, list.slice(from, from + PER_CLIENT), [code])
+      }
+    }
   })
 
   row(sdk, 'LOOK-WIRE-BVA-01', 'largest drawings', 'each upper-bound drawing of the whitelist (64 shapes, 512 points, a value of 16384 characters, the largest side and revision) travels with a look unchanged', async (t) => {

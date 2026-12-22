@@ -18,7 +18,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName, forEachVersion } from 'dsh-connector-test-helpers/cases'
-import { COLOR_KEYS, INVALID_COLOR_VALUES, INVALID_ICON_KEYS, INVALID_SHAPES, LOOK, MISMATCHES, NOT_OBJECTS, VALID_COLORS, drawingAt, drawn, lookOf, preset } from './appearance-support.mjs'
+import { COLOR_KEYS, INVALID_COLOR_VALUES, INVALID_ICON_KEYS, INVALID_SHAPES, LOOK, MISMATCHES, NOT_OBJECTS, VALID_COLORS, drawingAt, drawn, lookOf, preset, uncoercedDrawings, uncoercedLooks } from './appearance-support.mjs'
 import { jsonAnswer, unit } from './cases.mjs'
 import { FIXTURE, SURFACE, WAIT } from './constants.mjs'
 import { row as principalRow } from './fakes.mjs'
@@ -120,6 +120,9 @@ export function registerAppearanceCases(sdk) {
   refusals('LOOK-DT-01', 'payload mismatch', 'a payload that does not go with its look (' + MISMATCHES.map(([label]) => label).join('; ') + ')', MISMATCHES, LOOK.invalid)
   refusals('LOOK-EP-08', 'bad icon, drawing', 'every icon the whitelist refuses, beside a valid {drawing, coral}', withLook(INVALID_ICONS.map(([label, icon]) => [label, icon && typeof icon === 'object' && !Array.isArray(icon) && icon.iconColor === ICON.colors[0] && icon.drawnIcon ? { ...icon, iconColor: null } : icon]), (icon) => ({ icon, appearance: lookOf(LOOK.drawing, 'coral') })), ICON.code.invalid)
   refusals('LOOK-EP-08', 'bad clear, preset', 'an invalid versioned clear beside a valid preset', withLook([['revision 0', clearOf(0)], ['revision 1.5', clearOf(1.5)], ['a colour', { ...clearOf(R.b), iconColor: 'blue' }], ['no revision', { drawnIcon: null, iconColor: null }]], (icon) => ({ icon, appearance: ROCKET })), ICON.code.invalid)
+  const EACH_WAY = ['sent', 'inProcess']
+  refusals('LOOK-EP-11', 'look not coerced', 'an icon or colour of another type that converts to a valid one', uncoercedLooks(EACH_WAY), LOOK.invalid)
+  refusals('LOOK-EP-11', 'drawing not coerced', 'a drawing look whose icon has a value of another type that converts to a valid one', uncoercedDrawings(R.b, EACH_WAY), ICON.code.invalid)
   for (const [label, appearance] of NOT_OBJECTS) {
     row(sdk, 'LOOK-EP-09', label, 'appearance ' + json(appearance) + ' beside a valid legacy payload → refused, never taken as a call without an appearance; no frame', async (t) => {
       const w = await unit(t, sdk)

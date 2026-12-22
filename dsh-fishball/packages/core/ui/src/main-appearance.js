@@ -79,9 +79,11 @@ const MAIN_APPEARANCE = Object.freeze({
 })
 /** Whether `text` is a Custom colour as typed: `#` and 3 or 6 hex digits, either case, nothing around it. */
 const isAppearanceHex = (text) => typeof text === 'string' && MAIN_APPEARANCE.hex.test(text)
+/** Whether `key` is one of `record`'s own names, as text: a list such as `['blue']` would be read as that name. */
+const appearanceNamed = (record, key) => typeof key === 'string' && Object.hasOwn(record, key)
 /** A colour token (a preset key or a Custom hex) as lowercase `#rrggbb`, or null for anything else. */
 function appearanceHexOf(color) {
-  const hex = Object.hasOwn(MAIN_APPEARANCE.colors, color) ? MAIN_APPEARANCE.colors[color] : isAppearanceHex(color) ? color : null
+  const hex = appearanceNamed(MAIN_APPEARANCE.colors, color) ? MAIN_APPEARANCE.colors[color] : isAppearanceHex(color) ? color : null
   if (hex === null) return null
   const digits = hex.slice(1).toLowerCase()
   return '#' + (digits.length === MAIN_APPEARANCE.shortHex ? [...digits].map((digit) => digit + digit).join('') : digits)
@@ -105,7 +107,7 @@ function appearanceChoiceOf(settings, drawn) {
   const stored = settings !== null && typeof settings === 'object' && settings[M.setting] !== null && typeof settings[M.setting] === 'object' ? settings[M.setting] : {}
   const icon = M.icons.includes(stored[M.field.icon]) || stored[M.field.icon] === M.drawing ? stored[M.field.icon] : drawn ? M.drawing : M.defaultIcon
   const color = appearanceHexOf(stored[M.field.color]) !== null ? stored[M.field.color]
-    : Object.hasOwn(M.colors, drawn?.color) ? drawn.color
+    : appearanceNamed(M.colors, drawn?.color) ? drawn.color
       : settings?.[M.legacy.setting] === M.legacy.deepseek ? M.legacy.deepseekColor : M.defaultColor
   return Object.freeze({ icon, color })
 }
@@ -125,7 +127,7 @@ function appearanceLookOf(choice, drawn) {
   const M = MAIN_APPEARANCE
   const icon = choice.icon === M.drawing ? (drawn ? M.drawing : M.defaultIcon) : M.icons.includes(choice.icon) ? choice.icon : M.defaultIcon
   const accent = appearanceHexOf(choice.color) ?? appearanceHexOf(M.defaultColor)
-  const tone = Object.hasOwn(DRAWN_ICON.tones, choice.color) ? DRAWN_ICON.tones[choice.color] : null
+  const tone = appearanceNamed(DRAWN_ICON.tones, choice.color) ? DRAWN_ICON.tones[choice.color] : null
   const pair = (scheme, at) => Object.freeze(tone ? { surface: tone[at.surface], ink: tone[at.ink] }
     : { surface: appearanceMix(accent, scheme.paper, M.mix.surface), ink: appearanceMix(accent, scheme.ink, M.mix.ink) })
   return Object.freeze({ icon, accent, light: pair(M.scheme.light, DRAWN_ICON.tone.light), dark: pair(M.scheme.dark, DRAWN_ICON.tone.dark) })

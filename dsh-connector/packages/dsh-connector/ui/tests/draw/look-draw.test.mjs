@@ -17,7 +17,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { caseName, forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
-import { INVALID_COLOR_VALUES, INVALID_ICON_KEYS, LOOK, NOT_OBJECTS, accentOf, lookOf, preset } from '../../../tests/ui/appearance-support.mjs'
+import { uncoerced, uncoercedColors } from '../../../tests/ui/icon-support.mjs'
+import { INVALID_COLOR_VALUES, INVALID_ICON_KEYS, LOOK, NOT_OBJECTS, accentOf, lookOf, preset, uncoercedLooks } from '../../../tests/ui/appearance-support.mjs'
 import { fakeTimers } from '../../../tests/oauth-web/fakes.mjs'
 import { fishEntries, mountFish, mountHostedFish, mountMain, openThenLoseInstance, routePathOf, world } from './cases.mjs'
 import { ATTR, FIXTURE, PORTAL, SLOT, TOOL, WAIT, WINDOW } from './constants.mjs'
@@ -244,30 +245,39 @@ export function registerLookDrawCases(sdk) {
   // ================================================================ EP: snapshots the connector never publishes
   const GOOD = lookOf('book', 'blue')
   const text = (list, except = []) => list.filter(([, value]) => !except.includes(value))
+  const valuesDrawn = (base) => uncoerced(base).filter(([label]) => !label.startsWith('revision as '))
   /** [label, the principal's appearance, its icon, what is drawn (null: the plain fish)]. */
   const TAMPERED = [
     ...NOT_OBJECTS.map(([label, value]) => ['appearance ' + label, value, undefined, null]),
     ...INVALID_ICON_KEYS.map(([label, icon]) => ['icon ' + label, lookOf(icon, 'violet'), undefined, lookOf(LOOK.fallback.icon, 'violet')]),
     // A three-digit hex is a colour a Fishball's own settings accept; whether the page reads one is not stated.
     ...text(INVALID_COLOR_VALUES, ['#0af']).map(([label, color]) => ['color ' + label, lookOf('rocket', color), undefined, lookOf('rocket', LOOK.fallback.color)]),
+    // Values of another type that convert to a valid one (lead, 2026-12-23). Not the revision: the shell never uses it.
+    ...uncoercedLooks().map(([label, { appearance }]) => [label, appearance, undefined, lookOf(label.startsWith('appearance.icon') ? LOOK.fallback.icon : 'rocket', label.startsWith('appearance.icon') ? 'violet' : LOOK.fallback.color)]),
+    ...valuesDrawn({ revision: 1, iconColor: null }).map(([label, icon]) => ['a drawing with ' + label, lookOf(LOOK.drawing, 'violet'), icon, lookOf(LOOK.fallback.icon, 'violet')]),
+    ...valuesDrawn({ revision: 1 }).map(([label, icon]) => ['an older Fishball\'s icon with ' + label, undefined, icon, null]),
+    // As an unknown colour text, a drawing's own iconColor of another type is no colour; a look never uses it.
+    ...uncoercedColors().map(([label, iconColor]) => ['a drawing whose iconColor is ' + label, lookOf(LOOK.drawing, 'violet'), iconOf({ iconColor }), lookOf(LOOK.drawing, 'violet')]),
     ['neither known', lookOf(DRAWN.marker, 'url(' + DRAWN.marker + ')'), undefined, LOOK.fallback],
     ['a drawing without geometry', lookOf(LOOK.drawing, 'violet'), undefined, lookOf(LOOK.fallback.icon, 'violet')],
     ...BAD_ICONS.map(([label, icon]) => ['a drawing with ' + label, lookOf(LOOK.drawing, 'violet'), icon, lookOf(LOOK.fallback.icon, 'violet')]),
   ]
+  /** Snapshots per page: the React shim takes a page of more than 200 renders for a render loop. */
+  const PER_PAGE = 60
   for (const seat of SEATS) {
     draw(sdk, 'LOOK-DRAW-EP-02', seat, `the ${seat}: ${TAMPERED.length} tampered snapshots, each after a good one → the plain fish or the stated fallback; nothing hostile in markup or CSS, no error, and the next good look is drawn`, async (t) => {
-      let now = {}
+      let s, now = {}
       const tamper = (state) => ({ ...state, hosted: hostedOf(F.key), ...now })
-      const s = await hostedSeat(t, sdk, seat, { page: tamperedPage(tamper) })
       const publish = (maps) => { now = maps; s.w.handover.fire() }
-      for (const [label, appearance, icon, want] of TAMPERED) {
+      for (const [i, [label, appearance, icon, want]] of TAMPERED.entries()) {
+        if (i % PER_PAGE === 0) s = await hostedSeat(t, sdk, seat, { page: tamperedPage(tamper) })
         publish({ appearances: { [F.key]: GOOD }, icons: {} })
         await s.expect(GOOD, 'before ' + label)
-        publish({ appearances: { [F.key]: appearance }, icons: icon === undefined ? {} : { [F.key]: icon } })
+        publish({ appearances: appearance === undefined ? {} : { [F.key]: appearance }, icons: icon === undefined ? {} : { [F.key]: icon } })
         await s.expect(want, label)
         assertNothingHostile(s.page)
+        assert.deepEqual(s.page.errors, [], label)
       }
-      assert.deepEqual(s.page.errors, [])
     })
   }
   for (const [label, appearances] of [['null', null], ['text', DRAWN.marker], ['a list', []], ['missing (an older connector)', undefined]]) {

@@ -68,7 +68,8 @@ const drawnValueAllowed = (name, value) => {
 }
 /** One canonical shape, re-validated (its SVG attribute names kept), or null when anything is outside the whitelist. */
 function drawnShapeOf(shape) {
-  if (!isDrawnRecord(shape) || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
+  // A string only: `["circle"]` would name the same geometry and then break React.
+  if (!isDrawnRecord(shape) || typeof shape.tag !== 'string' || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
   const allowed = new Set([...DRAWN_ICON.geometry[shape.tag], ...DRAWN_ICON.paint.required, ...DRAWN_ICON.paint.optional])
   const entries = Object.entries(shape.attrs)
   if (!entries.every(([name, value]) => allowed.has(name) && drawnValueAllowed(name, value))) return null

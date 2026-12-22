@@ -5,7 +5,7 @@
  * real DSH rows (../wire/appearance.test.mjs) and embed-UI's drawing and Chromium rows (../../ui/tests).
  */
 import assert from 'node:assert/strict'
-import { ICON, clearOf, iconOf } from './icon-support.mjs'
+import { ICON, clearOf, coercible, iconOf, uncoerced, uncoercedColors } from './icon-support.mjs'
 
 export const LOOK = Object.freeze({
   /** The public tool name the wire contract fixes, and its appearance refusal. */
@@ -84,6 +84,18 @@ export const INVALID_SHAPES = Object.freeze([
 ])
 /** [label, appearance] that is no object: refused, never read as a call without an appearance. */
 export const NOT_OBJECTS = Object.freeze([['null', null], ['a string', 'rocket'], ['a number', 1], ['true', true], ['a list', ['rocket', 'violet']], ['an empty list', []]])
+
+/** [label, arguments] of looks whose icon or colour is not text though it converts to a valid one; `kinds` of `coercible`. */
+export const uncoercedLooks = (kinds = ['sent']) => kinds.flatMap((kind) => [
+  ...coercible[kind]('rocket').map(([label, icon]) => ['appearance.icon as ' + label, { icon: null, appearance: lookOf(icon, 'violet') }]),
+  ...coercible[kind]('blue').map(([label, color]) => ['appearance.color as ' + label, preset('rocket', color)]),
+  ...coercible[kind](LOOK.custom).map(([label, color]) => ['a hex appearance.color as ' + label, preset('rocket', color)]),
+])
+/** [label, arguments] of a drawing look whose icon carries such a value. */
+export const uncoercedDrawings = (revision, kinds = ['sent']) => [
+  ...uncoerced({ revision, iconColor: null }, kinds),
+  ...uncoercedColors(kinds).map(([label, iconColor]) => ['iconColor as ' + label, iconOf({ iconColor, revision })]),
+].map(([label, icon]) => [label, { icon, appearance: lookOf(LOOK.drawing, 'violet') }])
 
 /**
  * The decision table of the payload beside the appearance (C1): only the drawing goes with geometry, and that without a

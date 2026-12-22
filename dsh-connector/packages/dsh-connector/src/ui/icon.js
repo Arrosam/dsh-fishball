@@ -27,7 +27,8 @@ function segmentsOf({ attrs }) {
 }
 
 function validShape(shape) {
-  if (!hasKeys(shape, UI_ICON.keys.shape) || !Object.hasOwn(UI_ICON.geometry, shape.tag) || !isRecord(shape.attrs)) return false
+  // A string only: `["circle"]` would name the same geometry and then break React in the browser.
+  if (!hasKeys(shape, UI_ICON.keys.shape) || typeof shape.tag !== 'string' || !Object.hasOwn(UI_ICON.geometry, shape.tag) || !isRecord(shape.attrs)) return false
   const { required, optional = [] } = UI_ICON.geometry[shape.tag]
   const allowed = [...required, ...optional, ...UI_ICON.paint.required, ...UI_ICON.paint.optional]
   const names = Object.keys(shape.attrs)
