@@ -59,10 +59,12 @@ export const Config = Schema.object({
   [QUICK_ACCESS_FIELD]: text(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
   [SEAM_BRAND.setting]: Schema.string().loose().volatile(),
+  // The object itself is the live field, not its two members: DSH refuses every save of this row while a stored
+  // value that is no object (`appearance: rocket`) sits above the live fields (dsh-settings `validatePaths`).
   [APPEARANCE.setting]: Schema.object({
-    [APPEARANCE.field.icon]: Schema.string().loose().volatile(),
-    [APPEARANCE.field.color]: Schema.string().loose().volatile(),
-  }).loose(),
+    [APPEARANCE.field.icon]: Schema.string().loose(),
+    [APPEARANCE.field.color]: Schema.string().loose(),
+  }).loose().volatile(),
   // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails
   // closed, and a bad value never stops core's startup.
   [HIGH_RISK.setting[0]]: Schema.object({
