@@ -63,7 +63,8 @@ function homeTasks({ watching = true } = {}) {
 }
 const [NEEDS, RUNNING, BLOCKED] = [[1, 2, 3, 4], [5], [6, 7]].map((ns) => ns.map(id))
 const ELSEWHERE = Object.freeze([8, 9, 11, 12])
-const TILE_ORDER = [P.gamma.id, P.alpha.id, DEFAULT_PROJECT.id, P.busy.id, P.zeta.id]
+// Default is main's root node (owner, Q9, 2026-12-22): drawn first, the other top-level Projects beneath it by need.
+const TILE_ORDER = [DEFAULT_PROJECT.id, P.gamma.id, P.alpha.id, P.busy.id, P.zeta.id]
 const NEEDS_BADGE = Object.freeze({ [P.gamma.id]: 2, [P.alpha.id]: 1, [DEFAULT_PROJECT.id]: 1 })
 const SIBLINGS = Object.freeze([
   Object.freeze({ id: 'ps_fbtest_r3_first', name: 'fbtest R3 first check', reviewId: 'r_fbtest_r3_first' }),
