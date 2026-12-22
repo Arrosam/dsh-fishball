@@ -163,6 +163,8 @@ export const CHILD = Object.freeze({
     Object.freeze({ row: 6, state: 'disabled', code: 'NATIVE_DISABLED' }),
   ]),
   connectedTarget: Object.freeze({ state: 'connected', code: null }),
+  /** The states one restart passes before the child is ready again. */
+  restarting: Object.freeze(['stopping', 'stopped', 'starting']),
   /** The bundle the Retry link opens (#77: the instance's own settings page). */
   bundle: 'dsh-instance',
 })
@@ -328,6 +330,8 @@ export const FIXTURE = Object.freeze({
   fishball: principal('fbtest-draw-pk-f', 'Fishball', 'fishball-f'),
   /** The connector token entry the fake locator's hosted child holds (contract C, agentEntry). */
   hostedEntry: 'fbtest-draw-entry-hosted',
+  /** The fake locator's launch ids, before the launch's number (K3 generation()). */
+  launch: 'fbtest-draw-launch-',
   indexer: principal('fbtest-draw-pk-i', 'Indexer', 'agent-i'),
   renamed: 'Cartographer',
   sessions: Object.freeze({ s1: 'fbtest-draw-s1', s2: 'fbtest-draw-s2' }),
@@ -495,6 +499,30 @@ export const REMOTE = Object.freeze({
     Object.freeze(['a trailing slash', 'https://fishball.example/']),
     Object.freeze(['an opaque origin', 'null']),
   ]),
+})
+
+/**
+ * A restart of the hosted child under an open window (restart-cases.mjs; the lead's requirements of 2026-12-22): the child
+ * normally listens on a new port after each restart and a hidden page does not poll, so the window tells launches apart
+ * by K3 `generation()`, which GET child/status re-serves as `generation`. Harness values: how long a page stays hidden, how
+ * many polls count as steady (fewer than the frame's own deadline) and how long a case waits for an answer that is due at once.
+ */
+export const RESTART = Object.freeze({
+  id: Object.freeze({ hidden: 'RESTART-ST-01', kept: 'RESTART-ST-02', visible: 'RESTART-ST-03', checking: 'RESTART-TAG-01', replacing: 'RESTART-TAG-02', found: 'RESTART-EP-01', older: 'RESTART-EP-02', route: 'RESTART-EP-03', quiet: 'RESTART-BVA-01' }),
+  /** The window's status cadence while the page is visible. */
+  pollMs: 1000,
+  awayPolls: 5, longPolls: 30, steadyPolls: 8, fewPolls: 3,
+  /** More than one complete restart within one hidden period. */
+  several: 3,
+  /** The K3 states a page can find on show beside `ready` (each a partition of its own). */
+  foundStates: Object.freeze(['starting', 'stopping', 'stopped', 'failed']),
+  /** The status answer's keys, and what it must never hold (beside the child's port and entry key). */
+  statusKeys: Object.freeze([...SHELL_ROUTE.statusKeys, 'generation']),
+  urlMark: 'http',
+  /** K3 AdmitErrorCode of a child that restarted between the status answer and the admission. */
+  refused: SHELL_REFUSAL.notReady.code,
+  budgetMs: 1500,
+  testMs: 20000,
 })
 
 /** Open in new window (PLAN.md Q7, U8; the lead's contract): its label, window.open's target and features; A1's sandbox. */

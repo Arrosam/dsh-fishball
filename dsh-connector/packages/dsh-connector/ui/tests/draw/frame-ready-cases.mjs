@@ -6,26 +6,34 @@ import { byTag, hostWorld, openPage, press, textIn } from './world.mjs'
 
 const { message: READY, deadlineMs: DEADLINE, again: AGAIN, timeout: TIMEOUT } = FRAME_READY
 
-// Only the scripted page's timeout queue is virtual. SDK activity and the suite keep their own clocks.
-function clock() {
+// Only the scripted page's timer queue is virtual. SDK activity and the suite keep their own clocks.
+// `polls` makes the page's intervals virtual too, so its status polls come due only under advance().
+function clock({ polls = false } = {}) {
   let now = 0
   const deadlines = new Map()
+  const add = (fn, delay, args, every) => {
+    const id = Symbol('timer')
+    deadlines.set(id, { due: now + Number(delay || 0), every, call: () => fn(...args) })
+    return id
+  }
+  const clear = (id) => deadlines.delete(id)
   return {
     install({ sandbox, window }) {
-      const setTimeout = (fn, delay, ...args) => {
-        const id = Symbol('timer')
-        deadlines.set(id, { due: now + Number(delay || 0), call: () => fn(...args) })
-        return id
-      }
-      for (const target of [window, sandbox]) Object.assign(target, { setTimeout, clearTimeout: (id) => deadlines.delete(id) })
+      const timeouts = { setTimeout: (fn, delay, ...args) => add(fn, delay, args), clearTimeout: clear }
+      const intervals = polls ? { setInterval: (fn, delay, ...args) => add(fn, delay, args, Number(delay)), clearInterval: clear } : {}
+      for (const target of [window, sandbox]) Object.assign(target, timeouts, intervals)
     },
     advance(ms) {
       const end = now + ms
       for (;;) {
         const first = [...deadlines].sort((a, b) => a[1].due - b[1].due)[0]
         if (!first || first[1].due > end) break
-        const [id, { due, call }] = first
-        deadlines.delete(id); now = due; call()
+        const [id, timer] = first
+        now = timer.due
+        // Rescheduled before the call, so a callback that clears its own interval ends it.
+        if (timer.every === undefined) deadlines.delete(id)
+        else timer.due += timer.every
+        timer.call()
       }
       now = end
     },
@@ -70,14 +78,18 @@ function pathTo(nodes, target) {
 }
 const concealed = (node) => node.props.hidden === true || node.props.style?.display === 'none' || node.props.style?.visibility === 'hidden'
 
-/** The hosted window with a virtual timeout queue and addressable frames; `pageOptions` open the page (e.g. its host). */
-export async function windowView(t, host, pageOptions = {}) {
-  const timer = clock()
+/**
+ * The hosted window with a virtual timeout queue and addressable frames; `pageOptions` open the page (e.g. its host).
+ * @param options.polls - the page's intervals are virtual too (clock above).
+ * @param options.framed - false: the window is not expected to frame the child yet (a page opened hidden).
+ */
+export async function windowView(t, host, pageOptions = {}, { polls = false, framed = true } = {}) {
+  const timer = clock({ polls })
   const { adaptReact, source } = frameRefs()
   const page = await openPage(t, host, { ...pageOptions, prepare: timer.install, adaptReact })
   const view = await mountMain(page)
   const frame = () => byTag(view.tree(), 'iframe')[0]
-  assert.ok(await page.waitFor(frame), 'the host mounted no child frame')
+  if (framed) assert.ok(await page.waitFor(frame), 'the host mounted no child frame')
   const hidden = () => pathTo(view.tree(), frame()).some(concealed)
   const tick = async (ms) => { timer.advance(ms); await page.settle() }
   const again = () => byTag(view.tree(), 'button').find((n) => (n.props['aria-label'] ?? textIn(n)) === AGAIN && !n.props.disabled && !pathTo(view.tree(), n).some(concealed))

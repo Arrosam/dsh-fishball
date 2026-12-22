@@ -14,7 +14,7 @@ const problem = /fail|error|unavailable|cannot|could not|couldn.t|unable|timed?\
 const row = (sdk, part, title, fn) => test(caseName(sdk, 'UDRAW-CHECK', part, title), { timeout: WAIT.testMs }, fn)
 
 /** Hold genuine route replies at the page boundary. An abort rejects fetch; otherwise only the test releases it. */
-function network() {
+export function network() {
   const held = []
   let rule
   return {
@@ -43,8 +43,8 @@ async function pane(t, sdk, net = network(), { status, onCommit } = {}) {
   return { w, page, view, net }
 }
 const frames = (view) => byTag(view.tree(), TAG.iframe)
-const refresh = (view, lang) => byTag(view.tree(), TAG.button).find((b) => textIn(b) === POLISH.refresh[lang])
-const enabled = (button) => button && !button.props.disabled && !button.props.loading && button.props['aria-disabled'] !== 'true'
+export const refresh = (view, lang) => byTag(view.tree(), TAG.button).find((b) => textIn(b) === POLISH.refresh[lang])
+export const enabled = (button) => button && !button.props.disabled && !button.props.loading && button.props['aria-disabled'] !== 'true'
 const details = (view) => `${textIn(view.tree())}; frames=${JSON.stringify(frames(view).map((f) => f.props.src))}; Refresh disabled=${Object.values(POLISH.refresh).some((label) => byTag(view.tree(), TAG.button).some((b) => textIn(b) === label && !enabled(b)))}`
 async function ready({ page, view, w }, lang, freshAfter = 0, timeoutMs) {
   const matches = () => {
@@ -72,7 +72,7 @@ function frameHistory() {
   }
 }
 
-const probeFailure = /(?:cannot|could not|couldn.t|unable to|failed to) (?:check|reach|read|load|fetch|confirm|verify|connect)|(?:check|status|connection|network|request).*(?:fail|unavailable|unknown|error|timed out)|network error|offline/i
+export const probeFailure = /(?:cannot|could not|couldn.t|unable to|failed to) (?:check|reach|read|load|fetch|confirm|verify|connect)|(?:check|status|connection|network|request).*(?:fail|unavailable|unknown|error|timed out)|network error|offline/i
 const lifecycle = (view, state) => withAttr(view.tree(), ATTR.embedState, state).length > 0
 const notClaimedCurrent = (view, state) => !lifecycle(view, state) || /last known|last reported|last confirmed|previously/i.test(textIn(view.tree()))
 const statusChecks = (p) => p.page.requests.filter((r) => r.path === ROUTE.status).length

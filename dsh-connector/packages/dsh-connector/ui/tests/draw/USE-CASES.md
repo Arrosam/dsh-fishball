@@ -225,4 +225,33 @@ the entry (`options.hosted`, `publishHosted`). Ids `HOSTED-PAGE-*`, `HOSTED-SHOW
 | HOSTED-SHOW-ST-01 | ST | show false removes the Fishball sidebar row only (panel, Open Fishball and Hand over stay); true brings it back |
 | OPEN-WINDOW (open-window-cases.mjs) | DT, EP | Open in new window: present on the hosted row framing a url (loopback en, tunnel zh: label and lang) and on quick access rows (also without credentialless); absent on the admission, the hostname refusal, a child not ready and the hint; a click calls window.open(src, _blank, noopener,noreferrer) once |
 
+## A restart under an open window (restart-cases.mjs)
+
+From the lead's requirements of 2026-12-22. The hosted child normally listens on a new port after each restart, and a page
+whose document is hidden does not poll, so it can miss a whole restart and keep an iframe on the dead port under a tag that
+says running. K3 `generation()` names the launch that is ready now (null while none is, absent on an older locator); GET
+`child/status` re-serves it as `generation`. The fake child (world.mjs `createChild`) starts a new launch at each change into
+`ready`; `restart()` plays a whole restart. The page's timers, polls included, are virtual (frame-ready-cases.mjs `windowView`,
+`polls`); a replaced iframe is told apart by its browsing context, as the hosted URL is the same before and after. Ids `RESTART-*`.
+
+States of a page with a shown frame: *shown* –hidden→ *away* –shown→ *checking* (no fresh status answer yet) → *shown* (same
+launch), *replacing* (another launch: admission, load, until the new frame's own frame-ready) or the child's not-ready state.
+The tag says `ready` in *shown* only, and while a frame of the window's first launch loads (first open, Refresh, language): a page
+of any other launch needs its own frame-ready first (the lead, 2026-12-22, after the code review).
+
+| Id | Technique | Rows |
+| --- | --- | --- |
+| RESTART-ST-01 | ST, BVA (restarts), EP (address) | hidden –1 / 3 restarts→ shown, and a second round, for the one-time admission and for a hosted URL: a fresh iframe at the current address, one admit POST (none for the URL), concealed until its own frame-ready, then ready and steady; the same port (generation only); the first page not shown before the hide; a status read of the old launch in flight at the hide |
+| RESTART-ST-02 | ST, BVA (time hidden) | no restart, hidden for no time and for 30 intervals: the same iframe in every commit, no admission, ready again (both addresses) |
+| RESTART-TAG-01 | ST, EP (the first answer) | on show the status answer pending (both addresses), failing, never coming: not ready, the iframe stays, the could-not-check warning when unreadable; then ready. Unreadable first, the restart in the next answer: replaced once, never ready before its frame-ready |
+| RESTART-TAG-02 | ST, EP (the admission), BVA (deadline) | never ready while the replacement's admission is pending, refused, failing or unanswered (Refresh recovers), while it loads (near-miss messages, 14999 ms), at the 15000 ms deadline (both addresses); hidden again without a restart: the same replacement; with another restart: replaced again; ready only at the last one's frame-ready. The same however the restart was met: before the first page was ever shown, found starting on show, polled state by state, missed between two polls; and through Refresh and a language switch before the replacement loaded |
+| RESTART-EP-01 | EP (state found on show) | starting, stopping, stopped, failed: its state, code and Retry link, no iframe; ready → one new frame. Stopping seen before the hide, ready on show: one new frame |
+| RESTART-BVA-01 | BVA (cadence) | hidden for 60 intervals with a restart: no status and no admit request; on show one read at once, none at 999 ms, one at 1000 ms and per interval, never two in flight, also behind a slow answer; a window opened in a hidden page asks nothing before the first show |
+| RESTART-ST-03 | ST | visible throughout: 30 steady polls change nothing (both addresses); a restart between two polls (other port, same port, hosted URL) is replaced at the next poll; a restart whose states the polls see gives one new frame (current and older locator); first open, Refresh and language switch keep the tag ready, also Refresh after a recovery |
+| RESTART-EP-02 | EP (the id is unknown) | an older locator: a restart while hidden changes nothing, no admission loop, ready again; the id null for a while, then the same id: the same iframe; null, then another id: replaced once |
+| RESTART-EP-03 | EP | GET child/status: exactly `ok, status, target, generation`, the locator's id while ready, null in every other state and for an older locator, another id after each restart; no port, URL, ticket or entry key in the answer |
+
+Not decided by the requirements, so not asserted: the tag over an older locator while a frame loads after a restart whose states
+the page saw; what the window draws in place of the old iframe while the replacement is admitted.
+
 Retired: HOSTED-PAGE-LOOPBACK (the browser half has no loopback list since the single sidebar URL); remote-page-cases.mjs (REMOTE-EP-01…05, REMOTE-DT-01, REMOTE-FR-01, REMOTE-ST-01: the removed setting).

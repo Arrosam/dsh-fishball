@@ -3,13 +3,19 @@
  * lifecycle transitions as the locator reports them (HOST-UC-06 A1, HOST-ST-01 rows 4–9), the
  * loopback hostnames it serves (UIM-EP-02; Q5 = A), and `agentEntry()` (contract C, 2026-11-21:
  * the entry key of the hosted entry the child holds now, newest recorded, null before any).
- * Real locator + hosted-token rules over fakes (worlds.mjs hostedWorld).
+ * `generation()` (2026-12-22: a page that was hidden during a restart must tell the launches apart, also
+ * on a fixed Fishball port): the id of the launch that is ready now, null in every other state.
+ * Real locator + hosted-token rules over fakes (worlds.mjs hostedWorld); the GENERATION rows also over
+ * the real native runtime with a stand-in child (exposure/ready-child.mjs) and the real host row.
  */
 import assert from 'node:assert/strict'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { drain, settle } from '@dsh-instance/test-helpers/wait'
-import { FIXTURE, HOSTNAME, K3, TICKET } from './constants.mjs'
-import { hostedWorld, load, recordFile } from './worlds.mjs'
+import { freePort } from '../exposure/ports.mjs'
+import { readyChildWorld } from '../exposure/ready-child.mjs'
+import { FIXTURE, HEX64, HOSTNAME, K3, ROUTE, TICKET } from './constants.mjs'
+import { rowWorld } from './row-world.mjs'
+import { homeOf, hostedWorld, load, recordFile } from './worlds.mjs'
 
 const entry = (n) => FIXTURE.entryPrefix + n
 const codeOf = (outcome) => outcome?.error?.code
@@ -216,5 +222,86 @@ eachSdk((sdk) => {
     assert.equal(w.locator.agentEntry(), entry(1))
     const { openHostedRecord } = await load(sdk, 'record')
     assert.equal((await openHostedRecord(recordFile(w.mainHome))).entries().at(-1), entry(1))
+  })
+
+  // ============================================================ GENERATION (K3 generation)
+  const { ready, ...notReady } = K3.state
+  const isId = (value) => typeof value === 'string' && value !== ''
+  /** `member()` of the locator or the runtime; an older one without it fails here by name, not as a TypeError. */
+  const idOf = (owner, member) => { assert.equal(typeof owner[member], 'function', member + '() is missing'); return owner[member]() }
+  const generationOf = (locator) => idOf(locator, 'generation')
+  const move = (w, state) => w.lifecycle.set({ state, code: null })
+  for (const state of Object.values(notReady)) {
+    caseTest(sdk, 'GENERATION', state, `a child that is ${state} (never ready before) → null, although a launch may be attached already`, async (t) => {
+      const w = await hostedWorld(t, sdk, { lifecycle: { state, code: null } })
+      assert.equal(generationOf(w.locator), null)
+    })
+  }
+  caseTest(sdk, 'GENERATION', ready, 'a ready child → its launch\'s id, a non-empty string, the same at each read and after onChange without a restart', async (t) => {
+    const w = await hostedWorld(t, sdk)
+    let seen = 0
+    w.locator.onChange(() => { seen += 1 })
+    const id = generationOf(w.locator)
+    assert.ok(isId(id), 'generation: ' + JSON.stringify(id))
+    assert.equal(id, w.lifecycle.generation())
+    assert.equal(generationOf(w.locator), id)
+    await w.hosted.firstStart()
+    move(w, ready)
+    assert.ok(seen > 0, 'fixture: no change was announced')
+    assert.equal(generationOf(w.locator), id, 'the id changed without a restart')
+  })
+  for (const [part, path] of [['ST restart', [notReady.stopping, notReady.stopped, notReady.starting]], ['ST crash, Retry', [notReady.failed, notReady.starting]]]) {
+    caseTest(sdk, 'GENERATION', part, `ready → ${path.join(' → ')} → ready on the same port: null at every step between, then another id`, async (t) => {
+      const w = await hostedWorld(t, sdk)
+      const [origin, before] = [w.locator.origin(HOSTNAME.ipv4), generationOf(w.locator)]
+      for (const state of path) {
+        move(w, state)
+        assert.equal(generationOf(w.locator), null, state)
+      }
+      move(w, ready)
+      assert.equal(w.locator.origin(HOSTNAME.ipv4), origin, 'fixture: the port changed')
+      assert.ok(isId(generationOf(w.locator)))
+      assert.notEqual(generationOf(w.locator), before)
+    })
+  }
+  caseTest(sdk, 'GENERATION', 'runtime', 'the real runtime on a fixed port: childGeneration() is undefined with no child, the launch\'s own id (its channels\' instanceId) while attached, another after a restart; it holds no port, origin, ticket or secret', async (t) => {
+    const port = await freePort()
+    const { runtime } = await readyChildWorld(t, sdk, { childPort: () => port })
+    const announced = []
+    runtime.onCredentialTransport((_wire, { instanceId }) => announced.push(instanceId))
+    assert.equal(idOf(runtime, 'childGeneration'), undefined, 'before the first start')
+    const seen = []
+    for (let start = 0; start < 2; start++) {
+      await runtime.start()
+      const [id, origin] = [idOf(runtime, 'childGeneration'), runtime.childOrigin()]
+      assert.ok(isId(id), 'generation: ' + JSON.stringify(id))
+      assert.equal(id, announced.at(-1))
+      const ticket = await runtime.mintTicket({ audience: new URL(origin).host, view: K3.views[0], lang: K3.langs[0] })
+      for (const secret of [String(port), origin, ticket]) assert.equal(id.includes(secret), false, 'the id names the child\'s address or a credential')
+      assert.doesNotMatch(id, HEX64, 'the id has the shape of a lifecycle secret or admission key')
+      seen.push(id)
+      await runtime.stop()
+      assert.equal(idOf(runtime, 'childGeneration'), undefined, 'after the stop')
+    }
+    assert.notEqual(seen[1], seen[0])
+  })
+  caseTest(sdk, 'GENERATION', 'host row', 'the service a host row provides: null until ready, one id per launch through every change it announces; a restart and a crash with Retry each give another', async (t) => {
+    const w = await rowWorld(t, sdk, { home: homeOf(t, 'canonical').home })
+    await w.apply()
+    const locator = w.locator()
+    assert.equal(generationOf(locator), null, 'before the first start')
+    const seen = []
+    locator.onChange(() => seen.push([locator.status().state, generationOf(locator)]))
+    const launched = async (starts) => { await w.until(() => w.ctl.calls.start === starts && w.status().state === ready); await drain() }
+    w.fireReady()
+    await launched(1)
+    await w.call('POST', ROUTE.restart, { body: {} })
+    await launched(2)
+    w.ctl.instances[0].options.onExit()
+    assert.equal(w.status().state, notReady.failed)
+    await locator.retry()
+    await launched(3)
+    for (const [state, id] of seen) assert.equal(state === ready ? isId(id) : id === null, true, `${state}: ${JSON.stringify(id)}`)
+    assert.equal(new Set(seen.filter(([state]) => state === ready).map(([, id]) => id)).size, w.ctl.calls.start, 'one id per launch: ' + JSON.stringify(seen))
   })
 })
