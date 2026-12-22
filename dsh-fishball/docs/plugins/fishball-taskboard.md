@@ -1139,7 +1139,9 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
 The right-sidebar **Task board** tab and its header entry appear only on the Fishball manager's
 conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
-board belongs to Fishball and shows no data. **The board has no task editing UI**: there is no task
+board belongs to Fishball and shows no data. An open tab's label follows a language switch in place, through DSH's
+tab title seat (`sidebar.right.pane.tab.title`): DSH keeps a tab type's own title as it read when the tab was opened.
+**The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
 Approve, Reopen, Send back), the Watch Pause/Resume routes and the owner-only Project routes (icon,

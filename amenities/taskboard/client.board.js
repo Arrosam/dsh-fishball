@@ -557,6 +557,15 @@ window.__ModuleLoader__.load({
         })
       }
 
+      /**
+       * The open tab's label in the language of now: DSH keeps the tab type's own `title` as it read when the tab was opened,
+       * and only this seat's text is live. Text alone, as DSH draws the kept title, so nothing but the words changes.
+       */
+      const makeTabTitle = (ctx, t) => function TaskboardTabTitle() {
+        useLanguage(ctx)
+        return t('title')
+      }
+
       /** Nothing on screen: the session `mounted` reads where DSH offers none. */
       const OFF_SCREEN = Object.freeze({ subscribe: () => () => {}, getSnapshot: () => undefined })
       /**
@@ -683,6 +692,7 @@ window.__ModuleLoader__.load({
         // Each slot entry: its registration and the maker of the component it draws (made at each injection).
         const slot = (name, registration, make, label) => ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, locale: BOARD.locale, ...registration }, make())), BOARD.name + ': ' + label)
         slot(BOARD.tabSlot, { key: BOARD.name }, () => makeTab(ctx, feed, t, arrivals), 'tab body')
+        slot(BOARD.tabTitleSlot, { key: BOARD.name }, () => makeTabTitle(ctx, t), 'tab title')
         slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, () => makeHeaderEntry(ctx, feed, t, arrivals, showBoard), 'header entry')
       }
       return { apply }

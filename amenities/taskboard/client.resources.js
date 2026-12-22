@@ -140,6 +140,7 @@ window.__ModuleLoader__.load({
         }),
         header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard', order: 92 }),
         tabSlot: 'sidebar.right.pane.tab',
+        tabTitleSlot: 'sidebar.right.pane.tab.title',
         guide: Object.freeze({ id: 'board', order: 60 }),
         tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
         button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
