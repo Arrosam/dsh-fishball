@@ -13,7 +13,8 @@ import { row, worldFor } from './world.mjs'
 const SAYS = Object.freeze([
   ['names approvals', /\bapprov(?:al|e|ing)/i],
   ['says only', /\bonly\b/i],
-  ['names the plain question card', /\b(?:plain|ordinary|normal)\b/i],
+  // The plain question card by name, or as every question that is no approval.
+  ['names the plain question card', /\b(?:plain|ordinary|normal|(?:any|every) other)\b/i],
   ['says the option goes alone there', /\balone\b|\bby itself\b|\bon its own\b|\bwithout (?:a |any |the )?(?:note|text)\b/i],
 ])
 for (const [role, toolOf] of [
