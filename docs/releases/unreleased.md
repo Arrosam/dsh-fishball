@@ -32,6 +32,8 @@ released, and update the links to this file.
 
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
   existing tasks get no session.
+- **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
+  main chat for a Default task) is told once and decides whether to start it again or ask you.
 - **Task sessions lead the work and approve it.** They allow low-risk, reversible requests that serve the task's goal on
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.

@@ -3,16 +3,19 @@
  * is journaled in the board document in the same commit as its cards: the host request identity, each item's
  * batch position, the card it created, the Session id reserved for it (deterministic from request + position)
  * and the brief snapshot with its message id. The handoff then runs core's reentrant `taskSessions.ensure` per
- * item; recovery and an idempotent replay of the same request retry only incomplete items, so progress is
+ * item; recovery and an idempotent replay of the same request finish only incomplete items (recovery none recorded as failed), so progress is
  * always read from the board journal, core's actual Session store and the Session's own history, never from a
  * memory flag or by comparing titles or brief bodies. Cards are handed off independently: one failure never
- * holds back another, and a failed item stays journaled for the next retry.
+ * holds back another, and a failed item stays journaled until its manager starts it again.
  */
+import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { LIMITS } from './constants/persistence.js'
+import { SCHEDULE } from './constants/scheduling.js'
 import { pendingHook } from './blocks.js'
 import { isClosed, isWatching } from './constants/statuses.js'
 import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
+import { managerAddress, withNotice } from './tasks.js'
 import { isManagerStopped } from './wake.js'
 
 export const HANDOFF = Object.freeze({
@@ -190,21 +193,43 @@ export function markHandoffProgress(doc, { requestId, position, admitted, at }) 
   return changeItem(doc, requestId, position, (item) => {
     if (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled) return item
     if (admitted) {
-      const { lastError: _lastError, lastErrorAt: _lastErrorAt, ...rest } = item
+      const { lastError: _lastError, lastErrorAt: _lastErrorAt, toldAt: _toldAt, ...rest } = item
       return { ...rest, state: HANDOFF.state.admitted, admittedAt: item.admittedAt ?? at }
     }
     if (item.state === HANDOFF.state.queued && item.lastError === undefined) return item
-    const { lastError: _lastError, lastErrorAt: _lastErrorAt, ...rest } = item
+    const { lastError: _lastError, lastErrorAt: _lastErrorAt, toldAt: _toldAt, ...rest } = item
     return { ...rest, state: HANDOFF.state.queued, queuedAt: item.queuedAt ?? at }
   })
 }
 
-/** Keep a failed attempt's code for the next retry; it never moves an admitted or cancelled item back. */
+/**
+ * Whether an item's start is recorded as failed (`lastError`), whatever its state. An interrupted one is not, and only
+ * that is finished by recovery: a failure waits for its manager's next start (owner, 2026-12-22, as for Projects).
+ */
+export const isStartFailed = (item) => item.lastError !== undefined
+
+/** Record a failed attempt's code; it never moves an admitted or cancelled item back. */
 export function markHandoffError(doc, { requestId, position, code, at }) {
   return changeItem(doc, requestId, position, (item) => {
     if (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled) return item
     if (item.lastError === code) return item
     return { ...item, lastError: code, lastErrorAt: at }
+  })
+}
+
+/**
+ * Tell the task's manager, once, of its failed start: the notice and the item's `toldAt` are one write, so no restart
+ * tells it again. `answered`: the manager's own call returned the failure, which is the telling. A retry that starts
+ * the Session drops the mark with the error.
+ */
+export function tellStartFailure(doc, { requestId, position, answered = false, at }) {
+  const item = handoffRecordOf(doc, requestId)?.items.find((entry) => entry.position === position)
+  const task = doc.tasks.find((entry) => entry.id === item?.taskId)
+  if (task === undefined || isClosed(task) || item.state === HANDOFF.state.cancelled || !isStartFailed(item) || item.toldAt !== undefined) return doc
+  const marked = changeItem(doc, requestId, position, (entry) => ({ ...entry, toldAt: at }))
+  return answered ? marked : withNotice(marked, {
+    noticeId: [SCHEDULE.notice.failed + requestId, position, item.lastErrorAt].join(SCHEDULE.notice.separator),
+    taskIds: [task.id], wake: true, text: EXCHANGE_TEXT.startFailed(task, item.lastError), ...managerAddress(task),
   })
 }
 
@@ -230,7 +255,7 @@ export function markBriefAdmitted(doc, { taskId, sessionId, messageId, at }) {
       if (item.taskId !== taskId || item.sessionId !== sessionId || item.messageId !== messageId) return item
       if (item.state === HANDOFF.state.admitted || item.state === HANDOFF.state.cancelled) return item
       itemChanged = true; settled = true
-      const { lastError: _lastError, lastErrorAt: _lastErrorAt, ...rest } = item
+      const { lastError: _lastError, lastErrorAt: _lastErrorAt, toldAt: _toldAt, ...rest } = item
       return { ...rest, state: HANDOFF.state.admitted, admittedAt: at }
     })
     return itemChanged ? { ...record, items } : record
@@ -272,7 +297,7 @@ export function createHandoffRunner({ store, instance, board, logger }) {
     try { await board.write(write) } catch (error) { logger?.warn(HANDOFF.log.journalFailed, error?.code ?? error?.name ?? label) }
   }
 
-  async function ensureItem(requestId, item) {
+  async function ensureItem(requestId, item, answered) {
     const key = keyOf(requestId, item.position)
     if (running.has(key)) return running.get(key)
     const work = (async () => {
@@ -294,7 +319,11 @@ export function createHandoffRunner({ store, instance, board, logger }) {
       } catch (error) {
         const code = codeOf(error)
         await journal((doc, at) => {
-          const next = markHandoffError(doc, { requestId, position: item.position, code, at })
+          // Core went away under the start (Fishball stopping, core reloading): interrupted, not failed. Nothing is
+          // written, since recovery finishes an interruption and never a recorded failure.
+          if (instance() == null) return {}
+          const at0 = { requestId, position: item.position, at }
+          const next = tellStartFailure(markHandoffError(doc, { ...at0, code }), { ...at0, answered })
           return next === doc ? {} : { doc: next }
         }, 'error')
         return { ok: false, code }
@@ -304,8 +333,11 @@ export function createHandoffRunner({ store, instance, board, logger }) {
     try { return await work } finally { running.delete(key) }
   }
 
-  /** Retry the incomplete items of one journaled request that are `wanted` (default all), in batch order; admitted/cancelled items are skipped. */
-  async function run(requestId, wanted = () => true) {
+  /**
+   * Run the incomplete items of one journaled request that are `wanted` (default all), in batch order; admitted/cancelled
+   * items are skipped. `answered`: the task's manager gets the result as its own call's answer.
+   */
+  async function run(requestId, wanted = () => true, { answered = false } = {}) {
     const record = handoffRecordOf(store.read(), requestId)
     if (record === undefined) return []
     return Promise.all(record.items.filter(wanted).map(async (item) => {
@@ -319,7 +351,7 @@ export function createHandoffRunner({ store, instance, board, logger }) {
         }, 'cancelled')
         return { ok: false, code: HANDOFF.code.cancelled }
       }
-      return ensureItem(requestId, item)
+      return ensureItem(requestId, item, answered)
     }))
   }
 

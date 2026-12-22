@@ -39,8 +39,7 @@ import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 import {
   HANDOFF, createHandoffRunner, disabledHandoff, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
-  markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs,
-} from './handoff.js'
+  markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs, isStartFailed, tellStartFailure } from './handoff.js'
 
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target', projectField: 'projectId' })
@@ -721,20 +720,34 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const handoffs = pruneHandoffs([...handoffRecords(doc), record])
       return { doc: { ...added.doc, handoffs }, project: added.project, created: added.created, request: record }
     })
-    const results = await handoffs.run(requestId)
+    // A replay finishes what was interrupted; it answers a recorded failure as it stands, without another try.
+    const open = (item) => !isStartFailed(item)
+    const ran = done.request.items.filter(open)
+    const results = await handoffs.run(requestId, open)
     return answer(done, (_card, position) => {
-      const index = done.request.items.findIndex((item) => item.position === position)
-      const result = results[index] ?? { ok: false, code: HANDOFF.code.failed }
-      return result.ok === true ? { ok: true, taskSessionId: done.request.items[index].sessionId } : { ok: false, code: result.code }
+      const item = done.request.items.find((entry) => entry.position === position)
+      if (item !== undefined && !open(item)) return { ok: false, code: item.lastError }
+      const result = results[ran.indexOf(item)] ?? { ok: false, code: HANDOFF.code.failed }
+      return result.ok === true ? { ok: true, taskSessionId: item.sessionId } : { ok: false, code: result.code }
     })
   }
 
-  /** Retry every incomplete journaled handoff (split task S04a): called on attach at cold start and safe any time. */
+  /**
+   * Finish the journaled handoffs an interruption left open (split task S04a): called on attach at cold start and safe any
+   * time. One recorded as failed is never run here (owner, 2026-12-22): its manager is told once and starts it again.
+   */
   async function recoverHandoffs() {
     if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
     // A Session its manager started (task-lead.js) is finished whatever the automatic setting says now.
-    const wanted = splitTaskSessions() ? undefined : (item) => item.onDemand === true
-    const pending = handoffRecords(store.read()).filter((record) => handoffIncomplete(record) && record.items.some(wanted ?? (() => true))).map((record) => record.requestId)
+    const automatic = splitTaskSessions()
+    const wanted = (item) => !isStartFailed(item) && (automatic || item.onDemand === true)
+    const untold = (record) => record.items.filter((item) => isStartFailed(item) && item.toldAt === undefined)
+    if (handoffRecords(store.read()).some((record) => untold(record).length > 0)) {
+      await board.write((doc, at) => ({
+        doc: handoffRecords(doc).reduce((next, record) => untold(record).reduce((told, { position }) => tellStartFailure(told, { requestId: record.requestId, position, at }), next), doc),
+      }))
+    }
+    const pending = handoffRecords(store.read()).filter((record) => handoffIncomplete(record) && record.items.some(wanted)).map((record) => record.requestId)
     return Promise.all(pending.map((requestId) => handoffs.run(requestId, wanted)))
   }
 

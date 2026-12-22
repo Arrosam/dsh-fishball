@@ -10,7 +10,7 @@ import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
 import { LEAD_FAILURE } from './constants/exchanges.js'
 import { openHandoffOf } from './handoff.js'
-import { activeBindings, anyIn, hasTaskSession, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
+import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
 import { buildWatchDetailView } from './watch/read-model-builder.js'
 
@@ -50,7 +50,7 @@ function wakeOf(doc, task, sessions, step) {
  */
 function leadFailureOf(doc, task) {
   if (isClosed(task)) return undefined
-  const code = hasTaskSession(task) ? undefined : openHandoffOf(doc, task.id)?.item.lastError
+  const code = openHandoffOf(doc, task.id)?.item.lastError
   if (code !== undefined) return { kind: LEAD_FAILURE.start, code }
   // While it is stopped the card says that instead: the stop, not the earlier error, is why nothing runs.
   return doc.wakes[task.id]?.failed === undefined || isStopped(doc, task.id) ? undefined : { kind: LEAD_FAILURE.turn }

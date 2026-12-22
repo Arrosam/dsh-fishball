@@ -237,6 +237,7 @@ export async function apply(ctx, config) {
     if (typeof instance.taskPort?.register === 'function') disposers.push(instance.taskPort.register(service.taskPort))
     // S04a: retry card handoffs a restart interrupted (board already committed, bound or briefed partially), in
     // item order per request; core decides every step from actual Session store and history evidence.
+    // Finishes interrupted task-session starts only; a recorded failure is told to its manager, never retried here.
     void service.recoverHandoffs()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })

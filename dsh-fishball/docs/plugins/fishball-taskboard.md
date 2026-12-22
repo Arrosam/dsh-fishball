@@ -318,7 +318,8 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     input, marking the item `queued` (never admitted until the history credential is seen). A replay of
     `taskboard_add` with the same request identity returns the original cards and project and retries only
     incomplete items; a different identity creates a new batch for identical content. On attach after a
-    restart `service.recoverHandoffs()` retries every incomplete journal item; a card closed or gone before
+    restart `service.recoverHandoffs()` finishes the items an interruption left open, never one recorded as failed
+    (`lastError`): that one's manager is told once and starts it again (DESIGN §42.11); a card closed or gone before
     its handoff is `cancelled`. The brief is one text block (`Fishball task <id>: <title>`, then the Goal,
     Acceptance criteria and Background sections, and for a watching card with a nonblank note a
     `Reaction each time its watch fires` section, A01), followed, only when the card stores owner words, by
@@ -327,7 +328,7 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     core's members, `task-session-mismatch` when the reserved id names another task's stored Session or a
     non-ordinary one, `task-brief-undelivered` for a card bound but without its brief, `task-handoff-cancelled`
     for a closed or missing card, `handoff-failed` for a malformed ensure answer or an error without a code);
-    a failed handoff leaves its card created and journaled for retry. `revision` is the board's after the
+    a failed handoff leaves its card created and journaled until its manager starts it again. `revision` is the board's after the
     handoffs' binds. Core also holds that task Session's wake lane (`brief-pending`) and puts the brief ahead
     of any later or restored input until the admitted history credential clears it; S04's one-shot `create`
     remains the fallback when core has no `reserve`/`ensure`.
