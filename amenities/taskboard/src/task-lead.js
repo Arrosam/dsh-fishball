@@ -13,7 +13,7 @@ import { CODE } from './constants/transitions.js'
 import { taskInScope } from './board.js'
 import { managerResumed, managerStopped, newId } from './board-context.js'
 import { controlSession, stopTaskSession } from './close.js'
-import { gaveUp, turnFailed } from './failures.js'
+import { gaveUp, triedAgain, turnFailed } from './failures.js'
 import { answerRequest, askManager, checkNotOwnerStopped, escalateRequest, sendMessage } from './exchanges.js'
 import { HANDOFF, handoffRecords, isStartFailed, markOnDemand, newHandoffRequest, openHandoffOf, pruneHandoffs } from './handoff.js'
 import { actionArgs, refusal } from './input.js'
@@ -86,7 +86,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       }
       // Only this task's own item: its batch mates may have failed, been closed or moved to another manager. A start asked
       // for again also lifts a stop that met the earlier, unfinished one.
-      if (pending !== undefined) return { doc: markOnDemand(managerResumed(doc, taskId), pending, task), requestId: pending.requestId }
+      if (pending !== undefined) return { doc: markOnDemand(triedAgain(managerResumed(doc, taskId), taskId), pending, task), requestId: pending.requestId }
       const requestId = newId(ID.handoffRequest)
       const reserved = instance()?.[HANDOFF.member]?.reserve?.({ requestId, position: 0 })
       if (typeof reserved?.sessionId !== 'string' || reserved.sessionId === '') return { code: HANDOFF.code.unavailable }

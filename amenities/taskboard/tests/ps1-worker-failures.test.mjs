@@ -132,21 +132,90 @@ for (const [label, second] of Object.entries(SECOND)) for (const read of [false,
   })
 }
 
-test('G2b without a give-up each abnormal end is a failure of its own: it replaces an unread older notice, so the manager reads the newest once; one after a read notice is told again', async (t) => {
+/** T1.own's session ends a turn with an error; code undefined: core knew none. */
+const failsWith = (w, errorCode, id = T1.own) => w.taskTurn(id, O.interrupted, undefined, errorCode === undefined ? {} : { errorCode })
+/** How often manager reads a failure notice of T1.own from now on. */
+const told = async (w, manager = P.own) => (await reads(w, manager, T1.own, 3)).length
+
+for (const code of [CODE, undefined]) for (const read of [true, false]) {
+  test('G2b the same failure again (' + (code ?? 'no code') + ') is no new notice while nobody tried anew, its first one ' + (read ? 'read' : 'unread') + ': more abnormal turns, a worker\'s events, a restart and a move add none', async (t) => {
+    let w = await led(t)
+    await w.worker(T1.own, WORKER, 'idle')
+    await failsWith(w, code)
+    let count = read ? await told(w) : 0
+    if (read) assert.equal(count, 1, 'told at first')
+    for (let i = 0; i < 2; i += 1) await failsWith(w, code)
+    await w.setWorker(WORKER, 'running')
+    await w.setWorker(WORKER, 'idle')
+    await failsWith(w, code)
+    // An unread notice waits in core's durable queue, which this fake loses at a restart: read it first.
+    count += await told(w)
+    assert.equal(count, 1, 'one in all')
+    w = await world(t, { doc: w.doc() })
+    await failsWith(w, code)
+    assert.equal(await told(w), 0, 'after a restart')
+    accepted(await move(w, T1.own, P.own, P.sib))
+    await failsWith(w, code)
+    assert.deepEqual([await told(w, P.sib), await told(w)], [0, 0], 'after a move')
+    assert.deepEqual(await failureOf(w, T1.own, P.sib), { kind: 'turn', ...(code === undefined ? {} : { code }) }, 'still shown')
+  })
+}
+
+test('G2b the same failure repeated and then moved before it was read reaches the new manager once, however often it repeats there', async (t) => {
   const w = await led(t)
-  const end = (id, errorCode) => w.taskTurn(id, O.interrupted, undefined, { errorCode })
-  await end(T1.own, 'FBTEST_FIRST')
-  await end(T1.own, 'FBTEST_SECOND')
+  for (let i = 0; i < 2; i += 1) await failsWith(w, CODE)
+  accepted(await move(w, T1.own, P.own, P.sib))
+  await failsWith(w, CODE)
+  assert.deepEqual([await told(w, P.sib), await told(w)], [1, 0])
+})
+
+test('G2e another error code is a new failure: told again after a read notice, and in place of an unread one', async (t) => {
+  const w = await led(t)
+  await failsWith(w, 'FBTEST_FIRST')
+  await failsWith(w, 'FBTEST_SECOND')
   const [newest, ...more] = await reads(w, P.own, T1.own, 3)
   assert.equal(more.length, 0, json(more.map((r) => r.text)))
   assert.deepEqual([newest.text.includes('FBTEST_SECOND'), newest.text.includes('FBTEST_FIRST')], [true, false], newest.text)
-  await end(T1.own, 'FBTEST_THIRD')
+  await failsWith(w, 'FBTEST_THIRD')
   assert.equal(withWords(await reads(w, P.own, T1.own, 3), 'FBTEST_THIRD').length, 1)
-  for (let i = 0; i < 4; i += 1) await w.taskTurn(T1.own2)
-  await end(T1.own2, 'FBTEST_AFTER')
-  const after = await reads(w, P.own, T1.own2, 3)
-  assert.deepEqual([after.length, after[0]?.text.includes('FBTEST_AFTER')], [1, true], 'it replaces the unread notice of the reminders')
+  await failsWith(w, undefined)
+  assert.equal(await told(w), 1, 'from a code to none')
 })
+
+test('G2e an abnormal end after the notice of three reminders in vain is another failure, in place of that notice while it is unread', async (t) => {
+  const w = await led(t)
+  for (let i = 0; i < 4; i += 1) await w.taskTurn(T1.own)
+  await failsWith(w, CODE)
+  const got = await reads(w, P.own, T1.own, 3)
+  assert.deepEqual([got.length, got[0]?.text.includes(CODE)], [1, true])
+})
+
+/** What makes the same error a new failure. */
+const ANEW = Object.freeze({
+  'a completed turn': (w) => w.taskTurn(T1.own),
+  'the manager\'s message': (w) => w.act(P.own, A.message, { taskId: T1.own, text: next('again') }),
+  'the manager\'s answer': async (w, at) => w.act(P.own, A.answer, { taskId: T1.own, requestId: at.id, text: next('answer') }),
+  'the manager\'s start': (w) => w.act(P.own, A.start, { taskId: T1.own }),
+  'the manager\'s append': (w) => w.manage(P.own, TB2A.tool.append, { id: T1.own, text: next('addition') }),
+  'a manager update of the task': (w) => w.manage(P.own, W1.update, { id: T1.own, note: next('note') }),
+  'the owner\'s words in its session': (w) => w.ownerSays(T1.own),
+})
+for (const [label, anew] of Object.entries(ANEW)) for (const restart of [false, true]) {
+  test('G2f after ' + label + (restart ? ' and a restart' : '') + ' the same error is a new failure told once, and repeated again it is not', async (t) => {
+    let w = await led(t)
+    const at = label.endsWith('answer') ? await w.ask(T1.own) : {}
+    await failsWith(w, CODE)
+    assert.equal(await told(w), 1, 'precondition: read')
+    const out = await anew(w, at)
+    if (out && 'ok' in out) accepted(out, label)
+    await w.settle(12)
+    if (restart) w = await world(t, { doc: w.doc() })
+    await failsWith(w, CODE)
+    assert.equal(await told(w), 1, 'told anew')
+    await failsWith(w, CODE)
+    assert.equal(await told(w), 0, 'the repeat')
+  })
+}
 
 test('G2d a completed turn does not end the incident of three reminders in vain: its unread notice still reaches the manager, once', async (t) => {
   const w = await led(t)

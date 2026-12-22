@@ -2,7 +2,7 @@
  * A task's incident: why nobody leads it any more, as one record (`wakes[taskId].failed`) and one waking notice to its
  * manager (its Project session; main for Default). Every cause goes through here, so a give-up, the end of its turn, a
  * failed start and reminders in vain never tell the same thing twice, and a move hands an unread notice on.
- * The record is `{noticeId, projectId, cause, code?, reason?, progress?, told?}`; `told`: the manager took the notice in.
+ * The record is `{noticeId, projectId, cause, code?, reason?, progress?, told?, tried?}`; `told`: the manager took the notice in.
  */
 import { EXCHANGE_TEXT, TASK_ACTION } from './constants/exchanges.js'
 import { FAILURE } from './constants/failures.js'
@@ -32,12 +32,21 @@ export function failureText(doc, task) {
 }
 
 /**
+ * Whether a turn that failed again is the failure the manager was already told of: the same error, and nobody tried anew
+ * since (`triedAgain`). Every event of a worker starts a turn, so a used-up quota would otherwise tell it again and again.
+ */
+const sameFailure = (standing, incident) => incident.cause === CAUSE.turn && standing.cause === CAUSE.turn && standing.code === incident.code && standing.tried !== true
+/** Its manager or the owner let the Session try again: another failure after that is news. */
+export const triedAgain = (doc, taskId) => (incidentOf(doc, taskId) === undefined ? doc
+  : withTaskWake(doc, taskId, (record) => ({ ...record, failed: { ...record.failed, tried: true } })))
+
+/**
  * Records `incident` (`{cause, ...}`) of `task` and tells its manager once. A give-up stands until it is dealt with
  * (`handled`): what fails after it is the same matter. An older notice still unread is replaced, not added to.
  */
 export function tellFailure(doc, task, noticeId, incident) {
   const standing = incidentOf(doc, task.id)
-  if (standing?.cause === CAUSE.giveUp && standing.projectId === task.project_id) return doc
+  if (standing?.projectId === task.project_id && (standing.cause === CAUSE.giveUp || sameFailure(standing, incident))) return doc
   const facts = Object.fromEntries(Object.entries(doc.facts ?? {}).filter(([, fact]) => fact.failure === undefined || !fact.taskIds?.includes(task.id)))
   const marked = withTaskWake({ ...doc, facts }, task.id, (record) => ({ ...record, failed: { ...incident, noticeId, projectId: task.project_id } }))
   return { ...marked, facts: { ...marked.facts, [noticeId]: { noticeId, taskIds: [task.id], wake: true, failure: incident.cause, text: failureText(marked, task), ...managerAddress(task) } } }
@@ -61,7 +70,7 @@ export const failureOver = (doc, taskId, causes) => (incidentOf(doc, taskId) ===
 /** The Session completed a turn, so it leads again; what it said by giving up or by not acting still stands. */
 export const turnCompleted = (doc, taskId) => failureOver(doc, taskId, [CAUSE.start, CAUSE.turn, CAUSE.closing])
 /** Somebody dealt with the task: its manager, the owner, or the Session itself going on. Reminders are normal again. */
-export const handled = (doc, taskId) => failureOver(doc, taskId, [CAUSE.giveUp, CAUSE.unhandled])
+export const handled = (doc, taskId) => triedAgain(failureOver(doc, taskId, [CAUSE.giveUp, CAUSE.unhandled]), taskId)
 
 /**
  * The Session `author` gives up its own task (owner, 2026-12-23): recorded and told at once; the card's status, steps and

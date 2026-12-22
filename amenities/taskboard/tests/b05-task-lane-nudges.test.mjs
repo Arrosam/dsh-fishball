@@ -341,7 +341,7 @@ test('B05-4 (DT sessionId × outcome): a turn end reported for A whose sessionId
 })
 
 for (const outcome of [B05.outcome.interrupted, B05.outcome.teardown]) {
-  test('B05-4 (EP outcome ' + outcome + ', repeated): A\'s own turn ends with outcome ' + outcome + ' give no follow-up and no stop, and ' + (outcome === B05.outcome.interrupted ? 'tell only its manager, once each (PS1-WORKER, 2026-12-22)' : 'no notification anywhere') + '; a later completed turn end still nudges', async (t) => {
+  test('B05-4 (EP outcome ' + outcome + ', repeated): A\'s own turn ends with outcome ' + outcome + ' give no follow-up and no stop, and ' + (outcome === B05.outcome.interrupted ? 'tell only its manager, once for the same failure (the owner, 2026-12-23)' : 'no notification anywhere') + '; a later completed turn end still nudges', async (t) => {
     const w = await b05World(t)
     const a = await toldTask(w, 'A ' + outcome)
     await w.taskTurn(a)
@@ -350,8 +350,8 @@ for (const outcome of [B05.outcome.interrupted, B05.outcome.teardown]) {
     for (let i = 0; i < DATA.repeats; i += 1) await w.taskTurn(a, { outcome })
     const s = w.since(m)
     assert.deepEqual(s.lanes, [], outcome + ' turn ends: nothing on a task lane: ' + show(s))
-    assert.equal(s.mainEvents.length, outcome === B05.outcome.interrupted ? DATA.repeats : 0, outcome + ' turn ends: what the manager hears: ' + show(s))
-    assert.ok(s.mainAbout(a).length === s.mainEvents.length && s.mainEvents.every((e) => e.wake === true), 'each names A and wakes: ' + show(s))
+    assert.equal(s.mainEvents.length, outcome === B05.outcome.interrupted ? 1 : 0, outcome + ' turn ends: what the manager hears: ' + show(s))
+    assert.ok(s.mainAbout(a).length === s.mainEvents.length && s.mainEvents.every((e) => e.wake === true), 'it names A and wakes: ' + show(s))
     for (const item of pending) assert.equal(w.core.view.isCurrent(item), true, outcome + ' stops nothing: ' + json(item))
     assert.notEqual((await w.card(a)).wake?.state, B05.pausedState, 'A\'s card is not paused')
     const m2 = w.mark()
