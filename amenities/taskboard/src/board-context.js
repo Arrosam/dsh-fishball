@@ -139,8 +139,12 @@ const withoutFailure = (doc, taskId) => withTaskWake(doc, taskId, ({ failed: _to
 export const ownerLifted = (doc, taskId) => (isOwnerStopped(doc, taskId) ? withoutTaskStop(doc, taskId) : doc)
 /** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05); L08 also uses it for a verified reopen. */
 export function taskResumed(doc, taskId, sessionId) {
-  if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
-  return { doc: withoutTaskStop(doc, taskId) }
+  const task = boundTask(doc, taskId, sessionId)
+  if (!task) return {}
+  // The owner's words are new input: what the task was reminded of in vain before them no longer counts (stall.js).
+  const heard = taskUnits(task).reduce((next, { id }) => (next.wakes[id]?.stall === undefined ? next : withTaskWake(next, id, ({ stall: _before, ...record }) => record)), doc)
+  const next = isStopped(heard, taskId) ? withoutTaskStop(heard, taskId) : heard
+  return next === doc ? {} : { doc: next }
 }
 
 /**
@@ -765,6 +769,8 @@ function settleFact(doc, record, outcome, at) {
         // FIX-WAKELOOP: what the task looked like when this wake was admitted, judged at its lane's turn end (stall.js).
         const admittedTask = next.tasks.find((task) => task.id === taskId)
         if (admittedTask) rest.admittedMark = (toTaskOnly(current) ? leadMark : handlingMark)(next, admittedTask)
+        // The manager's words are no reminder: the turn that reads them is not judged as one.
+        if (ref.exchangeId !== undefined || ref.additionId !== undefined) rest.judgedSeq = seq
         if (ref.turn && rest.owner) rest.owner = { ...rest.owner, nextRepeat: (rest.owner.nextRepeat ?? FACT.firstRepeat) + 1 }
       }
       next = { ...next, wakes: { ...next.wakes, [id]: rest } }

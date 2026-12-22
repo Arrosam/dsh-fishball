@@ -450,8 +450,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     feedbackAnswered: portMethod(feedbackAnswered),
     /** The owner sent that task's Session the answers to its cards: whatever Stop holds it is lifted, as their message there does (index.js onResume). */
     ownerContinued: portMethod(async ({ taskId, sessionId }) => {
-      const resumed = taskResumed(store.read(), taskId, sessionId).doc !== undefined
-      if (resumed) await board.write((doc) => taskResumed(doc, taskId, sessionId))
+      const resumed = isStopped(store.read(), taskId)
+      await board.write((doc) => taskResumed(doc, taskId, sessionId))
       return { ok: true, resumed }
     }),
     /**

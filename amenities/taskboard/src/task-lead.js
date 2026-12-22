@@ -77,7 +77,12 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.
       // So is one whose first turn failed before its brief was taken in (an unavailable model): the brief goes again.
       const unbriefed = pending !== undefined && doc.wakes[taskId]?.failed !== undefined
-      if (hasTaskSession(task) && !(pending !== undefined && isStartFailed(pending.item)) && !unbriefed) return { sessionId: task.taskSessionId }
+      if (hasTaskSession(task) && !(pending !== undefined && isStartFailed(pending.item)) && !unbriefed) {
+        const led = { sessionId: task.taskSessionId, started: false }
+        if (doc.wakes[taskId]?.failed === undefined) return led
+        // It has its brief, but its last turn ended with an error: starting it again is telling it to go on.
+        return { ...led, started: true, doc: sendMessage(doc, task, { text: EXCHANGE_TEXT.restarted }, at, newId).doc }
+      }
       // Only this task's own item: its batch mates may have failed, been closed or moved to another manager. A start asked
       // for again also lifts a stop that met the earlier, unfinished one.
       if (pending !== undefined) return { doc: markOnDemand(managerResumed(doc, taskId), pending, task), requestId: pending.requestId }
@@ -89,7 +94,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       return { doc: markOnDemand(journaled, { requestId, item: request.items[0] }, task), requestId }
     })
     if (done.code !== undefined) return unstarted(done.code)
-    if (done.requestId === undefined) return answered(done, taskId, { session: { sessionId: done.sessionId, started: false } })
+    if (done.requestId === undefined) return answered(done, taskId, { session: { sessionId: done.sessionId, started: done.started } })
     const [result] = await handoffs.run(done.requestId, (item) => item.taskId === taskId, { answered: true })
     if (result?.ok !== true) return unstarted(result?.code ?? HANDOFF.code.failed)
     return answered(done, taskId, { session: { sessionId: result.taskSessionId, started: true } })
