@@ -256,7 +256,7 @@ window.__ModuleLoader__.load({
       /** A titled block of a screen. */
       const Section = ({ title, extra, children }) => h('section', { className: S.section, ...extra }, h('h3', { className: S.subheading }, title), children)
       /** The smiling fish of Fishball's onboarding welcome (BOARD.fish). */
-      const Fish = ({ size } = {}) => h('svg', { className: size ? undefined : S.fish, width: size, height: size, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
+      const Fish = ({ size }) => h('svg', { width: size, height: size, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
         h('path', { d: BOARD.fish.body, fill: BOARD.fish.fill }), h('path', { d: BOARD.fish.smileEye, fill: BOARD.accent.fishball }))
 
       const codePoints = (text) => [...text].length

@@ -91,6 +91,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   and process output never replace it, and the card shows it even without a note. The report is its
   own button (split task U13): it looks up the task's current session binding by task id and opens
   that task session directly, never quoting the card and never falling back to another task or main.
+- **Next steps**: when Home's last open task closes, the model main runs on is asked once, without a session or
+  tools, for up to two next steps; pressing one quotes it into main's composer and sends nothing (contract §4
+  Next steps).
 - **Host-enforced statuses**: attaching a session only records the binding; a running attached
   session forces and holds a work task `in_progress`; an attached session waiting for the owner (a question,
   plan review or permission) holds the task `blocked` ("Waiting for you") until the wait ends, then

@@ -1182,7 +1182,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   of the zone) lists that zone alone as a numeral lists its status: one control, pressed while its group is
   listed, released by a second press or × (the owner, 2026-12-06). The global procedures open from the band's Procedures button.
   On Home a task is a two-line row, never a card: its title quotes it, and its Project path opens that
-  Project. With no open task, Home shows the smiling fish and "Well done, board clean".
+  Project. With no open task (and no status listed), Home shows **Next steps** above the Projects.
 - **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /
   current; a path deeper than Home plus three levels folds its middle into "…") and the summary
   ("Project + subprojects", "<n> tasks · <m> unfinished", the stacked bar and the open counts; a
@@ -1312,6 +1312,12 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
 - **Reads** check every pick again: one whose source changed, went or was archived is left out and not replaced. `phase` is
   `active` (nothing to show: a task is open, or the archive cannot be read), `loading`, `ready`, `none` or `failed`. Suggestions never
   enter the board view, `taskboard_read`, a Project tool or a prompt; a changed record only publishes a fresh board frame.
+- **On Home** the section "Next steps" shows up to two whole-row buttons (source label, title, quote mark; a long title wraps) or
+  one line: "Generating suggestions…", "No suggestions", "Couldn’t generate suggestions". It has no fish, retry or explanation,
+  and only Default's Home on main shows it. The page reads it again with every board frame. Pressing one reads once more and, if
+  the round and its source still stand, quotes `{"suggestion", "source":{kind, id, name?}}` into main's composer through
+  `insertQuote`: no preview or confirmation, the draft stays, nothing is sent, no task or session is made. Otherwise the
+  suggestion stays where it is and the quote refusal line shows. Hover follows docs/project-icon.md.
 - **Language:** the one main's page last reported (`lang`), until DSH's language setting changes; without one, that setting.
 
 ### Routes (owner-only `connection.fetch`; only `suggestions` takes a session)

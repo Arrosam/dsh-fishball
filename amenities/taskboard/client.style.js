@@ -115,7 +115,7 @@ window.__ModuleLoader__.load({
         ...toneRules([HOOK.projectState], PROJECT_TONE),
         ...toneRules([HOOK.watchTone], WATCH_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.archivedToggle, S.watchRunLink].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.archivedToggle, S.watchRunLink, S.suggestion].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -145,8 +145,6 @@ window.__ModuleLoader__.load({
         `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
         `.${S.scope} strong,.${S.sectionBar} h3{font:var(--dsw-font-xs-strong-13)}`,
         `:is(.${S.scope} small,.${S.tally},.${S.reveal}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
-        `.${S.clean}{display:flex;align-items:center;gap:10px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13)}`,
-        `.${S.fish}{flex:none;width:${BOARD.fishPx}px;height:${BOARD.fishPx}px}`,
         `.${S.list}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
         `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
         // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
@@ -343,6 +341,16 @@ window.__ModuleLoader__.load({
         `.${S.zone}:has(>.${S.zoneHead} .${S.zoneToggle}[aria-pressed="false"]){cursor:pointer}`,
         `.${S.zoneToggle}{display:inline-flex;align-items:center;gap:4px;margin:-2px -6px;padding:2px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:inherit;font:inherit;cursor:pointer}`,
         `.${S.rowState}{flex:none;max-width:${BOARD.rowStateShare};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,
+        // The emptied board's next steps: each is one whole-row quote button in the Home row's frame; its title wraps, never cut.
+        `.${S.suggestion}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-height:36px;padding:6px 8px;text-align:start;overflow-wrap:anywhere;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);background-color:${layer};color:inherit;font:inherit;cursor:pointer}`,
+        `.${S.suggestion}:hover{${hoverTint}}`,
+        `.${S.suggestion} .${S.quoteMark}{color:${accentTextVar}}`,
+        `.${S.source}{flex:none;max-width:32%;box-sizing:border-box;padding:1px 6px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-interactive-bg-hover);font:var(--dsw-font-xxs-strong-12)}`,
+        `.${S.nextStatus}{display:flex;align-items:center;gap:8px;padding-block:4px;color:var(--dsw-alias-label-secondary)}`,
+        `.${S.nextStatus} span{flex:none;display:inline-flex}`,
+        `.${S.failedMark}{color:${errorVar}}`,
+        `@keyframes ${S.spin}{to{rotate:1turn}}`,
+        `.${S.spin}{animation:${S.spin} ${M.spin.ms}ms ${M.spin.easing} infinite}`,
         `.${S.tiles}{display:grid;grid-template-columns:repeat(${BOARD.grid.tiles},minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}`,
         `.${S.tile}{width:100%;height:100%;box-sizing:border-box;display:grid;align-content:start;gap:6px;padding:10px;text-align:start;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:${layer};color:inherit;font:inherit;cursor:pointer}`,
         // A tile's hover face (owner decision on t_c2c8b057): Main's theme colour at 30% mixed into the tile's own background

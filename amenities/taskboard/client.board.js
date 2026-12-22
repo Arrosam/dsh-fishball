@@ -9,14 +9,14 @@ window.__ModuleLoader__.load({
     function part({
       React, h, ui, BOARD, en, zh, S, HOOK, css, list, nonblank, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
       openStatusesOf, statusText, classes, joinText, countLabel, button, iconButton, native, Notice, Empty,
-      Section, Fish, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
+      Section, QuoteGlyph, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
       projectOpenLine, projectStateOf, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
       ProjectSeat, useProjectWrite, ProjectLine, retryStartOutcome,
     }) {
-      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
+      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconLoadingOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
       const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
       /** A task list's counts per status (Home's open counts exclude archived Projects' tasks). */
@@ -144,9 +144,62 @@ window.__ModuleLoader__.load({
           !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
       }
 
+      const PHASE = BOARD.suggestions.phase
+      /** The mark beside a next-steps line: a spinner while the suggestions are made, a warning once they failed. */
+      const NEXT_MARK = Object.freeze({
+        [PHASE.loading]: Object.freeze({ className: S.spin, Icon: IconLoadingOutlineRegular }),
+        [PHASE.failed]: Object.freeze({ className: S.failedMark, Icon: IconWarningOutlineRegular }),
+      })
+      /**
+       * The emptied board's next steps, up to two (docs/design/empty-board-suggestions). The host decides and keeps them; the
+       * page reads again with every board frame. A press reads once more and quotes only what still stands into the
+       * composer, beside whatever draft is there; nothing is sent. A task that opens unmounts this, which ends the press.
+       */
+      function NextSteps({ view, view: { t, language }, board }) {
+        const [answer, setAnswer] = React.useState(undefined)
+        const mounted = React.useRef(null)
+        const pressing = React.useRef(false)
+        const read = async (signal) => {
+          const { status, body } = await request(BOARD.route.suggestions + BOARD.suggestions.query({ sessionId: board.managerSessionId, language }), undefined, signal)
+          return status === BOARD.http.ok && body?.ok === true ? body : undefined
+        }
+        React.useEffect(() => {
+          const abort = new AbortController()
+          mounted.current = abort.signal
+          return () => abort.abort()
+        }, [])
+        React.useEffect(() => {
+          const abort = new AbortController()
+          void read(abort.signal).then((next) => { if (next && !abort.signal.aborted) setAnswer(next) })
+          return () => abort.abort()
+        }, [board, language])
+        const labelOf = ({ kind, name }) => (kind === BOARD.suggestions.memo ? t('memoSource') : name)
+        const press = async (item, { detail, clientX, clientY, currentTarget }) => {
+          if (pressing.current) return
+          pressing.current = true
+          const { current: signal } = mounted
+          const next = await read(signal)
+          pressing.current = false
+          if (signal.aborted) return
+          if (next) setAnswer(next)
+          const standing = next?.epoch === answer.epoch ? list(next.items).find(({ index }) => index === item.index) : undefined
+          // The event is over by now: the tip needs where it happened, copied above.
+          if (standing) view.quoteSuggestion(standing, labelOf(standing.source), { detail, clientX, clientY, currentTarget })
+          else view.refuseQuote()
+        }
+        const phase = answer?.phase
+        if (!Object.hasOwn(PHASE, phase)) return null
+        const mark = NEXT_MARK[phase]
+        return h(Zone, { zone: BOARD.zone.next, title: t('nextSteps') }, phase === PHASE.ready
+          ? h('ul', { className: S.homeList }, list(answer.items).map((item) => h('li', { key: item.index },
+            native({ className: S.suggestion, [HOOK.suggestion]: item.index, onClick: (event) => { void press(item, event) } },
+              h('span', { className: S.source }, labelOf(item.source)), h('span', { className: S.grow }, item.title), h(QuoteGlyph)))))
+          : h('p', { className: S.nextStatus, role: 'status' }, mark ? h('span', { className: mark.className, 'aria-hidden': true }, h(mark.Icon, { size: BOARD.icon })) : null, t(BOARD.vocab.next + phase)))
+      }
+
       /**
        * Home's body: a listed status alone (its numeral's tasks across Projects, with the owner's Approve where it applies); else
-       * the zones (Needs you, Running, Blocked; an empty one left out), the root Projects' tiles, unassigned sessions
+       * the zones (Needs you, Running, Blocked; an empty one left out) or, with no open task, the next steps, the root Projects' tiles, unassigned sessions
        * and memos. The global procedures open from the cockpit's corner.
        */
       function Home({ view, view: { t }, board }) {
@@ -187,7 +240,7 @@ window.__ModuleLoader__.load({
           .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(countsOfRoot.get(b.id)) - openOf(countsOfRoot.get(a.id)) || a.name.localeCompare(b.name))
         const unassigned = list(board.unassigned)
         return [
-          open.length === 0 ? h('div', { key: BOARD.zone.clean, className: S.clean, [HOOK.clean]: true }, h(Fish), h('span', null, t('clean'))) : null,
+          open.length === 0 ? h(NextSteps, { key: BOARD.zone.next, view, board }) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
             h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id) }))),
@@ -352,7 +405,7 @@ window.__ModuleLoader__.load({
           confirm?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
         }, [pending])
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
-        const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
+        const { quote, quoteProject, quoteSuggestion, refuseQuote, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // The procedure screens' location, kept while it is in this board's scope (`inScope`); a deleted Project, or one
@@ -468,7 +521,7 @@ window.__ModuleLoader__.load({
           return undefined
         }
         const view = {
-          t, clock, pending, busy: write.busy, quote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
+          t, clock, language, pending, busy: write.busy, quote, quoteSuggestion, refuseQuote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
           page, readOnly: hereArchived, rootRef: places.scrollport.rootRef, enterProject, entry, defaultProjectId: board.defaultProjectId,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
