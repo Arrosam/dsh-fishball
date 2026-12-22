@@ -221,7 +221,7 @@ export function registerChoiceNoteCases() {
     const w = await answerWorld(t)
     const q = approval({ choiceRequired: true })
     const cardId = await w.ask(q)
-    const message = await w.send([cardOf(cardId, wire(q.id, [LABEL.approve], MARK + 'FBTEST only this once' + MARK))])
+    const message = await w.send([cardOf(cardId, { ...wire(q.id, [LABEL.approve], MARK + 'FBTEST only this once' + MARK), clicked: true })])
     const text = json(message.content)
     assert.ok(text.includes(LABEL.approve) && text.includes('FBTEST only this once'), text)
     assert.equal(text.includes(MARK) || text.includes('\\u2060'), false, 'the mark reached the message: ' + text)
