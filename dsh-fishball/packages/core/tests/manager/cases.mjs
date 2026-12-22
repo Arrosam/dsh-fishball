@@ -281,12 +281,14 @@ export function registerManagerCases() {
     for (const word of PERSONA.absent) assert.equal(system.includes(word), false, word + ' still in the persona')
   })
 
-  // WD-PERSONA (the user's decision, 2026-11-22): what the manager's model reads; the persona text rows are persona.mjs.
-  test(name('WD-PERSONA-SYS-01', 'the manager\'s real model request carries the Watchdog instruction line, naming both Watchdog tools and session_start'), async () => {
+  // WD-PERSONA (the user's decision, 2026-11-22) as changed by C3 (the owner, 2026-12-20: main cannot start sessions): what
+  // the manager's model reads; the persona text rows are persona.mjs.
+  test(name('WD-PERSONA-SYS-01', 'C3: the manager\'s real model request carries main\'s no-start line (naming session_start and watchdog_session_start as absent) and no watchdog_brief instruction'), async () => {
     const f = await read('managerTurn')
     const system = f.managerTurn.map((r) => r.system).join('\n')
-    assert.ok(system.includes(startLine(await personaText())), 'the Watchdog line is not in the manager\'s system prompt')
-    for (const word of [...Object.values(WATCHDOG.tools), MCP.tools.sessionStart]) assert.ok(system.includes(word), word + ' missing from the manager\'s system prompt')
+    assert.ok(system.includes(startLine(await personaText())), 'main\'s no-start line is not in the manager\'s system prompt')
+    for (const word of [WATCHDOG.tools.sessionStart, MCP.tools.sessionStart]) assert.ok(system.includes(word), word + ' missing from the manager\'s system prompt')
+    assert.equal(system.includes(WATCHDOG.tools.brief), false, WATCHDOG.tools.brief + ' is still instructed in the manager\'s system prompt')
   })
 
   // ------------------------------------------------------------------ MGR-ID: generated identity (R-ID-10, DESIGN §20)

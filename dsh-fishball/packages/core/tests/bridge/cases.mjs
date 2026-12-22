@@ -74,8 +74,13 @@ class QueuedFacadeWorld extends EventsFacadeWorld {
 }
 
 const listed = (...contributed) => [...TOOLS, ...contributed.flat()]
-/** The model sees neither link-owned tools nor the attention signal. */
-const NEVER_MODEL = new Set([...MODEL_NAME.withheld, ATTENTION.signal])
+/**
+ * The session starts (contracts TASK_START.tools). C1 (the owner, 2026-12-20: "主会话应该是无法开启会话的，而 Project 会话才能开启会话"):
+ * main cannot start sessions, so main's mount never offers them; a task or Project scope offers its start (required-task-start.mjs).
+ */
+const START_TOOLS = Object.values(TASK_START.tools)
+/** Main's model sees neither link-owned tools, nor the attention signal, nor a session start. */
+const NEVER_MODEL = new Set([...MODEL_NAME.withheld, ATTENTION.signal, ...START_TOOLS])
 const offerable = (tools) => tools.filter(({ name }) => !NEVER_MODEL.has(name))
 const CORE_OFFERED = offerable(TOOLS)
 /** The offered tool for a public name, found by its model-facing name. */
@@ -104,22 +109,11 @@ function strippedSchema(schema) {
 }
 
 /**
- * Required task start (contracts TASK_START): the two start tools are offered with core's own arguments added to the
- * connector's schema, `taskId` a required string and `stepId` an optional one; every other tool exactly as listed.
- * `required` is compared as a set: its order carries no meaning.
+ * Every tool main is offered (no start, C1) keeps the connector's schema as listed (SEC-M1 stripped). `required` is
+ * compared as a set: its order carries no meaning.
  */
-const START_TOOLS = Object.values(TASK_START.tools)
 const requiredAsSet = (schema) => (Array.isArray(schema?.required) ? { ...schema, required: [...schema.required].sort() } : schema)
-function offeredSchema(tool) {
-  const stripped = strippedSchema(tool.inputSchema)
-  if (!START_TOOLS.includes(tool.name)) return stripped
-  const { taskId, stepId } = TASK_START.args
-  return {
-    ...stripped,
-    properties: { ...stripped?.properties, [taskId]: { type: 'string' }, [stepId]: { type: 'string' } },
-    required: [...(stripped?.required ?? []), taskId],
-  }
-}
+const offeredSchema = (tool) => strippedSchema(tool.inputSchema)
 
 /** Every offerable listed tool is offered under its model-facing name with the connector's input schema (`offeredSchema`). */
 function assertOffersEvery(offered, tools) {
@@ -282,17 +276,19 @@ export function registerFacadeCases() {
     assertNoRawMcp(offered)
   })
 
-  // Required task start (contracts TASK_START): the start tools' schemas, as a real DSH offers them to the model.
-  caseTest('TASKSTART-BRIDGE F-FACADE EP', 'start schemas (real DSH)', `${START_TOOLS.join(' and ')} are offered with the connector's schema plus taskId (required string) and stepId (optional string); every other tool exactly as listed`, async (t) => {
+  // C1 (the owner, 2026-12-20): main cannot start sessions. A real DSH offers main's model neither start, under any name,
+  // while every other listed tool stays offered as listed. The start's offered schema (listed + taskId required + stepId
+  // optional) is shown where a start is offered, on a task scope's mount (required-task-start.mjs R8).
+  caseTest('TASKSTART-BRIDGE F-FACADE EP', 'main offers no start (real DSH)', `${START_TOOLS.join(' and ')} are not offered to main's model (C1); every other listed tool is, exactly as listed`, async (t) => {
     const watchdogStart = toolNamed(TASK_START.tools.watchdogSessionStart)
     const tools = listed(FIXTURE.remote, [watchdogStart])
+    assert.ok(START_TOOLS.every((name) => tools.some((tool) => tool.name === name)), 'harness: the target lists both starts')
     const w = await AgentFacadeWorld.open(t, { tools })
     const offered = await w.offered()
     assertOffersEvery(offered, tools)
     for (const name of START_TOOLS) {
-      const { parameters } = offeredNamed(offered, name)
-      assert.ok(parameters.required.includes(TASK_START.args.taskId), `${name}: taskId is not required`)
-      assert.equal(parameters.required.includes(TASK_START.args.stepId), false, `${name}: stepId is required`)
+      assert.equal(offeredNamed(offered, name), undefined, `${name} is offered to main's model`)
+      assert.deepEqual(names(offered).filter((offeredName) => offeredName === name || offeredName.endsWith(modelName(name))), [], `${name} reaches main's model under another name`)
     }
   })
 

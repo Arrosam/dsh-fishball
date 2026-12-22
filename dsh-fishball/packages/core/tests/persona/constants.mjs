@@ -58,6 +58,23 @@ export const TASK_START_RULE = Object.freeze({
   /** The skill's sections start at a level-2 heading. */
   sectionBreak: '\n## ',
   startTools: Object.freeze(['session_start', 'watchdog_session_start']),
+  /**
+   * C3 (the owner, 2026-12-20: "主会话应该是无法开启会话的，而 Project 会话才能开启会话"): main cannot start sessions, so the
+   * start rule moved from main's persona to the Project persona (`projectRoleExport`), which names only `session_start`:
+   * no role is offered the Watchdog start any more. Main's persona names a start only to say it has none.
+   */
+  projectRoleExport: 'PROJECT_PERSONA_ROLE',
+  projectStartTools: Object.freeze(['session_start']),
+  watchdogStart: 'watchdog_session_start',
+  /** A main-persona line naming a start may only say main cannot start / has none, and that Project sessions start. */
+  mainCannot: /\b(cannot|no)\b[^.]*\bsession_start\b|\bcannot start sessions\b/i,
+  projectsStart: /\bonly Project sessions start\b/i,
+  /**
+   * The skill's rule passage since the same correction: it names only `session_start` (`projectStartTools`), never the
+   * Watchdog start, and states who starts sessions: only a Project session or a task's own task session, never main.
+   */
+  skillWhoStarts: /\bonly a Project session\b[^.]*\btask['’]s own task session\b[^.]*\bstarts sessions\b/i,
+  skillMainCannot: /\bmain cannot start sessions\b/i,
   taskId: 'taskId',
   attachTool: 'taskboard_attach',
   genericLoader: /use the skill tool/i,
@@ -77,11 +94,13 @@ export const TASK_START_RULE = Object.freeze({
   sentenceBreak: /(?<=[.:;])\s+/,
   forbids: /\b(never|not)\b/i,
   call: /\bcall\b/i,
-  /** Rules the change must keep (persona, then skill). */
+  /**
+   * Rules the change must keep (the Project persona since C3, then the skill). The Watchdog start line ("Pass the same
+   * arguments plus purpose and approvable scope.") is gone with C3: no role is offered watchdog_session_start.
+   */
   keptPersona: Object.freeze([
     'Never substitute another folder or Ungrouped.',
     'On workspaceError, report the failure and existing session ID; do not start a replacement.',
-    'Pass the same arguments plus purpose and approvable scope.',
   ]),
   keptSkill: Object.freeze([
     '(`STEP_ALREADY_STAFFED`)',
