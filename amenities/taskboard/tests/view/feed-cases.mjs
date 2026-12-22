@@ -1,12 +1,16 @@
 /**
  * The board feed across mounts (R3-P1-4; C §4: the tab on the manager's conversation only, the page-stream frame, GET
  * board answering the current manager or 503 board-unavailable): a board drawn in one mount must not outlive it.
+ * And across main's session changes (RBR-V, the restart board refusal of 2026-12-22, R4): the frames of one open tab name
+ * no main, then main, or another main after a clear. Main's tab and header entry follow the frame; any other session keeps
+ * the one refusal note. Blank ids that match each other are PTE-AU-09 (../taskboard-project-entry-audit.test.mjs).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { FIXTURE, HARNESS, HOOK, Q, R3 } from './constants.mjs'
-import { board, boardTab, project, task } from './page.mjs'
-import { show } from './board-readers.mjs'
+import { findAll } from 'fishball-test-helpers/react-shim'
+import { FIXTURE, HARNESS, HOOK, Q, R3, TASKBOARD } from './constants.mjs'
+import { board, boardTab, mountHeader, project, task } from './page.mjs'
+import { norm, show } from './board-readers.mjs'
 
 const review = (n) => ({ id: 'r_fbtest_r3_feed' + n, whatToReview: 'fbtest r3 what ' + n, howToVerify: 'fbtest r3 how ' + n, createdAt: 1 })
 /** One awaiting_review task in its own root folder: Home draws its row, its Approve and its tile. */
@@ -37,7 +41,29 @@ function assertNoBoard(tab, where) {
   assert.deepEqual(tab.byAttr(Q.hook.task).length + tab.byAttr(HOOK.summary).length, 0, where + ': no task card or summary')
 }
 
+/** RBR-V state transitions: [row, the tab's session, the main id of each frame in turn and whether that session is main then]. */
+const MAIN_CHANGES = Object.freeze([
+  ['main, opened before core names it', FIXTURE.manager, [[null, false], [FIXTURE.manager, true]]],
+  ['main, replaced by a clear', FIXTURE.manager, [[FIXTURE.manager, true], [null, false], [R3.nextManager, false]]],
+  ['the session a clear makes main', R3.nextManager, [[FIXTURE.manager, false], [null, false], [R3.nextManager, true]]],
+  ['another session', FIXTURE.otherSession, [[null, false], [FIXTURE.manager, false], [null, false], [R3.nextManager, false]]],
+])
+
 export function registerFeedCases() {
+  for (const [label, sessionId, frames] of MAIN_CHANGES) {
+    caseTest('RBR-V-ST-01', label, 'one tab and header entry, never remounted: a frame naming the session as main draws the board and one header button; any other frame leaves only the refusal note and no header entry', async (c) => {
+      const tab = await boardTab(c, { sessionId, open: null })
+      const header = mountHeader(tab, sessionId)
+      for (const [at, [manager, isMain]] of frames.entries()) {
+        const where = 'frame ' + (at + 1) + ' naming ' + manager
+        await tab.deliver({ ...A.view, managerSessionId: manager }, { manager })
+        assert.equal(findAll(header.nodes(), (n) => n.tag === HOOK.button).length, isMain ? 1 : 0, where + ': header entry')
+        assert.equal(norm(tab.text()) === TASKBOARD.foreign, !isMain, where + ': only the refusal note: ' + norm(tab.text()).slice(0, 300))
+        if (isMain) assert.deepEqual(shows(tab, A), A.words, where + ': the board is drawn')
+        else assertNoBoard(tab, where)
+      }
+    })
+  }
   caseTest('R3-P1-4', 'next manager', 'after an unmount, a remount in the old manager\'s conversation whose read names another manager shows none of the old board and no control; remounted in the new manager\'s conversation it draws the read\'s board, never the old one', async (c) => {
     const tab = await leftAfterFrame(c, nextManagerRead)
     await tab.remount(FIXTURE.manager)

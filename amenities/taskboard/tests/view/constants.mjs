@@ -3,7 +3,9 @@ import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 
 export const TASKBOARD = Object.freeze({
   package: 'fishball-taskboard', clientExport: './client', moduleId: 'fishball-taskboard', bodySlot: 'sidebar.right.pane.tab',
-  topic: 'fishball-taskboard', models: '/api/fishball-taskboard/models',
+  topic: 'fishball-taskboard', models: '/api/fishball-taskboard/models', headerSlot: 'conversation.session.header.actions',
+  /** What a session that is neither main nor a bound Project session shows instead of the board. */
+  foreign: 'The task board belongs to Fishball.',
 })
 export const PAGE_STREAM = Object.freeze({ client: SEAM_PAGE_STREAM.client })
 export const RIGHT_SIDEBAR = Object.freeze({ controller: 'sidebarRight', tabs: 'sidebarRightTabs' })
