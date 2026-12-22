@@ -97,8 +97,13 @@ export interface WaitingRowProvider {
         readonly options?: readonly { readonly label: string; readonly description?: string }[]
         readonly multi_select?: boolean
       }
+      /**
+       * The answer is not for the session whose deck shows the card: core gives it to `onAnswer` at once, and neither records
+       * it on nor wakes that session (a manager's escalated question is its Task's to hear). Text only, no attachments.
+       */
+      readonly direct?: boolean
     }[]
-    /** Called after durable manager admission. Must fence by card identity and tolerate replay. */
+    /** Called after durable manager admission, or at once for a `direct` card. Must fence by card identity and tolerate replay. */
     onAnswer(answer: { readonly cardId: string; readonly questionId: string; readonly selected: readonly string[]; readonly custom?: string }): Promise<void>
   }
 }
@@ -452,7 +457,8 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
   /**
    * PS1-WORKER: the task whose ended binding held that worker last (the newest ended one whose task the board still has),
    * and when it ended; null without one. Reads only. Core asks it for an event of a worker no task holds now, so a
-   * non-Default task's worker never falls to main. Optional: without it such an event is main's, as before.
+   * non-Default task's worker never falls to main. The exact epoch first; else the newest binding of the same target and
+   * session under another epoch (the DSH's address changed), active or ended (`endedAt`: when it was attached). Optional: without it such an event is main's, as before.
    */
   lastWork?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): (TaskWorkOwner & { readonly endedAt: number }) | null
   /**
@@ -524,6 +530,8 @@ export interface TaskWorkOwner {
 
 /** A task's call on one of its work sessions: the caller's task and step, and the worker on one target epoch. */
 export interface TaskWorkTarget {
+  /** The call gives the worker new work (a message or a redirect): refused `TASK_STOPPED` while its task is stopped. */
+  readonly order?: boolean
   readonly taskId: string
   /** The binding's own step; absent or null for a binding without one. */
   readonly stepId?: string | null

@@ -320,7 +320,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       throw error
     }
     const listed = registry?.questions() ?? []
-    return listed.flatMap(({ cardId, question, askedAt, source, projectId }) => {
+    return listed.flatMap(({ cardId, question, askedAt, source, projectId, direct }) => {
       let sessionId = mainSessionId
       if (projectId === undefined) {
         if (!mainOwned) return []
@@ -332,7 +332,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         sessionId = projectSessionOfId(projectId)
         if (!nonBlank(sessionId)) return []
       }
-      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }) }
+      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }), ...(direct === true ? { direct } : {}) }
       if (offerable(card)) return [{ card, shown: question }]
       // Read on every frame: each card is reported once, not on every read.
       const reported = keyOf(source, cardId)
@@ -703,6 +703,24 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     return { origin: WAKE_ORIGIN.cardAnswer, source: Q.deck.source, key: answerKey(payloadRef), wake: false, summary, payloadRef }
   }
 
+  /**
+   * The answers to `direct` projected questions: they are for whoever the provider passes them to, not for the session whose
+   * deck shows them, so they go to the provider at once and never on that session's lane (a manager's escalated question is
+   * its Task's to hear; the manager may be busy, or archived). Each card's write keeps the submission's receipt, so an exact
+   * retry answers the same; a provider's refusal gives the answer back as ever. False: the provider is away and nothing was
+   * written.
+   */
+  async function answeredDirectly(round, members, submission) {
+    if (members.some(({ record }) => !waiting?.()?.questionSource(record.source))) return false
+    for (const { record, answer } of members) {
+      const receipts = [...(record.receipts ?? []), { seq: Q.directReceipt, sessionId: round.sessionId, ...submission }]
+      const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => id !== answer.id)
+      if (!await settle(record, [answer], { receipts, returnedAnswers })) return false
+    }
+    submissions.set(retryId({ sessionId: round.sessionId, submissionId: submission.submissionId }), submission)
+    return true
+  }
+
   /** Accept one immutable submission. An exact retry, even after admission/compaction, returns
    * its original result without resolving an expired upload or touching the next round. `sessionId` names the round's
    * issuing Session (C02), main's or a task's, and every card must be that issuer's; the answers go to its lane only. */
@@ -734,6 +752,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         live = projectedFor(sessionId)
         checked = checkCards(issuer, cards, live)
         if (!checked.ok) return checked
+      }
+      const forProvider = checked.members.filter(({ record }) => record.direct === true)
+      if (forProvider.length > 0) {
+        // A provider takes words only: refused rather than dropping the owner's files unsaid.
+        if (parts.length > 0) return refusal(REFUSAL.invalidArguments, Q.directAttachments)
+        if (!await answeredDirectly(round, forProvider, { submissionId, requestHash, closed: false })) return refusal(REFUSAL.operationFailed)
+        checked.members = checked.members.filter(({ record }) => record.direct !== true)
+        live = projectedFor(sessionId)
+        if (checked.members.length === 0) {
+          // Answers held for this round may have waited for this very card.
+          await finishIfComplete(sessionId)
+          publish()
+          return accepted(completeRound(round, live))
+        }
       }
       const providers = providersOf(sessionId, live)
       // A projected waiting-provider question (a task board review or feedback row) is an owner decision whose

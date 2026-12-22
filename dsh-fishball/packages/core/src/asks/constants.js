@@ -144,6 +144,9 @@ export const QUESTION_CARD = Object.freeze({
    * back instead of showing it again silently; a refusal without one is given back without a reason.
    */
   refusedReason: 'reason',
+  /** The `seq` of a receipt whose answer went to its provider at once (`direct`): no queue record has it. */
+  directReceipt: -1,
+  directAttachments: 'Files cannot be sent with this answer. Send it as text, or add the files in the task\'s own view.',
   /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
   /**

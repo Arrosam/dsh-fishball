@@ -63,6 +63,8 @@ const questionOf = ({ task, unit }, id) => ({ id, header: task.title, question: 
 const cardsOf = (doc) => questionsOf(doc).map((found) => ({
   cardId: found.cardId, askedAt: found.unit.block.createdAt ?? found.task.updatedAt, question: questionOf(found, found.cardId),
   projectId: found.task.project_id,
+  // A question escalated for a Task's request is that Task's to hear (exchanges.js ownerAnswered): its manager is not woken.
+  ...(found.unit.block.escalates === undefined ? {} : { direct: true }),
 }))
 
 function feedbackProvider(store, now) {
@@ -79,7 +81,7 @@ function feedbackProvider(store, now) {
           // A closed, replaced or already resolved block is not a current question; replay is a no-op.
           const found = questionsOf(doc).find((item) => item.cardId === cardId)
           if (!found) return {}
-          // Core calls only after durable admission, so this resolution never queues a second wake.
+          // Core calls after durable admission, or at once for a `direct` question, whose Task this write tells.
           return { doc: answeredBlock(doc, found.task.id, found.unit.id, now(), { selected, custom }) }
         })
       },
