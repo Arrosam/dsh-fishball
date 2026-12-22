@@ -220,7 +220,7 @@ pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owne
 | `taskboard_add` | `tasks` (1+ work `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`, or watching `{title, note?, status: "watching", kind: "watching", watch}` with a complete schema:2 `watch`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: scheduled Watch `{ok: false, code: 'scheduled-watch'}`; work card `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); a scheduled Watch edits `title`/`note`/complete schema:2 `watch` through the coordinator (Host prompt/timing edit first); a schema:2 `watch` on a legacy watching card is an explicit conversion; a legacy arm `{hookId, taskId?}` is only for an existing bound legacy task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
 | `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
-| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry answering `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
+| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry (Projects below) | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
 | `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
 | `taskboard_memo` | main only: `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?`, `stepId?` | `{ok, revision, bindingId, sessionState, from, to}` |
@@ -489,7 +489,7 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Read its own card (`taskboard_read_own`) | no | no | yes (B02) |
 | Block its own card (`taskboard_block_own`) | no | no | yes (B03), or on its own open question card (C04) |
 | Create tasks (`taskboard_add`) | Default only (pinned `p_default`) | own Project only | no |
-| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | refusal-only entry: `project-not-allowed` | no tool |
+| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | refusal-only entry: create is `project-create-main-only`, any other action `project-not-allowed` | no tool |
 | Message a Project session (`taskboard_project_message`) | yes (non-Default Project only) | no | no |
 | Memos (`taskboard_memo`) | yes (main only) | no | no |
 | Procedure library (`taskboard_procedure`) | Default-owned procedures; list Default's available set | own Project's procedures; list own + ancestors + global; foreign/global/ancestor refused `project-not-owned` | no |
@@ -519,8 +519,20 @@ tools, no session-control/subagent tools and no MCP target tools.
 Main's `taskboard_project` takes only the keys of its action (any other is `invalid-input`), and
 only `create` and `start` are accepted there; `rename`, `list` and `delete` are refused
 `project-not-allowed` (Project listing is part of `taskboard_read`; rename/archive/unarchive/icon/delete
-are owner routes). A Project session gets a refusal-only `taskboard_project` entry answering
-`project-not-allowed`.
+are owner routes).
+
+**Only main creates Projects (owner's decision, 2026-12-23).** This replaces the permission of 2026-12-21 for a
+Project session to create Projects itself, and with it the decision of 2026-12-22 to leave that creation unlimited:
+wording alone did not stop a session from repeating the request its brief quotes. Main, asked by the owner,
+creates every Project itself, at any depth and under any parent, one call each (the outer one first, then its id
+as `parent_project_id`), without a further confirmation and with no count or depth limit. The service checks it
+at its one write point: `create` needs the calling setup's trusted main scope and the Session id core names as
+main's at that moment, checked inside the write before a replay is looked up. Any other caller (a Project, task or
+work session, a replaced main session, a caller that names no identity) is refused `project-create-main-only` with
+no Project, reservation, brief or start. A Project session keeps `taskboard_project` as a refusal-only entry:
+`create` answers that code whatever its arguments, any other action `project-not-allowed`. The refusal's `hint`,
+the tool's description and the Project guide say: do not retry with another name or parent, do not ask main to
+create it, tell the owner which sub-Projects are needed so that the owner can ask main.
 
 - `create {name, parent_project_id?, icon?, goal, criteria, background}` commits one Project with a
   reserved Project session id, `projectSessionStatus: 'starting'`, immutable brief (`goal`,
