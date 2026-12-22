@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Fishball · Session lights</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#ebedf1;color:#20242e;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(664px,100%);margin:clamp(12px,5vh,60px) auto;padding:0 12px}
+header,.pair,.controls,footer,label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{font-size:21px;letter-spacing:-.6px;margin:0}
+button,select{font:inherit;color:inherit;cursor:pointer}button{border:0;background:none;padding:0}
+header button,select,footer button{border-radius:7px;padding:6px 9px;background:white;border:1px solid #d5d9df;font-size:13px}
+.pair{justify-content:center;align-items:flex-start;gap:24px;margin:20px 0}
+aside{--ink:#24262c;--muted:#646974;--dim:#6b707c;--active:#e0e8fb;--accent:#2657bb;--surface:#fafbfc;
+  --reply:#465264;--failed:#b51c36;--cross:white;--answer:#ffcd32;--edge:#765000;--unread:#007443;
+  color:var(--ink);background:var(--surface);width:308px;max-width:100%;padding:0 8px 12px 4px;
+  border-radius:12px;box-shadow:0 3px 12px #17203410,0 0 0 1px #18223810;container-type:inline-size}
+.dark{--ink:#f1f3f6;--muted:#b7bcc7;--dim:#a6acb9;--active:#293c5d;--accent:#a3c8ff;--surface:#1d1f24;
+  --reply:#d1d7e0;--failed:#ff858e;--cross:#360711;--answer:#ffd455;--edge:#ffd455;--unread:#4ddf99}
+.narrow aside{width:240px}.compact aside{width:208px}
+h2{margin:0;padding:12px 8px 6px;color:var(--dim);font-size:12px;line-height:18px;font-weight:600}
+.row{--fill:transparent;--branch:color-mix(in srgb,var(--ink) 30%,transparent);position:relative;display:flex;align-items:center;height:36px;border-radius:8px;background:var(--fill);padding:0 8px 0 calc(16px + var(--depth)*12px)}
+.row+.row{margin-top:2px}.row.current{--fill:var(--active);color:var(--accent)}
+.row:hover,.row.preview{background:color-mix(in srgb,#ec0a6e 30%,var(--fill))}
+.row:has(:focus-visible){outline:2px solid var(--accent);outline-offset:-2px}.row button:focus-visible{outline:none}
+.session{display:flex;align-items:center;gap:8px;text-align:left;flex:1;min-width:0;height:100%}.session:after{content:"";position:absolute;inset:0}
+.name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+time{font:400 12px/16px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;color:var(--dim)}
+.current time{color:inherit}.new time{color:var(--ink);font-weight:600}:is(.new,.current) .name{font-weight:600}
+@container (max-width:200px){.row:not(:first-of-type) time{display:none}}
+.seat,.lane,.twist{display:grid;place-items:center;flex:none}.seat{width:20px;height:20px;color:var(--muted)}.current .seat{color:inherit}
+.seat svg{width:16px;height:16px;fill:currentColor}.seat.tile{border-radius:5px;color:var(--tile-ink);background:var(--tile-bg)}.tile svg{width:13.33px;height:13.33px}
+.blue{--tile-bg:#d8e7ff;--tile-ink:#2253b6}.dark .blue{--tile-bg:#1d375e;--tile-ink:#a7caff}
+.mint{--tile-bg:#c9f2e6;--tile-ink:#006452}.dark .mint{--tile-bg:#123f38;--tile-ink:#7fe4c6}
+.violet{--tile-bg:#eddefd;--tile-ink:#7136af}.dark .violet{--tile-bg:#412858;--tile-ink:#dcb3ff}
+.twist{width:12px;height:28px;color:var(--dim);position:relative}button.twist{z-index:1}button.twist:before{content:"";position:absolute;inset:-3px -6px}
+.twist svg{width:12px;height:12px;fill:currentColor}.twist[aria-expanded=true] svg{transform:rotate(90deg)}.twist:focus-visible{color:var(--accent);background:var(--active);border-radius:4px}
+.line{pointer-events:none;position:absolute;left:calc(19px + var(--at)*12px);top:-1px;bottom:-1px;border-left:1px solid var(--branch)}
+.line.drop{top:25px}.line.hook{height:19px;width:19px;border-bottom:1px solid var(--branch);border-bottom-left-radius:6px}.line.short{width:11px}
+.lane{position:absolute;left:4px;top:12px;width:12px;height:12px;pointer-events:none}
+.reply{width:12px;height:12px;border:2px solid var(--reply);border-right-color:transparent;border-radius:50%;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.reply{animation:none}}
+.unread{width:8px;height:8px;background:var(--unread);border-radius:50%}
+.answer{width:8.48px;height:8.48px;transform:rotate(45deg);background:var(--answer);border:1px solid var(--edge)}
+.failed{display:grid;place-items:center;width:10px;height:10px;border-radius:2.5px;background:var(--failed);color:var(--cross)}
+.tip{position:fixed;z-index:4;max-width:min(320px,90vw);background:#101320;color:white;padding:6px 10px;border-radius:6px;pointer-events:none;font-size:13px;overflow-wrap:anywhere}
+footer{background:#fff;border-radius:12px;padding:16px 18px}.controls{width:100%;gap:8px 18px}label{gap:5px;cursor:pointer}input{margin:0;accent-color:#2759ba}strong{overflow-wrap:anywhere}
+</style>
+<main>
+<header><h1>Session lights</h1><div class="controls" style="width:auto">
+<select aria-label="Sidebar width" id="width"><option value="normal">308 px</option><option value="narrow">240 px</option><option value="compact">208 px</option></select>
+<button id="swap">Swap languages</button></div></header>
+<div class="pair"><aside aria-label="Light sidebar"></aside><aside class="dark" aria-label="Dark sidebar"></aside></div>
+<footer><strong id="target"></strong><button id="reset">Reset preview</button><div class="controls" id="facts"></div></footer>
+</main><div class="tip" hidden aria-hidden="true"></div>
+<script>
+// Static fixtures only. The order here is the indicator priority, not the order in which facts arrive.
+const words = {reply:["Replying","回复中"],failed:["Reply failed","回复失败"],answer:["Needs an answer","待答复"],unread:["Unread","未读"]}
+const ui = {title:["Project sessions","项目会话"],hover:"Show hover",fold:["Toggle branches","展开或折叠"],main:["Main session","主会话"]}
+const paths = {
+  folder: 'M3 6h6l2 2h10v10H3z',
+  flag: 'M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z',
+  rocket: 'M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z',
+  book: 'M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z',
+  wrench: 'M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z',
+  flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
+  fish:"M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z",
+  wave:"M2 12l4-6 5 8 4-6 7 10H2z",
+  grid:"M2 2h9v9H2zM13 2h9v9h-9zM2 13h9v9H2zM13 13h9v9h-9z"
+}
+const row = (names,icon,time,initial=[],children=[],tile="") => ({names,icon,time,initial,children,tile})
+const studio = row(["Field notes","田野笔记"],"wave","16:38",[],[
+  row(["Audio cleanup","音频降噪"],"wrench","16:35",["failed"]),
+  row(["采访提纲 · Vol. 2","Interview · 第 2 期"],"book","16:22",["answer","unread"]),
+  row(["Location map","取景地图"],"flag","16:08",["unread"])
+],"blue")
+const folded = row(["Experiments","实验室"],"flask","13:06",[],[row(["Prototype","原型验证"],"rocket","13:04",["failed"])])
+const rows = [row(ui.main,"fish","16:42",["reply","failed","answer","unread"]),studio,
+  row(["Release checklist","发布清单"],"rocket","15:56",["failed","answer","unread"]),
+  row(["Design library","设计资源库"],"grid","15:41",["answer"],[],"violet"),
+  row(["字幕时间轴与多语言审校 · International editions","Subtitles and localization · 多语言审校"],"book","14:50",["reply"]),
+  row(["Spring issue","春季特刊"],"wave","14:27",["unread"],[],"mint"),folded,
+  row(["Reference","参考资料"],"folder",["Yesterday","昨天"])]
+const $ = s => document.querySelector(s), tip = $(".tip"), order = Object.keys(words)
+let selected, swapped = false, hover = false
+const facts = [...order,"hover"]
+const inputs = facts.map(key => {
+  const label = document.createElement("label"), input = document.createElement("input")
+  input.type = "checkbox"
+  input.onchange = () => {
+    if(key === "hover") hover = input.checked
+    else selected[key] = input.checked
+    draw()
+  }
+  label.append(input,words[key]?.[0] ?? ui.hover); $("#facts").append(label); return input
+})
+function reset(){
+  selected = studio; hover = false
+  for(const item of rows.flatMap(r=>[r,...r.children])){
+    item.open = item === studio
+    for(const key of order) item[key] = item.initial.includes(key)
+  }
+  draw()
+}
+function show(button){
+  const box = button.closest("aside").getBoundingClientRect(), row = button.getBoundingClientRect()
+  tip.textContent = button.ariaLabel; tip.hidden = false
+  const side = box.left < innerWidth/2 ? box.left-tip.offsetWidth-12 : box.right+12
+  const outside = side > 0 && side+tip.offsetWidth < innerWidth
+  tip.style.left = (outside ? side : Math.max(0,Math.min(row.left,innerWidth-tip.offsetWidth-6)))+"px"
+  tip.style.top = (outside ? Math.min(row.top,innerHeight-tip.offsetHeight) : row.bottom+tip.offsetHeight+4 < innerHeight ? row.bottom+4 : row.top-tip.offsetHeight-4)+"px"
+}
+const hide = () => tip.hidden = true
+addEventListener("scroll",hide); addEventListener("resize",hide)
+addEventListener("keydown",e=>{if(e.key==="Escape") hide()})
+function indicator(key){
+  const cross = `<svg width="8" height="8" viewBox="0 0 8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l4 4m0-4L2 6"/></svg>`
+  return key ? `<i class="${key}">${key==="failed" ? cross : ""}</i>` : ""
+}
+function draw(){
+  hide()
+  $("#target").textContent = selected.names[0]
+  inputs.forEach((el,i)=> el.checked = facts[i]==="hover" ? hover : selected[facts[i]])
+  document.querySelectorAll("aside").forEach((panel,index)=>{
+    const lang = swapped ? 1-index : index
+    panel.lang = lang ? "zh-CN" : "en"
+    panel.innerHTML = `<h2>${ui.title[lang]}</h2>`
+    function render(item,parent,last){
+      const current = item===selected, branch = item.children.length>0, active = order.filter(k=>item[k])
+      const path = [parent?.names[lang],item.names[lang]].filter(Boolean).join(" / ")
+      const group = document.createElement("div")
+      group.className = ["row",current&&"current",current&&hover&&"preview",item.unread&&"new"].filter(Boolean).join(" ")
+      group.style.setProperty("--depth",parent?1:0)
+      const elbow = `<i class="line hook" style="--at:0"></i>`
+      const line = `<i class="line" style="--at:0"></i>`
+      const stem = `<i class="line drop" style="--at:0"></i>`
+      const arrow = `<button class="twist" aria-expanded="${item.open}" aria-label="${ui.fold[lang]} · ${path}"><svg viewBox="0 0 12 12"><path d="M3 2L10 6 3 10Z"/></svg></button>`
+      const eye = item.icon==="fish" ? `<path fill="#ec0a6e" d="M14.6 7.4h2v2h-2z"/>` : ""
+      group.innerHTML = `${parent ? elbow+(last?"":line) : item.open?stem:""}
+        <span class="lane" aria-hidden="true">${indicator(active[0])}</span>
+        ${branch ? arrow : `<span class="twist"></span>`}
+        <button class="session" aria-current="${current}">
+          <span class="seat ${item.tile?"tile "+item.tile:""}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${paths[item.icon]}"/>${eye}</svg></span>
+          <span class="name">${item.names[lang]}</span><time>${Array.isArray(item.time)?item.time[lang]:item.time}</time>
+        </button>`
+      const button = group.querySelector(".session")
+      button.ariaLabel = [path,...active.map(key=>words[key][lang])].join(" · ")
+      button.onmouseenter = () => show(button); button.onmouseleave = button.onblur = hide
+      button.onfocus = () => {if(button.matches(":focus-visible")) show(button)}
+      // Keep keyboard position across fixture redraws; fold and select are separate actions.
+      function update(control,change){
+        const slot = panel.children.length
+        control.onclick = e => {change();draw();if(!e.detail) panel.children[slot].querySelector("."+control.className).focus()}
+      }
+      update(button,()=>{selected = item; item.unread = false})
+      if(branch) update(group.querySelector(".twist"),()=>{item.open = !item.open})
+      panel.append(group)
+      if(item.open) item.children.forEach((child,i)=>render(child,item,i===item.children.length-1))
+    }
+    rows.forEach(item=>render(item))
+  })
+}
+$("#width").onchange = e=> $(".pair").className = "pair "+e.target.value
+$("#swap").onclick = ()=>{swapped=!swapped;draw()}
+$("#reset").onclick = reset
+reset()
+</script></html>
