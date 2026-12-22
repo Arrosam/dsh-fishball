@@ -92,11 +92,24 @@ function titleOf(value) {
   return codePoints(title) > SUGGESTION.titleChars.max || SUGGESTION.titleBreak.test(title) ? undefined : title
 }
 
-/** The answer's usable picks: an unusable one is dropped alone; an answer of another shape throws. */
+/**
+ * `text` without the one code fence around it, if any. Never a regex: the text is the model's, and a pattern that
+ * tries every split of a long run of whitespace holds the whole process (an unclosed fence took cubic time).
+ */
+function unfenced(text) {
+  const { mark, language } = SUGGESTION.fence
+  const whole = text.trim()
+  if (whole.length < mark.length * 2 || !whole.startsWith(mark) || !whole.endsWith(mark)) return whole
+  const body = whole.slice(mark.length, -mark.length)
+  return (body.slice(0, language.length).toLowerCase() === language ? body.slice(language.length) : body).trim()
+}
+
+/** The answer's usable picks: an unusable one is dropped alone; an answer too long or of another shape throws. */
 function picksOf(text, sources) {
   const invalid = () => refusal(SUGGESTION.invalidAnswer)
+  if (text.length > SUGGESTION.answerChars) throw invalid()
   let answer
-  try { answer = JSON.parse(text.trim().replace(SUGGESTION.fence, '$1')) } catch { throw invalid() }
+  try { answer = JSON.parse(unfenced(text)) } catch { throw invalid() }
   if (!isRecord(answer) || !Array.isArray(answer.suggestions)) throw invalid()
   const offered = new Map(sources.map((source) => [source.id, source]))
   const picks = new Map()
