@@ -14,7 +14,7 @@ const { services: SERVICE, events: EVENT, text: TEXT } = STATUS_MODEL
 /** What a reader sees without core's status service: Fishball is off in this DSH (R-FB-10). */
 const OFF = Object.freeze({ fishball: STATUS_MODEL.fishball.off })
 
-/** The logo themes the strip can draw (`SEAM_BRAND.style`); any other stored word is the default. */
+/** The retired logo setting's words (`SEAM_BRAND.style`); any other stored word is the default. */
 const BRAND_STYLES = Object.freeze(Object.values(STATUS_MODEL.brand.style))
 const brandStyleOf = (word) => (BRAND_STYLES.includes(word) ? word : STATUS_MODEL.brand.default)
 

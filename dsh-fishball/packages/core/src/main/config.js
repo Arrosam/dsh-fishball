@@ -12,12 +12,6 @@
  * DSH's `agentDefaultModel` service (src/model/selection.js). An old `model` value stored in the row
  * is an unknown key, kept by DSH and never read.
  *
- * LOGO-BUTTON: `brandStyle` is the sidebar logo's theme, a plain top-level field because DSH's
- * config form writes a scalar field by name (core's settings page's control uses
- * `form.set(SEAM_BRAND.setting, …)`). Absent means `SEAM_BRAND.default`; the status snapshot
- * normalizes an unknown stored word the same way, so an old or hand-written value cannot change the
- * art outside the two offered choices.
- *
  * MAIN APPEARANCE (docs/design/main-session-appearance): `appearance.icon` and `appearance.color`, the main
  * session's icon and theme colour, saved together by core's settings card (one mutate) and read only by the
  * browser parts (ui/src/main-appearance.js), which also validate them; `brandStyle` then only seeds the look of an
