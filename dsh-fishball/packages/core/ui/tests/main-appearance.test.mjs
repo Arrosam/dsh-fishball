@@ -5,6 +5,7 @@ import { registerBrandAppearanceCases } from './main-appearance/brand.mjs'
 import { registerBrandUnansweredCases } from './main-appearance/brand-unanswered.mjs'
 import { registerPageAppearanceCases } from './main-appearance/page.mjs'
 import { registerSettingsRuleCases } from './main-appearance/settings-rule.mjs'
+import { registerStripWaitCases } from './main-appearance/strip-wait.mjs'
 import { registerUnansweredCases } from './main-appearance/unanswered.mjs'
 
 registerModelCases()
@@ -12,4 +13,5 @@ registerBrandAppearanceCases()
 registerPageAppearanceCases()
 registerUnansweredCases()
 registerBrandUnansweredCases()
+registerStripWaitCases()
 registerSettingsRuleCases()

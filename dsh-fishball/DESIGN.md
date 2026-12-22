@@ -60,7 +60,8 @@ brand mark, the main session row and the main reply avatar draw the icon on a 24
 shadow and the fish eye take the colour; fishball-page publishes it on `<html>` as `--fishball-theme` for the task
 board's 30% hover tint. Nothing else is recoloured. The shared rules live in fishball-ui's `src/main-appearance.js`.
 Until core's settings have answered, the brand mark, the row and the avatar keep an empty seat; a failed read shows the
-default (the module's `appearance-settings` region, one rule for the page and the brand).
+default. A look that uses main's drawing then also waits for core's first strip frame, at most 2 s, and not for a closed
+stream (the module's `appearance-settings` region, one rule for the page and the brand).
 
 **The look in a connected DSH (user, 2026-12-23; design branch `design/connected-look`, `docs/design/connected-look`).**
 Core sends each connected DSH the resolved look, never the setting, as the optional `appearance: {icon, color}` of

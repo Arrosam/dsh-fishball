@@ -233,6 +233,14 @@ window.__ModuleLoader__.load({
       return Object.freeze({ icon, color })
     }
     /**
+     * Whether main's drawing decides anything of `settings`' look: its icon is the drawing, or something is not saved, so
+     * the drawing would give it (appearanceChoiceOf, asked with a drawing and without one).
+     */
+    function appearanceUsesDrawing(settings) {
+      const withDrawing = appearanceChoiceOf(settings, { color: Object.keys(DRAWN_ICON.tones)[0] })
+      return withDrawing.icon === MAIN_APPEARANCE.drawing || withDrawing.color !== appearanceChoiceOf(settings, null).color
+    }
+    /**
      * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
      * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
      */

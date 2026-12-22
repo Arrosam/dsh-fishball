@@ -5,7 +5,8 @@
  * tile's size (the `size` prop, else 24px); --fb-brand-accent is 'transparent' on the mark and the name; the status
  * light, the count pill and the words are as ever. The answer's look is the first one rendered, without the fade; a
  * failed read shows the default until a later one answers; nothing that will never answer is waited for; a shown look is
- * never emptied. The page follows the same rule at the same moment (unanswered.mjs has its rows).
+ * never emptied. Every row but DT-02 has its strip frame before the settings, or a look that needs none; the wait for the
+ * strip after the settings is strip-wait.mjs's. The page follows the same rule at the same moment (unanswered.mjs has its rows).
  * Techniques: ST (waiting → saved / failed → saved; shown → loading; collapse and expand; unmount), DT (status × answer;
  * settings events × page and brand; settings faces), EP / BVA (wide / rail; the size prop, given and not). Every
  * committed render is recorded, so a look shown for one render only is seen. Boxes and shadows are Chromium's.
@@ -29,13 +30,13 @@ import { DEFAULT, DRAWN, FACES, FIRST, SAVED, SETTINGS, browserRow, sized } from
 const show = (v) => JSON.stringify(v)
 const FADE = 'data-fishball-logo-art-fade'
 const LIGHT = 'data-fishball-logo-light'
-const VIEWS = Object.freeze([['wide', false], ['rail', true]])
+export const VIEWS = Object.freeze([['wide', false], ['rail', true]])
 /** What assertBrand and the recorded renders expect of a look ({icon, color}). */
-const expectedOf = ({ icon, color }) => ({ icon, accent: accentOf(color), revision: icon === DRAWING ? DRAWN.revision : undefined })
+export const expectedOf = ({ icon, color }) => ({ icon, accent: accentOf(color), revision: icon === DRAWING ? DRAWN.revision : undefined })
 /** One render of the brand: the icon hooks on the mark, the tiles and svgs in it (but the light's own StateDot), the accent on the mark and the name. */
 const frameOf = ({ icon, accent, revision }) => ({ art: icon ?? null, accent: accent ?? null, revision: revision === undefined ? null : String(revision), tiles: icon ? 1 : 0, svgs: icon ? 1 : 0, vars: [accent ?? 'transparent'] })
-const WAITING = Object.freeze(frameOf({}))
-const frameOfLook = (look) => frameOf(expectedOf(look))
+export const WAITING = Object.freeze(frameOf({}))
+export const frameOfLook = (look) => frameOf(expectedOf(look))
 
 const has = (node, name) => node.props[name] !== undefined && node.props[name] !== false
 /** Records every committed render of the mark: the frames without repeats, and the icons rendered with the fade. */
@@ -58,12 +59,13 @@ function recorder() {
   return { frames, fades, commit }
 }
 
-/** The brand page on `face`'s configForms (settingsRead(), or a face of FACES), with its renders recorded. */
-async function facedBrand(c, face) {
+/** The brand page on `face`'s configForms (settingsRead(), or a face of FACES), with its renders recorded, its timers on `clock` when given. */
+async function facedBrand(c, face, clock) {
   const { frames, fades, commit } = recorder()
   const p = await brandPage(c, {
     shimOptions: { commit },
     prepareWorld(w) {
+      if (clock) w.onSandbox = (sandbox) => clock.install(sandbox)
       const { describe: _served, ...native } = w.services.configForms
       w.services.configForms = { ...native, ...face.forms(native) }
     },
@@ -71,9 +73,8 @@ async function facedBrand(c, face) {
   return Object.assign(p, { frames, fades })
 }
 /** A brand whose settings read is still unanswered, collapsed to the rail when asked. */
-async function waitingBrand(c, { rail = false } = {}) {
-  const read = settingsRead()
-  const p = await facedBrand(c, read)
+export async function waitingBrand(c, { rail = false, read = settingsRead(), clock } = {}) {
+  const p = await facedBrand(c, read, clock)
   if (rail) await p.setCollapsed(true)
   return { read, p }
 }
@@ -122,6 +123,13 @@ function assertSeat(waiting, answered, side, why) {
   assert.ok(waiting.seats.some((seat) => show(seat) === show(answered.tile)), why + ': no empty seat at ' + show(answered.tile) + ', only ' + show(waiting.seats))
   assert.deepEqual(waiting.around, answered.around, why + ': something moved')
 }
+
+/** How the brand goes away. */
+export const ENDS = Object.freeze([
+  ['the shell unmounts', (p) => p.unmountPage()],
+  ['the part is disposed', (p) => p.unmountBrand()],
+  ['the Fishball page closes', (p) => p.setPageMark(false)],
+])
 
 export function registerBrandUnansweredCases() {
   // ================================================================ 1. waiting
@@ -243,11 +251,12 @@ export function registerBrandUnansweredCases() {
 
   // ================================================================ 4. nothing to wait for
   for (const [label, make] of FACES) {
-    caseTest('MA-BRAND-WAIT-DT-02', label, label + ' → the default fishball in magenta from the first render, never an empty seat', async (c) => {
+    caseTest('MA-BRAND-WAIT-DT-02', label, label + ' → nobody waits for the settings: the default fishball in magenta as soon as the first strip frame says main has no drawing', async (c) => {
       const p = await facedBrand(c, make())
+      assertWaiting(p, 'before the strip frame')
       await shown(p)
       assertBrand(p, expectedOf(DEFAULT), label)
-      assert.deepEqual(p.frames, [frameOfLook(DEFAULT)], 'renders')
+      assert.deepEqual(p.frames, [WAITING, frameOfLook(DEFAULT)], 'renders')
     })
   }
 
@@ -294,7 +303,7 @@ export function registerBrandUnansweredCases() {
   for (const [label, act, look] of EVENTS) {
     caseTest('MA-BRAND-WAIT-DT-03', label, 'the page and the brand on one read: both wait, then ' + label + ' ends it for both with ' + show(look), async (c) => {
       const { read, p: brand } = await waitingBrand(c)
-      const p = await appearancePage(c, { forms: read.forms })
+      const p = await appearancePage(c, { forms: read.forms, mainIcon: null })
       await shown(brand)
       assertWaiting(brand, 'the brand')
       assert.equal(p.html.getAttribute(HOOK.mainIcon), null, 'the page does not wait')
@@ -304,11 +313,6 @@ export function registerBrandUnansweredCases() {
       assertLook(p, look, 'the page')
     })
   }
-  const ENDS = [
-    ['the shell unmounts', (p) => p.unmountPage()],
-    ['the part is disposed', (p) => p.unmountBrand()],
-    ['the Fishball page closes', (p) => p.setPageMark(false)],
-  ]
   const BEFORE = [['waiting', () => {}], ['answered', (read) => read.answer(SETTINGS)], ['failed', (read) => read.fail()]]
   for (const [end, leave] of ENDS) {
     for (const [state, reach] of BEFORE) {

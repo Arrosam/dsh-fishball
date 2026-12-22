@@ -9,17 +9,21 @@
  * The Project sessions list (`sidebar.footer.action`) is mounted with the owner prop {wide}.
  */
 import assert from 'node:assert/strict'
+import { findAll } from 'fishball-test-helpers/react-shim'
 import { AVATAR, FOOTER_LOGO } from './brand.mjs'
 import { withFishLogo } from './brand-shell.mjs'
 import { NAV_PAGE, navPage } from './nav-page.mjs'
 import { SEAM_PAGE_STREAM } from './seam.mjs'
-import { NS } from '../main-appearance/constants.mjs'
+import { HOOK, NS } from '../main-appearance/constants.mjs'
 
 export const VIEW_SERVICE = 'fishballPageView'
 export const MAIN = NAV_PAGE.manager
 export const PROJECT = Object.freeze({ id: 'p_fbtest_icon', session: 'session-fishball-project-fbtest-icon', name: 'Icon Project', icon: 'rocket' })
 /** The taskboard topic of the page stream (the Project records) and the strip topic (main's candidate). */
 export const TOPIC = Object.freeze({ strip: SEAM_PAGE_STREAM.topic.strip, taskboard: 'fishball-taskboard' })
+
+/** The timers a browser has on window as well (nav-page.mjs). */
+const PAGE_TIMERS = Object.freeze(['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'])
 
 export function store(initial) {
   let value = initial
@@ -50,15 +54,38 @@ export function recordWrites(element, names) {
   }
 }
 
-/** fishball-ui's page stream service as the seam names it: `subscribe(topic, {frame, health}) → unsubscribe`; the last frame per topic is replayed. */
-function pageStream() {
+/**
+ * fishball-ui's page stream service as the seam names it: `subscribe(topic, {frame, health}) → unsubscribe`; the last frame
+ * per topic is replayed; `health(word)` tells every subscriber the carrier's health (HEALTH: live, stale, closed).
+ */
+export function pageStream() {
   const subscribers = new Set()
   const last = new Map()
   return {
     service: { subscribe(topic, handlers) { const one = { topic, handlers }; subscribers.add(one); if (last.has(topic)) handlers.frame(last.get(topic)); return () => subscribers.delete(one) } },
     deliver(topic, frame) { last.set(topic, frame); for (const one of [...subscribers]) if (one.topic === topic) one.handlers.frame(frame) },
+    health(word) { for (const one of [...subscribers]) one.handlers.health?.(word) },
     get count() { return subscribers.size },
   }
+}
+/** Serves `stream` (pageStream()) on a scripted page context, as a Cordis client context does. */
+export function servePageStream(ctx, stream) {
+  // inject: the callback runs on a scope where the service is present.
+  ctx.inject = (names, fn) => {
+    const effects = []
+    const inner = { ...ctx, get: (name) => (name === SEAM_PAGE_STREAM.client ? stream.service : undefined), effect(f) { const out = f(); effects.push(out); return out } }
+    fn(inner)
+    return { dispose() { for (const out of effects.splice(0)) { if (typeof out === 'function') out(); else out?.dispose?.() } } }
+  }
+  // The page's own scope reads the stream service too (the Project sessions list), as a Cordis context's get does.
+  const own = ctx.get
+  ctx.get = (name) => (name === SEAM_PAGE_STREAM.client ? stream.service : own ? own.call(ctx, name) : ctx[name])
+}
+/** A page stream whose first strip frame says main has no drawing: a page on it never waits for the strip. */
+export function noDrawingStream() {
+  const stream = pageStream()
+  stream.deliver(TOPIC.strip, stripFrame(null))
+  return stream
 }
 /**
  * DSH's settings read behind core's form, not answered yet (dsh-client-ui-settings settings-mirror.ts, config-form.ts,
@@ -110,24 +137,36 @@ export const taskboardFrame = (projects) => ({ managerSessionId: MAIN, board: { 
  * One Fishball page. Options: `settings` core's form value (undefined: a served form with no value yet), `mainIcon`
  * the first strip frame's candidate (no strip frame when undefined), `sessions` more listed session ids (a task
  * session), `wide` the Project sessions list's owner prop, `projects` a first taskboard frame's Project records,
- * `forms(native)` the page's whole `configForms` instead of the served form (settingsRead().forms, or a broken face).
+ * `forms(native)` the page's whole `configForms` instead of the served form (settingsRead().forms, or a broken face),
+ * `clock` a virtual clock the page's timers run on (./brand-motion.mjs virtualClock; `tick` moves it).
  */
-export async function appearancePage(t, { settings = {}, mainIcon, sessions = [], wide = true, projects, forms } = {}) {
+export async function appearancePage(t, { settings = {}, mainIcon, sessions = [], wide = true, projects, forms, clock } = {}) {
   const stream = pageStream()
   if (mainIcon !== undefined) stream.deliver(TOPIC.strip, stripFrame(mainIcon))
   if (projects !== undefined) stream.deliver(TOPIC.taskboard, taskboardFrame(projects))
   const rootStyle = inlineStyle()
   const writes = new Set()
   const published = []
+  const rows = []
   const provided = new Map()
   const current = store({ key: null })
   const snap = (value) => ({ status: AVATAR.form.ready, value, revision: AVATAR.form.revision, writable: true })
   const form = store(snap(settings))
   const page = await navPage(t, {
     react: withFishLogo,
+    commit(tree) {
+      const row = findAll(tree, (n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.kindHook]) === FOOTER_LOGO.kind)[0]
+      if (!row) return
+      const drawn = { icon: row.props[HOOK.navIcon] ?? null, svgs: findAll([row], (n) => n.tag === 'svg').length }
+      if (JSON.stringify(drawn) !== JSON.stringify(rows.at(-1))) rows.push(drawn)
+    },
     owner: { [FOOTER_LOGO.slot]: { wide } },
     primitives: { FISH_LOGO_PATH: AVATAR.dshPath, FISH_LOGO_VIEWBOX: AVATAR.dshViewBox, MarkdownText: ({ text }) => text },
     prepare(sandbox, ctx) {
+      if (clock) {
+        clock.install(sandbox.sandbox)
+        for (const name of PAGE_TIMERS) sandbox.window[name] = sandbox.sandbox[name]
+      }
       sandbox.document.documentElement.style = rootStyle
       recordWrites(sandbox.document.documentElement, writes)
       for (const [target, method] of [[sandbox.document.documentElement, 'setAttribute'], [rootStyle, 'setProperty']]) {
@@ -136,16 +175,7 @@ export async function appearancePage(t, { settings = {}, mainIcon, sessions = []
       }
       const native = ctx.configForms
       ctx.configForms = forms ? forms(native) : { get: (id) => (id === NS ? form : native.get(id)) }
-      // A Cordis client context's inject: the callback runs on a scope where the service is present.
-      ctx.inject = (names, fn) => {
-        const effects = []
-        const inner = { ...ctx, get: (name) => (name === SEAM_PAGE_STREAM.client ? stream.service : undefined), effect(f) { const out = f(); effects.push(out); return out } }
-        fn(inner)
-        return { dispose() { for (const out of effects.splice(0)) { if (typeof out === 'function') out(); else out?.dispose?.() } } }
-      }
-      // The page's own scope reads the stream service too (the Project sessions list), as a Cordis context's get does.
-      const own = ctx.get
-      ctx.get = (name) => (name === SEAM_PAGE_STREAM.client ? stream.service : own ? own.call(ctx, name) : ctx[name])
+      servePageStream(ctx, stream)
       ctx.provide = (name, service) => { provided.set(name, service); return () => { if (provided.get(name) === service) provided.delete(name) } }
       const listed = [MAIN, PROJECT.session, ...sessions]
       const list = store(catalog(listed))
@@ -180,6 +210,12 @@ export async function appearancePage(t, { settings = {}, mainIcon, sessions = []
     async strip(value) { stream.deliver(TOPIC.strip, stripFrame(value)); await page.settle() },
     /** The Project records change (a taskboard frame). */
     async projects(records) { stream.deliver(TOPIC.taskboard, taskboardFrame(records)); await page.settle() },
+    /** Every icon the main row rendered ({icon: its hook or null, svgs}), without repeats, in order. */
+    rows,
+    /** The page stream's health changes (HEALTH). */
+    async health(word) { stream.health(word); await page.settle() },
+    /** The page's clock moves by `ms`. */
+    async tick(ms) { clock.tick(ms); await page.settle() },
     /** Core's form value changes live (a form notification). */
     async configure(value) { form.set(snap(value)); await page.settle() },
     /** DSH unmounts the page. */

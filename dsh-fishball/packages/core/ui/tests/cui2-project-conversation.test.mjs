@@ -28,6 +28,7 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred, until } from 'fishball-test-helpers/wait'
+import { noDrawingStream, servePageStream } from './support/appearance-page.mjs'
 import { AVATAR } from './support/brand.mjs'
 import { holds, tileOf } from './main-appearance/constants.mjs'
 import { evaluateHtml, hasChrome, stopMotionBrowser } from './brand/motion.mjs'
@@ -1671,7 +1672,8 @@ caseTest('CUI2-SYNC-DISAPPEAR-01', 'disappeared target project clears and fails 
 // ============================================================================ browser presentation rows
 caseTest('CUI2-SENDER-BROWSER-01', 'Project sender name/icon in the existing Fishball seat', 'main keeps the Fishball name and main\'s tile avatar (the fish on magenta when nothing is stored); an approved Project conversation shows its live Project name and icon in the same avatar/name seat, with the same row/bubble/avatar/name geometry (no Project-only layout); owner rows stay bubble-only with no avatar or name; syncProjects changes the name and icon drawing live without re-registering slots; returning to main restores the Fishball sender', async (c) => {
   if (!hasChrome()) { c.skip('no Chromium binary'); return }
-  const tp = await createPage(c, { htmlMode: 'captured' })
+  // Main has no drawing: with nothing stored its look waits for the first strip frame (2026-12-23).
+  const tp = await createPage(c, { htmlMode: 'captured', prepare: (_page, ctx) => servePageStream(ctx, noDrawingStream()) })
   await settled(tp)
   const registrations = tp.ui.log.registrations.length
   assert.equal(tp.state.document.adoptedStyleSheets.length, 1, 'page styles live in the existing constructed stylesheet')

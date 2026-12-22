@@ -50,7 +50,7 @@ export function registerFooterLogo(t) {
     ['custom', stored('fishball', '#0891B2'), 'fishball', '#0891B2'],
   ]) {
     t('FOOTER-LOGO-EP-01', label, 'stored ' + label + ': the main row shows ' + icon + ' (16px glyph in the tile' + (icon === 'fishball' ? ', eye ' + accentOf(color) : '') + '), never DSH\'s FishLogo', async (c) => {
-      const p = await appearancePage(c, { settings })
+      const p = await appearancePage(c, { settings, mainIcon: null })
       assertRow(p, icon, color, label)
       assert.deepEqual(p.page.log.errors, [])
     })
@@ -59,7 +59,7 @@ export function registerFooterLogo(t) {
   // ------------------------------------------------------------------ BVA: wide true / false -> the same tile and glyph
   for (const [where, wide] of WIDTHS) {
     t('FOOTER-LOGO-BVA-01', where, 'owner prop wide ' + wide + ': the main row\'s glyph is ' + SIZE.glyph + 'px (the 24px tile in both the wide row and the rail)', async (c) => {
-      const p = await appearancePage(c, { settings: {}, wide })
+      const p = await appearancePage(c, { settings: {}, mainIcon: null, wide })
       assertRow(p, 'fishball', 'magenta', where)
     })
   }
@@ -74,7 +74,7 @@ export function registerFooterLogo(t) {
   // ------------------------------------------------------------------ ST: a live change of the setting (no remount)
   for (const [where, wide] of WIDTHS) {
     t('FOOTER-LOGO-ST-01', 'live ' + where, '(' + where + ') form notifications {} → legacy deepseek → {rocket, violet} → {} redraw the main row each time, and no slot is registered again', async (c) => {
-      const p = await appearancePage(c, { settings: {}, wide })
+      const p = await appearancePage(c, { settings: {}, mainIcon: null, wide })
       const registrations = p.page.log.registrations.length
       for (const [settings, icon, color] of [[null, 'fishball', 'magenta'], [{ brandStyle: 'deepseek' }, 'fishball', DEEPSEEK_HEX], [stored('rocket', 'violet'), 'rocket', 'violet'], [{}, 'fishball', 'magenta']]) {
         if (settings) await p.configure(settings)
@@ -85,7 +85,7 @@ export function registerFooterLogo(t) {
     })
   }
   t('FOOTER-LOGO-ST-02', 'deepseek -> unknown', 'a live change from the legacy deepseek to an unknown brandStyle shows the fish with the magenta eye', async (c) => {
-    const p = await appearancePage(c, { settings: { brandStyle: 'deepseek' } })
+    const p = await appearancePage(c, { settings: { brandStyle: 'deepseek' }, mainIcon: null })
     assertRow(p, 'fishball', DEEPSEEK_HEX, 'at start')
     await p.configure({ brandStyle: 'orca' })
     assertRow(p, 'fishball', 'magenta', 'after the change')

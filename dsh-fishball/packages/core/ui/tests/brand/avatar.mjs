@@ -16,7 +16,7 @@
  */
 import { navPage } from '../support/nav-page.mjs'
 import { AVATAR } from '../support/brand.mjs'
-import { inlineStyle, recordWrites } from '../support/appearance-page.mjs'
+import { inlineStyle, noDrawingStream, recordWrites, servePageStream } from '../support/appearance-page.mjs'
 import { HOOK } from '../main-appearance/constants.mjs'
 import { evaluateHtml } from './motion.mjs'
 import { Node } from './hide.mjs'
@@ -55,7 +55,7 @@ function settingsSection(sandbox) {
  * One Fishball page. Options: 'settings' core's stored section (e.g. {appearance}, {brandStyle}), 'forms' false
  * for a client without configForms, 'value' false for a served form with no value yet, 'section' true
  * to put a settings-section-like [data-fishball-brand] element in the same document (`p.section`),
- * 'page' further navPage options (`owner`, `react`).
+ * 'page' further navPage options (`owner`, `react`). Main has no drawing (its first strip frame has come).
  */
 export async function avatarPage(t, { settings = {}, forms = true, value = true, section: withSection = false, page: pageOptions = {} } = {}) {
   const form = coreForm(value ? settings : undefined)
@@ -69,6 +69,7 @@ export async function avatarPage(t, { settings = {}, forms = true, value = true,
       sandbox.document.documentElement.style = rootStyle
       recordWrites(sandbox.document.documentElement, names)
       if (withSection) section = settingsSection(sandbox)
+      servePageStream(ctx, noDrawingStream())
       // Every other namespace keeps nav-page's forms (DSH answers a form for each, the page reads `locale`).
       const native = ctx.configForms
       if (forms) ctx.configForms = { get: (entryId) => (entryId === AVATAR.namespace ? form.face : native.get(entryId)) }

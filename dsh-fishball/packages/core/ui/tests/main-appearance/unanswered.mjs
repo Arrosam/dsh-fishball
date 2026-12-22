@@ -5,7 +5,8 @@
  * publishes no look at all, so a refresh never flashes the default before the saved one: <html> carries no
  * data-fishball-main-icon and none of the four custom properties, the main row keeps an empty 24px icon seat, and the
  * main conversation's reply avatar paints nothing. A read that failed, a missing form, an unserved namespace and a
- * configForms without describe() show the default (Fishball, magenta) instead.
+ * configForms without describe() show the default (Fishball, magenta) instead. Here the strip has said main's drawing, or
+ * that it has none, before the settings answer; the wait for the strip after them is strip-wait.mjs's.
  * Techniques: ST (unanswered → ready / failed → ready; shown → loading; unmount while waiting), DT (view × scheme; the
  * settings faces without an answer), EP (wide / rail; a drawing before the answer). Computed styles and boxes are
  * Chromium's; those rows skip without one.
@@ -24,8 +25,7 @@ const NOTHING = Object.freeze({ icon: null, vars: VARS.map(() => '') })
 const PUBLISHED = Object.freeze([HOOK.mainIcon, ...VARS])
 
 /** A page whose settings read is still unanswered. */
-async function waitingPage(c, options = {}) {
-  const read = settingsRead()
+export async function waitingPage(c, { read = settingsRead(), ...options } = {}) {
   return { read, p: await appearancePage(c, { forms: read.forms, ...options }) }
 }
 /** Nothing published now nor before, and the main row there with an empty icon seat. */
@@ -92,12 +92,9 @@ export function registerUnansweredCases() {
   for (const [label, drawing, settings, look] of FIRST) {
     caseTest('MA-WAIT-ST-03', label, label + ': nothing is published until the form is ready, then ' + show(look) + ' is the first and only look <html> ever carries', async (c) => {
       const { read, p } = await waitingPage(c)
-      if (drawing) {
-        await p.strip(drawing)
-        assertNoLook(p, 'a drawing arrived')
-        await p.strip(null)
-        await p.strip(drawing)
-        assertNoLook(p, 'the drawing went and came back')
+      if (drawing !== undefined) {
+        for (const value of [drawing, null, drawing]) await p.strip(value)
+        assertNoLook(p, 'the strip frames came')
       }
       read.answer(settings)
       await p.page.settle()
@@ -108,8 +105,9 @@ export function registerUnansweredCases() {
   }
 
   // ================================================================ (c) a failed read
-  caseTest('MA-WAIT-ST-04', 'failed, then answered', 'the read fails (the form stays loading): the default Fishball in magenta on <html> and in the row; a later successful read replaces it with the saved look', async (c) => {
+  caseTest('MA-WAIT-ST-04', 'failed, then answered', 'the read fails (the form stays loading): the default Fishball in magenta on <html> and in the row once main is known to have no drawing; a later successful read replaces it with the saved look', async (c) => {
     const { read, p } = await waitingPage(c)
+    await p.strip(null)
     assertNoLook(p, 'before the failure')
     read.fail()
     await p.page.settle()
@@ -121,7 +119,7 @@ export function registerUnansweredCases() {
   })
   for (const scheme of SCHEMES) {
     browserRow('MA-WAIT-ST-05', scheme, '(Chromium, ' + scheme + ') the main reply avatar: the default tile once the read failed, the saved tile once a later one answers', async (c) => {
-      const { read, p } = await waitingPage(c)
+      const { read, p } = await waitingPage(c, { mainIcon: null })
       read.fail()
       await p.page.settle()
       assertTileAvatar(await avatarOf(p, scheme), tileOf(DEFAULT.color)[scheme], pathOf(DEFAULT.icon), 'failed')
@@ -134,12 +132,12 @@ export function registerUnansweredCases() {
   // ================================================================ (d) faces that will never answer with a section
   for (const [label, make] of FACES) {
     caseTest('MA-WAIT-DT-01', label, label + ' → the default Fishball in magenta on <html> and in the main row, never an empty seat', async (c) => {
-      const p = await appearancePage(c, { forms: make().forms })
+      const p = await appearancePage(c, { forms: make().forms, mainIcon: null })
       assertLook(p, DEFAULT, label)
     })
   }
   caseTest('MA-WAIT-ST-06', 'unserved after waiting', 'the read answers late and serves no core namespace: nothing while waiting, then the default', async (c) => {
-    const { read, p } = await waitingPage(c)
+    const { read, p } = await waitingPage(c, { mainIcon: null })
     assertNoLook(p, 'waiting')
     read.unserved()
     await p.page.settle()

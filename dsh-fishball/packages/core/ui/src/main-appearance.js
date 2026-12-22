@@ -110,6 +110,14 @@ function appearanceChoiceOf(settings, drawn) {
   return Object.freeze({ icon, color })
 }
 /**
+ * Whether main's drawing decides anything of `settings`' look: its icon is the drawing, or something is not saved, so
+ * the drawing would give it (appearanceChoiceOf, asked with a drawing and without one).
+ */
+function appearanceUsesDrawing(settings) {
+  const withDrawing = appearanceChoiceOf(settings, { color: Object.keys(DRAWN_ICON.tones)[0] })
+  return withDrawing.icon === MAIN_APPEARANCE.drawing || withDrawing.color !== appearanceChoiceOf(settings, null).color
+}
+/**
  * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
  * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
  */
@@ -160,16 +168,21 @@ function appearanceTileView(h, { tileClass, vars }) {
 // #endregion main-appearance
 
 // #region appearance-settings
-/** DSH's ConfigFormSnapshot `status` before its first answer. */
-const APPEARANCE_FORM_LOADING = 'loading'
+/** DSH's ConfigFormSnapshot `status` before its first answer, and how long a look waits for its drawing. */
+const APPEARANCE_WAIT = Object.freeze({ formLoading: 'loading', drawingMs: 2000 })
 /**
  * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
  * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
- * `waiting()`: whether the settings have not answered yet, so a refresh shows no look before the saved one. It
- * never goes back to true. A form that is missing, a namespace the Host does not serve and a settings read that
- * failed are not waited for: they read as nothing saved, and the owner sees the default look.
+ * `waiting()`: whether a look shown now could be another one than the saved one, so a refresh shows none yet. It
+ * never goes back to true. Two things are waited for:
+ * - the settings' first answer. A form that is missing, a namespace the Host does not serve and a settings read that
+ *   failed are not waited for: they read as nothing saved;
+ * - then, only when the look uses it (appearanceUsesDrawing), main's drawing, which core's strip frame brings after
+ *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame came or none will. At most
+ *   APPEARANCE_WAIT.drawingMs from the settings' answer; the look without a drawing is shown then, and a later
+ *   drawing still replaces it.
  */
-function appearanceSettings(forms, namespace) {
+function appearanceSettings(forms, namespace, drawing) {
   let form
   let read
   try {
@@ -177,21 +190,37 @@ function appearanceSettings(forms, namespace) {
     read = forms?.describe?.()
   } catch { form = undefined }
   let answered = false
+  let settled = false
+  let timer
+  const listeners = new Set()
+  const settle = () => {
+    settled = true
+    for (const listener of [...listeners]) listener()
+  }
   const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
   return Object.freeze({
     snapshot: () => form?.getSnapshot?.(),
     waiting() {
       // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
       const held = read?.getSnapshot?.()
-      answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_FORM_LOADING || held === undefined || held.view !== undefined || held.error !== null
-      return !answered
+      answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_WAIT.formLoading || held === undefined || held.view !== undefined || held.error !== null
+      if (settled || !answered) return !settled
+      settled = drawing.heard() || !appearanceUsesDrawing(form?.getSnapshot?.()?.value)
+      if (settled) clearTimeout(timer)
+      else timer ??= setTimeout(settle, APPEARANCE_WAIT.drawingMs)
+      return !settled
     },
     subscribe(listener) {
-      const stops = [follow(form, listener), follow(read, listener)]
-      return () => { for (const stop of stops) stop() }
+      listeners.add(listener)
+      const stops = [follow(form, listener), follow(read, listener), follow(drawing, listener)]
+      return () => {
+        listeners.delete(listener)
+        for (const stop of stops) stop()
+        // The time runs on without a reader: the brand's mark leaves and comes back when the sidebar collapses.
+      }
     },
   })
 }
 // #endregion appearance-settings
 
-export { MAIN_APPEARANCE, isAppearanceHex, appearanceHexOf, appearanceMix, appearanceChoiceOf, appearanceLookOf, appearanceGlyphOf, appearanceTileRules, appearanceTileStyle, appearanceGlyphSvg, appearanceTileView, appearanceSettings }
+export { MAIN_APPEARANCE, isAppearanceHex, appearanceHexOf, appearanceMix, appearanceChoiceOf, appearanceUsesDrawing, appearanceLookOf, appearanceGlyphOf, appearanceTileRules, appearanceTileStyle, appearanceGlyphSvg, appearanceTileView, appearanceSettings }

@@ -161,6 +161,7 @@ function realShortcuts(page) {
  *   a Response or a promise of one (a pending promise holds the lookup); the default answers the manager.
  * - `element(path, tag)` (U06) makes the stand-in element a host ref receives (kept per render path); it may
  *   answer undefined for the default stand-in. `rendered(path)` (U06) hears every host-with-ref path on each render.
+ * - `commit(tree)` sees every rendered tree (the React shim's).
  *
  * R4 (2026-11-30): each `log.conversationDefinitions` entry also holds the registered `definition`.
  *
@@ -172,7 +173,7 @@ function realShortcuts(page) {
  * calls), `styles()` (the text of every style rule or sheet the page mounted, through
  * `CSSStyleSheet` or a `<style>` element) and `html` (the `<html>` element's attributes).
  */
-export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session, owner = {}, react = () => {}, element, rendered } = {}) {
+export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, holdConfig = false, failEdits = false, launcher = {}, width = NAV_PAGE.wideWidth, shell, translate, primitives: extraPrimitives = {}, prepare = () => {}, session, owner = {}, react = () => {}, element, rendered, commit } = {}) {
   // Host refs: a host element with a ref gets a stable stand-in element (React's commit does the
   // same), so a component that portals into another's element (the Settings launcher into the
   // nav's seat) can find it. `createPortal(node, container)` renders an `fbtest-portal` host node
@@ -188,7 +189,7 @@ export async function navPage(t, { lang = NAV_PAGE.langs[0], openFails = 0, hold
     if (typeof props.ref === 'function') queueMicrotask(() => props.ref(el))
     else if (props.ref && typeof props.ref === 'object') props.ref.current = el
   }
-  const shim = createReactShim({ stale() {}, hostRef })
+  const shim = createReactShim({ stale() {}, hostRef, commit })
   const { React } = shim
   react(React)
   const log = { opens: [], panels: [], openSettings: 0, fetches: [], sessionRequests: [], errors: [], registrations: [], edits: [], toggles: 0, conversationDefinitions: [], userTextRules: [] }

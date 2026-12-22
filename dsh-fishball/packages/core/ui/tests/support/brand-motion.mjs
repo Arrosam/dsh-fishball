@@ -97,6 +97,17 @@ export function virtualClock() {
       }
     }
   }
+  /** Moves time by `ms` at once: each timer due on the way runs at its own time, no frame does. */
+  clock.tick = (ms) => {
+    const end = clock.now + ms
+    for (;;) {
+      const next = Math.min(...[...clock.timers.values()].map((timer) => timer.at))
+      if (next > end) break
+      clock.now = Math.max(clock.now, next)
+      clock.due()
+    }
+    clock.now = end
+  }
   /** One frame: time moves one frame, the frame's callbacks run, then the timers now due. */
   clock.frame = () => {
     clock.now += U08.clock.frameMs

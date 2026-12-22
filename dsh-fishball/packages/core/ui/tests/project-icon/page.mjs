@@ -18,8 +18,9 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll } from 'fishball-test-helpers/react-shim'
 import { DSH_MARK } from '../support/brand.mjs'
+import { virtualClock } from '../support/brand-motion.mjs'
 import { appearancePage, openProject, projectRecord as record } from '../support/appearance-page.mjs'
-import { DRAWING, HOOK, dataText, stored } from '../main-appearance/constants.mjs'
+import { DRAWING, HOOK, STRIP_WAIT_MS, dataText, stored } from '../main-appearance/constants.mjs'
 import { ICON, INJECTED, MALICIOUS } from './constants.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -65,8 +66,9 @@ function assertCleanStyles(p, why) {
 
 export function registerPageIconCases() {
   for (const [setting, settings] of SHOWING) {
-    caseTest('PI-PAGE-DT-01', setting + ', none', setting + ', no main icon (no strip frame, then mainIcon null) → no drawn-icon root hooks, the main row shows the fish', async (c) => {
-      const p = await appearancePage(c, { settings })
+    caseTest('PI-PAGE-DT-01', setting + ', none', setting + ', no main icon (no strip frame once the 2 s wait for it is over, then mainIcon null) → no drawn-icon root hooks, the main row shows the fish', async (c) => {
+      const p = await appearancePage(c, { settings, clock: virtualClock() })
+      await p.tick(STRIP_WAIT_MS)
       assert.deepEqual(root(p), NONE, 'no strip frame')
       assertRowIcon(p, 'fishball', 'no strip frame')
       await p.strip(null)

@@ -136,8 +136,8 @@ export function registerPageAppearanceCases() {
 
   // ================================================================ DT: stored × candidate
   const ROWS = [
-    ['nothing stored, no candidate', {}, undefined, { icon: 'fishball', color: 'magenta' }],
-    ['no value yet, no candidate', undefined, undefined, { icon: 'fishball', color: 'magenta' }],
+    ['nothing stored, no candidate', {}, null, { icon: 'fishball', color: 'magenta' }],
+    ['no value yet, no candidate', undefined, null, { icon: 'fishball', color: 'magenta' }],
     ['nothing stored, candidate mint', {}, ICON.colored('mint', 1), { icon: DRAWING, color: 'mint' }],
     ['nothing stored, candidate without colour', {}, ICON.glyph(2), { icon: DRAWING, color: 'magenta' }],
     ['{drawing, leaf}, no candidate', stored(DRAWING, 'leaf'), null, { icon: 'fishball', color: 'leaf' }],
@@ -209,7 +209,7 @@ export function registerPageAppearanceCases() {
     }
   })
   caseTest('MA-PAGE-ST-02', 'redraw under drawing', 'stored {drawing, slate}: none (fish) → A amber (drawing) → B mint (drawing) → null (fish) → C violet (drawing again); the theme stays slate', async (c) => {
-    const p = await appearancePage(c, { settings: stored(DRAWING, 'slate') })
+    const p = await appearancePage(c, { settings: stored(DRAWING, 'slate'), mainIcon: null })
     for (const [value, icon] of [[undefined, 'fishball'], [ICON.colored('amber', 1), DRAWING], [ICON.colored('mint', 2), DRAWING], [null, 'fishball'], [ICON.colored('violet', 3), DRAWING]]) {
       if (value !== undefined) await p.strip(value)
       assertLook(p, { icon, color: 'slate' }, show(value))

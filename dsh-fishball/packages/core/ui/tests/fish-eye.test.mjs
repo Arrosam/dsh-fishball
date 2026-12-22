@@ -12,11 +12,12 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
+import { virtualClock } from './support/brand-motion.mjs'
 import { brandPage } from './support/brand-shell.mjs'
 import { brandLook, configure, shown } from './support/appearance-brand.mjs'
 import { appearancePage } from './support/appearance-page.mjs'
 import { ICON } from './project-icon/constants.mjs'
-import { COLOR_KEYS, FISH_EYE, HOOK, accentOf, dataText, holds, stored } from './main-appearance/constants.mjs'
+import { COLOR_KEYS, FISH_EYE, HOOK, STRIP_WAIT_MS, accentOf, dataText, holds, stored } from './main-appearance/constants.mjs'
 
 const EYE = Object.freeze({
   rootVar: HOOK.vars.eye,
@@ -68,9 +69,11 @@ for (const color of COLOURS) {
     assertEye(p, accentOf(color), color)
   })
 }
-caseTest('FISH-EYE-EP-04', 'always set', 'no value yet, nothing stored (with no strip frame, mainIcon null, a glyph candidate) → the magenta eye; a mint candidate with nothing stored → the mint eye', async (c) => {
-  assertEye(await appearancePage(c, { settings: undefined }), accentOf('magenta'), 'no value yet')
-  assertEye(await appearancePage(c), accentOf('magenta'), 'no strip frame')
+caseTest('FISH-EYE-EP-04', 'always set', 'no value yet, nothing stored (mainIcon null, a glyph candidate, or no strip frame once the 2 s wait for it is over) → the magenta eye; a mint candidate with nothing stored → the mint eye', async (c) => {
+  assertEye(await appearancePage(c, { settings: undefined, mainIcon: null }), accentOf('magenta'), 'no value yet')
+  const silent = await appearancePage(c, { clock: virtualClock() })
+  await silent.tick(STRIP_WAIT_MS)
+  assertEye(silent, accentOf('magenta'), 'no strip frame')
   assertEye(await appearancePage(c, { mainIcon: null }), accentOf('magenta'), 'null')
   assertEye(await appearancePage(c, { mainIcon: ICON.glyph() }), accentOf('magenta'), 'glyph')
   assertEye(await appearancePage(c, { mainIcon: ICON.colored('mint') }), accentOf('mint'), 'mint')

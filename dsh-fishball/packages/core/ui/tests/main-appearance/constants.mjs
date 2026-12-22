@@ -54,6 +54,8 @@ export const HOOK = Object.freeze({
 /** The fish's eye path (tag v0.1.0 assets/icon.svg) and the glyph / tile sizes. */
 export const FISH_EYE = 'M14.6 7.4 h2 v2 h-2 Z'
 export const SIZE = Object.freeze({ tile: 24, glyph: 16 })
+/** The longest a look that depends on main's drawing waits for the first strip frame, from the settings being known (2026-12-23). */
+export const STRIP_WAIT_MS = 2000
 
 // ------------------------------------------------------------------------------------------------ the oracle
 const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))

@@ -18,23 +18,34 @@ export const DRAWN = Object.freeze({ color: 'mint', revision: 1 })
 const CUSTOM_LOOK = Object.freeze({ icon: 'chat', color: '#0AF' })
 const drawn = ICON.colored(DRAWN.color, DRAWN.revision)
 
-/** [label, the drawing before the answer (or none), core's section, the first and only look]. */
+/** [label, the drawing before the answer (null: main has none; undefined: no strip frame yet), core's section, the first and only look]. */
 export const FIRST = Object.freeze([
   ['a preset saved', undefined, SETTINGS, SAVED],
   ['a custom colour saved', undefined, stored(CUSTOM_LOOK.icon, CUSTOM_LOOK.color), CUSTOM_LOOK],
-  ['nothing saved', undefined, {}, DEFAULT],
+  ['nothing saved, no drawing', null, {}, DEFAULT],
   ['a preset saved, a drawing first', drawn, SETTINGS, SAVED],
   ['the drawing saved, a drawing first', drawn, stored(DRAWING, 'leaf'), { icon: DRAWING, color: 'leaf' }],
   ['nothing saved, a drawing first', drawn, {}, { icon: DRAWING, color: DRAWN.color }],
 ])
 
-/** [label, make() → an object whose `forms(native)` is the page's configForms]: no section will come, so nobody waits. */
+/** [label, make() → an object whose `forms(native)` is the page's configForms]: no section will come, so nobody waits for the settings. */
 export const FACES = Object.freeze([
   ['no form', () => ({ forms: (native) => ({ ...settingsRead().forms(native), get: (id) => (id === NS ? undefined : native.get(id)) }) })],
   ['a namespace the Host does not serve', () => { const read = settingsRead(); read.unserved(); return read }],
   ['a section the form cannot decode', () => { const read = settingsRead(); read.answer(null); return read }],
   ['no describe()', () => settingsRead({ describe: false })],
 ])
+
+/** Settings that answered but whose look depends on main's drawing: [label, how they become known, the look without a drawing, the look with DRAWN]. */
+export const DEPENDENT = Object.freeze([
+  ['nothing saved', (read) => read.answer({}), DEFAULT, { icon: DRAWING, color: DRAWN.color }],
+  ['the settings read failed', (read) => read.fail(), DEFAULT, { icon: DRAWING, color: DRAWN.color }],
+  ['no core namespace', (read) => read.unserved(), DEFAULT, { icon: DRAWING, color: DRAWN.color }],
+  ['the drawing saved in leaf', (read) => read.answer(stored(DRAWING, 'leaf')), { icon: 'fishball', color: 'leaf' }, { icon: DRAWING, color: 'leaf' }],
+  ['only an icon validly saved', (read) => read.answer(stored('rocket', 'bogus')), { icon: 'rocket', color: 'magenta' }, { icon: 'rocket', color: DRAWN.color }],
+  ['only a colour validly saved', (read) => read.answer(stored('whale', 'blue')), { icon: 'fishball', color: 'blue' }, { icon: DRAWING, color: 'blue' }],
+])
+export const DRAWING_VALUE = drawn
 
 /** A case measured in Chromium, skipped without one. */
 export const browserRow = (id, row, title, fn) => caseTest(id, row, title, async (c) => {

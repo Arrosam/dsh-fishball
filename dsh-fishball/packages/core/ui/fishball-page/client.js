@@ -499,6 +499,14 @@ window.__ModuleLoader__.load({
       return Object.freeze({ icon, color })
     }
     /**
+     * Whether main's drawing decides anything of `settings`' look: its icon is the drawing, or something is not saved, so
+     * the drawing would give it (appearanceChoiceOf, asked with a drawing and without one).
+     */
+    function appearanceUsesDrawing(settings) {
+      const withDrawing = appearanceChoiceOf(settings, { color: Object.keys(DRAWN_ICON.tones)[0] })
+      return withDrawing.icon === MAIN_APPEARANCE.drawing || withDrawing.color !== appearanceChoiceOf(settings, null).color
+    }
+    /**
      * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
      * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
      */
@@ -548,16 +556,21 @@ window.__ModuleLoader__.load({
     }
     // #endregion main-appearance
     // #region appearance-settings
-    /** DSH's ConfigFormSnapshot `status` before its first answer. */
-    const APPEARANCE_FORM_LOADING = 'loading'
+    /** DSH's ConfigFormSnapshot `status` before its first answer, and how long a look waits for its drawing. */
+    const APPEARANCE_WAIT = Object.freeze({ formLoading: 'loading', drawingMs: 2000 })
     /**
      * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
      * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
-     * `waiting()`: whether the settings have not answered yet, so a refresh shows no look before the saved one. It
-     * never goes back to true. A form that is missing, a namespace the Host does not serve and a settings read that
-     * failed are not waited for: they read as nothing saved, and the owner sees the default look.
+     * `waiting()`: whether a look shown now could be another one than the saved one, so a refresh shows none yet. It
+     * never goes back to true. Two things are waited for:
+     * - the settings' first answer. A form that is missing, a namespace the Host does not serve and a settings read that
+     *   failed are not waited for: they read as nothing saved;
+     * - then, only when the look uses it (appearanceUsesDrawing), main's drawing, which core's strip frame brings after
+     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame came or none will. At most
+     *   APPEARANCE_WAIT.drawingMs from the settings' answer; the look without a drawing is shown then, and a later
+     *   drawing still replaces it.
      */
-    function appearanceSettings(forms, namespace) {
+    function appearanceSettings(forms, namespace, drawing) {
       let form
       let read
       try {
@@ -565,18 +578,34 @@ window.__ModuleLoader__.load({
         read = forms?.describe?.()
       } catch { form = undefined }
       let answered = false
+      let settled = false
+      let timer
+      const listeners = new Set()
+      const settle = () => {
+        settled = true
+        for (const listener of [...listeners]) listener()
+      }
       const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
       return Object.freeze({
         snapshot: () => form?.getSnapshot?.(),
         waiting() {
           // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
           const held = read?.getSnapshot?.()
-          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_FORM_LOADING || held === undefined || held.view !== undefined || held.error !== null
-          return !answered
+          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_WAIT.formLoading || held === undefined || held.view !== undefined || held.error !== null
+          if (settled || !answered) return !settled
+          settled = drawing.heard() || !appearanceUsesDrawing(form?.getSnapshot?.()?.value)
+          if (settled) clearTimeout(timer)
+          else timer ??= setTimeout(settle, APPEARANCE_WAIT.drawingMs)
+          return !settled
         },
         subscribe(listener) {
-          const stops = [follow(form, listener), follow(read, listener)]
-          return () => { for (const stop of stops) stop() }
+          listeners.add(listener)
+          const stops = [follow(form, listener), follow(read, listener), follow(drawing, listener)]
+          return () => {
+            listeners.delete(listener)
+            for (const stop of stops) stop()
+            // The time runs on without a reader: the brand's mark leaves and comes back when the sidebar collapses.
+          }
         },
       })
     }
@@ -629,8 +658,8 @@ window.__ModuleLoader__.load({
       glyphVar: '--fishball-drawn-glyph', tileVar: Object.freeze({ light: '--fishball-drawn-tile-light', dark: '--fishball-drawn-tile-dark' }),
       /** The fish's eye in every reply avatar that draws the fish (task views): the main session's theme colour. */
       eyeVar: '--fishball-fish-eye',
-      /** core's strip topic on fishball-ui's page stream service (client.js PAGE_STREAM `client` / `topic.strip`; fishball-shared SEAM_PAGE_STREAM). */
-      stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
+      /** core's strip topic on fishball-ui's page stream service (client.js PAGE_STREAM `client` / `topic.strip`; fishball-shared SEAM_PAGE_STREAM), and its `HEALTH.closed`. */
+      stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon', closed: 'closed' }),
     })
     // Copied from fishball-ui's src/drawn-icon.js by scripts/client-stamps.mjs: edit it there.
     // #region drawn-icon
@@ -1318,11 +1347,12 @@ window.__ModuleLoader__.load({
     /**
      * Keeps `appearance` (a cell of `{look, drawn}`) on the main session's look: its chosen icon and theme colour in
      * core's settings form (followed live) over main's drawing, the candidate (`mainIcon`, a cell), and publishes it
-     * on <html> (syncAppearance) until disposed. The cell stays null until the settings have answered (the
-     * appearance-settings region), so a refresh never shows the default look before the saved one.
+     * on <html> (syncAppearance) until disposed. The cell stays null while the look is not certain (the
+     * appearance-settings region, with `drawing` for main's icon), so a refresh never shows the default look before
+     * the saved one.
      */
-    function mountAppearance(ctx, mainIcon, appearance) {
-      const settings = appearanceSettings(ctx.configForms, AVATAR.settings)
+    function mountAppearance(ctx, mainIcon, drawing, appearance) {
+      const settings = appearanceSettings(ctx.configForms, AVATAR.settings, drawing)
       const sync = () => {
         if (settings.waiting()) return
         const drawn = mainIcon.get()
@@ -1345,16 +1375,20 @@ window.__ModuleLoader__.load({
      * strip topic arrives on fishball-ui's one page stream (DRAWN.stream), so this adds no connection;
      * the service is another plugin's, so it is awaited with `ctx.inject` and followed while it is
      * there. A lost stream keeps the last icon (presentation only); an older core without the field
-     * reads none, and so does a DSH without fishball-ui (no drawing candidate then).
+     * reads none, and so does a DSH without fishball-ui (no drawing candidate then). `heard` (a cell) turns true
+     * with the first frame, after `cell` has its icon, and when the stream has given up, so none will come.
      */
-    function mountMainIcon(ctx, cell) {
+    function mountMainIcon(ctx, cell, heard) {
+      const settle = () => { if (!heard.get()) heard.set(true) }
       const take = (frame) => {
         const next = drawnIconOf(isDrawnRecord(frame) ? frame[DRAWN.stream.field] : null)
         if (!sameDrawn(next, cell.get())) cell.set(next)
+        settle()
       }
+      const health = (word) => { if (word === DRAWN.stream.closed) settle() }
       if (typeof ctx.inject !== 'function') return () => {}
       const fiber = ctx.inject([DRAWN.stream.client], (inner) => {
-        inner.effect(() => inner.get(DRAWN.stream.client).subscribe(DRAWN.stream.topic, { frame: take, health: () => {} }), PAGE.name + ': main icon')
+        inner.effect(() => inner.get(DRAWN.stream.client).subscribe(DRAWN.stream.topic, { frame: take, health }), PAGE.name + ': main icon')
       })
       return () => { void fiber.dispose() }
     }
@@ -3364,11 +3398,13 @@ window.__ModuleLoader__.load({
         // Main's self-drawn icon (null when none), a candidate for the main session's appearance.
         const mainIcon = createCell(null)
         own(mainIcon.clear)
-        own(mountMainIcon(ctx, mainIcon))
+        const iconHeard = createCell(false)
+        own(iconHeard.clear)
+        own(mountMainIcon(ctx, mainIcon, iconHeard))
         // Created before the main session row that reads it; mountAppearance keeps it on the saved look.
         const appearance = createCell(null)
         own(appearance.clear)
-        own(mountAppearance(ctx, mainIcon, appearance))
+        own(mountAppearance(ctx, mainIcon, { heard: iconHeard.get, subscribe: iconHeard.subscribe }, appearance))
         // Keep the host-selected replies separate from DSH’s native process rows.
         const boundaries = createBoundaries()
         const manager = createCell(null)
@@ -3532,7 +3568,7 @@ window.__ModuleLoader__.load({
               wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
               // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
               navIcon: shown?.look.icon,
-              // Its seat stays empty, at its size, until the settings have answered (mountAppearance).
+              // Its seat stays empty, at its size, until the look is certain (mountAppearance).
               icon: h(AppearanceTile, shown ?? {}), meta: status === null ? rowMeta(text, at, now) : null,
               onClick: () => session.back(),
             }),

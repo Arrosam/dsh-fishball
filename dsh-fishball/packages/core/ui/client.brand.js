@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({
       }),
       /** The custom properties the tag, the eye and the pill read; the mark and the name set the accent to the theme colour. */
       accentVar: '--fb-brand-accent',
-      /** The accent while there is no look yet (the settings have not answered): the tag then casts no shadow. */
+      /** The accent while there is no look yet (appearanceSettings `waiting`): the tag then casts no shadow. */
       accentWaiting: 'transparent',
       badgeVar: '--fb-brand-badge-fill',
       size: 24,
@@ -361,6 +361,14 @@ window.__ModuleLoader__.load({
       return Object.freeze({ icon, color })
     }
     /**
+     * Whether main's drawing decides anything of `settings`' look: its icon is the drawing, or something is not saved, so
+     * the drawing would give it (appearanceChoiceOf, asked with a drawing and without one).
+     */
+    function appearanceUsesDrawing(settings) {
+      const withDrawing = appearanceChoiceOf(settings, { color: Object.keys(DRAWN_ICON.tones)[0] })
+      return withDrawing.icon === MAIN_APPEARANCE.drawing || withDrawing.color !== appearanceChoiceOf(settings, null).color
+    }
+    /**
      * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
      * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
      */
@@ -411,16 +419,21 @@ window.__ModuleLoader__.load({
     // #endregion main-appearance
 
     // #region appearance-settings
-    /** DSH's ConfigFormSnapshot `status` before its first answer. */
-    const APPEARANCE_FORM_LOADING = 'loading'
+    /** DSH's ConfigFormSnapshot `status` before its first answer, and how long a look waits for its drawing. */
+    const APPEARANCE_WAIT = Object.freeze({ formLoading: 'loading', drawingMs: 2000 })
     /**
      * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
      * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
-     * `waiting()`: whether the settings have not answered yet, so a refresh shows no look before the saved one. It
-     * never goes back to true. A form that is missing, a namespace the Host does not serve and a settings read that
-     * failed are not waited for: they read as nothing saved, and the owner sees the default look.
+     * `waiting()`: whether a look shown now could be another one than the saved one, so a refresh shows none yet. It
+     * never goes back to true. Two things are waited for:
+     * - the settings' first answer. A form that is missing, a namespace the Host does not serve and a settings read that
+     *   failed are not waited for: they read as nothing saved;
+     * - then, only when the look uses it (appearanceUsesDrawing), main's drawing, which core's strip frame brings after
+     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame came or none will. At most
+     *   APPEARANCE_WAIT.drawingMs from the settings' answer; the look without a drawing is shown then, and a later
+     *   drawing still replaces it.
      */
-    function appearanceSettings(forms, namespace) {
+    function appearanceSettings(forms, namespace, drawing) {
       let form
       let read
       try {
@@ -428,18 +441,34 @@ window.__ModuleLoader__.load({
         read = forms?.describe?.()
       } catch { form = undefined }
       let answered = false
+      let settled = false
+      let timer
+      const listeners = new Set()
+      const settle = () => {
+        settled = true
+        for (const listener of [...listeners]) listener()
+      }
       const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
       return Object.freeze({
         snapshot: () => form?.getSnapshot?.(),
         waiting() {
           // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
           const held = read?.getSnapshot?.()
-          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_FORM_LOADING || held === undefined || held.view !== undefined || held.error !== null
-          return !answered
+          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_WAIT.formLoading || held === undefined || held.view !== undefined || held.error !== null
+          if (settled || !answered) return !settled
+          settled = drawing.heard() || !appearanceUsesDrawing(form?.getSnapshot?.()?.value)
+          if (settled) clearTimeout(timer)
+          else timer ??= setTimeout(settle, APPEARANCE_WAIT.drawingMs)
+          return !settled
         },
         subscribe(listener) {
-          const stops = [follow(form, listener), follow(read, listener)]
-          return () => { for (const stop of stops) stop() }
+          listeners.add(listener)
+          const stops = [follow(form, listener), follow(read, listener), follow(drawing, listener)]
+          return () => {
+            listeners.delete(listener)
+            for (const stop of stops) stop()
+            // The time runs on without a reader: the brand's mark leaves and comes back when the sidebar collapses.
+          }
         },
       })
     }
@@ -522,9 +551,10 @@ window.__ModuleLoader__.load({
      */
     function useBrandState(kit, ctx, sources) {
       const lang = kit.useLang(ctx)
-      const settings = useCoreSettings(sources.settings)
       // The page stream in the page's language (the strip view is drawn in it).
       React.useEffect(() => { sources.strip.use(lang) }, [lang])
+      // After `use`: these follow the strip too, and the first reader opens the connection in the language set by then.
+      const settings = useCoreSettings(sources.settings)
       const strip = React.useSyncExternalStore(sources.strip.subscribe, sources.strip.get)
       const asks = React.useSyncExternalStore(sources.asks.subscribe, sources.asks.get)
       const subscribe = React.useCallback((listener) => ctx.sessions.list.subscribe(listener), [])
@@ -544,8 +574,8 @@ window.__ModuleLoader__.load({
       const listed = managerRow !== undefined
       const attention = !offline && open > 0
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
-      // The main session's chosen icon and theme colour (none until the settings have answered); main's drawing is
-      // only its candidate icon.
+      // The main session's chosen icon and theme colour (none while the look is not certain: the settings, or the
+      // drawing it uses, have not come); main's drawing is only its candidate icon.
       const drawn = drawnIconOf(strip.frame[DRAWN.field])
       const look = settings.waiting ? null : appearanceLookOf(appearanceChoiceOf(settings.value, drawn), drawn)
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
@@ -599,11 +629,11 @@ window.__ModuleLoader__.load({
         // The face's identity: the chosen icon and theme colour, and a shown drawing's revision. A changed
         // face remounts (its key) and fades in; the first face seen once the state is ready is the
         // baseline, so loading and a remounted mark show what they find without a fade.
-        // Until the settings have answered the face is an empty seat (AppearanceTile without a look).
+        // Without a look yet the face is an empty seat (AppearanceTile), and no baseline: the look that comes is the first.
         const drawing = mark.look?.icon === MAIN_APPEARANCE.drawing
         const face = `${mark.look?.icon}:${mark.look?.accent}:${drawing ? drawnKey(mark.drawn) : ''}`
         const baseline = React.useRef(null)
-        if (!mark.ready) baseline.current = null
+        if (!mark.ready || mark.look === null) baseline.current = null
         else baseline.current ??= face
         const fading = baseline.current !== null && face !== baseline.current
         const seat = size ?? BRAND.size
@@ -749,19 +779,23 @@ window.__ModuleLoader__.load({
     /** The part as a client plugin over fishball-ui's kit (client.js `kit`). */
     function brandPart(kit) {
       function apply(ctx) {
+        const strip = kit.topicStream({
+          topic: kit.topic.strip,
+          valid: (next) => next !== null && typeof next === 'object' && typeof next.on === 'boolean',
+          initial: INITIAL.strip,
+        })
         const sources = Object.freeze({
-          strip: kit.topicStream({
-            topic: kit.topic.strip,
-            valid: (next) => next !== null && typeof next === 'object' && typeof next.on === 'boolean',
-            initial: INITIAL.strip,
-          }),
+          strip,
           asks: kit.topicStream({
             topic: kit.topic.asks,
             valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards),
             initial: INITIAL.asks,
           }),
           // One for every mount of the mark and the name, so a mark mounted again (the rail) never waits again.
-          settings: appearanceSettings(ctx.configForms, BRAND.settings),
+          settings: appearanceSettings(ctx.configForms, BRAND.settings, {
+            heard: () => strip.get().frame !== INITIAL.strip || strip.get().health === kit.HEALTH.closed,
+            subscribe: strip.subscribe,
+          }),
         })
         // The deck's motion for the light's replacement (BRAND.swap), filled once its chunks load.
         const cardMotion = kit.cardMotion(ctx, BRAND.classPrefix + ': motion')
