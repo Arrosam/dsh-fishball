@@ -2,7 +2,7 @@
 // Projects as tiles), written from the approved rule alone, black-box over the rendered Task board tab: Home lists root
 // Projects; a root is behind the toggle iff its whole subtree has a task and all of them are done or dropped, whatever its
 // Project sessions' start state; archived Projects and their descendants count for nothing. EP / BVA / DT / ST.
-// Undecided by the owner, so avoided by every fixture here: a completed root with a non-archived descendant without tasks.
+// Owner decided 2026-12-23: a completed root whose only remaining descendants are task-less child Projects is folded (HCS-DT-06).
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
@@ -248,6 +248,26 @@ export function registerHomeCompletedSubtree() {
         })
       }
     }
+  }
+
+  // ================================================================ a completed root whose child Projects have no task
+  // Owner 2026-12-23: when a root's tasks are all done or dropped and the only Projects left under it are child Projects
+  // with no task at all, the root is folded like any completed root; one open or completed descendant task keeps the
+  // rule for a non-empty subtree in force, so such a root is drawn as before.
+  const EMPTY_CHILDREN = [
+    ['parent done, child empty', DEPTHS[0], { 0: [DONE], 1: [] }, false],
+    ['parent dropped, child and grandchild empty', DEPTHS[1], { 0: [DROPPED], 1: [], 2: [] }, false],
+    ['parent done, child empty, grandchild done', DEPTHS[1], { 0: [DONE], 1: [], 2: [DONE] }, false],
+    ['parent done, child empty, grandchild open', DEPTHS[1], { 0: [DONE], 1: [], 2: [OPEN] }, true],
+    ['parent without a task, child empty', DEPTHS[0], { 0: [], 1: [] }, true],
+  ]
+  for (const [label, levels, over, visible] of EMPTY_CHILDREN) {
+    caseTest('HCS-DT-06', label, 'DT (' + label + '): the root is ' + (visible ? 'drawn without a press' : 'behind the toggle'), async (c) => {
+      const chain = chainOf(levels)
+      const tab = await home(c, [...closedChain(chain, over), BUSY])
+      if (visible) assertVisible(tab, chain[0], label)
+      else await assertRevealed(tab, chain[0], label)
+    })
   }
 
   // ================================================================ branches and other roots
