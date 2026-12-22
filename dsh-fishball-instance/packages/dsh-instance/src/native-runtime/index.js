@@ -83,7 +83,11 @@ class NativeRuntime {
    * The ready child's own web origin (`http://127.0.0.1:<port>`), from the attached generation's
    * health answer, or undefined. It is not a secret: the port alone admits nobody.
    */
-  childOrigin() { return this.attached && !this.attached.wire.closed ? this.attached.origin : undefined }
+  childOrigin() { return this.liveAttached()?.origin }
+  /** The attached generation's id (new for every launch, the one its tickets are bound to), or undefined. Not a secret. */
+  childGeneration() { return this.liveAttached()?.metadata.instanceId }
+  /** The attached generation while its wire is open, else undefined. */
+  liveAttached() { return this.attached && !this.attached.wire.closed ? this.attached : undefined }
   /**
    * A single-use admission ticket for the attached generation (design §4.1; ticket.js). Rejects
    * when no child is attached. The key is derived from the lifecycle secret, as the child does.

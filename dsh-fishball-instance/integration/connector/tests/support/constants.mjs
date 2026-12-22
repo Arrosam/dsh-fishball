@@ -10,7 +10,7 @@ import { REPO } from '@dsh-instance/test-helpers/constants'
 export const K3 = Object.freeze({
   service: 'DshInstanceChild',
   apiVersion: 1,
-  members: Object.freeze(['apiVersion', 'status', 'onChange', 'origin', 'admit', 'retry', 'reconnect', 'targetStatus', 'agentEntry', 'providerSync']),
+  members: Object.freeze(['apiVersion', 'status', 'onChange', 'origin', 'admit', 'retry', 'reconnect', 'targetStatus', 'agentEntry', 'generation', 'providerSync']),
   /** Every member that is called (all but the two data members). */
   data: Object.freeze(['apiVersion', 'providerSync']),
   reconnectType: 'ReconnectRefusalCode',

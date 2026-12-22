@@ -6,9 +6,9 @@ The instance against the **real** `dsh-agent-connector` from the in-tree connect
 
 - `tests/k3-locator.test.mjs`: the K3 contract the connector publishes for the instance
   (`packages/dsh-connector/host-services/child.d.ts`, types only, read as text): the
-  `dshInstanceChild` members, `reconnect()`'s refusal codes, `agentEntry()`, the model-sync
+  `dshInstanceChild` members, `reconnect()`'s refusal codes, `agentEntry()`, `generation()`, the model-sync
   wording. Then the instance's real locator (`src/host/locator.js`, imported bound to each SDK)
-  has every declared member. Cases `HOST-ST-01 K`, `AGENT-ENTRY K3`, `SYNC Q-G7`.
+  has every declared member. Cases `HOST-ST-01 K`, `AGENT-ENTRY K3`, `GENERATION K3`, `SYNC Q-G7`.
 - `tests/succession.test.mjs` (`ISUCC-INT-01`): reinstall succession over the connector's real
   hosted service. A real host DSH (test-helpers `hostedSetup`: the connector, its library and
   this checkout's instance linked into a throwaway home) launches a real hosted child that pairs.

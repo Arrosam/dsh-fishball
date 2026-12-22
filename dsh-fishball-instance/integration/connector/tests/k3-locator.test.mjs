@@ -39,12 +39,14 @@ eachSdk((sdk) => {
     assert.deepEqual(aliasLiterals(text, K3.reconnectType)?.sort(), [...K3.reconnectCodes].sort())
   }, { skip })
 
-  caseTest(sdk, 'AGENT-ENTRY', 'K3', 'child.d.ts declares dshInstanceChild.agentEntry() with no parameters, returning string | null', () => {
-    const found = members().get('agentEntry')
-    assert.ok(found?.method, 'agentEntry is not a declared method')
-    assert.deepEqual(found.params, [], 'agentEntry takes parameters')
-    assert.match(found.returns, /^(string\s*\|\s*null|null\s*\|\s*string)$/, 'agentEntry returns ' + found.returns)
-  }, { skip })
+  for (const [id, member] of [['AGENT-ENTRY', 'agentEntry'], ['GENERATION', 'generation']]) {
+    caseTest(sdk, id, 'K3', `child.d.ts declares dshInstanceChild.${member}() with no parameters, returning string | null`, () => {
+      const found = members().get(member)
+      assert.ok(found?.method, member + ' is not a declared method')
+      assert.deepEqual(found.params, [], member + ' takes parameters')
+      assert.match(found.returns, /^(string\s*\|\s*null|null\s*\|\s*string)$/, member + ' returns ' + found.returns)
+    }, { skip })
+  }
 
   caseTest(sdk, 'SYNC', 'Q-G7', 'K3 documents that model sync copies the provider and model lists only, never a default or session model', () => {
     const text = child()
@@ -60,6 +62,7 @@ eachSdk((sdk) => {
     const locator = createChildLocator({
       lifecycle: { status: () => ({ state: 'stopped', code: null }), onChange: () => () => {}, retry: async () => {} },
       origin: () => undefined,
+      generation: () => undefined,
       ticket: async () => '',
       hosted: { reconnect: async () => ({ ok: true }), retryNotice: () => {}, targetStatus: () => ({ state: 'target-unset', code: null }), agentEntry: () => null },
       providerSync,

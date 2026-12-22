@@ -99,8 +99,10 @@ function createConnection() {
  * Contract C (2026-11-21): `agentEntry()` answers the hosted entry key the child holds now
  * (`agentEntry` option; FIXTURE.hostedEntry by default; null = none recorded yet);
  * `agentEntry: 'absent'` is an older locator without the member. `setAgentEntry` notifies.
+ * `generation()` names the launch that is ready now, else null: a real child becomes ready only by a new launch,
+ * so each change into ready is one, with an id of its own. `generation: 'absent'` is an older locator without it.
  */
-function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, agentEntry = FIXTURE.hostedEntry } = {}) {
+function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, agentEntry = FIXTURE.hostedEntry, generation } = {}) {
   const listeners = new Set()
   const notify = () => { for (const fn of [...listeners]) { try { fn() } catch { /* a listener's failure is its own */ } } }
   const child = {
@@ -108,8 +110,28 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
     entry: agentEntry,
     admissions: [],
     retries: 0,
+    launches: 1,
+    port: ADMIT.port,
+    /** A ready child whose launch id cannot be told for now: generation() answers null (restart-cases.mjs, restart-recovery-cases.mjs). */
+    generationUnknown: false,
+    /** Called once an admission is minted and before it is answered (restart-recovery-cases.mjs: the launch changes in between). */
+    duringAdmit: undefined,
     /** Changes the state and notifies, as the locator does on a lifecycle change. */
-    set(next) { child.status = { ...next }; notify() },
+    set(next) {
+      if (next.state === CHILD.ready.state && child.status.state !== CHILD.ready.state) child.launches++
+      child.status = { ...next }
+      notify()
+    },
+    /** One complete restart, each state announced; the new launch listens on another port unless `samePort` (a fixed Fishball port). */
+    restart({ samePort = false } = {}) {
+      for (const state of CHILD.restarting) child.set({ state, code: null })
+      if (!samePort) child.port++
+      child.set(CHILD.ready)
+    },
+    /** The locator gains generation(): an older instance upgraded in place, under a page opened before. */
+    upgrade() {
+      child.service.generation = () => (child.status.state === CHILD.ready.state && !child.generationUnknown ? FIXTURE.launch + child.launches : null)
+    },
     /** A newer hosted entry recorded (or none): announced through onChange, as the locator does. */
     setAgentEntry(next) { child.entry = next; notify() },
   }
@@ -118,11 +140,12 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
     apiVersion,
     status: () => ({ ...child.status }),
     onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
-    origin: (hostname) => (child.status.state === CHILD.ready.state ? `http://${hostname}:${ADMIT.port}` : null),
+    origin: (hostname) => (child.status.state === CHILD.ready.state ? `http://${hostname}:${child.port}` : null),
     async admit(request) {
       if (child.status.state !== CHILD.ready.state) throw refusal('not-ready')
-      const url = `http://${request.hostname}:${ADMIT.port}${ADMIT.path}?${ADMIT.ticketParam}=${ADMIT.ticketPrefix}${child.admissions.length + 1}`
+      const url = `http://${request.hostname}:${child.port}${ADMIT.path}?${ADMIT.ticketParam}=${ADMIT.ticketPrefix}${child.admissions.length + 1}`
       child.admissions.push({ ...request, url })
+      child.duringAdmit?.()
       return { url }
     },
     // #77: embed-UI has no Retry of its own; a call here is a defect the cases count.
@@ -131,6 +154,7 @@ function createChild({ apiVersion = SERVICE.apiVersion, status = CHILD.ready, ag
     providerSync: { status: () => ({ state: 'inactive' }), check: async () => ({ ok: false, error: { code: 'fbtest-off' } }), add: async () => ({ ok: false, error: { code: 'fbtest-off' } }) },
   }
   if (agentEntry !== WINDOW.absent) child.service.agentEntry = () => child.entry
+  if (generation !== WINDOW.absent) child.upgrade()
   return child
 }
 
@@ -157,6 +181,7 @@ function createAppReady() {
  * @param options.embed - false leaves embed-UI uninstalled (U-WIRE matrix).
  * @param options.windowAgent - false: no default hosted Fishball principal (see below).
  * @param options.child.agentEntry - the entry key the fake locator answers (null, or 'absent' for an older locator).
+ * @param options.child.generation - 'absent' for an older locator without generation().
  * @param options.embedConfig - the config of embed-UI's row; none by default.
  * @param options.hosted - the hosted entry the quick access service states ({show, url} or null); undefined: none stated.
  */
