@@ -22,9 +22,20 @@ window.__ModuleLoader__.load({
       ])
       const EMPTY_BRIEF = Object.freeze({ goal: '', criteria: '', background: '' })
 
-      /** A failed Project write's line: lowercase canonical code when the server named one, else the generic retry line. */
+      /** A failed handoff's code as shown: a plain code token only, so an error text, path or secret in its place is never rendered. */
+      const handoffCodeOf = (code) => {
+        const shown = typeof code === 'string' ? code.toLowerCase() : ''
+        return BOARD.handoff.code.test(shown) ? shown : BOARD.handoff.failed
+      }
+      /**
+       * A failed Project write's line: lowercase canonical code when the server named one, else the generic retry line.
+       * project/start answers 200 `ok: true` once the Project is committed even when its session could not start
+       * (`handoff.ok: false`): that is a failure here, marked `startFailed`.
+       */
       function projectFailure(t, { status, body }, staleText) {
-        if (status === BOARD.http.ok && body?.ok === true) return undefined
+        if (status === BOARD.http.ok && body?.ok === true) {
+          return body.handoff?.ok === false ? { text: t('startNotDone', { code: handoffCodeOf(body.handoff.code) }), error: true, startFailed: true } : undefined
+        }
         const code = typeof body?.code === 'string' && body.code !== '' ? body.code.toLowerCase() : undefined
         if (code === BOARD.code.unavailable) return { text: t('unavailable'), error: true }
         if (code === BOARD.code.stale) return { text: t(staleText ?? 'projectChanged'), error: true }
@@ -35,8 +46,10 @@ window.__ModuleLoader__.load({
       /**
        * One Project write at a time with its failure/retry line. `send` resolves `{ ok }`, keeps the failed
        * request for Retry, and runs `req.after` on success (including a retried success) for focus/state cleanup.
+       * `started`: the Project's session is active; a start may succeed elsewhere (another tab, Fishball, a restart),
+       * so a start failure's line no longer holds then.
        */
-      function useProjectWrite(t) {
+      function useProjectWrite(t, started = false) {
         const [busy, setBusy] = React.useState(false)
         const [outcome, setOutcome] = React.useState(undefined)
         const alive = React.useRef(true)
@@ -47,13 +60,13 @@ window.__ModuleLoader__.load({
           const result = await request(req.path, req.payload)
           if (!alive.current) return { ok: false, result }
           setBusy(false)
-          const ok = result.status === BOARD.http.ok && result.body?.ok === true
-          if (ok) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
+          const failure = projectFailure(t, result, req.stale)
+          if (failure === undefined) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
           // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
-          setOutcome({ ...projectFailure(t, result, req.stale), retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
+          setOutcome({ ...failure, retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
           return { ok: false, result }
         }
-        return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
+        return { busy, outcome: started && outcome?.startFailed ? undefined : outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
@@ -145,7 +158,7 @@ window.__ModuleLoader__.load({
         const [brief, setBrief] = React.useState(EMPTY_BRIEF)
         const [instruction, setInstruction] = React.useState('')
         const [opening, setOpening] = React.useState(false)
-        const write = useProjectWrite(t)
+        const write = useProjectWrite(t, project.projectSessionStatus === BOARD.projectState.active)
         const iconPicker = useProjectIconPicker(project, write)
         const pickerOpen = iconPicker.open
         const titleRef = React.useRef(null)

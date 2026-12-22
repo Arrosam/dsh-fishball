@@ -98,6 +98,8 @@ window.__ModuleLoader__.load({
           reviewStatusChanged: 'REVIEW_STATUS_CHANGED', reviewReplaced: 'REVIEW_REPLACED', reviewSessionBusy: 'REVIEW_SESSION_BUSY',
         }),
         http: Object.freeze({ ok: 200 }),
+        /** A Project start's failed handoff: the codes safe to show (one lowercase token, never a path or message), and the host's own untyped code (PROJECT.run.failedCode) shown for any other. */
+        handoff: Object.freeze({ code: /^[a-z][a-z0-9_-]{0,63}$/, failed: 'handoff-failed' }),
         screen: Object.freeze({ board: 'board', settings: 'settings', procedures: 'procedures', editor: 'editor', flow: 'flow' }),
         /** Home's cockpit (docs/design/taskboard-home): the light ink on accent fills and a pressed numeral's tone share. */
         cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
@@ -455,6 +457,7 @@ window.__ModuleLoader__.load({
         reviewStatusChanged: 'Not done: the task is now {status}.', reviewReplaced: 'Not done: a newer review was filed.',
         reviewSessionBusy: 'Not done: session {session} is {state}.',
         staleCleanup: 'The task’s sessions were already detached; some may still be running.',
+        startNotDone: 'Not done: the Project session could not start ({code}). Try again.',
         refused: 'Refused ({code}). {hint}', failed: 'Not done: the board could not be written. Try again.',
         // The summary.
         openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
@@ -547,6 +550,7 @@ window.__ModuleLoader__.load({
         reviewStatusChanged: '未完成：任务现在是{status}。', reviewReplaced: '未完成：已有更新的复核请求。',
         reviewSessionBusy: '未完成：会话 {session} {state}。',
         staleCleanup: '任务的关联会话已解除关联；部分会话可能仍在运行。',
+        startNotDone: '未完成：项目会话无法启动（{code}），请重试。',
         refused: '被拒绝（{code}）。{hint}', failed: '未完成：无法写入任务板，请重试。',
         openByStatus: '按状态统计的未结束任务', clean: '干得好，任务板清空了',
         quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quotedTip: '已引用',

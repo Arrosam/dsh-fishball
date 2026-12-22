@@ -1213,7 +1213,11 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   optional instruction field and **Unarchive project**, plus the danger-area Delete; its task cards
   hide task owner write controls (Drop, Reopen, task Approve and step Approve) and the procedures entry
   is hidden (read-only cues). A
-  failed Project write shows its failure/retry line with the lowercase canonical code. The page, Home
+  failed Project write shows its failure/retry line with the lowercase canonical code; a start whose
+  answer is 200 with `handoff:{ok:false, code}` (Retry start, also from a Home tile, or Start with brief)
+  is such a failure and shows `Not done: the Project session could not start (<code>). Try again.` (a
+  value that is not a plain code token shows as `handoff-failed`), until a retry begins or the Project
+  becomes active. The page, Home
   tile and open Project conversation repaint live name/icon/state from board frames; archive/unarchive
   publish a fresh board frame (same revision) so an open page shows Archived/active without reload.
 - **A card**: title, status, and what keeps the task going: "1 session running" / "N sessions
