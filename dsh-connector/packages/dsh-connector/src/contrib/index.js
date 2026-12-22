@@ -19,10 +19,6 @@
  * second `provide` throws instead of serving a dead service. `list()` and `call()` are for the MCP layer (C-HTTP / C-TOOLS)
  * only. The service itself has exactly the K2 members (R-EXT-11): `apiVersion`, `register`, `emit`
  * and `mine`.
- *
- * `shadows` is on no service: the registry's name shadowing (docs/design/override-name-shadowing
- * ARCH §2), `register(ctx, definition)` for src/overrides' `dshConnectorToolOverrides`,
- * `exposed(name)` and `call(name, …)` for the MCP layer, `rows()` for the owner's view.
  */
 import { EMIT_REFUSAL, TOOLS_API } from '../../tools/index.js'
 import { createCalls } from './calls.js'
@@ -35,7 +31,6 @@ export { LOG } from './constants.js'
 /**
  * @returns {{service: object, provide: (ctx: object) => () => void, list: () => object[],
  *   call: (publicName: string, args: unknown, context: {principal: {key: string, name: string | null}, signal?: AbortSignal}) => Promise<object | undefined>,
- *   shadows: {register: Function, exposed: Function, call: Function, rows: Function},
  *   close: () => void}}
  */
 export function createContributions({ mailbox, router, sessionExists, onToolsChanged, logger, now = Date.now }) {
@@ -86,7 +81,6 @@ export function createContributions({ mailbox, router, sessionExists, onToolsCha
     },
     list: registry.list,
     call: calls.call,
-    shadows: Object.freeze({ register: registry.registerShadow, exposed: registry.exposed, call: calls.callShadow, rows: registry.shadowRows }),
     close: registry.close,
   })
 }

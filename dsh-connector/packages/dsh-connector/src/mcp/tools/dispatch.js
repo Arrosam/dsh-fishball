@@ -15,17 +15,12 @@
  *
  * `tools/list`: K1's core tools in TOOLS order, then the contributed tools (`contributions.list()`,
  * C-EXT; core tools first, R-EXT-12). A pair-only caller gets `pair` only (PAIR_ONLY, R-OA-04).
- * A core tool a plugin shadows (docs/design/override-name-shadowing) is listed as the exposed
- * shadow's entry, in the core tool's slot, so the order does not change.
  *
  * `tools/call`, one refusal at the first failing step, each a K1 envelope:
  * 1. a name the caller's list does not hold (a removed watch tool, a quarantined contributed
  *    tool, any tool but `pair` for a pair-only caller) → JSON-RPC -32602, a protocol fault;
- * 2. a contributed name, or a full-power caller's core name with an exposed shadow → C-EXT's own
- *    pipeline (`contributions.call`, `contributions.shadows.call` with the core tool's argument
- *    options), and steps 3–6 do not run; a throw from it (C-EXT is built never to) is
- *    `operation-failed`, so no thrown message reaches the client. Routing is by name at call
- *    time: a client holding an old list reaches whatever is exposed now;
+ * 2. a contributed name → C-EXT's own pipeline (`contributions.call`), unchanged; a throw from it
+ *    (C-EXT is built never to) is `operation-failed`, so no thrown message reaches the client;
  * 3. the arguments against K1's closed `inputSchema` → `invalid-arguments` (an undeclared
  *    `notifyWhenFinished` included, R-WATCH-03), its `message` naming every missing or invalid
  *    field and what it expects (schema-value/refusal.js, the user's 2026-11-30 request);
@@ -46,12 +41,11 @@
  */
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { PAIR_ONLY, REFUSAL, SCOPE, TOOL, TOOLS, okResult, refusalResult } from '../../../mcp-schema/index.js'
-import { RefusalError, diagnosticOf } from '../../errors.js'
+import { FolderRefusal, RefusalError, diagnosticOf, refusalDetail } from '../../errors.js'
 import { validateValue } from '../../schema-value/index.js'
 import { argumentsRefusal } from '../../schema-value/refusal.js'
 import { exceedsToolInputLimit } from '../../schema-value/tool-input.js'
-import { EMPTY_ARRAYS, ENVELOPE_KEYS, LOG, TOOLS_METHOD, UNKNOWN_TOOL } from './constants.js'
-import { refusalMessage, startFolderAdvice } from './start.js'
+import { EMPTY_ARRAYS, ENVELOPE_KEYS, FOLDER_ADVICE, LOG, TOOLS_METHOD, UNKNOWN_TOOL } from './constants.js'
 import { payloadRefusal } from './payload-rules.js'
 
 /** The codes a refusal may carry: K1's vocabulary only (R-CON-02). */
@@ -73,7 +67,8 @@ const PAIR_ONLY_TOOLS = TOOLS.filter((definition) => PAIR_ONLY.tools.includes(de
 const fullPower = (caller) => caller.scope === SCOPE.full
 
 /** session_start's folder advice for arguments whose `folder` is missing, not a string, or empty. */
-const folderAdvice = (name) => (name === TOOL.sessionStart ? startFolderAdvice : undefined)
+const folderAdvice = (name) => (name !== TOOL.sessionStart ? undefined
+  : (args) => (typeof args?.folder !== 'string' || args.folder.length === 0 ? FOLDER_ADVICE : undefined))
 const unknownTool = () => new ProtocolError(ProtocolErrorCode.InvalidParams, UNKNOWN_TOOL)
 
 /** A domain refusal's code, when it is K1 vocabulary. */
@@ -82,8 +77,7 @@ const refusalCode = (error) => (error instanceof RefusalError && REFUSAL_CODES.h
 /**
  * @param {object} deps
  * @param {Readonly<Record<string, Function>>} deps.handlers handlers.js
- * @param {{list(): readonly object[], call(name: string, args: unknown, context: object): Promise<object | undefined>,
- *   shadows: {exposed(name: string): object | undefined, call(name: string, args: unknown, context: object, options: object): Promise<object | undefined>}}} [deps.contributions] C-EXT
+ * @param {{list(): readonly object[], call(name: string, args: unknown, context: object): Promise<object | undefined>}} [deps.contributions] C-EXT
  * @param {Pick<import('../../../mcp-schema/index.js').PairStore, 'byPrincipal'>} deps.pairs
  * @param {() => number} deps.now
  * @param {{warn(...args: unknown[]): void}} deps.logger
@@ -94,13 +88,7 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     return refusalResult(REFUSAL.operationFailed)
   }
 
-  /**
-   * The caller as a plugin sees it (R-EXT-10), for contributed tools and shadows alike. A getter:
-   * C-EXT reads it only once a name resolved, so a core call with no shadow never looks it up.
-   */
-  const contextOf = (caller, signal) => ({ signal, get principal() { return { key: caller.principalKey, name: pairs.byPrincipal(caller.principalKey)?.name ?? null } } })
-
-  /** Step 5's refusal and step 6's check of a body's `{ok, …}` answer: its K1 envelope, or `operation-failed`. */
+  /** Step 5's refusal and step 6's check: the envelope of a body's `{ok, …}` answer. */
   function envelope(core, answer) {
     let result
     if (answer?.ok === true) result = okResult(answer)
@@ -110,61 +98,43 @@ export function createDispatch({ handlers, contributions, pairs, now, logger }) 
     return checked.ok ? result : failed(LOG.outputInvalid, checked.path)
   }
 
-  /** A body's throw: a K1 refusal for a domain RefusalError, else `operation-failed` (logged). */
-  function thrown(error) {
-    const code = refusalCode(error)
-    if (code === undefined) return failed(LOG.toolFailed, diagnosticOf(error))
-    return refusalResult(code, {}, refusalMessage(error))
-  }
-
-  /** Steps 3–4: the refusal of arguments K1's input schema or the payload rules refuse, or undefined. */
-  function argumentRefusal(core, args) {
-    const { name, inputSchema } = core.definition
-    if (exceedsToolInputLimit(args)) return refusalResult(REFUSAL.limitExceeded)
-    const refused = argumentsRefusal(inputSchema, args, { rule: (checked) => payloadRefusal(name, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: folderAdvice(name), emptyArrays: EMPTY_ARRAYS })
-    return refused === undefined ? undefined : refusalResult(refused.code, {}, refused.message)
-  }
-
-  /** Steps 3–6 for one core tool's built-in body. Never rejects. */
+  /** Steps 3–6 for one core tool. */
   async function callCore(core, args, caller) {
+    const { name, inputSchema } = core.definition
     try {
-      const refused = argumentRefusal(core, args)
-      if (refused !== undefined) return refused
-      return envelope(core, await handlers[core.definition.name](args, { caller }))
+      if (exceedsToolInputLimit(args)) return refusalResult(REFUSAL.limitExceeded)
+      const refused = argumentsRefusal(inputSchema, args, { rule: (checked) => payloadRefusal(name, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: folderAdvice(name), emptyArrays: EMPTY_ARRAYS })
+      if (refused !== undefined) return refusalResult(refused.code, {}, refused.message)
+      return envelope(core, await handlers[name](args, { caller }))
     } catch (error) {
-      return thrown(error)
+      const code = refusalCode(error)
+      if (code === undefined) return failed(LOG.toolFailed, diagnosticOf(error))
+      return refusalResult(code, {}, error instanceof FolderRefusal ? FOLDER_ADVICE : refusalDetail(error))
     }
   }
 
-  /** Step 2: one C-EXT pipeline call; undefined = nothing there (unknown, or no exposed shadow). */
-  async function throughContributions(run) {
+  /** Step 2: C-EXT's pipeline, with the caller as a contributor sees it (R-EXT-10); undefined = unknown. */
+  async function callContributed(name, args, caller, signal) {
     if (contributions === undefined) return undefined
+    const principal = { key: caller.principalKey, name: pairs.byPrincipal(caller.principalKey)?.name ?? null }
     try {
-      return await run(contributions)
+      return await contributions.call(name, args, { principal, signal })
     } catch (error) {
       return failed(LOG.contributedFailed, diagnosticOf(error))
     }
   }
-  const callContributed = (name, args, caller, signal) => throughContributions((c) => c.call(name, args, contextOf(caller, signal)))
-  /** A shadow refuses bad arguments with the built-in's argument options (folder advice, `[]` hint). */
-  const callShadow = (name, args, caller, signal) => throughContributions((c) => c.shadows.call(name, args, contextOf(caller, signal), { advice: folderAdvice(name), emptyArrays: EMPTY_ARRAYS }))
 
   /** Registers both handlers on `server` (an McpServer) for `caller`. */
   return function populate(server, caller) {
     server.server.setRequestHandler(TOOLS_METHOD.list, () => ({
-      tools: fullPower(caller)
-        ? [...TOOLS.map((tool) => contributions?.shadows.exposed(tool.name) ?? tool), ...(contributions?.list() ?? [])]
-        : PAIR_ONLY_TOOLS,
+      tools: fullPower(caller) ? [...TOOLS, ...(contributions?.list() ?? [])] : PAIR_ONLY_TOOLS,
     }))
     server.server.setRequestHandler(TOOLS_METHOD.call, async (request, ctx) => {
       const { name, arguments: args = {} } = request.params
       const core = CORE.get(name)
-      const signal = ctx?.mcpReq?.signal
-      // A pair-only caller reaches `pair` alone, which no plugin can shadow (SHADOW.names).
-      if (core !== undefined && fullPower(caller)) return (await callShadow(name, args, caller, signal)) ?? callCore(core, args, caller)
-      if (core !== undefined && PAIR_ONLY.tools.includes(name)) return callCore(core, args, caller)
+      if (core !== undefined && (fullPower(caller) || PAIR_ONLY.tools.includes(name))) return callCore(core, args, caller)
       if (core === undefined && fullPower(caller)) {
-        const result = await callContributed(name, args, caller, signal)
+        const result = await callContributed(name, args, caller, ctx?.mcpReq?.signal)
         if (result !== undefined) return result
       }
       throw unknownTool()

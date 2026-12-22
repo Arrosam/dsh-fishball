@@ -9,10 +9,6 @@
  * - a standing grant covers the call → `allowed-once`, no offer (grants.js);
  * - incomplete arguments → always rejected by the connector before any offer or event, the session
  *   told to split the work into shorter calls (the user, 2026-11-30, final; no switch any more);
- * - a delegate claims the session (delegates/, `dshConnectorSessions`) and answers allow or reject
- *   → that one call is decided, no offer; the manager gets `settlement {by: delegate}`. A pass, or
- *   any failure of the delegate, goes on to the next step, whose offer carries `delegate {name,
- *   outcome: passed | failed, reason?}` so the manager tells a judged pass from a failure;
  * - otherwise one `permission` offer to the manager's mailbox, connected or not, that waits with no
  *   timer and no cap (the user, 2026-11-17: "No cap on pending approvals. Requests from managed
  *   sessions wait in the queue indefinitely and are never refused for being too many"). The stock
@@ -46,7 +42,6 @@ import { diagnosticOf } from '../errors.js'
 import { rootSessionOf } from '../session-info.js'
 import { argumentsOf } from './call-log.js'
 import { checkGrant } from './grants.js'
-import { VERDICT } from '../delegates/index.js'
 import { APPROVAL, LOG, REQUEST_ID, SUMMARY } from './constants.js'
 import { mintId, refused, trimmed } from './support.js'
 
@@ -98,10 +93,9 @@ export function auditHighRisk(logger, { sessionId, toolName, requestId, principa
 
 /**
  * @param ctx - the row's context (`on`, `sessions` through rootSessionOf)
- * @param deps.routing - `offer`, `settle`, `withdraw`, `report`
+ * @param deps.routing - `offer`, `settle`, `withdraw`
  * @param deps.managerOf - K1c `ManagedState.managerOf`
  * @param deps.grants - grants.js
- * @param deps.delegates - delegates/index.js (`decide`)
  * @param deps.gate - prompt-gate.js
  * @param deps.wording - wording.js
  * @param deps.titleOf - `(sessionId) => Promise<string>`: the descriptor's `title`
@@ -109,21 +103,16 @@ export function auditHighRisk(logger, { sessionId, toolName, requestId, principa
  * @param {() => number} deps.now - epoch ms
  * @param deps.logger - `{info, warn}`
  */
-export function createPermissions(ctx, { routing, managerOf, grants, delegates, gate, wording, titleOf, readLimits, now, logger }) {
+export function createPermissions(ctx, { routing, managerOf, grants, gate, wording, titleOf, readLimits, now, logger }) {
   const warn = (line) => (error) => logger.warn(LOG.format, line, diagnosticOf(error))
   /** approvalId → the live request: its call and how to end it. Memory only (module comment). */
   const live = new Map()
 
-  /**
-   * The descriptor one offer carries (K1 `descriptor`, timer-free). `request.delegated`, once a
-   * delegate passed or failed it, is the offer's `delegate`; the delegate itself is asked with the
-   * descriptor before that, so it never sees the field.
-   */
+  /** The descriptor one offer carries (K1 `descriptor`, timer-free). */
   const descriptorOf = (request, title) => Object.freeze({
     approvalId: request.id, offerId: request.offerId, kind: APPROVAL_KIND.approval, prompt: SUMMARY.permission(request.toolName),
     choices: [...ANSWER_DECISIONS], title, at: request.at, toolName: request.toolName, callId: request.callId ?? null,
     reason: request.reason, quotes: [], arguments: request.args.text, argumentsStatus: request.args.status,
-    ...(request.delegated === undefined ? {} : { delegate: request.delegated }),
   })
 
   /**
@@ -144,30 +133,6 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
   }
 
   /**
-   * The delegate step (module comment): a delegate's allow or reject decides the call, and its
-   * manager is told with `settlement {by: delegate}`. The call is decided even if that report
-   * fails (logged): the delegate's answer is the decision, the settlement only informs.
-   * @returns the call's DSH outcome, or undefined to go on to the offer (a delegate's pass or
-   *   failure is then kept on `request.delegated` for the offer)
-   */
-  async function delegate(request, signal) {
-    // The title is read only when a delegate claims the session: the offer path reads its own.
-    const describe = async () => descriptorOf(request, await titleOf(request.sessionId))
-    const decided = await delegates.decide(request.sessionId, describe, signal)
-    if (signal?.aborted) return APPROVAL.outcome.cancelled
-    if (decided === undefined) return undefined
-    if (decided.outcome !== undefined) {
-      request.delegated = decided
-      return undefined
-    }
-    const decision = decided.verdict === VERDICT.allow ? APPROVAL_DECISION.allow : APPROVAL_DECISION.reject
-    const settlement = { approvalId: request.id, outcome: FINAL[decision].outcome, by: SETTLED_BY.delegate, delegate: { name: decided.name, toolName: request.toolName, reason: decided.reason } }
-    void routing.report(request.sessionId, settlement).catch(warn(LOG.settleFailed))
-    if (decision === APPROVAL_DECISION.reject) wording.reject(request.sessionId, request.callId, request.toolName, decided.reason)
-    return FINAL[decision].call
-  }
-
-  /**
    * The waterfall listener: see the module comment.
    * @param target - the scope target the waterfall runs for (S33's re-dispatch fallback)
    */
@@ -181,7 +146,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     if (grants.cover(sessionId, req.toolName, args.value) !== undefined) return APPROVAL.outcome.allowedOnce
     if (argumentsIncomplete(args.status)) {
       if (req.signal?.aborted) return APPROVAL.outcome.cancelled
-      // Decide before delegating or publishing an offer, so neither a manager nor the user races it.
+      // Decide before publishing an offer, so neither a manager nor the user races it.
       wording.rejectIncomplete(req.agent, call)
       logger.info(LOG.autoRejectedIncomplete, args.status)
       return APPROVAL.outcome.rejected
@@ -190,8 +155,6 @@ export function createPermissions(ctx, { routing, managerOf, grants, delegates, 
     let resolve
     const answered = new Promise((settle) => { resolve = settle })
     const request = { ...call, id, offerId: formatOfferId(id, OFFER_ID.firstRevision), at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve }
-    const delegated = await delegate(request, req.signal)
-    if (delegated !== undefined) return delegated
     live.set(id, request)
     const onAbort = () => {
       if (end(id, { cancelled: true })) void routing.withdraw(request.offerId).catch(warn(LOG.withdrawFailed))

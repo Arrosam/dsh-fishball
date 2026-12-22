@@ -27,11 +27,6 @@ export const SETTINGS_PAGE = Object.freeze({
      * from the same rule, the saved quickAccessOverride, quickAccessPublishedUrl (the offered URL,
      * even when overridden), effective quickAccessUrl and quickAccessSource (connector-override or
      * fishball-published). Absent values are null.
-     * `overrides`: the plugins' shadows of built-in tools (src/overrides `list`;
-     * docs/design/override-name-shadowing ARCH §2.7): one `{tool, rows}` per shadowed built-in
-     * name, in K1 tools/list order; `rows` newest registration first, each `{plugin, version,
-     * state}`, then `{builtIn: true, state}`; `state` is `active` (exactly one per group, the
-     * exposed tool), `shadowed` or `quarantined`.
      */
     state: '/api/dsh-connector/settings/state',
     quickAccess: '/api/dsh-connector/settings/quick-access',

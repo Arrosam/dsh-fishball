@@ -8,7 +8,7 @@
  * - a request delivery.js routed to that very task under the very binding the call's worker holds now (the caller
  *   passes the binding the board's `workSession` admitted): a worker detached and attached again, even to the same
  *   task or step, does not answer what it raised under its earlier binding;
- * - one Fishball has not answered through these tools, whose `settlement` (by the user or a delegate) and whose
+ * - one Fishball has not answered through these tools, whose `settlement` (by the user) and whose
  *   offer's `retirement` it has not received.
  * Which worker the call names is checked before this, by the board's `workSession` (bridge/index.js `workTask`).
  * Every other request is one answer, so a refusal never tells a task about another task's requests.

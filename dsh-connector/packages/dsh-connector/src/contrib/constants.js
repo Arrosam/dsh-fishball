@@ -1,10 +1,8 @@
 /**
  * The contribution service's own constants (task C-EXT; design §13; spike V3-S5 `8f2788e`). Every
  * contract value (limits, codes, names, the quarantine rule) is K2's, in `../../tools`; this file
- * holds only what C-EXT itself needs to talk to the Cordis host and to write its log, and the rule
- * of the shadow registrations it keeps for `dshConnectorToolOverrides` (SHADOW).
+ * holds only what C-EXT itself needs to talk to the Cordis host and to write its log.
  */
-import { PAIR_ONLY, TOOLS } from '../../mcp-schema/index.js'
 
 /** Values read from, or handed to, the Cordis host (cordis 4.0.5 on 0.2.1-rc.5, 4.1.0 on 0.2.2-rc.1). */
 export const HOST = Object.freeze({
@@ -33,7 +31,6 @@ export const HOST = Object.freeze({
     service: 'dsh-connector: dshConnectorTools',
     activation: 'dsh-connector: contributor activation',
     registration: 'dsh-connector: contributed tool',
-    shadow: 'dsh-connector: shadow tool',
   }),
 })
 
@@ -81,12 +78,6 @@ export const FAILURE_KIND = Object.freeze({
   shape: 'bad-shape',
   oversize: 'oversize',
   outputSchema: 'output-schema',
-  /**
-   * A call refused `queue-full` while every in-flight slot is held by a call past its timeout
-   * (owner ruling on audit M1): without counting it, hung calls that never settle would hold the
-   * slots and never reach the quarantine that restores the built-in (ARCH §3.3).
-   */
-  stalled: 'stalled',
 })
 
 /**
@@ -96,7 +87,6 @@ export const FAILURE_KIND = Object.freeze({
 export const LOG = Object.freeze({
   name: 'dsh-connector-contrib',
   registered: 'contributor %s registered tool %s',
-  registeredShadow: 'contributor %s registered a shadow of built-in tool %s',
   refused: 'contributor %s: registration refused (%s)',
   unidentified: '(unidentified)',
   withdrawn: 'contributor %s withdrawn',
@@ -106,48 +96,6 @@ export const LOG = Object.freeze({
   emitFailed: 'an event was not queued: emit failed (%s)',
   retireFailed: 'contributor %s: a pending event could not be retired (%s)',
   listChangedFailed: 'tools list change could not be sent (%s)',
-  /** A built-in name's exposed tool changed: the name, then the plugin's namespace or `builtIn`. */
-  exposed: 'tool %s served by %s',
-  builtIn: 'built-in',
-  /** Once per activation: a shadow's call answered (and counted) at its timeout settled later, with its outcome. */
-  lateResult: 'contributor %s tool %s settled after its timeout (%s)',
-})
-
-/** A registration's kind: a K2 tool in the table, or a shadow on a built-in name's stack. */
-export const REGISTRATION_KIND = Object.freeze({ tool: 'tool', shadow: 'shadow' })
-
-/**
- * How calls of each REGISTRATION_KIND run (calls.js, registry.js). A shadow stands in for a
- * built-in tool (ARCH §3.3), so it must not refuse what the built-in accepts nor hide its answers:
- * - `k1Codes`: it may answer K1's refusal codes as they are;
- * - `capsArgumentBytes`: a K2 tool's argument bytes are capped at min(declared, ceiling), a shadow's not;
- * - `drains`: its running calls are never aborted by a withdrawal or a quarantine (a session_start
- *   stand-in may already have created its session), and a call keeps its in-flight slot until
- *   `execute` settles, even after its timeout answered the client, so hung calls stay bounded
- *   by TOOL_LIMITS.contributorInFlightCalls (owner ruling on audit M1).
- */
-export const CALL_POLICY = Object.freeze({
-  [REGISTRATION_KIND.tool]: Object.freeze({ k1Codes: false, capsArgumentBytes: true, drains: false }),
-  [REGISTRATION_KIND.shadow]: Object.freeze({ k1Codes: true, capsArgumentBytes: false, drains: true }),
-})
-
-/**
- * Name shadowing (docs/design/override-name-shadowing ARCH §2): a plugin tool registered under a
- * built-in tool's bare name through `dshConnectorToolOverrides`. Of all registrations of one name
- * only the newest visible one is exposed; with none, the built-in is.
- */
-export const SHADOW = Object.freeze({
-  /**
-   * The names a plugin may shadow: every K1 core tool but the pair-only ones (`pair`, the
-   * authentication bootstrap a pair-only caller sees alone; PLAN Q3). Any other bare name is
-   * `tool-invalid`, so a shadow never becomes an un-namespaced K2 tool (R-EXT-03).
-   */
-  names: Object.freeze(TOOLS.map((tool) => tool.name).filter((name) => !PAIR_ONLY.tools.includes(name))),
-  /** A row's state in the owner's view (settings state `overrides`, UI.md §2.2). */
-  state: Object.freeze({ active: 'active', shadowed: 'shadowed', quarantined: 'quarantined' }),
-  /** The key of LOG.lateResult in an activation's logged-once set, and a late success's outcome word. */
-  lateKey: 'late-result',
-  lateSuccess: 'success',
 })
 
 /** The emit pipeline's own values (emit.js). */

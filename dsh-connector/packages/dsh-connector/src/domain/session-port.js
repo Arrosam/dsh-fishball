@@ -39,8 +39,6 @@ import { checkedPreset, isPresetRejection, presetRefusal } from './presets.js'
 import { byteLength, cutToBytes } from '../text.js'
 import { createImagePort } from './images.js'
 import { stopTree } from './tree-stop.js'
-import { PLUGIN_STOP } from './constants.js'
-import { trimmed } from './support.js'
 
 /** The main-DSH services every operation needs; a missing one is a wiring error, not a refusal. */
 const DSH_SERVICES = Object.freeze(['sessions', 'sessionController', 'agents', 'workspaceRegistry'])
@@ -497,35 +495,23 @@ export function createSessionPort(ctx, options) {
       return delivered
     },
     /**
-     * `byManager`: the managing agent's own session_stop (its turn end then reports no
-     * turn-finished). The manager's stop is a stop of the whole tree (the user's decision of
+     * The managing agent's own session_stop. It is a stop of the whole tree (the user's decision of
      * 2026-11-21): the root's turn, every subagent and every background job of the tree
      * (tree-stop.js), so the session truly stands still, also when the root's own turn had already
-     * ended while its subagents ran. A plugin's stop (dshConnectorSessions.stop) keeps
-     * DSH's Stop-button meaning: the root's running turn only. Given a non-empty `reason`, a plugin's
-     * stop cancels with DSH's `hook` cause carrying it (PLUGIN_STOP), so the reported turn-finished
-     * names the plugin's reason instead of the user. The manager's own `reason` is not recorded:
-     * its stop reports nothing.
+     * ended while its subagents ran. Its turn end reports no turn-finished, so the tool's `reason`
+     * is not recorded.
      */
-    async stop({ sessionId, reason, admit = ADMITTED, byManager = false }) {
+    async stop({ sessionId, admit = ADMITTED }) {
       // A loaded but idle agent still sits in ctx.agents, so its presence is not "something is
       // running"; the host's passive state (0.2.2) or the live agent's status (0.2.1) decides.
       // DSH's cancel is the Stop button, and an idle stop is a no-op.
       const { running } = await activityOf(sessionId)
       admit()
       // The manager's own stop reports no turn-finished (WAKE-REDUCE, the user's decision), also
-      // for a turn end held behind the tree it stops; a plugin's stop
-      // (dshConnectorSessions.stop) is not the manager's and is reported.
-      if (byManager) {
-        stoppedByManager(sessionId)
-        stopTree(ctx, sessionId, logger, stoppedByManager)
-      }
-      if (!running) return
-      const pluginReason = byManager ? '' : trimmed(reason)
-      const agent = pluginReason === '' ? undefined : ctx.agents.get(sessionId)
-      // No live agent to cancel with the reason: DSH's own cancel answers (its not-found error).
-      if (agent === undefined) await ctx.sessionController.cancel({ sessionId })
-      else agent.cancel(PLUGIN_STOP.cause(pluginReason), PLUGIN_STOP.options)
+      // for a turn end held behind the tree it stops.
+      stoppedByManager(sessionId)
+      stopTree(ctx, sessionId, logger, stoppedByManager)
+      if (running) await ctx.sessionController.cancel({ sessionId })
     },
     read,
     // attachment_read answers metadata plus chunks; the image port checks that this Session's log

@@ -1,7 +1,7 @@
 /**
  * The `invalid-arguments` refusal of one tool's arguments, with its message naming each field
- * (./arguments.js), shared by core tools (mcp/tools/dispatch.js), contributed tools
- * (contrib/calls.js) and the host start (wire/domain.js) so all three answer it in the same words.
+ * (./arguments.js), shared by core tools (mcp/tools/dispatch.js) and contributed
+ * tools (contrib/calls.js) so both answer it in the same words.
  *
  * `argumentsRefusal(schema, args, options)` → `{code, message}` when the schema refuses the arguments
  * (every violation named), else the payload rule's refusal (`rule(args)`: `{code, problem?}` from

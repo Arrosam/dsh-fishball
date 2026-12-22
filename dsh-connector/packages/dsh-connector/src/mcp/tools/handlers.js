@@ -90,7 +90,7 @@ export function createHandlers({ pairs, mailbox, managed, manageWork, checkCurre
     [TOOL.workspaceCreate]: async (args) => ok(await workspaces.create(args)),
     [TOOL.modelsList]: async () => ok(await models.list()),
     [TOOL.presetsList]: async () => ok({ presets: await presets.list() }),
-    // The start and its manage are start.js's, shared with dshConnectorSessions.start.
+    // The start and its manage are start.js's.
     [TOOL.sessionStart]: (args, { caller }) => startManaged(
       { sessions, managed, logger, manage: manageWork === undefined ? undefined : (sessionId) => manageWork(sessionId, caller) },
       args, caller.principalKey,
