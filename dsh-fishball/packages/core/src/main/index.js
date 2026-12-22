@@ -902,7 +902,7 @@ export async function apply(ctx, config) {
     taskStart: Object.freeze({ port: taskPorts.port }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
-    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key) }),
+    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), mainMay: authorizeApproval }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,

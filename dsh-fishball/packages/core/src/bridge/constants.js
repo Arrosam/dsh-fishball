@@ -191,6 +191,9 @@ export const WORK = Object.freeze({
 export const MAIN_SCOPE = Object.freeze({
   withheld: Object.freeze(Object.values(TASK_START.tools)),
   orders: Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect]),
+  /** The answers no high-risk guard covers; `approval_answer` asks the same rule inside that guard (asks/high-risk.js). */
+  answers: Object.freeze([MCP.tools.questionAnswer]),
+  answerText: 'This request belongs to a task, so only its task session answers it. Nothing was sent. Start that task\'s session if it has none.',
   text: 'A task holds this session, so only its task session directs it. Nothing was sent. Tell the task instead: taskboard_task {action: "message", taskId, text} for a Default Project task (start its task session first if it has none), or taskboard_project_message for another Project.',
 })
 

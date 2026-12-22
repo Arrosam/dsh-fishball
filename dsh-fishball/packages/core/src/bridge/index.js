@@ -62,6 +62,7 @@ import { CODE, FACADE, LOG, MAIN_SCOPE, MARKER, MISUSE, PROJECT, TASK, TEXT, TOO
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 import { withProperties, withRequired } from '../tool-schema.js'
+import { QUESTION_CARD } from '../asks/constants.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 
 export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT, TOOL_TEXT } from './constants.js'
@@ -621,11 +622,28 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   }
 
   /**
+   * Main's answer to a worker's question (`MAIN_SCOPE.answers`): one request has one settler, so it passes the same rule as
+   * main's `approval_answer` (core's `workAnswers.mainMay`, which the high-risk gate asks for that tool). A check that
+   * fails refuses, nothing sent. Without the port (a bare façade) nothing is checked, as before.
+   */
+  async function mainAnswer(name, args, exec) {
+    if (workAnswers?.mainMay !== undefined) {
+      let verdict
+      try {
+        verdict = await workAnswers.mainMay({ [QUESTION_CARD.requestFields.sessionId]: args?.[FACADE.sessionArgument], [QUESTION_CARD.requestFields.requestId]: args?.[WORK.answers[name]] }, baseCaller)
+      } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }
+      if (verdict?.ok !== true) return refusal(verdict?.code ?? CODE.failed, { message: MAIN_SCOPE.answerText })
+    }
+    return call(name, args, exec)
+  }
+
+  /**
    * Main's definition: an order to a session (`MAIN_SCOPE.orders`) is refused, nothing sent, while the board says a task
    * holds that session on this target epoch. An owner that cannot be read refuses too: an order cannot be taken back.
    */
   function mainDefinitionOf(entry) {
     const definition = definitionOf(entry)
+    if (MAIN_SCOPE.answers.includes(entry.name)) return { ...definition, execute: (args, exec) => mainAnswer(entry.name, args, exec) }
     if (!MAIN_SCOPE.orders.includes(entry.name)) return definition
     return { ...definition, async execute(args, exec) {
       const port = taskPort(isOwnerPort)
