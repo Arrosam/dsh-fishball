@@ -554,7 +554,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (![args.targetId, args.endpointEpoch, args.sessionId].every(nonblank)) return null
       const doc = store.read()
       const key = sessionKey(args)
-      const known = doc.bindings.filter((item) => item.targetId === args.targetId && item.sessionId === args.sessionId && doc.tasks.some((task) => task.id === item.taskId))
+      const mine = doc.bindings.filter((item) => item.sessionId === args.sessionId && doc.tasks.some((task) => task.id === item.taskId))
+      const here = mine.filter((item) => item.targetId === args.targetId)
+      // A DSH removed in Fishball's settings and added again is another target there, though its sessions are the same ones.
+      // Only a target that is gone, while the asking one is listed, can have become it.
+      const listed = new Set(sessions.targets().map(({ targetId }) => targetId))
+      const known = here.length > 0 || !listed.has(args.targetId) ? here : mine.filter((item) => !listed.has(item.targetId))
       const ended = known.filter((item) => !isActive(item) && sessionKey(item) === key)
       // The DSH's address changed (a new epoch) while the session itself went on: the binding under the old one tells whose
       // work it is, whether or not the board has closed it yet. It gives nobody control back (workOwner stays exact).
