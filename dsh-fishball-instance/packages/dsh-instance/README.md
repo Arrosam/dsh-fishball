@@ -21,7 +21,7 @@ dsh plugin --profile web add dsh-agent-connector@1.3.1 dsh-instance@1.3.1
 ```
 
 The published `dsh-instance` places the published Fishball set of the same version, including the
-consultant and the Fishball-only task board.
+Fishball-only task board.
 
 Missing peer warnings about DSH's own `@deepseek-ai/*` packages are expected; the host provides
 these at runtime. For a source or offline install, pack Fishball (`npm run pack:v3` at the monorepo root) and the connector
@@ -44,16 +44,19 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   and no token: the guards are fishball-core's own patch.
 - **Placement:** at every start, before the profile loads, `fishball-core` (which carries the
   Fishball UI) is copied into the child's profile and added to its bundles, alone. Core depends on and
-  bundles consultant, heartbeat and taskboard, and its patch inserts their rows; they are placed beside
+  bundles heartbeat and taskboard, and its patch inserts their rows; they are placed beside
   it as its member libraries. A standalone `fishball-ui` from an earlier instance is still treated as
   the child's own. A `fishball-amenities` an earlier instance placed is withdrawn first, before
   anything is installed: its declaration and `dsh.profile.bundles` entry are removed, a live link is
   unlinked and a copy deleted (its patch would insert core's rows again and stop the child's boot).
-  Its rows and saved settings continue under core's patch, so nothing is asked of the user. Sources: the bundled
+  Its rows and saved settings continue under core's patch, so nothing is asked of the user.
+  A `fishball-consultant` an earlier instance placed (the Consultant was removed, the owner, 2026-12-22)
+  is a retired library like fishball-board: its declaration is dropped, a managed live link unlinked
+  and an owned copy deleted. Sources: the bundled
   tarballs in a packed instance. From a checkout, `FISHBALL_REPO` can explicitly select the monorepo
   root or a legacy Fishball checkout root; it overrides automatic source lookup. In the monorepo,
-  core and shared live in `dsh-fishball/packages/`, and the Fishball amenity packages (consultant,
-  heartbeat, taskboard) live in `amenities/`.
+  core and shared live in `dsh-fishball/packages/`, and the Fishball amenity packages (heartbeat,
+  taskboard) live in `amenities/`.
   Only the files each manifest's `files` list ships are copied, read as npm pack reads them: an entry
   starting with `!` excludes that path. The record
   `fishball-placement.json` keeps your switches: a plugin is on at its first placement, a later
@@ -241,10 +244,10 @@ On DSH's Plugins page (`client.fishball.js`):
   progress with pnpm's output and **Cancel**, then the result (Fishball restarts) or the reason with
   **Retry** (or **Allow these scripts and retry**).
 
-The child's base bundles, the Fishball set, its member libraries (fishball-consultant,
-fishball-heartbeat, fishball-shared, fishball-taskboard) and dsh-instance are never listed or
+The child's base bundles, the Fishball set, its member libraries (fishball-heartbeat,
+fishball-shared, fishball-taskboard) and dsh-instance are never listed or
 uninstalled, nor is a withdrawn `fishball-amenities` before the next start removes it. (fishball-board
-was removed from the repository on 2026-11-30.)
+was removed from the repository on 2026-11-30, fishball-consultant on 2026-12-22.)
 Routes (owner-only, same-origin): `GET /api/dsh-instance/plugins`, `POST …/plugins/inspect`
 `{spec}`, `…/install` `{spec, requestId, approvedBuilds?}`, `…/cancel` `{requestId}`,
 `…/uninstall` `{name}`, `…/use` `{name}`, `…/toggle` `{name, enabled}`. Progress arrives as DSH's own

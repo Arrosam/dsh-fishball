@@ -38,7 +38,6 @@ Paths in the table are relative to `dsh-fishball/` for `packages/` and to the mo
 | fishball-ui | `packages/core/ui` | `packages/core/ui/tests` |
 | fishball-heartbeat | `amenities/heartbeat` | `amenities/heartbeat/tests` |
 | fishball-taskboard | `amenities/taskboard` | `amenities/taskboard/tests` |
-| fishball-consultant | `amenities/consultant` | `amenities/consultant/tests` |
 | fishball-amenities | `amenities/fishball-amenities` | `amenities/fishball-amenities/tests` |
 | fishball-shared | `packages/shared` | `packages/shared/tests` |
 | fishball-test-helpers | `packages/test-helpers` | `packages/test-helpers/tests` |

@@ -7,10 +7,11 @@ provenance statement linking it to this public repository and its commit.
 
 Packages, in publish order: `dsh-connector-shared`, `fishball-shared`, `dsh-connector-adapter`,
 `dsh-connector-watchdog`, `dsh-agent-connector`, `fishball-heartbeat`, `fishball-taskboard`,
-`fishball-consultant`, `fishball-core`, `dsh-instance`, `dsh-fishball-bundle`.
+`fishball-core`, `dsh-instance`, `dsh-fishball-bundle`. `fishball-consultant` was removed (the owner,
+2026-12-22, PS1-ADVISOR) and is no longer released; its published versions stay on npm.
 
 `dsh-agent-connector` depends on and bundles the adapter and the watchdog, and `fishball-core` the
-heartbeat, task board and consultant, so installing either brings its side's plugins
+heartbeat and task board, so installing either brings its side's plugins
 ([packaging-bundle](design/packaging-bundle/README.md)). The former umbrellas
 `dsh-connector-amenities` and `fishball-amenities` are no longer released; their published versions
 stay on npm and are deprecated at the first release without them (step 6 below; the owner, 2026-12-06).
@@ -29,8 +30,8 @@ On GitHub: **Arrosam/dsh-fishball → Settings → Environments → New environm
 
 ### 2. A trusted publisher on every package
 
-A package must already exist on npm before it can get a trusted publisher. All 11 do once
-`fishball-consultant` is published (it is, from the 1.1.0-alpha.1 release).
+A package must already exist on npm before it can get a trusted publisher. All 10 already
+do.
 
 A new trusted publisher must complete a successful publish **within 2 days**, or it expires and must
 be deleted and recreated. So add them shortly before the first release that uses this workflow.
@@ -54,7 +55,7 @@ Instead of 11 forms you can use the npm CLI (npm 11.15.0 or newer, account 2FA o
 
 ```bash
 for p in dsh-connector-shared fishball-shared dsh-connector-adapter dsh-connector-watchdog \
-  dsh-agent-connector fishball-heartbeat fishball-taskboard fishball-consultant fishball-core \
+  dsh-agent-connector fishball-heartbeat fishball-taskboard fishball-core \
   dsh-instance dsh-fishball-bundle; do
   npm trust github "$p" --repo Arrosam/dsh-fishball --file publish.yml --env npm-publish --allow-publish --yes
   sleep 2
@@ -105,7 +106,7 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
    - **Standalone managed DSH**: quit DSH, run `dsh plugin --profile <profile> remove dsh-connector-amenities`,
      then upgrade `dsh-agent-connector`. The adapter and Watchdog keep their saved settings (same row ids).
    - **Standalone Fishball DSH**: quit DSH, run `dsh plugin --profile <profile> remove fishball-amenities`,
-     then upgrade `fishball-core`. Heartbeat, task board and Consultant keep their saved settings.
+     then upgrade `fishball-core`. Heartbeat and task board keep their saved settings.
    - Skipping the removal leaves two bundles inserting the same rows, and DSH does not start; removing the
      umbrella then fixes it with nothing lost.
 
