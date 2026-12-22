@@ -20,11 +20,13 @@ function browserSources() {
   return files.map((name) => ({ name, source: sourceOf(TASKBOARD + '/' + name) }))
 }
 
+/** The string literals of `source` in order. Comments are matched first and skipped: an apostrophe in prose opens no string. */
 function stringLiterals(source) {
   const out = []
-  const re = /'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g
+  const re = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|`((?:\\.|[^`\\])*)`/g
   let match
   while ((match = re.exec(source))) {
+    if (match[0].startsWith('/')) continue
     const raw = match[1] ?? match[2] ?? match[3] ?? ''
     out.push(raw.replace(/\\(.)/g, '$1'))
   }
