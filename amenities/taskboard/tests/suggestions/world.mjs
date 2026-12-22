@@ -13,8 +13,8 @@ export const SUG_WORLD = Object.freeze({
   rows: Object.freeze([{ insert: [{ id: 'fbtest-named-llm', name: path.join(import.meta.dirname, 'named-llm.mjs') }] }]),
 })
 /** One boot of a scenario; with `manager` the same main session again (its Agent live unless `inactive`). */
-export async function bootBoard(boot, { manager, inactive = false, rows = [] } = {}) {
-  const env = manager === undefined ? {} : { [FAKE_CORE.managerEnv]: manager }
+export async function bootBoard(boot, { manager, inactive = false, rows = [], env: more = {} } = {}) {
+  const env = { ...more, ...(manager === undefined ? {} : { [FAKE_CORE.managerEnv]: manager }) }
   const tb = new Taskboard(await boot(worldOptions({ ...SUG_WORLD, env, rows: [...SUG_WORLD.rows, ...rows] })))
   if (inactive) tb.manager = manager
   else await tb.startManager(manager)

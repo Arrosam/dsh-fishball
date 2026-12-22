@@ -289,6 +289,17 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
 | TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once; not verified, refused or overtaken by work: nothing inserted |
 | TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
+| TBNS-EP-07, EP-10 | suggestions-answer | EP | R1: 128 KiB of blanks behind a fence, backticks or one character: failed, the thread held < 500 ms (in a worker the test can stop; one in a real DSH) |
+| TBNS-BVA-04 | suggestions-answer | BVA | R1: a valid answer of 16384 UTF-16 units is used, one of 16385 failed (blanks, a dropped item, three-byte characters) |
+| TBNS-EP-08, EP-09 | suggestions-answer | EP | R1: the same picks bare and in every fence and blank; half fences, text outside, another tag, two blocks: failed |
+| TBNS-ST-10, ST-11 | suggestions-model-read | ST | R2: main's model throwing: failed, never asked; the next round is normal (mocked clock, real DSH) |
+| TBNS-ST-12..14, EP-14 | suggestions-archive | ST, EP | R3: the archive unreadable: pending, hidden, no polling; Cordis' registry event continues it with one request, however many events; no matter without a Project session |
+| TBNS-DT-07 | suggestions-archive | DT | R3: work opened meanwhile in Default / a visible Project ends the round, in an archived Project it does not |
+| TBNS-RS-04, RS-05 | suggestions-archive | ST | R3: a restart with a pending round and an unreadable archive (mocked clock, real DSH) |
+| TBNS-EP-11..13 | suggestions-title | EP | R4: invisible-only titles and any bidi control are dropped alone; joined emoji, Persian, CJK, Arabic, Hebrew are kept |
 
-Not covered: a main session and DSH both without any model choice (DSH always has a default), an archive state core cannot
-tell (no harness hook), and native Enter / Space activation (the scripted page has none; the button is native).
+The R rows are the independent review's findings (the lead, 2026-12-22). [suggestions/unit.mjs](<suggestions/unit.mjs>) runs the
+real store and createSuggestions on a mocked clock, below the host.
+
+Not covered: a main session and DSH both without any model choice (DSH always has a default), the first start of a board
+without a record while the archive is unreadable, and native Enter / Space activation (the scripted page has none; the button is native).

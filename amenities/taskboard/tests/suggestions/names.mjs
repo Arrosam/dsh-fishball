@@ -21,9 +21,13 @@ export const SUG = Object.freeze({
   requestMs: 120000,
   /** SUG 8. */
   keep: 2, titleMax: 120,
+  /** R1 (the review, 2026-12-22): the longest answer read, in UTF-16 units. */
+  answerMax: 16384,
   /** SUG 6: the one refused provider; the others are test data, served by ./named-llm.mjs. */
   refusedProvider: 'anthropic', providers: Object.freeze(['anthropic', 'claude', 'anthropic-fbtest']),
 })
+/** Harness switch: a host whose DSH archive cannot be read at first (./ext.mjs). */
+export const SUG_ENV = Object.freeze({ archiveUnreadable: 'FBTEST_SUG_ARCHIVE_UNREADABLE' })
 /** Harness timing only: how far past its due time a request or a deadline may come, and how far a look stays from a bound. */
 export const SUG_WAIT = Object.freeze({ slackMs: 4000, marginMs: 2000 })
 /** The view (SUG "界面"). */
