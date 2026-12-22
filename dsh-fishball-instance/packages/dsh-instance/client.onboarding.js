@@ -11,16 +11,14 @@
  * - While the child is starting/warming up (`needed === null`), waits cleanly (with a Skip escape
  *   hatch) unless the child is `failed`, `disabled`, or `stopped` (in which case it yields to
  *   `renderFrame()` so DSH's normal error/Retry view is never blocked).
- * - When `needed === true`, walks the user through four skippable pages:
+ * - When `needed === true`, walks the user through three skippable pages:
  *   1. Fishball default model: one-click sync of main DSH providers into Fishball (`models/check` +
  *      `models/add`), then pick the child DSH default model Fishball follows (`POST onboarding/model`);
- *   2. Watchdog model: inline model selector writing `dsh-connector-watchdog`'s `model` field
- *      via `configForms` when ready, or distinct status callouts when not installed, disabled,
- *      in error, or on an older schema;
- *   3. Memory & long-context plugins: shows recommended plugins (`meow-memory`,
+ *   2. Memory & long-context plugins: shows recommended plugins (`meow-memory`,
  *      `@a9i5k4/dsh-auto-memory`, `@zilliz/memsearch-dsh`, `billion-context`) with concise plugin
  *      descriptions, live installed state, and the shared Fishball install dialog;
- *   4. Warm welcome: recaps what was configured and starts Fishball (`POST onboarding/complete`).
+ *   3. Warm welcome: recaps what was configured and starts Fishball (`POST onboarding/complete`).
+ * The Watchdog model page left with dsh-connector-watchdog (removed by the owner, PS1-ADVISOR, 2026-12-22).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-instance',
@@ -39,26 +37,6 @@ window.__ModuleLoader__.load({
       styleId: 'dsh-instance-onboarding-style',
       portalService: 'dshConnectorUiPortal',
       portalVersion: 1,
-      remoteModels: 'remote.models',
-      settingsSchema: 'settingsSchema',
-      pluginNavigation: 'pluginNavigation',
-      watchdogNs: 'dsh-connector-watchdog',
-      watchdogField: 'model',
-      pluginsPanelId: 'plugins',
-      layoutService: 'layout',
-    })
-
-    const WATCHDOG_PLUGIN = Object.freeze({
-      standalone: 'dsh-connector-watchdog',
-      // The bundle that carries Watchdog's row besides its own: the connector depends on and bundles it.
-      carrier: 'dsh-agent-connector',
-      rowId: 'dsh-connector-watchdog',
-      phaseFailed: 'failed',
-      phasePending: 'pending',
-      phaseLoading: 'loading',
-      missingAvailability: 'missing',
-      changedEvent: 'plugin-manager/changed',
-      resetEvent: 'connection/reset',
     })
 
     const NPM_PAGE = 'https://www.npmjs.com/package/'
@@ -86,26 +64,11 @@ window.__ModuleLoader__.load({
 
     const STEP = Object.freeze({
       fishballModel: 'fishball-model',
-      watchdog: 'watchdog',
       memory: 'memory',
       welcome: 'welcome',
     })
-    const STEPS = Object.freeze([STEP.fishballModel, STEP.watchdog, STEP.memory, STEP.welcome])
+    const STEPS = Object.freeze([STEP.fishballModel, STEP.memory, STEP.welcome])
     const STEP_STATE = Object.freeze({ done: 'done', current: 'current', upcoming: 'upcoming' })
-    const WATCHDOG_STATE = Object.freeze({
-      loading: 'loading',
-      missing: 'missing',
-      disabled: 'disabled',
-      error: 'error',
-      unsupported: 'unsupported',
-      ready: 'ready',
-    })
-    /**
-     * Watchdog states with nothing to configure in this step: its footer offers "Continue", not
-     * "Skip for now" (the user, 2026-11-28: skipping was the only way forward when Watchdog was
-     * not installed). `loading` is not one of them: it may still become `ready`.
-     */
-    const WATCHDOG_UNCONFIGURABLE = Object.freeze([WATCHDOG_STATE.missing, WATCHDOG_STATE.disabled, WATCHDOG_STATE.error, WATCHDOG_STATE.unsupported])
     const SEP = Object.freeze({ reason: ' — ', list: ', ' })
 
     const MODEL = Object.freeze({
@@ -115,11 +78,6 @@ window.__ModuleLoader__.load({
       modelField: 'model',
       effortField: 'reasoningEffort',
       routeSeparator: ' / ',
-      catalog: Object.freeze({ loading: 'loading', ready: 'ready', failed: 'failed' }),
-      configReady: 'ready',
-      configUnavailable: 'unavailable',
-      schemaObject: 'object',
-      schemaString: 'string',
     })
 
     const SYNC = Object.freeze({
@@ -129,7 +87,7 @@ window.__ModuleLoader__.load({
       error: 'error',
     })
 
-    const STATE_DOT = Object.freeze({ ongoing: 'ongoing', done: 'done', error: 'error', idle: 'idle' })
+    const STATE_DOT = Object.freeze({ ongoing: 'ongoing', done: 'done', error: 'error' })
     const TONE = Object.freeze({ info: 'info' })
     const ICON_PX = Object.freeze({ header: 18, button: 14, welcome: 156, dot: 8, spinner: 18 })
 
@@ -172,7 +130,6 @@ window.__ModuleLoader__.load({
       tagRow: 'fb-onb-tag-row',
       error: 'fb-onb-error',
       callout: 'fb-onb-callout',
-      calloutError: 'fb-onb-callout-error',
       pickerRow: 'fb-onb-picker-row',
       pickerField: 'fb-onb-picker-field',
       pickerLabel: 'fb-onb-picker-label',
@@ -240,7 +197,6 @@ window.__ModuleLoader__.load({
       `.${CLS.error}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-state-error-primary)}`,
       `.${CLS.callout}{display:grid;gap:8px;padding:12px 14px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}`,
       `.${CLS.callout} .${CLS.hint}{overflow-wrap:anywhere}`,
-      `.${CLS.calloutError}{background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-module-platform));border:.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent)}`,
       `.${CLS.pickerRow}{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px;align-items:end}`,
       `@media (max-width:480px){.${CLS.pickerRow}{grid-template-columns:minmax(0,1fr)}}`,
       `.${CLS.pickerField}{display:grid;gap:6px;min-width:0}`,
@@ -286,9 +242,7 @@ window.__ModuleLoader__.load({
       back: 'Back',
       next: 'Next',
       skipStep: 'Skip for now',
-      continue: 'Continue',
       'step.fishball-model': 'Fishball default model',
-      'step.watchdog': 'Watchdog',
       'step.memory': 'Memory & Context',
       'step.welcome': 'Welcome',
       'model.title': 'Set the default model Fishball follows',
@@ -316,25 +270,6 @@ window.__ModuleLoader__.load({
       'model.saveFailed': 'Could not save the selected model. Please try again.',
       'model.empty': 'No models are available in Fishball yet. Click "Sync models from DSH" above, or configure a model in DSH Settings first.',
       'model.effort': '{model} · {effort}',
-      'watchdog.title': 'Configure Watchdog model',
-      'watchdog.lead': 'Watchdog supervises sessions you hand over to Fishball and can automatically handle in-scope permission approvals using its own dedicated model.',
-      'watchdog.label': 'Watchdog model',
-      'watchdog.disabled': 'Disabled (no model selected)',
-      'watchdog.tip': 'A fast, lightweight model works great for Watchdog checks. You can change or disable this anytime in Plugins, under dsh-connector-watchdog.',
-      'watchdog.checking': 'Checking Watchdog status…',
-      'watchdog.loading': 'Loading models from this DSH…',
-      'watchdog.none': 'No models are configured in this DSH yet.',
-      'watchdog.failed': 'Could not read available models from this DSH.',
-      'watchdog.saved': 'Watchdog model saved.',
-      'watchdog.saveFailed': 'Could not save the Watchdog model. Please try again.',
-      'watchdog.missing': 'Watchdog (dsh-connector-watchdog) is not installed in this DSH.',
-      'watchdog.missingHint': 'Continue without it for now. To add it later, install dsh-agent-connector (it includes Watchdog) from Plugins in this DSH, then choose Watchdog\'s model under dsh-connector-watchdog.',
-      'watchdog.notEnabled': 'Watchdog is installed, but currently disabled.',
-      'watchdog.notEnabledHint': 'Continue for now. To use it, enable dsh-connector-watchdog in Plugins and choose its model there.',
-      'watchdog.error': 'Watchdog encountered a loading error and is currently unavailable.',
-      'watchdog.errorHint': 'Continue for now, and check Watchdog\'s status in Plugins to resolve the issue and configure it later.',
-      'watchdog.schemaOld': 'The currently loaded Watchdog version does not expose a dedicated model setting yet. Continue for now and configure it once updated.',
-      'watchdog.openPlugins': 'Open Plugins',
       'memory.title': 'Add a memory or context plugin (recommended)',
       'memory.lead': 'Fishball has no built-in long-term memory. Installing a memory or long-context plugin helps Fishball remember your preferences, project context, and long-running work.',
       'memory.installed': 'Installed',
@@ -355,13 +290,11 @@ window.__ModuleLoader__.load({
       'welcome.notReady': 'Almost ready. Not set up yet: {items}.',
       'welcome.handover': 'Hand over any session whenever you want an extra pair of hands, and Fishball will keep watch, coordinate tasks, and nudge you only when it truly needs you.',
       'welcome.item.fishball': 'Fishball default model',
-      'welcome.item.watchdog': 'Watchdog',
       'welcome.item.memory': 'memory',
       'welcome.itemSeparator': ', ',
       'welcome.start': 'Start using Fishball',
       'welcome.starting': 'Opening Fishball…',
       'welcome.summaryFishball': 'Fishball default model',
-      'welcome.summaryWatchdog': 'Watchdog model',
       'welcome.summaryMemory': 'Memory & context plugin',
       'welcome.notSet': 'Not configured yet (can be set later)',
       'welcome.notInstalled': 'None installed yet (optional)',
@@ -374,9 +307,7 @@ window.__ModuleLoader__.load({
       back: '上一步',
       next: '下一步',
       skipStep: '暂不配置',
-      continue: '继续',
       'step.fishball-model': 'Fishball 默认模型',
-      'step.watchdog': 'Watchdog 模型',
       'step.memory': '记忆与上下文',
       'step.welcome': '开始使用',
       'model.title': '配置 Fishball 跟随的默认模型',
@@ -404,25 +335,6 @@ window.__ModuleLoader__.load({
       'model.saveFailed': '未能保存所选模型，请重试。',
       'model.empty': 'Fishball 中暂时还没有可用模型。请点击上方“从当前 DSH 同步模型”，或先在 DSH 设置中配置模型。',
       'model.effort': '{model} · {effort}',
-      'watchdog.title': '配置 Watchdog 模型',
-      'watchdog.lead': 'Watchdog 会在后台监督交由 Fishball 托管的会话，并使用独立模型自动判断并处理授权范围内的权限请求。',
-      'watchdog.label': 'Watchdog 模型',
-      'watchdog.disabled': '未配置（暂不启用 Watchdog）',
-      'watchdog.tip': '建议为 Watchdog 选择响应较快、性价比高的模型。之后随时可在“插件”中的 dsh-connector-watchdog 下修改或停用。',
-      'watchdog.checking': '正在检查 Watchdog 状态…',
-      'watchdog.loading': '正在读取当前 DSH 的可用模型…',
-      'watchdog.none': '当前 DSH 还没有配置模型。',
-      'watchdog.failed': '无法读取当前 DSH 的可用模型。',
-      'watchdog.saved': 'Watchdog 模型已保存。',
-      'watchdog.saveFailed': '未能保存 Watchdog 模型，请重试。',
-      'watchdog.missing': '当前 DSH 尚未安装 Watchdog（dsh-connector-watchdog）。',
-      'watchdog.missingHint': '可以先继续。之后需要时，在当前 DSH 的插件页安装 dsh-agent-connector（包含 Watchdog），再在 dsh-connector-watchdog 下选择它的模型。',
-      'watchdog.notEnabled': 'Watchdog 已安装，但当前未启用。',
-      'watchdog.notEnabledHint': '可以先继续。需要时在插件页启用 dsh-connector-watchdog，再在那里选择模型。',
-      'watchdog.error': 'Watchdog 插件加载出错，当前不可用。',
-      'watchdog.errorHint': '可以先继续，之后在插件页查看并修复 Watchdog 错误后再配置。',
-      'watchdog.schemaOld': '当前加载的 Watchdog 版本尚未包含独立模型配置项。可以先继续，更新后再来配置。',
-      'watchdog.openPlugins': '打开插件页',
       'memory.title': '推荐配置记忆或上下文插件',
       'memory.lead': 'Fishball 本身不内置长期记忆。建议安装一个记忆或长上下文插件，帮助 Fishball 在跨会话与超长任务中记住偏好与项目背景。',
       'memory.installed': '已安装',
@@ -443,13 +355,11 @@ window.__ModuleLoader__.load({
       'welcome.notReady': '即将就绪。尚未设置：{items}。',
       'welcome.handover': '随时把需要推进的会话交给 Fishball，它会默默帮你盯住进度、理顺任务，只在真正需要你拍板时轻轻提醒你。',
       'welcome.item.fishball': 'Fishball 默认模型',
-      'welcome.item.watchdog': 'Watchdog',
       'welcome.item.memory': '记忆插件',
       'welcome.itemSeparator': '、',
       'welcome.start': '开始使用 Fishball',
       'welcome.starting': '正在进入 Fishball…',
       'welcome.summaryFishball': 'Fishball 默认模型',
-      'welcome.summaryWatchdog': 'Watchdog 模型',
       'welcome.summaryMemory': '记忆与上下文插件',
       'welcome.notSet': '暂未配置（进入后可随时设置）',
       'welcome.notInstalled': '暂未安装（可选）',
@@ -554,161 +464,12 @@ window.__ModuleLoader__.load({
       })).filter((group) => group.models.length > 0)
     }
 
-    function groupedChoices(catalog, t) {
-      return groupedModels(catalog).map((group) => ({
-        id: group.id,
-        name: group.name,
-        choices: group.models.flatMap((entry) => {
-          const base = { provider: entry.provider, model: entry.model }
-          const build = (selection, label, effort) => ({ key: selectionKey(selection), label, name: entry.name, effort, selection })
-          return entry.efforts.length === 0
-            ? [build(base, entry.full, null)]
-            : entry.efforts.map((effort) => build({ ...base, reasoningEffort: effort.id }, t('model.effort', { model: entry.full, effort: effort.name }), effort.name))
-        }),
-      })).filter((group) => group.choices.length > 0)
-    }
-
-    /** Checks whether a node matches `{provider: string, model: string}` (rehydrated or serialized schemastery). */
-    function isModelSchemaNode(node, refs) {
-      const resolve = (entry) => (typeof entry === 'number' || typeof entry === 'string' ? refs?.[entry] : entry)
-      const target = resolve(node)
-      if (!target || target.type !== MODEL.schemaObject) return false
-      const provider = resolve(target.dict?.[MODEL.providerField])
-      const model = resolve(target.dict?.[MODEL.modelField])
-      return provider?.type === MODEL.schemaString && model?.type === MODEL.schemaString
-    }
-
-    /** Checks whether a served schema object exposes a `{provider, model}` `model` field. */
-    function hasWatchdogModelField(ctx, served) {
-      if (served === undefined) return false
-      const schemaService = ctx.get?.(FEATURE.settingsSchema)
-      if (typeof schemaService?.rehydrate === 'function' && served.schema !== undefined) {
-        try {
-          const root = schemaService.rehydrate(served.schema)
-          return isModelSchemaNode(root?.dict?.[FEATURE.watchdogField], undefined)
-        } catch { /* fall through to raw schema inspection */ }
-      }
-      const raw = served.schema
-      const rootNode = raw?.refs?.[raw?.uid] ?? raw
-      return isModelSchemaNode(rootNode?.dict?.[FEATURE.watchdogField], raw?.refs)
-    }
-
     /** Stable `useSyncExternalStore` subscription wrapper for a `{subscribe, getSnapshot}` source. */
     function useExternalStore(source) {
       const target = source ?? EMPTY_STORE
       const subscribe = React.useCallback((listener) => target.subscribe(listener), [target])
       const getSnapshot = React.useCallback(() => target.getSnapshot(), [target])
       return React.useSyncExternalStore(subscribe, getSnapshot)
-    }
-
-    /**
-     * Classifies why Watchdog is absent from `configForms.describe()` using DSH's plugin manager
-     * inventory (`listBundles` + `listPlugins`): distinguishes `error`, `loading`, `disabled`, and `missing`.
-     */
-    function diagnoseAbsentWatchdog(bundles, plugins) {
-      const row = plugins.find((entry) => entry?.moduleName === WATCHDOG_PLUGIN.standalone || entry?.entryId === WATCHDOG_PLUGIN.rowId)
-      const matchingBundles = bundles.filter((entry) => {
-        if (!entry) return false
-        if (entry.name === WATCHDOG_PLUGIN.standalone) return true
-        const hasWatchdogRow = Array.isArray(entry.rows) && entry.rows.some((r) => r?.rowId === WATCHDOG_PLUGIN.rowId || r?.moduleName === WATCHDOG_PLUGIN.standalone)
-        if (hasWatchdogRow) return true
-        // Match the carrier bundle by name only when its rows are absent/empty (e.g. load failure
-        // or disabled bundle whose rows were not expanded), avoiding false positives on older
-        // connector versions whose non-empty rows do not include Watchdog.
-        return entry.name === WATCHDOG_PLUGIN.carrier && (!Array.isArray(entry.rows) || entry.rows.length === 0)
-      })
-      if (row?.fiberPhase === WATCHDOG_PLUGIN.phaseFailed) {
-        return { state: WATCHDOG_STATE.error, diagnostic: typeof row.diagnostic === 'string' && row.diagnostic.trim() !== '' ? row.diagnostic.trim() : null }
-      }
-      const erroredBundle = matchingBundles.find((entry) => entry.error !== undefined && entry.error !== null)
-      if (erroredBundle !== undefined) {
-        const detail = typeof erroredBundle.error.diagnostic === 'string' && erroredBundle.error.diagnostic.trim() !== ''
-          ? erroredBundle.error.diagnostic.trim()
-          : typeof erroredBundle.error.code === 'string' ? erroredBundle.error.code : null
-        return { state: WATCHDOG_STATE.error, diagnostic: detail }
-      }
-      if (row?.fiberPhase === WATCHDOG_PLUGIN.phasePending || row?.fiberPhase === WATCHDOG_PLUGIN.phaseLoading) {
-        return { state: WATCHDOG_STATE.loading, diagnostic: null }
-      }
-      const installedBundles = matchingBundles.filter(
-        (entry) => entry.installed !== false && !(entry.availability === WATCHDOG_PLUGIN.missingAvailability && !entry.installed),
-      )
-      if (row !== undefined && row.enabled === false) return { state: WATCHDOG_STATE.disabled, diagnostic: null }
-      if (installedBundles.length > 0 && installedBundles.every((entry) => entry.enabled === false)) {
-        return { state: WATCHDOG_STATE.disabled, diagnostic: null }
-      }
-      if (row?.enabled === true || installedBundles.some((entry) => entry.enabled === true && entry.availability !== WATCHDOG_PLUGIN.missingAvailability)) {
-        return { state: WATCHDOG_STATE.error, diagnostic: null }
-      }
-      return { state: WATCHDOG_STATE.missing, diagnostic: null }
-    }
-
-    /** Subscribes to Watchdog's served status, plugin-manager health & live `model` selection. */
-    function useWatchdogModel(ctx, active, resolvePm) {
-      const describe = React.useMemo(
-        () => (typeof ctx.configForms?.describe === 'function' ? ctx.configForms.describe() : null),
-        [ctx.configForms],
-      )
-      const mirrored = useExternalStore(describe)
-      const scope = React.useMemo(
-        () => (typeof ctx.configForms?.get === 'function' ? ctx.configForms.get(FEATURE.watchdogNs) : null),
-        [ctx.configForms],
-      )
-      const snapshot = useExternalStore(scope)
-      const [pmInfo, setPmInfo] = React.useState({ loaded: false, bundles: [], plugins: [] })
-
-      React.useEffect(() => {
-        if (!active) return undefined
-        let live = true
-        let seq = 0
-        const read = () => {
-          const ticket = ++seq
-          const pm = resolvePm(ctx, ctx.remote)
-          const hasPm = typeof pm?.listBundles === 'function' || typeof pm?.listPlugins === 'function'
-          if (!hasPm) {
-            setPmInfo({ loaded: true, bundles: [], plugins: [] })
-            return
-          }
-          const readBundles = typeof pm?.listBundles === 'function'
-            ? Promise.resolve().then(() => pm.listBundles()).then((res) => (res?.ok && Array.isArray(res.value) ? res.value : []), () => [])
-            : Promise.resolve([])
-          const readPlugins = typeof pm?.listPlugins === 'function'
-            ? Promise.resolve().then(() => pm.listPlugins()).then((res) => (res?.ok && Array.isArray(res.value) ? res.value : []), () => [])
-            : Promise.resolve([])
-          void Promise.all([readBundles, readPlugins]).then(([bundles, plugins]) => {
-            if (live && ticket === seq) setPmInfo({ loaded: true, bundles, plugins })
-          })
-        }
-        read()
-        // Keep listeners attached even if `remote.pluginManager` mounts asynchronously after activation.
-        const offChanged = typeof ctx.remote?.$on === 'function' ? ctx.remote.$on(WATCHDOG_PLUGIN.changedEvent, read) : undefined
-        const offReset = typeof ctx.on === 'function' ? ctx.on(WATCHDOG_PLUGIN.resetEvent, read) : undefined
-        return () => { live = false; offChanged?.(); offReset?.() }
-      }, [ctx, active, resolvePm])
-
-      const describeLoading = describe !== null && mirrored?.view === undefined && snapshot?.status !== MODEL.configReady
-      const served = Array.isArray(mirrored?.view?.namespaces)
-        ? mirrored.view.namespaces.find((entry) => entry.ns === FEATURE.watchdogNs)
-        : undefined
-      const available = served !== undefined || (describe === null && snapshot?.status === MODEL.configReady)
-      const supportsModel = served !== undefined ? hasWatchdogModelField(ctx, served) : available
-      const saved = normalizeSelection(snapshot?.value?.[FEATURE.watchdogField])
-      const writable = snapshot?.writable !== false && snapshot?.status !== MODEL.configUnavailable
-
-      let state
-      let diagnostic = null
-      if (describeLoading || (active && !available && !pmInfo.loaded)) {
-        state = WATCHDOG_STATE.loading
-      } else if (!available) {
-        const diagnosed = diagnoseAbsentWatchdog(pmInfo.bundles, pmInfo.plugins)
-        state = diagnosed.state
-        diagnostic = diagnosed.diagnostic
-      } else if (!supportsModel) {
-        state = WATCHDOG_STATE.unsupported
-      } else {
-        state = WATCHDOG_STATE.ready
-      }
-      return { state, diagnostic, saved, scope, writable }
     }
 
     function makeOnboardingGate({ ctx, t, statusT, shared, syncKit, fishballKit, holdPortal, localState }) {
@@ -927,101 +688,7 @@ window.__ModuleLoader__.load({
               : null))
       }
 
-      /** Page 2: Guide & inline model selector for Watchdog (`dsh-connector-watchdog.model`). */
-      function WatchdogStep({ watchdog, mainCatalog }) {
-        const [busy, setBusy] = React.useState(false)
-        const [feedback, setFeedback] = React.useState(null)
-        const selectId = React.useId()
-        const mounted = React.useRef(true)
-        React.useEffect(() => {
-          mounted.current = true
-          return () => { mounted.current = false }
-        }, [])
-
-        const choices = mainCatalog.status === MODEL.catalog.ready
-          ? groupedChoices(mainCatalog.value, t).flatMap((group) => group.choices)
-          : []
-        const currentValue = selectionKey(watchdog.saved)
-
-        const handlePick = async (value) => {
-          if (busy || !watchdog.scope) return
-          const choice = choices.find((entry) => entry.key === value)
-          if (value !== MODEL.unset && choice === undefined) return
-          setBusy(true)
-          setFeedback(null)
-          let accepted = false
-          try {
-            accepted = await (choice === undefined
-              ? watchdog.scope.unset(FEATURE.watchdogField)
-              : watchdog.scope.set(FEATURE.watchdogField, choice.selection))
-          } catch { accepted = false }
-          if (!mounted.current) return
-          setBusy(false)
-          setFeedback(accepted ? STATE_DOT.done : STATE_DOT.error)
-        }
-
-        const openPlugins = () => {
-          const navigation = ctx.get?.(FEATURE.pluginNavigation)
-          if (typeof navigation?.openList === 'function') navigation.openList()
-          else ctx.get?.(FEATURE.layoutService)?.selectPanel?.(FEATURE.pluginsPanelId)
-        }
-
-        const renderUnavailableCallout = (state, dot, leadKey, hintKey, isError = false, diagnostic = null) => h(
-          'div',
-          { className: [CLS.callout, isError ? CLS.calloutError : ''].filter(Boolean).join(' '), 'data-onboarding-watchdog-state': state },
-          h('p', { className: isError ? CLS.error : CLS.status, role: isError ? 'alert' : 'status' },
-            h(StateDot, { state: dot, size: ICON_PX.dot }),
-            t(leadKey)),
-          diagnostic ? h('p', { className: CLS.hint }, diagnostic) : null,
-          hintKey ? h('p', { className: CLS.hint }, t(hintKey)) : null,
-          h('div', null, h(Button, { type: 'button', size: 'sm', variant: 'outline', onClick: openPlugins }, t('watchdog.openPlugins'))),
-        )
-
-        let body
-        if (watchdog.state === WATCHDOG_STATE.loading) {
-          body = h('p', { className: CLS.status, role: 'status', 'data-onboarding-watchdog-state': WATCHDOG_STATE.loading },
-            h(StateDot, { state: STATE_DOT.ongoing, size: ICON_PX.dot }), t('watchdog.checking'))
-        } else if (watchdog.state === WATCHDOG_STATE.missing) {
-          body = renderUnavailableCallout(WATCHDOG_STATE.missing, STATE_DOT.idle, 'watchdog.missing', 'watchdog.missingHint')
-        } else if (watchdog.state === WATCHDOG_STATE.disabled) {
-          body = renderUnavailableCallout(WATCHDOG_STATE.disabled, STATE_DOT.idle, 'watchdog.notEnabled', 'watchdog.notEnabledHint')
-        } else if (watchdog.state === WATCHDOG_STATE.error) {
-          body = renderUnavailableCallout(WATCHDOG_STATE.error, STATE_DOT.error, 'watchdog.error', 'watchdog.errorHint', true, watchdog.diagnostic)
-        } else if (watchdog.state === WATCHDOG_STATE.unsupported) {
-          body = h('div', { className: CLS.callout, 'data-onboarding-watchdog-state': WATCHDOG_STATE.unsupported },
-            h('p', { className: CLS.status }, h(StateDot, { state: STATE_DOT.idle, size: ICON_PX.dot }), t('watchdog.schemaOld')))
-        } else {
-          body = h('section', { className: CLS.section, 'data-onboarding-watchdog-state': WATCHDOG_STATE.ready },
-            h('label', { className: CLS.sectionTitle, htmlFor: selectId }, t('watchdog.label')),
-            h(StyledSelect, {
-              id: selectId,
-              value: currentValue,
-              disabled: !watchdog.writable || busy,
-              'data-onboarding-watchdog-select': true,
-              onChange: (value) => void handlePick(value),
-            },
-              h('option', { value: MODEL.unset }, t('watchdog.disabled')),
-              watchdog.saved !== null && !choices.some((entry) => entry.key === currentValue)
-                ? h('option', { value: currentValue }, formatSelectionLabel(watchdog.saved, mainCatalog.value, t))
-                : null,
-              choices.map((choice) => h('option', { key: choice.key, value: choice.key }, choice.label))),
-            mainCatalog.status === MODEL.catalog.loading ? h('p', { className: CLS.hint, role: 'status' }, t('watchdog.loading'))
-              : mainCatalog.status === MODEL.catalog.failed ? h('p', { className: CLS.error, role: 'alert' }, t('watchdog.failed'))
-                : choices.length === 0 ? h('p', { className: CLS.hint }, t('watchdog.none'))
-                  : null,
-            h('p', { className: CLS.hint }, t('watchdog.tip')),
-            feedback === STATE_DOT.done ? h('p', { className: CLS.status, role: 'status', 'data-onboarding-watchdog-saved': true }, h(StateDot, { state: STATE_DOT.done, size: ICON_PX.dot }), t('watchdog.saved')) : null,
-            feedback === STATE_DOT.error ? h('p', { className: CLS.error, role: 'alert' }, h(StateDot, { state: STATE_DOT.error, size: ICON_PX.dot }), t('watchdog.saveFailed')) : null)
-        }
-
-        return h(React.Fragment, null,
-          h('div', { className: CLS.pageHead },
-            h('h2', { className: CLS.heading }, t('watchdog.title')),
-            h('p', { className: CLS.lead }, t('watchdog.lead'))),
-          body)
-      }
-
-      /** Page 3: Recommended memory & long-context plugins with concise descriptions & shared install dialog. */
+      /** Page 2: Recommended memory & long-context plugins with concise descriptions & shared install dialog. */
       function MemoryStep({ childPlugins, installedMemoryNames }) {
         React.useEffect(() => { void inventory.refresh() }, [])
         const installedSet = new Set(installedMemoryNames)
@@ -1063,14 +730,13 @@ window.__ModuleLoader__.load({
 
       /**
        * The welcome's lead sentence, from what is actually set (the user, 2026-11-28: it said
-       * "Everything is ready" with two of three items unset). Watchdog and memory are optional, so
-       * with Fishball's model set the page is ready and names them as optional; without it, the
+       * "Everything is ready" with two of three items unset). Memory is optional, so
+       * with Fishball's model set the page is ready and names it as optional; without it, the
        * page lists every unset item.
        */
-      function welcomeLead({ fishballLabel, watchdogLabel, installedMemoryNames }) {
+      function welcomeLead({ fishballLabel, installedMemoryNames }) {
         const unset = [
           [fishballLabel === null, 'welcome.item.fishball'],
-          [watchdogLabel === null, 'welcome.item.watchdog'],
           [installedMemoryNames.length === 0, 'welcome.item.memory'],
         ].filter(([missing]) => missing).map(([, key]) => t(key))
         const items = unset.join(t('welcome.itemSeparator'))
@@ -1078,41 +744,35 @@ window.__ModuleLoader__.load({
         return fishballLabel === null ? t('welcome.notReady', { items }) : t('welcome.readyOptional', { items })
       }
 
-      /** Page 4: Warm welcome screen with concise setup summary and Start CTA. */
-      function WelcomeStep({ fishballLabel, watchdogLabel, installedMemoryNames }) {
+      /** Page 3: Warm welcome screen with concise setup summary and Start CTA. */
+      function WelcomeStep({ fishballLabel, installedMemoryNames }) {
         return h('div', { className: CLS.welcome, 'data-onboarding-welcome': true },
           h('div', { className: CLS.welcomeBadge, 'aria-hidden': true }, h(FishMark, { size: ICON_PX.welcome, smiling: true })),
           h('h2', { className: CLS.welcomeTitle }, t('welcome.title')),
-          h('p', { className: CLS.welcomeText }, t('welcome.body', { lead: welcomeLead({ fishballLabel, watchdogLabel, installedMemoryNames }), handover: t('welcome.handover') })),
+          h('p', { className: CLS.welcomeText }, t('welcome.body', { lead: welcomeLead({ fishballLabel, installedMemoryNames }), handover: t('welcome.handover') })),
           h('div', { className: CLS.summary },
             h('div', { className: CLS.summaryRow },
               h('span', { className: CLS.summaryKey }, t('welcome.summaryFishball')),
               h('span', { className: CLS.summaryVal }, fishballLabel ?? t('welcome.notSet'))),
-            h('div', { className: CLS.summaryRow },
-              h('span', { className: CLS.summaryKey }, t('welcome.summaryWatchdog')),
-              h('span', { className: CLS.summaryVal }, watchdogLabel ?? t('welcome.notSet'))),
             h('div', { className: CLS.summaryRow },
               h('span', { className: CLS.summaryKey }, t('welcome.summaryMemory')),
               h('span', { className: CLS.summaryVal }, installedMemoryNames.length > 0 ? installedMemoryNames.join(SEP.list) : t('welcome.notInstalled')))))
       }
 
       /**
-       * Active onboarding flow: owns status polling, Watchdog form subscription, child plugin list
-       * and main catalog read ONLY while onboarding is checking or active. Once `onDone` fires,
+       * Active onboarding flow: owns status polling and the child plugin list ONLY while onboarding is checking or active. Once `onDone` fires,
        * this component unmounts so zero polls or subscriptions linger behind the live Fishball frame.
        */
       function OnboardingFlow({ title, renderFrame, onDone }) {
         useExternalStore(ctx.locale)
         const [instanceStatus] = shared.useInstanceStatus()
         const [gate, setGate] = React.useState({ status: GATE.loading, model: null, catalog: null, childReady: false })
-        const watchdog = useWatchdogModel(ctx, gate.status === GATE.active, resolvePm)
         const childPlugins = fishballKit.useStore(inventory.child)
         const activeRef = React.useRef(false)
         const mountedRef = React.useRef(true)
         const finishingRef = React.useRef(false)
         const [stepIndex, setStepIndex] = React.useState(0)
         const [finishing, setFinishing] = React.useState(false)
-        const [mainCatalog, setMainCatalog] = React.useState({ status: MODEL.catalog.loading, value: null })
 
         React.useEffect(() => {
           mountedRef.current = true
@@ -1124,21 +784,6 @@ window.__ModuleLoader__.load({
           if (gate.status !== GATE.active) return undefined
           const release = holdPortal?.()
           return typeof release === 'function' ? release : undefined
-        }, [gate.status])
-
-        // Load main DSH's model catalog once onboarding becomes active (used by Watchdog & summary).
-        React.useEffect(() => {
-          if (gate.status !== GATE.active) return undefined
-          let live = true
-          Promise.resolve()
-            .then(() => ctx.get?.(FEATURE.remoteModels)?.catalog?.())
-            .then((answer) => {
-              if (!live) return
-              setMainCatalog(answer?.ok === true ? { status: MODEL.catalog.ready, value: answer.value } : { status: MODEL.catalog.failed, value: null })
-            }, () => {
-              if (live) setMainCatalog({ status: MODEL.catalog.failed, value: null })
-            })
-          return () => { live = false }
         }, [gate.status])
 
         const refreshState = React.useCallback(async (signal) => {
@@ -1179,7 +824,7 @@ window.__ModuleLoader__.load({
           return () => { clearInterval(timer); abort.abort() }
         }, [probing, refreshState])
 
-        // Recover `gate.childReady` automatically after an in-wizard child restart (e.g., Step 3
+        // Recover `gate.childReady` automatically after an in-wizard child restart (e.g., Step 2
         // memory plugin install) once `instanceStatus` returns to `ready`.
         const needsRecoveryProbe = gate.status === GATE.active && !gate.childReady && instanceStatus?.state === READY_STATE
         React.useEffect(() => {
@@ -1227,12 +872,10 @@ window.__ModuleLoader__.load({
           .map((item) => item.packageName)
 
         const fishballLabel = formatSelectionLabel(gate.model, gate.catalog, t)
-        const watchdogLabel = formatSelectionLabel(watchdog.saved, mainCatalog.value, t)
 
         const stepHasValue = currentStep === STEP.fishballModel ? gate.model !== null
-          : currentStep === STEP.watchdog ? watchdog.saved !== null
-            : currentStep === STEP.memory ? installedMemoryNames.length > 0
-              : true
+          : currentStep === STEP.memory ? installedMemoryNames.length > 0
+            : true
 
         const pageBody = currentStep === STEP.fishballModel
           ? h(FishballModelStep, {
@@ -1243,18 +886,12 @@ window.__ModuleLoader__.load({
             onRefreshState: () => refreshState(),
             onModelSaved: (saved) => setGate((current) => ({ ...current, model: saved })),
           })
-          : currentStep === STEP.watchdog
-            ? h(WatchdogStep, { watchdog, mainCatalog })
-            : currentStep === STEP.memory
-              ? h(MemoryStep, { childPlugins, installedMemoryNames })
-              : h(WelcomeStep, { fishballLabel, watchdogLabel, installedMemoryNames })
+          : currentStep === STEP.memory
+            ? h(MemoryStep, { childPlugins, installedMemoryNames })
+            : h(WelcomeStep, { fishballLabel, installedMemoryNames })
 
         const lastStep = stepIndex === STEPS.length - 1
-        // Nothing to set here: "Continue" says moving on is the normal path, not a skip.
-        const nothingToSet = currentStep === STEP.watchdog && WATCHDOG_UNCONFIGURABLE.includes(watchdog.state)
-        const forward = stepHasValue ? { label: t('next'), primary: true }
-          : nothingToSet ? { label: t('continue'), primary: true }
-            : { label: t('skipStep'), primary: false }
+        const forward = stepHasValue ? { label: t('next'), primary: true } : { label: t('skipStep'), primary: false }
 
         return h('section', { className: CLS.root, 'aria-label': portalTitle, 'data-fishball-onboarding': GATE.active, 'data-onboarding-step': currentStep },
           h(PortalHeader, {
@@ -1317,7 +954,7 @@ window.__ModuleLoader__.load({
      */
     module.exports.onboardingPlugin = (shared, syncKit, fishballKit) => ({
       name: FEATURE.name,
-      inject: ['locale', 'configForms', 'remote'],
+      inject: ['locale', 'remote'],
       apply(ctx) {
         const t = ctx.locale.bind(FEATURE.ns)
         const statusT = ctx.locale.bind(shared.locale)
