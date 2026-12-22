@@ -319,3 +319,35 @@ for (const [label, arrange, from, to] of LEFT) for (const status of [S.dropped, 
     assert.ok(later.sessionOf(id))
   })
 }
+
+// ------------------------------------------------------ B-R4 (review of f08cff6b0): a reopen that is still running
+
+const STILL_RUNNING = 'task-reopen-still-running'
+for (const [label, body] of [['Reopen', (w, id) => [ROUTE.reopen, { taskId: id, expectedVersion: w.task(id).version, instruction: 'fbtest go on' }]],
+  ['the first message', (w, id) => ['/api/fishball-taskboard/reopen-message', { taskId: id, sessionId: w.task(id).taskSessionId, expectedVersion: w.task(id).version, message: 'fbtest go on', submissionId: 'fbtest-sub-' + id }]]]) {
+  test('BR4a ' + label + ' of a closed task whose old turn has not ended is refused with reason ' + STILL_RUNNING + ' and changes nothing; another task\'s reopen waiting behind it goes on; tried again later it succeeds', async (t) => {
+    const w = await led(t)
+    for (const id of [T1.own, T1.own2]) accepted(await w.manage(P.own, W1.update, { id, status: S.dropped }), 'close')
+    const member = w.core.instance.taskSessions
+    const { reopen } = member
+    const gate = Promise.withResolvers()
+    member.reopen = async (request) => {
+      if (request.taskId !== T1.own) return reopen(request)
+      await gate.promise
+      throw Object.assign(new Error('fbtest still running'), { code: STILL_RUNNING })
+    }
+    const before = json(w.task(T1.own))
+    const first = w.ownerPost(...body(w, T1.own))
+    await w.settle()
+    const second = w.ownerPost(...body(w, T1.own2))
+    await w.settle()
+    gate.resolve()
+    const out = await soon(first, 'the refused reopen')
+    assert.deepEqual([out.ok, out.code, out.reason], [false, 'TASK_REOPEN_FAILED', STILL_RUNNING], json(out))
+    accepted(await soon(second, 'the other reopen'), 'the other task')
+    assert.deepEqual([json(w.task(T1.own)), w.task(T1.own2).status], [before, S.inProgress])
+    member.reopen = reopen
+    accepted(await w.ownerPost(...body(w, T1.own)), 'later')
+    assert.equal(w.task(T1.own).status, S.inProgress)
+  })
+}

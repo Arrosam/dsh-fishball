@@ -354,3 +354,114 @@ test('MUT-B40 the projected question of an escalation is marked direct, a manage
   accepted(await other.manage(P.own, W1.update, { id: T1.own, status: S.blocked, block: { reason: 'fbtest ask', hook: { kind: 'userFeedback', question: QUESTION } } }))
   assert.deepEqual(other.questions().map((item) => item.direct === true), [false])
 })
+
+// ------------------------------------------------------------------------- the review of f08cff6b0 (2026-12-23)
+
+test('BR6 a turn whose start core did not see (startedAtMs null) that ends abnormally after an earlier stop and resume is told once and shown', async (t) => {
+  const w = await led(t)
+  accepted(await w.act(P.own, A.stop, { taskId: T1.own }))
+  accepted(await w.act(P.own, A.resume, { taskId: T1.own }))
+  await w.settle(12)
+  await w.taskTurn(T1.own, O.interrupted, undefined, { ...withCode, startedAtMs: null })
+  assert.deepEqual(await failureOf(w, T1.own), { kind: 'turn', code: CODE })
+  assert.equal((await reads(w, P.own, T1.own, 3)).length, 1)
+})
+
+/** The manager's turn takes the waiting notice of T1.own but is stopped before it reads it; answers the notice, if one waited. */
+async function takenUnread(w, manager = P.own) {
+  const [record] = w.deliverable(w.io.project, (r) => notices(w, manager, T1.own).includes(r))
+  if (record === undefined) return undefined
+  record.handed = 'dismissed'
+  await w.io.view().settle(record, 'dismissed')
+  // The board tells again at its next own activity: another task's turn ends.
+  await w.taskTurn(T1.def)
+  await w.settle(12)
+  return record
+}
+const REDELIVERIES = 3
+test('MUT-2-B01 a notice its manager never gets to read is told again at most ' + REDELIVERIES + ' times', async (t) => {
+  const w = await led(t)
+  await failsWith(w, CODE)
+  const keys = new Set()
+  for (let i = 0; i < REDELIVERIES + 4; i += 1) { const taken = await takenUnread(w); if (taken) keys.add(taken.key) }
+  assert.equal(keys.size, 1 + REDELIVERIES)
+  assert.deepEqual((await reads(w, P.own, T1.own, 3)).map((r) => r.text), [])
+})
+
+test('MUT-2-B11 a move starts that count again: the new manager is told, and told again when it did not read it', async (t) => {
+  const w = await led(t)
+  await failsWith(w, CODE)
+  for (let i = 0; i < REDELIVERIES; i += 1) assert.ok(await takenUnread(w), 'precondition: unread ' + i)
+  accepted(await move(w, T1.own, P.own, P.sib))
+  await w.settle(12)
+  assert.ok(await takenUnread(w, P.sib), 'told to the new manager')
+  assert.equal((await reads(w, P.sib, T1.own, 3)).length, 1, 'and again')
+})
+
+test('MUT-2-B03 a notice withdrawn by a close is not told again while that close is still going on', async (t) => {
+  let during
+  const w = await closeWorld(t, false, async (made) => {
+    await made.settle(20)
+    await made.observe()
+    await made.settle(12)
+    during = { all: notices(made, P.own, T1.own).length, waiting: made.deliverable(made.io.project, (r) => notices(made, P.own, T1.own).includes(r)).length }
+  })
+  await failsWith(w, CODE)
+  accepted(await drop(w))
+  await w.settle(12)
+  assert.deepEqual(during, { all: 1, waiting: 0 })
+  assert.equal(notices(w, P.own, T1.own).length, 1, 'nor afterwards')
+})
+
+for (const [label, act] of Object.entries({ 'its manager\'s message': (w) => w.act(P.own, A.message, { taskId: T1.own, text: next('go on') }), 'its manager\'s start': (w) => w.act(P.own, A.start, { taskId: T1.own }), 'the owner\'s words': async (w) => { await w.ownerSays(T1.own); return { ok: true } } })) {
+  test('BR6b reminded in vain, then an error, then ' + label + ': the task was dealt with, so a completed turn brings no notice of the reminders back', async (t) => {
+    const w = await led(t)
+    await remindedOut(w)
+    await failsWith(w, CODE)
+    accepted(await act(w), label)
+    await w.taskTurn(T1.own)
+    await w.settle(12)
+    assert.deepEqual(inVain(await reads(w, P.own, T1.own, 1)).map((r) => r.text), [])
+    assert.equal(await failureOf(w, T1.own), undefined)
+  })
+}
+
+test('MUT-2-B15 main\'s live board lists the lead failures of Default\'s tasks only, whatever fails in a Project', async (t) => {
+  const w = await led(t)
+  await failsWith(w, CODE, T1.def)
+  await failsWith(w, CODE, T1.own)
+  await failsWith(w, CODE, T1.sib)
+  await givesUp(w, T1.own2)
+  const snapshot = JSON.parse((await live(w, P.default)).match(/\{"watching".*\}/)[0])
+  assert.deepEqual(snapshot.leadFailures, [{ taskId: T1.def, leadFailure: { kind: 'turn', code: CODE } }])
+})
+
+test('MUT-2-B16 a failure recorded without a cause by an earlier build is an abnormal turn end: its notice says so, and after a move the card and the new manager\'s notice do too', async (t) => {
+  const first = await led(t)
+  await failsWith(first, CODE)
+  const doc = clone(first.doc())
+  doc.wakes[T1.own].failed = { noticeId: doc.wakes[T1.own].failed.noticeId, projectId: P.own }
+  const w = await world(t, { doc })
+  assert.deepEqual(await failureOf(w, T1.own), { kind: 'turn' })
+  accepted(await move(w, T1.own, P.own, P.sib))
+  await w.settle(12)
+  assert.deepEqual(await failureOf(w, T1.own, P.sib), { kind: 'turn' })
+  assert.equal(w.doc().wakes[T1.own].failed.cause, 'turn', 'the new record has it')
+  const [notice] = await reads(w, P.sib, T1.own, 2)
+  assert.match(notice.text, /\berror\b|abnormal/i)
+  assert.doesNotMatch(notice.text, /undefined/)
+})
+
+test('MUT-2-B16b the waiting notice of such a record reads as an abnormal turn end where it is, without a move', async (t) => {
+  const first = await led(t)
+  // Core's queue did not take it yet, so it waits in the board over the update to this build.
+  first.core.instance.boardQueue.enqueueForProject = async () => { throw Object.assign(new Error('fbtest busy'), { code: 'fbtest-busy' }) }
+  await failsWith(first, CODE)
+  const doc = clone(first.doc())
+  doc.wakes[T1.own].failed = { noticeId: doc.wakes[T1.own].failed.noticeId, projectId: P.own }
+  const w = await world(t, { doc })
+  const [notice] = await reads(w, P.own, T1.own, 2)
+  assert.ok(notice, 'read')
+  assert.match(notice.text, /\berror\b|abnormal/i)
+  assert.doesNotMatch(notice.text, /undefined/)
+})

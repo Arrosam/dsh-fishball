@@ -32,6 +32,7 @@ const SHAPES = Object.freeze({
   'a token prefix repeated': fill('sk-ghp_eyJ'), 'dots': fill('eyJabcdefabcdef.'), 'bearer repeated': fill('bearer '),
   'Windows path parts': fill('C:\\a\\'), 'back slashes': fill('\\'), 'URL starts': fill('https://a'), 'URL credentials without a host': 'https://' + fill('a:', MAX - 8),
   'spaces': fill(' '), 'line ends': fill('\n'), 'dollar signs': fill('$HOME'), 'the start of a PEM block': fill('-----BEGIN PRIVATE KEY-----'), 'a PEM block that never ends': '-----BEGIN RSA PRIVATE KEY-----\n' + fill('MIIEvQIBADAN\n', MAX - 32),
+  'Chinese prose with paths and punctuation': fill('日志在 /Users/fbtest/a.log，后端「/tmp/x」不一致；'), 'Chinese keywords and 是': fill('密码是'), 'Chinese keywords and 为': fill('令牌为一次性的，'), 'Chinese punctuation': fill('，。；'),
   '密码 repeated': fill('密码'), '密码 and full-width colons': fill('密码：'),
 })
 
@@ -75,6 +76,10 @@ const SECRETS = Object.freeze([
   ['-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANfbtest cut off', 'MIIEvQIBADANfbtest'],
   ['cwd:/Users/fbtest/x', '/Users/fbtest'], ['file:/Users/fbtest', '/Users/fbtest'], ['file:///Users/fbtest/x', 'Users/fbtest'], ['host:/Users/fbtest/x', '/Users/fbtest'],
   ['$HOME/fbtest', 'HOME/fbtest'], ['\${HOME}/fbtest/x', '/fbtest/x'], ['see /Users/fbtest/My Documents/a.txt', '/Users/fbtest'],
+  // An example only its own rule hides (review of f08cff6b0): URL credentials, a bare bearer token, "is", a token prefix, Windows paths.
+  ['at https://fbuser:' + V + '@db.example.com/x'], ['sent Bearer ' + V], ['the password is ' + V], ['passphrase is ' + V],
+  ['key sk-fbtest0123456789', 'fbtest0123456789'], ['key ghp_fbtest0123456789', 'fbtest0123456789'],
+  ['in C:\\Users\\fbtest\\a.txt', 'Users\\fbtest'], ['on \\\\fbtest-server\\share\\a.txt', 'fbtest-server'],
   ['key QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpmYnRlc3Q now', 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpmYnRlc3Q'],
 ])
 const around = (text) => 'kept-before ' + text + '\nkept-after'
@@ -93,6 +98,37 @@ test('R7b ordinary words, relative names, URLs and task ids stay exactly as writ
     'token budget used up', 'the password page is missing', 'secret santa task', 'and/or', 'src/a.js', 'see https://host/a', 'client/server', '前端/后端接口不一致',
     't_20000000-0000-4000-8000-000000000061', 'session-fishball-task-' + UUID, 'the token count is 12', 'needs a password reset', '密码页面打不开', '令牌桶算法', '3/4 done',
     'taskboard_update {id, status: "blocked"}', 'npm run test:changed', 'amenities/taskboard/src/view.js:42', 'http://localhost:8080/health', 'the API key page',
+  ]
+  const { lines } = child(plain)
+  assert.deepEqual(plain.map((_, i) => lines[i]?.out), plain)
+})
+
+// ----------------------------------------------------------------- B-R3 (review of f08cff6b0): Chinese reasons
+
+test('BR3a a path and a credential value end at Chinese punctuation: what follows stays readable', () => {
+  const after = '后端接口返回的字段和文档不一致'
+  const marks = ['，', '。', '；', '：', '、', '！', '？', '（', '）', '「', '」', '『', '』', '《', '》', '“', '”', '‘', '’', '…']
+  const rows = [
+    ...marks.map((mark) => ['日志在 /Users/fbtest/a.log' + mark + after, '/Users/fbtest', after]),
+    ...marks.map((mark) => ['在 ~/fbtest/a' + mark + after, '~/fbtest', after]),
+    ...marks.filter((mark) => !'：“‘「『'.includes(mark)).map((mark) => ['password=' + V + mark + after, V, after]),
+    ...['，', '。', '；'].map((mark) => ['密码：' + V + mark + after, V, after]),
+    ['在 C:\\Users\\fbtest\\a.txt，' + after, 'Users\\fbtest', after], ['见 file:///Users/fbtest/a.txt，' + after, 'Users/fbtest', after],
+    ['（/Users/fbtest/a.log）' + after, '/Users/fbtest', after], ['「/Users/fbtest/a.log」' + after, '/Users/fbtest', after],
+    ['密码是' + V, V, ''], ['密码是 ' + V, V, ''], ['密码是：' + V, V, ''], ['密码是“' + V + '”', V, ''], ['口令为 ' + V + '，' + after, V, after],
+    ['密码：我的密码123', '我的密码123', ''], ['password：' + V, V, ''], ['cookie: a=' + V + '；后文', V, '后文'], ['Cookie: a=' + V + '；' + after, V, after],
+  ]
+  const { lines } = child(rows.map(([text]) => '前文 ' + text))
+  assert.deepEqual(rows.flatMap(([text, gone, kept], i) => {
+    const out = lines[i]?.out ?? ''
+    return [...(out.includes(gone) ? ['left: ' + text + ' => ' + out] : []), ...(out.includes('前文') && out.includes(kept) ? [] : ['lost: ' + text + ' => ' + out])]
+  }), [])
+})
+
+test('BR3b Chinese sentences about passwords, tokens and keys that carry none stay exactly as written', () => {
+  const plain = [
+    '密码为空时登录报错，需要项目经理确认', '密码是否需要重置还没有定', '令牌是服务端签发的，前端拿不到', '密钥是由谁保管的没有写明', '令牌为一次性的，不能重试',
+    '口令是用户自己设的', '密码为什么不能为空', '令牌桶算法是限流用的', '前端/后端接口不一致，无法继续；需要确认以哪个为准', '凭据是由运维发放的，我没有权限',
   ]
   const { lines } = child(plain)
   assert.deepEqual(plain.map((_, i) => lines[i]?.out), plain)

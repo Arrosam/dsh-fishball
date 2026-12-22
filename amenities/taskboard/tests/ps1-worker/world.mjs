@@ -94,7 +94,10 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
           queue.setSource(source)
           if (source === undefined) return // the board withdrew its view
           queueMicrotask(async () => {
-            for (const record of [...io.task, ...io.project]) if (record.handed === null && source.isObsolete(record)) { record.handed = 'discarded'; await source.settle(record, 'discarded') }
+            // All of them leave the queue first; then the board is told of those that really did.
+            const gone = [...io.task, ...io.project].filter((record) => record.handed === null && source.isObsolete(record))
+            for (const record of gone) record.handed = 'discarded'
+            for (const record of gone) await source.settle(record, 'discarded')
           })
         },
         onTaskTurnEnd: subscribe(io.taskEnds), onProjectTurnEnd: subscribe(io.projectEnds),

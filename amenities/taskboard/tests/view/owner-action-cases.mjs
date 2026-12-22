@@ -231,6 +231,24 @@ export function registerOwnerActionCases() {
     ['drop, unavailable', Q.action.drop, R3.unavailable, null],
     ['reopen, bad instruction', Q.action.reopen, { status: 400, json: { ok: false, code: 'invalid-input', field: 'instruction' } }, null],
   ]
+  // B-R4 (2026-12-23): the task's turn from before the close has not ended: said so, with "try again later"; other reasons are not.
+  const STILL_SAYS = Object.freeze({ en: [/\bnot (?:yet )?(?:ended|finished)\b/i, /\bagain\b/i], zh: [/没有?结束|未结束/, /再试/] })
+  for (const lang of ['en', 'zh']) {
+    caseTest('TBQ-EP-13', 'reopen, still running (' + lang + ')', '(' + lang + ') a Reopen refused TASK_REOPEN_FAILED with reason task-reopen-still-running reads that the task\'s earlier work has not ended and to try again later; another reason and none read the same as each other and do not say that', async (c) => {
+      const lineOf = async (reason) => {
+        const tab = await onBoard(c, [P(1, 'done'), P(2, 'in_progress')], { lang })
+        route(tab, Q.route.reopen, () => ({ status: 503, json: { ok: false, code: 'TASK_REOPEN_FAILED', sessionId: REVIEWED, ...(reason === undefined ? {} : { reason }) } }))
+        await perform(tab, Q.action.reopen)
+        assert.equal(alerts(tab).length, 1, show(alerts(tab)))
+        return alerts(tab)[0]
+      }
+      const still = await lineOf('task-reopen-still-running')
+      for (const words of STILL_SAYS[lang]) assert.match(still, words)
+      const [other, none] = [await lineOf('task-reopen-resume-failed'), await lineOf(undefined)]
+      assert.equal(other, none)
+      assert.doesNotMatch(other, STILL_SAYS[lang][0])
+    })
+  }
   const SUCCESS = Object.freeze({ [AP.action]: AP.approved.en(FIXTURE.title(1)), [Q.action.drop]: Q.copy.dropped, [Q.action.reopen]: Q.copy.reopened })
   for (const [label, action, answer, line] of REFUSALS) {
     caseTest('TBQ-EP-13', label, 'a refused ' + label + ': the error line (role alert) reads ' + (line ? '"' + line + '"' : 'something') + '; no success line, no quote', async (c) => {
