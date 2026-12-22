@@ -226,6 +226,8 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     return ledger.get(key)
   }
 
+  /** Why each waiting record could not be queued last, by key. */
+  const undelivered = new Map()
   /** Enqueue one record on its owner's lane; on failure (an owner not readable yet included) it waits in `unpublished`. */
   async function enqueue(key) {
     try {
@@ -235,9 +237,12 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
       const projectId = projectOwnerOf(record)
       const input = wakeInputOf(record)
       await (taskId === undefined ? enqueueWake(input) : projectId === undefined ? enqueueForTask(taskId, input) : enqueueForProject(projectId, input, record[WORK_ROUTE.field][WORK_ROUTE.detachedField] === true ? null : taskId))
+      undelivered.delete(key)
       return true
     } catch (error) {
-      logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error))
+      // Tried again at every board change, so each cause is logged once.
+      if (undelivered.get(key) !== codeOf(error)) logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error))
+      undelivered.set(key, codeOf(error))
       return false
     }
   }
@@ -282,7 +287,11 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     for (const record of ledger.inOrder([STATE.admitted])) holdOffer(record, true)
   }
 
-  const ofRef = (ref) => (typeof ref?.key === 'string' ? ledger.get(ref.key) : undefined)
+  /** The record a queue item names; undefined for an item of an occurrence its record has since left (`rerouted`). */
+  const ofRef = (ref) => {
+    const record = typeof ref?.key === 'string' ? ledger.get(ref.key) : undefined
+    return record?.[WORK_ROUTE.rerouteField] === ref?.[WORK_ROUTE.rerouteField] ? record : undefined
+  }
 
   /** `eligible` of one ledger record (undefined: not eligible). */
   const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key) && live(record.event.source)
@@ -357,7 +366,10 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     // Held as admitted from now on, before the ledger write lands, so a late revision is a duplicate.
     if (outcome === OUTCOME.admitted) { holdOffer(record, true); return finish(record.key, STATE.admitted, wasGivenUp ? REASON.presentGivenUp : REASON.handled) }
     if (outcome !== OUTCOME.discarded) return undefined
-    return reason === REASON.deliveryRetired && projectOwnerOf(record) !== undefined ? rerouted(record, reason) : finish(record.key, STATE.discarded, reason)
+    // No reason: the queue replays an outcome after a restart and cannot tell a withdrawal from a Stop. The event is then
+    // decided anew too, since a second delivery does less harm than a lost request.
+    return (reason === undefined || reason === REASON.deliveryRetired) && projectOwnerOf(record) !== undefined
+      ? rerouted(record) : finish(record.key, STATE.discarded, reason ?? REASON.userStopped)
   }
 
   /**
@@ -366,16 +378,16 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
    * occurrence of its own (`WORK_ROUTE.rerouteField`: a task may move back to a lane that already settled it). One whose
    * worker no task holds any more (the task closed) is discarded as before.
    */
-  async function rerouted(record, reason) {
+  async function rerouted(record) {
     let owner
     try { owner = ownerOf(record.event) } catch { /* Not readable now: undecided, so it waits for the board like a new record. */ }
     const ownerless = owner === null || owner?.[WORK_ROUTE.detachedField] === true
-    if (ownerless || !live(record.event.source)) return finish(record.key, STATE.discarded, reason)
+    if (ownerless || !live(record.event.source)) return finish(record.key, STATE.discarded, REASON.deliveryRetired)
     const moved = await ledger.move(record.key, (current) => current.state === STATE.fishball, (current) => ({
       [WORK_ROUTE.field]: owner, [WORK_ROUTE.rerouteField]: (current[WORK_ROUTE.rerouteField] ?? 0) + 1,
     }))
-    if (!moved || closed) return
-    claim(ledger.get(record.key))
+    // A newer revision of its offer may have come meanwhile: then this one is a duplicate and ends here (`accept`).
+    if (!moved || closed || !accept(ledger.get(record.key))) return
     await flush([record.key])
   }
 

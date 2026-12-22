@@ -416,8 +416,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * W02: an epoch retired while step 4 or 5 was awaited (`closed`) ends the start with `staleStart` instead of
    * steps 5 or 6, so the old answer is never attached or undone afterwards (see there).
    * The check reserves nothing (contracts `FishballTaskPort`), so the attach checks again and can refuse
-   * what the check let pass. Known limit: a start the turn stopped waiting for (`raced`) answers without a
-   * session id, so a session it still creates is neither attached nor undone.
+   * what the check let pass. A start whose turn was cancelled is followed to its end all the same (`call`).
    */
   async function startTask(args, start, projectId) {
     const { refused, port, task } = taskRequest(args, isTaskPort, projectId)
@@ -648,7 +647,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * Whose session it is must be certain, since an order or an answer cannot be taken back:
    * 1. the board's port is held and names no task as its holder. A missing port (the board starting, rebinding or switched
    *    off) or a failed read tells nothing about who holds it, so it refuses;
-   * 2. the connector lists it among the sessions this Fishball manages. The connector resolves a subagent's id to its root
+   * 2. the connector named it as a managed root in an event of its own (`knownRoot`), or lists it among the sessions this Fishball manages. The connector resolves a subagent's id to its root
    *    session, which the board may know as a task's worker; an id it does not list is not a managed root, so its owner is
    *    not known. The board is asked again after that read, which can span an attach.
    */
@@ -667,9 +666,13 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     }
     const refused = held()
     if (refused !== undefined) return refused
+    if (workAnswers?.knownRoot?.({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }) === true) return undefined
     const listed = await send(PROJECT.list, { [PROJECT.limitArgument]: PROJECT.listLimit })
     if (!Array.isArray(listed?.[PROJECT.listField])) return listed?.ok === false ? listed : refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })
-    if (!listed[PROJECT.listField].some((item) => item?.[FACADE.sessionArgument] === sessionId)) return refusal(CODE.forbidden, { message: MAIN_SCOPE.notManagedRoot })
+    if (!listed[PROJECT.listField].some((item) => item?.[FACADE.sessionArgument] === sessionId)) {
+      // A full page is cut there, so a missing id proves nothing.
+      return listed[PROJECT.listField].length < PROJECT.listLimit ? refusal(CODE.forbidden, { message: MAIN_SCOPE.notManagedRoot }) : refusal(CODE.failed, { message: MAIN_SCOPE.listFull })
+    }
     return held()
   }
 
@@ -691,7 +694,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
         try {
           verdict = await workAnswers.mainMay({ [QUESTION_CARD.requestFields.sessionId]: args?.[FACADE.sessionArgument], [QUESTION_CARD.requestFields.requestId]: args?.[WORK.answers[entry.name]] }, baseCaller)
         } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }
-        if (verdict?.ok !== true) return refusal(verdict?.code ?? CODE.failed, { message: MAIN_SCOPE.answerText })
+        if (verdict?.ok !== true) return refusal(verdict?.code ?? CODE.failed, { message: verdict?.code === CODE.forbidden ? MAIN_SCOPE.answerText : MAIN_SCOPE.ownerUnknown })
       }
       return definition.execute.call(definition, args, exec)
     } }

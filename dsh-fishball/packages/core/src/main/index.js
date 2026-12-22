@@ -138,6 +138,8 @@ const INBOX_SPLICE = Object.freeze({ event: 'agent/inbox/spliced', target: Objec
 const ANSWER_CALL = Object.freeze({
   allowed: Object.freeze({ ok: true }),
   forbidden: Object.freeze({ ok: false, code: MCP.refusal.forbidden }),
+  /** Whose request it is cannot be told now (the board or a start in flight): not yet, rather than never. */
+  unknown: Object.freeze({ ok: false, code: MCP.refusal.operationFailed }),
 })
 
 /**
@@ -899,7 +901,7 @@ export async function apply(ctx, config) {
     let owner
     try {
       owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
-    } catch { return ANSWER_CALL.forbidden }
+    } catch { return ANSWER_CALL.unknown }
     // PS1-WORKER: main still settles a Default task's request while that task has no Session of its own, and one it was
     // itself handed before requests went to a task's manager; every other task's request waits for that task's Session.
     if (owner === null || owner.projectId === PROJECT_SESSION.defaultProjectId) return ANSWER_CALL.allowed
@@ -934,7 +936,7 @@ export async function apply(ctx, config) {
     taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
-    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), mainMay: authorizeApproval }),
+    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), mainMay: authorizeApproval }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
@@ -1131,8 +1133,10 @@ export async function apply(ctx, config) {
     const taskId = taskIdOfSession(target.sessionId)
     if (typeof taskId !== 'string' || taskId === '') return WAKE_DRIVER.awaitBinding
     const live = await taskHandoff.resumeForTask({ taskId, sessionId: target.sessionId })
-    if (live === undefined || !recipients.isTaskAgent(live)) return WAKE_DRIVER.awaitBinding
-    return live
+    if (live === undefined) return WAKE_DRIVER.awaitBinding
+    // A live Agent whose role setup failed or was skipped (its Session was archived then) is composed now, else nothing would.
+    if (!recipients.isTaskAgent(live)) await ensureTaskComposed(live)
+    return recipients.isTaskAgent(live) ? live : WAKE_DRIVER.awaitBinding
   }
   /** S05: the task's own Agent for an answer's attachments, resuming its bound Session when cold. */
   async function activateTaskForAnswer(sessionId) {

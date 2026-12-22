@@ -258,16 +258,16 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
    */
   function formerOwner(held, event, sessionId) {
     if (event.type === MCP.eventTypes.handover || typeof held.taskProjectId !== 'function') return null
-    const undoneTask = starts.undoneTask(event.source, sessionId)
+    const undone = starts.undoneTask(event.source, sessionId)
     let last
     let projectId
     try {
-      last = undoneTask === undefined ? held.lastWork?.({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) ?? null
-        : { taskId: undoneTask, stepId: null, bindingId: null }
+      last = held.lastWork?.({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) ?? null
+      if (undone !== undefined && !(last?.endedAt > undone.endedAt)) last = { ...undone, stepId: null, bindingId: null }
       projectId = last === null ? null : held.taskProjectId(last.taskId)
     } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
     if (last === null || !isProjectId(projectId) || projectId === DEFAULT_PROJECT) return null
-    if (undoneTask === undefined && handedOverSince({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId, since: last.endedAt })) return null
+    if (handedOverSince({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId, since: last.endedAt })) return null
     return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
   }
 
@@ -344,6 +344,9 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       // to that Project's lane (`projectId`; p_default's is main's, resolved at enqueue), never to main for a
       // non-Default Project. A board without `taskProjectId` predates Projects: all its tasks are main's, as before.
       if (typeof held.taskProjectId !== 'function') return null
+      // A task being closed takes nothing in and still holds its worker for a moment: who the event is for is told once
+      // the close has ended (or was refused), so it waits instead of being queued and withdrawn again and again.
+      if (typeof held.taskStanding === 'function' && standingOfTask(held, owner.taskId)?.closing === true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       let projectId
       try { projectId = held.taskProjectId(owner.taskId) } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
       // The bound task exists, so a missing or malformed Project is an unreadable answer, not "no Project".

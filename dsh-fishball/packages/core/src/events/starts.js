@@ -8,10 +8,10 @@
 const keyOf = (...parts) => JSON.stringify(parts)
 
 /** @param {{settled: () => void}} options `settled`: called after each start ends, to route what waited. */
-export function createStarts({ settled }) {
+export function createStarts({ settled, now = Date.now }) {
   /** Starts in flight, counted by target epoch. */
   const running = new Map()
-  /** The task of each started session that was undone, by worker key; in memory only, as its last events come at once. */
+  /** The task (`{taskId, endedAt}`) of each started session that was undone, by worker key; in memory only, as its last events come at once. */
   const undone = new Map()
   return Object.freeze({
     /** A guarded start of `taskId` begins on `target`; call the returned function once, with the session id when it was undone. */
@@ -22,7 +22,7 @@ export function createStarts({ settled }) {
         const left = running.get(epoch) - 1
         if (left > 0) running.set(epoch, left)
         else running.delete(epoch)
-        if (undoneSessionId !== undefined) undone.set(keyOf(targetId, endpointEpoch, undoneSessionId), taskId)
+        if (undoneSessionId !== undefined) undone.set(keyOf(targetId, endpointEpoch, undoneSessionId), Object.freeze({ taskId, endedAt: now() }))
         settled()
       }
     },

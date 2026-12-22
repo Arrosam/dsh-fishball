@@ -49,6 +49,7 @@ export function referenceOf(record) {
     ...(answerable ? { offerId: event.offer.offerId } : {}),
     ...(answerable && typeof event.payload?.approvalId === 'string' ? { approvalId: event.payload.approvalId } : {}),
     ...(taskId === undefined ? {} : { [WORK_ROUTE.taskRef]: taskId }),
+    ...(record[WORK_ROUTE.rerouteField] === undefined ? {} : { [WORK_ROUTE.rerouteField]: record[WORK_ROUTE.rerouteField] }),
   }
 }
 

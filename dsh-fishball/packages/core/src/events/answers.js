@@ -39,16 +39,21 @@ function asksFullAccess(payload) {
   try { return JSON.parse(payload?.arguments)?.[FULL_ACCESS.argument] === FULL_ACCESS.mode } catch { return false }
 }
 
+/** The connector's own events, whose `sourceSessionId` is always the managed root session. */
+const ROOT_EVENTS = Object.freeze([MCP.eventTypes.permission, MCP.eventTypes.question, MCP.eventTypes.planReview, MCP.eventTypes.turnFinished])
+
 const refused = (code) => Object.freeze({ ok: false, code })
 
 /**
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.now - the clock, epoch milliseconds.
- * @returns {{needsOwner: Function, check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
+ * @returns {{knownRoot: Function, needsOwner: Function, check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
  *   - `heldByMain({targetId, endpointEpoch, sessionId, requestId})`: whether the request's latest offer was routed to main
  *     (`WORK_ROUTE.field` null) and is still held for it. Synchronous, writes nothing.
  *   - `handedOverSince({targetId, endpointEpoch, sessionId, since})`: whether the owner handed that session to Fishball after
  *     `since` (epoch ms), so its earlier task no longer explains it. Synchronous, writes nothing.
+ *   - `knownRoot({targetId, endpointEpoch, sessionId})`: whether the connector itself named that id as a managed root
+ *     session, by an event it raised for it. Synchronous, writes nothing.
  *   - `needsOwner({targetId, endpointEpoch, sessionId, requestId})`: whether only the owner's card may let that permission
  *     request through: it asks for full access, or its offer is not in the ledger any more, so nothing tells what it asks.
  *   - `check({taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId})`: `{ok: true, key}` (the offer's
@@ -65,13 +70,17 @@ export function createWorkAnswers({ ledger, now }) {
 
   return Object.freeze({
     handedOverSince({ targetId, endpointEpoch, sessionId, since }) {
-      return ledger.records().some(({ event }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
-        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && event.at > since)
+      return ledger.records().some(({ event, receivedAt }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
+        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && (receivedAt ?? event.at) > since)
     },
     needsOwner({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
       const offers = ledger.records().filter((record) => requestKeyOf(record) === request)
       return offers.length === 0 || offers.some(({ event }) => asksFullAccess(event.payload))
+    },
+    knownRoot({ targetId, endpointEpoch, sessionId }) {
+      return ledger.records().some(({ event }) => ROOT_EVENTS.includes(event.type) && event.sourceSessionId === sessionId
+        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch)
     },
     heldByMain({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])

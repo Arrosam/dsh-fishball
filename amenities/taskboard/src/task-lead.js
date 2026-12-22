@@ -4,7 +4,7 @@
  * starts, briefs or redirects a worker itself; `stop` is its safety action over a task's running work, not a take-over.
  * Every action re-checks inside its write that the task is directly in the caller's Project (`scope`, trusted).
  */
-import { EXCHANGE_TEXT, TASK_ACTION } from './constants/exchanges.js'
+import { EXCHANGE_LIMIT, EXCHANGE_TEXT, TASK_ACTION } from './constants/exchanges.js'
 import { HOST } from './constants/host.js'
 import { ID, TASK_SESSION } from './constants/persistence.js'
 import { isClosed } from './constants/statuses.js'
@@ -122,11 +122,18 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
     return answered(done, taskId, { ...(lead === undefined ? {} : { taskSession: lead }), sessions })
   }
   /**
-   * The stops in progress, by task. A resume, a detach or an attach of that task waits for them (`settled`), so a stop call
+   * The stops in progress, by task. A resume, a detach or a move of that task waits for them (`settled`), so a stop call
    * still on its way never lands on work that was resumed or handed over after it.
    */
   const stops = new Map()
-  const settled = async (taskId) => { while (stops.has(taskId)) await stops.get(taskId).catch(() => {}) }
+  async function settled(taskId) {
+    const deadline = AbortSignal.timeout(EXCHANGE_LIMIT.stopWaitMs)
+    const expired = new Promise((_resolve, reject) => {
+      deadline.addEventListener('abort', () => reject(refusal(CODE.unavailable, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.stopRunning })), { once: true })
+    })
+    expired.catch(() => {})
+    while (stops.has(taskId)) await Promise.race([stops.get(taskId).catch(() => {}), expired])
+  }
   async function stop(args, scope) {
     await settled(args.taskId)
     const run = stopNow(args, scope)

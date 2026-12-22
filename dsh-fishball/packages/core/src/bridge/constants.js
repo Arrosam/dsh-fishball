@@ -195,8 +195,9 @@ export const MAIN_SCOPE = Object.freeze({
   orders: Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect]),
   answers: Object.freeze([MCP.tools.approvalAnswer, MCP.tools.questionAnswer, MCP.tools.promptAnswer]),
   ownerUnknown: 'Whether a task holds this session cannot be read now, so nothing was sent. Try again when the task board is loaded.',
+  listFull: 'You manage more sessions there than one list shows, and this one has raised no event yet, so whose it is cannot be told. Nothing was sent. Release sessions you no longer need, then try again.',
   notManagedRoot: 'This is not one of the sessions you manage on that DSH (sessions_list), so whose it is is not known. Nothing was sent. If it is a subagent\'s session, name the session it belongs to.',
-  answerText: 'This request belongs to a task, so only its task session answers it. Nothing was sent. Start that task\'s session if it has none.',
+  answerText: 'This request belongs to a task, so only its task session answers it. Nothing was sent. Start that task\'s session if it has none. If the worker was detached from a Project\'s task, no session here can answer it: the owner answers it in that DSH, or you stop or release the worker.',
   text: 'A task holds this session, so only its task session directs it. Nothing was sent. Tell the task instead: taskboard_task {action: "message", taskId, text} for a Default Project task (start its task session first if it has none), or taskboard_project_message for another Project.',
 })
 

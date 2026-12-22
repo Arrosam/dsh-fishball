@@ -240,7 +240,7 @@ function underOriginalId(message, original) {
  * The connector's items as a source view of the driver (`registerSource`), from card D's
  * `wakeSource` (`{origin, eligible(ref), render(ref), settle(refs, outcome, reason?)}`, events/
  * interception.js): the queue's outcomes map to the connector's (`CONNECTOR_WAKE.outcome`); a
- * dismissal keeps the REASON its claim ended with, a restored member is `returned` (pending again). Each record's own
+ * dismissal keeps the REASON its claim ended with (undefined when it is replayed after a restart), a restored member is `returned` (pending again). Each record's own
  * lane (its `target`) goes with it, so an item is current and rendered only in its owner's lane (W03).
  */
 export function connectorSourceView(source) {
@@ -250,7 +250,7 @@ export function connectorSourceView(source) {
     origin: source.origin,
     isCurrent: (record) => source.eligible(record.payloadRef, record.target),
     present: (record) => source.render(record.payloadRef, record.target),
-    settle: (record, outcome, reason = REASON.userStopped) => source.settle([record.payloadRef], outcomeOf[outcome], reason),
+    settle: (record, outcome, reason) => source.settle([record.payloadRef], outcomeOf[outcome], reason),
     restored: (record) => source.settle([record.payloadRef], C.returned),
   })
 }
