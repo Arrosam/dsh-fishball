@@ -57,7 +57,7 @@ export const STARTS = Object.freeze({
   /** Starts kept at most, oldest dropped first; and for how long (ms): as long as the ledger can tell who was known before. */
   kept: 100,
   keptMs: LEDGER.finishedRetentionMs,
-  store: Object.freeze({ domain: 'fishball_core_starts', version: 1, table: 'starts', malformed: 'malformed work-session start' }),
+  store: Object.freeze({ domain: 'fishball_core_starts', version: 1, table: 'starts' }),
 })
 
 /** Retired Task Board v2 events can still arrive from a persisted mailbox. */

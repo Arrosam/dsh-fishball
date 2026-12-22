@@ -209,7 +209,7 @@ export async function apply(ctx, config) {
   let targets, questions
   const own = ownedHandles(ctx, () => Promise.all([targets?.close(), questions?.close()]))
   const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated, scheduleOwners, startStore] = await Promise.all([
-    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners), own(openStarts),
+    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners), own((opened, storage) => openStarts(opened, storage, (id) => logger.warn(MAIN.text.failed, MAIN.text.startRecord, id))),
   ])
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
