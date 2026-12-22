@@ -272,7 +272,10 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-BVA-01 | suggestions-state | BVA | the one request comes 3000 ms after the board emptied; reads in both languages never ask |
 | TBNS-ST-02, ST-03 | suggestions-state | ST | 1 → 0 → 1 → 0 asks once, for the last round; new work ends the round, aborts the request and drops its late answer |
 | TBNS-ST-04, ST-09 | suggestions-state | ST | archiving the last open Project empties the board, by route or in DSH's list, read or unread; archived content is never sent; restoring aborts |
-| TBNS-EP-01 | suggestions-state | EP | the source label comes from the record, never from the model |
+| TBNS-EP-01 | suggestions-state | EP | the source is {kind, id, project} for a task and a Project, {kind, id} for a memo, from the record, never from the model; no `name` |
+| TBNS-G-EP-01, EP-02 | suggestions-guide | EP | main's guide has the quoted next step's bullet word for word, right before the unchanged quoted task's, task sessions on and off, empty and full board; Project and task sessions do not |
+| TBNS-G-UC-01 | suggestions-guide | UC | the JSON the bullet shows has the keys and order a press quotes for a task source |
+| TBNS-G-ST-01 | suggestions-guide | ST | in a real DSH the guide and the start of main's request stay byte-identical after a suggestion and its quote |
 | TBNS-DT-03, ST-05 | suggestions-state | DT, ST | a source edited, deleted, renamed, dropped or archived after / before the answer lands is withdrawn; none left reads none |
 | TBNS-DT-04, EP-02 | suggestions-state | DT | not-manager (409) for any session but main; 503 without a core |
 | TBNS-UC-01 | suggestions-state | UC | revision, tasks, sessions, main's log, prompt and notices untouched; the record in no other view |
@@ -287,7 +290,7 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-EP-05, EP-06 | suggestions-model | EP, BVA | items kept or dropped (1 / 120 / 121 code points, …); the JSON structure and its fence |
 | TBNS-V-EP-01, UC-01, UC-02 | suggestions-view | EP, UC | the section's texts and place, the suggestion buttons (en, zh), the read |
 | TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
-| TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once; not verified, refused or overtaken by work: nothing inserted |
+| TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once, for each kind of source (no `name`); not verified, refused or overtaken by work: nothing inserted |
 | TBNS-V-EP-04 | suggestions-view | EP | C: the accessible name says the source and what a press does (en, zh); drawn stay source, title, icon |
 | TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
 | TBNS-EP-07, EP-10 | suggestions-answer | EP | R1: 128 KiB of blanks behind a fence, backticks or one character: failed, the thread held < 500 ms (in a worker the test can stop; one in a real DSH) |
