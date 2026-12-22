@@ -51,6 +51,8 @@ export const HANDOFF = Object.freeze({
     disabled: 'task-sessions-disabled',
     /** A scheduled watching card: its Host schedule is its trigger, so it never gets a task session. */
     scheduled: 'scheduled-watch',
+    /** The Session was started, but its first turn ended with an error before it took its brief in (an unavailable model). */
+    firstTurn: 'task-first-turn-failed',
     /** A rejection that carries no code of its own. */
     failed: 'handoff-failed',
     /** The card was closed or pruned before its handoff completed: nothing to run for it. */

@@ -10,7 +10,7 @@ import { COMPLETION, FACT_RECIPIENT, PAUSE_REASON, SCHEDULE } from './constants/
 import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, isRecord, refusal } from './input.js'
-import { cancelClosedHandoffs, handoffInFlight } from './handoff.js'
+import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -108,10 +108,16 @@ const isWholeTaskClosing = (doc, taskId) => claimOf(doc)?.tasks.has(taskId) === 
  * its manager is told once, since nobody leads the task's workers until that Session goes on. Not for a task its manager
  * or owner stopped, or one being closed: that end was asked for.
  */
-function taskFailed(doc, { taskId, sessionId }, key) {
+function taskFailed(doc, { taskId, sessionId }, key, at) {
   const task = boundTask(doc, taskId, sessionId)
   if (!task || isClosed(task) || isWholeTaskClosing(doc, taskId) || isStopped(doc, taskId)) return doc
-  return tellFailure(doc, task, SCHEDULE.notice.failed + key)
+  const told = tellFailure(doc, task, SCHEDULE.notice.failed + key)
+  // The Session's brief was never taken in, so this is a failed start: it waits for its manager like any (owner, 2026-12-22),
+  // who is told by the notice above.
+  const pending = openHandoffOf(told, taskId)
+  if (pending === undefined) return told
+  const at0 = { requestId: pending.requestId, position: pending.item.position, at }
+  return tellStartFailure(markHandoffError(told, { ...at0, code: HANDOFF.code.firstTurn }), { ...at0, answered: true })
 }
 /**
  * Tells `task`'s manager now of its failed Session. `wakes[taskId].failed` stands until that Session completes a turn, so
@@ -378,7 +384,8 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
           if (!toTask && !quiet && !resume && wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
           if (inherited) {
             restart.delete(id)
-            if (!doc.paused && !isStopped(doc, task.id) && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
+            // A Session whose last turn failed waits for its manager, who was told: a restart is no new try.
+            if (!doc.paused && !isStopped(doc, task.id) && doc.wakes[task.id]?.failed === undefined && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
           }
           if (resume) resumed.push({ id, edge: wake.edge })
           else if (!quiet && ((ownTurn !== undefined && !additionPending) || !toTask || recovery !== undefined)) {
@@ -965,7 +972,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const ended = end && !repeat ? withConsumedTurn(derived, fact) : derived
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: withoutFailure(ended, taskId) }
-      return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end) : ended }
+      return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, now()) : ended }
     })
     if (stopping && !projectStop) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.
