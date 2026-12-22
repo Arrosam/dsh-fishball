@@ -192,7 +192,7 @@ window.__ModuleLoader__.load({
         const mark = NEXT_MARK[phase]
         return h(Zone, { zone: BOARD.zone.next, title: t('nextSteps') }, phase === PHASE.ready
           ? h('ul', { className: S.homeList }, list(answer.items).map((item) => h('li', { key: item.index },
-            native({ className: S.suggestion, [HOOK.suggestion]: item.index, onClick: (event) => { void press(item, event) } },
+            native({ className: S.suggestion, [HOOK.suggestion]: item.index, 'aria-label': joinText(labelOf(item.source), t('quoteTask', { title: item.title })), onClick: (event) => { void press(item, event) } },
               h('span', { className: S.source }, labelOf(item.source)), h('span', { className: S.grow }, item.title), h(QuoteGlyph)))))
           : h('p', { className: S.nextStatus, role: 'status' }, mark ? h('span', { className: mark.className, 'aria-hidden': true }, h(mark.Icon, { size: BOARD.icon })) : null, t(BOARD.vocab.next + phase)))
       }

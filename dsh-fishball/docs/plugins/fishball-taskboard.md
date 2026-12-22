@@ -1318,7 +1318,7 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
 - **Reads** check every pick again: one whose source changed, went or was archived is left out and not replaced. `phase` is
   `active` (nothing to show: a task is open, or the archive cannot be read), `loading`, `ready`, `none` or `failed`. Suggestions never
   enter the board view, `taskboard_read`, a Project tool or a prompt; a changed record only publishes a fresh board frame.
-- **On Home** the section "Next steps" shows up to two whole-row buttons (source label, title, quote mark; a long title wraps) or
+- **On Home** the section "Next steps" shows up to two whole-row buttons (source label, title, quote mark; a long title wraps; named by the source and "Quote {title} in Fishball chat") or
   one line: "Generating suggestions…", "No suggestions", "Couldn’t generate suggestions". It has no fish, retry or explanation,
   and only Default's Home on main shows it. The page reads it again with every board frame. Pressing one reads once more and, if
   the round and its source still stand, quotes `{"suggestion", "source":{kind, id, name?}}` into main's composer through
