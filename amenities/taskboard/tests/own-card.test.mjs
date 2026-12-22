@@ -45,6 +45,8 @@ const B02 = Object.freeze({
   report: 'taskboard_report_own',
   /** PS1-WORKER (2026-12-22): the task's request to its manager. */
   ask: 'taskboard_ask_project',
+  /** G1 (2026-12-23): the task's give-up. */
+  giveUp: 'taskboard_give_up_own',
   /** B07: the task table's sixth entry, the restricted step tool sharing main's taskboard_step name. */
   step: 'taskboard_step',
   code: Object.freeze({ required: 'task-id-required', notOwned: 'task-not-owned', invalidInput: 'invalid-input' }),
@@ -169,7 +171,7 @@ row(world, 'B02-2', 'declaration', 'A\'s Session declares taskboard_read_own {ta
   assert.deepEqual(Object.keys(params?.properties ?? {}), [B02.argument], 'only taskId: ' + json(params))
   assert.equal(params.properties[B02.argument].type, B02.argumentType)
   assert.deepEqual(params.required, [B02.argument])
-  const ownTools = [B02.tool, B02.block, B02.submit, B02.watch, B02.append, B02.report, B02.ask, B02.step]
+  const ownTools = [B02.tool, B02.block, B02.submit, B02.watch, B02.append, B02.report, B02.ask, B02.giveUp, B02.step]
   const names = [...new Set([...TOOLS, ...ownTools])]
   assert.deepEqual(await tb.call('visibleTools', { sessionId: s.taskA, names }), Object.fromEntries(names.map((n) => [n, ownTools.includes(n)])), 'A: the own read, block, submit, (A02) watch, (B06) append, (U12) report and (B07) own step only')
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, TOOLS.includes(n)])), 'main: the eleven tools (own append and step included), no own-only tool')

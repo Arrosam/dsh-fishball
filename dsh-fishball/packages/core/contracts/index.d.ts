@@ -814,6 +814,8 @@ export interface ManagerTurnEnd {
   readonly startedAtMs: number | null
   readonly endedAtMs: number
   readonly outcome: TurnOutcome
+  /** PS1-WORKER additive: DSH's error code of a turn that ended with an error, when it is a plain code word; never its message. */
+  readonly errorCode?: string
   readonly admitted: readonly WakeItem[]
 }
 

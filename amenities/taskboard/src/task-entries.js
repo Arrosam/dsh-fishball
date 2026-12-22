@@ -133,6 +133,19 @@ export const TASK_OPERATIONS = Object.freeze([
     run: (service, { taskId, text, expectedVersion }) => service.reportOwn({ taskId, text, expectedVersion }),
   }),
   /**
+   * The caller gives up its own task (owner, 2026-12-23). It declares only why and how far it got: no status, id or Project,
+   * so it can neither close the task nor choose who is told; the caller is `exec.agent`.
+   */
+  Object.freeze({
+    name: TOOL.giveUpOwn,
+    description: `Give up your own task, as the last resort. The order: first ask your Project manager with ${TOOL.askProject} (a missing requirement, scope, resources, another way), and act on the answer; if a condition could still let you go on, block your task instead; give up only when neither solves it. Your manager is told at once, with your reason and progress, and decides what happens. It does not close, drop or block your task and stops no work session (stop or release yours first when they should not run on). The board then stops reminding you; wait for your manager. Name no path, password or token in the text. A refusal changes nothing.`,
+    fields: Object.freeze({
+      reason: 'Required: why the task cannot be completed, and what your Project manager could not solve.',
+      progress: 'Required: what is done and what is left.',
+    }),
+    run: (service, { taskId, reason, progress }, exec) => service.giveUpOwn({ taskId, reason, progress }, exec.agent.id),
+  }),
+  /**
    * B07: the task's own procedure step, under the same name as main's step tool but only in a task Session's scope and with
    * the guard's taskId. It keeps the existing step rules and close, but never accepts `stages`/`revise` (no procedure editing).
    */

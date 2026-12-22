@@ -55,7 +55,7 @@ const STEP_FIELD = 'stepId'
 const RESULT_KEYS = Object.freeze(['ok', 'revision', 'sessions', 'task'])
 const OWNER_REVIEW = Object.freeze({ code: 'OWNER_REVIEW_REQUIRED', field: STEP_FIELD })
 const OWNER_QUESTION_PENDING = Object.freeze({ code: 'OWNER_QUESTION_PENDING', field: 'taskId' })
-const OWN_TOOLS = Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_step'])
+const OWN_TOOLS = Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', 'taskboard_step'])
 /** Test data and harness switches only. */
 const DATA = Object.freeze({
   worldEnv: Object.freeze({ [FAKE_CORE.taskRolesEnv]: '1' }),

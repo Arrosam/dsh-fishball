@@ -37,7 +37,7 @@ import { json, sharedWorld } from './system/world.mjs'
 
 const U12 = Object.freeze({
   tool: 'taskboard_report_own', read: 'taskboard_read_own',
-  ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_step']),
+  ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', 'taskboard_step']),
   parameters: Object.freeze(['expectedVersion', 'taskId', 'text']),
   answerKeys: Object.freeze(['ok', 'task']), reportKeys: Object.freeze(['at', 'text']),
   code: Object.freeze({ invalidInput: 'invalid-input', stale: 'stale', closed: 'TASK_CLOSED', required: 'task-id-required', notOwned: 'task-not-owned' }),

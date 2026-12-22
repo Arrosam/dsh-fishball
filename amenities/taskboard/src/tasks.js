@@ -131,6 +131,14 @@ export function withExchange(doc, taskId, exchangeId, changes) {
   if (!task?.exchanges?.some((item) => item.id === exchangeId)) return doc
   return withTask(doc, task, { ...task, exchanges: task.exchanges.map((item) => (item.id === exchangeId ? { ...item, ...changes } : item)) })
 }
+/** `doc` with `taskId`'s own wake record (`doc.wakes[taskId]`) changed by `change(record)`; an emptied record is removed. */
+export function withTaskWake(doc, taskId, change) {
+  const { [taskId]: record, ...others } = doc.wakes
+  const next = change({ ...record })
+  return { ...doc, wakes: Object.keys(next).length ? { ...others, [taskId]: next } : others }
+}
+/** `taskId`'s task when the board binds it to its own Session `sessionId`, else undefined. */
+export const boundTask = (doc, taskId, sessionId) => doc.tasks.find((task) => task.id === taskId && hasTaskSession(task) && task.taskSessionId === sessionId)
 /**
  * A one-off board fact is part of the action's own write, not something inferred later from
  * activity. Its noticeId identifies the occurrence until durable publication. The instruction

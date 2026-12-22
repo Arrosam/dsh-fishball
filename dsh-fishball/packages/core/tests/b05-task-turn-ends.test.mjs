@@ -28,6 +28,8 @@
  *   completed, admitted: array}, matching A's turn/end event; a second turn → one more with a later seq.
  * B05-C2b main completes a turn → no fact; B completes a turn → one fact with taskId B only.
  * B05-C2c A's turn stopped by the owner → one fact outcome 'stopped'; A's turn failing → one fact 'interrupted'.
+ * RV-T1 (the lead, 2026-12-23) a turn that ended in an error carries errorCode: DSH's code when it is a plain code word
+ *   (letters, digits, . _ -, 1 to 64 of them), never the message; absent for every other outcome and any other code.
  * B05-C2d a listener registered before another throws on every fact → the other still gets each fact.
  * B05-C1d unsubscribe → no later fact for that listener (others still get theirs); a row that registered and was
  *   unloaded → its listener never gets a fact.
@@ -101,16 +103,17 @@ async function stoppedTurn(sessionId) {
   await H.h.call('stopTurn', { sessionId })
 }
 /** A turn whose model request fails (an error end). */
-async function failedTurn(sessionId) {
-  await H.h.call('queue', { sessionId, scripts: [[{ fail: DATA.failure }]] })
+async function failedTurn(sessionId, code = DATA.failure) {
+  await H.h.call('queue', { sessionId, scripts: [[{ fail: code }]] })
   await turn(sessionId)
 }
 /** The fact has exactly the members of the contract, for task taskId's Session sessionId, ending with outcome. */
-function factShape(f, { taskId, sessionId, outcome }, label) {
-  assert.deepEqual(Object.keys(f).sort(), [...B05.keys].sort(), label + ': the members: ' + json(f))
+function factShape(f, { taskId, sessionId, outcome, errorCode }, label) {
+  assert.deepEqual(Object.keys(f).sort(), [...B05.keys, ...(errorCode === undefined ? [] : ['errorCode'])].sort(), label + ': the members: ' + json(f))
   assert.equal(f.taskId, taskId, label + ': taskId')
   assert.equal(f.sessionId, sessionId, label + ': sessionId')
   assert.equal(f.outcome, outcome, label + ': outcome')
+  assert.equal(f.errorCode, errorCode, label + ': errorCode')
   for (const key of ['turn', 'seq']) assert.ok(Number.isSafeInteger(f[key]) && f[key] >= 0, label + ': ' + key + ' an integer: ' + json(f))
   for (const key of ['startedAtMs', 'endedAtMs']) assert.ok(Number.isFinite(f[key]), label + ': ' + key + ' a time: ' + json(f))
   assert.ok(f.startedAtMs <= f.endedAtMs, label + ': started before it ended: ' + json(f))
@@ -196,8 +199,25 @@ test('B05-C2c DT outcome: the owner\'s Stop of A\'s turn gives one fact with out
   await failedTurn(H.A)
   got = await factsOf(H.A, from, 1)
   assert.equal(got.length, 1, 'one fact for the failed turn: ' + json(got))
-  factShape(got[0], { taskId: TASK.A, sessionId: H.A, outcome: B05.outcome.interrupted }, 'interrupted')
+  factShape(got[0], { taskId: TASK.A, sessionId: H.A, outcome: B05.outcome.interrupted, errorCode: DATA.failure }, 'interrupted')
   await matchesLog(got[0], H.A, 'interrupted')
+})
+
+test('RV-T1-BVA errorCode of a failing turn: a plain code word of 1 and 64 characters and one with every allowed sign is given as is; 65 characters, a path, a text, a non-ASCII letter, a line end are dropped; the message never appears', OPTIONS, async () => {
+  const kept = ['E', 'x'.repeat(64), 'Rate_limit.v2-429']
+  // DSH itself replaces an empty code (by UNKNOWN), so none can end a turn.
+  const dropped = ['x'.repeat(65), '/Users/fbtest/secret', 'the model said no', 'Zugriff_verwehrt_ü', 'CODE\n']
+  for (const code of [...kept, ...dropped]) {
+    const from = (await facts()).length
+    await failedTurn(H.A, code)
+    const got = await factsOf(H.A, from, 1)
+    assert.equal(got.length, 1, json(code) + ': one fact')
+    const end = (await H.h.call('b05TurnEnds', { sessionId: H.A })).find((e) => e.seq === got[0].seq)
+    assert.equal(end?.reason?.kind, 'error', 'harness: ended in an error: ' + json(end))
+    if (kept.includes(code)) assert.equal(end.reason.error?.code, code, 'harness: DSH\'s own code')
+    factShape(got[0], { taskId: TASK.A, sessionId: H.A, outcome: B05.outcome.interrupted, errorCode: kept.includes(code) ? code : undefined }, json(code))
+    if (end.reason.error?.message) assert.equal(json(got[0]).includes(end.reason.error.message), false, json(code) + ': no message')
+  }
 })
 
 test('B05-C2d a listener that throws does not stop the next one: both are called for each turn end', OPTIONS, async () => {

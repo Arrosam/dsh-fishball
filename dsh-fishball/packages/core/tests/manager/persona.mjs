@@ -144,6 +144,14 @@ export function registerPersonaCases() {
     assert.ok(lines.some((l) => /\bhigh[ -]risk\b/i.test(l) && l.includes('ask_user') && l.includes('userApproval')), 'ask_user stays the high-risk proof')
     assert.ok(lines.some((l) => /\bmanager\b/i.test(l) && /\bnever approves\b/i.test(l) && /\bhigh[ -]risk\b/i.test(l)), 'a manager\'s answer is never that proof')
   })
+  test(name('RV-T3-PERSONA-DT-01', 'giving up is the Task\'s last resort: its persona names taskboard_give_up_own, to ask the Project manager with taskboard_ask_project first and to give up only when that cannot solve it; neither manager\'s persona gives its role that tool'), async () => {
+    const lines = personaLines(await taskPersonaText()).filter((l) => l.includes('taskboard_give_up_own'))
+    assert.ok(lines.length > 0, 'the Task persona names taskboard_give_up_own')
+    const line = lines.find((l) => l.includes('taskboard_ask_project')) ?? ''
+    expectWords(line, [/\bfirst\b/i, /\bonly\b/i])
+    assert.ok(line.indexOf('taskboard_ask_project') < line.indexOf('taskboard_give_up_own'), 'ask first, then give up: ' + line)
+    for (const text of [await persona(), await projectPersonaText()]) assert.doesNotMatch(text, /\btaskboard_give_up_own\b/)
+  })
   // Who approves what (the owner, 2026-12-22): "a simple, not irreversible request can be approved directly as long as it
   // does not stray from the goal". | request | the Task | : low, reversible, on goal | allows itself; off goal | rejects;
   // high risk or unsure | the owner's card.

@@ -127,6 +127,9 @@ export const WAKE_DRIVER = Object.freeze({
 })
 
 const { outcome: OUTCOME } = WAKE_STORE
+/** A turn's own error code as DSH reports it, when it is a plain code word; its message may carry anything and is never passed on. */
+const ERROR_CODE = /^[A-Za-z][\w.-]{0,63}$/
+const errorCodeOf = (reason) => (typeof reason?.error?.code === 'string' && ERROR_CODE.test(reason.error.code) ? reason.error.code : undefined)
 const { standing: STANDING } = WAKE_DRIVER
 const CURRENT = Object.freeze({ state: STANDING.current })
 const HELD = Object.freeze({ state: STANDING.held })
@@ -1118,6 +1121,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         startedAtMs: lane.turn?.startedAtMs ?? null,
         endedAtMs: event.time,
         outcome: turnOutcomeOf(event.data?.reason),
+        ...(errorCodeOf(event.data?.reason) === undefined ? {} : { errorCode: errorCodeOf(event.data?.reason) }),
         admitted: Object.freeze([...(lane.turn?.admitted ?? [])]),
       }))
       lane.turn = undefined

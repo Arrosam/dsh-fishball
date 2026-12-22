@@ -1,4 +1,5 @@
 /** The procedure library (taskboard_procedure, the owner's route) and a task's steps (taskboard_step, through the one close). */
+import { handled } from './failures.js'
 import { CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
@@ -75,7 +76,7 @@ export function createProcedureService({ board, closes, sessionsFor, taskOut, ca
       if (refused) throw transitionError(refused)
       next = withChange(next, reviewed, { status: STATUS.awaitingReview, review: normalizeReview(args.review, at, newId) }, at)
     }
-    return { doc: next, closing }
+    return { doc: handled(next, task.id), closing }
   }
 
   /** Fishball's taskboard_step (and the step judge's, with `ready` and its activity `line` in the step's commit): ending steps' sessions only go through the close; a review step's done keeps its session. */

@@ -11,7 +11,7 @@ import { TB2A, clone, indexWorld, json, makeDoc, pid, projectRecord, taskRecord,
 export { clone, json }
 /** The requirement's words. */
 export const W1 = Object.freeze({
-  task: 'taskboard_task', ask: 'taskboard_ask_project', update: 'taskboard_update', step: 'taskboard_step', read: 'taskboard_read',
+  task: 'taskboard_task', ask: 'taskboard_ask_project', giveUp: 'taskboard_give_up_own', update: 'taskboard_update', step: 'taskboard_step', read: 'taskboard_read',
   action: Object.freeze({ start: 'start', message: 'message', answer: 'answer', escalate: 'escalate', stop: 'stop', resume: 'resume' }),
   code: Object.freeze({
     invalid: 'invalid-input', notInProject: 'task-not-in-project', closed: 'TASK_CLOSED', noSession: 'TASK_SESSION_UNAVAILABLE',
@@ -88,7 +88,16 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
       ...instance,
       manager: { ...instance.manager, onTurnEnd: subscribe(io.mainEnds) },
       boardQueue: {
-        ...queue, onTaskTurnEnd: subscribe(io.taskEnds), onProjectTurnEnd: subscribe(io.projectEnds),
+        ...queue,
+        /** The board published a change: core settles what became obsolete as discarded at once, on every lane. */
+        setSource(source) {
+          queue.setSource(source)
+          if (source === undefined) return // the board withdrew its view
+          queueMicrotask(async () => {
+            for (const record of [...io.task, ...io.project]) if (record.handed === null && source.isObsolete(record)) { record.handed = 'discarded'; await source.settle(record, 'discarded') }
+          })
+        },
+        onTaskTurnEnd: subscribe(io.taskEnds), onProjectTurnEnd: subscribe(io.projectEnds),
         async enqueueForTask(taskId, input) {
           await queue.enqueueForTask(taskId, input)
           const sessionId = port()?.taskSessionIdFor(taskId) ?? null
@@ -155,13 +164,13 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     }
     return got
   }
-  async function turn(set, sessionId, identity, outcome, take, during) {
+  async function turn(set, sessionId, identity, outcome, take, during, more = {}) {
     const got = outcome === W1.outcome.completed ? await take() : []
     await during?.()
     const n = (io.turns.get(sessionId) ?? 0) + 1
     io.turns.set(sessionId, n)
     const at = Date.now()
-    const fact = { ...identity, sessionId, turn: n, seq: ++io.seq, startedAtMs: at, endedAtMs: at, outcome, admitted: got.map(({ seq, origin, source, key, class: c }) => ({ seq, origin, source, key, class: c })) }
+    const fact = { ...identity, sessionId, turn: n, seq: ++io.seq, startedAtMs: at, endedAtMs: at, outcome, ...more, admitted: got.map(({ seq, origin, source, key, class: c }) => ({ seq, origin, source, key, class: c })) }
     for (const fn of [...set]) fn(clone(fact))
     await settle()
     return got
@@ -207,8 +216,8 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     },
     async observe() { for (const fn of [...io.targetListeners]) fn(targets()); await settle() },
     async setWorker(sessionId, state) { io.workers.set(sessionId, state); await w.observe() },
-    /** One turn of the task's own session; during runs inside it, after its records were handed and before it ends. */
-    taskTurn: (taskId, outcome = W1.outcome.completed, during) => turn(io.taskEnds, sessionOf(taskId), { taskId }, outcome, () => hand(io.task, (r) => r.delivery.taskId === taskId), during),
+    /** One turn of the task's own session; during runs inside it, after its records were handed and before it ends; more: other fields of the end core reports (its error code). */
+    taskTurn: (taskId, outcome = W1.outcome.completed, during, more) => turn(io.taskEnds, sessionOf(taskId), { taskId }, outcome, () => hand(io.task, (r) => r.delivery.taskId === taskId), during, more),
     projectTurn(projectId, outcome = W1.outcome.completed) {
       const mine = (r) => r.delivery.projectId === projectId
       return projectId === P.default

@@ -31,6 +31,8 @@ export const TOOL = Object.freeze({
   appendOwn: 'taskboard_append_own',
   /** A task publishing its latest report on its own card only (split task U12, task-entries.js). */
   reportOwn: 'taskboard_report_own',
+  /** A task's own Session giving its task up: told to its manager, never a close (failures.js). */
+  giveUpOwn: 'taskboard_give_up_own',
   /** Main's and a Project session's self-drawn icon for its own Project (docs/project-icon.md); the owner-approved name. */
   setProjectIcon: 'set_project_icon',
 })

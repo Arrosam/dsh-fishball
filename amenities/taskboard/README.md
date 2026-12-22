@@ -36,7 +36,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
   files (`read`/`read_image`). Task sessions get only their own-card
   operations: `taskboard_read_own`, `taskboard_block_own`, `taskboard_submit_own`, `taskboard_watch_own`,
-  `taskboard_append_own`, `taskboard_report_own`, `taskboard_ask_project` and restricted `taskboard_step` (done, skip, redo,
+  `taskboard_append_own`, `taskboard_report_own`, `taskboard_ask_project`, `taskboard_give_up_own` and restricted `taskboard_step` (done, skip, redo,
   block; never stage revision), guarded by the bound `taskId`.
 - **Project sessions (PS1).** Each non-Default Project gets one blank ordinary DSH session under a
   reserved `session-fishball-project-…` id in `<profile home>/fishball/projects/<projectId>` with

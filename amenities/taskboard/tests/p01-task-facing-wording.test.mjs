@@ -22,7 +22,7 @@ import { TOOL } from './system/constants.mjs'
 
 const P01 = Object.freeze({
   mainOnly: Object.freeze(['taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_project', 'taskboard_procedure', 'taskboard_memo', 'taskboard_attach', 'taskboard_detach', 'taskboard_write_watch_hook', 'taskboard_append']),
-  taskTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_step']),
+  taskTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', 'taskboard_step']),
   taskWord: 'fbtestP01taskmark',
   option: /^\s*[A-Z]\. /,
   forbidden: Object.freeze([/\brun_code\b/i, /\bptc\b|programmatic tool call/i, /\bheartbeat_focus\b/i, /\bset reminders\b/i]),

@@ -94,11 +94,12 @@ export function registerCardCases() {
   // N4 (the owner, 2026-12-22): why nobody leads the task now, on its card, beside or without running sessions.
   const LEAD_FAILURE = 'data-fishball-lead-failure'
   for (const lang of ['en', 'zh']) for (const running of [false, true]) {
-    caseTest('TBQ-DT-03', 'lead failure ' + lang + (running ? ', running' : ', nothing running'), 'a task view with leadFailure shows one [' + LEAD_FAILURE + '=<kind>] line in ' + lang + ': the start failure with its code, the turn failure without one; a task without leadFailure shows none', async (c) => {
+    caseTest('TBQ-DT-03', 'lead failure ' + lang + (running ? ', running' : ', nothing running'), 'a task view with leadFailure shows one [' + LEAD_FAILURE + '=<kind>] line in ' + lang + ': the start and turn failures with their code when they have one, a give-up with its reason; a task without leadFailure shows none', async (c) => {
       const code = 'fbtest-lead-code'
+      const reason = 'fbtest gave up because'
       const sessions = running ? [session(FIXTURE.sessionId(1), { state: 'running' })] : []
-      const tab = await onBoard(c, [P(1, 'in_progress', { sessions, leadFailure: { kind: 'start', code } }), P(2, 'blocked', { leadFailure: { kind: 'turn' } }), P(3, 'in_progress', { sessions })], { lang })
-      const texts = [[1, 'start'], [2, 'turn']].map(([n, kind]) => {
+      const tab = await onBoard(c, [P(1, 'in_progress', { sessions, leadFailure: { kind: 'start', code } }), P(2, 'blocked', { leadFailure: { kind: 'turn' } }), P(3, 'in_progress', { sessions }), P(4, 'in_progress', { leadFailure: { kind: 'turn', code } }), P(5, 'in_progress', { leadFailure: { kind: 'give-up', reason } })], { lang })
+      const texts = [[1, 'start'], [2, 'turn'], [4, 'turn'], [5, 'give-up']].map(([n, kind]) => {
         const lines = ownBy(rowOf(tab, n), LEAD_FAILURE)
         assert.deepEqual(lines.map((x) => x.props[LEAD_FAILURE]), [kind], 'row ' + n)
         const text = norm(textOf(lines[0]))
@@ -106,7 +107,7 @@ export function registerCardCases() {
         assert.equal(/\p{Script=Han}/u.test(text), lang === 'zh', show(text))
         return text
       })
-      assert.ok(texts[0].includes(code) && !texts[1].includes(code), show(texts))
+      assert.deepEqual([texts[0].includes(code), texts[1].includes(code), texts[2].includes(code), texts[3].includes(reason)], [true, false, true, true], show(texts))
       assert.equal(ownBy(rowOf(tab, 1), H.running).length, running ? 1 : 0, 'the running count stays beside it')
       assert.deepEqual(ownBy(rowOf(tab, 3), LEAD_FAILURE), [])
     })

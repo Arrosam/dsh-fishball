@@ -32,6 +32,8 @@ import { availableTo } from './procedures.js'
 import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
 import { createOwnerService } from './owner.js'
 import { createTaskLead } from './task-lead.js'
+import { FAILURE } from './constants/failures.js'
+import { giveUp, handled } from './failures.js'
 import { answeredBlock, checkNotOwnerStopped } from './exchanges.js'
 import { TASK_SESSIONS_SETTING } from './config.js'
 import { createProcedureService } from './procedure-service.js'
@@ -166,7 +168,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02);
    * `feedback`: how a userFeedback block is taken (main's projected question unless given, C04).
    */
-  const updatedDoc = (doc, args, at, { author, feedback, scope } = {}) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback, scope, archivedOf: projectArchived }).doc.tasks, { at })
+  const updatedDoc = (doc, args, at, { author, feedback, scope } = {}) => {
+    const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback, scope, archivedOf: projectArchived }).doc.tasks, { at })
+    // Changing the task deals with what its Session gave up over; handing it to another Project does not.
+    return Object.hasOwn(args, 'project_id') ? next : handled(next, args.id)
+  }
   /** updatedDoc, where filing a review (awaiting_review) also needs every attached worker verified idle (reviews.js workersRefusal). */
   function filedDoc(doc, args, at, author, scope) {
     const next = updatedDoc(doc, args, at, { author, scope })
@@ -259,7 +265,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const appended = appendTask(doc, args, at, newId, { scope })
       // An addition is delivered to the task's Session like the manager's message, so the owner's Stop refuses it too.
       if (hasTaskSession(appended.task)) checkNotOwnerStopped(doc, appended.task, 'id')
-      return appended
+      return { ...appended, doc: handled(appended.doc, appended.task.id) }
     })
     return { ok: true, revision: done.revision, addition: done.addition, task: taskOut(args.id) }
   }
@@ -278,6 +284,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * taskId to the caller's verified binding (S02 + task-entries.js), so a foreign id writes nothing; the write replaces
    * only that card's previous latestReport (board.js reportTask). Answers its own card as readOwn does.
    */
+  /**
+   * The task's own Session gives its task up (failures.js giveUp): its manager is told, nothing is closed or stopped.
+   * `author`: the calling Agent's id, from the execution. Answers the own card as readOwn does.
+   */
+  async function giveUpOwn({ taskId, reason, progress }, author) {
+    const closing = (task, doc) => closes.closingFor(task.id, { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }, doc)
+    await board.write((doc) => ({ doc: giveUp(doc, { taskId, reason, progress }, author, newId(SCHEDULE.notice.failed), closing) }))
+    return { ...readOwn({ taskId }), failure: { cause: FAILURE.cause.giveUp } }
+  }
   async function reportOwn({ taskId, text, expectedVersion }) {
     await board.write((doc, at) => reportTask(doc, { taskId, text, expectedVersion }, at))
     return readOwn({ taskId })
@@ -844,7 +859,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     },
   })
   const api = Object.freeze({
-    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
+    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, giveUpOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs, projectMessage,
     /** taskboard_task: the manager's actions on a direct task's own Session (task-lead.js). */

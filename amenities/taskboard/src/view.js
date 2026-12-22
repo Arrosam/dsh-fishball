@@ -9,6 +9,7 @@ import { dueUnits, isStopped, isUnstaffed, ownerStands } from './wake.js'
 import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
 import { LEAD_FAILURE } from './constants/exchanges.js'
+import { gaveUp, incidentOf, turnFailed } from './failures.js'
 import { openHandoffOf } from './handoff.js'
 import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
@@ -45,15 +46,19 @@ function wakeOf(doc, task, sessions, step) {
 }
 /**
  * Why nobody leads an open task that should be led (its Session): `start`, its handoff failed with core's `code`; `turn`,
- * the Session's last turn ended with an error, such as an unavailable task model. Undefined while neither stands. Its
- * manager retries with taskboard_task (start or message); the owner by a message in the task's view.
+ * the Session's last turn ended with an error (DSH's `code`, when known), such as an unavailable task model; `give-up`, the
+ * Session gave the task up, with its `reason`. Undefined while none stands. Its manager retries with taskboard_task (start
+ * or message); the owner by a message in the task's view.
  */
 function leadFailureOf(doc, task) {
   if (isClosed(task)) return undefined
   const code = openHandoffOf(doc, task.id)?.item.lastError
   if (code !== undefined) return { kind: LEAD_FAILURE.start, code }
   // While it is stopped the card says that instead: the stop, not the earlier error, is why nothing runs.
-  return doc.wakes[task.id]?.failed === undefined || isStopped(doc, task.id) ? undefined : { kind: LEAD_FAILURE.turn }
+  if (isStopped(doc, task.id)) return undefined
+  const incident = incidentOf(doc, task.id)
+  if (gaveUp(doc, task.id)) return { kind: LEAD_FAILURE.giveUp, reason: incident.reason }
+  return turnFailed(doc, task.id) ? { kind: LEAD_FAILURE.turn, ...(incident.code === undefined ? {} : { code: incident.code }) } : undefined
 }
 /**
  * One card as the board shows it, computed from that card's own data: its bindings, procedure, review, wake and

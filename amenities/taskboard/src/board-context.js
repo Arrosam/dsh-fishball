@@ -11,11 +11,12 @@ import { isClosed, isWatching, SESSION_STATE, STATUS } from './constants/statuse
 import { CODE } from './constants/transitions.js'
 import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
+import { FAILURE } from './constants/failures.js'
+import { failureRead, failureText, gaveUp, handled, readdressFailure, tellFailure, turnCompleted } from './failures.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
-import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf } from './tasks.js'
-import { EXCHANGE_TEXT } from './constants/exchanges.js'
+import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf, boundTask, withNotice, withTaskWake } from './tasks.js'
 import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
@@ -62,14 +63,7 @@ export function boardStore({ store, scheduler, now }) {
 /** The owner's resume (a message of theirs, or the settings route) lifts the Stop latch; nothing when not paused. */
 export const unpaused = (doc) => (doc.paused ? { doc: { ...doc, paused: null } } : {})
 
-/** `taskId`'s task when the board binds it to its own Session `sessionId`, else undefined. */
-export const boundTask = (doc, taskId, sessionId) => doc.tasks.find((task) => task.id === taskId && hasTaskSession(task) && task.taskSessionId === sessionId)
-/** `doc` with `taskId`'s own wake record (`doc.wakes[taskId]`) changed by `change(record)`; an emptied record is removed. */
-function withTaskWake(doc, taskId, change) {
-  const { [taskId]: record, ...others } = doc.wakes
-  const next = change({ ...record })
-  return { ...doc, wakes: Object.keys(next).length ? { ...others, [taskId]: next } : others }
-}
+export { boundTask }
 /** `doc` with `taskId`'s Stop latch lifted (B05). */
 const withoutTaskStop = (doc, taskId) => withTaskWake(doc, taskId, ({ paused: _lifted, ...record }) => record)
 /**
@@ -106,12 +100,14 @@ const isWholeTaskClosing = (doc, taskId) => claimOf(doc)?.tasks.has(taskId) === 
 /**
  * A task Session's turn that ended abnormally (`TURN_OUTCOME.interrupted`: an error or a cut the owner did not make):
  * its manager is told once, since nobody leads the task's workers until that Session goes on. Not for a task its manager
- * or owner stopped, or one being closed: that end was asked for.
+ * or owner stopped: that end was asked for. One cut while the task is being closed is kept (`cutByClose`) until that close
+ * has ended: it stands, or it did not go through and the manager is told then (`tellCutEnds`).
  */
-function taskFailed(doc, { taskId, sessionId }, key, at) {
+function taskFailed(doc, { taskId, sessionId, errorCode }, key, at) {
   const task = boundTask(doc, taskId, sessionId)
-  if (!task || isClosed(task) || isWholeTaskClosing(doc, taskId) || isStopped(doc, taskId)) return doc
-  const told = tellFailure(doc, task, SCHEDULE.notice.failed + key)
+  if (!task || isClosed(task) || isStopped(doc, taskId)) return doc
+  if (isWholeTaskClosing(doc, taskId)) return withTaskWake(doc, taskId, (record) => ({ ...record, cutByClose: SCHEDULE.notice.failed + key }))
+  const told = tellFailure(doc, task, SCHEDULE.notice.failed + key, { cause: FAILURE.cause.turn, ...(errorCode === undefined ? {} : { code: errorCode }) })
   // The Session's brief was never taken in, so this is a failed start: it waits for its manager like any (owner, 2026-12-22),
   // who is told by the notice above.
   const pending = openHandoffOf(told, taskId)
@@ -119,30 +115,25 @@ function taskFailed(doc, { taskId, sessionId }, key, at) {
   const at0 = { requestId: pending.requestId, position: pending.item.position, at }
   return tellStartFailure(markHandoffError(told, { ...at0, code: HANDOFF.code.firstTurn }), { ...at0, answered: true })
 }
-/**
- * Tells `task`'s manager now of its failed Session. `wakes[taskId].failed` stands until that Session completes a turn, so
- * the card shows the failure (view.js); `told` marks that the manager took the notice in (settleFact), since a queued
- * notice of the old Project turns obsolete when the task moves.
- */
-function tellFailure(doc, task, noticeId) {
-  const marked = withTaskWake(doc, task.id, (record) => ({ ...record, failed: { noticeId, projectId: task.project_id } }))
-  return { ...marked, facts: { ...marked.facts, [noticeId]: { noticeId, taskIds: [task.id], wake: true, text: EXCHANGE_TEXT.failed(task), ...managerAddress(task) } } }
+/** `doc` with the undelivered worker report `record` of `taskId` addressed to the Project it is in now, if another. */
+function readdressReport(doc, taskId, { key, summary }, { projectId, ...ref }) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (task === undefined || isClosed(task) || task.project_id === projectId) return doc
+  return withNotice(doc, { ...ref, noticeId: [key, task.project_id, task.version].join(SCHEDULE.notice.separator), text: summary, wake: false, ...managerAddress(task) })
 }
-/** After a move: a failure the old manager had not taken in is told to the new one, once per move. */
-function readdressFailure(doc, task) {
-  const failed = doc.wakes[task.id]?.failed
-  if (failed === undefined || failed.told === true || failed.projectId === task.project_id) return doc
-  return tellFailure(doc, task, [failed.noticeId, task.project_id, task.version].join(SCHEDULE.notice.separator))
-}
-const withoutFailure = (doc, taskId) => withTaskWake(doc, taskId, ({ failed: _told, ...record }) => record)
+/** The turns cut for a close that is over: told when the task is still open, forgotten when it closed. */
+const tellCutEnds = (doc) => doc.tasks.filter((task) => doc.wakes[task.id]?.cutByClose !== undefined && !isWholeTaskClosing(doc, task.id)).reduce((next, task) => {
+  const over = withTaskWake(next, task.id, ({ cutByClose: _cut, ...record }) => record)
+  return isClosed(task) || isStopped(over, task.id) ? over : tellFailure(over, task, doc.wakes[task.id].cutByClose, { cause: FAILURE.cause.closing })
+}, doc)
 /** `doc` after the owner decided something for `taskId` elsewhere than in its Session: their own Stop of it is lifted, a manager's not. */
-export const ownerLifted = (doc, taskId) => (isOwnerStopped(doc, taskId) ? withoutTaskStop(doc, taskId) : doc)
+export const ownerLifted = (doc, taskId) => handled(isOwnerStopped(doc, taskId) ? withoutTaskStop(doc, taskId) : doc, taskId)
 /** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05); L08 also uses it for a verified reopen. */
 export function taskResumed(doc, taskId, sessionId) {
   const task = boundTask(doc, taskId, sessionId)
   if (!task) return {}
   // The owner's words are new input: what the task was reminded of in vain before them no longer counts (stall.js).
-  const heard = taskUnits(task).reduce((next, { id }) => (next.wakes[id]?.stall === undefined ? next : withTaskWake(next, id, ({ stall: _before, ...record }) => record)), doc)
+  const heard = taskUnits(task).reduce((next, { id }) => (next.wakes[id]?.stall === undefined ? next : withTaskWake(next, id, ({ stall: _before, ...record }) => record)), handled(doc, taskId))
   const next = isStopped(heard, taskId) ? withoutTaskStop(heard, taskId) : heard
   return next === doc ? {} : { doc: next }
 }
@@ -275,6 +266,8 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
   const at = now()
   // FIX-WAKELOOP: the units the board blocks itself in this commit (stall.js), applied after the wake records.
   const stallBlocks = []
+  /** Units whose task Session was reminded as often as it is, for its manager's one notice (failures.js). */
+  const inVain = []
   const recoverTask = (task) => {
     if (typeof taskRecovery !== 'function') return true
     try { return taskRecovery(task.id) === true } catch (error) { warn?.(error); return false }
@@ -328,7 +321,8 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
           units: [{ id }], text: WAKE_TEXT.dependencyChanged, ...address }
         wake.dependency = { ...wake.dependency, pending: false }
       }
-      if (!blocked && eligible(task, unit, own, wake.owner)) {
+      // A task whose Session gave it up is not urged until somebody dealt with that (failures.js); then it is due again.
+      if (!blocked && !gaveUp(doc, task.id) && eligible(task, unit, own, wake.owner)) {
         const fresh = !wake.edge
         if (fresh) {
           wake.edge = newId(SCHEDULE.notice.wake)
@@ -378,8 +372,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
             if (stall === undefined) delete wake.stall
             else wake.stall = stall
             if (remindedOut(stall)) {
-              const noticeId = newId(SCHEDULE.notice.unhandled)
-              facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, text: WAKE_TEXT.unhandled(task, unit, stall.count), ...managerAddress(task) }
+              inVain.push({ task, incident: { cause: FAILURE.cause.unhandled, count: stall.count, ...(unit === task ? {} : { step: { id: unit.id, title: unit.name } }) } })
             }
           }
           quiet = remindedOut(wake.stall)
@@ -432,10 +425,18 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
     followUp({ wakes, facts }, task, resumed.length ? newId(SCHEDULE.notice.wake) : undefined, resumed, managerAddress(task))
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
+  // An incident ends with its task; one of reminders in vain with the progress that starts them again.
+  for (const task of doc.tasks) {
+    const { failed, ...record } = wakes[task.id] ?? {}
+    if (failed === undefined || !(isClosed(task) || (failed.cause === FAILURE.cause.unhandled && !taskUnits(task).some(({ id }) => remindedOut(wakes[id]?.stall))))) continue
+    if (Object.keys(record).length) wakes[task.id] = record
+    else delete wakes[task.id]
+  }
   const settledDoc = cancelClosedHandoffs(withdrawStranded(doc), at)
   const derived = settledDoc === doc && isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...settledDoc, wakes, facts }
   // A manager's completed turn that left a Task's request unanswered is told of it again (exchanges.js, capped).
-  const next = turn === undefined ? derived : doc.tasks.filter((task) => managerTurn(task, turn)).reduce((result, task) => retoldRequests(result, task, turn.key), derived)
+  const told = inVain.reduce((result, { task, incident }) => tellFailure(result, task, newId(SCHEDULE.notice.failed), incident), tellCutEnds(derived))
+  const next = turn === undefined ? told : doc.tasks.filter((task) => managerTurn(task, turn)).reduce((result, task) => retoldRequests(result, task, turn.key), told)
   return stallBlocks.reduce((result, stalled) => withStallBlock(result, stalled, { at, newId, language: language.read() }), next)
 }
 
@@ -516,7 +517,7 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
     // waking manager facts of the old Project are withdrawn; the destination move fact replaces them. A
     // request or failure filed after the move, before this observer ran, is already addressed to the new manager; older
     // ones are told again below (readdressFailure, readdressRequests).
-    const own = (fact.exchangeId !== undefined || id.startsWith(SCHEDULE.notice.failed)) && fact.projectId === task.project_id
+    const own = (fact.exchangeId !== undefined || fact.failure !== undefined) && fact.projectId === task.project_id
     if ((fact.instruction === true || fact.wake === false || own) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
@@ -612,6 +613,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
     // A closed or whole-task-closing task can never take a non-completion Project fact. A step close (or any other
     // transient scheduler hold on an open task) is not obsolescence: the hold rules below keep the fact pending.
     if (ref.projectId !== undefined && (isClosed(task) || wholeTaskClosing(taskId))) return undefined
+    // A failure notice stands while its incident does (failures.js): not after the Session went on, or was replaced by a newer one.
+    if (ref.failure !== undefined) return wake?.failed?.noticeId === key ? { ref, task, ready: open } : undefined
     if (ref.instruction) {
       const unit = unitOf(task, ref.stepId)
       if (wake?.latest && wake.latest !== key) return undefined
@@ -646,7 +649,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
       if (holds.has(id) || !canRemind(unit, own)) continue
       if (ref.blockId || eligible(task, unit, own, prior.owner)) units.push(unit)
     }
-    return valid ? { ref, task, sessions, units, ready: open && Boolean(units.length) } : undefined
+    return valid ? { ref, task, sessions, units, ready: open && Boolean(units.length) && !(ref.projectId === undefined && gaveUp(doc, task.id)) } : undefined
   }
   /**
    * The unit's wake tally while it is presented (wake.js WAKE_TEXT.tally): this wake counted, since the first queued
@@ -670,6 +673,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
       if (ref.additionId) return task.additions?.find((addition) => addition.id === ref.additionId)?.text ?? ''
       // L04: a final approval is rendered as the completion fact alone, never grouped into follow-up instructions.
       if (ref.closed) return completionFact(task)
+      if (ref.failure !== undefined) return failureText(doc, task)
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
         return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at), role }) : ref.text ?? record.summary
@@ -748,6 +752,8 @@ function settleFact(doc, record, outcome, at) {
     next = { ...doc, legacy: remaining }
   }
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
+    // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
+    if (outcome !== FACT.admitted && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, outcome === FACT.admitted)
@@ -759,7 +765,7 @@ function settleFact(doc, record, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
-    if (outcome === FACT.admitted && prior?.failed?.noticeId === key) next = withTaskWake(next, taskId, (current) => ({ ...current, failed: { ...current.failed, told: true } }))
+    if (outcome === FACT.admitted) next = failureRead(next, taskId, key)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
       if (current?.pendingKey !== key) continue
@@ -992,7 +998,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
       const ended = end && !repeat ? withConsumedTurn(derived, fact) : derived
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
-      if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: withoutFailure(ended, taskId) }
+      if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: turnCompleted(ended, taskId) }
       return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, now()) : ended }
     })
     if (stopping && !projectStop) fence(lane, -1)

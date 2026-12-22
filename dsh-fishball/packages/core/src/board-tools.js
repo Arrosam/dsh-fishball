@@ -9,7 +9,7 @@ export const BOARD_TOOL = Object.freeze({
   procedure: 'taskboard_procedure', memo: 'taskboard_memo', attach: 'taskboard_attach', detach: 'taskboard_detach',
   writeWatchHook: 'taskboard_write_watch_hook', task: 'taskboard_task', askProject: 'taskboard_ask_project',
   readOwn: 'taskboard_read_own', blockOwn: 'taskboard_block_own', submitOwn: 'taskboard_submit_own',
-  watchOwn: 'taskboard_watch_own', appendOwn: 'taskboard_append_own', reportOwn: 'taskboard_report_own',
+  watchOwn: 'taskboard_watch_own', appendOwn: 'taskboard_append_own', reportOwn: 'taskboard_report_own', giveUpOwn: 'taskboard_give_up_own',
 })
 
 /** The task board's userFeedback hook kind, restated for core's prompt text. */

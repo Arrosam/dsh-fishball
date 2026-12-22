@@ -25,8 +25,8 @@ import { Taskboard, json, sharedWorld, worldOptions } from './system/world.mjs'
 
 const P01 = Object.freeze({
   mainOnlyTools: Object.freeze([TOOL.read, TOOL.add, TOOL.update, TOOL.memo, TOOL.attach, TOOL.detach, TOOL.project, TOOL.projectMessage, TOOL.procedure, TOOL.append, TOOL.task]),
-  ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', TOOL.step]),
-  taskCallable: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_step', 'session_start', 'session_message', 'session_read', 'session_stop', 'session_redirect', 'session_release', 'ask_user', 'ask_user_withdraw']),
+  ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', TOOL.step]),
+  taskCallable: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', 'taskboard_step', 'session_start', 'session_message', 'session_read', 'session_stop', 'session_redirect', 'session_release', 'ask_user', 'ask_user_withdraw']),
   guide: 'fishball-taskboard',
   liveContext: 'fishball-taskboard:current-status',
   memoContext: 'fishball-taskboard:memos',

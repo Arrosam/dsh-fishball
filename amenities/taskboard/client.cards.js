@@ -70,12 +70,14 @@ window.__ModuleLoader__.load({
         const running = runningOf(task)
         const wake = running === 0 || BESIDE_RUNNING.includes(task.wake?.state) ? wakeText(t, task.wake, clock) : null
         const failure = task.leadFailure
+        // A failed turn's code is not always known, so it comes in its own brackets.
+        const code = failure?.kind === 'turn' && failure.code ? ' (' + failure.code + ')' : failure?.code ?? ''
         if (running === 0 && !wake && !failure) return null
         return h('div', { className: S.meta },
           running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, plural(t, 'running', running)) : null,
           h(WakeLine, { wake: task.wake, text: wake }),
           // Nobody leads the task now (view.js leadFailure): why, and how to retry.
-          failure ? h('span', { className: S.leadFailure, [HOOK.leadFailure]: failure.kind }, t('leadFailure.' + failure.kind, { code: failure.code ?? '' })) : null)
+          failure ? h('span', { className: S.leadFailure, [HOOK.leadFailure]: failure.kind }, t('leadFailure.' + failure.kind, { code, reason: failure.reason ?? '' })) : null)
       }
 
       /** The quote the board puts in Fishball's composer: one JSON object, the full id and the title as shown. */

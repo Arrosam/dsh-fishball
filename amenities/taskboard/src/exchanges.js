@@ -20,6 +20,7 @@ import { nonblank, refusal, taskText } from './input.js'
 import {
   hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, unitsOf, withActivity, withExchange, withNotice, withTask, withTasks,
 } from './tasks.js'
+import { handled } from './failures.js'
 import { isOwnerStopped } from './wake.js'
 
 const isOpen = (item) => item.kind === EXCHANGE_KIND.request && item.state === EXCHANGE_STATE.open
@@ -51,7 +52,7 @@ const added = (doc, task, entry, line, at) => withActivity(
 
 const noticeOf = (...parts) => SCHEDULE.notice.exchange + parts.join(SCHEDULE.notice.separator)
 /** One exchange text handed to the Task's own Session alone, as a requirement addition is. */
-const toTask = (doc, task, exchangeId, noticeId, text, stepId) => withNotice(doc, {
+const toTask = (doc, task, exchangeId, noticeId, text, stepId) => withNotice(handled(doc, task.id), {
   noticeId, taskIds: [task.id], ...(stepId === undefined ? {} : { stepId }), exchangeId, text, wake: true, recipient: FACT_RECIPIENT.task,
 })
 /** One telling of open request `item` to the task's manager now; `key` makes the telling its own occurrence. */
@@ -138,7 +139,7 @@ export function escalateRequest(doc, task, { requestId, reason, ownerQuestion },
   const target = unitOf(current, unit.id)
   const written = withTask(marked, current, revisedUnit(current, target, { status: STATUS.blocked, block }, at, unit.status !== STATUS.blocked))
   const next = settleProcedure(withTasks(marked, written.tasks, { at }), task.id, at)
-  return { doc: withActivity(next, task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.escalated(item.id), at), blockId: block.id }
+  return { doc: withActivity(handled(next, task.id), task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.escalated(item.id), at), blockId: block.id }
 }
 
 /**

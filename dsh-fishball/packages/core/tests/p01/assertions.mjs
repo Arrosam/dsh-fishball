@@ -79,7 +79,7 @@ export function assertManagedSessionsWording(text, where) {
 export const TASK_CALLABLE = Object.freeze(new Set([
   'taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own',
   'taskboard_append_own', 'taskboard_report_own', 'taskboard_step',
-  'taskboard_ask_project',
+  'taskboard_ask_project', 'taskboard_give_up_own',
   'session_start', 'session_message', 'session_redirect', 'session_read', 'session_stop', 'session_release', 'workspaces_list', 'models_list', 'presets_list',
   'approval_answer', 'question_answer', 'ask_user', 'ask_user_withdraw',
   'private_skill_list', 'private_skill_read', 'own_schedule_create', 'own_schedule_list', 'own_schedule_view', 'own_schedule_edit',

@@ -13,6 +13,7 @@ import { CODE } from './constants/transitions.js'
 import { taskInScope } from './board.js'
 import { managerResumed, managerStopped, newId } from './board-context.js'
 import { controlSession, stopTaskSession } from './close.js'
+import { gaveUp, turnFailed } from './failures.js'
 import { answerRequest, askManager, checkNotOwnerStopped, escalateRequest, sendMessage } from './exchanges.js'
 import { HANDOFF, handoffRecords, isStartFailed, markOnDemand, newHandoffRequest, openHandoffOf, pruneHandoffs } from './handoff.js'
 import { actionArgs, refusal } from './input.js'
@@ -59,7 +60,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
     })
     // Its words wait behind the brief; one that failed before being taken in is sent again now, or they never move.
     const pending = openHandoffOf(store.read(), taskId)
-    const again = pending !== undefined && (isStartFailed(pending.item) || store.read().wakes[taskId]?.failed !== undefined)
+    const again = pending !== undefined && (isStartFailed(pending.item) || turnFailed(store.read(), taskId))
     const [sent] = again ? await handoffs.run(pending.requestId, (item) => item.taskId === taskId, { answered: true }) : []
     return answered(done, taskId, { ...(sent !== undefined && sent.ok !== true ? { start: sent } : {}), ...(done.exchangeId ? { exchangeId: done.exchangeId } : {}), ...(done.blockId ? { blockId: done.blockId } : {}) })
   }
@@ -76,12 +77,12 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       const pending = openHandoffOf(doc, taskId)
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.
       // So is one whose first turn failed before its brief was taken in (an unavailable model): the brief goes again.
-      const unbriefed = pending !== undefined && doc.wakes[taskId]?.failed !== undefined
+      const unbriefed = pending !== undefined && turnFailed(doc, taskId)
       if (hasTaskSession(task) && !(pending !== undefined && isStartFailed(pending.item)) && !unbriefed) {
         const led = { sessionId: task.taskSessionId, started: false }
-        if (doc.wakes[taskId]?.failed === undefined) return led
-        // It has its brief, but its last turn ended with an error: starting it again is telling it to go on.
-        return { ...led, started: true, doc: sendMessage(doc, task, { text: EXCHANGE_TEXT.restarted }, at, newId).doc }
+        // It has its brief, but its last turn ended with an error or it gave up: starting it again is telling it to go on.
+        const words = gaveUp(doc, taskId) ? EXCHANGE_TEXT.startedAfterGiveUp : turnFailed(doc, taskId) ? EXCHANGE_TEXT.restarted : undefined
+        return words === undefined ? led : { ...led, started: true, doc: sendMessage(doc, task, { text: words }, at, newId).doc }
       }
       // Only this task's own item: its batch mates may have failed, been closed or moved to another manager. A start asked
       // for again also lifts a stop that met the earlier, unfinished one.

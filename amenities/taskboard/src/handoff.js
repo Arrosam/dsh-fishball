@@ -8,14 +8,14 @@
  * memory flag or by comparing titles or brief bodies. Cards are handed off independently: one failure never
  * holds back another, and a failed item stays journaled until its manager starts it again.
  */
-import { EXCHANGE_TEXT } from './constants/exchanges.js'
+import { FAILURE } from './constants/failures.js'
 import { LIMITS } from './constants/persistence.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { pendingHook } from './blocks.js'
 import { isClosed, isWatching } from './constants/statuses.js'
 import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
-import { managerAddress, withNotice } from './tasks.js'
+import { failureOver, tellFailure } from './failures.js'
 import { isManagerStopped } from './wake.js'
 
 export const HANDOFF = Object.freeze({
@@ -240,10 +240,8 @@ export function tellStartFailure(doc, { requestId, position, answered = false, a
   const task = doc.tasks.find((entry) => entry.id === item?.taskId)
   if (task === undefined || isClosed(task) || item.state === HANDOFF.state.cancelled || !isStartFailed(item) || item.toldAt !== undefined) return doc
   const marked = changeItem(doc, requestId, position, (entry) => ({ ...entry, toldAt: at }))
-  return answered ? marked : withNotice(marked, {
-    noticeId: [SCHEDULE.notice.failed + requestId, position, item.lastErrorAt].join(SCHEDULE.notice.separator),
-    taskIds: [task.id], wake: true, text: EXCHANGE_TEXT.startFailed(task, item.lastError), ...managerAddress(task),
-  })
+  const noticeId = [SCHEDULE.notice.failed + requestId, position, item.lastErrorAt].join(SCHEDULE.notice.separator)
+  return answered ? marked : tellFailure(marked, task, noticeId, { cause: FAILURE.cause.start, code: item.lastError })
 }
 
 export function markHandoffCancelled(doc, { requestId, position, at }) {
@@ -323,7 +321,7 @@ export function createHandoffRunner({ store, instance, board, logger }) {
         })
         const admitted = admittedOf(answer, item.sessionId)
         await journal((doc, at) => {
-          const next = markHandoffProgress(doc, { requestId, position: item.position, admitted, at })
+          const next = failureOver(markHandoffProgress(doc, { requestId, position: item.position, admitted, at }), item.taskId, [FAILURE.cause.start])
           return next === doc ? {} : { doc: next }
         }, 'progress')
         // A manager's stop during the start latched the task, but the brief goes straight to the Session: stop that turn too.
