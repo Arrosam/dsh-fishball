@@ -740,6 +740,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       let live = projectedFor(sessionId)
       let checked = checkCards(issuer, cards, live)
       if (!checked.ok) return checked
+      // A provider takes words only: refused before any file is stored, rather than dropping the owner's files unsaid.
+      const filesNotTaken = () => parts.length > 0 && checked.members.some(({ record }) => record.direct === true)
+      if (filesNotTaken()) return { ...refusal(REFUSAL.invalidArguments), ...Q.filesNotTaken }
       let admission = NO_ATTACHMENTS
       if (parts.length) {
         // Admitted for the issuing Session's own Agent: the one the answer is delivered to.
@@ -752,12 +755,13 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         live = projectedFor(sessionId)
         checked = checkCards(issuer, cards, live)
         if (!checked.ok) return checked
+        if (filesNotTaken()) return { ...refusal(REFUSAL.invalidArguments), ...Q.filesNotTaken }
       }
       const forProvider = checked.members.filter(({ record }) => record.direct === true)
       if (forProvider.length > 0) {
-        // A provider takes words only: refused rather than dropping the owner's files unsaid.
-        if (parts.length > 0) return { ...refusal(REFUSAL.invalidArguments), message: Q.directAttachments }
-        const finishes = forProvider.length === checked.members.length && completeRound(round, live, forProvider)
+        // The round ends with this answer only when it holds others to send (`finishIfComplete`). A page told so of a round
+        // that goes on would lock every later card in it.
+        const finishes = forProvider.length === checked.members.length && held(round).length > 0 && completeRound(round, live, forProvider)
         if (!await answeredDirectly(round, forProvider, { submissionId, requestHash, closed: finishes })) return refusal(REFUSAL.operationFailed)
         checked.members = checked.members.filter(({ record }) => record.direct !== true)
         live = projectedFor(sessionId)

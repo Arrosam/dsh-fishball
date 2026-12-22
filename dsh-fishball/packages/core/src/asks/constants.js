@@ -146,7 +146,8 @@ export const QUESTION_CARD = Object.freeze({
   refusedReason: 'reason',
   /** The `seq` of a receipt whose answer went to its provider at once (`direct`): no queue record has it. */
   directReceipt: -1,
-  directAttachments: 'Files cannot be sent with this answer. Send it as text, or add the files in the task\'s own view.',
+  /** Why an answer with files to a `direct` question is refused. */
+  filesNotTaken: Object.freeze({ reason: 'files-not-taken', message: 'Files cannot be sent with this answer. Send it as text, or add the files in the task\'s own view.' }),
   /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
   /**
