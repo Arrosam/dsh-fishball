@@ -66,7 +66,7 @@ export function createWorkAnswers({ ledger, now }) {
   return Object.freeze({
     handedOverSince({ targetId, endpointEpoch, sessionId, since }) {
       return ledger.records().some(({ event }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
-        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && Date.parse(event.at) > since)
+        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && event.at > since)
     },
     needsOwner({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
