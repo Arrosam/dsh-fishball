@@ -15,8 +15,8 @@
  * tick stays white with no backing. D6 the ≤665px and ≤380px tiers' metrics, and no swatch label overflows its swatch
  * in a 256px container. R6a (2026-12-22) the chosen Custom's backing is the tick's own 16px box, inside the 22px dot and the
  * narrow card's 18px one. R6b the card's surface / ink, and the chosen options' outline, glyph and tick backing, are the
- * theme's pair. Techniques: EP (every preset, Custom light and dark extremes, both themes), BVA (container width
- * 666 / 665 / 381 / 380 / 256), DT (R6b: theme × palette or mixed colour).
+ * theme's pair, and so is each preview tile's fill and glyph (2026-12-23). Techniques: EP (every preset, Custom light and dark extremes, both themes), BVA (container width
+ * 666 / 665 / 381 / 380 / 256), DT (R6b, preview tiles: theme × palette or mixed colour).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -122,6 +122,15 @@ const PAIR = String(function pair(arg) {
   }
 })
 
+/** The background and glyph paint of each of the preview's appearance tiles (the brand mark's and the main row's). */
+const PREVIEW = String(function preview(arg) {
+  const paint = (seat) => {
+    const svg = document.querySelector('[' + seat + ']')?.querySelector('svg')
+    return svg ? { surface: getComputedStyle(svg.parentElement).backgroundColor, ink: getComputedStyle(svg.querySelector('path')).fill } : null
+  }
+  return { mark: paint(arg.previewMark), main: paint(arg.previewMain) }
+})
+
 const tickArg = Object.freeze({ color: M.color, card: M.card })
 const layoutArg = (width) => ({ width, mark: M, keys: LOOK.keys, probes: [...LOOK.stack, ...LOOK.tiny].map(([part, property]) => [part, property]) })
 const keyOf = ([part, property]) => part + ' ' + property
@@ -180,6 +189,19 @@ export function registerAppearanceLayoutCases() {
         assert.equal(got.missing, undefined, show(got.missing))
         const expected = Object.fromEntries(Object.keys(got).map((part) => [part, parseColour(part === 'surface' ? surface : ink)]))
         assert.deepEqual(Object.fromEntries(Object.entries(got).map(([part, colour]) => [part, parseColour(colour)])), expected)
+      })
+    }
+  }
+
+  // ================================================================ the preview's tiles (the lead, 2026-12-23)
+  for (const theme of LOOK.themes) {
+    for (const pair of LOOK.pairs) {
+      const { surface, ink } = pair[theme.id]
+      browserCase('APPEAR-PAIR-DT-02', theme.id + ' ' + pair.color, '(Chromium, DSH ' + theme.id + ') Rocket · ' + pair.color + ' saved: the preview\'s brand tile and main-row tile are filled ' + surface + ' and their glyphs ' + ink, async (t) => {
+        const c = await openAppearance(t, { core: { [A.setting]: { icon: 'rocket', color: pair.color } } })
+        const got = await measure(cardDocument(c, theme), PREVIEW, M)
+        const want = { surface: parseColour(surface), ink: parseColour(ink) }
+        for (const [tile, paint] of Object.entries(got)) assert.deepEqual(paint && { surface: parseColour(paint.surface), ink: parseColour(paint.ink) }, want, 'the ' + tile + ' tile: ' + show(paint))
       })
     }
   }
