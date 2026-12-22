@@ -1,15 +1,14 @@
 /**
  * A self-drawn icon as Fishball's browser parts draw it (task t_c2c8b057; contract
  * amenities/taskboard/docs/project-icon.md "Stored / published shape", "Palette"): the one
- * client-side whitelist, its normalised form and the palette tile, shared by fishball-ui's sidebar
- * brand (client.brand.js, main's icon) and fishball-page (fishball-page/client.js, main's and a
- * Project's icon in the conversation and the footer).
+ * client-side whitelist, its normalised form and the palette tile, shared by every browser part that
+ * draws one: fishball-ui's sidebar brand, fishball-page, core's settings card and, in a connected DSH, the
+ * connector's shell (scripts/client-stamps.mjs LOOK_CLIENTS).
  *
- * Both are classic browser modules, which can import no package module, so the region below is
- * copied into each of them verbatim by `node scripts/drawn-icon-blocks.mjs` (repository root), and
- * the root tests/drawn-icon-blocks.test.mjs fails while a copy differs: edit it here only, then run
- * the script (and `node scripts/client-stamps.mjs` for the brand chunk). This module exports the
- * same names for tests.
+ * Those are classic browser modules, which can import no package module, so the region below is
+ * copied into each of them verbatim by `node scripts/client-stamps.mjs` (repository root), and
+ * the root tests/drawn-icon-region.test.mjs fails while a copy differs: edit it here only, then run
+ * the script. This module exports the same names for core's own look (src/main-icon/look.js) and for tests.
  *
  * The board holds the icon to the strict SVG whitelist before it is stored; every drawer still
  * re-validates what it receives before creating any SVG node or serialising any markup, and a tag,

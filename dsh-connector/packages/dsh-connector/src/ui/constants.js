@@ -74,8 +74,8 @@ export const NOTIFY = Object.freeze({ maxChars: 4000 })
  * The identity tool's icon (amenities/taskboard/docs/project-icon.md, "Stored / published shape"):
  * `{drawnIcon: {viewBox: [minX, minY, size, size], shapes: [{tag, attrs}]}, iconColor, revision}`. The
  * calling Fishball canonicalised it; the connector still holds it to this whitelist (icon.js), since
- * the browser creates SVG nodes from it. The browser shell (ui/src/client/client.shell.js `DRAWN`)
- * restates it, as a classic chunk imports no package module: change both together.
+ * the browser creates SVG nodes from it. The browser shell checks it again
+ * with Fishball's own whitelist (its `drawn-icon` region, copied in by scripts/client-stamps.mjs): change the two together.
  * - `keys`: each record's exact keys; `geometry`: each tag's required and optional geometry;
  * - `paint`: the paint attributes every shape carries (`required`) or may carry;
  * - `value`: an attribute's keyword list or character pattern; any other attribute is a number
