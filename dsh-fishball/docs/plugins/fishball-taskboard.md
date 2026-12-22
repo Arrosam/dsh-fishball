@@ -1309,8 +1309,8 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   `{sources:[{id, type:'completed_task', title, project} | {id, type:'memo', text} | {id, type:'project', path}]}`: the 5 newest
   `done` tasks of visible Projects, the 3 newest memos, the visible Projects. System text and data share 4096 bytes; an entry
   that does not fit is left out. With neither a done task nor a memo nothing is sent (`none`).
-- **Answer:** `{"suggestions":[{title, sourceId}]}`. A pick is kept when its title is one line of 1–120 code points, not a
-  repeat, and its `sourceId` was in this request; others are dropped, at most 2 kept, none left is `none`. One code fence
+- **Answer:** `{"suggestions":[{title, sourceId}]}`. A pick is kept when its title is one line of at most 120 code points with at least
+  one visible character and no bidi control, not a repeat, and its `sourceId` was in this request; others are dropped, at most 2 kept, none left is `none`. One code fence
   around the JSON is allowed. Any other shape, or an answer over 16384 characters, is `failed`. The source label comes from the board's own record. Only title, `sourceId` and the source's version are saved.
 - **Reads** check every pick again: one whose source changed, went or was archived is left out and not replaced. `phase` is
   `active` (nothing to show: a task is open, or the archive cannot be read), `loading`, `ready`, `none` or `failed`. Suggestions never

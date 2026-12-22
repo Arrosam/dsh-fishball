@@ -85,11 +85,12 @@ function requestOf(doc, language) {
   return { system, data: dataOf(sources), timeoutMs: SUGGESTION.timeoutMs, sources }
 }
 
-/** A usable title: one trimmed line within the bound; anything else is undefined. */
+/** A usable title: one trimmed line within the bound that shows something and hides nothing; anything else is undefined. */
 function titleOf(value) {
   if (!nonblank(value)) return undefined
   const title = value.trim()
-  return codePoints(title) > SUGGESTION.titleChars.max || SUGGESTION.titleBreak.test(title) ? undefined : title
+  const usable = codePoints(title) <= SUGGESTION.titleChars.max && SUGGESTION.titleVisible.test(title) && !SUGGESTION.titleRefused.test(title)
+  return usable ? title : undefined
 }
 
 /**

@@ -20,8 +20,13 @@ export const SUGGESTION = Object.freeze({
   unarchiveCheck: Object.freeze({ ms: 250, times: 40 }),
   picks: PICKS,
   titleChars: TITLE_CHARS,
-  /** A title is one line: control characters and line or paragraph separators refuse it. */
-  titleBreak: /[\p{Cc}\p{Zl}\p{Zp}]/u,
+  /**
+   * What refuses a title: control characters and line or paragraph separators (it is one line), and bidi controls, which
+   * can make it read as something else. Other format characters stay: emoji and some scripts are joined by them.
+   */
+  titleRefused: /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u,
+  /** A title shows something: one character that is no space, mark, format or ignorable one, nor one of the two blank symbols. */
+  titleVisible: /[^\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u,
   recent: Object.freeze({ tasks: 5, memos: 3 }),
   /** The request's own deadline (the owner, 2026-12-22): closing the last task also wakes main, which may hold a local model first. */
   timeoutMs: 120000,
