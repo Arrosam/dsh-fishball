@@ -33,8 +33,7 @@
 # each shipped preset's `config.plugins`, which no patch can reach (S6 §3.2), so every DSH-shipped
 # preset is switched OFF here, never deleted. Use the Web bundle ids
 # (`dsh-web-app/presets/`). Core's own preset is the default and the only DSH-shipped choice left (design `9a531192`
-# §1.0, §7; requirements 1.37). An amenity may add its own preset (fishball-consultant's tool-less consultant preset;
-# accepted by the user, 2026-11-29), which DSH lists because presets have no hidden flag.
+# §1.0, §7; requirements 1.37).
 - { id: preset-standard, disabled: true }
 - { id: preset-chat, disabled: true }
 - { id: preset-ptc, disabled: true }
@@ -266,18 +265,6 @@
     - id: fishball-taskboard
       name: 'fishball-taskboard'
       config: {}
-    - id: fishball-consultant
-      name: 'fishball-consultant'
-      config: {}
-    # The consultant subagent's own tool-less agent preset (fishball-consultant src/advisor.js);
-    # consultant_ask selects it by id, it is never the default, and a high order keeps it last.
-    - id: preset-fishball-consultant
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: fishball-consultant
-        name: Fishball Consultant
-        description: Advisory-only consultant subagent with no tools.
-        order: 1000
-        plugins:
-          - id: fishball-consultant-advisor
-            name: 'fishball-consultant/advisor'
+    # fishball-consultant and its preset-fishball-consultant rows were removed (the owner, 2026-12-22, PS1-ADVISOR;
+    # DESIGN.md "Fishball Consultant: removed"). A profile patch row that still names them only makes DSH warn "entry not
+    # found" and skip it (cordis-plugin-include), so an old profile still boots.

@@ -86,7 +86,7 @@ export const SET = Object.freeze({
   core: CORE_BUNDLE,
   withdrawn: 'fishball-amenities',
   placed: Object.freeze([CORE_BUNDLE]),
-  amenityPackages: Object.freeze(['fishball-consultant', 'fishball-heartbeat', 'fishball-taskboard']),
+  amenityPackages: Object.freeze(['fishball-heartbeat', 'fishball-taskboard']),
   library: 'fishball-shared',
   retired: 'fishball-ui',
   /** The child's base bundles (constants.js RUNTIME.profile.bundles). */

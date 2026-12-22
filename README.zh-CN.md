@@ -55,8 +55,7 @@
         └── Fishball 子实例（~/.dsh/fishball/runtime）
               └── fishball-core        助手运行时、人设与私有技能
                     ├── fishball-heartbeat    心跳（Heartbeat）：空闲时保持提示缓存
-                    ├── fishball-taskboard    任务板（Taskboard）
-                    └── fishball-consultant   顾问（Consultant）：只提建议
+                    └── fishball-taskboard    任务板（Taskboard）
 ```
 
 由 [`cordis.patch.yml`](cordis.patch.yml) 将四个核心包装配在一起：
@@ -148,7 +147,9 @@ Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-wa
 dsh plugin --profile fishball add fishball-core@1.3.1
 ```
 
-*（请按实际 profile 名称替换 `--profile fishball`。）* `fishball-core` 会一并安装并加载 `fishball-heartbeat`、`fishball-taskboard` 与 `fishball-consultant`。
+*（请按实际 profile 名称替换 `--profile fishball`。）* `fishball-core` 会一并安装并加载 `fishball-heartbeat` 与 `fishball-taskboard`。
+
+> **顾问已移除：** `fishball-consultant` 不再属于 Fishball（所有者，2026-12-22）：工程决策归负责该工作的任务（Task），业务决策通过 Fishball 卡片交给你。如果你单独安装过 `fishball-consultant`，请将其移除（`dsh plugin --profile <profile> remove fishball-consultant`）；它残留的已保存设置会被忽略。
 
 > **升级提示：** 如果之前安装过 `dsh-connector-amenities` 或 `fishball-amenities`，请在升级**之前**先移除它们（`dsh plugin --profile <profile> remove dsh-connector-amenities` / `fishball-amenities`）。Connector 与 `fishball-core` 现在会插入相同的插件条目，两者并存时 DSH 将无法启动。已保存的设置会保留。
 

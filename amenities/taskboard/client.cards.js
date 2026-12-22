@@ -332,9 +332,9 @@ window.__ModuleLoader__.load({
           h(Collapse, { open: controls.open, attrs: { id: view.sectionId(status) } }, h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))))
       })
 
-      /** A Project page's child Projects as rows, each with its subtree's counts (Home shows tiles instead). */
+      /** A Project page's child Projects as rows hanging beneath it, each with its subtree's counts (Home shows tiles instead). */
       const FolderRows = ({ view, view: { t }, children }) => (children.length === 0 ? null : h(FolderSection, { title: t('projects') },
-        h('ul', { className: S.list }, children.map((project) => h(FolderRow, {
+        h('ul', { className: classes(S.list, S.branch) }, children.map((project) => h(FolderRow, {
           key: project.id, project, name: project.name, line: tallyText(t, project.subtree),
           attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
         })))))

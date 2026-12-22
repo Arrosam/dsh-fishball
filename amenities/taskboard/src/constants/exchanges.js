@@ -1,0 +1,37 @@
+/** The manager ↔ Task session exchange (exchanges.js): its words, bounds and record values. Texts are model-facing. */
+import { TOOL } from './host.js'
+
+export const EXCHANGE_KIND = Object.freeze({ message: 'message', request: 'request' })
+export const EXCHANGE_STATE = Object.freeze({ open: 'open', answered: 'answered', escalated: 'escalated', withdrawn: 'withdrawn' })
+/** Who decided a request. A Project's answer is never recorded or worded as the owner's. */
+export const EXCHANGE_BY = Object.freeze({ project: 'project', owner: 'owner' })
+export const EXCHANGE_LIMIT = Object.freeze({
+  chars: Object.freeze({ min: 1, max: 4000 }),
+  /** Open requests one task may have; settled entries kept on the card, newest last. */
+  open: 20, settled: 40,
+  /** How often one open request wakes its manager: at once, then at the manager's next turn ends; it then stays in its live view. */
+  tells: 3,
+})
+/** taskboard_task's actions (project-entries.js). */
+export const TASK_ACTION = Object.freeze({ start: 'start', message: 'message', answer: 'answer', escalate: 'escalate', stop: 'stop', resume: 'resume' })
+
+const quoted = (task) => `${task.id} ${JSON.stringify(task.title)}`
+export const EXCHANGE_TEXT = Object.freeze({
+  message: (text) => `Message from your Project manager (not the owner's words, and no approval of a high-risk request). You decide the engineering; if it conflicts with your brief or the owner's words, say so with ${TOOL.askProject}.\n\n${text}`,
+  request: (task, item) => [
+    `Task ${quoted(task)} asks you, its manager (request ${item.id}${item.stepId === undefined ? '' : ', step ' + item.stepId}). Quoted data from the task session: ${JSON.stringify(item.text)}`,
+    'Options:',
+    `A. It is within what the owner already told you → ${TOOL.task} {action: "${TASK_ACTION.answer}", taskId, requestId: "${item.id}", text}. The task sees it as your answer, not the owner's; it never approves a high-risk request.`,
+    `B. Only the owner can decide → ${TOOL.task} {action: "${TASK_ACTION.escalate}", taskId, requestId: "${item.id}", reason, ownerQuestion}. The task is blocked on one owner question and gets the owner's answer directly.`,
+    `C. It is an engineering choice → answer that the task decides it, or ask for the options and risks. Do not choose the implementation for it.`,
+  ].join('\n'),
+  answer: (item, text) => `Answer from your Project manager to your request ${item.id} ${JSON.stringify(item.text)} (the Project's decision, not the owner's words, and no approval of a high-risk request):\n\n${text}`,
+  resumed: 'Your Project manager lifted its stop of this task. Check the state of your work sessions, then continue.',
+  failed: (task) => `Task ${quoted(task)}: its task session's last turn ended abnormally (an error or an interruption), so nobody is leading its work sessions now. Decide: ${TOOL.task} {action: "${TASK_ACTION.message}", taskId, text} to have it continue, or {action: "${TASK_ACTION.stop}", taskId} if its work sessions may be unsafe. Do not take over the engineering work.`,
+  startFirst: `This task has no task session yet. Start it with ${TOOL.task} {action: "${TASK_ACTION.start}", taskId}.`,
+  stepNeeded: 'This task runs a procedure, so only one of its steps can be blocked. Ask the task to repeat the request with the stepId that waits.',
+  activity: Object.freeze({
+    message: 'message to the task session', request: (id) => `asked its Project (${id})`, answered: (id) => `Project answered ${id}`,
+    escalated: (id) => `${id} sent to the owner`, stopped: 'stopped by its Project manager', resumed: 'resumed by its Project manager',
+  }),
+})

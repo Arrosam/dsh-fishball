@@ -103,7 +103,6 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 | **Watchdog** | `dsh-connector-watchdog` checks a managed session against its goal with its own model, and approves permission requests that fall within the allowed scope. |
 | **Progress updates** | Fishball’s final replies and useful worker updates appear directly in chat. The sidebar calls attention to key task changes and new Fishball cards. |
 | **Task board and memo pad** | `fishball-taskboard` keeps Fishball's tasks in Projects (folders), with the sessions working on them, in a sidebar tab. You approve, send back, drop or reopen tasks there; Fishball edits the rest. |
-| **Second opinions** | `fishball-consultant` gives Fishball advice only (no actions) when a decision needs a second look. |
 | **Always warm** | `fishball-heartbeat` keeps Fishball's prompt cache warm with useful turns while it is idle. |
 | **Persona, reminders, private Skills** | Shape how your assistant behaves and what it remembers. |
 | **Many DSH instances** | Manage several DSH targets, on this computer or on remote servers. |
@@ -196,7 +195,9 @@ Start it, open **Plugins → Fishball connector**, and click **New token** under
 dsh plugin --profile fishball add fishball-core@1.3.1
 ```
 
-`fishball-core` brings and loads `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant`.
+`fishball-core` brings and loads `fishball-heartbeat` and `fishball-taskboard`.
+
+> **Consultant removed.** `fishball-consultant` is no longer part of Fishball (the owner, 2026-12-22): engineering decisions belong to the responsible Task, business decisions to you through a Fishball card. If you installed `fishball-consultant` on its own, remove it (`dsh plugin --profile <profile> remove fishball-consultant`); a stale saved setting of it is ignored.
 
 > **Upgrading?** If you installed `dsh-connector-amenities` or `fishball-amenities`, remove them **before** upgrading (`dsh plugin --profile <profile> remove dsh-connector-amenities` / `fishball-amenities`). The connector and `fishball-core` now insert the same plugin rows, so DSH would not start with both. Saved settings carry over.
 
@@ -225,8 +226,7 @@ Main DSH (your workspace & sessions)
         └── Child DSH (~/.dsh/fishball/runtime)
               └── fishball-core        Assistant runtime, persona, reminders, private Skills
                     ├── fishball-heartbeat    Keeps the prompt cache warm while idle
-                    ├── fishball-taskboard    Task board tab
-                    └── fishball-consultant   Advice-only second opinions
+                    └── fishball-taskboard    Task board tab
 ```
 
 Requests flow **session → its managing agent → you**. Fishball never imports the connector's code. It talks to your DSH only through the public MCP surface, which is the same one any other agent uses.
@@ -238,7 +238,7 @@ Requests flow **session → its managing agent → you**. Fishball never imports
 | `dsh-connector-adapter` | Lets this DSH sign in to other DSH connectors through DSH's stock MCP client. Installed with the connector. |
 | `dsh-connector-watchdog` | Supervises a managed session and answers permission requests within the allowed scope. Installed with the connector. |
 | `fishball-core` | The Fishball manager session: preset, persona, reminders, private Skills, linking and the ask cards. |
-| `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` | Fishball's amenities, each its own package, installed with `fishball-core`. |
+| `fishball-heartbeat`, `fishball-taskboard` | Fishball's amenities, each its own package, installed with `fishball-core`. |
 
 ---
 

@@ -60,7 +60,7 @@
 import { isWorkItem, WAKE_ORIGIN, WAKE_PRODUCER, TURN_OUTCOME } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
-import { MCP } from '../../contracts/constants.js'
+import { MCP, PROJECT_SESSION } from '../../contracts/constants.js'
 import { BOARD_HOOK, BOARD_TOOL } from '../board-tools.js'
 import { WORK_ANSWERS } from '../events/answers.js'
 import { ASK_TOOL, QUESTION_CARD } from '../asks/constants.js'
@@ -346,7 +346,9 @@ export class RequestScope {
     if (owner === undefined) return undefined
     if (owner === null) return NO_IDS
     const verdict = this.verdict(owner, request, unknown)
-    return verdict === undefined || verdict.ok === true || verdict.code === WORK_ANSWERS.refusal.settled ? undefined : NO_IDS
+    if (verdict === undefined || verdict.code === WORK_ANSWERS.refusal.settled) return undefined
+    // PS1-WORKER: a Default task's request is main's own while that task has no Session; any other its task answers is the task's.
+    return verdict.ok !== true || owner.projectId === PROJECT_SESSION.defaultProjectId ? NO_IDS : undefined
   }
 
   /** Whether this scope's Session still serves it when the reads return; main's is its agent scope alone. */

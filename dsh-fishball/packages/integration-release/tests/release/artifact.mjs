@@ -9,7 +9,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { WORKSPACE_ROOT, packageByName } from 'fishball-test-helpers/packages'
-import { CASE, CONSULTANT_RELEASE, CORE_CLOSURE, FIELDS, FISHBALL, LIBRARIES, MANIFEST, PACK, PACK_SCRIPT, RELEASE, RELEASED, STAGED, TESTS_RULE, VERSION, tarballName } from '../constants.mjs'
+import { CASE, CORE_CLOSURE, FIELDS, FISHBALL, LIBRARIES, MANIFEST, PACK, PACK_SCRIPT, RELEASE, RELEASE_CATALOG, RELEASED, STAGED, TESTS_RULE, VERSION, tarballName } from '../constants.mjs'
 import { describeEntry, isDirectory, isLink, isRegular, json, tarListing } from '../support/archive.mjs'
 import { docLines, isJunk, releaseCase, releaseDir, resolveIn, sha256, tarball } from '../support/release.mjs'
 import { everyPartition, show, tail } from '../support/report.mjs'
@@ -89,13 +89,16 @@ function closureProblems(files) {
 }
 
 export function registerArtifactCases() {
-  caseTest(CASE.consultant, 'catalog', 'release packs fishball-shared, the three amenities, then core that bundles them (no umbrella); core installs everything, each amenity alone', async () => {
+  caseTest(CASE.catalog, 'catalog', 'release packs fishball-shared, the amenities, then core that bundles them (no umbrella, no consultant); core installs everything, each amenity alone', async () => {
     const { PACKAGES, INSTALL_SETS } = await import(pathToFileURL(PACK_SCRIPT.catalog).href)
-    const { member, carrier, packages, installSets } = CONSULTANT_RELEASE
+    const { members, carrier, packages, installSets } = RELEASE_CATALOG
     assert.deepEqual(PACKAGES.map((pkg) => pkg.key), packages)
-    const atMember = PACKAGES.findIndex((pkg) => pkg.key === member)
-    assert.ok(atMember < PACKAGES.findIndex((pkg) => pkg.key === carrier), 'consultant must precede core in publish order')
-    assert.equal(PACKAGES[atMember].folder, repositoryDir(FISHBALL.consultant))
+    const atCarrier = PACKAGES.findIndex((pkg) => pkg.key === carrier)
+    for (const member of members) {
+      const atMember = PACKAGES.findIndex((pkg) => pkg.key === member)
+      assert.ok(atMember < atCarrier, member + ' must precede core in publish order')
+      assert.equal(PACKAGES[atMember].folder, repositoryDir(FISHBALL[member]))
+    }
     assert.deepEqual(JSON.parse(JSON.stringify(INSTALL_SETS)), installSets)
   })
   releaseCase(CASE.oracle, 'tar', 'the parsed entries of every release tarball are exactly what tar -tzf lists', async () => {

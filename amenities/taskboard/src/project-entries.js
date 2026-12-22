@@ -26,6 +26,10 @@ const FIELD_TEXT = Object.freeze({
     expectedVersion: OWN_PROJECT_TEXT.expectedVersion, stepId: OWN_PROJECT_TEXT.stepId,
   }),
   detach: Object.freeze({ taskId: OWN_PROJECT_TEXT.taskId, bindingId: OWN_PROJECT_TEXT.bindingId }),
+  task: Object.freeze({
+    action: OWN_PROJECT_TEXT.taskAction, taskId: OWN_PROJECT_TEXT.taskId, text: OWN_PROJECT_TEXT.taskText,
+    requestId: OWN_PROJECT_TEXT.requestId, reason: OWN_PROJECT_TEXT.escalateReason, ownerQuestion: OWN_PROJECT_TEXT.ownerQuestion,
+  }),
   procedure: Object.freeze({
     action: OWN_PROJECT_TEXT.procedureAction, name: OWN_PROJECT_TEXT.procedureName, project_id: OWN_PROJECT_TEXT.procedureScope,
     project: OWN_PROJECT_TEXT.procedureProject, id: OWN_PROJECT_TEXT.procedureId, expectedVersion: OWN_PROJECT_TEXT.expectedVersion,
@@ -48,6 +52,7 @@ const OPERATION = Object.freeze({
   append: Object.freeze({ tool: TOOL.append, run: (service, args, _exec, scope) => service.append(args, scope) }),
   attach: Object.freeze({ tool: TOOL.attach, run: (service, args, _exec, scope) => service.attach(args, scope) }),
   detach: Object.freeze({ tool: TOOL.detach, run: (service, args, _exec, scope) => service.detach(args, scope) }),
+  task: Object.freeze({ tool: TOOL.task, run: (service, args, _exec, scope) => service.manageTask(args, scope) }),
   procedure: Object.freeze({ tool: TOOL.procedure, run: (service, args, _exec, scope) => service.procedure(args, scope) }),
   step: Object.freeze({ tool: TOOL.step, run: (service, args, _exec, scope) => service.step(args, undefined, undefined, scope) }),
 })
@@ -74,12 +79,12 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
   const text = ownProjectText(taskSessions)
   const DESCRIPTION = Object.freeze({
     read: text.read, add: text.add, update: text.update, append: text.append,
-    attach: text.attach, detach: text.detach, procedure: text.procedureTool, step: text.stepTool,
+    attach: text.attach, detach: text.detach, task: text.taskTool, procedure: text.procedureTool, step: text.stepTool,
   })
   const callerRefusal = scope.role === HOST.role.main ? CODE.notManager : CODE.projectNotOwned
   const keys = scope.role === HOST.role.main
-    ? ['add', 'update', 'append', 'attach', 'detach', 'procedure', 'step']
-    : ['read', 'add', 'update', 'append', 'attach', 'detach', 'procedure', 'step']
+    ? ['add', 'update', 'append', 'task', 'attach', 'detach', 'procedure', 'step']
+    : ['read', 'add', 'update', 'append', 'task', 'attach', 'detach', 'procedure', 'step']
   const tools = keys.map((key) => {
     const operation = OPERATION[key]
     const fields = FIELD_TEXT[key]

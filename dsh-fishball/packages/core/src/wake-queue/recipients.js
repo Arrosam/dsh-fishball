@@ -15,7 +15,8 @@
  * under the same role composition (the manager's session is never activated for a task). Without that port the
  * lane waits quietly (`WAKE_DRIVER.awaitBinding`) for its Session's publication, which binds the lane and checks it.
  * W03: a connector work event is addressed by the board's active binding of the worker that raised it
- * (`ownerOfWork`), then by that task's Session as above.
+ * (`ownerOfWork`), then by that task's Session as above. PS1-WORKER: when that task has no Session of its own, by its
+ * owning Project's lane instead (`enqueueForProject`, stamped `{projectId, taskId}`; p_default's lane is main's).
  * Q04: an address is not a permission to deliver. Each task record is stamped at enqueue with the task's delivery
  * identity (`{taskId, generation}`, the board port's `taskStanding`), and `standing(target)` answers, every time the
  * driver is about to activate, hand over, admit or resume on a task lane, whether that Session still receives that
@@ -97,10 +98,11 @@ const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
  *     `taskStanding` is missing, throws or does not confirm that binding, or the queue's own refusal. Each record is
  *     stamped `delivery: {taskId, generation}` (Q04), the identity the driver later requires of the lane.
  *   - `ownerOfWork(event)` (W03): the task owning the worker that raised a connector `event` (`sourceSessionId` on
- *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}`, or null for
- *     main: no worker, an unbound one, or a task without its own Session (until S04 gives every task one, such a
- *     task's workers stay main's, as before W03); also null with no board at all (no port, none starting) or a
- *     port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
+ *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}` when that task has
+ *     its own Session (its lane), or `{taskId, stepId, bindingId, projectId}` when it has none (PS1-WORKER: the lane of
+ *     the task's owning Project session, `enqueueForProject`; p_default's is main's). Null for main: no worker, an
+ *     unbound one, a port without `taskProjectId` (a board that predates Projects); also null with no board at all
+ *     (no port, none starting) or a port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
  *     board is starting but has not registered its port yet (`boardStarting`; the board registers it only after
  *     core's connector recovery), or the port's read throws or answers malformed: the owner is then not guessed
  *     (events/delivery.js waits for the port).
@@ -298,13 +300,24 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       if (!isTaskId(owner?.taskId) || typeof owner.bindingId !== 'string' || !(owner.stepId === null || typeof owner.stepId === 'string')) {
         throw wakeRefusal(WAKE_REFUSAL.unavailable)
       }
+      const work = { taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId }
       // The one rule for "has its own Session" is the addressing one: a task `targetOfTask` refuses `wake-invalid` has
-      // none, so its worker stays main's; an unreadable port (`wake-unavailable`) is passed on.
-      try { targetOfTask(owner.taskId) } catch (error) {
-        if (error?.code === WAKE_REFUSAL.invalid) return null
-        throw error
+      // none; an unreadable port (`wake-unavailable`) is passed on. A bound task Session keeps priority.
+      try {
+        targetOfTask(owner.taskId)
+        return Object.freeze(work)
+      } catch (error) {
+        if (error?.code !== WAKE_REFUSAL.invalid) throw error
       }
-      return Object.freeze({ taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId })
+      // PS1-WORKER: a task without its own Session is managed by its owning Project session, so its worker's events go
+      // to that Project's lane (`projectId`; p_default's is main's, resolved at enqueue), never to main for a
+      // non-Default Project. A board without `taskProjectId` predates Projects: all its tasks are main's, as before.
+      if (typeof held.taskProjectId !== 'function') return null
+      let projectId
+      try { projectId = held.taskProjectId(owner.taskId) } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
+      // The bound task exists, so a missing or malformed Project is an unreadable answer, not "no Project".
+      if (!isProjectId(projectId)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      return Object.freeze({ ...work, projectId })
     },
     async enqueueForTask(taskId, events) {
       const target = targetOfTask(taskId)

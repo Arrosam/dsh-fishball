@@ -49,8 +49,8 @@ import { bootCore } from './support/core-world.mjs'
 const S04 = Object.freeze({
   extension: path.join(import.meta.dirname, 'manager', 'task-brief-world.mjs'),
   board: 'fishball-taskboard',
-  /** Other producers: a fixture package and two real Fishball members that are not the board. */
-  nonBoard: Object.freeze(['fbtest-s04-other', 'fishball-heartbeat', 'fishball-consultant']),
+  /** Other producers: a fixture package and a real Fishball member that is not the board. */
+  nonBoard: Object.freeze(['fbtest-s04-other', 'fishball-heartbeat']),
   preset: 'fishball-task', prefix: 'session-fishball-task-',
   briefKind: 'fishball-task-brief', briefIdPrefix: 'fb_brief_', userRole: 'user', ownerKind: 'user',
   /** DSH 0.3's runtime-context snapshot (dsh-agent-loop), a user message of its own source (see Assumptions). */

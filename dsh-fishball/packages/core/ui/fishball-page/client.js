@@ -2649,6 +2649,16 @@ window.__ModuleLoader__.load({
         approvedProject.set(Object.freeze({ ...current, name, icon, drawn }))
         syncPresentation()
       }
+      /** The board's own record of a Project as last synced (syncProjects), its drawn icon fields included, or undefined. */
+      const boardRecord = (projectId) => projectRecords.find((item) => item?.id === projectId)
+      /**
+       * PS1-WORKER: the live `{name, icon}` of a Project the board synced (syncProjects), or undefined: the ask deck names
+       * a card's Project with it, so a rename or icon change shows on the chip without a new asks frame.
+       */
+      function projectRecord(projectId) {
+        const record = boardRecord(projectId)
+        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon) })
+      }
       /** The current approved non-main conversation target (Project or task), or null when none/main. */
       function viewTarget() {
         return approvedProject.get() ?? approved.get()
@@ -2688,6 +2698,8 @@ window.__ModuleLoader__.load({
         syncTasks,
         openProjectSession,
         syncProjects,
+        projectRecord,
+        boardRecord,
         viewTarget,
         reopened,
         dispose() {
@@ -3528,6 +3540,16 @@ window.__ModuleLoader__.load({
           openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
           openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
           viewTarget: () => session.viewTarget(),
+          // PS1-WORKER: the ask deck's Project chip reads the live record here and has its icon drawn here, by the
+          // sidebar rows' own rule (iconLookOf: self-drawn glyph and palette colour, else the built-in glyph), so the
+          // icon set, its checks and its palette rules are not restated in the deck. `projectIcon` answers a React element:
+          // the Project's live look, or `icon` (a built-in id) while the board has not synced that Project; `seat` and
+          // `glyph` are the px of a palette tile and of a bare glyph.
+          projectRecord: projectId => session.projectRecord(projectId),
+          projectIcon({ id, icon }, { seat, glyph }) {
+            const look = iconLookOf(session.boardRecord(id) ?? { icon }, seat, glyph)
+            return h(DrawnIcon, { icon: look.icon, size: look.size })
+          },
         })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null

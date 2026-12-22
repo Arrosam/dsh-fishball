@@ -38,6 +38,8 @@ export const ID = Object.freeze({
   step: 'ps_',
   /** One committed requirement addition on a card (split task B06); also its stable queue identity. */
   addition: 'ad_',
+  /** One manager ↔ Task exchange entry (exchanges.js); also its queue identity. */
+  exchange: 'ex_',
   /** Scheduled Watch identities (slice A): Watch, run ledger entry and durable manager report. */
   watch: 'w_',
   watchRun: 'wr_',

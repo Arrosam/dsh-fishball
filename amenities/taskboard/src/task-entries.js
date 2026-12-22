@@ -38,6 +38,7 @@ const OWN_FIELD = Object.freeze({
  * B07 added a restricted taskboard_step for the task's own step: done/skip/block on the current stage, redo on the current or an earlier stage (no revise or procedure library edit).
  * B06 added appending one ordered requirement addition to its own card.
  * U12 added publishing the latest report on its own card.
+ * PS1-WORKER added asking its Project manager (exchanges.js), the task's first address for a business decision.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes. `exec` is
  * the call's execution, already proven to be the setup's own Agent: who is calling is read from it, never from args.
@@ -104,6 +105,19 @@ export const TASK_OPERATIONS = Object.freeze([
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, text, expectedVersion }) => service.appendOwn({ taskId, text, expectedVersion }),
+  }),
+  /**
+   * PS1-WORKER: the caller asks the manager of its own card. It names no Project or recipient: the board addresses the
+   * task's manager as committed, so a request can reach nobody else and creates no owner question by itself.
+   */
+  Object.freeze({
+    name: TOOL.askProject,
+    description: 'Ask your Project manager for a business decision, a scope or priority change, an extra authorization, or coordination with another task. Ask here first, before any owner card: your manager answers within what the owner already decided, or sends the question to the owner and blocks your task until the owner answers. Engineering choices are yours; do not ask for them. The answer reaches you as a message that says who decided it; a manager\'s answer never approves a high-risk permission request. While a request is open the board does not nudge you: stop only what depends on it, stop anything unsafe at once, and end your turn when nothing else is left. It is recorded on your own card; a refusal changes nothing.',
+    fields: Object.freeze({
+      question: 'Required: what you need decided, with the facts, the options, their effects and your recommendation.',
+      stepId: 'Optional: the id (ps_…) of the one current step that waits for the answer; required for your manager to escalate it while your task runs a procedure.',
+    }),
+    run: (service, { taskId, question, stepId }) => service.askProject({ taskId, question, stepId }),
   }),
   /**
    * U12: the caller publishes the latest report on its own card. It declares no id/status/note/review, so only its own

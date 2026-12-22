@@ -100,7 +100,9 @@ window.__ModuleLoader__.load({
         "l.cn.about": "About",
         "p.cn.about": "Version, components and the package README.",
         "l.fb.card.model": "DSH default model",
-        "p.fb.card.model": "The default model of the DSH Fishball runs in; Fishball always follows it.",
+        "p.fb.card.model": "The default model of the DSH Fishball runs in; the main conversation and Project sessions always follow it.",
+        "l.fb.card.taskModel": "Task session model",
+        "p.fb.card.taskModel": "The model of Fishball's task sessions only. The main conversation, Project sessions and worker sessions are not affected.",
         "l.fb.card.logo": "Sidebar logo",
         "p.fb.card.logo": "How Fishball's logo looks in the sidebar. Looks only.",
         "l.fb.card.identity": "Identity",
@@ -119,8 +121,6 @@ window.__ModuleLoader__.load({
         "p.fb.card.journal": "How many delivered notices Fishball remembers so the same notice is not delivered twice, and how large its file may grow.",
         "l.fb.card.heartbeat": "Heartbeat",
         "p.fb.card.heartbeat": "Keeps Fishball's prompt cache warm while it is idle, with short useful turns.",
-        "l.fb.card.consultant": "Consultant",
-        "p.fb.card.consultant": "A second model Fishball can ask for an opinion. It gives advice only.",
         "l.fb.card.taskboard": "Task board",
         "p.fb.card.taskboard": "Fishball's tasks and the sessions working on them.",
         "l.fb.card.plugins": "Fishball plugins",
@@ -141,9 +141,13 @@ window.__ModuleLoader__.load({
         "l.cn.card.adapter": "Adapter",
         "p.cn.card.adapter": "Lets this DSH sign in to another DSH's connector and use its tools.",
         "l.fb.model": "Model",
-        "t.fb.model": "The default model of the DSH Fishball runs in. Fishball always uses it; changing it here updates Fishball's current model too. Providers come from that DSH's model list.",
+        "t.fb.model": "The default model of the DSH Fishball runs in. Main and Project sessions always use it, and task sessions unless they have their own model below; changing it here updates their current model too. Providers come from that DSH's model list.",
         "l.fb.effort": "Reasoning effort",
         "t.fb.effort": "Shown when the chosen model offers effort levels. Higher levels usually think longer and cost more per turn.",
+        "l.fb.taskModel": "Model",
+        "t.fb.taskModel": "Idle task sessions change at once, running ones after their current turn. If the chosen model becomes unavailable, task sessions stop with a model error instead of using main's model.",
+        "l.fb.taskEffort": "Reasoning effort",
+        "t.fb.taskEffort": "Shown when the chosen model offers effort levels. Model default leaves the level to the model.",
         "l.fb.logo": "Logo",
         "t.fb.logo": "Fishball shows the fish, DeepSeek the whale; both keep the Fishball wordmark. Only the look changes.",
         "l.fb.name": "Name",
@@ -184,8 +188,6 @@ window.__ModuleLoader__.load({
         "t.fb.hb.inARow": "Heartbeat turns allowed with no other turn between them; then the cache cools until a real turn. Each one is a paid model turn. Empty turns heartbeats off.",
         "l.fb.hb.compactAbove": "Compact above",
         "t.fb.hb.compactAbove": "When heartbeats stop and the cache cools, Fishball's context is compacted once if it is longer than this. Default 256000 tokens.",
-        "l.fb.consultant.model": "Consultant model",
-        "t.fb.consultant.model": "The model Fishball asks for a second opinion, from Fishball's DSH model list, with an effort if offered. No default: empty turns the consultant off.",
         "l.fb.tb.autoModel": "Auto-update model",
         "t.fb.tb.autoModel": "When set, each time a task's session returns, its report and the tasks' titles, notes and status go to this model, which adds notes, never statuses. Off: no request; Fishball still wakes.",
         "l.cn.phone.cloudflared": "cloudflared",
@@ -282,6 +284,14 @@ window.__ModuleLoader__.load({
         "w.override": "Override",
         "w.fromAgent": "From agent",
         "w.notSet": "Not set",
+        "w.followMain": "Follow main",
+        "w.modelDefault": "Model default",
+        "w.modelInUse": "In use: {model}",
+        "w.fromMain": "Inherited from main",
+        "w.fromHere": "Set here",
+        "w.resetToMain": "Reset to follow main",
+        "w.effortUnsupported": "This model does not support the saved effort “{effort}”, so its own default is used.",
+        "w.taskModelUnavailable": "This model is not available. Task sessions do not switch to main's model: their turns fail until it is back, you choose another, or you reset to follow main.",
         "w.listening": "Listening on {p}",
         "w.modelNotSet": "Model not set",
         "w.consentNeeded": "Consent needed",
@@ -337,7 +347,9 @@ window.__ModuleLoader__.load({
         "l.cn.about": "关于",
         "p.cn.about": "版本、组件和软件包 README。",
         "l.fb.card.model": "DSH 默认模型",
-        "p.fb.card.model": "Fishball 所在 DSH 的默认模型；Fishball 始终跟随它。",
+        "p.fb.card.model": "Fishball 所在 DSH 的默认模型；主会话和项目会话始终跟随它。",
+        "l.fb.card.taskModel": "任务会话模型",
+        "p.fb.card.taskModel": "只用于 Fishball 的任务会话。主会话、项目会话和工作会话不受影响。",
         "l.fb.card.logo": "侧边栏标志",
         "p.fb.card.logo": "Fishball 在侧边栏中的标志样式，只影响外观。",
         "l.fb.card.identity": "身份",
@@ -356,8 +368,6 @@ window.__ModuleLoader__.load({
         "p.fb.card.journal": "Fishball 记住多少条已交付的通知以免重复交付，以及记录文件最大可以多大。",
         "l.fb.card.heartbeat": "心跳",
         "p.fb.card.heartbeat": "Fishball 空闲时用简短而有用的轮次保持提示缓存的热度。",
-        "l.fb.card.consultant": "顾问",
-        "p.fb.card.consultant": "Fishball 可以征求意见的第二个模型。它只给建议。",
         "l.fb.card.taskboard": "任务板",
         "p.fb.card.taskboard": "Fishball 的任务，以及在做这些任务的会话。",
         "l.fb.card.plugins": "Fishball 插件",
@@ -378,7 +388,7 @@ window.__ModuleLoader__.load({
         "l.cn.card.adapter": "Adapter",
         "p.cn.card.adapter": "让此 DSH 登录另一个 DSH 的 connector 并使用其工具。",
         "l.fb.model": "模型",
-        "t.fb.model": "Fishball 所在 DSH 的默认模型。Fishball 始终使用它；在这里更改会同时更新 Fishball 当前使用的模型。提供商来自该 DSH 的模型列表。",
+        "t.fb.model": "Fishball 所在 DSH 的默认模型。主会话和项目会话始终使用它，任务会话在下方未单独设置模型时也使用它；在这里更改会同时更新它们当前使用的模型。提供商来自该 DSH 的模型列表。",
         "l.fb.effort": "推理强度",
         "t.fb.effort": "所选模型提供推理强度时显示。强度越高，每轮通常思考越久、费用越高。",
         "l.fb.logo": "标志",
@@ -421,8 +431,6 @@ window.__ModuleLoader__.load({
         "t.fb.hb.inARow": "中间没有其他轮次时，最多连续发送的心跳轮次；之后缓存会冷却，直到下一个真实轮次。每次心跳都是一次计费的模型轮次。留空即关闭心跳。",
         "l.fb.hb.compactAbove": "超过即压缩",
         "t.fb.hb.compactAbove": "心跳停止、缓存冷却时，如果 Fishball 的上下文超过这个长度，会先压缩一次。默认 256000 token。",
-        "l.fb.consultant.model": "顾问模型",
-        "t.fb.consultant.model": "Fishball 征求第二意见时使用的模型，取自 Fishball 所在 DSH 的模型列表；模型提供时可选推理强度。没有默认值：留空即关闭顾问。",
         "l.fb.tb.autoModel": "自动更新模型",
         "t.fb.tb.autoModel": "设置后，任务关联的会话每次返回时，其报告以及相关任务的标题、备注和状态会发给这个模型，它只追加备注，从不改状态。关闭：不发请求；Fishball 仍会被唤醒。",
         "l.cn.phone.cloudflared": "cloudflared",
@@ -519,6 +527,14 @@ window.__ModuleLoader__.load({
         "w.override": "覆盖",
         "w.fromAgent": "来自 agent",
         "w.notSet": "未设置",
+        "w.followMain": "跟随主会话",
+        "w.modelDefault": "模型默认",
+        "w.modelInUse": "当前使用：{model}",
+        "w.fromMain": "继承自主会话",
+        "w.fromHere": "在此设置",
+        "w.resetToMain": "恢复为跟随主会话",
+        "w.effortUnsupported": "该模型不支持已保存的推理强度“{effort}”，因此使用模型自身的默认强度。",
+        "w.taskModelUnavailable": "该模型不可用。任务会话不会改用主会话的模型：在它恢复、你另选模型或恢复为跟随主会话之前，任务会话的轮次会失败。",
         "w.listening": "监听 {p}",
         "w.modelNotSet": "未设置模型",
         "w.consentNeeded": "需要同意",
@@ -671,11 +687,12 @@ window.__ModuleLoader__.load({
         return { value: modelValue(selection), label: group.name + ' / ' + model.name, selection, reasoning: model.reasoning }
       }))
     }
-    /** A new model keeps the current effort when it offers it, else its default, else its first. */
-    function withEffort(choice, currentEffort) {
+    /** A new model keeps the current effort when it offers it, else none with `effortOptional`, else its default, else its first. */
+    function withEffort(choice, currentEffort, effortOptional) {
       const efforts = choice.reasoning?.efforts ?? []
-      const reasoningEffort = efforts.find((effort) => effort.id === currentEffort)?.id
-        ?? efforts.find((effort) => effort.id === choice.reasoning?.defaultEffort)?.id ?? efforts[0]?.id
+      const kept = efforts.find((effort) => effort.id === currentEffort)?.id
+      const reasoningEffort = kept !== undefined || effortOptional ? kept
+        : efforts.find((effort) => effort.id === choice.reasoning?.defaultEffort)?.id ?? efforts[0]?.id
       return reasoningEffort === undefined ? choice.selection : { ...choice.selection, reasoningEffort }
     }
 
@@ -1094,7 +1111,7 @@ window.__ModuleLoader__.load({
       }
 
 
-      // ---- models (one picker for every model field: DSH default model, consultant, task board)
+      // ---- models (one picker for every model field: DSH default model, task board)
 
       /** DSH's model catalog (remote.models.catalog), read once per mount. */
       function useModelCatalog() {
@@ -1113,13 +1130,15 @@ window.__ModuleLoader__.load({
        * A model row and, when the chosen model offers efforts, its effort row (segmented: Not set + the efforts).
        * `value`: the saved {provider, model, reasoningEffort} or undefined; `onChange(selection | undefined)`.
        * `unsetLabel`: when given, the select offers an empty choice with this label; absent, a model is required.
+       * `effortUnsetLabel`: when given, no effort (the model's own default) is a choice with this label; absent, an effort is required.
        * `groups`: a catalog's groups ([{id, name, models:[{id, name, reasoning}]}]); default: DSH's own catalog.
        * A saved model missing from the catalog stays visible, disabled, so the page never shows another as saved.
        */
-      function ModelRows({ k, effortKey, value, onChange, unsetLabel, disabled, groups, status }) {
+      function ModelRows({ k, effortKey, value, onChange, unsetLabel, effortUnsetLabel, disabled, groups, status }) {
         const own = useModelCatalog()
         const source = groups === undefined ? own : { status: status ?? KIT.catalog.ready, value: { groups } }
         const id = React.useId()
+        const effortOptional = effortUnsetLabel !== undefined
         const choices = source.status === KIT.catalog.ready ? modelChoices(source.value) : []
         const current = modelValue(value)
         const selected = choices.find((choice) => choice.value === current)
@@ -1132,7 +1151,7 @@ window.__ModuleLoader__.load({
         ]
         const pick = (next) => {
           const choice = choices.find((entry) => entry.value === next)
-          if (choice) onChange(withEffort(choice, value?.reasoningEffort))
+          if (choice) onChange(withEffort(choice, value?.reasoningEffort, effortOptional))
           else if (next === KIT.unset) onChange(undefined)
         }
         return h(React.Fragment, null,
@@ -1142,8 +1161,8 @@ window.__ModuleLoader__.load({
           efforts.length === 0 || !effortKey ? null : h(Row, { k: effortKey },
             h(Segmented, {
               id: id + '-effort', label: copy.label(effortKey), value: effortSaved, disabled,
-              options: [{ value: KIT.unset, label: copy.word('notSet'), disabled: true }, ...efforts.map((effort) => ({ value: effort.id, label: effort.name }))],
-              onChange: (effort) => onChange({ ...selected.selection, reasoningEffort: effort }),
+              options: [{ value: KIT.unset, label: effortUnsetLabel ?? copy.word('notSet'), disabled: !effortOptional }, ...efforts.map((effort) => ({ value: effort.id, label: effort.name }))],
+              onChange: (effort) => onChange(effort === KIT.unset ? selected.selection : { ...selected.selection, reasoningEffort: effort }),
             })))
       }
 

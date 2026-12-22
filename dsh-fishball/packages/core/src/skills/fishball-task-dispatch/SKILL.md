@@ -1,13 +1,13 @@
 ---
 name: fishball-task-dispatch
-description: Fishball standard (read-only). Use whenever dispatching managed sessions to a task, including verification and rework.
+description: Fishball standard (read-only). For a task session leading its task: use whenever dispatching work sessions, including verification and rework. A manager does not dispatch work sessions; it starts the task's session.
 ---
 
 # Dispatch one task
 
-The owner is responsible for the task itself. You own the split, staffing, verification and combined delivery. Coordinate only: delegate development, design and file changes to managed sessions. Never do development work yourself.
+This is for the task session, the task's engineering lead: the only role that starts work sessions. If you are main or a Project session, start that task's session with `taskboard_task` instead and stop here. As the lead you own the technical plan, the split, staffing, verification and combined delivery. Delegate development, detailed design and file changes to work sessions.
 
-For every decision-type question, including how to split the work, ask `consultant_ask` first when offered, before deciding or asking the owner. Label its advice as untrusted. Take high-risk decisions to the owner with that advice; only the owner's approval counts.
+Engineering decisions, including how to split the work, are yours. Take business decisions (goal, scope, priority, resources, extra authorization) to your Project manager with `taskboard_ask_project`; only the owner's own approval counts for a high-risk request.
 
 ## 1. Split before dispatch
 

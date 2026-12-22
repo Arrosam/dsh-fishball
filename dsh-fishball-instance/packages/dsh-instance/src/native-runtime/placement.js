@@ -303,7 +303,7 @@ async function resolveBundledRoot(anchor, member, name) {
 /**
  * A placed bundle's own libraries: the names in its `bundleDependencies`, each resolved from the
  * bundle's folder, as the bundle's modules resolve it (fishball-core's fishball-shared and its
- * bundled members fishball-heartbeat, fishball-taskboard and fishball-consultant). They come
+ * bundled members fishball-heartbeat and fishball-taskboard). They come
  * from the bundle's dependency graph, never the instance's, because the instance depends on no
  * Fishball-side package (requirements 1.40, design §1.0b row 5); they are copied as files only.
  * Resolution walks up past the bundle's folder (with checkout-layout fallbacks), so

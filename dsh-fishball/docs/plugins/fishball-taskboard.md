@@ -373,7 +373,7 @@ legacy aliases and mapped to them.
 
 A task Session gets only the operations in `TASK_OPERATIONS` (`src/task-entries.js`), registered through core's
 `taskTools.register` (S02: `taskId` required and equal to the caller's binding). B01 left that table **empty** (the
-owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own`, B07's restricted `taskboard_step` and U12's `taskboard_report_own`. Every entry passes one guard before its work, in
+owner, 2026-12-18); each own operation is added by its own task, B02's being `taskboard_read_own`, B03's `taskboard_block_own`, L02's `taskboard_submit_own`, A02's `taskboard_watch_own`, B06's `taskboard_append_own`, B07's restricted `taskboard_step` , U12's `taskboard_report_own` and PS1-WORKER's `taskboard_ask_project`. Every entry passes one guard before its work, in
 this order: another Agent than the setup's, or a `taskId` that is not exactly the setup identity's, is
 `task-not-owned`; any argument other than `taskId` and its declared fields (the main tools' card selector `id`, a
 self-declared manager flag) is `invalid-input` naming it; a `status` of `done` or `dropped` is
@@ -494,6 +494,8 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Memos (`taskboard_memo`) | yes (main only) | no | no |
 | Procedure library (`taskboard_procedure`) | Default-owned procedures; list Default's available set | own Project's procedures; list own + ancestors + global; foreign/global/ancestor refused `project-not-owned` | no |
 | Update a task (`taskboard_update`), incl. done/dropped under §3.1 and move out | Default direct tasks only | own direct tasks only | no (own block/submit/append/report/steps below) |
+| Manage a task's own session (`taskboard_task`: start, message, answer, escalate, stop, resume) | Default direct tasks only | own direct tasks only | no |
+| Ask the manager (`taskboard_ask_project`) | no | no | own card only |
 | Append a requirement (`taskboard_append`) | Default direct tasks only | own direct tasks only | own card only (`taskboard_append_own`, B06) |
 | Publish the latest report (`taskboard_report_own`) | no | no | own open card only (U12) |
 | Request acceptance (`awaiting_review` with review) | Default direct tasks under the status rules | own direct tasks under the status rules | own card only (`taskboard_submit_own`, L02) |
@@ -748,9 +750,8 @@ queued/admitted bound active session, is 409 `project-session-unavailable`; succ
 binding here; the UI hides Open for archived Projects). It never resolves from a work session,
 title or model text.
 
-**Current limits.** Explicit give-up / abnormal-exit failure facts (L05/L12) do not exist on the
-board yet; the only manager outcome facts currently produced are final-approval completion and the
-owner's Drop. The Project create path supplies host owner words only; optional brief `attachments`
+**Current limits.** The manager outcome facts are final-approval completion, the owner's Drop and (DESIGN
+§42.11) a task session's abnormal turn end; there is no separate give-up action (L05). The Project create path supplies host owner words only; optional brief `attachments`
 remain a stored-shape field not yet wired into create. Core's fixed role personas still contain some
 pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8).
 
@@ -1137,9 +1138,13 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
 ## 4. The UI (Fishball page only)
 
-The right-sidebar **Task board** tab and its header entry appear only on the Fishball manager's
-conversation (the page stream's frame names `managerSessionId`); another session's tab says the task
-board belongs to Fishball and shows no data. **The board has no task editing UI**: there is no task
+The right-sidebar **Task board** tab and its header entry show a board rooted at the conversation's own
+Project (owner decisions 2026-12-20/22): on the Fishball manager's conversation (the page stream's frame
+names `managerSessionId`) Default Project with every top-level Project beneath it, and on a Project
+session (matched by the board's committed `projectSessionId`, never guessed) that Project's page with its
+sub-Projects beneath it, counts covering its subtree alone, the same owner actions, and no way above that
+root. Any other session's tab, a task session's included, says the task board belongs to Fishball and
+shows no data. **The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
 Approve, Reopen, Send back), the Watch Pause/Resume routes and the owner-only Project routes (icon,
@@ -1165,8 +1170,10 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
     chevron shortcut or icon overlay; icons change from the Project page avatar): pressing an open
     non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
     lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
-    that Project (no Back or directory above it); main is Default's session, so main's board is rooted at Default: its top lists every Project tile
-    (Default's included) headed by Default's name (a deeper place's directory keeps the Home mark), and Default's
+    that Project (no Back or directory above it); main is Default's session, so main's board is rooted at Default: its top is headed by Default's name (a deeper place's directory keeps the
+    Home mark) and draws the tiles as a tree, Default's tile the root node (always drawn) and every other top-level
+    Project's tile (stored parent null, or Default) beneath it. This is display only: `parent_project_id` and the
+    delete, archive and move rules are unchanged, and Default's tile counts its stored subtree alone. Default's
     tile (named Open Project session like any openable tile) stays at that root, with no Home › Default
     breadcrumb or Back. A
     Starting, Start failed (with Retry start) or sessionless Project stays put with an inline reason
@@ -1188,7 +1195,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   for `in_progress`, `blocked` and `awaiting_review` only: watching tasks are not in the bar and there
   is no hatched segment (the owner, 2026-12-09). The current
   level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
-  completed included) as rows, then its **direct** tasks in status sections: In progress, Blocked,
+  completed included) as rows hanging beneath it, then its **direct** tasks in status sections: In progress, Blocked,
   Awaiting review, **Watching** (watching tasks, fired first), Done, Dropped. There is no To do
   section. Open sections start expanded; closed ones start collapsed with condensed rows. A non-Default
   Project's header also carries the **Project session strip**: the Project's built-in icon avatar (opens

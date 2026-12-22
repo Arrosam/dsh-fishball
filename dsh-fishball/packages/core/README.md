@@ -14,7 +14,7 @@
 
 ## Install (Standalone edition)
 
-1. On a DSH profile set aside for Fishball, quit DSH, then run `dsh plugin --profile fishball add fishball-core` (replace `fishball` with that profile's name). It brings fishball-heartbeat, fishball-taskboard and fishball-consultant with it.
+1. On a DSH profile set aside for Fishball, quit DSH, then run `dsh plugin --profile fishball add fishball-core` (replace `fishball` with that profile's name). It brings fishball-heartbeat and fishball-taskboard with it.
 2. On each DSH you want managed, install `dsh-agent-connector` and create a token: **Plugins → Fishball connector → Access tokens → New token**. Copy the `dsht_...` value; it is shown once.
 3. Back on the Fishball DSH, open **Plugins → fishball-core → Connections**, click **Add DSH**, enter that DSH's MCP URL (for example `http://127.0.0.1:<port>/api/agent/mcp`), paste the token and click **Save**.
 
@@ -107,12 +107,15 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   for this Fishball are installed from the main DSH: Plugins → Fishball tab." where Add plugin was.
   Nothing is refused on the Host; the rule reads DSH's markup and words, so a later DSH can bring a
   control back.
-- The amenities' rows: `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` and
-  `preset-fishball-consultant`. Core depends on and bundles these packages (DSH makes only a
+- The amenities' rows: `fishball-heartbeat` and `fishball-taskboard`. Core depends on and bundles these packages (DSH makes only a
   profile's direct dependencies bundles, so core's patch inserts their rows); the ids are each
   member's own, so a member's saved settings carry over. Installing core installs and loads them; do
   not also install a member directly beside core. An older `fishball-amenities` must be removed first
-  (in a hosted child `dsh-instance` withdraws it).
+  (in a hosted child `dsh-instance` withdraws it). The Consultant (`fishball-consultant`,
+  `preset-fishball-consultant`) was removed (the owner, 2026-12-22, PS1-ADVISOR): decisions belong to the
+  responsible Task, Project or the owner. A profile row that still names it is skipped by DSH with an
+  "entry not found" warning; an old separately installed `fishball-consultant` can be removed from
+  Plugins (DESIGN.md "Fishball Consultant: removed").
 
 Core's rows are not `required`: a failure is that row's alone, and the DSH still boots.
 
@@ -149,13 +152,19 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
 - **Connect**: browser OAuth through the connector's approval page. A loopback target may be plain
   http; any other target must be https. From a browser on another machine, Fishball's page must be
   served over https (callback `/api/fishball/connect/callback`), else `web-callback-insecure`.
-- **DSH default model** (provider, model, reasoning effort): Fishball has no model setting of its
-  own; the manager session, open task sessions and open Project sessions always follow this DSH's current default model
+- **DSH default model** (provider, model, reasoning effort): main has no model setting of its
+  own; the manager session and open Project sessions always follow, and open task sessions follow unless **Task session model** is set, this DSH's current default model
   (`agentDefaultModel`), synced on startup/restart and on every change (a busy session keeps its current turn and catches up after its turn ends; an unsupported effort falls back to the model's default). This card reads and edits
   DSH's own `agent-default-model` settings form, and Fishball follows the save through DSH's loader. The
   hosted instance's first-run onboarding wizard writes the same child-DSH default. The instance's
-  model sync copies providers and model lists only and never sets the default; consultant and
-  task-board model choices are independent.
+  model sync copies providers and model lists only and never sets the default; task-board
+  model choices are independent.
+- **Task session model** (`taskModel.provider`, `.model`, `.reasoningEffort`): the model of Fishball's task
+  sessions only; main, Project sessions and workers never use it. Unset (**Follow main**), tasks run on main's
+  model and effort. With a model and no effort (**Model default**), or an effort the model does not support, the
+  model's own default effort is used. A save reaches idle tasks at once without waking them, a running task after
+  its turn, and a reopened task when it resumes. A chosen model that is unavailable is never replaced by main's:
+  task turns end in DSH's model error, and the card says so, until it is back, another is chosen or it is reset.
 - **Sidebar logo** (`brandStyle`): Fishball's fish or DeepSeek's whale in fishball-ui's sidebar brand
   row; absent or unknown reads as Fishball.
 - **Wake delay (seconds)** (`wake.quietWindowSeconds`, default 10, whole numbers 0–2,147,483):
@@ -301,7 +310,7 @@ sessions every 15 s for the sidebar (DESIGN §35); with no page open it sends no
 Core runs normally without `fishball-ui` (no page, no strip) and reports nothing about it. Core's
 status's set check has no member (its one member, fishball-board, was removed on 2026-11-30), so it
 always reports the set `ok`. Core's code and fishball-ui name the amenities nowhere: core only depends on and bundles
-`fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant` and its patch inserts their rows;
+`fishball-heartbeat` and `fishball-taskboard` and its patch inserts their rows;
 they bind to `fishballInstance` themselves, and none of them imports core.
 
 ## Structure

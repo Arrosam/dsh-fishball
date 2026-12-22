@@ -4,28 +4,40 @@
  * - MGR-SET-EP-04 (F-FIX, the user's decisions of 2026-11-16/17; NO-DIRECT-TO-USER R6/R7 and H3, 2026-11-30): no
  *   ask_agent, no escalation or permission card; only Fishball asks the user, with its own ask_user card; exact
  *   permission checks with low- and high-risk examples; coordinate only;
- * - WD-PERSONA (owner decision 2026-12-21/22, PS1-ADVISOR, replacing the user's 2026-11-22 Watchdog guidance): Watchdog
- *   is removed and the session hierarchy supervises, so the persona names no Watchdog and none of its tools, and the
- *   session_start guidance stays;
- * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's default.
- * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decision-type
- *   questions (high-risk included) go first to consultant_ask when it is offered; its untrusted advice goes into the
- *   ask_user card or the decision; the consultant never decides a high-risk matter, only the owner's card approval counts.
- * The words come from those decisions; the patterns only find them in prose. EP over each rule.
+ * - WD-PERSONA (the user's decision, 2026-11-22) as changed by C3 (the owner, 2026-12-20: main cannot start sessions,
+ *   only Project sessions can): main has no session_start, its persona says so and that only Project sessions start
+ *   sessions; the start guidance (workspace placement, models, preset) is the Project persona's (PROJECT_PERSONA_ROLE).
+ *   Watchdog itself is removed (owner decision 2026-12-21/22, PS1-ADVISOR): neither persona names Watchdog or any of
+ *   its tools;
+ * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's
+ *   default; since C3 in the Project persona.
+ * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decisions
+ *   (the owner, 2026-12-22, PS1-ADVISOR, the Consultant removed): engineering decision-type questions are aligned with
+ *   the responsible Task, the task session that owns the work; business decisions go to the owner with a Fishball card.
+ * The words come from those decisions; the patterns only find them in prose. EP over each rule; DT role x start.
  */
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { MCP, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, PERSONA_WATCHDOG as WD, personaLines } from './constants.mjs'
+import { MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, PERSONA_WATCHDOG as WD, personaLines } from './constants.mjs'
 
-/** PERSONA_ROLE as published, one text. */
-export async function personaText() {
-  const role = (await import(pathToFileURL(PERSONA_FIX.entry).href))[PERSONA_FIX.export]
-  assert.ok(typeof role === 'string' || Array.isArray(role), PERSONA_FIX.export + ' is not a text')
+/** A persona export as published, one text (PERSONA_ROLE by default). */
+export async function personaText(exportName = PERSONA_FIX.export) {
+  const role = (await import(pathToFileURL(PERSONA_FIX.entry).href))[exportName]
+  assert.ok(typeof role === 'string' || Array.isArray(role), exportName + ' is not a text')
   return Array.isArray(role) ? role.join('\n') : role
 }
+/** PROJECT_PERSONA_ROLE as published, one text (C3: the start guidance's home). */
+export const projectPersonaText = () => personaText(PERSONA_FIX.projectExport)
 const linesNaming = (text, word) => personaLines(text).filter((l) => l.includes(word))
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
+/** C3: main's line naming session_start, the one saying main has no start; wording and sentence order can change. */
+export const startLine = (text) => {
+  const lines = linesNaming(text, MCP.tools.sessionStart)
+  assert.ok(lines.length >= 1, 'main names ' + MCP.tools.sessionStart + ' nowhere (that it has none)')
+  return lines[0]
+}
+const STARTS = Object.freeze([MCP.tools.sessionStart])
 const test = ({ id, text }, fn) => caseTest(id, '', text, fn)
 const name = (id, text) => ({ id, text })
 
@@ -95,21 +107,39 @@ export function registerPersonaCases() {
     expectWords(managed, [/\bmanag\w*\b/i, /\bonly\b/i, /\bstart\w*\b/i, /\bsession_message\b/, /\bhand[ -]?(?:off|over)\b|\bhand\w* (?:it |the task )?(?:off|over)\b/i])
     assert.match(text, /\bsession_start\b/)
   })
-  // ------------------------------------------------------------------ Watchdog removed (PS1-ADVISOR)
-  test(name('WD-PERSONA-EP-02', 'Watchdog is removed: the persona names no Watchdog and none of its tools'), async () => {
+  // ------------------------------------------------------------------ C3: main cannot start (WD-PERSONA re-based)
+  test(name('WD-PERSONA-EP-02', 'C3: main has no start: every line of main\'s persona naming session_start says main has none, and one says only Project sessions start sessions'), async () => {
     const text = await persona()
-    assert.equal(WD.watchdog.test(text), false, 'the persona still names Watchdog')
-    assert.deepEqual(WD.retiredTools.filter((tool) => text.includes(tool)), [])
+    const lines = [...new Set(STARTS.flatMap((tool) => linesNaming(text, tool)))]
+    assert.ok(lines.length >= 1, 'main\'s persona does not say it has no start')
+    assert.deepEqual(lines.filter((l) => !WD.cannot.test(l)), [], 'a main line names a start without saying main has none')
+    assert.ok(lines.some((l) => WD.projectsStart.test(l)), 'main\'s persona does not say only Project sessions start sessions')
   })
-  test(name('WD-PERSONA-DT-02', 'session_start guidance stays, and no sentence forbids session_start outright'), async () => {
-    const text = await persona()
-    assert.ok(linesNaming(text, MCP.tools.sessionStart).length >= 1, 'no session_start guidance')
+  test(name('WD-PERSONA-EP-03', 'Watchdog is removed (PS1-ADVISOR): neither main\'s nor the Project persona names Watchdog or any of its tools'), async () => {
+    for (const text of [await persona(), await projectPersonaText()]) {
+      assert.doesNotMatch(text, WD.watchdog, 'a persona still speaks of Watchdog')
+      assert.deepEqual(WD.retiredTools.filter((tool) => text.includes(tool)), [])
+    }
+  })
+
+  // ------------------------------------------------------------------ DT: role x start (C3)
+  // | role    | session_start                          |
+  // | main    | named only as absent, never instructed |
+  // | Project | its start guidance, never forbidden    |
+  test(name('WD-PERSONA-DT-01', 'C3 main: no sentence of main\'s persona instructs a start: every sentence naming session_start is negative'), async () => {
+    const sentences = sentencesOf(await persona()).filter((s) => STARTS.some((tool) => s.includes(tool)))
+    assert.ok(sentences.length >= 1)
+    assert.deepEqual(sentences.filter((s) => !WD.cannot.test(s)), [], 'a sentence tells main to start')
+  })
+  test(name('WD-PERSONA-DT-02', 'C3 Project: the Project persona gives session_start guidance and never forbids session_start outright'), async () => {
+    const text = await projectPersonaText()
+    assert.ok(linesNaming(text, MCP.tools.sessionStart).length >= 1, 'no session_start guidance in the Project persona')
     assert.deepEqual(sentencesOf(text).filter((s) => WD.forbidsStart(MCP.tools.sessionStart).test(s)), [])
   })
 
   // ------------------------------------------------------------------ placement and handoff
-  test(name('WD-PERSONA-EP-07', 'start in the requested workspace, and report placement errors without starting a replacement'), async () => {
-    const text = await persona()
+  test(name('WD-PERSONA-EP-07', 'C3: the Project persona starts in the requested workspace and reports placement errors without starting a replacement; main keeps no placement guidance and still steers its sessions with session_message'), async () => {
+    const text = await projectPersonaText()
     const lines = personaLines(text)
     const placement = lines.filter((l) => /workspaceId|registered absolute|Ungrouped/i.test(l)).join(' ')
     const error = lines.filter((l) => /workspaceError/.test(l))
@@ -119,12 +149,22 @@ export function registerPersonaCases() {
     assert.match(placement, /\b(?:no|never|not|don['’]t|without)\b[^.]*\bUngrouped\b/i)
     assert.ok(error.some((l) => /\bsession[ _-]?id\b/i.test(l) && /\b(?:no|never|not|don['’]t|without)\b[^.]*\breplacement\b/i.test(l)), 'report workspaceError with the session ID and no replacement')
     assert.ok(lines.some((l) => l.includes(MCP.tools.modelsList) && /\bmodel\b/i.test(l)), 'discover available models')
-    assert.ok(lines.some((l) => l.includes(MCP.tools.sessionMessage) && /\b(?:steer|same task|follow[ -]?up)\b/i.test(l)), 'use session_message to steer existing work')
+    const main = personaLines(await persona())
+    assert.deepEqual(main.filter((l) => /workspaceError|registered absolute|Ungrouped/i.test(l)), [], 'main, which cannot start, keeps placement guidance')
+    assert.ok(main.some((l) => l.includes(MCP.tools.sessionMessage) && /\b(?:steer|same task|follow[ -]?up)\b/i.test(l)), 'use session_message to steer existing work')
   })
 
+  // ------------------------------------------------------------------ persona style (the bold rule, R-B1/R-B2)
+  test(name('WD-PERSONA-EP-09', 'style kept: main\'s no-start line has balanced bold markers and no Chinese punctuation just inside a closing **'), async () => {
+    const line = startLine(await persona())
+    assert.equal(line.split(PERSONA_BOLD.marker).length % 2, 1, 'odd number of ** in ' + line)
+    assert.deepEqual(PERSONA_BOLD.chinesePunct.filter((p) => line.includes(p + PERSONA_BOLD.marker)), [])
+  })
+
+
   // ------------------------------------------------------------------ PRESETS-PERSONA
-  test(name('PRESETS-PERSONA-EP-03', 'that line says preset is only an id from presets_list, and to omit it for DSH\'s default'), async () => {
-    const lines = personaLines(await persona()).filter((l) => l.includes(MCP.tools.presetsList) && PP.preset.test(l))
+  test(name('PRESETS-PERSONA-EP-03', 'C3: the Project persona\'s preset line says preset is only an id from presets_list, and to omit it for DSH\'s default'), async () => {
+    const lines = personaLines(await projectPersonaText()).filter((l) => l.includes(MCP.tools.presetsList) && PP.preset.test(l))
     assert.ok(lines.some((l) => PP.idOnly.test(l)), 'no "only an id from presets_list": ' + JSON.stringify(lines))
     assert.ok(lines.some((l) => PP.omitForDefault.test(l)), 'no "omit it for DSH\'s default": ' + JSON.stringify(lines))
   })
@@ -167,24 +207,22 @@ export function registerPersonaCases() {
     assert.match(wakeLine, /non-Default Project/i, 'non-Default facts route to the Project session')
     assert.match(wakeLine, /never you/i, 'non-Default manager facts never wake main')
   })
-  // | consultant_ask offered | a decision-type question (high-risk included) goes                         |
-  // | yes                    | first to consultant_ask; its untrusted advice into the ask_user card or decision |
-  // | no                     | as before (decide / ask the owner); nothing makes the consultant mandatory      |
-  test(name('RELAY-PERSONA-DT-01', 'consultant offered: every persona line naming consultant_ask carries the "offered/available" condition'), async () => {
-    const lines = linesNaming(await persona(), RL.tool)
-    assert.ok(lines.length >= 1, 'no persona line names ' + RL.tool)
-    assert.deepEqual(lines.filter((l) => !RL.conditional.test(l)), [])
+  // Decisions (the owner, 2026-12-22, PS1-ADVISOR): the Consultant is removed. One rule, two partitions:
+  // | question kind | goes to                                                             |
+  // | engineering   | aligned with the responsible Task, the task session that owns the work |
+  // | business      | the owner, with a Fishball ask_user card                             |
+  const decisionRule = async () => personaLines(await persona()).filter((l) => RL.decision.test(l) && RL.engineering.test(l) && RL.business.test(l)).join('\n')
+  test(name('RELAY-PERSONA-DT-01', 'the Consultant is removed: no persona line names consultant_ask or a consultant'), async () => {
+    assert.deepEqual(personaLines(await persona()).filter((l) => RL.removed.test(l)), [])
   })
-  test(name('RELAY-PERSONA-EP-02', 'consultant offered: every decision-type question (design/technical choices, options, trade-offs, approvals, splitting work, policy, plan reviews), high-risk included, goes to consultant_ask first; its advice is untrusted and included in the ask_user card or the decision'), async () => {
-    const rule = linesNaming(await persona(), RL.tool).join('\n')
-    expectWords(rule, [...RL.decisionKinds, RL.highRisk, RL.first, ...RL.advice])
+  test(name('RELAY-PERSONA-EP-02', 'engineering decision-type questions are aligned with the responsible Task, the task session that owns the work'), async () => {
+    const rule = await decisionRule()
+    assert.ok(rule, 'no persona line states the decision rule for engineering and business decisions')
+    expectWords(rule, [RL.aligned, ...RL.task])
   })
-  test(name('RELAY-PERSONA-DT-02', 'consultant not offered: no sentence makes the consultant mandatory (always / never without it)'), async () => {
-    assert.deepEqual(sentencesOf(await persona()).filter((s) => RL.mandatory.test(s)), [])
-  })
-  test(name('RELAY-PERSONA-EP-03', 'the consultant never decides a high-risk matter: Fishball brings its advice to the owner with ask_user, and only the owner\'s card approval counts'), async () => {
-    const rule = matchingRules(await persona(), RL.consultant).split('\n').filter((l) => RL.highRisk.test(l)).join('\n')
-    assert.ok(rule, 'no line speaks of the consultant and high risk')
-    expectWords(rule, [RL.neverDecides, RL.ownerOnly, /\bask_user\b/, /\badvice\b/i])
+  test(name('RELAY-PERSONA-EP-03', 'business decisions go to the owner with a Fishball ask_user card'), async () => {
+    const rule = await decisionRule()
+    assert.ok(rule, 'no persona line states the decision rule for engineering and business decisions')
+    expectWords(rule, RL.owner)
   })
 }

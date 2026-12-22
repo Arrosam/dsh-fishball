@@ -10,7 +10,6 @@ This is the Fishball component’s documentation index. See the [monorepo README
 | fishball-ui | `packages/core/ui` | [README](<../packages/core/ui/README.md>) | [tests](<../packages/core/ui/tests/README.md>) |
 | fishball-heartbeat | `amenities/heartbeat` | [README](<../../amenities/heartbeat/README.md>) | [tests](<../../amenities/heartbeat/tests/README.md>) |
 | fishball-taskboard | `amenities/taskboard` | [README](<../../amenities/taskboard/README.md>) | [tests](<../../amenities/taskboard/tests/README.md>) |
-| fishball-consultant | `amenities/consultant` | [README](<../../amenities/consultant/README.md>) | [tests](<../../amenities/consultant/tests/README.md>) |
 | fishball-shared | `packages/shared` | [README](<../packages/shared/README.md>) | [tests](<../packages/shared/tests/README.md>) |
 | fishball-test-helpers | `packages/test-helpers` | [README](<../packages/test-helpers/README.md>) | its own `tests/` |
 | fishball-integration-core-ui | `packages/integration-core-ui` | [README](<../packages/integration-core-ui/README.md>) | its own `tests/` (release only) |

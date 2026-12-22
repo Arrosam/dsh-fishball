@@ -248,6 +248,8 @@ async function fresh() {
   await W.h.call('clearLog')
 }
 const expectedNames = (keys, raws = WORK_TOOLS) => keys.flatMap((key) => raws.map((raw) => nameOf(key, raw)))
+/** The start's model name on every connected target (C1: never offered to main). */
+const startNames = () => Object.keys(W.views).map((key) => nameOf(key, RAW.start))
 async function waitNames(sessionId, wanted) {
   let have = []
   await until(async () => { have = await W.h.call('toolNames', { sessionId }); return wanted.every((n) => have.includes(n)) }, W01.budget.toolsMs, W01.budget.pollMs)
@@ -274,7 +276,9 @@ test('W01-MOUNT-EP-01 offered set (updated, W03 R4): A, B and U are each offered
     const offered = now.filter((n) => !m.before.includes(n))
     assert.deepEqual([...offered].sort(), [...wanted].sort(), who + ': the mounted tools are exactly the six of each current target')
     for (const key of ['x', 'y']) for (const raw of W01.withheld) assert.equal(now.includes(nameOf(key, raw)), false, who + ': ' + raw + ' of ' + key + ' is not offered')
-    for (const n of wanted) assert.ok(W.mainBefore.includes(n), who + ': ' + n + ' is the name main\'s scope gets for that tool')
+    // C1 (the owner, 2026-12-20): main cannot start sessions, so main is offered every task tool's name but the start's;
+    // the start keeps the same target-qualified name (nameOf: the name main's scope would get).
+    for (const n of wanted) assert.equal(W.mainBefore.includes(n), !startNames().includes(n), who + ': ' + n + (startNames().includes(n) ? ' is not offered to main (C1)' : ' is the name main\'s scope gets for that tool'))
   }
 })
 
@@ -308,7 +312,7 @@ test('W01-MOUNT-ST-01 future target, unlisted tools (updated, W03 R4): P connect
   assert.deepEqual([...offered].sort(), [...expectedNames(['x', 'y'], TASK_TOOLS), ...wanted].sort(), 'A: X\'s and Y\'s six and P\'s listed four (its two work tools and the two answer tools)')
   for (const raw of [RAW.read, RAW.stop]) assert.equal(now.includes(nameOf('p', raw)), false, raw + ' of P is not listed, so not offered')
   const main = names(await W.h.call('managerTools'))
-  for (const n of wanted) assert.ok(main.includes(n), 'main offers ' + n)
+  for (const n of wanted) assert.equal(main.includes(n), !startNames().includes(n), (startNames().includes(n) ? 'main is not offered ' : 'main offers ') + n + ' (C1: main cannot start sessions)')
   for (const raw of [RAW.read, RAW.stop]) assert.equal(main.includes(nameOf('p', raw)), false, 'main does not offer ' + raw + ' of P either')
 })
 

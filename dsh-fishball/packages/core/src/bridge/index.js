@@ -58,7 +58,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MARKER, MISUSE, PROJECT, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
+import { CODE, FACADE, LOG, MAIN_SCOPE, MARKER, MISUSE, PROJECT, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 import { withProperties, withRequired } from '../tool-schema.js'
@@ -520,19 +520,17 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * A Project scope's call (`PROJECT`, `mountProject`; owner, 2026-12-21), in this order; the first refusal ends it and
    * nothing is sent before it:
    * 1. the calling Agent's Project now (`projectOf(exec)`, core's wiring) → `notProject` without one;
-   * 2. a discovery listing (`PROJECT.discovery`) names no task and is sent now. Any other call needs `taskId`, and the
+   * 2. the call needs `taskId`, and the
    *    held port's `taskProjectId` must name exactly that Project → `notInProject` (another Project's, Default's, an
    *    unknown or a moved-away task alike), so a foreign task is refused before the port's own check or any connector call;
-   * 3. a start: `startTask`; the list: `listProject`; any other follow-up: `workTask`. Each hands the Project to the
-   *    port, which re-checks the task against it inside its check, attach write and binding read, so a task moved away
-   *    between steps 2 and 3 is still refused.
+   * 3. the list: `listProject`; stop and release: `workTask`. Each hands the Project to the port, which re-checks the
+   *    task against it inside its binding read, so a task moved away between steps 2 and 3 is still refused.
    * The identity is core's reading of the caller, never an argument: `projectOf` sees only DSH's execution.
    */
   async function projectTask(name, args, exec, projectOf) {
     let projectId
     try { projectId = projectOf(exec) } catch (error) { logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error)) }
     if (typeof projectId !== 'string' || projectId === '') return projectRefusal(PROJECT.refusal.notProject)
-    if (PROJECT.discovery.includes(name)) return call(name, args, exec)
     const { refused, port, task } = taskRequest(args, isProjectPort, projectId)
     if (refused !== undefined) return refused
     let owner
@@ -541,7 +539,6 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       return refusal(CODE.failed, { message: TEXT.notSent })
     }
     if (owner !== projectId) return projectRefusal(PROJECT.refusal.notInProject)
-    if (TASK.tools.includes(name)) return call(name, args, exec, baseCaller, projectId)
     if (name === PROJECT.list) return listProject(name, args, exec, projectId)
     return workTask(name, args, exec, projectId)
   }
@@ -618,29 +615,49 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   function workDefinitionOf(entry) {
     const definition = definitionOf(entry)
     if (TASK.tools.includes(entry.name)) return definition
+    // A listing names the caller's own task to core's guard only; it concerns no worker, so the board is not asked.
+    if (WORK.discovery.includes(entry.name)) return { ...definition, execute: (args, exec) => call(entry.name, withoutTaskArguments(args), exec) }
     return { ...definition, parameters: withTaskArguments(definition.parameters), execute: (args, exec) => workTask(entry.name, args, exec) }
   }
 
   /**
+   * Main's definition: an order to a session (`MAIN_SCOPE.orders`) is refused, nothing sent, while the board says a task
+   * holds that session on this target epoch. An owner that cannot be read refuses too: an order cannot be taken back.
+   */
+  function mainDefinitionOf(entry) {
+    const definition = definitionOf(entry)
+    if (!MAIN_SCOPE.orders.includes(entry.name)) return definition
+    return { ...definition, async execute(args, exec) {
+      const port = taskPort(isOwnerPort)
+      let owner = null
+      try {
+        owner = port?.workOwner({ targetId: target?.targetId, endpointEpoch: target?.endpointEpoch, sessionId: args?.[FACADE.sessionArgument] }) ?? null
+      } catch (error) {
+        logger?.warn(LOG.portFailed, LOG.portOwner, codeOf(error))
+        return refusal(CODE.failed, { message: TEXT.notSent })
+      }
+      return owner === null ? call(entry.name, args, exec) : refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+    } }
+  }
+
+  /**
    * A Project scope's definition of a `PROJECT.offered` tool: every call runs `projectTask` for the caller `projectOf`
-   * reads. The starts keep their declared task arguments, a discovery listing its own (it names no task), the list
-   * declares only `taskId` (it has no step), and a follow-up declares the task arguments as in a task scope. Replacing `execute` is sound only while no offered tool is
+   * reads. The list declares only `taskId` (it has no step), and a follow-up declares the task arguments as in a task scope. Replacing `execute` is sound only while no offered tool is
    * an image tool (`FACADE.imageTools`), as for `workDefinitionOf`.
    */
   function projectDefinitionOf(entry, projectOf) {
     const definition = definitionOf(entry)
-    const parameters = TASK.tools.includes(entry.name) || PROJECT.discovery.includes(entry.name) ? definition.parameters
-      : entry.name === PROJECT.list ? withTaskIdArgument(definition.parameters) : withTaskArguments(definition.parameters)
+    const parameters = entry.name === PROJECT.list ? withTaskIdArgument(definition.parameters) : withTaskArguments(definition.parameters)
     return { ...definition, parameters, execute: (args, exec) => projectTask(entry.name, args, exec, projectOf) }
   }
 
   /**
    * What one mount offers: `offers(entry)`, whether a listed tool is offered there, and `define(entry)`, its DSH
-   * definition. Main's scope gets every offered tool; a task scope only its work tools (`mountWork`); a Project scope
+   * definition. Main's scope gets every offered tool but a session start (`MAIN_SCOPE`, `mainDefinitionOf`); a task scope only its work tools (`mountWork`); a Project scope
    * only its Project work tools (`projectKind`, one per mount since it carries that mount's `projectOf`).
    */
   const MOUNT_KIND = Object.freeze({
-    main: Object.freeze({ offers: () => true, define: definitionOf }),
+    main: Object.freeze({ offers: (entry) => !MAIN_SCOPE.withheld.includes(entry.name), define: mainDefinitionOf }),
     work: Object.freeze({ offers: (entry) => WORK.offered.includes(entry.name), define: workDefinitionOf }),
   })
   const projectKind = (projectOf) => Object.freeze({

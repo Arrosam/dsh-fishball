@@ -14,8 +14,8 @@ It runs with dead proxies and registry and no user npm config, because the pack 
   tarball manifest and contents: no links, no junk, `bundled/` holding exactly the
   `fishball-core` tarball byte for byte, and npm's own file list. It
   covers `--check` state transitions on a copy, `PLAT-EP-07 row 5` (bundled library copies,
-  including heartbeat, taskboard and consultant inside core; fishball-board was removed on
-  2026-11-30, the fishball-amenities umbrella on 2026-12-05), and an offline
+  including heartbeat and taskboard inside core; fishball-board was removed on
+  2026-11-30, the fishball-amenities umbrella on 2026-12-05, fishball-consultant on 2026-12-22), and an offline
   `dsh plugin add` of the tarball with each SDK's CLI.
 - `tests/placement-install.test.mjs` (`PINST-*`, `RFI-F02`): the packed instance, unpacked,
   places `fishball-core` from the bundled tarball while the registry

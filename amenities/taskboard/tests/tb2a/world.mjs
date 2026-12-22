@@ -134,21 +134,22 @@ async function waitFor(predicate, label, timeoutMs = 4000) {
 }
 
 /**
- * Boot the row over a fake host and fake core. Exposes:
+ * Boot the row over a fake host and fake core (`extend(instance, state)` answers the instance to publish, with a case's
+ * own core members). Exposes:
  *  - doc(), revision(), writes (domain snapshots), warnings
  *  - core.calls: projectSessions/taskSessions/bridge/queue records
  *  - mainInfo/projectInfo(projectId): registered tools, prompt sections/contexts
  *  - callMain/callProject: execute registered tools as the setup agent with a host exec
  *  - planEnsure/planTaskEnsure/planMessage, archiveProject, runningProject, addTarget/listSession
  */
-export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true } } = {}) {
+export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true }, extend = (base) => base } = {}) {
   const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
   const state = {
     doc: { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
     writes: [], warnings: [], callSeq: 0,
     mainSessionId,
     mainSetups: [], taskSetups: [], projectSetups: [],
-    registeredPorts: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
+    routes: new Map(), registeredPorts: [], intercepts: [], mainWakes: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
     targets: clone(targets), listed: new Map(),
     projectCalls: { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [], message: [] },
     taskCalls: { reserve: [], ensure: [], create: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
@@ -171,18 +172,19 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     },
   }
   const core = { state, mainAgent }
-  const instance = {
+  const base = {
     apiVersion: FISHBALL_HOST.apiVersion,
     manager: {
       sessionId: () => state.mainSessionId,
-      enqueueWake: async () => {},
+      enqueueWake: async (input) => { state.mainWakes.push(clone(input)) },
       onTurnEnd: (fn) => { state.listeners.turnEnd.push(fn); return () => {} },
       ownerInputBlocks: async (_session, turn) => { state.ownerInputCalls.push({ turn }); return clone(state.ownerWordsByTurn[turn] ?? []) },
       registerSetup: (pluginId, fn) => { state.mainSetups.push({ pluginId, fn }); return () => {} },
       registerTaskSetup: (pluginId, fn) => { state.taskSetups.push({ pluginId, fn }); return () => {} },
       registerProjectSetup: (pluginId, fn) => { state.projectSetups.push({ pluginId, fn }); return () => {} },
     },
-    events: { intercept: () => () => {}, observeTurnFinished: () => () => {} },
+    // Recorded so a row can offer an event to the board's interceptor as core would (PS1-WORKER B4); never answered here.
+    events: { intercept: (registration, handler) => { state.intercepts.push({ registration, handler }); return () => {} }, observeTurnFinished: () => () => {} },
     boardQueue: {
       open: async () => QUEUE_PORTS,
       setSource: (view) => { state.queueCalls.setSource.push(view) },
@@ -295,12 +297,13 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     }),
     page: { register: (topic, spec) => { state.page = { topic, spec }; return () => {} } },
   }
+  const instance = extend(base, state)
   const listeners = []
   const effects = []
   const ctx = {
     logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
     storage: { domain: { open: async () => domain } },
-    connection: { fetch: { register: () => () => {} } },
+    connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
     get: (name) => (name === FISHBALL_HOST.service ? instance : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
@@ -353,6 +356,14 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       if (!setup) return undefined
       w._mainInfo = await w.runSetup(setup, mainAgent, { role: 'main', sessionId: mainAgent.id })
       return w._mainInfo
+    },
+    /** The own tools of `taskId`'s task Session, as every registered task setup mounts them. */
+    async taskInfo(taskId, sessionId) {
+      const agent = { id: sessionId, session: { id: sessionId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => state.toolEvents } }
+      const identity = { role: 'task', sessionId, taskId }
+      const info = fakeScope(agent)
+      for (const setup of state.taskSetups) await setup.fn(info.scope, agent, identity)
+      return { ...info, agent, identity }
     },
     async projectInfo(projectId, { identity, agent } = {}) {
       const project = state.doc.projects.find((item) => item.id === projectId)

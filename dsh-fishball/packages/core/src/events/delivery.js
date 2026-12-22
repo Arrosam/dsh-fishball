@@ -31,7 +31,9 @@
  * queue write, a replay, a recovery or a later binding change re-queues it under the same owner (the queue's
  * identity includes the lane), never a second copy elsewhere. A record queued on main's lane before owners were
  * decided (no owner in the ledger) and now routed to a task has that main item withdrawn by the `enqueueForTask`
- * port (main/index.js), and `inLane` keeps it from showing meanwhile. An owner that cannot be read yet (the board
+ * port (main/index.js), and `inLane` keeps it from showing meanwhile. PS1-WORKER: a record whose task has no Session of its
+ * own is owned with its task's Project (recipients.js `ownerOfWork`) and queued on that Project's lane
+ * (`enqueueForProject`, stamped with the Project and task; p_default's lane is main's), never on main's for another Project. An owner that cannot be read yet (the board
  * is starting and has no port yet) is not guessed: the record waits in `unpublished` until `republish` or the
  * next record.
  *
@@ -58,7 +60,7 @@
 import { REASON, STATE, TEXT } from '../../contracts/constants.js'
 import { LOG, WORK_ROUTE } from './constants.js'
 import { codeOf } from './diagnostics.js'
-import { CONNECTOR_WAKE, taskOwnerOf, wakes, wakeInputOf } from './wake.js'
+import { CONNECTOR_WAKE, laneKindOf, laneTaskOf, projectOwnerOf, taskOwnerOf, wakes, wakeInputOf } from './wake.js'
 
 const OUTCOME = CONNECTOR_WAKE.outcome
 /**
@@ -78,6 +80,7 @@ export function requestKeyOf(record) {
     ? JSON.stringify([record.event.source.targetId, record.event.source.endpointEpoch, record.event.sourceSessionId, request]) : undefined
 }
 const revisionOf = (record) => record.event.offer.revision
+
 const textBlock = (text) => [{ type: TEXT.blockType, text }]
 
 /**
@@ -88,6 +91,8 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  *   the occurrence is durably recorded on main's lane (an idempotent replay included).
  * @param options.enqueueForTask - `(taskId, CoreWakeInput) => Promise<void>`: the same on that task's own lane
  *   (wake-queue/recipients.js); rejects when the task has no Session to address.
+ * @param options.enqueueForProject - `(projectId, CoreWakeInput, taskId) => Promise<void>`: the same on that Project's
+ *   lane, stamped `{projectId, taskId}` (PS1-WORKER); rejects while that lane cannot be addressed.
  * @param options.ownerOf - `(event) => TaskWorkOwner | null`: the task owning the event's worker now, or null
  *   for main (no worker, an unbound one, or a task without its own Session); throws when it cannot be told yet.
  * @param options.present - `(event) => ContentBlock[]`: the model-facing framing of one event (the
@@ -95,7 +100,7 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  * @param options.live - `(source) => boolean`: whether an event's target epoch is current.
  * @param options.logger - `{info, warn}` background log; never given payloads.
  */
-export function createDelivery({ ledger, enqueueWake, enqueueForTask, present, ownerOf = () => null, live = () => true, logger }) {
+export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, live = () => true, logger }) {
   /**
    * Keys this run enqueued (or is enqueuing) and not settled for good, so one record is published
    * once even when the interception's recovery moves it here before `recover` reads the ledger.
@@ -216,8 +221,9 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, present, o
       const record = await withOwner(key)
       if (!routed(record)) return true
       const taskId = taskOwnerOf(record)
+      const projectId = projectOwnerOf(record)
       const input = wakeInputOf(record)
-      await (taskId === undefined ? enqueueWake(input) : enqueueForTask(taskId, input))
+      await (taskId === undefined ? enqueueWake(input) : projectId === undefined ? enqueueForTask(taskId, input) : enqueueForProject(projectId, input, taskId))
       return true
     } catch (error) {
       logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error))
@@ -276,9 +282,11 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, present, o
    * task's lane is the queue's (each lane takes only its own records, and a task's lane was addressed by that task);
    * this keeps a record's content out of main's lane once it is a task's, and out of every task's lane while it is
    * main's, even if a reference and its record ever disagreed (a pre-W03 main item of a record now routed to a task).
+   * PS1-WORKER: a record routed to a Project shows only in a Project lane (`laneKindOf`); one routed to Default
+   * Project shows on main's lane, naming no task like any main item (`laneTaskOf`).
    */
   const inLane = (record, ref, target) => target === undefined
-    || (ref[WORK_ROUTE.taskRef] === taskOwnerOf(record) && (taskOwnerOf(record) === undefined) === (target.sessionId === undefined))
+    || (ref[WORK_ROUTE.taskRef] === laneTaskOf(record) && laneKindOf(record) === target.kind)
 
   /**
    * Durable facts only (the ledger and the target epochs), never this run's memory but the

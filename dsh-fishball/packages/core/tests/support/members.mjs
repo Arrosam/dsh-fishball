@@ -1,14 +1,13 @@
 /**
  * The packages fishball-core bundles, as one independent expected roster (owner decision 2026-12-05:
- * the fishball-amenities umbrella is deleted; core depends on and bundles fishball-heartbeat,
- * fishball-taskboard and fishball-consultant, and its own cordis.patch.yml inserts their rows with
+ * the fishball-amenities umbrella is deleted; core depends on and bundles fishball-heartbeat
+ * and fishball-taskboard, and its own cordis.patch.yml inserts their rows with
  * unchanged ids). Each member and the library fishball-shared is found BY NAME as Node resolves its
  * published package.json from here (they are core's dependencies); core itself is this folder's package.
  *
  * The roster is written from the requirements, never read from a manifest or patch, so a wrong patch
- * cannot also become its own oracle. Every member passes the same contracts; the consultant differs
- * only in the rows its patch inserts (ConsultantContract.expectedRows). Shared by the members and the
- * icons areas.
+ * cannot also become its own oracle. Every member passes the same contracts. Shared by the members and the icons areas.
+ * fishball-consultant was removed (the owner, 2026-12-22, PS1-ADVISOR), so core no longer carries it.
  */
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -58,25 +57,10 @@ export class MemberContract extends PackageContract {
   expectedRows() { return [{ ...this.ownRow(), config: NO_NESTED_ROWS }] }
 }
 
-/**
- * The consultant's patch also inserts its own agent preset (the lead's requirement, 2026-11-29):
- * consultant_ask selects it by config.id, and its only plugin is the advisor (no tool plugins).
- */
-export class ConsultantContract extends MemberContract {
-  static PRESET = Object.freeze({
-    id: 'preset-fishball-consultant',
-    name: '@deepseek-ai/dsh-agent-preset',
-    config: Object.freeze({ id: 'fishball-consultant', plugins: Object.freeze([Object.freeze({ id: 'fishball-consultant-advisor', name: 'fishball-consultant/advisor' })]) }),
-  })
-
-  expectedRows() { return [...super.expectedRows(), ConsultantContract.PRESET] }
-}
-
 /** Every member has browser code now (fishball-heartbeat got its own settings client, 2026-12-05). */
 export const MEMBERS = Object.freeze([
   new MemberContract('fishball-heartbeat', { browser: true }),
   new MemberContract('fishball-taskboard', { browser: true }),
-  new ConsultantContract('fishball-consultant', { browser: true }),
 ])
 
 /** The host: fishball-core (its own settings page is browser code). */
@@ -85,8 +69,8 @@ export const CORE = new PackageContract('fishball-core', { browser: true, own: t
 export const LIBRARY = new PackageContract('fishball-shared')
 /** Core's own MCP client, pinned and bundled beside the members (unchanged by the 2026-12-05 decision). */
 export const MCP_CLIENT = Object.freeze({ name: '@modelcontextprotocol/client', version: '2.4.0' })
-/** The deleted umbrella package, never one of core's packages (2026-12-05). */
-export const NOT_CARRIED = Object.freeze(['fishball-amenities'])
+/** The deleted umbrella package (2026-12-05) and the removed consultant (2026-12-22), never core's packages. */
+export const NOT_CARRIED = Object.freeze(['fishball-amenities', 'fishball-consultant'])
 
 /**
  * `actual` cut down to the keys `want` names, recursively (arrays item by item; extra items kept

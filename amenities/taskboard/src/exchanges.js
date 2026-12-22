@@ -1,0 +1,144 @@
+/**
+ * The manager ↔ Task session exchange (PS1-WORKER; approved PS1-ADVISOR report, 2026-12-22). A Project manages its tasks
+ * and a task's own Session leads the engineering, so they talk through the card, never through a worker or a transcript.
+ * `task.exchanges` holds durable entries (constants/exchanges.js):
+ * - `message`: the manager's words to the Task;
+ * - `request`: the Task's question to its manager. `open` until the manager answers it (`answered`, `answer.by` project:
+ *   never the owner's words, never proof of a high-risk approval) or escalates it (`escalated`: the waiting unit is
+ *   blocked on ONE projected owner question, `block.escalates`, whose answer settles the request, blocks.js).
+ * An open request is addressed to the task's manager NOW (`managerAddress`), so a move hands it to the new manager.
+ * Pure over the document: service.js runs these inside the board write, board-context.js inside derive and settle.
+ */
+import { EXCHANGE_BY, EXCHANGE_KIND, EXCHANGE_LIMIT, EXCHANGE_STATE, EXCHANGE_TEXT } from './constants/exchanges.js'
+import { ID } from './constants/persistence.js'
+import { ACTIVITY } from './constants/presentation.js'
+import { FACT_RECIPIENT, SCHEDULE } from './constants/scheduling.js'
+import { isClosed, STATUS } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
+import { checkNoOwnerQuestion, HOOK, normalizeBlock } from './blocks.js'
+import { nonblank, refusal, taskText } from './input.js'
+import {
+  hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, withActivity, withExchange, withNotice, withTask, withTasks,
+} from './tasks.js'
+
+const isOpen = (item) => item.kind === EXCHANGE_KIND.request && item.state === EXCHANGE_STATE.open
+/** The open Task→manager requests of `task` (a closed task has none). */
+export const openRequests = (task) => (isClosed(task) ? [] : (task.exchanges ?? []).filter(isOpen))
+/**
+ * Whether `unit` (the task, or one of its steps) waits for the manager: the Task is not nudged about its ongoing work
+ * meanwhile. A lifted block or a fired watch is news, not a nudge, so it is still told (the owner's answer above all).
+ */
+export const awaitsManager = (task, unit) => unit.status === STATUS.inProgress && openRequests(task).some((item) => item.stepId === undefined || item.stepId === unit.id)
+/** Whether `exchangeId` may still be handed over: a message or answer while its task is open, a request while it is unanswered. */
+export const exchangeCurrent = (task, exchangeId, toManager) => !isClosed(task)
+  && (task.exchanges ?? []).some((item) => item.id === exchangeId && (!toManager || isOpen(item)))
+
+/** Every open request and the newest settled entries, so a card never grows without bound. */
+function kept(entries) {
+  const settled = new Set(entries.filter((item) => !isOpen(item)).slice(-EXCHANGE_LIMIT.settled))
+  return entries.filter((item) => isOpen(item) || settled.has(item))
+}
+const added = (doc, task, entry, line, at) => withActivity(
+  withTask(doc, task, { ...task, exchanges: kept([...(task.exchanges ?? []), entry]) }), task.id, ACTIVITY.exchange, line, at)
+
+const noticeOf = (...parts) => SCHEDULE.notice.exchange + parts.join(SCHEDULE.notice.separator)
+/** One exchange text handed to the Task's own Session alone, as a requirement addition is. */
+const toTask = (doc, task, exchangeId, noticeId, text) => withNotice(doc, {
+  noticeId, taskIds: [task.id], exchangeId, text, wake: true, recipient: FACT_RECIPIENT.task,
+})
+/** One telling of open request `item` to the task's manager now; `key` makes the telling its own occurrence. */
+export const requestFact = (task, item, ...key) => ({
+  noticeId: noticeOf(item.id, ...key), taskIds: [task.id], exchangeId: item.id, wake: true, text: EXCHANGE_TEXT.request(task, item), ...managerAddress(task),
+})
+
+/**
+ * How often a request was handed to its manager (`count`) and whether one telling is still queued (`pending`), for the
+ * Project it was last addressed to: at most EXCHANGE_LIMIT.tells, then it only stands in that manager's live view.
+ */
+const firstTelling = (task) => ({ count: 0, pending: true, projectId: task.project_id })
+
+/** An exchange needs an open task led by its own Session; a manager's refusal says how to start one. */
+function checkLed(task) {
+  if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
+  if (!hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId', undefined, { hint: EXCHANGE_TEXT.startFirst })
+}
+const textOf = (value, field) => taskText(value, EXCHANGE_LIMIT.chars, field)
+
+/** The manager's message to the Task: kept on the card and delivered to its Session. */
+export function sendMessage(doc, task, { text }, at, newId) {
+  checkLed(task)
+  const entry = { id: newId(ID.exchange), kind: EXCHANGE_KIND.message, text: textOf(text, 'text'), at, projectId: task.project_id }
+  const next = added(doc, task, entry, EXCHANGE_TEXT.activity.message, at)
+  return { doc: toTask(next, task, entry.id, noticeOf(entry.id), EXCHANGE_TEXT.message(entry.text)), exchange: entry }
+}
+
+/** The Task's question to its manager; `stepId` names the one running step that waits for it, if not the whole task. */
+export function askManager(doc, task, { question, stepId }, at, newId) {
+  checkLed(task)
+  if (stepId !== undefined && (!nonblank(stepId) || stepId === task.id || unitOf(task, stepId) === undefined)) throw refusal(CODE.stepNotFound, 'stepId')
+  if (openRequests(task).length >= EXCHANGE_LIMIT.open) throw refusal(CODE.limitReached, 'question')
+  const entry = {
+    id: newId(ID.exchange), kind: EXCHANGE_KIND.request, state: EXCHANGE_STATE.open, text: textOf(question, 'question'), at,
+    ...(stepId === undefined ? {} : { stepId }), told: firstTelling(task),
+  }
+  return { doc: withNotice(added(doc, task, entry, EXCHANGE_TEXT.activity.request(entry.id), at), requestFact(task, entry)), exchange: entry }
+}
+
+function openRequest(task, requestId) {
+  checkLed(task)
+  const item = (task.exchanges ?? []).find((entry) => entry.id === requestId && entry.kind === EXCHANGE_KIND.request)
+  if (item === undefined) throw refusal(CODE.requestNotFound, 'requestId')
+  if (!isOpen(item)) throw refusal(CODE.requestSettled, 'requestId')
+  return item
+}
+
+/** The manager answers within its authority; the Task is told whose answer it is. */
+export function answerRequest(doc, task, { requestId, text }, at) {
+  const item = openRequest(task, requestId)
+  const answer = { by: EXCHANGE_BY.project, projectId: task.project_id, text: textOf(text, 'text'), at }
+  const settled = withExchange(doc, task.id, item.id, { state: EXCHANGE_STATE.answered, answer })
+  const next = withActivity(settled, task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.answered(item.id), at)
+  return { doc: toTask(next, task, item.id, noticeOf(item.id, EXCHANGE_STATE.answered), EXCHANGE_TEXT.answer(item, answer.text)) }
+}
+
+/**
+ * The manager hands an open request to the owner: the waiting unit (the task, or the request's step) is blocked on one
+ * projected owner question in this write. Unlike a hand-set block it is taken while the Task's workers run, and running
+ * work does not lift it (rules.js forcedInProgress): only what depends on the decision waits. The owner's answer goes to
+ * the Task directly through the block's own unlock, and settles the request with it.
+ */
+export function escalateRequest(doc, task, { requestId, reason, ownerQuestion }, at, newId) {
+  const item = openRequest(task, requestId)
+  if (item.stepId === undefined && runsProcedure(task)) throw refusal(CODE.stepRequired, 'requestId', undefined, { hint: EXCHANGE_TEXT.stepNeeded })
+  const unit = unitOf(task, item.stepId)
+  if (unit === undefined) throw refusal(CODE.stepNotOpen, 'requestId')
+  if (unit.status !== STATUS.inProgress && unit.status !== STATUS.blocked) throw refusal(CODE.notAllowed, 'taskId')
+  checkNoOwnerQuestion(unit)
+  const block = { ...normalizeBlock(doc, task, { reason, hook: { kind: HOOK.feedback, question: ownerQuestion } }, at, newId), escalates: item.id }
+  const marked = withExchange(doc, task.id, item.id, { state: EXCHANGE_STATE.escalated, escalatedAt: at, blockId: block.id })
+  const current = marked.tasks.find((candidate) => candidate.id === task.id)
+  const target = unitOf(current, unit.id)
+  const written = withTask(marked, current, revisedUnit(current, target, { status: STATUS.blocked, block }, at, unit.status !== STATUS.blocked))
+  const next = settleProcedure(withTasks(marked, written.tasks, { at }), task.id, at)
+  return { doc: withActivity(next, task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.escalated(item.id), at), blockId: block.id }
+}
+
+/**
+ * After `task` moved: each open request is told to its new manager (the old lane's copy is obsolete by its stamp). A
+ * repeated call for the same move changes nothing.
+ */
+export const readdressRequests = (doc, task) => openRequests(task).filter((item) => item.told.projectId !== task.project_id).reduce((next, item) => withNotice(
+  withExchange(next, task.id, item.id, { told: firstTelling(task) }), requestFact(task, item, task.project_id, task.version)), doc)
+
+/** One telling left the queue: `admitted` counts it as handed to the manager. */
+export function settleTelling(doc, taskId, exchangeId, admitted) {
+  const item = doc.tasks.find((task) => task.id === taskId)?.exchanges?.find((entry) => entry.id === exchangeId)
+  if (item?.told?.pending !== true) return doc
+  return withExchange(doc, taskId, exchangeId, { told: { ...item.told, count: item.told.count + (admitted ? 1 : 0), pending: false } })
+}
+
+/** At the manager's completed turn end `key`: each still open request that turn left unanswered is told again, within the cap. */
+export const retoldRequests = (doc, task, key) => openRequests(task)
+  .filter(({ told }) => !told.pending && told.count < EXCHANGE_LIMIT.tells)
+  .reduce((next, item) => withNotice(
+    withExchange(next, task.id, item.id, { told: { ...item.told, pending: true } }), requestFact(task, item, key)), doc)

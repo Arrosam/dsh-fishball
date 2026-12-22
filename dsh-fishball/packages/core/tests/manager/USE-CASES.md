@@ -39,7 +39,7 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | MGR-SET-ST-02 | ST across restart | POST then GET in B | the same id |
 | MGR-SET-EP-01 | EP | `agentPresets.presetForSession` (0.2.2-rc.1 only) | effective preset `fishball` (recorded, else the default) |
 | MGR-SET-EP-01b | EP | `agentPresets.defaultId` | `fishball` |
-| MGR-SET-EP-02 | EP | manager request tools minus core's own | exactly read, read_image, working_directory, ask_user_question (the user, 2026-11-18: "用DSH自带的提问工具"), plus the bundled fishball-consultant's consultant_ask (packaging-bundle) |
+| MGR-SET-EP-02 | EP | manager request tools minus core's own | exactly read, read_image, working_directory, ask_user_question (the user, 2026-11-18: "用DSH自带的提问工具") (fishball-consultant's consultant_ask was removed, the owner 2026-12-22) |
 | MGR-SET-EP-03 | EP | manager system prompt | has session_message, approval_answer; none of message_session, answer_approval, list_plugins, watch_session |
 | WD-PERSONA-EP-02 | EP (Watchdog removed, owner 2026-12-21/22, PS1-ADVISOR) | `PERSONA_ROLE` | names no Watchdog and none of watchdog_session_start, _brief, _refine, _pause, _resume |
 | WD-PERSONA-DT-02 | EP | `PERSONA_ROLE` | session_start guidance stays; no sentence forbids session_start |
@@ -55,10 +55,10 @@ One scenario per SDK, two boots of one home under the repo's TEST_HOMES (os.tmpd
 | CLR-SVC-ST-03 | ST (late setup) | register during archive after the record moves | no mount on the retired agent; one on the fresh agent |
 | CLR-SVC-ST-04 | ST (attachment) | private clear during an authenticated ensure's workspace attach | ensure finishes while current; fresh public and recorded ids agree after clear |
 | RELAY-PERSONA-EP-01 | EP (role, the owner 2026-12-06) | `PERSONA_ROLE` | the "relay" line(s): only, manage, messages, owner/user, sessions, tasks, simple/low-risk approvals, allowance; one sentence denies analysis, research, design and judgement; that work delegated to a session |
-| RELAY-PERSONA-DT-01 / 02 | DT (consultant_ask offered / not) | `PERSONA_ROLE` | every consultant_ask line says "offered"/"available"; no sentence makes the consultant mandatory (always / never without it) |
-| RELAY-PERSONA-EP-02 | EP (decision questions) | consultant_ask lines | design, technical, options, trade-offs, approvals, splitting work, policy, plan reviews, high-risk; first/before; untrusted advice in the ask_user card or the decision |
-| RELAY-PERSONA-EP-03 | EP (high risk) | lines naming the consultant and high risk | the consultant never decides; advice to the owner with ask_user; only the owner's card approval counts |
-| WD-PERSONA-SYS-01 | EP (system) | the manager's model request in boot A | names session_start and none of the removed Watchdog tools |
+| RELAY-PERSONA-DT-01 | DT (Consultant removed, the owner 2026-12-22) | `PERSONA_ROLE` | no line names consultant_ask or a consultant |
+| RELAY-PERSONA-EP-02 | EP (engineering decisions) | the decision rule line | aligned with the responsible Task, the task session that owns the work |
+| RELAY-PERSONA-EP-03 | EP (business decisions) | the decision rule line | to the owner with a Fishball ask_user card |
+| WD-PERSONA-SYS-01 | EP (system) | the manager's model request in boot A | carries main's no-start line naming session_start, and none of the removed Watchdog tools (PS1-ADVISOR) |
 | MGR-ID-EP-01 | BVA (first start) | profile/home `cordis.patch.yml` and DSH's settings document before vs after A's start | unchanged; no `identity.id` in the user layer |
 | MGR-ID-EP-02 | EP | Connect POST with a fake loopback target + CIMD URL | approval URL `agent_id` matches `^fb-[a-z2-7]{16}$`; still not in settings |
 | MGR-ID-ST-01 | ST across restart | Connect in B | the same id |

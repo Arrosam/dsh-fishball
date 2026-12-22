@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
-import { BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, MEMBER_PACKAGES, OVERLAY, RETIRED_BOARD, RETIRED_COPIES, SET } from './constants.mjs'
+import { BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, MEMBER_PACKAGES, OVERLAY, RETIRED_BOARD, RETIRED_CONSULTANT, RETIRED_COPIES, SET } from './constants.mjs'
 import {
   LIVE, LIVE_PACKAGES, MODULES, VENDOR, assertDefaultPlacement, assertLiveResolution, declareDependencies, declareUnrelated, filesBelow, linkSpec, liveDependencySpecs,
   liveWorld, packages, writePackageFolder,
@@ -14,26 +14,31 @@ import { childProfile, deleteCopies, fishballBundles, native, placedCopy, profil
 const MEMBER = MEMBER_PACKAGES.at(-1)
 
 /**
- * PLACE-RETIRED: how an earlier instance left fishball-board in the child. Each seed returns the
- * board entries a live start may leave: none for the dangling live link (it must go), the
- * pre-existing copies for the vendored board (live mode only forbids creating new ones). A default
- * (copy) start deletes the copies too, so it leaves none (BOARD_STARTS retiresCopies).
+ * PLACE-RETIRED: how an earlier instance left a retired library (fishball-board; fishball-consultant,
+ * removed 2026-12-22) in the child. Each seed returns the retired entries a live start may leave: none
+ * for the dangling live link (it must go), the pre-existing copies for the vendored copy (live mode only
+ * forbids creating new ones). A default (copy) start deletes the copies too, so it leaves none
+ * (BOARD_STARTS retiresCopies).
  */
-const BOARD_SEEDS = [
-  ['PLACE-RETIRED-01', 'dangling live link', async (world) => {
+const retiredSeeds = (retired, [linkId, copyId]) => [
+  [linkId, 'dangling live link', async (world) => {
     await world.composeLive()
-    const target = path.join(world.liveRepo, ...RETIRED_BOARD.liveFolder)
-    assert.equal(fs.existsSync(target), false, 'the board is absent from the checkout')
-    fs.symlinkSync(target, placedCopy(world.mainHome, RETIRED_BOARD.name, MODULES), 'dir')
-    declareDependencies(world.mainHome, { [RETIRED_BOARD.name]: linkSpec(target) })
+    const target = path.join(world.liveRepo, ...retired.liveFolder)
+    assert.equal(fs.existsSync(target), false, retired.name + ' is absent from the checkout')
+    fs.symlinkSync(target, placedCopy(world.mainHome, retired.name, MODULES), 'dir')
+    declareDependencies(world.mainHome, { [retired.name]: linkSpec(target) })
     return []
   }],
-  ['PLACE-RETIRED-02', 'vendored copy', async (world) => {
+  [copyId, 'vendored copy', async (world) => {
     await world.compose()
-    for (const dir of CHILD.copyDirs) writeBoardCopy(world.mainHome, dir, RETIRED_BOARD.name)
-    declareDependencies(world.mainHome, { [RETIRED_BOARD.name]: CHILD.dependency(RETIRED_BOARD.name) })
-    return CHILD.copyDirs.map((dir) => dir + '/' + RETIRED_BOARD.name)
+    for (const dir of CHILD.copyDirs) writePackageFolder(placedCopy(world.mainHome, retired.name, dir), retired.name, RETIRED_COPIES.content)
+    declareDependencies(world.mainHome, { [retired.name]: CHILD.dependency(retired.name) })
+    return CHILD.copyDirs.map((dir) => dir + '/' + retired.name)
   }],
+]
+const RETIRED_SEEDS = [
+  [RETIRED_BOARD, retiredSeeds(RETIRED_BOARD, ['PLACE-RETIRED-01', 'PLACE-RETIRED-02'])],
+  [RETIRED_CONSULTANT, retiredSeeds(RETIRED_CONSULTANT, ['PLACE-RETIRED-06', 'PLACE-RETIRED-07'])],
 ]
 /** The next start's placement mode, what it must place, and whether it deletes the board's copies (R1, R4). */
 const BOARD_STARTS = [
@@ -195,9 +200,9 @@ eachSdk((sdk) => {
     assert.deepEqual(fishballBundles(mainHome), BUNDLES)
   })
 
-  for (const [id, seedTitle, seed] of BOARD_SEEDS) {
+  for (const [retired, seeds] of RETIRED_SEEDS) for (const [id, seedTitle, seed] of seeds) {
     for (const [startTitle, start, assertPlaced, retiresCopies] of BOARD_STARTS) {
-      caseTest(sdk, id, startTitle, 'ST placed → ' + seedTitle + ' of the removed fishball-board declared → start → restart; EP ' + startTitle + ': both starts succeed, drop the board and place the current set', async (t) => {
+      caseTest(sdk, id, startTitle, 'ST placed → ' + seedTitle + ' of the removed ' + retired.name + ' declared → start → restart; EP ' + startTitle + ': both starts succeed, drop it and place the current set', async (t) => {
         const world = await liveWorld(t, sdk)
         const leftovers = await seed(world)
         declareUnrelated(world.mainHome)
@@ -205,9 +210,9 @@ eachSdk((sdk) => {
           await start(world)
           assertPlaced(world)
           assert.deepEqual(fishballBundles(world.mainHome), BUNDLES, round)
-          const traces = tracesOf(world.mainHome, RETIRED_BOARD.name)
+          const traces = tracesOf(world.mainHome, retired.name)
           const allowed = retiresCopies ? [] : leftovers
-          assert.deepEqual(traces.filter((trace) => !allowed.includes(trace)), [], round + ': fishball-board traces')
+          assert.deepEqual(traces.filter((trace) => !allowed.includes(trace)), [], round + ': ' + retired.name + ' traces')
           assert.equal(profileManifest(world.mainHome).dependencies[LIVE.unrelated], SET.version, round + ': unrelated dependency kept')
           assert.ok(fs.existsSync(path.join(placedCopy(world.mainHome, LIVE.unrelated, MODULES), MANIFEST)), round + ': unrelated package kept')
         }

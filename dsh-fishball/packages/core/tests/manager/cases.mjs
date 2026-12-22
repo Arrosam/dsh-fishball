@@ -18,6 +18,7 @@ import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
 import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, PERSONA_WATCHDOG, RETIRED, ROUTE, TOOLS, WORLD } from './constants.mjs'
+import { personaText, startLine } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
 const isCoreTool = (name) => [TOOLS.ask, TOOLS.withdraw, TOOLS.message, ...TOOLS.ownSchedules].includes(name) || TOOLS.privateSkill.test(name)
@@ -264,7 +265,7 @@ export function registerManagerCases() {
     assert.equal(f.postB.json?.sessionId, f.managerA)
     assert.equal(f.getB.json?.sessionId, f.managerA)
   })
-  test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image with directory context, DSH\'s native ask_user_question, core\'s own and the bundled consultant\'s consultant_ask'), async () => {
+  test(name('MGR-SET-EP-02', 'the manager\'s tools are exactly read, read_image with directory context, DSH\'s native ask_user_question and core\'s own'), async () => {
     const f = await read('managerTurn')
     assertManagerDirectory(f.managerTurn[0])
     const tools = f.managerTurn[0]?.tools ?? []
@@ -280,11 +281,12 @@ export function registerManagerCases() {
     for (const word of PERSONA.absent) assert.equal(system.includes(word), false, word + ' still in the persona')
   })
 
-  // WD-PERSONA (owner decision 2026-12-21/22, PS1-ADVISOR: Watchdog removed): what the manager's model reads; the
-  // persona text rows are persona.mjs.
-  test(name('WD-PERSONA-SYS-01', 'the manager\'s real model request names session_start and none of the removed Watchdog tools'), async () => {
+  // WD-PERSONA as changed by C3 (the owner, 2026-12-20: main cannot start sessions) and Watchdog's removal (owner
+  // decision 2026-12-21/22, PS1-ADVISOR): what the manager's model reads; the persona text rows are persona.mjs.
+  test(name('WD-PERSONA-SYS-01', 'C3: the manager\'s real model request carries main\'s no-start line (naming session_start as absent) and none of the removed Watchdog tools'), async () => {
     const f = await read('managerTurn')
     const system = f.managerTurn.map((r) => r.system).join('\n')
+    assert.ok(system.includes(startLine(await personaText())), 'main\'s no-start line is not in the manager\'s system prompt')
     assert.ok(system.includes(MCP.tools.sessionStart), MCP.tools.sessionStart + ' missing from the manager\'s system prompt')
     assert.deepEqual(PERSONA_WATCHDOG.retiredTools.filter((tool) => system.includes(tool)), [])
   })

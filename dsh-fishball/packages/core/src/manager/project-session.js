@@ -15,7 +15,8 @@
  * built-in compaction. Project sessions stay read-only: unlike a task Session, no per-Session
  * sandbox mode is written here (the deployment default and the root denials both keep it read-only).
  * The Project follows main's effective model through the shared model selection hook; core's
- * composition mounts the task-model follower on the Project role setup, as for tasks.
+ * composition mounts a model follower of its own on the Project role setup (task-model.js), so the
+ * task-session model setting never reaches a Project.
  */
 import path from 'node:path'
 import { PROJECT_SESSION } from '../../contracts/constants.js'

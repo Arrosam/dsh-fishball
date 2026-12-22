@@ -3,7 +3,8 @@
  * client.asks-resources.js loaded through the chunk loader in Node, no DOM and nothing of core runs).
  *
  * Covers:
- * - the resources vocabulary: ASKS_UI.viewerScope constants, ASKS_UI.hook.project, COPY.en/zh.project labels;
+ * - the resources vocabulary: ASKS_UI.viewerScope constants, ASKS_UI.hook.project and the chip's open hook (the chip's
+ *   words are checked on the live deck, ps1-deck-project-chip.test.mjs: since PS1-WORKER it names a Project, never its id);
  * - viewerOf(frame, sessionId) decision table: manager / viewers entry (all, none, subtree, role forms, own projectId
  *   implied, unknown/null) / a Project session resolved from frame.projects (by projectSessionId or sessionId, parent →
  *   child → grandchild, sibling and unrelated subtrees) or frame.projectSessions / task and unknown sessions;
@@ -76,18 +77,15 @@ function expectSubtree(scope, projectId, projectIds, note) {
   assert.deepEqual(sorted(scope.projectIds), sorted(projectIds), note + ': projectIds own + listed/descendants')
 }
 
-caseTest('CUI1-MODEL-RES-01', 'resources vocabulary', 'ASKS_UI.viewerScope carries kind/all/subtree/none/projectId/projectIds; ASKS_UI.hook.project is data-fishball-deck-project; COPY.en/zh.project(projectId) reads Project <id> / 项目 <id>', () => {
-  const { ASKS_UI, COPY } = asksResources()
+caseTest('CUI1-MODEL-RES-01', 'resources vocabulary', 'ASKS_UI.viewerScope carries kind/all/subtree/none/projectId/projectIds; ASKS_UI.hook.project is data-fishball-deck-project and the hooks include data-fishball-deck-project-open (PS1-WORKER: the old "Project <id>" label is gone, the chip names the Project)', () => {
+  const { ASKS_UI } = asksResources()
   const V = ASKS_UI.viewerScope
   assert.ok(V && typeof V === 'object', 'viewerScope constants')
   for (const [key, value] of [['kind', 'kind'], ['all', 'all'], ['subtree', 'subtree'], ['none', 'none'], ['projectId', 'projectId'], ['projectIds', 'projectIds']]) {
     assert.equal(V[key], value, 'viewerScope.' + key)
   }
   assert.equal(ASKS_UI.hook.project, 'data-fishball-deck-project', 'HOOK.project')
-  for (const id of ['p_alpha', 'p_default']) {
-    assert.equal(COPY.en.project(id), 'Project ' + id, 'en project label for ' + id)
-    assert.equal(COPY.zh.project(id), '项目 ' + id, 'zh project label for ' + id)
-  }
+  assert.ok(Object.values(ASKS_UI.hook).includes('data-fishball-deck-project-open'), 'the chip button\'s open hook is a deck hook')
 })
 
 caseTest('CUI1-MODEL-VIEWER-01', 'viewerOf decision table', 'manager → all; viewers all/none/subtree/role forms normalized with own projectId + listed projectIds; unknown/null viewers → none; Project sessions resolve subtree from projects[].projectSessionId / projects[].sessionId / projectSessions with own + all descendants by parent_project_id; viewers entry overrides projects; task/unknown sessions → none', () => {

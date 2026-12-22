@@ -172,7 +172,8 @@ export const TASK = Object.freeze({
  * (PROPOSED wording).
  */
 export const WORK = Object.freeze({
-  offered: Object.freeze(Object.values(TASK_WORK.tools)),
+  offered: Object.freeze([...Object.values(TASK_WORK.tools), ...Object.values(TASK_WORK.discovery)]),
+  discovery: Object.freeze(Object.values(TASK_WORK.discovery)),
   answers: TASK_WORK.answers,
   offerArgument: TASK_WORK.offerArgument,
   text: Object.freeze({
@@ -182,16 +183,27 @@ export const WORK = Object.freeze({
 })
 
 /**
+ * Main's scope (PS1-WORKER; approved PS1-ADVISOR report, 2026-12-22): main manages Default Project's tasks as any Project
+ * manages its own, so it starts no work session (`withheld`) and gives none a task holds an order (`orders`, `text`):
+ * that is the Task Session's. Its other target tools stay for the sessions no task holds. Plugin clients (X12) are not
+ * main's scope and are unchanged.
+ */
+export const MAIN_SCOPE = Object.freeze({
+  withheld: Object.freeze(Object.values(TASK_START.tools)),
+  orders: Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect]),
+  text: 'A task holds this session, so only its task session directs it. Nothing was sent. Tell the task instead: taskboard_task {action: "message", taskId, text} for a Default Project task (start its task session first if it has none), or taskboard_project_message for another Project.',
+})
+
+/**
  * A Project scope's work-session tools (contracts `PROJECT_WORK`; bridge/index.js `mountProject`): `offered`, the listed
- * tools a Project scope is offered (`discovery`: the task-free listings a start's arguments come from). The starts keep `TASK`'s policy, the follow-ups `WORK`'s (`workTask`), and every
+ * tools a Project scope is offered. Its stop and release keep `WORK`'s policy (`workTask`), and every
  * call first names a direct task of the caller's Project (`projectTask`), whose id the board's port also receives as
  * `projectArgument` to re-check inside its own reads and writes. `list` is filtered to that task's workers: it asks the
  * connector for `listLimit` sessions (its own maximum, so the filter sees every managed one it can) and keeps the
  * caller's own `limitArgument` after filtering. `text`: refusals' reasons by code (PROPOSED wording).
  */
 export const PROJECT = Object.freeze({
-  offered: Object.freeze([...Object.values(PROJECT_WORK.tools), ...Object.values(PROJECT_WORK.discovery)]),
-  discovery: Object.freeze(Object.values(PROJECT_WORK.discovery)),
+  offered: Object.freeze(Object.values(PROJECT_WORK.tools)),
   list: PROJECT_WORK.tools.sessionsList,
   listField: 'sessions',
   limitArgument: TARGET_SESSIONS.limitArgument,

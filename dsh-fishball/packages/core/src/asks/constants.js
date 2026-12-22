@@ -235,6 +235,8 @@ export const QUESTION_CARD = Object.freeze({
 export const ASK_FRAME = Object.freeze({
   projects: 'projects', projectSessions: 'projectSessions', viewers: 'viewers',
   id: 'id', parentProjectId: 'parent_project_id', projectSessionId: 'projectSessionId',
+  /** PS1-WORKER: each Project's display name, icon id, whether its session is active, and whether DSH archived it. */
+  name: 'name', icon: 'icon', projectSessionStatus: 'projectSessionStatus', archived: 'archived',
   kind: 'kind', subtree: PROJECT_CARD.scope.subtree, projectId: 'projectId', projectIds: 'projectIds',
 })
 

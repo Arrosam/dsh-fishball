@@ -9,6 +9,7 @@ import { assertManagerDirectory } from '../support/core-world.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { after } from 'node:test'
+import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
 import { coreImports, coreManifest as manifest, corePatchRows as patches } from '../support/core-static.mjs'
@@ -118,7 +119,12 @@ export function registerWireCases() {
     // Both directives must appear in one passage; each must name its object in the same sentence.
     const clarify = /\b(?:ask|request|confirm|clarify)\b[^.!?;]{0,65}(?:\buser\b[^.!?;]{0,110}|\bfor\s+)\b(?:workspace[\s_-]*(?:id|identifier)|(?:its|the|registered) (?:id|identifier)|(?:registered|absolute) (?:directory |folder )?path)\b/i
     const noSubstitution = /(?:\b(?:never|do not|must not|instead of|rather than|avoid)\b|don['’]t)[^.!?;]{0,100}\b(?:another|different|unrelated|alternate|alternative|arbitrary|fallback|substitute)\s+(?:(?:existing|absolute|workspace|directory)\s+)?(?:workspace|folder|directory|path)\b/i
-    assert.ok(workspacePassages.some((part) => clarify.test(part) && noSubstitution.test(part)), 'the workspace guidance must ask the user for an ID or path instead of substituting a different folder')
+    // C3 (the owner, 2026-12-20: main cannot start sessions, only Project sessions can): the start's workspace placement
+    // guidance left main's prompt for the Project persona, the text every Project session is given.
+    assert.equal(workspacePassages.some((part) => clarify.test(part) && noSubstitution.test(part)), false, 'main, which cannot start sessions, still carries the start\'s workspace placement guidance')
+    const { PROJECT_PERSONA_ROLE } = await importBound(path.join(C.coreDir, 'src', 'persona.js'))
+    const projectPassages = PROJECT_PERSONA_ROLE.split(/\n/).filter((part) => /\bworkspace\b/i.test(part))
+    assert.ok(projectPassages.some((part) => clarify.test(part) && noSubstitution.test(part)), 'the Project persona\'s workspace guidance must ask the user for an ID or path instead of substituting a different folder')
     // Naming a possible wake category, the required task start, or the fixed P01 persona's board-handoff wording does not tell the manager that the board plugin is installed.
     const board = C.shelved
     const standalone = system.replace(board.wakeCategory, C.empty).replace(board.requiredTaskStart, C.empty).replace(board.p01Persona, C.empty)

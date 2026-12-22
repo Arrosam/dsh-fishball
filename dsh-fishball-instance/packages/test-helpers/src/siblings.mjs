@@ -17,7 +17,6 @@ const PACKAGES = 'packages'
 const MANIFEST = 'package.json'
 const AMENITIES = 'amenities'
 const AMENITY_DIRS = new Map([
-  ['fishball-consultant', 'consultant'],
   ['fishball-heartbeat', 'heartbeat'],
   ['fishball-taskboard', 'taskboard'],
 ])

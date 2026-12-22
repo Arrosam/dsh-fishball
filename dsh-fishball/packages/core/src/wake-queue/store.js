@@ -82,6 +82,8 @@ const broken = () => { throw wakeRefusal(WAKE_REFUSAL.unavailable) }
 // Main survives a manager Clear. A task or Project wake belongs to its original ordinary
 // session, never to a board id or the connector endpoint carried in payloadRef.targetId.
 const TARGET = Object.freeze({ main: 'main', task: 'task', project: 'project' })
+/** The wake lanes' kinds, read by the connector producer's lane check (events/delivery.js `inLane`). */
+export { TARGET as WAKE_TARGET_KIND }
 export const MAIN_TARGET = Object.freeze({ kind: TARGET.main })
 const sessionTarget = (target, kind) => plain(target) && target.kind === kind && Object.hasOwn(target, 'sessionId')
   && text(target.sessionId) && target.sessionId.trim() !== ''
