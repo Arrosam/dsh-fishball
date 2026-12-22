@@ -23,6 +23,9 @@
  * first-level Projects only. Rows here that contradicted those were changed (SPS-ELIG-DT-01/02, SPS-ATTR-EP-01,
  * SPS-NAME-BVA-01, SPS-RAIL-EP-01, SPS-KEY-EP-01); the page's sessionStatus service is a scripted empty table.
  *
+ * Status lights (owner requirements, 2026-12-23; sidebar-status-lights.test.mjs): a row's full path moved from title to
+ * aria-label, which also carries the state word (SPS-ATTR-EP-01, SPS-NAME-BVA-01, SPS-ELIG-DT-02, SPS-OPEN-DT-01).
+ *
  * Techniques:
  * - EP: slot registrations (footer entry id, no -1.5 occupant, no SessionList service member); CSS support of :has()
  *   (supported / not); foot content (the list / none) and page mark (on / off) for the 50% split; list root (wide / rail, en / zh); row attributes; names and titles; rail rows;
@@ -464,11 +467,13 @@ for (const lang of LANGS) {
     assert.equal(String(failed.props[TREE_DOM.disabled]), 'true', 'start-failed aria-disabled')
     assert.equal(failed.props[H.state], STATE.startFailed)
     assert.ok(textOf(failed).includes(COPY[lang].failed), 'start-failed text: ' + show(texts(failed)))
+    assert.equal(starting.props[H.label], s.project_path + ' \u00b7 ' + COPY[lang].starting, 'starting aria-label')
+    assert.equal(failed.props[H.label], f.project_path + ' \u00b7 ' + COPY[lang].failed, 'start-failed aria-label')
     assert.ok(!tp.state.opens.includes(s.projectSessionId) && !tp.state.opens.includes(f.projectSessionId), 'a disabled row was opened')
   })
 }
 
-caseTest('SPS-ATTR-EP-01', 'project row attributes', 'a project row is a tree item (li[role=treeitem] inside ul[role=tree]) with kind project, data-fishball-session=<projectSessionId>, data-fishball-project=<projectId>, the bare Project name as text and the full project_path as title (changed for the tree, 2026-12-21: no longer a <button>)', async (c) => {
+caseTest('SPS-ATTR-EP-01', 'project row attributes', 'a project row is a tree item (li[role=treeitem] inside ul[role=tree]) with kind project, data-fishball-session=<projectSessionId>, data-fishball-project=<projectId>, the bare Project name as text and the full project_path as aria-label, no title (changed for the tree, 2026-12-21: no longer a <button>; for the status lights, 2026-12-23: aria-label instead of title)', async (c) => {
   const parent = project('handbook', 'Handbook')
   const p = project('docs', 'Docs', { parent_project_id: parent.id, project_path: 'Handbook/Docs' })
   const tp = await readyPage(c, [parent, p], { activity: { [sid('docs')]: NOW - MINUTE } })
@@ -482,7 +487,8 @@ caseTest('SPS-ATTR-EP-01', 'project row attributes', 'a project row is a tree it
   assert.equal(row.props[H.kind], KIND.project)
   assert.equal(row.props[H.session], p.projectSessionId)
   assert.equal(row.props[H.project], p.id)
-  assert.equal(row.props[H.title], p.project_path, 'title is the full path')
+  assert.equal(row.props[H.label], p.project_path, 'aria-label is the full path')
+  assert.equal(row.props[H.title], undefined, 'no title')
   assert.ok(textOf(row).includes('Docs'), 'name shown: ' + show(texts(row)))
   assert.ok(!textOf(row).includes('Handbook/Docs'), 'the name is not prefixed with its path')
 })
@@ -635,6 +641,7 @@ for (const lang of LANGS) {
       let mark = tp.projectRow(b)
       assert.equal(mark.props[H.state], STATE.unavailable, 'Beta marked unavailable')
       assert.ok(textOf(mark).includes(COPY[lang].unavailable), 'Unavailable text: ' + show(texts(mark)))
+      assert.equal(mark.props[H.label], b.project_path + ' \u00b7 ' + COPY[lang].unavailable, 'aria-label')
       assert.ok(!isDisabled(mark), 'still clickable')
       assert.equal(tp.projectRow(a).props[H.state], undefined, 'Alpha not marked')
       // From a shown Project: the failure keeps that Project shown and current.
@@ -704,7 +711,7 @@ caseTest('SPS-LOAD-ST-02', 'stale, closed, malformed keep rows', 'stream health 
 })
 
 // ------------------------------------------------------------------------------------------------ B: names
-caseTest('SPS-NAME-BVA-01', 'duplicate names', 'equal names show just the name (changed for the tree, 2026-12-21: no path-tail disambiguation; the parent row above tells them apart); title is always the full path', async (c) => {
+caseTest('SPS-NAME-BVA-01', 'duplicate names', 'equal names show just the name (changed for the tree, 2026-12-21: no path-tail disambiguation; the parent row above tells them apart); aria-label is always the full path (changed for the status lights, 2026-12-23: it was the title)', async (c) => {
   const parents = ['Alpha', 'Beta'].map((n) => project(n.toLowerCase(), n))
   const ps = [
     ...parents,
@@ -718,7 +725,10 @@ caseTest('SPS-NAME-BVA-01', 'duplicate names', 'equal names show just the name (
     assert.ok(textOf(row).includes('Docs'), key + ' shows its name')
     assert.ok(!textOf(row).includes('/'), key + ' shows no path: ' + show(textOf(row)))
   }
-  for (const p of ps) assert.equal(tp.projectRow(p).props[H.title], p.project_path, p.id + ' title')
+  for (const p of ps) {
+    assert.equal(tp.projectRow(p).props[H.label], p.project_path, p.id + ' aria-label')
+    assert.equal(tp.projectRow(p).props[H.title], undefined, p.id + ' title')
+  }
 })
 
 // ------------------------------------------------------------------------------------------------ B: rail and keyboard

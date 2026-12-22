@@ -2,7 +2,8 @@
  * Session activity (docs/design/sidebar-project-sessions): fishball-core's host projection row, the last-message
  * time of each Session that the Fishball page's Project sessions list orders by. Black-box, written from the
  * feature requirements (section A, the lead's relay 2026-12-20) alone: the module is loaded by its published
- * subpath `fishball-core/session-activity` and driven only through its exports; the patch and manifest are read
+ * subpath `fishball-core/session-activity` and driven only through its exports (the sidebar status lights,
+ * requirement R5, the lead's relay 2026-12-23, add the reply-failed projection: rows SA-FAIL-*); the patch and manifest are read
  * as DSH reads them (../tests/support/core-static.mjs). No expected value is read from the implementation.
  *
  * Techniques:
@@ -12,7 +13,10 @@
  * - BVA / EP of the schemas: null and finite numbers (0, negative, fractional, MAX_VALUE, MIN_VALUE) accepted
  *   unchanged; strings, NaN, +-Infinity, undefined, objects, arrays, booleans refused (throw);
  * - state transitions: init (null) -> first message -> later message -> compaction replace -> tool / turn events
- *   (unchanged) -> new message; apply(ctx) pending until register resolves; a rejected register rejects apply.
+ *   (unchanged) -> new message; apply(ctx) pending until both registrations resolve; either rejection rejects apply;
+ * - reply failed: decision table turn/end reason kind (error, completed, every other, missing, malformed) x prior
+ *   state x surfaceOp, and every other event type; EP / BVA of its boolean schemas; state transitions over logs
+ *   (failure -> stop -> still failed; failure -> success; success -> failure -> failure -> success; retry cut short).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
@@ -25,11 +29,15 @@ const SA = Object.freeze({
   exportTarget: './src/session/activity.js',
   row: Object.freeze({ id: 'fishball-core-session-activity', name: 'fishball-core/session-activity' }),
   key: 'fishballLastMessageAt',
+  failedKey: 'fishballReplyFailed',
   stateVersion: 1,
   inject: Object.freeze(['sessionProjections']),
   type: Object.freeze({ user: 'user/message', assistant: 'assistant/message' }),
   op: Object.freeze({ append: 'append' }),
+  turnEnd: 'turn/end',
 })
+/** Every projection of the module, which apply(ctx) registers. */
+const KEYS = Object.freeze([SA.key, SA.failedKey])
 /** Event types that are not messages of the owner or the model (DSH's session event vocabulary). */
 const OTHER_TYPES = Object.freeze([
   'tool/result', 'tool/call', 'tool/ptc-dispatch', 'turn/start', 'turn/end', 'step/start', 'step/end', 'llm/retry',
@@ -49,6 +57,7 @@ const show = (v) => JSON.stringify(v)
 
 const load = () => import(SA.module)
 const definitionOf = async () => (await load()).lastMessageProjection()
+const failedOf = async () => (await load()).replyFailedProjection()
 /** One committed session event of DSH's shape (seq, time, type, data, surfaceOp when given). */
 function event(type, time, surfaceOp, seq = 7) {
   const out = { type, seq, time, data: { turn: 1, step: 1, message: { id: 'fbtest-msg-' + seq, role: type.split('/')[0], content: [{ type: 'text', text: 'fbtest' }] } } }
@@ -92,32 +101,39 @@ caseTest('SA-FACE-EP-02', 'definition fields', 'the definition: key fishballLast
 })
 
 // ------------------------------------------------------------------------------------------ apply(ctx)
-caseTest('SA-APPLY-ST-01', 'registers once and awaits', 'apply(ctx) calls ctx.sessionProjections.register exactly once with the fishballLastMessageAt definition and stays pending until that registration resolves', async () => {
-  const mod = await load()
-  const calls = []
-  const held = deferred()
-  const ctx = { sessionProjections: { register(definition) { calls.push(definition); return held.promise } } }
-  let settled = false
-  const running = Promise.resolve(mod.apply(ctx)).then(() => { settled = true })
-  for (let i = 0; i < 5; i += 1) await tick()
-  assert.equal(calls.length, 1, 'register called once')
-  assert.equal(calls[0]?.key, SA.key, 'the registered definition key')
-  assert.equal(calls[0]?.stateVersion, SA.stateVersion, 'the registered definition stateVersion')
-  assert.equal(typeof calls[0]?.apply, 'function', 'the registered definition folds')
-  assert.equal(settled, false, 'apply resolved before the registration did (it must await it)')
-  held.resolve({ stateOf() { return null }, readerFor() { return () => null }, async dispose() {} })
-  await running
-  assert.equal(settled, true, 'apply resolves after the registration')
-  assert.equal(calls.length, 1, 'still exactly one register call')
-})
+for (const [last, first] of [[...KEYS].reverse(), KEYS]) {
+  caseTest('SA-APPLY-ST-01', last + ' last', 'apply(ctx) registers the fishballLastMessageAt and the fishballReplyFailed definitions, each exactly once (changed for the status lights, 2026-12-23: it was the first alone), and stays pending until both registrations resolve, whichever is last', async () => {
+    const mod = await load()
+    const calls = []
+    const held = Object.fromEntries(KEYS.map((key) => [key, deferred()]))
+    const ctx = { sessionProjections: { register(definition) { calls.push(definition); return held[definition.key].promise } } }
+    const release = async (key) => { held[key].resolve({ stateOf() { return null }, readerFor() { return () => null }, async dispose() {} }); for (let i = 0; i < 5; i += 1) await tick() }
+    let settled = false
+    const running = Promise.resolve(mod.apply(ctx)).then(() => { settled = true })
+    for (let i = 0; i < 5; i += 1) await tick()
+    assert.equal(settled, false, 'apply resolved before any registration did')
+    await release(first)
+    assert.equal(settled, false, 'apply resolved before ' + last + ' was registered (it must await both)')
+    await release(last)
+    await running
+    assert.equal(settled, true, 'apply resolves after both registrations')
+    assert.deepEqual(calls.map((d) => d.key).sort(), [...KEYS].sort(), 'each definition registered exactly once')
+    for (const d of calls) {
+      assert.equal(d.stateVersion, SA.stateVersion, d.key + ' stateVersion')
+      assert.equal(typeof d.apply, 'function', d.key + ' folds')
+    }
+  })
+}
 
-caseTest('SA-APPLY-ST-02', 'register rejects', 'apply(ctx) awaits the registration, so a rejected register rejects apply (no silent success) after one call', async () => {
-  const mod = await load()
-  let calls = 0
-  const ctx = { sessionProjections: { register() { calls += 1; return Promise.reject(new Error('fbtest: register refused')) } } }
-  await assert.rejects(() => Promise.resolve(mod.apply(ctx)), /fbtest: register refused/)
-  assert.equal(calls, 1, 'register called once')
-})
+for (const refused of KEYS) {
+  caseTest('SA-APPLY-ST-02', refused + ' rejects', 'apply(ctx) awaits both registrations, so a rejection of either rejects apply (no silent success); the refused one is tried once', async () => {
+    const mod = await load()
+    const calls = []
+    const ctx = { sessionProjections: { register({ key }) { calls.push(key); return key === refused ? Promise.reject(new Error('fbtest: register refused')) : Promise.resolve({}) } } }
+    await assert.rejects(() => Promise.resolve(mod.apply(ctx)), /fbtest: register refused/)
+    assert.equal(calls.filter((key) => key === refused).length, 1, 'register called once')
+  })
+}
 
 // ------------------------------------------------------------------------------------------ init and fold
 caseTest('SA-INIT-EP-01', 'no message yet', 'init(header, inherited) is null for an empty log and for a fork-inherited prefix (0, 1, 50 inherited events)', async () => {
@@ -202,6 +218,86 @@ for (const which of ['stateSchema', 'viewSchema']) {
   caseTest('SA-SCHEMA-EP-01', which + ' refuses', which + '.parse throws for strings, NaN, +-Infinity, undefined, objects, arrays, booleans and bigints', async () => {
     const schema = schemaOf(await definitionOf())
     for (const [label, value] of REFUSED) assert.throws(() => schema.parse(value), undefined, which + ' accepted ' + label)
+  })
+}
+
+// ------------------------------------------------------------------------------------------ reply failed (R5)
+const BOOLEANS = Object.freeze([false, true])
+/** One committed turn/end of DSH's shape with `data` over the turn number. */
+const turnEnd = (data, extra = {}) => ({ type: SA.turnEnd, seq: 9, time: TIME, data: { turn: 1, ...data }, ...extra })
+const ended = (kind, extra = {}) => turnEnd({ reason: { kind, ...(kind === 'error' ? { error: { message: 'fbtest', code: 'fbtest' } } : {}) } }, extra)
+/** Turn ends that decide nothing: DSH's other reasons, unknown ones, and missing or malformed reasons. */
+const UNDECIDED = Object.freeze([
+  ...['aborted', 'blocked', 'max-tokens', 'interrupted', 'forked', 'fbtest-unknown', 'Error', 'COMPLETED', '', 'toString', 'constructor', '__proto__'].map((kind) => [show(kind), ended(kind)]),
+  ['no reason', turnEnd({})], ['reason null', turnEnd({ reason: null })], ['reason a string', turnEnd({ reason: 'error' })], ['reason an empty object', turnEnd({ reason: {} })],
+  ['kind null', turnEnd({ reason: { kind: null } })], ['kind a list', turnEnd({ reason: { kind: ['error'] } })], ['kind on data', turnEnd({ kind: 'error' })],
+  ['no data', { type: SA.turnEnd, seq: 9, time: TIME }], ['data null', { type: SA.turnEnd, seq: 9, time: TIME, data: null }],
+])
+
+caseTest('SA-FAIL-FACE-EP-01', 'definition', 'the module exports a frozen REPLY_FAILED with key fishballReplyFailed and replyFailedProjection(): that key, stateVersion 1, init false (fresh or forked), a state and a view schema with parse, wire.view the identity', async () => {
+  const mod = await load()
+  assert.equal(Object.isFrozen(mod.REPLY_FAILED), true, 'REPLY_FAILED is frozen')
+  assert.equal(mod.REPLY_FAILED.key, SA.failedKey, 'REPLY_FAILED.key')
+  const def = await failedOf()
+  assert.equal(def.key, SA.failedKey, 'key')
+  assert.equal(def.stateVersion, SA.stateVersion, 'stateVersion')
+  for (const inherited of [0, 1, 50]) assert.equal(def.init({ id: 'session-fbtest-activity', createdAt: TIME }, inherited), false, 'init, inherited ' + inherited)
+  assert.equal(typeof def.stateSchema?.parse, 'function', 'stateSchema.parse')
+  assert.equal(typeof def.wire?.viewSchema?.parse, 'function', 'wire.viewSchema.parse')
+  for (const state of BOOLEANS) assert.equal(def.wire.view(state), state, 'view ' + state)
+})
+
+for (const [kind, expected] of [['error', true], ['completed', false]]) {
+  caseTest('SA-FAIL-FOLD-DT-01', kind, 'a turn/end with reason ' + kind + ' gives ' + expected + ' whatever the prior state and the surfaceOp', async () => {
+    const def = await failedOf()
+    for (const prior of BOOLEANS) for (const extra of [{}, { surfaceOp: SA.op.append }, { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 4 } }]) {
+      assert.equal(def.apply(prior, ended(kind, extra)), expected, 'prior ' + prior + ' ' + show(extra))
+    }
+  })
+}
+caseTest('SA-FAIL-FOLD-DT-02', 'undecided turn ends', 'a turn/end with any other reason (aborted, blocked, max-tokens, interrupted, forked, unknown, another case, an inherited object key) or a missing or malformed one keeps the state', async () => {
+  const def = await failedOf()
+  for (const [label, e] of UNDECIDED) for (const prior of BOOLEANS) assert.equal(def.apply(prior, e), prior, label + ', prior ' + prior)
+})
+caseTest('SA-FAIL-FOLD-DT-03', 'other event types', 'every other event type keeps the state, appended, replaced (compaction) or neither, also when its data carries a reason of kind error or completed', async () => {
+  const def = await failedOf()
+  for (const type of [SA.type.user, SA.type.assistant, ...OTHER_TYPES.filter((t) => t !== SA.turnEnd), 'turn/end2']) {
+    for (const op of [SA.op.append, undefined, { op: 'replace', startSeq: 1, endSeq: 4 }]) for (const prior of BOOLEANS) {
+      assert.equal(def.apply(prior, event(type, TIME, op)), prior, type + ' op ' + show(op) + ' prior ' + prior)
+      for (const kind of ['error', 'completed']) assert.equal(def.apply(prior, { ...ended(kind), type }), prior, type + ' with reason ' + kind + ' prior ' + prior)
+    }
+  }
+})
+
+/** Logs as reason kinds (null: a turn that started and has not ended) -> the state after each. */
+const FAIL_LOGS = Object.freeze([
+  ['a stop is no recovery', [['error', true], ['aborted', true], ['completed', false]]],
+  ['a success clears', [['error', true], ['completed', false]]],
+  ['failing twice', [['completed', false], ['error', true], ['error', true], ['completed', false]]],
+  ['a running retry, stopped', [['error', true], [null, true], ['aborted', true]]],
+  ['a stop is no failure', [['aborted', false], ['interrupted', false], ['max-tokens', false], ['error', true]]],
+])
+for (const [label, log] of FAIL_LOGS) {
+  caseTest('SA-FAIL-ST-01', label, 'folding turns with their messages between: ' + log.map(([kind, state]) => (kind ?? 'running') + ' -> ' + state).join(', '), async () => {
+    const def = await failedOf()
+    let state = def.init({ id: 'session-fbtest-activity' }, 0)
+    for (const [kind, expected] of log) {
+      const turn = [event('turn/start', 1), event(SA.type.user, 2, SA.op.append), event('llm/retry', 3), event(SA.type.assistant, 4, SA.op.append)]
+      for (const e of turn) { const before = state; state = def.apply(state, e); assert.equal(state, before, e.type + ' moved the state') }
+      if (kind !== null) state = def.apply(state, ended(kind))
+      assert.equal(state, expected, 'after ' + (kind ?? 'a running turn'))
+    }
+  })
+}
+
+for (const which of ['stateSchema', 'viewSchema']) {
+  caseTest('SA-FAIL-SCHEMA-EP-01', which, which + '.parse returns true and false unchanged and throws for anything else (null, undefined, numbers, strings, objects, lists)', async () => {
+    const def = await failedOf()
+    const schema = which === 'stateSchema' ? def.stateSchema : def.wire.viewSchema
+    for (const value of BOOLEANS) assert.equal(schema.parse(value), value, String(value))
+    for (const [label, value] of [['null', null], ['undefined', undefined], ['0', 0], ['1', 1], ['NaN', Number.NaN], ['an empty string', ''], ['the word true', 'true'], ['an object', {}], ['a list', [true]], ['a Boolean object', Object(true)]]) {
+      assert.throws(() => schema.parse(value), undefined, which + ' accepted ' + label)
+    }
   })
 }
 

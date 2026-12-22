@@ -5,19 +5,25 @@
  * DOM-keeping test React (./deck-react.mjs) so focus, hover and pointer state survive re-renders.
  *
  * Harness plumbing, not an oracle (every service has DSH's public shape; values are scripted per case):
- * - `ctx.sessions`: the sessions list snapshot (ids, byId[id].running, projectionsBySession[id].values.
- *   fishballLastMessageAt), `binding`, a recording `refreshProjections`;
+ * - `ctx.sessions`: the sessions list snapshot (ids, byId[id].running, projectionsBySession[id] {values, state, error}
+ *   with fishballLastMessageAt and fishballReplyFailed; an unchanged session keeps its entry's identity, an unchanged
+ *   list its snapshot's), `binding`, and `refreshProjections` as DSH's session manager runs it: recorded, one read in
+ *   flight per session, none once 'ready', state idle -> loading -> ready (or the scripted end) with the stored values;
  * - `ctx.uiSession`: `adapter.current` and `sessionStatus` (dsh-client-ui-session-status UiSessionStatus:
  *   getSnapshot() -> Map<sessionId, {running, pendingInteraction, completionUnread, completionFailed}>, subscribe);
  * - `ctx.uiWorkspace.openSession(id)`: shows a listed id, rejects an unlisted one (as DSH does), recorded;
- * - `ctx.get('fishballPageStream')` / `ctx.fishballPageStream`: fishball-ui's page stream; its
- *   'fishball-taskboard' member gets the frames a case delivers (and the last one on joining);
+ * - `ctx.get('fishballPageStream')` / `ctx.fishballPageStream`: fishball-ui's page stream (client.js pageStream): the
+ *   members of a topic get its frames (and the last one on joining) and the connection's health; a member's
+ *   `health` is called unconditionally, a frame's answer (`false` = refused) is reported to the case. The topics a
+ *   case feeds are 'fishball-taskboard' (Projects) and 'asks' (Fishball's cards, status lights 2026-12-23);
  * - `ctx.provide`: records the page's services (fishballPageView);
  * - the locale: LITE's `bind(ns)(key)` over `dicts`; the 'workspace' table holds DSH's own compact waiting
- *   words read from the current DSH's dsh-client-ui-workspace bundle (./lite-env.mjs nativeDictionary);
+ *   words read from the current DSH's dsh-client-ui-workspace bundle (./lite-env.mjs nativeDictionary), which a row
+ *   no longer shows (status lights, 2026-12-23): they stay so that a row that did would be seen;
  * - DSH's slots are mounted into the frame's seats with DSH's owner props (`sidebar.footer.action` {wide});
  *   a collapse / drawer change of the frame remounts them (DSH draws the rail and the column as different trees);
- * - primitives: Button the one <button type=button>; Tooltip its child; StateDot an aria-hidden span carrying
+ * - primitives: Button the one <button type=button>; Tooltip its anchor child, cloned as DSH's does, carrying the label
+ *   it would show in data-fbtest-tooltip; StateDot an aria-hidden span carrying
  *   data-state (and the className it is given).
  * Pointer 'inside' is a native pointerenter / pointerleave dispatched on ul[role=tree] (the requirement's own
  * definition); keys are trusted DevTools key presses on the focused element; hover is a trusted mouse move.
@@ -38,7 +44,7 @@ export const TREE = Object.freeze({
     heldRunning: 'data-fishball-held-running', heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside',
     lines: 'data-fishball-tree-lines', line: 'data-fishball-tree-line', hook: 'data-fishball-tree-hook', step: 'data-fishball-tree-step',
     icon: 'data-fishball-session-icon', preset: 'data-fishball-preset', tile: 'data-fishball-drawn-tile', badge: 'data-fishball-session-badge',
-    nav: 'data-fishball-nav', name: 'fishball-session-name', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
+    nav: 'data-fishball-nav', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
   }),
   view: Object.freeze({ list: 'list', rail: 'rail' }),
   kind: Object.freeze({ main: 'main', project: 'project', group: 'group' }),
@@ -55,10 +61,13 @@ export const TREE = Object.freeze({
     en: Object.freeze({ list: 'Project sessions', main: 'Main session', starting: 'Starting', failed: 'Start failed' }),
     zh: Object.freeze({ list: '项目会话', main: '主会话', starting: '启动中', failed: '启动失败' }),
   }),
-  defaultProject: 'p_default', activityKey: 'fishballLastMessageAt', defaultTheme: '#EC0A6E',
+  defaultProject: 'p_default', activityKey: 'fishballLastMessageAt', failedKey: 'fishballReplyFailed', defaultTheme: '#EC0A6E',
   main: 'session-fishball-case',
   idPrefix: 'p_tree_', sessionPrefix: 'session-fishball-project-tree-',
-  service: Object.freeze({ stream: 'fishballPageStream', topic: 'fishball-taskboard', view: 'fishballPageView', status: 'uiSession.sessionStatus' }),
+  service: Object.freeze({ stream: 'fishballPageStream', topic: 'fishball-taskboard', asks: 'asks', view: 'fishballPageView', status: 'uiSession.sessionStatus' }),
+  /** The page stream's health words and a projection read's states (DSH SessionProjectionSnapshot). */
+  health: Object.freeze({ live: 'live', stale: 'stale', closed: 'closed' }),
+  load: Object.freeze({ idle: 'idle', loading: 'loading', ready: 'ready', error: 'error', migration: 'migration-required' }),
   slots: Object.freeze({ workspaces: 'sidebar.workspaces', footer: 'sidebar.footer.action', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
   frame: Object.freeze({ sidebar: '[data-slot=sidebar]', collapsed: 'data-sidebar-collapsed', drawer: 'data-sidebar-drawer' }),
   primitives: '@deepseek-ai/dsh-client-ui-primitives',
@@ -79,8 +88,28 @@ export const WAITING_WORDS = Object.freeze(Object.values(TREE.waitingKey).reduce
   const one = nativeDictionary(TREE.waitingPackage, key)
   return { en: { ...acc.en, ...one.en }, zh: { ...acc.zh, ...one.zh } }
 }, { en: {}, zh: {} }))
-/** The waiting word a row shows for `kind` in `lang`. */
-export const waitingWord = (kind, lang) => WAITING_WORDS[lang][TREE.waitingKey[kind]]
+
+// ------------------------------------------------------------------------------------------------ the accessible name
+/** A session's four facts in the lights' priority order, the light each shows and its word (status lights, R1 / R11). */
+export const FACTS = Object.freeze(['running', 'failed', 'answer', 'unread'])
+export const LIGHT = Object.freeze({ running: TREE.signal.ongoing, failed: TREE.signal.error, answer: TREE.signal.warning, unread: TREE.signal.done })
+export const FACT_WORDS = Object.freeze({
+  en: Object.freeze({ running: 'Replying', failed: 'Reply failed', answer: 'Needs an answer', unread: 'Unread' }),
+  zh: Object.freeze({ running: '回复中', failed: '回复失败', answer: '待答复', unread: '未读' }),
+})
+/** The sentences a folded parent's name already had for its hidden sessions. */
+const HELD_WORDS = Object.freeze({
+  en: Object.freeze({ count: (n) => n + ' to check in folded Projects', running: 'A session is running in folded Projects' }),
+  zh: Object.freeze({ count: (n) => '折叠的子项目中 ' + n + ' 个待查看', running: '折叠的子项目中有进行中的会话' }),
+})
+/**
+ * A row's accessible name (and its tooltip): the full path, the state word if any, every true fact of its own session
+ * in priority order, then a folded parent's hidden-session sentences, joined by ' · '.
+ */
+export const rowLabel = (path, { state, facts = [], held = {} } = {}, lang = 'en') => [
+  path, state, ...FACTS.filter((f) => facts.includes(f)).map((f) => FACT_WORDS[lang][f]),
+  held.count ? HELD_WORDS[lang].count(held.count) : null, held.running ? HELD_WORDS[lang].running : null,
+].filter(Boolean).join(' · ')
 
 // ------------------------------------------------------------------------------------------------ fixtures
 export const pid = (key) => TREE.idPrefix + key
@@ -142,7 +171,12 @@ function prepareTree(args, spec, createReact) {
   Object.assign(platform('react-dom'), R.ReactDOM)
   const primitives = platform(spec.primitives)
   primitives.Button = ({ variant: _variant, size: _size, ...props }) => h('button', { type: 'button', ...props })
-  primitives.Tooltip = ({ children }) => (Array.isArray(children) ? children[0] : children) ?? null
+  // DSH's Tooltip clones its one anchor element: an anchor that drops the injected props shows no tooltip in DSH either.
+  primitives.Tooltip = ({ label, disabled, children }) => {
+    const anchor = Array.isArray(children) ? children[0] : children
+    if (!R.React.isValidElement(anchor)) return anchor ?? null
+    return R.React.cloneElement(anchor, { [spec.hooks.tip]: disabled ? undefined : typeof label === 'function' ? label() : label })
+  }
   primitives.StateDot = ({ state, className }) => h('span', { 'data-state': state, 'aria-hidden': 'true', className })
 
   const store = (initial) => {
@@ -150,20 +184,39 @@ function prepareTree(args, spec, createReact) {
     const listeners = new Set()
     return { getSnapshot: () => value, subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } }, set(next) { value = next; for (const fn of [...listeners]) fn() } }
   }
-  const world = { listed: [spec.main], activity: {}, running: {}, opens: [], refreshes: [], provided: new Map(), subs: [], lastFrame: undefined, statuses: {} }
+  const world = {
+    listed: [spec.main], running: {}, opens: [], refreshes: [], provided: new Map(), subs: [], statuses: {},
+    /** Projection values and read state by session; what a cold read finds in the log: {values, state}. */
+    values: {}, loads: {}, stored: {}, reads: {},
+    /** The page stream's last frame by topic and its health. */
+    lastFrames: {}, health: spec.health.live,
+  }
+  /** `value`, or the previous object under `id` while it says the same (DSH keeps an unchanged entry's identity). */
+  const stable = (cache) => (id, value) => {
+    const text = JSON.stringify(value)
+    if (cache.get(id)?.text !== text) cache.set(id, { text, value })
+    return cache.get(id).value
+  }
+  const stableEntry = stable(new Map())
+  const stablePending = stable(new Map())
   const catalog = () => {
     const projectionsBySession = {}
-    for (const [id, at] of Object.entries(world.activity)) projectionsBySession[id] = { asOfSeq: 1, values: at === null ? {} : { [spec.activityKey]: at }, meta: {} }
+    for (const id of new Set([...Object.keys(world.values), ...Object.keys(world.loads)])) {
+      const state = id in world.loads ? world.loads[id] : spec.load.idle
+      projectionsBySession[id] = stableEntry(id, { values: { ...world.values[id] }, ...(state === null ? {} : { state }), error: null })
+    }
     return {
       ids: [...world.listed], phase: 'ready', projectionsBySession,
       byId: Object.fromEntries(world.listed.map((id) => [id, { id, displayTitle: id, running: world.running[id] === true, blank: false, updatedAt: 0, retainedBy: {} }])),
     }
   }
   const list = store(catalog())
+  let listText = JSON.stringify(list.getSnapshot())
+  const publishList = () => { const next = catalog(); const text = JSON.stringify(next); if (text !== listText) { listText = text; list.set(next) } return true }
   const current = store({ key: spec.main })
   const statusOf = (id, p) => ({
     running: p.running === 'unknown' ? undefined : p.running === true,
-    pendingInteraction: p.pending ? { key: 'fbtest-' + id, kind: p.pending, sessionId: id } : undefined,
+    pendingInteraction: p.pending ? stablePending(id, { key: 'fbtest-' + id, kind: p.pending, sessionId: id }) : undefined,
     completionUnread: p.unread === true, completionFailed: p.failed === true,
   })
   const statusStore = store(new Map())
@@ -174,7 +227,21 @@ function prepareTree(args, spec, createReact) {
   ctx.sessions = {
     list, async archive() {}, async fork() {}, async create() {},
     binding: (id) => { if (!bindings.has(id)) bindings.set(id, { sessionId: id, eventSource: feed }); return bindings.get(id) },
-    refreshProjections(id) { world.refreshes.push(id); return Promise.resolve() },
+    refreshProjections(id) {
+      world.refreshes.push(id)
+      if (world.reads[id]) return world.reads[id]
+      if (world.loads[id] === spec.load.ready) return Promise.resolve()
+      world.loads[id] = spec.load.loading
+      world.reads[id] = new Promise((resolve) => setTimeout(resolve, 0)).then(() => {
+        delete world.reads[id]
+        const found = world.stored[id] ?? {}
+        world.values[id] = { ...world.values[id], ...found.values }
+        world.loads[id] = found.state ?? spec.load.ready
+        publishList()
+      })
+      publishList()
+      return world.reads[id]
+    },
   }
   ctx.uiSession = { adapter: { current }, sessionStatus }
   ctx.uiWorkspace = {
@@ -185,7 +252,8 @@ function prepareTree(args, spec, createReact) {
     subscribe(topic, member) {
       const sub = { topic, member, live: true }
       world.subs.push(sub)
-      if (topic === spec.service.topic && world.lastFrame !== undefined) member.frame(world.lastFrame)
+      if (Object.hasOwn(world.lastFrames, topic)) member.frame(world.lastFrames[topic])
+      if (world.health !== spec.health.live) member.health(world.health)
       return () => { sub.live = false }
     },
   }
@@ -255,6 +323,21 @@ function prepareTree(args, spec, createReact) {
       markup: icon.outerHTML,
     }
   }
+  /** Text kept from sight but not from assistive technology (the 1px / clipped pattern). */
+  const unseen = (el) => {
+    const r = el.getBoundingClientRect()
+    const s = getComputedStyle(el)
+    return r.width <= 1 || r.height <= 1 || Boolean(s.clip && s.clip !== 'auto') || Boolean(s.clipPath && s.clipPath !== 'none')
+  }
+  /** Text nodes below `root` outside aria-hidden parts, each with its element. */
+  const readableTexts = (root) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const out = []
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim() && !n.parentElement.closest('[aria-hidden=true]')) out.push({ text: n.data.trim(), el: n.parentElement })
+    return out
+  }
+  /** The label of the DSH Tooltip around a row: its anchor is the row, or a wrapper holding this row alone. */
+  const tipOf = (row) => attr(row, H.tip) ?? (row.parentElement.querySelectorAll('[' + H.kind + ']').length === 1 ? attr(row.parentElement, H.tip) : null)
   const info = (row) => {
     const lane = one(row, '[' + H.lane + ']')
     const time = one(row, '[' + H.time + ']')
@@ -275,14 +358,16 @@ function prepareTree(args, spec, createReact) {
       nameCut: name ? { overflow: getComputedStyle(name).overflowX, textOverflow: getComputedStyle(name).textOverflow, whiteSpace: getComputedStyle(name).whiteSpace, scroll: name.scrollWidth, client: name.clientWidth } : null,
       text: row.textContent.trim(),
       twistie: attr(one(row, '[' + H.twistie + ']'), H.twistie),
-      lane: lane ? { dot: attr(lane.querySelector('[data-state]'), 'data-state') } : null,
+      lane: lane ? { dot: attr(lane.querySelector('[data-state]'), 'data-state'), marks: lane.querySelectorAll('[data-state]').length, svg: Boolean(lane.querySelector('[data-state] svg')), hidden: attr(lane, 'aria-hidden') } : null,
+      tip: tipOf(row), doubled: readableTexts(row).filter((t) => unseen(t.el)).map((t) => t.text),
       time: time ? { text: time.textContent.trim(), kind: attr(time, H.time) } : null,
       waiting: waiting ? { kind: attr(waiting, H.waiting), text: waiting.textContent.trim() } : null,
       held: held ? {
         running: Boolean(held.querySelector('[' + H.heldRunning + ']')), count: count ? count.textContent.trim() : null, state: attr(count, 'data-state'),
         beforeTime: time ? Boolean(held.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING) : null,
       } : null,
-      badge: attr(badge, H.badge),
+      badge: attr(badge, H.badge), badges: own(row, '[' + H.badge + ']').length,
+      seatBadge: attr(row.hasAttribute(H.seatBadge) ? row : one(row, '[' + H.seatBadge + ']'), H.seatBadge),
       badgeInSeat: badge && iconSeat ? iconSeat.parentElement.contains(badge) : null,
       icon: iconOf(row),
     }
@@ -300,15 +385,44 @@ function prepareTree(args, spec, createReact) {
     probe.remove()
     return out
   }
+  /** One message of the page connection: live again, told to the topic's members; answers what each member said. */
+  const sendFrame = (topic, value) => {
+    world.lastFrames[topic] = value
+    const was = world.health
+    world.health = spec.health.live
+    const live = world.subs.filter((s) => s.live)
+    const answers = []
+    for (const s of live.filter((x) => x.topic === topic)) {
+      const answer = s.member.frame(value)
+      answers.push(answer === undefined ? null : answer)
+      if (answer !== false && was !== spec.health.live) s.member.health(spec.health.live)
+    }
+    if (was !== spec.health.live) for (const s of live.filter((x) => x.topic !== topic)) s.member.health(spec.health.live)
+    return answers
+  }
   window.__tree = {
     world,
     ready: () => attr(allRows().find((el) => el.getAttribute(H.kind) === spec.kind.main), H.session) === spec.main,
-    deliver(frameValue) { world.lastFrame = frameValue; for (const s of world.subs) if (s.live && s.topic === spec.service.topic) s.member.frame(frameValue); return true },
-    setListed(ids) { world.listed = [...ids]; list.set(catalog()); return true },
-    setActivity(map) { for (const [id, at] of Object.entries(map)) world.activity[id] = at; list.set(catalog()); return true },
-    setRunning(map) { Object.assign(world.running, map); list.set(catalog()); return true },
+    deliver(frameValue) { sendFrame(spec.service.topic, frameValue); return true },
+    send: sendFrame,
+    tellHealth(word) { world.health = word; for (const s of world.subs) if (s.live) s.member.health(word); return true },
+    topics: () => [...new Set(world.subs.filter((s) => s.live).map((s) => s.topic))].sort(),
+    setListed(ids) { world.listed = [...ids]; return publishList() },
+    /** One projection key by session; the ids in `absent` keep their entry without the key. */
+    setValue(key, map, absent) {
+      for (const [id, value] of Object.entries(map)) world.values[id] = { ...world.values[id], [key]: value }
+      for (const id of absent) { world.values[id] = { ...world.values[id] }; delete world.values[id][key] }
+      return publishList()
+    },
+    /** Whole projection entries {values, state} (state null: an entry without one). */
+    setProjections(map) { for (const [id, entry] of Object.entries(map)) { world.values[id] = entry.values ?? {}; if ('state' in entry) world.loads[id] = entry.state } return publishList() },
+    setStored(map) { Object.assign(world.stored, map); return true },
+    refreshes: () => [...world.refreshes],
+    setRunning(map) { Object.assign(world.running, map); return publishList() },
     setStatus(map) {
+      const before = JSON.stringify(world.statuses)
       for (const [id, p] of Object.entries(map)) { if (p === null) delete world.statuses[id]; else world.statuses[id] = p }
+      if (JSON.stringify(world.statuses) === before) return true
       statusStore.set(new Map(Object.entries(world.statuses).map(([id, p]) => [id, statusOf(id, p)])))
       return true
     },
@@ -366,15 +480,25 @@ function prepareTree(args, spec, createReact) {
     },
     /** The computed background colour of a CSS colour expression, resolved inside the list section. */
     colour: (value) => probeColour('backgroundColor', value),
-    /** The computed colour of each DSH label token (custom property names), resolved inside the list section. */
-    labelTokens: (names) => names.map((name) => probeColour('color', 'var(' + name + ')')),
-    /** The StateDot in a row's lane: its computed colour, DSH StateDot's stroke property, and the row name's colour. */
+    /** The StateDot in a row's lane: its computed colour and DSH StateDot's stroke property. */
     laneDot(key) {
       const row = rowOf(key)
       const dot = row ? one(row, '[' + H.lane + ']')?.querySelector('[data-state]') : null
       if (!dot) return null
       const s = getComputedStyle(dot)
-      return { color: s.color, stroke: s.getPropertyValue('--dsh-state-dot-stroke').trim(), nameColor: getComputedStyle(one(row, '.' + H.name)).color }
+      return { color: s.color, stroke: s.getPropertyValue('--dsh-state-dot-stroke').trim() }
+    },
+    /** Show only the lane's mark of a row (null: all again) and answer the lane's box, for a picture of the mark. */
+    isolate(key) {
+      for (const el of document.querySelectorAll('[data-fbtest-isolated]')) { el.style.visibility = ''; el.removeAttribute('data-fbtest-isolated') }
+      if (key === null) return null
+      const row = rowOf(key)
+      const lane = one(row, '[' + H.lane + ']')
+      const set = (el, value) => { el.style.visibility = value; el.setAttribute('data-fbtest-isolated', '') }
+      set(row, 'hidden')
+      for (const el of row.querySelectorAll('*')) if (el.style.visibility !== '' || getComputedStyle(el).visibility === 'visible') set(el, 'hidden')
+      for (const el of lane.querySelectorAll('[data-state], [data-state] *')) set(el, 'visible')
+      return rect(lane)
     },
     /** Every style rule the document holds (adopted and <style> sheets, grouping rules flattened). */
     rules() {
@@ -387,15 +511,9 @@ function prepareTree(args, spec, createReact) {
     texts() {
       const root = section()
       if (!root) return []
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       const out = []
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const text = n.data.trim()
-        const el = n.parentElement
-        if (!text || el.closest('[aria-hidden=true]') || !shown(el)) continue
-        const r = el.getBoundingClientRect()
-        const s = getComputedStyle(el)
-        if (r.width <= 1 || r.height <= 1 || (s.clip && s.clip !== 'auto') || (s.clipPath && s.clipPath !== 'none')) continue
+      for (const { text, el } of readableTexts(root)) {
+        if (!shown(el) || unseen(el)) continue
         const near = (selector) => Boolean(el.closest(selector))
         out.push({ text, inName: near('.' + H.name), inTime: near('[' + H.time + ']'), inWaiting: near('[' + H.waiting + ']'), inHeld: near('[' + H.held + ']'), inState: near('[' + H.state + ']') })
       }
@@ -420,6 +538,42 @@ function prepareTree(args, spec, createReact) {
 const shellFor = (spec) => '(() => { const createReact = ' + String(createReact) + '; return (args) => (' + String(prepareTree) + ')(args, ' + JSON.stringify(spec) + ', createReact) })()'
 /** LITE's native dictionaries: empty frame labels, and DSH's workspace words. */
 const DICTS = Object.freeze({ sidebar: { en: {}, zh: {} }, chat: { en: {}, zh: {} }, conversation: { en: {}, zh: {} }, [TREE.waitingNamespace]: WAITING_WORDS })
+/** The mark's picture: CSS px around the lane, the enlargement, and the channel distance that counts as painted. */
+const MARK = Object.freeze({ marginPx: 1, scale: 16, painted: 24 })
+/**
+ * Runs in the page: the painted box of the picture in CSS px (relative to the lane), whether the points in each corner
+ * at 12% and at 20% of that box are painted (a square: both; a circle: only 20%; a diamond: neither), whether its
+ * centre is, and its most common colour.
+ */
+const MARK_PROBE = String(async function probe({ data, scale, marginPx, painted }) {
+  const image = new Image()
+  image.src = 'data:image/png;base64,' + data
+  await image.decode()
+  const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+  const g = canvas.getContext('2d')
+  g.drawImage(image, 0, 0)
+  const px = g.getImageData(0, 0, image.width, image.height).data
+  const at = (x, y) => { const i = (Math.round(y) * image.width + Math.round(x)) * 4; return [px[i], px[i + 1], px[i + 2]] }
+  const ground = at(0, 0)
+  const isPainted = (x, y) => at(x, y).some((v, i) => Math.abs(v - ground[i]) > painted)
+  const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 }
+  const colours = new Map()
+  for (let y = 0; y < image.height; y += 1) for (let x = 0; x < image.width; x += 1) {
+    if (!isPainted(x, y)) continue
+    box.left = Math.min(box.left, x); box.right = Math.max(box.right, x); box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y)
+    const key = at(x, y).join()
+    colours.set(key, (colours.get(key) ?? 0) + 1)
+  }
+  if (box.right < 0) return null
+  const w = box.right - box.left
+  const h = box.bottom - box.top
+  const corners = (f) => [[f, f], [1 - f, f], [f, 1 - f], [1 - f, 1 - f]].map(([fx, fy]) => isPainted(box.left + fx * w, box.top + fy * h))
+  return {
+    w: w / scale, h: h / scale, x: box.left / scale - marginPx, y: box.top / scale - marginPx,
+    outer: corners(0.12), inner: corners(0.2), centre: isPainted(box.left + w / 2, box.top + h / 2),
+    colour: 'rgb(' + [...colours].sort((a, b) => b[1] - a[1])[0][0] + ')',
+  }
+})
 const FRAMES = 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
 
 /**
@@ -435,6 +589,12 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
   })
   if (!live) return null
   const call = (name, ...args) => live.tab.evaluate('__tree.' + name + '(' + args.map((a) => JSON.stringify(a) ?? 'undefined').join(',') + ')')
+  /** One projection key by session; `absent` is the value that stands for "no such key". */
+  const value = async (key, map, absent) => {
+    const rows = Object.entries(map)
+    await call('setValue', key, Object.fromEntries(rows.filter(([, v]) => v !== absent)), rows.filter(([, v]) => v === absent).map(([id]) => id))
+    await handle.tick()
+  }
   const handle = {
     ...live, call,
     /** Frames after the last change (renders are microtasks; the frames let layout and effects land). */
@@ -447,8 +607,28 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async row(key) { return (await handle.rows()).find((r) => r.key === key) },
     async deliver(projects, extra = {}) { await call('deliver', { managerSessionId: TREE.main, board: { tasks: [] }, projects, projectSessions: {}, ...extra }); await handle.tick() },
     async listed(ids) { await call('setListed', ids); await handle.tick() },
+    /** A topic's raw frame; answers what each member's frame() returned (false: refused). */
+    async send(topic, frame) { const out = await call('send', topic, frame); await handle.tick(); return out },
+    /** The 'asks' topic's frame with `cards` (and other members in `extra`); answers as send(). */
+    asks: (cards, extra = {}) => handle.send(TREE.service.asks, { managerSessionId: TREE.main, cards, ...extra }),
+    async health(word) { await call('tellHealth', word); await handle.tick() },
     /** {sessionId: epoch ms | null (an entry without the value)}. */
-    async activity(map) { await call('setActivity', map); await handle.tick() },
+    async activity(map) { await value(TREE.activityKey, map, null) },
+    /** {sessionId: the fishballReplyFailed value | undefined (an entry without it)}. */
+    async failed(map) { await value(TREE.failedKey, map, undefined) },
+    /** {sessionId: {values, state}}: whole projection entries as they are. */
+    async projections(map) { await call('setProjections', map); await handle.tick() },
+    refreshes: () => call('refreshes'),
+    topics: () => call('topics'),
+    /** A picture of a row's lane mark alone, read back as MARK_PROBE answers it. */
+    async mark(key) {
+      const lane = await call('isolate', key)
+      try {
+        const clip = { x: lane.x - MARK.marginPx, y: lane.y - MARK.marginPx, width: lane.w + 2 * MARK.marginPx, height: lane.h + 2 * MARK.marginPx, scale: MARK.scale }
+        const { data } = await live.send('Page.captureScreenshot', { format: 'png', clip })
+        return await live.tab.evaluate('(' + MARK_PROBE + ')(' + JSON.stringify({ data, ...MARK }) + ')')
+      } finally { await call('isolate', null) }
+    },
     /** {sessionId: bool}: DSH's sessions list byId[id].running. */
     async running(map) { await call('setRunning', map); await handle.tick() },
     /** {sessionId: STATUS.* | null (no entry)}. */
@@ -474,17 +654,23 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
 
 /**
  * A ready page with `projects` delivered and the sessions list holding main and every project session.
- * `activity` {sessionId: epoch}, `running` {sessionId: bool} and `status` {sessionId: STATUS.*} are applied before
- * the frame. Null when no Chromium exists.
+ * `activity` {sessionId: epoch}, `failed` {sessionId: fishballReplyFailed}, `running` {sessionId: bool} and `status`
+ * {sessionId: STATUS.*} are applied before the frame; `stored` {sessionId: {values, state}} is what a cold projection
+ * read finds, `projections` {sessionId: {values, state}} what the list already holds; `cards` are the asks topic's
+ * first frame (after the Projects). Null when no Chromium exists.
  */
-export async function treePage(t, projects, { activity = {}, status = {}, running = {}, listed, ...options } = {}) {
+export async function treePage(t, projects, { activity = {}, failed = {}, status = {}, running = {}, stored = {}, projections = {}, cards, listed, ...options } = {}) {
   const p = await openTree(t, options)
   if (!p) return null
+  await p.call('setStored', stored)
+  await p.call('setProjections', projections)
   await p.listed(listed ?? [TREE.main, ...projects.map((r) => r.projectSessionId).filter((id) => typeof id === 'string' && id.trim() !== '')])
   await p.activity(activity)
+  await p.failed(failed)
   await p.running(running)
   await p.status(status)
   await p.deliver(projects)
+  if (cards) await p.asks(cards)
   await p.settle()
   return p
 }

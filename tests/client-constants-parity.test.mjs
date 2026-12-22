@@ -17,6 +17,7 @@ const read = {
   brand: () => sourceOf(PKG + 'core/ui/client.brand.js'),
   seam: () => sourceOf(PKG + 'shared/ui-seam.js'),
   asks: () => sourceOf(PKG + 'core/src/asks/constants.js'),
+  activity: () => sourceOf(PKG + 'core/src/session/activity.js'),
   contracts: () => sourceOf(PKG + 'core/contracts/constants.js'),
   notice: () => sourceOf(PKG + 'core/src/manager/notice-source.js'),
   taskboard: () => sourceOf('amenities/taskboard/src/constants/host.js'),
@@ -118,4 +119,14 @@ test('HOST-PARITY-06 HIDDEN_INPUT sources equal their owners', () => {
 
 test('HOST-PARITY-07 FRAME_READY equals the connector shell\'s copy of the contract', () => {
   assertRows([{ label: 'FRAME_READY', got: constantOf(read.page(), 'FRAME_READY'), expected: constantOf(read.shell(), 'FRAME_READY') }])
+})
+
+test('HOST-PARITY-08 the sidebar\'s projection keys equal core\'s, and its cards topic equals ui-seam\'s', () => {
+  const sidebar = constantOf(read.page(), 'SIDEBAR')
+  const activity = read.activity()
+  assertRows([
+    { label: 'SIDEBAR.activityKey', got: sidebar.activityKey, expected: stringKeyOf(activity, 'SESSION_ACTIVITY', 'key') },
+    { label: 'SIDEBAR.failedKey', got: sidebar.failedKey, expected: stringKeyOf(activity, 'REPLY_FAILED', 'key') },
+    { label: 'SIDEBAR.asks.topic', got: sidebar.asks.topic, expected: constantOf(read.seam(), 'SEAM_PAGE_STREAM').topic.asks },
+  ])
 })
