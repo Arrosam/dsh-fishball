@@ -66,6 +66,7 @@ import { presentEvent as presentOf } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
 import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
+import { sameDshIn } from '../targets/keys.js'
 import { openStarts } from '../events/starts-store.js'
 import { createStarts } from '../events/starts.js'
 import { acceptId, openRecords } from '../identity/index.js'
@@ -405,6 +406,7 @@ export async function apply(ctx, config) {
     store: startStore,
     warn: (error) => logger.warn(MAIN.text.failed, MAIN.text.startStore, codeOf(error)),
     settled: () => { void events.republish() },
+    sameDsh: (...ids) => ports.sameDsh(...ids),
     async titles(source) {
       const listed = await targets.callTool(source, MCP.tools.sessionsList, { limit: TARGET_SESSIONS.listLimit })
       return new Map(listed.sessions.map(({ sessionId, title }) => [sessionId, title]))
@@ -870,6 +872,7 @@ export async function apply(ctx, config) {
   const ports = Object.freeze({
     live: (source) => targets?.live(source) === true,
     retired: (source) => targets?.retired(source) === true,
+    sameDsh: sameDshIn(() => (targets?.service.list()?.targets ?? []).map(({ targetId }) => targetId)),
     ack: (receipts, source) => targets.ack(receipts, source),
     isCurrentWorkTurn: (...args) => targets?.isCurrentWorkTurn(...args),
     callTool: (source, toolName, args) => targets.callTool(source, toolName, args),

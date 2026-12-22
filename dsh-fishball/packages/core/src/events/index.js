@@ -59,6 +59,6 @@ export function createEvents({ table, link, fishball, logger, now = Date.now }) 
   return Object.freeze({
     ...createInterception({ ledger, registry, delivery, link, logger }),
     republish: delivery.republish,
-    answers: createWorkAnswers({ ledger, now }),
+    answers: createWorkAnswers({ ledger, now, sameDsh: link.sameDsh }),
   })
 }

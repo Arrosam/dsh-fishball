@@ -77,9 +77,9 @@ const refused = (code) => Object.freeze({ ok: false, code })
  *     ledger key) or `{ok: false, code}` (`WORK_ANSWERS.refusal`). Synchronous, writes nothing.
  *   - `answered(key)`: records that the answer to the offer `key` was accepted; resolves once written.
  */
-export function createWorkAnswers({ ledger, now }) {
-  /** Every record a worker raised, under any epoch of its target. */
-  const workerRecords = (targetId, sessionId) => ledger.records().filter(({ event }) => event.source.targetId === targetId && event.sourceSessionId === sessionId)
+export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => targetId === other }) {
+  /** Every record a worker raised, under any epoch of its target, or before that DSH was removed and added again. */
+  const workerRecords = (targetId, sessionId) => ledger.records().filter(({ event }) => event.sourceSessionId === sessionId && sameDsh(targetId, event.source.targetId))
   /** A settlement of the request (the same worker's), or a retirement of this very offer event, on the same target epoch. */
   function ended(records, offer, requestId) {
     return records.some(({ event }) => (event.type === MCP.eventTypes.settlement && event.payload?.approvalId === requestId
