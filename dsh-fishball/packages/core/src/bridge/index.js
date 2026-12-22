@@ -245,13 +245,14 @@ function markerOf(key, targetId, name) {
  * with the server-supplied names included) inside an untrusted block whose fence has a random
  * marker, so no payload or name text can close the block or imitate core's own framing (as the
  * connector's framing.js). Only a K1 event type (`isEventType`) and the local id are in the
- * header; any other value stays inside the block. One text block.
+ * header; any other value stays inside the block. One text block. `answerable` false (its target epoch was retired): the
+ * header names no tools to answer it with.
  */
-export function presentEvent(event) {
+export function presentEvent(event, answerable = true) {
   const marker = randomUUID()
   const type = isEventType(event?.type) ? event.type : TEXT.unknownType
   const source = event?.source
-  const header = typeof source?.targetId === 'string' ? [TEXT.eventHeader(type), TEXT.eventSource(source.targetId)] : [TEXT.eventHeader(type)]
+  const header = typeof source?.targetId === 'string' ? [TEXT.eventHeader(type), (answerable ? TEXT.eventSource : TEXT.eventOrigin)(source.targetId)] : [TEXT.eventHeader(type)]
   return textBlock([...header, TEXT.untrustedOpen(marker), TEXT.eventFields + JSON.stringify(event), TEXT.untrustedClose(marker)].join(TEXT.lineEnd))
 }
 

@@ -757,14 +757,15 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (forProvider.length > 0) {
         // A provider takes words only: refused rather than dropping the owner's files unsaid.
         if (parts.length > 0) return { ...refusal(REFUSAL.invalidArguments), message: Q.directAttachments }
-        if (!await answeredDirectly(round, forProvider, { submissionId, requestHash, closed: false })) return refusal(REFUSAL.operationFailed)
+        const finishes = forProvider.length === checked.members.length && completeRound(round, live, forProvider)
+        if (!await answeredDirectly(round, forProvider, { submissionId, requestHash, closed: finishes })) return refusal(REFUSAL.operationFailed)
         checked.members = checked.members.filter(({ record }) => record.direct !== true)
         live = projectedFor(sessionId)
         if (checked.members.length === 0) {
           // Answers held for this round may have waited for this very card.
           await finishIfComplete(sessionId)
           publish()
-          return accepted(completeRound(round, live))
+          return accepted(finishes)
         }
       }
       const providers = providersOf(sessionId, live)

@@ -513,6 +513,8 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     settingsChanged,
     offerChanged,
     live: (source) => runtimeOf(source) !== undefined,
+    /** Whether that epoch is over for good: its target has another epoch now, or is gone. */
+    retired: (source) => records.get(source?.targetId)?.endpointEpoch !== source?.endpointEpoch,
     callTool,
     toolName,
     isCurrentWorkTurn,

@@ -866,6 +866,7 @@ export async function apply(ctx, config) {
   const recovery = Promise.withResolvers()
   const ports = Object.freeze({
     live: (source) => targets?.live(source) === true,
+    retired: (source) => targets?.retired(source) === true,
     ack: (receipts, source) => targets.ack(receipts, source),
     isCurrentWorkTurn: (...args) => targets?.isCurrentWorkTurn(...args),
     callTool: (source, toolName, args) => targets.callTool(source, toolName, args),

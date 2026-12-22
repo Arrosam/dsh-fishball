@@ -98,11 +98,13 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  * @param options.present - `(event) => ContentBlock[]`: the model-facing framing of one event (the
  *   bridge's untrusted block; owned by the wiring, not by this module).
  * @param options.live - `(source) => boolean`: whether an event's target epoch is current.
+ * @param options.retiredEpoch - `(source) => boolean`: whether that epoch is over for good (the target has another one, or is
+ *   gone), not merely without a running connection.
  * @param options.now - the clock, epoch milliseconds.
  * @param options.recheck - `() => void`: let the queue's driver look again at which of its items may be delivered.
  * @param options.logger - `{info, warn}` background log; never given payloads.
  */
-export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, live = () => true, now = Date.now, recheck = () => {}, logger }) {
+export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, live = () => true, retiredEpoch = () => false, now = Date.now, recheck = () => {}, logger }) {
   /**
    * Keys this run enqueued (or is enqueuing) and not settled for good, so one record is published
    * once even when the interception's recovery moves it here before `recover` reads the ledger.
@@ -295,6 +297,10 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     return record?.[WORK_ROUTE.rerouteField] === ref?.[WORK_ROUTE.rerouteField] ? record : undefined
   }
 
+  /** Mark a waiting record's epoch as retired; a failed write is logged and tried again at the next recovery. */
+  const markRetired = (key) => ledger.move(key, (current) => current.state === STATE.fishball, () => ({ [RETIRED_EPOCH.field]: now() }))
+    .catch((error) => logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error)))
+
   /** `eligible` of one ledger record (undefined: not eligible). */
   const eligibleRecord = (record) => record?.state === STATE.fishball && !superseded.has(record.key)
     && (live(record.event.source) || record[RETIRED_EPOCH.field] !== undefined)
@@ -355,7 +361,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
   function presented(record) {
     if (!wakes(record.event.type)) return textBlock(TEXT.silentSummary([TEXT.silentLine(record.event)]))
     try {
-      return present(record.event)
+      return present(record.event, record[RETIRED_EPOCH.field] === undefined)
     } catch (error) {
       givenUp.add(record.key)
       logger?.warn(LOG.presentGivenUp, record.eventId, record.event.type, REASON.presentGivenUp, codeOf(error))
@@ -418,6 +424,9 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     async recover() {
       holdAdmitted()
       const keys = []
+      // A stop may have come between an epoch's retirement and the last of its marks (`retire`).
+      const unmarked = ledger.inOrder([STATE.fishball]).filter((record) => routed(record) && record[RETIRED_EPOCH.field] === undefined && retiredEpoch(record.event.source))
+      for (const { key } of unmarked) await markRetired(key)
       for (const record of ledger.inOrder([STATE.fishball])) {
         if (!eligibleRecord(record) || published.has(record.key)) continue
         claim(record)
@@ -485,10 +494,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     async retire(retired) {
       // An unrouted record this run never published is older history (it was never anyone's), so it stays that.
       const waiting = ledger.inOrder([STATE.fishball]).filter((record) => retired(record.event.source) && (published.has(record.key) || routed(record)))
-      for (const { key } of waiting) {
-        await ledger.move(key, (current) => current.state === STATE.fishball, () => ({ [RETIRED_EPOCH.field]: now() }))
-          .catch((error) => logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error)))
-      }
+      for (const { key } of waiting) await markRetired(key)
       if (closed || waiting.length === 0) return
       const unclaimed = waiting.map(({ key }) => ledger.get(key)).filter((record) => !published.has(record.key) && eligibleRecord(record))
       unclaimed.forEach(claim)

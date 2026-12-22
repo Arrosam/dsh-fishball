@@ -46,12 +46,12 @@ export function createEvents({ table, link, fishball, logger, now = Date.now }) 
   const ledger = createLedger(table, now)
   const registry = createRegistry({ logger })
   const delivery = createDelivery({
-    ledger, logger, live: (source) => link.live(source),
+    ledger, logger, live: (source) => link.live(source), retiredEpoch: (source) => link.retired?.(source) === true,
     enqueueWake: (input) => fishball.enqueueWake(input),
     enqueueForTask: (taskId, input) => fishball.enqueueForTask(taskId, input),
     enqueueForProject: (projectId, input, taskId) => fishball.enqueueForProject(projectId, input, taskId),
     ownerOf: (event) => fishball.ownerOf?.(event) ?? null,
-    present: (event) => fishball.present(event),
+    present: (event, answerable) => fishball.present(event, answerable),
     recheck: () => fishball.recheck?.(),
     now,
   })
