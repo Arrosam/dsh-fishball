@@ -55,16 +55,17 @@ export function removeHome(home, label) {
  * Boot one host DSH on `home` with the installed SDK `sdk`.
  * @param options.links - [{name, dir, bundle}] linked into the profile (bundle false: a library).
  * @param options.env - extra environment for the DSH process (FISHBALL_REPO, npm_config_registry …).
+ * @param options.port - the web port (default: any free one); a restart that must keep its address passes the old one.
  * @param options.signal - optional deadline for startup and login; caller must clean up on abort.
  * @param options.onSpawn - optional callback to claim the spawned worker before startup settles.
  */
-export async function bootHost(home, { sdk, links = [], env = {}, signal, onSpawn }) {
+export async function bootHost(home, { sdk, links = [], env = {}, port = 0, signal, onSpawn }) {
   signal?.throwIfAborted()
   const child = spawn(process.execPath, [HOST.worker], {
     env: {
       PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '', TMPDIR: process.env.TMPDIR ?? '',
       DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', NO_COLOR: '1',
-      DSHI_RUNTIME: runtimeOf(sdk), DSHI_PROFILE: HOST.profile, DSHI_LINKS: JSON.stringify(links),
+      DSHI_RUNTIME: runtimeOf(sdk), DSHI_PROFILE: HOST.profile, DSHI_LINKS: JSON.stringify(links), DSHI_PORT: String(port),
       ...(process.env.npm_config_cache ? { npm_config_cache: process.env.npm_config_cache } : {}),
       npm_config_userconfig: process.env.npm_config_userconfig ?? '/dev/null',
       ...env,
@@ -121,7 +122,7 @@ export async function bootHost(home, { sdk, links = [], env = {}, signal, onSpaw
     home, origin, cookie, child,
     get output() { return output },
     get exited() { return exited },
-    /** One host-worker operation (info, allBundles, settingsUpdate). */
+    /** One host-worker operation (host-worker.mjs `ops`). */
     call(op, args = {}, { signal } = {}) {
       if (exited) return Promise.reject(new Error('host exited ' + JSON.stringify(exited) + (signal ? '' : '\n' + tail())))
       const id = ++nextId

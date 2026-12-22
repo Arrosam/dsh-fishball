@@ -5,7 +5,8 @@
  *
  * Environment (set by host-dsh.mjs): DSH_HOME (must lie under a .runtime/test-homes folder),
  * DSHI_RUNTIME (the SDK's node_modules), DSHI_LINKS (JSON [{name, dir, bundle}]: bundle false links
- * a library without selecting it), DSHI_PROFILE. A worker that loses its parent exits.
+ * a library without selecting it), DSHI_PROFILE, DSHI_PORT (default 0: any free port). A worker that
+ * loses its parent exits.
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -52,12 +53,18 @@ const freshPatch = !fs.existsSync(profilePatch) || FRESH_PATCH.has(fs.readFileSy
 if (freshPatch && links.some((l) => l.name === 'dsh-agent-connector')) fs.writeFileSync(profilePatch, JSON.stringify([{ id: 'dsh-connector', config: { approval: { port: 0 } } }]))
 const overlay = path.join(home, 'dshi.overlay.yml')
 fs.writeFileSync(overlay, '[]')
-const { ctx, shutdown } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles: [overlay], args: ['--no-open', '--port', '0'] })
+const { ctx, shutdown } = await runProfile({ environment: loadLayeredEnv('dsh'), profile, patchFiles: [overlay], args: ['--no-open', '--port', process.env.DSHI_PORT ?? '0'] })
 
 // An unexpected approval prompt is rejected, so it can never hang a test.
 ctx.on('approval/request', () => 'rejected', { prepend: true })
 
 const errorInfo = (e) => ({ name: e?.name ?? null, code: e?.code ?? null, message: String(e?.message ?? e).slice(0, 400) })
+let toolCalls = 0
+/** A live session's agent and the definition its own scope has of `name`. */
+function agentTool(sessionId, name) {
+  const agent = ctx.agents.get(sessionId)
+  return { agent, definition: agent && ctx.tools.get(name, agent) }
+}
 const ops = {
   info: () => ({ home, profileDir, pid: process.pid }),
   /** Every bundle DSH's plugin manager lists for the MAIN profile. */
@@ -68,6 +75,19 @@ const ops = {
   async settingsUpdate({ ns, patch }) {
     const revision = ctx.settings.describe().find((x) => x.ns === ns)?.revision
     try { await ctx.settings.update(ns, patch, revision); return { ok: true } } catch (e) { return { ok: false, error: errorInfo(e) } }
+  },
+  /** One row's live settings value, as its settings form shows it. */
+  settingsValue: ({ ns }) => ctx.settings.describe().find((x) => x.ns === ns)?.value,
+  /** Store one credential reference through DSH's credential service (as a write-only token field does). */
+  async credentialSet({ ref, value }) { await ctx.credentials.set(ref, value); return true },
+  /** Whether a live session's own scope offers a tool now (a plugin may attach its tools after the session opened). */
+  agentHasTool: ({ sessionId, name }) => agentTool(sessionId, name).definition !== undefined,
+  /** Run one tool from a live session's own scope with that session's agent, without a model turn. */
+  async agentTool({ sessionId, name, args }) {
+    const { agent, definition } = agentTool(sessionId, name)
+    if (!definition) throw new Error('session ' + sessionId + ' offers no tool ' + name)
+    const callId = 'host-worker-' + ++toolCalls
+    return definition.execute(args, { callId, rootCallId: callId, name, arguments: args, agent, signal: new AbortController().signal })
   },
   /** Create an ordinary session using the host SDK, without running a model turn. */
   async createSession() {
