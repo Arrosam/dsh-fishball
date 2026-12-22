@@ -11,7 +11,7 @@
  */
 import { CALL_CODE, SCHEMA_SUBSET } from '../../tools/index.js'
 import { NOTIFY, UI_CODE, UI_TOOL } from './constants.js'
-import { validIcon } from './icon.js'
+import { appearanceOf, validIcon } from './icon.js'
 
 const TYPE = SCHEMA_SUBSET.type
 const ACCEPTED = Object.freeze({ ok: true, data: Object.freeze({ accepted: true }) })
@@ -70,14 +70,21 @@ export function uiTools(state) {
       name: UI_TOOL.identity.name,
       title: UI_TOOL.identity.title,
       description: UI_TOOL.identity.description,
-      // `icon` is an object or null; its inside is checked by the whitelist (icon.js), not the schema subset.
-      inputSchema: closed({ icon: { oneOf: [{ type: TYPE.object }, { type: TYPE.null }], description: UI_TOOL.identity.icon } }, ['icon']),
-      codes: [UI_CODE.invalidIcon, UI_CODE.stale],
+      // `icon` is an object or null and `appearance` an object; their insides are checked by icon.js, not the schema
+      // subset. A Fishball reads from this schema whether the connector takes `appearance` (docs/design/connected-look).
+      inputSchema: closed({
+        icon: { oneOf: [{ type: TYPE.object }, { type: TYPE.null }], description: UI_TOOL.identity.icon },
+        appearance: { type: TYPE.object, description: UI_TOOL.identity.appearance },
+      }, ['icon']),
+      codes: [UI_CODE.invalidIcon, UI_CODE.invalidAppearance, UI_CODE.stale],
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       // Stored for the calling principal only (`call.principal.key`, set by the connector, never by the args).
-      async execute({ icon }, call) {
+      async execute({ icon, appearance }, call) {
         if (icon !== null && !validIcon(icon)) return refused(UI_CODE.invalidIcon)
-        const result = state.setIcon(call.principal.key, icon)
+        // Absent: an older Fishball, whose icon keeps its own colour.
+        const look = appearance === undefined ? null : appearanceOf(appearance, icon)
+        if (look === undefined) return refused(UI_CODE.invalidAppearance)
+        const result = state.setIdentity(call.principal.key, icon, look)
         return result.ok ? ACCEPTED : refused(result.code)
       },
     },

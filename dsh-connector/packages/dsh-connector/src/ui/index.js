@@ -133,7 +133,8 @@ export function createUiBackend({ handover, pairs, quickAccess, maxNoteBytes = d
       provided = true
       return ctx.effect(() => {
         const publish = () => streams.publish()
-        unfollow = handover.onChange(publish)
+        // The hand-over service reports every pair change, so an unpaired agent's icon and look leave here.
+        unfollow = handover.onChange(() => { state.prune(); publish() })
         unwatchAccess = quickAccess?.onChange(publish)
         const disposers = []
         const end = () => {
