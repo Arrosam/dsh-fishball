@@ -71,8 +71,12 @@ function withChild(ctx, answer) {
   }
 }
 
-/** The child's status as the window shows it beside its Retry link (decided #77): no token, no origin. */
-const statusOf = (child) => ({ ok: true, status: child.status(), target: child.targetStatus() })
+/**
+ * The child's status as the window shows it beside its Retry link (decided #77): no token, no origin.
+ * `generation` is the ready launch's id (K3 `generation()`; null from an older locator without it),
+ * by which the window notices a restart it did not see.
+ */
+const statusOf = (child) => ({ ok: true, status: child.status(), target: child.targetStatus(), generation: child.generation?.() ?? null })
 
 
 /** The routes, as `{path, methods, fetch}`. */
