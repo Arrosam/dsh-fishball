@@ -32,15 +32,18 @@ const NO_STORE = Object.freeze({ all: () => [], record: async () => {}, forget: 
 /**
  * @param {object} options
  * @param {() => void} options.settled - called when what waited may be routed: a start ended, or a session's title was read.
+ * @param {(targetId: string, other: string) => boolean} [options.sameDsh] - whether what is known under `other` is about the DSH
+ *   `targetId` names: the same target, or one that is gone (targets/keys.js `sameDshIn`).
  * @param {(target: object) => Promise<Map<string, string>>} options.titles - the titles of the sessions managed there, by id.
  * @param {object} options.store - starts-store.js `openStarts`; default: none is kept over a restart.
  * @param {(error: unknown) => void} [options.warn] - a failed store write; the start itself goes on.
  */
-export function createStarts({ settled, titles, store = NO_STORE, warn = () => {}, now = Date.now }) {
+export function createStarts({ settled, titles, sameDsh = (targetId, other) => targetId === other, store = NO_STORE, warn = () => {}, now = Date.now }) {
   /** Starts in flight, counted by target epoch. */
   const running = new Map()
-  /** The task (`{taskId, endedAt}`) of each started session that was undone or taken for a lost start, by target and session. */
+  /** The tasks (`{targetId, taskId, endedAt}`, newest first) of each started session that was undone or taken for a lost start, by session. */
   const known = new Map()
+  const know = (targetId, sessionId, task) => { known.set(sessionId, [Object.freeze({ targetId, ...task }), ...(known.get(sessionId) ?? [])]) }
   /** Starts whose answer was lost, by target, oldest first: `{id, taskId, title, startedAt, endedAt}`; each is matched to one session. */
   const lost = new Map()
   const forget = (id) => { void store.forget(id).catch(warn) }
@@ -65,6 +68,8 @@ export function createStarts({ settled, titles, store = NO_STORE, warn = () => {
     read.set(key, undefined)
     void Promise.resolve().then(() => titles(source)).then((listed) => listed.get(sessionId) ?? null, () => null).then((title) => { read.set(key, title); settled() })
   }
+  /** The unmatched lost starts that may have made a session of `targetId`. */
+  const openOn = (targetId) => [...lost].filter(([id]) => sameDsh(targetId, id)).flatMap(([, starts]) => starts)
   return Object.freeze({
     /**
      * A guarded start of `taskId` begins on `target`; call the returned function once: with `undoneSessionId` when the
@@ -81,14 +86,14 @@ export function createStarts({ settled, titles, store = NO_STORE, warn = () => {
         const left = running.get(epoch) - 1
         if (left > 0) running.set(epoch, left)
         else running.delete(epoch)
-        if (undoneSessionId !== undefined) known.set(keyOf(targetId, undoneSessionId), Object.freeze({ taskId, endedAt: now() }))
+        if (undoneSessionId !== undefined) know(targetId, undoneSessionId, { taskId, endedAt: now() })
         if (answerLost) lost.set(targetId, [...(lost.get(targetId) ?? []), Object.freeze({ id, taskId, title: titleKey(title), startedAt, endedAt: now() })])
         else forget(id)
         settled()
       }
     },
     inFlight: ({ targetId, endpointEpoch }) => running.has(keyOf(targetId, endpointEpoch)),
-    undoneTask: ({ targetId }, sessionId) => known.get(keyOf(targetId, sessionId)),
+    undoneTask: ({ targetId }, sessionId) => known.get(sessionId)?.find((task) => sameDsh(targetId, task.targetId)),
     /**
      * Whether `sessionId` was made by a start whose answer was lost: `{task}` (`{taskId, endedAt}`, matched to it from now
      * on), `{waiting: true}` while its title is read, `{uncertain: taskIds}` when it may be one of theirs but nothing proves
@@ -96,7 +101,7 @@ export function createStarts({ settled, titles, store = NO_STORE, warn = () => {
      * Fishball knew that session before `at`, so that start did not make it.
      */
     lostTask(source, sessionId, title, seenBefore) {
-      const open = (lost.get(source.targetId) ?? []).filter(({ startedAt }) => !seenBefore(startedAt))
+      const open = openOn(source.targetId).filter(({ startedAt }) => !seenBefore(startedAt))
       if (open.length === 0) return undefined
       const named = title ?? read.get(keyOf(source.targetId, sessionId))
       if (named === undefined) {
@@ -109,13 +114,13 @@ export function createStarts({ settled, titles, store = NO_STORE, warn = () => {
         return recent.length === 0 ? undefined : { uncertain: recent.map(({ taskId }) => taskId) }
       }
       const [start] = matching
-      lost.set(source.targetId, lost.get(source.targetId).filter((item) => item !== start))
+      for (const [id, starts] of lost) if (starts.includes(start)) lost.set(id, starts.filter((item) => item !== start))
       const task = Object.freeze({ taskId: start.taskId, endedAt: start.endedAt })
-      known.set(keyOf(source.targetId, sessionId), task)
+      know(source.targetId, sessionId, task)
       forget(start.id)
       return { task }
     },
     /** The tasks whose unmatched lost start asked for a session of that title there. */
-    maybeLost: ({ targetId }, title) => (lost.get(targetId) ?? []).filter((start) => start.title === titleKey(title)).map(({ taskId }) => taskId),
+    maybeLost: ({ targetId }, title) => openOn(targetId).filter((start) => start.title === titleKey(title)).map(({ taskId }) => taskId),
   })
 }
