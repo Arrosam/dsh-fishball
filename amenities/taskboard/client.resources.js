@@ -149,6 +149,8 @@ window.__ModuleLoader__.load({
         smallIcon: 14,
         /** The Project strip's one seat for Open Project session and Back: the design's 136px, widened for DSH's small button around the English Open (139px). */
         sessionSlotPx: 140,
+        /** The width a Project's name and state keep in the strip before the actions wrap under them (CSS px). */
+        projectNamePx: 160,
         /** The owner's Drop / Reopen slot (CSS px): the action and the Cancel replacing it share it, so the way back covers the pressed control. */
         slotPx: 28,
         fishPx: 44,
@@ -388,7 +390,7 @@ window.__ModuleLoader__.load({
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area', dialogText: 'fb-tb-dialog-text',
           tileWrap: 'fb-tb-tile-wrap', tileArchived: 'fb-tb-tile-archived',
-          sessionSlot: 'fb-tb-session-slot', backActions: 'fb-tb-back-actions', backLabel: 'fb-tb-back-label',
+          sessionSlot: 'fb-tb-session-slot', backLabel: 'fb-tb-back-label',
           archivedSection: 'fb-tb-archived-projects', archivedToggle: 'fb-tb-archived-toggle', archivedTiles: 'fb-tb-archived-tiles', archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
           watchCard: 'fb-tb-watch-card', watchTop: 'fb-tb-watch-top', watchTitleRow: 'fb-tb-watch-title-row', watchLine: 'fb-tb-watch-line', watchSub: 'fb-tb-watch-sub', watchPending: 'fb-tb-watch-pending',
           watchActions: 'fb-tb-watch-actions', watchChip: 'fb-tb-watch-chip', watchMuted: 'fb-tb-watch-muted', watchPanelWrap: 'fb-tb-watch-panel-wrap',

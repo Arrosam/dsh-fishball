@@ -378,7 +378,7 @@ window.__ModuleLoader__.load({
             banner,
             h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
               avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip),
-              actions.length ? h('div', { className: classes(S.projectActions, backTo && S.backActions) }, actions) : null,
+              actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }

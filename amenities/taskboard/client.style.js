@@ -364,7 +364,8 @@ window.__ModuleLoader__.load({
         `.${S.folderIcon}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.folder)}}`,
         `.${S.projectAvatar}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.avatar)}}`,
         `.${S.projectIcon}{display:block;flex:none}`,
-        `.${S.projectIdentity}{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}`,
+        // A name's own width before the actions share its row: where both do not fit, the actions wrap under it whole.
+        `.${S.projectIdentity}{flex:1 1 ${BOARD.projectNamePx}px;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}`,
         `.${S.projectName}{max-width:100%;padding:0;border:0;background:none;font:var(--dsw-font-xs-strong-13);color:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}`,
         `.${S.projectName}:hover{text-decoration:underline}`,
         `.${S.projectState}{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
@@ -468,10 +469,6 @@ window.__ModuleLoader__.load({
         `.${S.watchFoot}{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         ...motionCss,
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
-        // Beside a fixed seat a narrow strip leaves the name a few pixels: Back's actions take the row below it.
-        `@container (max-width:${BOARD.grid.narrowPx}px){.${S.backActions}{flex:1 0 100%;justify-content:flex-end}}`,
-        // Open keeps its own width there: beside it, every pixel the seat adds is taken from the name.
-        `@container (max-width:${BOARD.grid.narrowPx}px){.${S.projectActions}:not(.${S.backActions})>.${S.sessionSlot}{flex:initial;width:auto;overflow:visible;white-space:normal}}`,
         `@container (max-width:${BOARD.watch.narrowPx}px){.${S.watchFields}{grid-template-columns:1fr}.${S.watchFieldWide}{grid-column:auto}.${S.watchRun}{grid-template-columns:52px 76px minmax(0,1fr)}}`,
       ].join('')
       return { css }
