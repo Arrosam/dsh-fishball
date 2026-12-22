@@ -1,6 +1,6 @@
 ---
 name: fishball-task-dispatch
-description: Fishball standard (read-only). For a task session leading its task: use whenever dispatching work sessions, including verification and rework. A manager does not dispatch work sessions; it starts the task's session.
+description: Fishball standard (read-only). For a task session leading its task. Use whenever dispatching work sessions, including verification and rework. A manager does not dispatch work sessions; it starts the task's session.
 ---
 
 # Dispatch one task
