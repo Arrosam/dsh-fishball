@@ -95,21 +95,21 @@ export const PAGE = Object.freeze({
   editorSlot: 'dsh-connector.settings.editor',
   editorId: 'dsh-connector',
   view: Object.freeze({ page: 'page', summary: 'summary' }),
-  tabs: Object.freeze(['tokens', 'sidebar', 'overrides', 'advanced', 'about']),
-  tabLabels: Object.freeze(['Access tokens', 'Sidebar', 'Tool overrides', 'Advanced', 'About']),
+  tabs: Object.freeze(['tokens', 'sidebar', 'advanced', 'about']),
+  tabLabels: Object.freeze(['Access tokens', 'Sidebar', 'Advanced', 'About']),
   card: Object.freeze({
     tokens: 'cn.card.tokens', agents: 'cn.card.agents',
-    overrides: 'cn.card.overrides', approval: 'cn.card.approval', limits: 'cn.card.limits', adapter: 'cn.card.adapter', about: 'cn.about', readme: 'cn.about.readme',
+    approval: 'cn.card.approval', limits: 'cn.card.limits', adapter: 'cn.card.adapter', about: 'cn.about', readme: 'cn.about.readme',
     phone: 'cn.card.phone',
   }),
   /** The cards each tab shows, in order. */
   tabCards: Object.freeze({
     tokens: Object.freeze(['cn.card.tokens']), sidebar: Object.freeze(['cn.card.agents']),
-    overrides: Object.freeze(['cn.card.overrides']), advanced: Object.freeze(['cn.card.approval', 'cn.card.phone', 'cn.card.limits', 'cn.card.adapter']), about: Object.freeze(['cn.about']),
+    advanced: Object.freeze(['cn.card.approval', 'cn.card.phone', 'cn.card.limits', 'cn.card.adapter']), about: Object.freeze(['cn.about']),
   }),
   attr: Object.freeze({
     row: 'data-dsh-connector-token-row', group: 'data-dsh-connector-token-group', newToken: 'data-dsh-connector-new-token', reveal: 'data-dsh-connector-reveal',
-    agent: 'data-dsh-connector-sidebar-agent', override: 'data-dsh-connector-override', limit: 'data-dsh-connector-limit',
+    agent: 'data-dsh-connector-sidebar-agent', limit: 'data-dsh-connector-limit',
     adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
     /** M3: the Pair phone button and the dialog's QR (both removed by token-first item 1, R1.6: asserted absent), the Phone tag and the Phone card (= the tunnel state). */
     pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
@@ -156,28 +156,6 @@ export const WORD = Object.freeze({
   createFailed: (code) => 'No token was created (' + code + ').',
   copied: 'Copied',
   version: 'Version', packageLabel: 'Package', readme: 'Show README', unavailable: 'Unavailable',
-  /** The Tool overrides tab under name shadowing (UI.md §2.2, §2.4): read-only groups of a built-in tool's registrations. */
-  overrides: Object.freeze({
-    purpose: Object.freeze({
-      en: "Plugin tools registered under a built-in tool's name. Only the last registered is exposed.",
-      zh: '以内置工具同名注册的插件工具。只暴露最后注册的一个。',
-    }),
-    state: Object.freeze({
-      active: Object.freeze({ en: 'Active', zh: '生效' }),
-      shadowed: Object.freeze({ en: 'Shadowed', zh: '被遮蔽' }),
-      quarantined: Object.freeze({ en: 'Quarantined', zh: '已隔离' }),
-    }),
-    builtIn: Object.freeze({ en: 'Built in', zh: '内置' }),
-    /** The Built in row's sub line: the connector's own package label. */
-    builtInSub: 'dsh-connector',
-    none: Object.freeze({ en: 'No overrides', zh: '没有覆盖' }),
-    /** Removed by UI.md §2.4 / D2: the v1 tab purpose, the card's purpose line and the Mode tag. */
-    removed: Object.freeze([
-      "Plugins that hook the connector's built-in tools. Switch one off to skip it.",
-      'Each plugin hook on a connector tool, with its own switch.',
-      'Mode',
-    ]),
-  }),
   metadataUrl: 'Client metadata URL', port: 'Port', dshName: 'DSH name',
   invalid: Object.freeze({ range: (min, max) => min + '–' + max, n1: '≥ 1', useHttps: 'Use https', notUrl: 'Not a URL', noUser: 'No user or password' }),
   discardQ: 'Discard changes?', keep: 'Keep editing', readOnly: 'Read-only', add: 'Add', remove: 'Remove',

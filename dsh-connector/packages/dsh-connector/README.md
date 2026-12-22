@@ -87,10 +87,14 @@ DSH would not start. Saved settings carry over (the row ids are unchanged).
 session hierarchy (a Task session supervises its workers; a Project supervises its Tasks through their
 reports and run events, never their transcripts). Upgrading drops its bundled copy and its
 `preset-watchdog` and `dsh-connector-watchdog` rows. A profile whose own patch still edits those rows
-only gets DSH's "patch: entry not found" warning; an older `dsh-connector-watchdog` added directly
-keeps loading on its own until you remove it (`dsh plugin --profile web remove dsh-connector-watchdog`).
-The connector keeps its generic `dshConnectorSessions` (permission delegates, Stop, start) and
-`dshConnectorToolOverrides` services for other plugins.
+only gets DSH's "patch: entry not found" warning. An older `dsh-connector-watchdog` added directly still
+loads but does nothing: no tools, no supervision, no message. Remove it
+(`dsh plugin --profile web remove dsh-connector-watchdog`).
+
+**Breaking for plugins (2026-12-22):** the host services `dshConnectorSessions` (permission delegates,
+read, Stop, start) and `dshConnectorToolOverrides` (name shadowing) were removed, with no replacement
+([release note](<../../../docs/releases/unreleased.md>)). Plugins still add their own tools and events
+through `dshConnectorTools`.
 
 ## Uninstall
 
@@ -503,7 +507,6 @@ packages/dsh-connector/
 | `handover/` | The `dshConnectorHandover` service. |
 | `hosted/` | The `dshConnectorTokens` service: hosted tokens and succession. |
 | `revocation/` | What switching off or deleting a token entry does. |
-| `delegates/` | Permission delegates of managed sessions (`dshConnectorSessions.delegates`). |
 | `contrib/` | The contribution service `dshConnectorTools`. |
 | `ui/` | The UI backend `dshConnectorUi` that `client.marks.js` and `dsh-connector-ui` draw from. |
 | `settings/`, `settings-page/` | The settings schema; the host half of the settings page. |
@@ -529,10 +532,9 @@ on the current DSH. Each folder has one `*.test.mjs` entry. See
 | `contract/k2-tools` | K2: the frozen values of `./tools` (apiVersion, signatures, codes, `defineTool`). |
 | `contract/k3-host-services` | K3: the host-only service contracts, cross-checked against a copy of fishball-core's contracts (`fixtures-fishball-core/`). |
 | `contrib` | The contribution service: registration, namespaces, limits, `emit`, calls. |
-| `delegates` | Permission delegates: the step before a managed session's request goes to its manager. |
 | `hosted` | `dshConnectorTokens` (`createHosted`, `entryState`, `retire`), succession, `Mailbox.transfer`. |
 | `instance-ext` | The W0 MCP use cases, registered as `todo` rows ([use cases](<../../docs/test-design/instance-ext-w0-mcp-use-cases.md>)). |
-| `interactions` | Managed sessions on a real booted DSH: approvals, questions, prompts, grants, messaging, restart, delegates, `session_start`. |
+| `interactions` | Managed sessions on a real booted DSH: approvals, questions, prompts, grants, messaging, restart, `session_start`. |
 | `mailbox` | The mailbox module over real DSH storage. |
 | `marks` | Hand over / Take back, "Managed by" and the managed row mark (`client.marks.js`). |
 | `mcp-http` | The MCP route: check order, Host and Origin, bearer 401s, body and in-flight limits, listen streams. |

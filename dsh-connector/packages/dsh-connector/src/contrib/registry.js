@@ -14,15 +14,6 @@
  * - this registry is open.
  * Every request evaluates it, so a contributor that is being disposed is invisible before its
  * disposers run. The table itself changes synchronously (design §13.4 step 1).
- *
- * Shadows (docs/design/override-name-shadowing ARCH §2): registrations under a built-in tool's bare
- * name (SHADOW.names), made through `dshConnectorToolOverrides`. They are kept here, not in a
- * table of their own, so a shadow shares its package's identity, namespace claim, activation and
- * quarantine with its K2 tools. Each name has a stack ordered by a registry-wide sequence number;
- * the exposed shadow is the newest visible one, computed per request (never stored), and with none
- * the built-in is exposed. A shadow is never listed among the contributed tools nor reachable under
- * a `<namespace>.<name>` public name. A withdrawn shadow's running calls are not aborted but drained
- * (ARCH §3.3: a session_start stand-in may already have created its session); `close()` still aborts.
  */
 import {
   CONTRIBUTOR_META_KEY, REGISTER_REFUSAL, REGISTRATION_STATE, SCHEMA_SUBSET, ToolContributionError, ABORT_REASON,
@@ -30,7 +21,7 @@ import {
 } from '../../tools/index.js'
 import { refusalSchema } from '../../mcp-schema/index.js'
 import { activationOf, isCurrent, recordOutcome, retireCommitted } from './activation.js'
-import { CALL_POLICY, HOST, LOG, REGISTRATION_KIND, RESULT_FIELD, SHADOW } from './constants.js'
+import { HOST, LOG, RESULT_FIELD } from './constants.js'
 import { contributorOf, isLive } from './identity.js'
 
 const refusal = (code) => new ToolContributionError(code)
@@ -84,15 +75,9 @@ function toolEntry(publicName, def, who) {
 export function createRegistry({ logger, onToolsChanged, retireEvents }) {
   /** publicName → registration. */
   const table = new Map()
-  /** Built-in name → its shadow registrations, oldest first (ascending `seq`, append only). */
-  const shadows = new Map()
-  /** Built-in name → the shadow clients were last told is exposed: change detection only. */
-  const lastExposed = new Map()
-  /** The registry-wide registration counter: a later registration (a reload included) is newer. */
-  let seq = 0
   /** namespace → {pkg, acts}: the first package to reach the registry keeps it (TQ-13). */
   const claims = new Map()
-  /** Running calls: {registration, abort(reason), overdue}; calls.js owns the records (see `track`). */
+  /** Running calls: {registration, abort(reason)}. */
   const inFlight = new Set()
   /** Activations this registry is attached to. */
   const attached = new Set()
@@ -117,59 +102,20 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
     })
   }
 
-  /** Not withdrawn: what the owner's view lists (a quarantined registration included). */
-  const isPresent = (reg) => !isClosed() && !reg.disposed && isLive(reg.owner) && isLive(reg.act.root) && isCurrent(reg.act)
-  const isVisible = (reg) => isPresent(reg) && !reg.act.quarantined
+  const isVisible = (reg) => !isClosed() && !reg.disposed && isLive(reg.owner) && isLive(reg.act.root) && isCurrent(reg.act) && !reg.act.quarantined
 
   /** Abort the running calls a predicate selects, with `reason`. */
   function abortCalls(select, reason) {
     for (const call of [...inFlight]) if (select(call.registration)) call.abort(reason)
   }
-  /** A withdrawal's abort: a draining registration's (a shadow's) running calls are left to finish (CALL_POLICY). */
-  const withdrawCalls = (select) => abortCalls((reg) => !reg.policy.drains && select(reg), ABORT_REASON.withdrawn)
-
-  /** The exposed shadow of a built-in name: the newest visible one, or undefined (the built-in). */
-  const exposedReg = (name) => (shadows.get(name) ?? []).findLast(isVisible)
 
   /**
-   * After any change that can move a name's exposure: when the exposed tool differs from what
-   * clients were last told, log it and send one list change.
+   * Remove registrations from the table, abort their calls, and notify when one of them had been
+   * announced to clients. `reg.announced` is used rather than `isVisible`, because a withdrawal
+   * normally runs inside a Cordis effect disposer, when the owner fiber is already UNLOADING and
+   * the registration is no longer visible (S5 L2), yet clients still hold it in their list.
    */
-  function reexpose(name) {
-    const exposed = exposedReg(name)
-    if (lastExposed.get(name) === exposed) return
-    if (exposed === undefined) lastExposed.delete(name)
-    else lastExposed.set(name, exposed)
-    logger.info(LOG.exposed, name, exposed?.act.namespace ?? LOG.builtIn)
-    changed()
-  }
-  /** Every registration: the table's and the stacks'. */
-  const everyReg = () => [...table.values(), ...[...shadows.values()].flat()]
-  const reexposeAll = () => { for (const name of new Set([...shadows.keys(), ...lastExposed.keys()])) reexpose(name) }
-
-  /** Take the shadows a predicate selects off their stacks; returns the names whose stack changed. */
-  function dropShadows(select) {
-    const touched = []
-    for (const [name, stack] of [...shadows]) {
-      const kept = stack.filter((reg) => !select(reg))
-      if (kept.length === stack.length) continue
-      for (const reg of stack) if (select(reg)) reg.disposed = true
-      if (kept.length === 0) shadows.delete(name)
-      else shadows.set(name, kept)
-      touched.push(name)
-    }
-    return touched
-  }
-
-  /**
-   * Remove registrations from the table and the shadow stacks, abort their calls (a shadow's are
-   * drained), and notify when one of them had been announced to clients. `reg.announced` is used
-   * rather than `isVisible`, because a withdrawal normally runs inside a Cordis effect disposer,
-   * when the owner fiber is already UNLOADING and the registration is no longer visible (S5 L2),
-   * yet clients still hold it in their list. A shadow's notice is `reexpose`'s, left to the
-   * caller: returns the built-in names whose stack changed.
-   */
-  function detachWhere(select) {
+  function removeWhere(select) {
     let wasListed = false
     for (const [publicName, reg] of [...table]) {
       if (!select(reg)) continue
@@ -178,12 +124,9 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
       reg.disposed = true
       table.delete(publicName)
     }
-    withdrawCalls(select)
+    abortCalls(select, ABORT_REASON.withdrawn)
     if (wasListed) changed()
-    return dropShadows(select)
   }
-  /** `detachWhere`, then the changed names' exposure notices. */
-  const removeWhere = (select) => { for (const name of detachWhere(select)) reexpose(name) }
 
   /**
    * The caller as a contributor allowed to use the service, or a refusal code: the checks shared
@@ -232,57 +175,47 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
   }
 
   /**
-   * The registration steps shared by K2 tools and shadows (design §13.2; ARCH §2.4): admit the
-   * caller, check the definition, refuse a live holder of the same name in the same package (a
-   * holder whose owner fiber is gone or whose activation ended only waits for its disposer, and is
-   * removed), claim the namespace, bind the registration to the calling fiber, insert it. What
-   * differs is the `slot`: `name(who, def)` its published name (throws a ToolContributionError),
-   * `holder(publicName, who)` the same package's registration of it, `insert(reg)` the table or
-   * the stack, with its list notice, `policy` how its calls run (CALL_POLICY), `label` and
-   * `registeredLog` its Cordis label and log line. Returns the idempotent disposer.
+   * `register(def)` for the caller context `ctx` (design §13.2). Returns the idempotent disposer.
    * @throws {ToolContributionError} a REGISTER_REFUSAL code
    */
-  function enroll(ctx, definition, slot) {
+  function register(ctx, definition) {
     const admitted = admit(ctx)
     if (admitted.code !== undefined) refuse(admitted.code, admitted.who, admitted.logged)
     const { who } = admitted
     let def, publicName, entry
     try {
       def = defineTool(definition)
-      publicName = slot.name(who, def)
+      publicName = publicNameOf(who.namespace, def.name)
       entry = toolEntry(publicName, def, who)
     } catch (error) {
       refuse(error instanceof ToolContributionError ? error.code : REGISTER_REFUSAL.toolInvalid, who)
     }
-    const holder = slot.holder(publicName, who)
+    const holder = table.get(publicName)
+    // A registration whose owner fiber is already gone only waits for its disposer; it holds no name.
     if (holder !== undefined && isLive(holder.owner) && !holder.act.ended) refuse(REGISTER_REFUSAL.toolExists, who)
-    // A replaced holder's exposure notice waits until its successor is in: a reloaded plugin's new
-    // shadow replacing its leftover one must not log "served by built-in" in between (audit m5).
-    const replaced = holder === undefined ? [] : detachWhere((other) => other === holder)
-    let reg, unbind
+    if (holder !== undefined) removeWhere((other) => other === holder)
+    const act = claim(who)
+    if (act === undefined) refuse(REGISTER_REFUSAL.contributorUnidentified, who)
+    const reg = { publicName, def, limits: effectiveLimits(def), entry, act, owner: who.fiber, disposed: false, announced: false }
     const remove = () => {
       if (!reg.disposed) removeWhere((other) => other === reg)
     }
+    // Bound to the *calling* fiber: an inject sub-scope that unloads disposes its own tools, even
+    // when the contributor never calls the disposer (design §13.2). The effect's handle is kept,
+    // so a manual dispose also leaves the fiber's effect list (no growth under register/dispose churn).
+    let unbind
     try {
-      const act = claim(who)
-      if (act === undefined) refuse(REGISTER_REFUSAL.contributorUnidentified, who)
-      reg = {
-        policy: slot.policy, publicName, def, limits: effectiveLimits(def), entry, act,
-        owner: who.fiber, plugin: who.pkg, version: who.version, seq: ++seq, disposed: false, announced: false,
-      }
-      // Bound to the *calling* fiber: an inject sub-scope that unloads disposes its own tools, even
-      // when the contributor never calls the disposer (design §13.2). The effect's handle is kept,
-      // so a manual dispose also leaves the fiber's effect list (no growth under register/dispose churn).
-      try {
-        unbind = who.ctx.effect(() => remove, slot.label)
-      } catch {
-        refuse(REGISTER_REFUSAL.contributorUnidentified, who)
-      }
-      slot.insert(reg)
-    } finally {
-      for (const name of replaced) reexpose(name)
+      unbind = who.ctx.effect(() => remove, HOST.labels.registration)
+    } catch {
+      refuse(REGISTER_REFUSAL.contributorUnidentified, who)
     }
-    logger.info(slot.registeredLog, who.namespace, def.name)
+    table.set(publicName, reg)
+    // A quarantined activation's registration is accepted but not listed (EXT-ST-01 #6, K2).
+    if (isVisible(reg)) {
+      reg.announced = true
+      changed()
+    }
+    logger.info(LOG.registered, who.namespace, def.name)
     let disposed = false
     return () => {
       if (disposed) return
@@ -290,64 +223,6 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
       remove()
       unbind?.()
     }
-  }
-
-  /** A K2 tool: published as `<namespace>.<name>` in the table. */
-  const TABLE_SLOT = Object.freeze({
-    policy: CALL_POLICY[REGISTRATION_KIND.tool],
-    label: HOST.labels.registration,
-    registeredLog: LOG.registered,
-    name: (who, def) => publicNameOf(who.namespace, def.name),
-    holder: (publicName) => table.get(publicName),
-    insert(reg) {
-      table.set(reg.publicName, reg)
-      // A quarantined activation's registration is accepted but not listed (EXT-ST-01 #6, K2).
-      if (isVisible(reg)) {
-        reg.announced = true
-        changed()
-      }
-    },
-  })
-
-  /** A shadow: published under the bare built-in name, pushed on that name's stack (ARCH §2.2). */
-  const SHADOW_SLOT = Object.freeze({
-    policy: CALL_POLICY[REGISTRATION_KIND.shadow],
-    label: HOST.labels.shadow,
-    registeredLog: LOG.registeredShadow,
-    name(who, def) {
-      if (!SHADOW.names.includes(def.name)) throw refusal(REGISTER_REFUSAL.toolInvalid)
-      return def.name
-    },
-    // The package's newest one: one live shadow per (package, name); older ones only await their disposer.
-    holder: (name, who) => (shadows.get(name) ?? []).findLast((reg) => reg.act.namespace === who.namespace),
-    insert(reg) {
-      shadows.set(reg.publicName, [...(shadows.get(reg.publicName) ?? []), reg])
-      reexpose(reg.publicName)
-    },
-  })
-
-  /** `register(def)` for the caller context `ctx` (design §13.2). */
-  const register = (ctx, definition) => enroll(ctx, definition, TABLE_SLOT)
-  /** `dshConnectorToolOverrides.register(def)` for the caller context `ctx` (ARCH §2.4). */
-  const registerShadow = (ctx, definition) => enroll(ctx, definition, SHADOW_SLOT)
-
-  /**
-   * The owner's view (ARCH §2.7, UI.md §2.3): one group per built-in name with at least one present
-   * shadow, in K1 tools/list order; its plugin rows newest first, then the built-in row. Exactly
-   * one row per group is `active`. A registration pending withdrawal is left out.
-   */
-  function shadowRows() {
-    const groups = []
-    for (const tool of SHADOW.names) {
-      const present = (shadows.get(tool) ?? []).filter(isPresent)
-      if (present.length === 0) continue
-      const exposed = exposedReg(tool)
-      const stateOf = (reg) => (reg.act.quarantined ? SHADOW.state.quarantined : reg === exposed ? SHADOW.state.active : SHADOW.state.shadowed)
-      const rows = present.reverse().map((reg) => Object.freeze({ plugin: reg.plugin, version: reg.version, state: stateOf(reg) }))
-      rows.push(Object.freeze({ builtIn: true, state: exposed === undefined ? SHADOW.state.active : SHADOW.state.shadowed }))
-      groups.push(Object.freeze({ tool, rows: Object.freeze(rows) }))
-    }
-    return Object.freeze(groups)
   }
 
   /** The caller's registrations in its current activation (R-EXT-01 `mine`). */
@@ -370,11 +245,6 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
     return reg !== undefined && isVisible(reg) ? reg : undefined
   }
 
-  /** The exposed shadow a `tools/call` of the built-in name reaches, or undefined (the built-in; ARCH §3.2). */
-  const resolveShadow = (name) => exposedReg(name)
-  /** The exposed shadow's MCP `Tool`, which takes the built-in's slot in `tools/list` (ARCH §3.1). */
-  const exposed = (name) => exposedReg(name)?.entry
-
   /** Release the activation's namespace claim when no activation of that package holds it any more. */
   function release(act) {
     attached.delete(act)
@@ -386,18 +256,14 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
 
   const api = Object.freeze({
     register,
-    registerShadow,
     mine,
     list,
     resolve,
-    resolveShadow,
-    exposed,
-    shadowRows,
     admit,
     claim,
     retireEvents,
-    /** The in-flight call records of an activation (TOOL_LIMITS.contributorInFlightCalls bounds them). */
-    callsOf: (act) => [...inFlight].filter((call) => call.registration.act === act),
+    /** How many calls of an activation are running (TOOL_LIMITS.contributorInFlightCalls). */
+    runningFor: (act) => [...inFlight].filter((call) => call.registration.act === act).length,
     /**
      * Count one outcome toward the activation's quarantine (R-EXT-09, R-EXT-19). When it
      * quarantines, every registry attached to the activation withdraws it, and it is logged once.
@@ -408,10 +274,7 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
       retireCommitted(act)
       for (const registry of [...act.registries]) registry.activationQuarantined(act)
     },
-    /**
-     * Track a running call, so a withdrawal can abort it and it holds one in-flight slot. Returns
-     * its untrack function. The record is the caller's (calls.js marks it `overdue`).
-     */
+    /** Track a running call, so a withdrawal can abort it. Returns its untrack function. */
     track(call) {
       inFlight.add(call)
       return () => inFlight.delete(call)
@@ -421,7 +284,7 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
      * tools leave and its calls are withdrawn (R-EXT-04). activation.js retires its events.
      */
     activationEnded(act) {
-      const held = everyReg().some((reg) => reg.act === act)
+      const held = [...table.values()].some((reg) => reg.act === act)
       removeWhere((reg) => reg.act === act)
       release(act)
       // One line per withdrawal (R-EXT-15): only the registry that held its tools writes it.
@@ -429,9 +292,8 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
     },
     /**
      * The activation was quarantined (R-EXT-09): its registrations stay in the table but are no
-     * longer listed (`mine()` shows them `quarantined`), and its calls are aborted (a shadow's
-     * drained). Its shadows stay on their stacks, no longer exposed: the next newest visible one, or
-     * the built-in, is. `count` retires its events, once for all registries.
+     * longer listed (`mine()` shows them `quarantined`), and its calls are aborted. `count`
+     * retires its events, once for all registries.
      */
     activationQuarantined(act) {
       let wasListed = false
@@ -440,9 +302,8 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
         wasListed ||= reg.announced
         reg.announced = false
       }
-      withdrawCalls((reg) => reg.act === act)
+      abortCalls((reg) => reg.act === act, ABORT_REASON.withdrawn)
       if (wasListed) changed()
-      reexposeAll()
     },
     /** Bind the registry's lifetime to the connector row's fiber (see `hostFiber`). */
     bindHost(fiber) { hostFiber = fiber },
@@ -455,10 +316,8 @@ export function createRegistry({ logger, onToolsChanged, retireEvents }) {
       closed = true
       if (changeScheduled !== undefined) clearImmediate(changeScheduled)
       abortCalls(() => true, ABORT_REASON.withdrawn)
-      for (const reg of everyReg()) reg.disposed = true
+      for (const reg of table.values()) reg.disposed = true
       table.clear()
-      shadows.clear()
-      lastExposed.clear()
       for (const act of attached) act.registries.delete(api)
       attached.clear()
       claims.clear()

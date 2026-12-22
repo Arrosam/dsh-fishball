@@ -1,0 +1,32 @@
+# Unreleased
+
+Changes on the development branch after [1.3.1](<1.3.1.md>). Move them into `<version>.md` when a version is
+released, and update the links to this file.
+
+## Incompatible changes
+
+- **The connector's two extension services are removed: `dshConnectorSessions` and `dshConnectorToolOverrides`**
+  (the owner, 2026-12-22). This breaks every third-party plugin that injects either service. There is no
+  replacement.
+  - **`dshConnectorSessions`** is gone with all its members: `delegates` (deciding a managed session's permission
+    requests before its manager), `rootOf`, `managerOf`, `read`, `stop`, `start` (with `afterManaged`),
+    `startInput`, `startOutput` and `startDescription`.
+  - **`dshConnectorToolOverrides`** (`apiVersion: 2`) is gone: a plugin can no longer register a tool under a
+    built-in tool's name. The built-in tools are always the connector's own. The connector page's **Tool
+    overrides** tab and the `overrides` field of its settings state are gone too.
+  - **Types:** `host-services/sessions.d.ts` and `host-services/overrides.d.ts`, and their exports.
+  - **`dsh-agent-connector/mcp-schema`:** `DELEGATE_OUTCOME`, `SETTLED_BY.delegate`, and the optional `delegate`
+    field of a permission offer and of a settlement. Permission requests of a managed session always go to its
+    manager.
+  - **What an affected plugin sees:** a plugin that waits for a removed service (`ctx.inject([...])`) stays
+    pending without an error; one that reads it directly (`ctx.get(...)`) gets `undefined`.
+  - **Versions affected:** `dshConnectorSessions` shipped in `dsh-agent-connector` 1.1.0-alpha.1 to 1.3.1,
+    `dshConnectorToolOverrides` in 1.2.0-alpha.1 (v1) and 1.3.0 to 1.3.1 (v2). Every later version is without them.
+  - **Unchanged:** `dshConnectorTools` (a plugin's own `<namespace>.<name>` tools and events),
+    `dshConnectorHandover`, `dshConnectorTokens` and `dshConnectorUi`.
+
+## Upgrade notes
+
+- A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and
+  supervises nothing, whatever its **superviseAllStarts** setting says, and it does not say so. Remove it with
+  `dsh plugin --profile <profile> remove dsh-connector-watchdog`.

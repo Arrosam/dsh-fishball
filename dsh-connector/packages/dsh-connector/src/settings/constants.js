@@ -19,8 +19,8 @@
  * switch now lives on the managing agent's side, e.g. Fishball's own setting), and
  * `requests.autoRejectIncompleteArguments` because incomplete arguments are always rejected now.
  * A stored value of any of them is ignored: the row's Schema.object keeps unknown keys, unread.
- * `disabledOverrides` (the v1 tool overrides' owner switches) went with v1: name shadowing has no
- * switches (docs/design/override-name-shadowing ARCH §6.2); a stored value is inert the same way.
+ * `disabledOverrides` (the v1 tool overrides' owner switches) went with v1, and tool overrides
+ * themselves were removed on 2026-12-22 (the owner); a stored value is inert the same way.
  * `phone.publicMcpUrl`, `phone.tunnelCredentialsFile`, `phone.tunnelHostname` (the owner's named tunnel)
  * and `phone.connection` (LAN or Internet) went with token-first pairing (owner decisions D1, D2,
  * 2026-12-11: a quick tunnel only, nothing to configure); a stored value is inert the same way.

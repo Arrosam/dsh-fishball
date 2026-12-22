@@ -12,12 +12,12 @@
  *   user's Stop, session_stop and session_redirect are deliberate turn ends and keep the OLD behaviour");
  * - R6 release, Take back and revocation retire an unanswered permission like any live offer, and only
  *   then the user's stock prompt decides it;
- * - R7 no timer settles an unanswered permission; R8 a delegate's pass still reaches the manager.
+ * - R7 no timer settles an unanswered permission. (R8, a delegate's pass, went with the delegates, 2026-12-22.)
  * Written from the requirements only; no connector module is read. Techniques: UC, EP, DT, ST.
  */
 import assert from 'node:assert/strict'
 import {
-  EVENT_TYPE, FIXTURE, IX, LIFECYCLE as L, NO_DIRECT, RELAYED, REFUSAL, RETIREMENT_REASON, RISK, SETTLED_BY, TOOL, WORLD,
+  EVENT_TYPE, FIXTURE, IX, LIFECYCLE as L, NO_DIRECT, RELAYED, REFUSAL, RETIREMENT_REASON, RISK, TOOL, WORLD,
 } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row, withdrawn } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
@@ -176,20 +176,6 @@ export function registerLifecycleCases(sdk) {
       })
     }
   }
-
-  // ------------------------------------------------------------------------- R8: delegates
-  row(sdk, L.id.delegate, 'DT (a delegate passes → the manager allows)', 'a pass still reaches the manager as an offer and stays listed (no stock prompt); the manager\'s allow decides the call; no delegate settlement', async (t) => {
-    const w = await world(sdk)
-    const p = await principal(t, w)
-    const sid = await managed(w, p)
-    await w.call('delegateScript', { name: IX.delegate.name, sessionId: sid, verdict: { verdict: L.delegatePass } })
-    t.after(() => w.call('delegateScript', { name: IX.delegate.name, sessionId: sid, verdict: null }))
-    const r = await asked(w, p, sid)
-    await assertStillOffered(p, r)
-    assert.deepEqual(await stockFor(w, r.text), [])
-    await KINDS.permission.byPrincipal(w, p, r)
-    assert.deepEqual(ofType(await pending(p.client), EVENT_TYPE.settlement).filter((s) => s.payload.by === SETTLED_BY.delegate && s.sourceSessionId === sid), [])
-  })
 
   // ------------------------------------------------------------------------- R4: the asking call ends, its turn goes on
   for (const [label, asks] of PROGRAM_ENDS) {

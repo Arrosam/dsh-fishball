@@ -2,8 +2,8 @@
  * SESSION-PRESETS decision (the user, 2026-11-30), not inferred from the implementation: a core tool
  * presets_list (closed empty input; oneOf output of {ok, presets: [{id, name?, description?, default,
  * usable, plugins}]} and the refusal envelope, closed like the other discovery tools), listed right
- * after models_list for a full caller, and an optional string `preset` on session_start (also
- * dshConnectorSessions.start's args). Values below are the requirement's names and fixture results.
+ * after models_list for a full caller, and an optional string `preset` on session_start.
+ * Values below are the requirement's names and fixture results.
  */
 import { CORE_TOOLS } from './constants.mjs'
 
@@ -27,8 +27,6 @@ export const SESSION_PRESETS = Object.freeze({
     mentions: 'presets_list',
     override: Object.freeze([/\bmodel\b/, /\breasoningEffort\b/, /\boverrid\w*/i, /\bpreset\b/]),
   }),
-  /** host-services/sessions.d.ts: SessionStartArgs gains an optional string preset. */
-  declaration: Object.freeze({ file: 'sessions.d.ts', args: 'SessionStartArgs', member: /readonly\s+preset\?\s*:\s*string\b/ }),
 })
 
 /** Fixture results the output schema must admit (success) or refuse (shape errors). */

@@ -60,7 +60,7 @@ export function registerRestartCases(sdk) {
   })
 
   // ------------------------------------------------------------------------- settings (the user's decisions)
-  // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
+  // disabledOverrides went with the v1 tool overrides (docs/design/override-name-shadowing ARCH §6.2).
   // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field unset by default
   // (token-first item 5: cloudflared alone).
   row(sdk, 'IX-SET-01', 'EP (settings schema and defaults)', `the settings hold exactly tokens, approval, ${PHONE_SETTINGS.section}, ${Object.keys(RELAYED.kept).join(', ')} (no ${SURFACE.settings.removedDisabledOverrides}); limits retain their defaults, ${PHONE_SETTINGS.fields.join(' / ')} unset; no ${REQUESTS} section`, async () => {
@@ -97,14 +97,19 @@ export function registerRestartCases(sdk) {
   })
   // MULTI-2 user naming decision (2026-11-18): approval reuses the bare resolved base;
   // only MCP discovery/resource identity appends -DSH. URL/origin is no longer a fallback.
-  // Connector tool overrides add `overrides`: the override table's owner view (an array).
+  // `overrides`, the override table's owner view, went with the tool overrides (the owner, 2026-12-22).
   // M3 (task brief D) added the state answer's phone block; token-first item 5 (R5.3) removed it; item 3 (R7) brings it back.
-  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, overrides, phone}: no designated field (q5), the phone block (item 3); overrides is an array', async () => {
+  row(sdk, 'IX-SET-05', 'EP (the state route)', 'GET state answers {ok, entries, approval, phone}: no designated field (q5), no overrides, the phone block (item 3)', async () => {
     const w = await world(sdk)
     const r = await w.owner('GET', SURFACE.route.state)
     assert.deepEqual(Object.keys(r.json).sort(), [...SURFACE.stateKeys, PHONE_SETTINGS.stateKey].sort())
-    assert.ok(Array.isArray(r.json.overrides), 'overrides is not an array: ' + JSON.stringify(r.json.overrides))
     assert.deepEqual(Object.keys(r.json.approval).sort(), [...SURFACE.approvalKeys])
+  })
+  row(sdk, 'IX-SET-08', 'EP (no plugin extension services)', `${SURFACE.removedExtensions.join(' and ')} are gone (the owner, 2026-12-22); the contributed-tools service stays`, async () => {
+    const w = await world(sdk)
+    const got = await w.call('services', { names: [...SURFACE.removedExtensions, SURFACE.service.tools] })
+    for (const name of SURFACE.removedExtensions) assert.equal(got[name].present, false, name)
+    assert.equal(got[SURFACE.service.tools].present, true)
   })
   row(sdk, 'IX-SET-06', 'EP (no V2 service)', 'the dshConnector and fishballSessionState services are gone', async () => {
     const w = await world(sdk)

@@ -136,7 +136,6 @@ export const PENDING_REQUESTS = Object.freeze({
     item: ({ index, kind, target, sessionId, title, age, reminded, id, offerId }) => `${index}. ${kind.label} · ${JSON.stringify(target)} · session ${sessionId} ${JSON.stringify(title)} · waiting ${age} · reminded ${reminded}× · ${kind.idField} ${id} · offer ${offerId}`,
     detailIndent: '   ',
     permission: (toolName) => `tool ${JSON.stringify(toolName)}`,
-    delegate: ({ name, outcome, reason }) => `; delegate ${JSON.stringify(name)} ${outcome}${reason === undefined ? '' : ': ' + JSON.stringify(reason)}`,
     question: (count, first) => `${plural(count, 'question')}, the first ${JSON.stringify(first)}`,
     planReview: 'a plan to approve or send back with feedback',
     answerWith: (tool, ids, adds) => `Answer with: ${tool} ${JSON.stringify(ids)} plus ${adds}`,
@@ -274,7 +273,7 @@ const handledText = ({ work }) => Object.values(HANDLED).filter((kind) => work.h
 function requestLines(request, index, { now, reminded, toolName }) {
   const { view, sessionId, title, descriptor, answerIds } = request
   const kind = kindOf(descriptor)
-  const detail = kind === KIND.permission ? P.text.permission(descriptor.toolName) + (descriptor.delegate ? P.text.delegate(descriptor.delegate) : '')
+  const detail = kind === KIND.permission ? P.text.permission(descriptor.toolName)
     : kind === KIND.question ? P.text.question(descriptor.questions?.length ?? 0, descriptor.questions?.[0]?.question ?? descriptor.prompt)
       : P.text.planReview
   const ids = { sessionId, [kind.idField]: descriptor.approvalId, offerId: descriptor.offerId, ...answerIds }

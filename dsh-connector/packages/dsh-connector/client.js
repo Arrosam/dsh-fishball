@@ -3,8 +3,8 @@
  * R-ARCH-03, R-CON-10, R-TOK-03, R-TOK-11). It does four things, and works with dsh-connector-ui
  * uninstalled:
  * 1. its own settings page (docs/design/settings-redesign, approved 2026-12-06), one page with the settings kit's
- *    tabs (Access tokens, Sidebar, Tool overrides, Advanced, About; the Watchdog tab left with dsh-connector-watchdog,
- *    removed by the owner, PS1-ADVISOR, 2026-12-22), in two hosts: the Plugins page's
+ *    tabs (Access tokens, Sidebar, Advanced, About; the Watchdog and Tool overrides tabs were removed by the owner,
+ *    2026-12-22), in two hosts: the Plugins page's
  *    `plugins.bundle.config` entry keyed `dsh-agent-connector`, and its own "Fishball connector" section of DSH's
  *    Settings window (Decision 5; the generated section shell client.fishball-settings.js), while DSH serves the
  *    row's settings;
@@ -71,7 +71,7 @@ window.__ModuleLoader__.load({
       kitChunk: './client.settings-kit.js',
       /** ConfigFormSnapshot.status values. */
       status: Object.freeze({ unavailable: 'unavailable', loading: 'loading' }),
-      tabs: Object.freeze({ tokens: 'tokens', sidebar: 'sidebar', overrides: 'overrides', advanced: 'advanced', about: 'about' }),
+      tabs: Object.freeze({ tokens: 'tokens', sidebar: 'sidebar', advanced: 'advanced', about: 'about' }),
       effect: Object.freeze({ locale: 'dsh-connector: settings page words', page: 'dsh-connector: settings page' }),
     })
     /**
@@ -153,15 +153,6 @@ window.__ModuleLoader__.load({
       Object.freeze({ field: 'readSessionBytes', k: 'cn.limit.readBytes' }),
       Object.freeze({ field: 'approvalPendingPerClient', k: 'cn.limit.approvalPending' }),
     ])
-    /**
-     * Tool override rows (docs/design/override-name-shadowing UI.md §2.2): the states of src/contrib
-     * constants.js SHADOW.state, each with its StateLine tone; `active` uses the kit's word, the others this page's.
-     * The built-in row's sub line names the connector's package, which owns the built-in tools.
-     */
-    const OVERRIDE = Object.freeze({
-      active: 'active', stateKey: 'overrideState.', builtInPackage: 'dsh-connector',
-      tone: Object.freeze({ active: 'ok', shadowed: 'idle', quarantined: 'bad' }),
-    })
     /** Scripting hooks (data attributes) for the page's parts. */
     const DATA = Object.freeze({
       root: 'data-dsh-connector-tokens',
@@ -175,7 +166,6 @@ window.__ModuleLoader__.load({
       displayNameUnset: 'data-dsh-connector-display-name-unset',
       approval: 'data-dsh-connector-approval',
       limits: 'data-dsh-connector-limits',
-      override: 'data-dsh-connector-override',
       phone: 'data-dsh-connector-phone',
       revealValue: 'data-dsh-connector-reveal-value',
       phoneZone: 'data-dsh-connector-phone-zone',
@@ -261,8 +251,6 @@ window.__ModuleLoader__.load({
       copied: 'Copied',
       copyFailed: 'Copy failed; select the token and copy it by hand.',
       'approval.approval-port-in-use': 'the port is in use; it is tried again every 30 seconds. Choose another port or free this one.',
-      'overrideState.shadowed': 'Shadowed',
-      'overrideState.quarantined': 'Quarantined',
       'phone.tokenField': 'Token',
       'phone.connect': 'Connect a phone',
       'phone.tunnel': 'Tunnel',
@@ -315,8 +303,6 @@ window.__ModuleLoader__.load({
       copied: '已复制',
       copyFailed: '复制失败；请选中 token 手动复制。',
       'approval.approval-port-in-use': '端口被占用；每 30 秒重试一次。请换一个端口或释放此端口。',
-      'overrideState.shadowed': '被遮蔽',
-      'overrideState.quarantined': '已隔离',
       'phone.tokenField': 'Token',
       'phone.connect': '用手机连接',
       'phone.tunnel': '隧道',
@@ -523,7 +509,7 @@ window.__ModuleLoader__.load({
     const agentName = (t, entry) => (entry?.paired ? entry.name ?? (entry.id ? t('idPrefix') + ' ' + entry.id : null) : null)
 
     /**
-     * The connector's read-only state (the state route: pair rows, the approval listener, the overrides), read
+     * The connector's read-only state (the state route: pair rows, the approval listener), read
      * while `active` at once and every STATE_POLL_MS while the document is visible (review UI-04). A poll is
      * skipped while one is in flight; `read()` always asks. Only the newest read's answer is kept, and a failed
      * read keeps the last good value so a draft does not lose its rows.
@@ -837,7 +823,7 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** A group's head line inside a list card (the token groups, the tool override groups). */
+    /** A group's head line inside a list card (the token groups). */
     const GROUP_HEAD_STYLE = Object.freeze({ padding: '10px 16px 6px', borderTop: '.5px solid var(--dsw-alias-settings-card-stroke)', color: 'var(--dsw-alias-label-secondary)', font: 'var(--dsw-font-xxs-12)', fontWeight: 600 })
 
     /** One group (Connected, Offline, Never paired) with its count, folding open from its head; long groups show more on request. */
@@ -1015,32 +1001,6 @@ window.__ModuleLoader__.load({
             paired.map(({ item, index }, position) => h(AgentRow, { key: item.key, page, immediate, item, index, position, count: paired.length, move }))))
     }
 
-    // ---------------------------------------------------------------- Tool overrides
-
-    /**
-     * The plugins' shadows of built-in tools (state route `overrides`; UI.md §2), read-only: one group
-     * per shadowed built-in name, its rows in resolution order (newest plugin first, the built-in last),
-     * so the one Active row is the tool agents get. Nothing here writes a setting.
-     */
-    function OverridesTab({ page }) {
-      const { kit, t } = page
-      const groups = page.state?.overrides ?? []
-      const stateWord = (state) => (state === OVERRIDE.active ? kit.copy.word('active') : t(OVERRIDE.stateKey + state))
-      const row = (entry) => h(kit.Item, {
-        // One present registration per plugin and name (ARCH §2.2), so the package names the row.
-        key: entry.builtIn ? OVERRIDE.builtInPackage : entry.plugin,
-        name: entry.builtIn ? kit.copy.word('builtIn') : entry.plugin,
-        sub: h('span', { className: kit.css.mono }, entry.builtIn ? OVERRIDE.builtInPackage : entry.version),
-        dim: entry.state !== OVERRIDE.active,
-        end: h(kit.StateLine, { tone: OVERRIDE.tone[entry.state] }, stateWord(entry.state)),
-      })
-      return h(kit.Card, { k: 'cn.card.overrides', state: page.listState },
-        groups.length === 0 ? h('span', { className: kit.css.muted }, kit.copy.word('noOverrides'))
-          : h('div', { className: kit.css.list, style: { margin: '0 -16px -16px' } }, groups.map((group) => h('div', { key: group.tool, [DATA.override]: group.tool },
-            h('div', { className: kit.css.line, style: GROUP_HEAD_STYLE }, h('span', { className: kit.css.mono }, group.tool)),
-            group.rows.map(row)))))
-    }
-
     // ---------------------------------------------------------------- Advanced
 
     /** The approval page (R-OA-20): its port and the DSH name it shows, staged; the listener's status under the port. */
@@ -1146,7 +1106,6 @@ window.__ModuleLoader__.load({
       const sections = [
         { id: T.tokens, key: 'cn.tokens', render: () => h(TokensTab, { page }) },
         { id: T.sidebar, key: 'cn.sidebar', render: () => h(SidebarTab, { page }) },
-        { id: T.overrides, key: 'cn.overrides', render: () => h(OverridesTab, { page }) },
         { id: T.advanced, key: 'cn.advanced', render: () => [h(ApprovalCard, { key: 'approval', page }), h(PhoneCard, { key: 'phone', page }), h(LimitsCard, { key: 'limits', page }), h(members.Adapter, { key: 'adapter' })] },
         { id: T.about, key: 'cn.about', render: () => h(AboutTab, { page }) },
       ]
@@ -1206,4 +1165,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): e036a60ad8e949ed */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 526d25d2307de37a */

@@ -224,14 +224,6 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     managed: managed.state,
     // The native MCP start, with the credential generation of the request that started it.
     manageWork,
-    /**
-     * A plugin's start for a principal (dshConnectorSessions.start):
-     * the same work assignment as the native start, so session_read's checkTurn and turn-finished's
-     * assignment hold for it too. A plugin call carries no request generation, so the principal's
-     * current one stands in: a disabled or revoked entry has none, and the session is then managed
-     * without proof, as before.
-     */
-    manageWorkNow: (sessionId, principalKey) => manageWork(sessionId, { principalKey, generation: authorityEpochOf(principalKey) }),
     checkCurrentTurn(sessionId, { principalKey, generation }, { assignmentId, turnSeq }) {
       return managed.withState(() => managed.state.managerOf(sessionId) === principalKey
         && generation === authorityEpochOf(principalKey)
@@ -327,29 +319,9 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     },
 
     /**
-     * A settlement with no offer behind it (`by: delegate`, delegates/index.js): a delegate decided a
-     * managed session's request before anything was offered, and its manager is told what was
-     * decided (the user, 2026-11-20: "yes send settlements"). On the managed chain, so it goes to
-     * the manager of that moment; a session nobody manages any more gets nothing.
-     * @returns whether a manager was told
-     * @throws (rejects) TypeError for a settlement that is not a valid K1 settlement
-     */
-    async report(sessionId, settlement) {
-      if (!isNonEmptyString(sessionId)) throw new TypeError(MISUSE.sessionId)
-      const payload = detachedPayload(settlement)
-      return managed.withState(async () => {
-        const manager = managed.state.managerOf(sessionId)
-        if (manager === undefined) return false
-        const draft = checkedFields(EVENT_TYPE.settlement, { sourceSessionId: sessionId, correlationId: null, payload })
-        const { committed } = await produce({ type: EVENT_TYPE.settlement, sessionId, followsPrincipal: manager }, draft)
-        return committed?.ok === true
-      })
-    },
-
-    /**
      * A `notice` about one live offer of `sessionId` to its holder (R-EVS-02; K1 NOTICE.codes), e.g.
      * a managed session's question whose call ended while the question stays open (domain/questions.js).
-     * On the managed chain, as `report` is, so a succession never sends it to the old holder; its
+     * On the managed chain, as `settle` is, so a succession never sends it to the old holder; its
      * correlation id is the offer's current revision (after a succession `r<n+1>`).
      * @param offerId - any revision of the offer the notice is about
      * @returns whether the holder's mailbox stored it (`false`: the offer is no longer live, or the
