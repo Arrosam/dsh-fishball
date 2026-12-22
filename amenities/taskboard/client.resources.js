@@ -111,6 +111,8 @@ window.__ModuleLoader__.load({
         zoneStatus: Object.freeze({ needs: 'awaiting_review', running: 'in_progress', blocked: 'blocked' }),
         /** Home's grids (the design's Q7): two tile columns, then one column and three numerals per row below `narrowPx`. */
         grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 2 }),
+        /** A Project's children drawn beneath it as a tree branch (CSS px): the line's inset, and the children's from the line. */
+        branchPx: Object.freeze({ line: 10, indent: 12 }),
         /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, a zone count and a needs badge. */
         homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18, needBadge: 20 }),
         /** How much of a Home row the state may take before it ellipsizes. */
@@ -382,7 +384,7 @@ window.__ModuleLoader__.load({
           projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line',
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area', dialogText: 'fb-tb-dialog-text',
-          tileWrap: 'fb-tb-tile-wrap', tileArchived: 'fb-tb-tile-archived',
+          tileWrap: 'fb-tb-tile-wrap', branch: 'fb-tb-branch', tileArchived: 'fb-tb-tile-archived',
           archivedSection: 'fb-tb-archived-projects', archivedToggle: 'fb-tb-archived-toggle', archivedTiles: 'fb-tb-archived-tiles', archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
           watchCard: 'fb-tb-watch-card', watchTop: 'fb-tb-watch-top', watchTitleRow: 'fb-tb-watch-title-row', watchLine: 'fb-tb-watch-line', watchSub: 'fb-tb-watch-sub', watchPending: 'fb-tb-watch-pending',
           watchActions: 'fb-tb-watch-actions', watchChip: 'fb-tb-watch-chip', watchMuted: 'fb-tb-watch-muted', watchPanelWrap: 'fb-tb-watch-panel-wrap',

@@ -174,7 +174,7 @@ function assertStayed(tab, pageView, opens, label) {
 export function registerProjectTileEntry() {
   after(stopBrowser)
   // ================================================================ R1: one native button per tile, one Tab stop
-  caseTest('PTE-EP-01', 'one native button per tile', 'R1 EP over root tiles (Default, active, active idle, starting, start-failed, legacy) and the archived entry: each li.fb-tb-tile-wrap holds exactly one child, a native <button> carrying data-fishball-project=<id> (data-fishball-action=enter-project on root tiles) that holds the icon, name, counts, needs badge and child summary; nothing inside it is focusable and it has no negative tabIndex (one Tab stop); no chevron shortcut (data-fishball-home-session, fb-tb-session-shortcut), no tile icon overlay (data-fishball-tile-icon, fb-tb-tile-icon-button), no fb-tb-tile-shortcut-on anywhere, nor in the style sheet', async (c) => {
+  caseTest('PTE-EP-01', 'one native button per tile', 'R1 EP over root tiles (Default, active, active idle, starting, start-failed, legacy) and the archived entry: each li.fb-tb-tile-wrap holds exactly one tile (the root\'s item also the list beneath it), a native <button> carrying data-fishball-project=<id> (data-fishball-action=enter-project on root tiles) that holds the icon, name, counts, needs badge and child summary; nothing inside it is focusable and it has no negative tabIndex (one Tab stop); no chevron shortcut (data-fishball-home-session, fb-tb-session-shortcut), no tile icon overlay (data-fishball-tile-icon, fb-tb-tile-icon-button), no fb-tb-tile-shortcut-on anywhere, nor in the style sheet', async (c) => {
     const { tab } = await home(c)
     const check = (tile, id, label) => {
       assert.ok(tile, label + ': drawn')
@@ -186,7 +186,9 @@ export function registerProjectTileEntry() {
       assert.ok(tile.props.disabled !== true, label + ': enabled')
       const wraps = tab.walk().filter(({ node }) => node.tag === 'li' && hasClass(node, PTE.cls.wrap) && (node.children ?? []).includes(tile))
       assert.equal(wraps.length, 1, label + ': inside one li.' + PTE.cls.wrap)
-      assert.deepEqual((wraps[0].node.children ?? []).filter((ch) => typeof ch !== 'string' || ch.trim() !== ''), [tile], label + ': the wrapper holds only the tile button')
+      // Default is the tree's root node (owner, 2026-12-22): its item also holds the list of the tiles beneath it.
+      const beside = (wraps[0].node.children ?? []).filter((ch) => ch !== tile && (typeof ch !== 'string' || ch.trim() !== ''))
+      assert.deepEqual(beside.map((n) => n.tag), id === DEFAULT.id ? ['ul'] : [], label + ': beside the tile button only the root\'s branch')
       for (const cls of PTE.cls.removed) assert.ok(!hasClass(wraps[0].node, cls), label + ': no ' + cls)
     }
     for (const p of ROOTS) {
@@ -500,12 +502,12 @@ export function registerProjectTileEntry() {
   })
 
   // ================================================================ R8: the rest of the Projects zone unaffected
-  caseTest('PTE-EP-05', 'Projects zone unaffected', 'R8: the tiles sit in one ul.fb-tb-tiles whose rule is a two-column grid; a completed root is hidden until Show completed (aria-pressed) draws it with data-fishball-completed (dimmed by an opacity rule) and Hide completed hides it again; counts, needs badge and the child summary line stay on the tiles', async (c) => {
+  caseTest('PTE-EP-05', 'Projects zone unaffected', 'R8: the top-level tiles sit in one ul.fb-tb-tiles beneath the root\'s own, whose rule is a two-column grid; a completed root is hidden until Show completed (aria-pressed) draws it with data-fishball-completed (dimmed by an opacity rule) and Hide completed hides it again; counts, needs badge and the child summary line stay on the tiles', async (c) => {
     const done = tbuiProject('p_pte_done', 'Done dock', { icon: 'wrench' })
     const tasks = [...TASKS(), task(9, { project: done, status: 'done' })]
     const { tab } = await home(c, { frame: frameOf([...ALL, done], tasks) })
     const lists = findAll([projectsZone(tab)], (n) => n.tag === 'ul' && hasClass(n, PTE.cls.tiles))
-    assert.equal(lists.length, 1, 'one tiles list')
+    assert.equal(lists.length, 2, 'the root\'s list and the one beneath it')
     const css = tab.sheets().join('\n')
     assert.match(css, new RegExp('\\.' + PTE.cls.tiles + '\\{[^}]*grid-template-columns:repeat\\(2,'), 'a two-column tile grid')
     assert.match(css, new RegExp('\\.' + PTE.cls.tile + '\\[' + HOME.hook.completed + '\\]\\{[^}]*opacity'), 'completed tiles are dimmed')
