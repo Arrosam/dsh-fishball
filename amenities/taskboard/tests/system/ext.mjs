@@ -13,6 +13,7 @@ import path from 'node:path'
 import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
+import { CALL_ORIGIN, asForced, tracePoll } from './call-origin.mjs'
 import { DSH, FAKE_CORE, STORE, WAIT } from './constants.mjs'
 import { seedArm, seedLegacyWatching } from '../watch-seed.mjs'
 
@@ -74,6 +75,8 @@ async function offer(s, event) {
   s.dispatched.push({ eventId, to: winner.pluginId, accepted })
   return { to: winner.pluginId, accepted }
 }
+
+export function prepare() { if (process.env[CALL_ORIGIN.env]) tracePoll() }
 
 export const ops = ({ ctx, model, world }) => {
   model.judge ??= { answers: [], calls: [], releases: [] }
@@ -390,7 +393,8 @@ export const ops = ({ ctx, model, world }) => {
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
       const caller = asSessionId === undefined ? agent : await world.agentOf(asSessionId)
-      try { return { value: await definition.execute(args, { callId, rootCallId, name, arguments: args, agent: caller, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
+      const execute = () => definition.execute(args, { callId, rootCallId, name, arguments: args, agent: caller, signal: new AbortController().signal })
+      try { return { value: await (asSessionId === undefined ? execute() : asForced(execute)) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async toolParameters({ sessionId, name }) { return ctx.tools.get(name, await world.agentOf(sessionId))?.parameters ?? null },

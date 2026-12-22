@@ -41,6 +41,7 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { settle } from 'fishball-test-helpers/wait'
 import { CORE, applyRow, fakeCore, fakeHost } from './row-host.mjs'
+import { CALL_ORIGIN, withoutPoll } from './system/call-origin.mjs'
 import { inputs, row, sessionOf, statusChange, worker } from './system/cases.mjs'
 import { AUTHORED, FAKE_CORE, FIXTURE, PLUGIN_ID, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS } from './system/constants.mjs'
 import { TASK_TOOL, guardTaskTool } from './system/task-tools.mjs'
@@ -81,7 +82,7 @@ const B01 = Object.freeze({
 })
 /** Test data and harness switches only. */
 const DATA = Object.freeze({
-  worldEnv: Object.freeze({ [FAKE_CORE.taskRolesEnv]: '1' }),
+  worldEnv: Object.freeze({ [FAKE_CORE.taskRolesEnv]: '1', [CALL_ORIGIN.env]: '1' }),
   session: Object.freeze({ main: 'session-fbtest-b01-main', task: 'session-fbtest-b01-task', other: 'session-fbtest-b01-other' }),
   op: Object.freeze({
     name: 'fbtest_b01_count', description: 'fbtest: counts its runs',
@@ -141,7 +142,9 @@ async function boardState(tb) {
 /** The marks of the side effects: bridge calls (connector) and notices (wakes included). */
 const marks = async (tb) => ({ bridge: await tb.call('coreBridgeCount'), notices: await tb.noticeMark() })
 async function assertNothingHappened(tb, before, from, label) {
-  assert.deepEqual(await tb.call('coreBridgeCalls', { from: from.bridge }), [], label + ': no connector call')
+  // While something is attached the board lists its sessions on a timer of its own, which a slow run meets in this window.
+  // Only that timer's own listing is left out, by its origin: whatever a forced call causes, a listing too, still fails.
+  assert.deepEqual(withoutPoll(await tb.call('coreBridgeCalls', { from: from.bridge })), [], label + ': no connector call')
   assert.deepEqual(await tb.notices(from.notices), [], label + ': no notice or wake')
   assert.deepEqual(await boardState(tb), before, label + ': the board is unchanged')
 }
