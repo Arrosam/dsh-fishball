@@ -200,6 +200,11 @@ conflicting reuse rejects with `wake-conflict`. Invalid, closed and unavailable 
 `wake-invalid`, `wake-closed` and `wake-unavailable` respectively. `manager.onTurnEnd(listener)` returns
 an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `duplicate`) are not delivery receipts.
 
+`manager.onSessionChange(listener)` calls `listener` with main's session id after each change of
+`manager.sessionId()` (`undefined` while a clear replaces main) and returns an unsubscribe function. Main is
+named only once it is attached, after every `registerSetup` callback has run, so a view that shows the id
+must follow this member instead of its setup callback.
+
 A mixed input has non-owner source `{kind: 'fishball-wake', version: 1, items}`. Use
 `decodeWakeSource` from `fishball-shared/wake-source` for ordered origins and content ranges,
 including legacy history.

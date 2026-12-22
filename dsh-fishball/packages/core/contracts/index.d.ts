@@ -803,10 +803,15 @@ export interface ManagerTurnEnd {
  * - `onTurnEnd`: calls `listener` off the event-publication stack for every turn end of the current
  *   manager session, while subscribed. Facts are not replayed across a restart; a listener must be
  *   idempotent by `(sessionId, seq)`. Returns the unsubscribe.
+ * - `onSessionChange` (additive in v2): calls `listener` once after each change of `manager.sessionId()`, with the
+ *   value it now answers: main's id once main is attached (after every `registerSetup` callback), `undefined` while a
+ *   clear replaces it. The value held at subscription is not reported. Returns the unsubscribe. Absent on an older
+ *   core: skip it.
  */
 export interface FishballWakeManager {
   enqueueWake(events: WakeEventInput | readonly WakeEventInput[]): Promise<void>
   onTurnEnd(listener: (fact: ManagerTurnEnd) => void): () => void
+  onSessionChange?(listener: (sessionId: string | undefined) => void): () => void
 }
 
 /**

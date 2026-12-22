@@ -52,9 +52,11 @@ const MANAGER_SERVICE = Object.freeze({
     setup: 'manager.registerSetup', taskSetup: 'manager.registerTaskSetup', projectSetup: 'manager.registerProjectSetup',
     setupTask: 'service.setupTask', setupProject: 'service.setupProject', notify: 'manager.notify', ensure: 'manager.ensureSession', clear: 'manager.clearSession',
     enqueue: 'manager.enqueueWake', turnEnd: 'manager.onTurnEnd', importLegacy: 'service.importLegacy',
+    sessionChange: 'manager.onSessionChange',
   }),
   boundsMessage: 'userTexts requires nonnegative integer bounds',
   listenerMessage: 'onTurnEnd requires a listener function',
+  sessionListenerMessage: 'onSessionChange requires a listener function',
   setupLabel: 'fishball-core-manager: setup',
   taskReleaseLabel: 'fishball-core-manager: task release',
   taskIdMessage: 'setupTask requires a non-blank taskId',
@@ -67,6 +69,7 @@ const MANAGER_SERVICE = Object.freeze({
   projectChangedMessage: 'setupProject cannot change the project of an initialised project session',
   releaseFailed: 'manager setup disposal rejected (%s); registration withdrawn',
   turnEndLabel: 'fishball-core-manager: turn-end listener',
+  sessionChangeLabel: 'fishball-core-manager: session listener',
   /** The notice journal's name in the queue's migration record (migration.js importSource). */
   migrationSource: 'notice-journal',
   /** Why a pre-queue pending-request reminder is quarantined: its historical key is malformed or names another session. */
@@ -114,7 +117,7 @@ function createSerial() {
  *   markReady(): void, resumePending(): Promise<void>, importLegacy(options?: {evidence?: {admitted, parked, removed, interrupted?}}): Promise<string[]>,
  *   journal(key: string): boolean|null, legacyKey(notificationId: string): string|undefined,
  *   legacyJournal(): readonly Readonly<{notificationId: string, pluginId: string}>[]|null,
- *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function, ownsSession?: Function, exclusivePrincipalKind?: Function}): void}}
+ *   bind(session: {activate: Function, activateAttached: Function, clear: Function, sessionId: Function, onChange: Function, ownsSession?: Function, exclusivePrincipalKind?: Function}): void}}
  *   setup is the manager session's option of the same name (main role); setupTask is the task-session
  *   factory's (task-session.js, task role); bind takes the manager session (src/manager/session.js)
  *   before anything activates it.
@@ -800,6 +803,19 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
       if (owner.isLive()) listener(fact)
     }))
   }
+  /**
+   * Calls `listener(sessionId)` after each change of `sessionId()`; returns the unsubscribe, which the calling
+   * plugin's disposal also runs. `sessionId()` names main only once it is attached to its workspace, after every
+   * `registerSetup` callback has run, so a view that shows the id can only learn it from here.
+   */
+  function onSessionChange(listener) {
+    const owner = callerOf(ctx, manager, this, MEMBER.sessionChange)
+    if (typeof listener !== 'function') throw new TypeError(MANAGER_SERVICE.sessionListenerMessage)
+    if (closed) throw new ExtensionError(CODE.closed, MEMBER.sessionChange)
+    return ownedRegistration(owner, MANAGER_SERVICE.sessionChangeLabel, () => session.onChange((id) => {
+      if (owner.isLive()) listener(id)
+    }))
+  }
 
   function close() {
     closed = true
@@ -815,7 +831,7 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
   const manager = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     sessionId: () => session?.sessionId(), directReply: () => session?.directReply?.(), ensureSession, clearSession, registerSetup, registerTaskSetup, registerProjectSetup, notify, userTexts,
-    ownerInputBlocks, answerCopies, enqueueWake, onTurnEnd,
+    ownerInputBlocks, answerCopies, enqueueWake, onTurnEnd, onSessionChange,
   })
   return {
     // Only composition holds this port. Core contributions use internal ids, not loader names.

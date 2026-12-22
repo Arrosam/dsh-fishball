@@ -273,13 +273,18 @@ export async function apply(ctx, config) {
     returnsReady.resolve(returns)
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
+    // Every frame names main's session, and the tab shows the board on that session only. Core names it once main is
+    // attached, after the setup below has run, so a page opened first (any restart) holds a frame without it and
+    // refuses main until this sends the next one. An older core without the member gives only the setup's own notice.
+    if (typeof manager.onSessionChange === 'function') disposers.push(manager.onSessionChange(() => { if (current()) notifyChanged() }))
+
     // Board authority by role (split task B01, PS1): the role is the identity core initialised the Session with, never a
     // tool argument. Main gets the coordinator surface plus Default-pinned own-Project entries; a callback for any other
     // identity mounts nothing (Project has its own setup below; task has the guarded setup below that).
     disposers.push(manager.registerSetup(NAMESPACE, (agentCtx, agent, identity) => {
       // Fail closed: mounting is refused rather than guessed, and logged so an outdated core is visible.
       if (identity?.role !== HOST.role.main) return void logger.warn(LOG.roleSetupMissing)
-      // Frames carry the manager session id; the board itself is instance-scoped.
+      // Frames carry the manager session id (above); the board itself is instance-scoped.
       notifyChanged()
       const pollLifetime = new AbortController()
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
