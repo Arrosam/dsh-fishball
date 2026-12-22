@@ -19,7 +19,7 @@
  * art outside the two offered choices.
  *
  * MAIN APPEARANCE (docs/design/main-session-appearance): `appearance.icon` and `appearance.color`, the main
- * session's icon and theme colour, saved together by core's settings card (one form op) and read only by the
+ * session's icon and theme colour, saved together by core's settings card (one mutate) and read only by the
  * browser parts (ui/src/main-appearance.js), which also validate them; `brandStyle` then only seeds the look of an
  * owner who has not saved one. Loose: a malformed stored value is presentation and never stops startup.
  *

@@ -50,7 +50,7 @@ rc.5's expanded sheet and rc.1's open drawer show the brand row.
 
 **Main session appearance (user, 2026-12-21; design branch `design-main-session-appearance` @ a62f03d2,
 `docs/design/main-session-appearance`).** Supersedes the two logo themes above: the DeepSeek whale and its blue accent
-are gone. Core's settings card (Settings → General) saves `appearance: {icon, color}` in one form op, with Save and
+are gone. Core's settings card (Settings → General) saves `appearance: {icon, color}` in one save, with Save and
 Discard: eight preset icons (Fishball, Chat, Folder, Flag, Rocket, Book, Wrench, Flask) plus main's latest valid
 drawing (`set_project_icon`, a candidate shown only while it exists), and eight theme colours (Magenta `#EC0A6E`,
 fishball-ui's `BRAND.accent.fishball.color`; Coral, Amber, Leaf, Mint, Blue, Violet, Slate) plus a Custom `#RGB` /

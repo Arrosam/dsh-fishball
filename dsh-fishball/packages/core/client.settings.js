@@ -140,7 +140,7 @@ window.__ModuleLoader__.load({
     // #region main-appearance
     /**
      * The main session's chosen icon and theme colour:
-     * - `setting` / `field`: core's config field `appearance: {icon, color}`, saved by one form op so the two never
+     * - `setting` / `field`: core's config field `appearance: {icon, color}`, both written in one save so the two never
      *   apply apart; `legacy`: the retired Logo setting (`brandStyle`), read only to show an unsaved owner's current
      *   look (its DeepSeek theme's blue becomes a Custom colour; its whale is gone);
      * - `icons`: the preset order; `drawing`: the icon key of main's latest valid drawing (set_project_icon), a
@@ -316,7 +316,8 @@ window.__ModuleLoader__.load({
         identityId: Object.freeze(['identity', 'id']),
         quickAccessUrl: Object.freeze(['quickAccessUrl']),
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
-        appearance: Object.freeze([MAIN_APPEARANCE.setting]),
+        appearanceIcon: Object.freeze([MAIN_APPEARANCE.setting, MAIN_APPEARANCE.field.icon]),
+        appearanceColor: Object.freeze([MAIN_APPEARANCE.setting, MAIN_APPEARANCE.field.color]),
         wake: Object.freeze(['wake']),
         toolText: Object.freeze(['toolText']),
         noticeJournal: Object.freeze(['noticeJournal']),
@@ -854,7 +855,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The main session's icon and theme colour (README "设置 → 常规"): two native radio groups, Custom's hex field,
-     * and a sidebar preview of the draft; Save writes both in one form op, so a failure applies neither and keeps
+     * and a sidebar preview of the draft; Save writes both in one mutate, so a failure applies neither and keeps
      * the draft. The saved choice is appearanceChoiceOf (an owner who never saved sees the current look). An
      * clean draft (its values equal the saved choice's) follows the saved choice; a dirty one is never replaced, only
      * flagged when the saved choice changes or, while it shows Session drawing, main redraws (design README "图标与颜色的
@@ -909,7 +910,7 @@ window.__ModuleLoader__.load({
         if (!dirty || invalid || writing) return
         setWriting(true)
         setStatus(LOOK.status.saving)
-        const ok = await card.write([op(SHARED.path.appearance, { [MAIN_APPEARANCE.field.icon]: choice.icon, [MAIN_APPEARANCE.field.color]: choice.color })])
+        const ok = await card.write([op(SHARED.path.appearanceIcon, choice.icon), op(SHARED.path.appearanceColor, choice.color)])
         setWriting(false)
         announce(ok ? LOOK.status.saved : LOOK.status.failed)
       }
