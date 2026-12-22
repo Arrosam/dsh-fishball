@@ -122,7 +122,8 @@ HandoffRequest = { requestId, at, project: {id, project_path}, created: [{id, ti
                     // sessionId is reserved from requestId+position; messageId is fb_brief_<taskId>; brief is the frozen block snapshot
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
               owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
-               failed?: { noticeId, projectId, told? },   // the task session's last turn ended abnormally (DESIGN §42.11)
+               failed?: { noticeId, projectId, cause, code?, reason?, progress?, count?, step?, told? },   // the task's incident (DESIGN §42.11)
+               cutByClose?: string,   // a turn cut for a close still in progress
                paused?: { reason: 'owner-stop', at, noticeId } | { reason: 'manager-stop', at } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
 ```
 
@@ -225,6 +226,7 @@ pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owne
 | `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
 | `taskboard_memo` | main only: `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_task` | `action: start {taskId} | message {taskId, text} | answer {taskId, requestId, text} | escalate {taskId, requestId, question, reason} | stop {taskId} | resume {taskId, text?}` for own direct tasks | `{ok, revision, task, ...}` with the action's outcome (DESIGN §42.11) |
+| `taskboard_give_up_own` | task session only: `taskId`, `reason`, `progress` | the own card as `taskboard_read_own`, plus `failure: {cause: 'give-up'}` (DESIGN §42.11 "Giving up") |
 | `taskboard_ask_project` | task session only: `taskId`, `question`, `stepId?` | `{ok, revision, requestId, task}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?`, `stepId?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
@@ -265,7 +267,7 @@ TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId,
 `latestReport?` (the task's own published latest report, absent until one is published),
 `approvedReview?` (`{whatToReview, howToVerify}` retained after the owner approves a whole task),
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `leadFailure?` (why an open task has no working
-lead: `{kind: 'start', code}` or `{kind: 'turn'}`, DESIGN §42.11; not while the task is stopped), `allowed` (the statuses a manual
+lead: `{kind: 'start', code}`, `{kind: 'turn', code?}` or `{kind: 'give-up', reason}`, DESIGN §42.11; not while the task is stopped), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
 `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the
@@ -757,7 +759,7 @@ binding here; the UI hides Open for archived Projects). It never resolves from a
 title or model text.
 
 **Current limits.** The manager outcome facts are final-approval completion, the owner's Drop and (DESIGN
-§42.11) a task session's abnormal turn end; there is no separate give-up action (L05). The Project create path supplies host owner words only; optional brief `attachments`
+§42.11) a task session's abnormal turn end; and its give-up (`taskboard_give_up_own`, L05). The Project create path supplies host owner words only; optional brief `attachments`
 remain a stored-shape field not yet wired into create. Core's fixed role personas still contain some
 pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8).
 
