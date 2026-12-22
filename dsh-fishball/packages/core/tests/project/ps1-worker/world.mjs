@@ -141,6 +141,14 @@ export function ops(input) {
       try { state.withdraw = instance().taskPort.register(makePort()) } catch (error) { return { ok: false, error: failureOf(error) } }
       return { ok: true }
     },
+    /** A live Session of the Task preset DSH made under a task-session id before any task holds it, then bound to `taskId`: never set up as a Task. */
+    async ps1wOpenBare({ taskId, sessionId }) {
+      const { sessionId: id } = await ctx.sessionController.create({ sessionId, cwd: world.cwd, agentPreset: 'fishball-task' })
+      const live = ctx.agents.get(id)
+      await world.whenIdle(live)
+      state.tasks.get(taskId).taskSessionId = id
+      return id === sessionId && live !== undefined
+    },
     ps1wPortWithdraw() { state.withdraw?.(); state.withdraw = null; return true },
     /** A card as the board holds it: {projectId (default p_default), open, closing, stopped, taskSessionId}. */
     ps1wTask({ taskId, ...row }) { state.tasks.set(taskId, { projectId: W.defaultProject, open: true, closing: false, taskSessionId: null, ...state.tasks.get(taskId), ...row }); return true },
@@ -169,6 +177,8 @@ export function ops(input) {
       boardQueue.setSource(VIEW_OF())
       return withdrawn
     },
+    /** Lets a held model turn go (the base op `release` is another world's here). */
+    ps1wRelease: ({ sessionId }) => { const resolve = input.model.holds?.get(sessionId); input.model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
     /** The board publishes a change of its view, as after any committed write. */
     async ps1wChanged() { (await board()).instance.boardQueue.setSource(VIEW_OF()); return true },
     ps1wWork: () => state.work.map((b) => ({ ...b })),
