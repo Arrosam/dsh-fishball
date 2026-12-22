@@ -4,7 +4,7 @@ import { REVIEW_CARD } from './presentation.js'
 /** One emptying of the board: `active` while a task is open, then pending → running → one of the three ends. */
 const PHASE = Object.freeze({ active: 'active', pending: 'pending', running: 'running', ready: 'ready', none: 'none', failed: 'failed' })
 const PICKS = 2
-const TITLE_CHARS = Object.freeze({ min: 1, max: 120 })
+const TITLE_CHARS = Object.freeze({ max: 120 })
 const { language: LANGUAGE } = REVIEW_CARD
 const LANGUAGE_NAME = Object.freeze({ [LANGUAGE.en]: 'English', [LANGUAGE.zh]: 'Simplified Chinese' })
 
