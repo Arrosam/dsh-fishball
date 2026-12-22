@@ -18,7 +18,7 @@ import { CODE } from './constants/transitions.js'
 import { checkNoOwnerQuestion, HOOK, normalizeBlock } from './blocks.js'
 import { nonblank, refusal, taskText } from './input.js'
 import {
-  hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, withActivity, withExchange, withNotice, withTask, withTasks,
+  hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, unitsOf, withActivity, withExchange, withNotice, withTask, withTasks,
 } from './tasks.js'
 
 const isOpen = (item) => item.kind === EXCHANGE_KIND.request && item.state === EXCHANGE_STATE.open
@@ -29,9 +29,15 @@ export const openRequests = (task) => (isClosed(task) ? [] : (task.exchanges ?? 
  * meanwhile. A lifted block or a fired watch is news, not a nudge, so it is still told (the owner's answer above all).
  */
 export const awaitsManager = (task, unit) => unit.status === STATUS.inProgress && openRequests(task).some((item) => item.stepId === undefined || item.stepId === unit.id)
-/** Whether `exchangeId` may still be handed over: a message or answer while its task is open, a request while it is unanswered. */
-export const exchangeCurrent = (task, exchangeId, toManager) => !isClosed(task)
-  && (task.exchanges ?? []).some((item) => item.id === exchangeId && (!toManager || isOpen(item)))
+/**
+ * Whether `exchangeId` may still be handed over: a request while it is unanswered; a message or answer while its task is
+ * open (its text is the fact's own, so it is delivered even when the card's bounded list has dropped the entry).
+ */
+export const exchangeCurrent = (task, exchangeId, toManager) => !isClosed(task) && (!toManager || openRequests(task).some((item) => item.id === exchangeId))
+/** The open requests of `tasks` as a manager's live view lists them (prompt.js, project-prompt.js). */
+export const requestsView = (tasks) => tasks.flatMap((task) => openRequests(task).map(({ id, text, stepId }) => ({
+  taskId: task.id, requestId: id, ...(stepId === undefined ? {} : { stepId }), question: text,
+})))
 
 /** Every open request and the newest settled entries, so a card never grows without bound. */
 function kept(entries) {
@@ -129,6 +135,11 @@ export function escalateRequest(doc, task, { requestId, reason, ownerQuestion },
  */
 export const readdressRequests = (doc, task) => openRequests(task).filter((item) => item.told.projectId !== task.project_id).reduce((next, item) => withNotice(
   withExchange(next, task.id, item.id, { told: firstTelling(task) }), requestFact(task, item, task.project_id, task.version)), doc)
+
+/** An escalated request whose owner question was replaced by hand (its block is no longer the unit's) waits for nobody: withdrawn. */
+export const withdrawStranded = (doc) => doc.tasks.reduce((next, task) => (task.exchanges ?? [])
+  .filter((item) => item.state === EXCHANGE_STATE.escalated && !unitsOf(task).concat(task).some((unit) => unit.block?.id === item.blockId))
+  .reduce((result, item) => withExchange(result, task.id, item.id, { state: EXCHANGE_STATE.withdrawn }), next), doc)
 
 /** One telling left the queue: `admitted` counts it as handed to the manager. */
 export function settleTelling(doc, taskId, exchangeId, admitted) {

@@ -499,6 +499,8 @@ export interface TaskStanding {
   readonly generation: number
   readonly open: boolean
   readonly closing?: boolean
+  /** PS1-WORKER additive: the task's manager stopped it. Core holds its wake lane; the owner's direct input still enters. */
+  readonly stopped?: boolean
   /**
    * PS1 additive: the task's current committed Project id (p_default for Default/legacy tasks), for the
    * Project-lane task-stamp check at hand-over. A board may answer it here or through taskProjectId.

@@ -10,6 +10,7 @@ import { PROJECT } from './constants/projects.js'
 import { PROJECT_MESSAGE_TOOL } from './project-tools.js'
 import { STATUS } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
+import { requestsView } from './exchanges.js'
 import { MANAGER_RULES } from './manager-rules.js'
 import { unfinishedCount } from './board.js'
 import { codePoints } from './input.js'
@@ -100,8 +101,10 @@ function renderLiveBoard(board) {
       if (answer) feedback.push({ id: unit.id, answer })
     }
   }
-  return watching.length || dependencies.length || feedback.length
-    ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, dependencies, feedback }) : MEMO_CONTEXT.absent
+  // Requests of Default Project's task sessions that wait for main, their manager (a Project's are in its own view).
+  const openRequests = requestsView(board.tasks.filter((task) => task.project_id === PROJECT.defaultId))
+  return watching.length || dependencies.length || feedback.length || openRequests.length
+    ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, dependencies, feedback, openRequests }) : MEMO_CONTEXT.absent
 }
 
 /**

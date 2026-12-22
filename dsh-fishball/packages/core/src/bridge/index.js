@@ -5,7 +5,7 @@
  * The one path from Fishball's DSH to its target connector's tools, over core's link and only its
  * public API (`status()`, `tools()`, `onTools`, `callTool`; the link is F-PAIR's to edit in W3):
  * - `mount(tools)`: every listed tool, core and contributed, offered to the model unfiltered
- *   (R-EXT-14) under a local DSH tool name, never a raw `mcp__…` one (names.js), re-offered after
+ *   (R-EXT-14) except a session start (`MAIN_SCOPE`, PS1-WORKER), under a local DSH tool name, never a raw `mcp__…` one (names.js), re-offered after
  *   every `tools/list` the link makes (`list_changed`, reconnect; design §13.4);
  * - `mountWork(tools)`: a task scope's work-session tools only (W01; see below), named and re-offered alike;
  * - `mountProject(tools, projectOf)`: a Project scope's work-session tools only (`PROJECT`, `projectTask`), alike;

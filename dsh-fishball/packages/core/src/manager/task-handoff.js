@@ -246,7 +246,7 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
   /**
    * L07/L08: explicitly load the original stored Session under its own id, never creating a replacement. An Agent
    * still live from before the close is disposed first so the persisted log is the evidence and the write claim is
-   * free; the role setup applies main's current model before this resolves. The caller has already unarchived it.
+   * free; the role setup applies the tasks' current model (task-model.js) before this resolves. The caller has already unarchived it.
    */
   async function resumeReopen(request = {}) {
     await checkReopen(request)

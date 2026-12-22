@@ -14,9 +14,10 @@ import { taskInScope } from './board.js'
 import { managerResumed, managerStopped, newId } from './board-context.js'
 import { controlSession, stopTaskSession } from './close.js'
 import { answerRequest, askManager, escalateRequest, sendMessage } from './exchanges.js'
-import { HANDOFF, handoffIncomplete, handoffRecords, newHandoffRequest, pruneHandoffs } from './handoff.js'
+import { HANDOFF, handoffRecords, markOnDemand, newHandoffRequest, openHandoffOf, pruneHandoffs } from './handoff.js'
 import { actionArgs, refusal } from './input.js'
 import { activeBindings, hasTaskSession, withActivity } from './tasks.js'
+import { isManagerStopped } from './wake.js'
 import { isScheduledWatch } from './watch/classification.js'
 
 const FIELD = Object.freeze({ taskId: 'taskId' })
@@ -59,23 +60,22 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
     const done = await board.write((doc, at) => {
       const task = managed(doc, taskId, scope)
       if (isScheduledWatch(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
-      const pending = handoffRecords(doc).find((record) => handoffIncomplete(record) && record.items.some((item) => item.taskId === taskId))
+      const pending = openHandoffOf(doc, taskId)
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.
-      const failed = pending?.items.find((item) => item.taskId === taskId)?.lastError !== undefined
-      if (hasTaskSession(task) && !failed) return { sessionId: task.taskSessionId }
-      if (pending !== undefined) return { request: pending }
+      if (hasTaskSession(task) && pending?.item.lastError === undefined) return { sessionId: task.taskSessionId }
+      // Only this task's own item: its batch mates may have failed, been closed or moved to another manager. A start asked
+      // for again also lifts a stop that met the earlier, unfinished one.
+      if (pending !== undefined) return { doc: markOnDemand(managerResumed(doc, taskId), pending, task), requestId: pending.requestId }
       const requestId = newId(ID.handoffRequest)
       const reserved = instance()?.[HANDOFF.member]?.reserve?.({ requestId, position: 0 })
       if (typeof reserved?.sessionId !== 'string' || reserved.sessionId === '') return { code: HANDOFF.code.unavailable }
-      const request = {
-        ...newHandoffRequest({ requestId, at, project: { id: task.project_id }, created: [{ id: taskId }], tasks: doc.tasks, reservations: [reserved] }), onDemand: true,
-      }
-      return { doc: { ...doc, handoffs: pruneHandoffs([...handoffRecords(doc), request]) }, request }
+      const request = newHandoffRequest({ requestId, at, project: { id: task.project_id }, created: [{ id: taskId }], tasks: doc.tasks, reservations: [reserved] })
+      const journaled = { ...managerResumed(doc, taskId), handoffs: pruneHandoffs([...handoffRecords(doc), request]) }
+      return { doc: markOnDemand(journaled, { requestId, item: request.items[0] }, task), requestId }
     })
     if (done.code !== undefined) return unstarted(done.code)
-    if (done.request === undefined) return answered(done, taskId, { session: { sessionId: done.sessionId, started: false } })
-    const results = await handoffs.run(done.request.requestId)
-    const result = results[done.request.items.findIndex((item) => item.taskId === taskId)]
+    if (done.requestId === undefined) return answered(done, taskId, { session: { sessionId: done.sessionId, started: false } })
+    const [result] = await handoffs.run(done.requestId, (item) => item.taskId === taskId)
     if (result?.ok !== true) return unstarted(result?.code ?? HANDOFF.code.failed)
     return answered(done, taskId, { session: { sessionId: result.taskSessionId, started: true } })
   }
@@ -88,7 +88,8 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
   async function stop({ taskId }, scope) {
     const done = await board.write((doc, at) => {
       const task = managed(doc, taskId, scope)
-      const stopped = hasTaskSession(task) ? managerStopped(doc, taskId, at) : doc
+      // A start still in flight is latched too: the handoff stops the Session once it is there (handoff.js).
+      const stopped = hasTaskSession(task) || openHandoffOf(doc, taskId) !== undefined ? managerStopped(doc, taskId, at) : doc
       return {
         doc: withActivity(stopped, taskId, ACTIVITY.exchange, EXCHANGE_TEXT.activity.stopped, at), workers: activeBindings(doc, taskId),
         identity: { taskSessionId: task.taskSessionId, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration },
@@ -103,6 +104,7 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
 
   /** Lifts the manager's own stop and tells the Task to go on, in one write. */
   const resume = exchange((doc, task, { text }, at, issue) => {
+    if (hasTaskSession(task) && !isManagerStopped(doc, task.id)) throw refusal(CODE.notManagerStopped, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.notStopped })
     const lifted = withActivity(managerResumed(doc, task.id), task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.resumed, at)
     return sendMessage(lifted, lifted.tasks.find((item) => item.id === task.id), { text: text ?? EXCHANGE_TEXT.resumed }, at, issue)
   })

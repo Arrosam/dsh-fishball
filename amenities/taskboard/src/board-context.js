@@ -16,8 +16,8 @@ import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
 import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf } from './tasks.js'
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
-import { awaitsManager, exchangeCurrent, readdressRequests, retoldRequests, settleTelling } from './exchanges.js'
-import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
+import { awaitsManager, exchangeCurrent, readdressRequests, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
+import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, watchNoticeCurrent } from './watches.js'
@@ -85,8 +85,9 @@ const withoutTaskStop = (doc, taskId) => withTaskWake(doc, taskId, ({ paused: _l
  */
 function taskStopped(doc, { taskId, sessionId }, at, issue) {
   const task = boundTask(doc, taskId, sessionId)
-  // A latch not yet lifted already has its notice waiting for the task: one more Stop adds nothing.
-  if (!task || isStopped(doc, taskId)) return doc
+  // A latch not yet lifted already has its notice waiting for the task: one more Stop adds nothing. The owner's Stop
+  // replaces a manager's, which has no notice, so the manager's resume can no longer lift it.
+  if (!task || (isStopped(doc, taskId) && !isManagerStopped(doc, taskId))) return doc
   const noticeId = issue(SCHEDULE.notice.stop)
   const next = withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.ownerStop, at, noticeId } }))
   return { ...next, facts: { ...next.facts, [noticeId]: { noticeId, taskIds: [taskId], wake: false, text: WAKE_TEXT.ownerStopped, ...factAddress(task) } } }
@@ -99,7 +100,7 @@ function taskStopped(doc, { taskId, sessionId }, at, issue) {
 export const managerStopped = (doc, taskId, at) => (isStopped(doc, taskId) ? doc
   : withTaskWake(doc, taskId, (record) => ({ ...record, paused: { reason: PAUSE_REASON.managerStop, at } })))
 /** `doc` with the manager's own stop lifted; the owner's Stop is never a manager's to lift. */
-export const managerResumed = (doc, taskId) => (doc.wakes[taskId]?.paused?.reason === PAUSE_REASON.managerStop ? withoutTaskStop(doc, taskId) : doc)
+export const managerResumed = (doc, taskId) => (isManagerStopped(doc, taskId) ? withoutTaskStop(doc, taskId) : doc)
 /**
  * A task Session's turn that ended abnormally (`TURN_OUTCOME.interrupted`: an error or a cut the owner did not make):
  * its manager is told once, since nobody leads the task's workers until that Session goes on. Not for a task its manager
@@ -383,7 +384,8 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
     followUp({ wakes, facts }, task, resumed.length ? newId(SCHEDULE.notice.wake) : undefined, resumed, managerAddress(task))
   }
   for (const id of Object.keys(wakes)) if (id.startsWith(ID.step) && !current.has(id)) delete wakes[id]
-  const derived = isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...doc, wakes, facts }
+  const settledDoc = withdrawStranded(doc)
+  const derived = settledDoc === doc && isDeepStrictEqual(wakes, doc.wakes) && isDeepStrictEqual(facts, doc.facts) ? doc : { ...settledDoc, wakes, facts }
   // A manager's completed turn that left a Task's request unanswered is told of it again (exchanges.js, capped).
   const next = turn === undefined ? derived : doc.tasks.filter((task) => managerTurn(task, turn)).reduce((result, task) => retoldRequests(result, task, turn.key), derived)
   return stallBlocks.reduce((result, stalled) => withStallBlock(result, stalled, { at, newId, language: language.read() }), next)
@@ -464,8 +466,11 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
       continue
     }
     // A manager-addressed owner instruction or non-waking Project context still stands: follow the task. Only
-    // waking manager facts of the old Project are withdrawn; the destination move fact replaces them.
-    if ((fact.instruction === true || fact.wake === false) && !fact.closed) {
+    // waking manager facts of the old Project are withdrawn; the destination move fact replaces them. A failed task
+    // session is still the new manager's to know (taskFailed), and a request filed after the move, before this observer
+    // ran, is already addressed to it.
+    if ((fact.instruction === true || fact.wake === false || id.startsWith(SCHEDULE.notice.failed)
+      || (fact.exchangeId !== undefined && fact.projectId === task.project_id)) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
       if (!isDeepStrictEqual(moved, fact)) changed = true

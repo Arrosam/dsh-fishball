@@ -9,7 +9,7 @@ import { PROJECT } from './constants/projects.js'
 import { isClosed, STATUS, TASK_KIND } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
 import { pendingHook } from './blocks.js'
-import { openRequests } from './exchanges.js'
+import { requestsView } from './exchanges.js'
 import { MEMO_CONTEXT } from './constants/presentation.js'
 import { WATCH_TOOL } from './watch/constants.js'
 import { HOLD_OFF_RULE } from './stall.js'
@@ -81,7 +81,7 @@ export function renderProjectBoard(view, scope) {
     pendingReviews,
     waitingCards,
     // Requests its task sessions filed that wait for this manager's answer (exchanges.js).
-    openRequests: view.tasks.flatMap((task) => openRequests(task).map(({ id, text, stepId }) => ({ taskId: task.id, requestId: id, ...(stepId === undefined ? {} : { stepId }), question: text }))),
+    openRequests: requestsView(view.tasks),
   }
   return PROJECT_PROMPT.heading + '\n' + JSON.stringify(snapshot)
 }

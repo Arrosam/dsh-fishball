@@ -12,6 +12,7 @@ import { CLOSED_STATUSES, isClosed, STATUS, TASK_KIND } from './constants/status
 import { CODE, canonicalProjectCode } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, projectForScope, readArgs, reportTask, taskInScope, updateTask, watchHookArgs } from './board.js'
+import { isManagerStopped } from './wake.js'
 import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
 import { TASK_SESSION } from './constants/persistence.js'
@@ -446,7 +447,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (task === undefined) return null
       const standing = { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }
       const closing = closes.closingFor(taskId, standing, doc)
-      return { ...standing, open: !isClosed(task) && !closing, closing }
+      return { ...standing, open: !isClosed(task) && !closing, closing, ...(isManagerStopped(doc, taskId) ? { stopped: true } : {}) }
     },
     /**
      * PS1: the task's committed Project id now (p_default for Default/legacy tasks), null for an unknown task.
@@ -709,8 +710,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   async function recoverHandoffs() {
     if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
     // A Session its manager started (task-lead.js) is finished whatever the automatic setting says now.
-    const pending = handoffRecords(store.read()).filter((record) => handoffIncomplete(record) && (record.onDemand === true || splitTaskSessions())).map((record) => record.requestId)
-    return Promise.all(pending.map((requestId) => handoffs.run(requestId)))
+    const wanted = splitTaskSessions() ? undefined : (item) => item.onDemand === true
+    const pending = handoffRecords(store.read()).filter((record) => handoffIncomplete(record) && record.items.some(wanted ?? (() => true))).map((record) => record.requestId)
+    return Promise.all(pending.map((requestId) => handoffs.run(requestId, wanted)))
   }
 
   /**

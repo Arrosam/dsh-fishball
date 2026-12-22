@@ -12,6 +12,7 @@ import { LIMITS } from './constants/persistence.js'
 import { isClosed, isWatching } from './constants/statuses.js'
 import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
+import { isManagerStopped } from './wake.js'
 
 export const HANDOFF = Object.freeze({
   /** core's instance member; a core without it hands nothing off. */
@@ -29,6 +30,8 @@ export const HANDOFF = Object.freeze({
     /** A watching card's reaction (its note, split task A01), after Background and only when the note is not blank. */
     reaction: Object.freeze(['Reaction each time its watch fires', 'note']),
     ownerWords: "Owner's words:",
+    /** Requirements appended before the task had its Session (B06), in order. */
+    additions: 'Added requirements',
   }),
   code: Object.freeze({
     /** Restated from core's contracts TASK_BRIEF.refusal.unavailable (a separate package): no core member to call. */
@@ -56,6 +59,8 @@ function sectionsOf(task) {
   const [, field] = reaction
   return isWatching(task) && nonblank(task[field]) ? [...written, reaction] : written
 }
+/** The requirement additions a Session started later has not been told of, as one section. */
+const additionsOf = (task) => (task.additions?.length ? [HANDOFF.brief.section(HANDOFF.brief.additions, task.additions.map(({ text: words }) => words).join(HANDOFF.brief.separator))] : [])
 
 /**
  * A card's brief as content blocks: its id, title, goal, acceptance criteria and background (and a watching card's
@@ -66,7 +71,7 @@ function sectionsOf(task) {
  */
 export function briefOf(task) {
   const { brief: B } = HANDOFF
-  const body = [B.head(task), ...sectionsOf(task).map(([heading, field]) => B.section(heading, task[field]))].join(B.separator)
+  const body = [B.head(task), ...sectionsOf(task).map(([heading, field]) => B.section(heading, task[field])), ...additionsOf(task)].join(B.separator)
   const ownerWords = task.ownerWords ?? NO_OWNER_WORDS
   return ownerWords.length === 0 ? [text(body)] : [text(body), text(B.ownerWords), ...structuredClone(ownerWords)]
 }
@@ -103,6 +108,22 @@ export function newHandoffRequest({ requestId, at, project, created, tasks, rese
 }
 
 /** Keep every incomplete request; retain the newest `max` settled ones as idempotent replay receipts. */
+/** This task's own incomplete item, as `{requestId, item}`, or undefined. */
+export function openHandoffOf(doc, taskId) {
+  for (const { requestId, items } of handoffRecords(doc)) {
+    const item = items.find((entry) => entry.taskId === taskId && entry.state !== HANDOFF.state.admitted && entry.state !== HANDOFF.state.cancelled)
+    if (item !== undefined) return { requestId, item }
+  }
+  return undefined
+}
+/**
+ * The item is its manager's own start now (task-lead.js): a restart finishes it whatever the automatic setting says. One
+ * whose Session was never bound is briefed from the card as it stands, not from the earlier try's snapshot.
+ */
+export const markOnDemand = (doc, { requestId, item }, task) => changeItem(doc, requestId, item.position, (entry) => ({
+  ...entry, onDemand: true, ...(entry.state === HANDOFF.state.reserved ? { brief: briefOf(task) } : {}),
+}))
+
 export function pruneHandoffs(records, max = LIMITS.handoffRequests) {
   let kept = 0
   const keep = new Set()
@@ -253,6 +274,8 @@ export function createHandoffRunner({ store, instance, board, logger }) {
           const next = markHandoffProgress(doc, { requestId, position: item.position, admitted, at })
           return next === doc ? {} : { doc: next }
         }, 'progress')
+        // A manager's stop during the start latched the task, but the brief goes straight to the Session: stop that turn too.
+        if (isManagerStopped(store.read(), item.taskId)) await sessions.stopActivity?.(item.taskId)
         return { ok: true, taskSessionId: item.sessionId }
       } catch (error) {
         const code = codeOf(error)
@@ -267,11 +290,11 @@ export function createHandoffRunner({ store, instance, board, logger }) {
     try { return await work } finally { running.delete(key) }
   }
 
-  /** Retry the incomplete items of one journaled request, in batch order; admitted/cancelled items are skipped. */
-  async function run(requestId) {
+  /** Retry the incomplete items of one journaled request that are `wanted` (default all), in batch order; admitted/cancelled items are skipped. */
+  async function run(requestId, wanted = () => true) {
     const record = handoffRecordOf(store.read(), requestId)
     if (record === undefined) return []
-    return Promise.all(record.items.map(async (item) => {
+    return Promise.all(record.items.filter(wanted).map(async (item) => {
       if (item.state === HANDOFF.state.admitted) return { ok: true, taskSessionId: item.sessionId }
       if (item.state === HANDOFF.state.cancelled) return { ok: false, code: HANDOFF.code.cancelled }
       const task = store.read().tasks.find((candidate) => candidate.id === item.taskId)

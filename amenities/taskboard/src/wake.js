@@ -17,7 +17,7 @@ import { firedWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
 import { currentSteps, isComplete, runOf } from './procedures.js'
 import { blockable, strengthened } from './stall.js'
-import { STALL } from './constants/scheduling.js'
+import { STALL, PAUSE_REASON } from './constants/scheduling.js'
 
 const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting, SESSION_STATE.unknown])
 /** A task session's work-session tools, named as the task sees them (base names). */
@@ -290,6 +290,8 @@ export const ownerStands = (doc, task, unit = task) => awaitsFishball(task, unit
 
 /** Whether the owner's Stop of `taskId`'s own turn is latched (split task B05, board-context.js taskStopped). */
 export const isStopped = (doc, taskId) => doc.wakes[taskId]?.paused != null
+/** Whether that latch is its manager's stop (taskboard_task), which only that manager or the owner lifts. */
+export const isManagerStopped = (doc, taskId) => doc.wakes[taskId]?.paused?.reason === PAUSE_REASON.managerStop
 
 /** The kind of a woken unit: the task (a watching task's fire, a resolved hook, a finished procedure, in_progress work) or a step by its status. */
 function kindOf(task, unit, own, role) {
