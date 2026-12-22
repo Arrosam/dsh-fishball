@@ -230,6 +230,52 @@ test('B4 lastWork answers the exact epoch first, else the newest binding of the 
   for (const more of [{ targetId: 'tgt-fbtest-other' }, { sessionId: WORKER + '-other' }]) for (const epoch of [e1, e3]) assert.equal(last(epoch, more), null, json(more))
 })
 
+/** The same DSH removed and added again is listed under another targetId. */
+const READDED = 'tgt-fbtest-readded'
+/** A board whose core lists the targets show() names; one worker of T1.own bound under TARGET, ended or active. */
+async function readdedWorld(t, { ended, doc } = {}) {
+  let ids = [TARGET.targetId]
+  const w = await led(t, {
+    ...(doc === undefined ? {} : { doc }),
+    member: (core) => ({ ...core, ui: { ...core.ui, targets: { ...core.ui.targets, list: () => {
+      const now = core.ui.targets.list()
+      return { ...now, targets: ids.flatMap((targetId) => now.targets.map((target) => ({ ...target, targetId }))) }
+    } } } }),
+  })
+  w.show = async (...next) => { ids = next; await w.observe() }
+  w.asked = (targetId = READDED) => w.port().lastWork({ targetId, endpointEpoch: 'epoch-fbtest-readded', sessionId: WORKER })
+  if (doc !== undefined) return w
+  w.bindingId = await w.worker(T1.own, WORKER)
+  if (ended) accepted(await w.manage(P.own, TB2A.tool.detach, { taskId: T1.own, bindingId: w.bindingId }), 'precondition: detach')
+  return w
+}
+const boundAs = (w, bindingId) => { const b = w.doc().bindings.find((x) => x.bindingId === bindingId); return { taskId: b.taskId, stepId: null, bindingId, endedAt: b.endedAt ?? b.attachedAt } }
+
+for (const ended of [false, true]) {
+  test('N17a a DSH removed and added again: lastWork asked with its new, listed targetId answers the worker\'s ' + (ended ? 'ended' : 'active') + ' binding under the target no longer listed, with its task and time', async (t) => {
+    const w = await readdedWorld(t, { ended })
+    await w.show(READDED)
+    assert.deepEqual(w.asked(), boundAs(w, w.bindingId))
+    assert.equal(w.port().lastWork({ targetId: READDED, endpointEpoch: 'epoch-fbtest-readded', sessionId: WORKER + '-other' }), null, 'another session')
+  })
+
+  test('N17b lastWork never answers the other target\'s ' + (ended ? 'ended' : 'active') + ' binding while that target is still listed, while the asking one is not, or when the asking one has a binding of its own', async (t) => {
+    const w = await readdedWorld(t, { ended })
+    await w.show(TARGET.targetId, READDED)
+    assert.equal(w.asked(), null, 'the old target is still listed')
+    await w.show('tgt-fbtest-third')
+    assert.equal(w.asked(), null, 'the asking target is not listed')
+    await w.show()
+    assert.equal(w.asked(), null, 'nothing is listed')
+    // An older binding under the asking target itself, of another task.
+    const doc = w.doc()
+    const own = { ...doc.bindings.find((b) => b.bindingId === w.bindingId), bindingId: 'b_50000000-0000-4000-8000-000000000017', taskId: T1.own2, targetId: READDED, attachedAt: 1, endedAt: 2 }
+    const later = await readdedWorld(t, { doc: { ...doc, bindings: [...doc.bindings, own] } })
+    await later.show(READDED)
+    assert.deepEqual(later.asked(), boundAs(later, own.bindingId), 'its own binding')
+  })
+}
+
 // --------------------------------------------------------------- B5: the owner's Stop, closed tasks and starts
 
 test('B5a a manager\'s start of a task the owner stopped before its brief was taken in is refused TASK_STOPPED_BY_OWNER on taskId and runs nothing; after the owner continues it is accepted', async (t) => {
