@@ -1,6 +1,6 @@
 /** The board as the read tool, the owner's routes and the page stream show it (contract §3–§4). Pure. */
 import { PROJECT } from './constants/projects.js'
-import { SESSION_STATE, isWatching, taskKind } from './constants/statuses.js'
+import { isClosed, SESSION_STATE, isWatching, taskKind } from './constants/statuses.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, publicWatch, savedWatches } from './watches.js'
@@ -8,7 +8,9 @@ import { allowedTargets, lockView } from './rules.js'
 import { dueUnits, isStopped, isUnstaffed, ownerStands } from './wake.js'
 import { libraryEntry, procedureView } from './procedures.js'
 import { HOOK, pendingHook } from './blocks.js'
-import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
+import { LEAD_FAILURE } from './constants/exchanges.js'
+import { openHandoffOf } from './handoff.js'
+import { activeBindings, anyIn, hasTaskSession, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
 import { buildWatchDetailView } from './watch/read-model-builder.js'
 
@@ -42,6 +44,17 @@ function wakeOf(doc, task, sessions, step) {
   return hook ? at(WAKE_STATE.waiting, hook.kind === HOOK.time ? hook.at : undefined) : at(WAKE_STATE.notActionable)
 }
 /**
+ * Why nobody leads an open task that should be led (its Session): `start`, its handoff failed with core's `code`; `turn`,
+ * the Session's last turn ended with an error, such as an unavailable task model. Undefined while neither stands. Its
+ * manager retries with taskboard_task (start or message); the owner by a message in the task's view.
+ */
+function leadFailureOf(doc, task) {
+  if (isClosed(task)) return undefined
+  const code = hasTaskSession(task) ? undefined : openHandoffOf(doc, task.id)?.item.lastError
+  if (code !== undefined) return { kind: LEAD_FAILURE.start, code }
+  return doc.wakes[task.id]?.failed === undefined ? undefined : { kind: LEAD_FAILURE.turn }
+}
+/**
  * One card as the board shows it, computed from that card's own data: its bindings, procedure, review, wake and
  * activity. Nothing of another task enters it, so it is also the task role's whole read of itself (split task B02).
  */
@@ -50,6 +63,7 @@ export function taskView(doc, task, { stateOf, projects = projection(doc), now, 
   // Wakes read the workers the board's wakes are decided by (B05: never the task's own Session).
   const workers = workersOf(doc, task, stateOf)
   const lock = lockView(task, sessions)
+  const leadFailure = leadFailureOf(doc, task)
   // Host ownership and bookkeeping are not card fields. Only remote workers appear in sessions.
   const { taskSessionId: _owner, review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, watch: _storedWatch, ...fields } = task
   const review = reviewOf(task)
@@ -63,6 +77,7 @@ export function taskView(doc, task, { stateOf, projects = projection(doc), now, 
     ...(task.procedure ? { procedure: procedureView(task.procedure, sessions, (step) => wakeOf(doc, task, workers, step)) } : {}),
     ...(review ? { review } : {}),
     ...(lock ? { lock } : {}),
+    ...(leadFailure ? { leadFailure } : {}),
     wake: wakeOf(doc, task, workers),
     activity: doc.activity[task.id] ?? [],
   }

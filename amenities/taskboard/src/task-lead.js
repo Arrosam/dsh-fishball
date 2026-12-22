@@ -17,7 +17,7 @@ import { answerRequest, askManager, escalateRequest, sendMessage } from './excha
 import { HANDOFF, handoffRecords, markOnDemand, newHandoffRequest, openHandoffOf, pruneHandoffs } from './handoff.js'
 import { actionArgs, refusal } from './input.js'
 import { activeBindings, hasTaskSession, withActivity } from './tasks.js'
-import { isManagerStopped } from './wake.js'
+import { isManagerStopped, isStopped } from './wake.js'
 import { isScheduledWatch } from './watch/classification.js'
 
 const FIELD = Object.freeze({ taskId: 'taskId' })
@@ -43,6 +43,14 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
   /** A start that did not happen, with core's own handoff code: a value, since the board's refusals list only its codes (input.js). */
   const unstarted = (code) => ({ ok: false, code, field: FIELD.taskId })
   const answered = (done, taskId, extra) => ({ ok: true, revision: done.revision, ...extra, task: taskOut(taskId) })
+  /**
+   * The manager's words to a task the owner stopped are refused, so nothing of the manager's waits behind the owner's Stop.
+   * Words accepted before that Stop stay queued and are delivered once, after the owner continues the task.
+   */
+  const unlessOwnerStopped = (change) => (doc, task, ...rest) => {
+    if (isStopped(doc, task.id) && !isManagerStopped(doc, task.id)) throw refusal(CODE.taskOwnerStopped, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.ownerStopped })
+    return change(doc, task, ...rest)
+  }
   /** One exchange (exchanges.js) written on the managed task. */
   const exchange = (change) => async ({ taskId, ...args }, scope) => {
     const done = await board.write((doc, at) => {
@@ -110,7 +118,7 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
   })
 
   const RUN = Object.freeze({
-    [TASK_ACTION.start]: start, [TASK_ACTION.message]: exchange(sendMessage), [TASK_ACTION.answer]: exchange(answerRequest),
+    [TASK_ACTION.start]: start, [TASK_ACTION.message]: exchange(unlessOwnerStopped(sendMessage)), [TASK_ACTION.answer]: exchange(unlessOwnerStopped(answerRequest)),
     [TASK_ACTION.escalate]: exchange(escalateRequest), [TASK_ACTION.stop]: stop, [TASK_ACTION.resume]: resume,
   })
 

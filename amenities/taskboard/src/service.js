@@ -609,81 +609,73 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * taskboard_add: the batch is committed first. With automatic task sessions off (the default,
-   * `taskSessions` false) that is all: no reserve/ensure, journal, handoff or tasks folder, and each created
-   * card answers `handoff: {ok: false, code: 'task-sessions-disabled'}`. With the setting on, each created
+   * taskboard_add: the batch is committed first. With automatic task sessions switched off (`taskSessions`
+   * false) that is all: no reserve/ensure, journal, handoff or tasks folder, and each created
+   * card answers `handoff: {ok: false, code: 'task-sessions-disabled'}`. With the setting on (the default), each created
    * card is handed off to its own Session (handoff.js, split tasks S04/S04a). `options.requestId` is the
    * host-stable identity of this request (the tool's call id): replaying the same request finds the journaled
    * cards, creates none, and retries only the items whose handoff is not yet admitted. Without core's
    * `reserve`/`ensure` members it falls back to S04's one-shot `create` handoff. `ownerWords`: the host's
    * snapshot for this call (owner-words.js).
-    * A watching card (split task A01) is created and handed off the same way when on, unarmed: no subagent,
-    * hook or arm is made here, so its own Session is briefed before anything decides its trigger, and the brief
-    * gate keeps every later input behind the first brief.
+   * A scheduled watching card never gets a task Session, so it has no journal item; a mixed batch is journaled like any
+   * other, its watching cards answering `scheduled-watch`.
    */
   async function add(args, ownerWords, options = {}) {
     const scope = options?.scope
     const runtime = watchNow()
     const watchOptions = runtime?.sourceOptions?.() ?? {}
-    const addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, watchOptions)
-    const scheduledInputs = Array.isArray(args?.tasks)
-      ? args.tasks.filter((item) => isRecord(item) && item.kind === TASK_KIND.watching).length : 0
-    if (scheduledInputs > 0) {
+    let addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, watchOptions)
+    const watching = Array.isArray(args?.tasks) && args.tasks.some((item) => isRecord(item) && item.kind === TASK_KIND.watching)
+    if (watching) {
       // Validate the whole batch and pre-resolve the Watch preset before any board or Host write.
       const initial = store.read()
-      const preview = addTasks(initial, args, now(), newId, limits().openTasks, ownerWords, scope, watchOptions)
+      const preview = addCards(initial, now())
       if (!runtime) throw refusal(CODE.unavailable, 'watch')
       await runtime.precheckPreset()
-      const done = await board.write((doc, at) => (doc === initial
-        ? { doc: preview.doc, project: preview.project, created: preview.created }
-        : addCards(doc, at)))
-      const after = store.read()
-      const scheduledIds = new Set(done.created.filter((card) => isScheduledWatch(after.tasks.find((task) => task.id === card.id))).map((card) => card.id))
-      await runtime.activateCreated([...scheduledIds])
-      const workCreated = done.created.filter((card) => !scheduledIds.has(card.id))
-      const handoffMap = new Map()
-      if (splitTaskSessions() && workCreated.length > 0) {
-        const handoffs = await handOff(store, instance(), workCreated)
-        workCreated.forEach((card, index) => handoffMap.set(card.id, handoffs[index]))
-      }
+      const addAgain = addCards
+      addCards = (doc, at) => (doc === initial ? { doc: preview.doc, project: preview.project, created: preview.created } : addAgain(doc, at))
+    }
+    const scheduledIn = (doc, created) => new Set(created.filter((card) => isScheduledWatch(doc.tasks.find((task) => task.id === card.id))).map((card) => card.id))
+    /** The batch's answer: a scheduled watch never gets a task session; every other card answers its own handoff. */
+    const answer = (done, handoffOf) => {
+      const doc = store.read()
+      const scheduled = scheduledIn(doc, done.created)
       return {
-        ok: true, revision: store.read().revision, project: done.project,
-        created: done.created.map((card) => ({
-          ...card,
-          handoff: scheduledIds.has(card.id) ? { ok: false, code: 'scheduled-watch' } : (handoffMap.get(card.id) ?? disabledHandoff()),
-        })),
+        ok: true, revision: doc.revision, project: done.project,
+        created: done.created.map((card, position) => ({ ...card, handoff: scheduled.has(card.id) ? { ok: false, code: HANDOFF.code.scheduled } : handoffOf(card, position) })),
       }
     }
-    if (!splitTaskSessions()) {
-      // Disabled (default): commit the cards only. No reserve/ensure, no journal, no handoff and no tasks folder.
-      const done = await board.write((doc, at) => addCards(doc, at))
-      return {
-        ...done, revision: store.read().revision,
-        created: done.created.map((task) => ({ ...task, handoff: disabledHandoff() })),
-      }
+    /** Commit the cards; the scheduled watches of a batch committed now (not a replay) then get their Host schedules. */
+    const commit = async (write) => {
+      const done = await board.write(write)
+      if (watching && done.replayed !== true) await runtime.activateCreated([...scheduledIn(store.read(), done.created)])
+      return done
     }
-    const supportsJournal = (() => {
-      const current = instance()?.[HANDOFF.member]
-      return typeof current?.reserve === 'function' && typeof current?.ensure === 'function'
-    })()
-    if (!supportsJournal) {
-      const done = await board.write((doc, at) => addCards(doc, at))
-      const handoffs = await handOff(store, instance(), done.created)
-      return { ...done, revision: store.read().revision, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
+    // Switched off: the cards only. No reserve/ensure, no journal, no handoff and no tasks folder.
+    if (!splitTaskSessions()) return answer(await commit(addCards), disabledHandoff)
+    const member = instance()?.[HANDOFF.member]
+    if (typeof member?.reserve !== 'function' || typeof member?.ensure !== 'function') {
+      const done = await commit(addCards)
+      const scheduled = scheduledIn(store.read(), done.created)
+      const led = done.created.filter((card) => !scheduled.has(card.id))
+      const handoffs = await handOff(store, instance(), led)
+      return answer(done, (card) => handoffs[led.indexOf(card)])
     }
     const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
-    const done = await board.write((doc, at) => {
+    const done = await commit((doc, at) => {
       if (scope !== undefined && !doc.projects.some((project) => project.id === scope.projectId)) throw refusal(CODE.projectNotOwned, 'project')
       const existing = handoffRecordOf(doc, requestId)
       if (existing !== undefined) {
         // A replay is the same Project's request only: another Project's request identity reveals nothing.
         if (scope !== undefined && existing.project?.id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'project')
-        return { request: existing }
+        return { request: existing, created: existing.created, project: existing.project, replayed: true }
       }
       const added = addCards(doc, at)
+      const scheduled = scheduledIn(added.doc, added.created)
       const sessions = instance()?.[HANDOFF.member]
       if (typeof sessions?.reserve !== 'function') throw refusal(CODE.unavailable)
-      const reservations = added.created.map((_card, position) => {
+      const reservations = added.created.map((card, position) => {
+        if (scheduled.has(card.id)) return undefined
         const reserved = sessions.reserve({ requestId, position })
         if (!nonblank(reserved?.sessionId)) throw refusal(CODE.unavailable)
         return reserved
@@ -695,15 +687,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const handoffs = pruneHandoffs([...handoffRecords(doc), record])
       return { doc: { ...added.doc, handoffs }, project: added.project, created: added.created, request: record }
     })
-    const record = done.request
     const results = await handoffs.run(requestId)
-    const revision = store.read().revision
-    const created = record.created.map((card, index) => {
-      const item = record.items.find((candidate) => candidate.position === index)
-      const result = results[record.items.indexOf(item)] ?? { ok: false, code: HANDOFF.code.failed }
-      return { ...card, handoff: result.ok === true ? { ok: true, taskSessionId: item.sessionId } : { ok: false, code: result.code } }
+    return answer(done, (_card, position) => {
+      const index = done.request.items.findIndex((item) => item.position === position)
+      const result = results[index] ?? { ok: false, code: HANDOFF.code.failed }
+      return result.ok === true ? { ok: true, taskSessionId: done.request.items[index].sessionId } : { ok: false, code: result.code }
     })
-    return { ok: true, revision, project: record.project, created }
   }
 
   /** Retry every incomplete journaled handoff (split task S04a): called on attach at cold start and safe any time. */

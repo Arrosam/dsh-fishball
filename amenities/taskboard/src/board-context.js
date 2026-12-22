@@ -112,8 +112,9 @@ function taskFailed(doc, { taskId, sessionId }, key, closing) {
   return tellFailure(doc, task, SCHEDULE.notice.failed + key)
 }
 /**
- * Tells `task`'s manager now of its failed Session. `wakes[taskId].failed` remembers the telling until that manager took it
- * in (settleFact), since a queued notice of the old Project turns obsolete when the task moves.
+ * Tells `task`'s manager now of its failed Session. `wakes[taskId].failed` stands until that Session completes a turn, so
+ * the card shows the failure (view.js); `told` marks that the manager took the notice in (settleFact), since a queued
+ * notice of the old Project turns obsolete when the task moves.
  */
 function tellFailure(doc, task, noticeId) {
   const marked = withTaskWake(doc, task.id, (record) => ({ ...record, failed: { noticeId, projectId: task.project_id } }))
@@ -122,7 +123,7 @@ function tellFailure(doc, task, noticeId) {
 /** After a move: a failure the old manager had not taken in is told to the new one, once per move. */
 function readdressFailure(doc, task) {
   const failed = doc.wakes[task.id]?.failed
-  if (failed === undefined || failed.projectId === task.project_id) return doc
+  if (failed === undefined || failed.told === true || failed.projectId === task.project_id) return doc
   return tellFailure(doc, task, [failed.noticeId, task.project_id, task.version].join(SCHEDULE.notice.separator))
 }
 const withoutFailure = (doc, taskId) => withTaskWake(doc, taskId, ({ failed: _told, ...record }) => record)
@@ -727,7 +728,7 @@ function settleFact(doc, record, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
-    if (outcome === FACT.admitted && prior?.failed?.noticeId === key) next = withoutFailure(next, taskId)
+    if (outcome === FACT.admitted && prior?.failed?.noticeId === key) next = withTaskWake(next, taskId, (current) => ({ ...current, failed: { ...current.failed, told: true } }))
     // The stopped task was told of its owner's Stop (B05, taskStopped): it decides now, so the latch lifts.
     if (outcome === FACT.admitted && prior?.paused?.noticeId === key) next = withoutTaskStop(next, taskId)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
@@ -959,7 +960,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
       const ended = end && !repeat ? withConsumedTurn(derived, fact) : derived
-      // A completed turn of the Session itself means it leads the task again: a later move tells no old failure.
+      // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: withoutFailure(ended, taskId) }
       return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, holds(doc).has(taskId)) : ended }
     })

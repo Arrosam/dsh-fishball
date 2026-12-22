@@ -73,7 +73,7 @@ export function projectScopeOf(identity) {
  * Every execute first proves the calling Agent and filters arguments to declared fields; the service then
  * enforces project/task membership inside the write with the trusted `scope`.
  */
-export function projectEntries({ service, agent, identity, ownerWords = () => [], taskSessions = false }) {
+export function projectEntries({ service, agent, identity, ownerWords = () => [], taskSessions }) {
   const scope = projectScopeOf(identity)
   if (scope === undefined) return []
   const text = ownProjectText(taskSessions)

@@ -4,6 +4,7 @@
  * wiring live in project-entries.js, and the board rules in board.js/service.js/procedure-service.js.
  */
 import { TASK_ACTION } from './constants/exchanges.js'
+import { TASK_SESSIONS_SETTING } from './config.js'
 import { TOOL } from './constants/host.js'
 import { LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
@@ -59,7 +60,7 @@ export const OWN_PROJECT_TEXT = Object.freeze({
   stepAction: 'done | skip | redo | block | revise.',
   stepReview: 'Optional with done: {whatToReview, howToVerify}. Required for a review step; on the last step, the task review.',
   stepNote: `Optional with redo: why the step is redone, up to ${PROCEDURE.noteChars.max} characters.`,
-  taskTool: `Manage one open direct task of your own Project through its task session, the engineering lead of that task: it plans the implementation and starts, briefs, checks and releases the work sessions; you never do that for it. action "start" {taskId}: give the task its own task session, briefed from its card (do this before any engineering work; it changes nothing when the task already has one, and retries a failed start). "message" {taskId, text}: send it business clarifications, or ask for its plan, risks, a progress report or a reassessment; it sees your words as yours, not the owner's. "answer" {taskId, requestId, text}: answer a request it sent you, only within what the owner already decided. "escalate" {taskId, requestId, reason, ownerQuestion}: only the owner can decide it: the task is blocked on that one owner question and receives the owner's answer directly. "stop" {taskId}: emergency stop of its task session and every attached work session; bindings and open requests are kept. "resume" {taskId, text?}: lift your stop. To end a task use ${TOOL.update} (done or dropped). A foreign task is refused task-not-in-project; a task without a task session TASK_SESSION_UNAVAILABLE.`,
+  taskTool: `Manage one open direct task of your own Project through its task session, the engineering lead of that task: it plans the implementation and starts, briefs, checks and releases the work sessions; you never do that for it. action "start" {taskId}: give the task its own task session, briefed from its card (do this before any engineering work; it changes nothing when the task already has one, and retries a failed start). "message" {taskId, text}: send it business clarifications, or ask for its plan, risks, a progress report or a reassessment; it sees your words as yours, not the owner's. "answer" {taskId, requestId, text}: answer a request it sent you, only within what the owner already decided. "escalate" {taskId, requestId, reason, ownerQuestion}: only the owner can decide it: the task is blocked on that one owner question and receives the owner's answer directly. "stop" {taskId}: emergency stop of its task session and every attached work session; bindings and open requests are kept. While the owner's own Stop of the task stands, message and answer are refused TASK_STOPPED_BY_OWNER and nothing is queued; send them after the owner continues it. "resume" {taskId, text?}: lift your stop. To end a task use ${TOOL.update} (done or dropped). A foreign task is refused task-not-in-project; a task without a task session TASK_SESSION_UNAVAILABLE.`,
   taskAction: Object.values(TASK_ACTION).join(' | ') + '.',
   taskText: 'Required with message and answer, optional with resume: your exact words to the task session.',
   requestId: 'Required with answer and escalate: the id (ex_…) of the open request.',
@@ -79,15 +80,15 @@ export const SET_ICON_TEXT = Object.freeze({
   }),
 })
 
-/** Default-off copy for the own-Project tools whose old wording promised an automatic task session. */
+/** The own-Project tools' copy while automatic task sessions are switched off. */
 const TASK_SESSIONS_OFF_TEXT = Object.freeze({
   add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching") with a complete schema:2 watch. Work items require nonblank goal, acceptance criteria and background. A new task is a board card without a task session; start one with ${TOOL.task} when its engineering work should begin. A scheduled watch never gets an automatic task session. One invalid item refuses the whole call.`,
   append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; a task session receives them there at once, and one started later is briefed from the card. A foreign task is refused task-not-in-project. Memos stay main-only.`,
   watch: `Required on taskboard_add for a watching task: a complete schema:2 Watch {schema:2, schedule:{frequency:{everyMinutes}, window:{start,end}, timeZone}, waitFor, lookIn:{sources, guidance?}, replyCriteria, stop}. It creates a Host schedule and never gets an automatic task session. On a scheduled watching task taskboard_update edits title/note/watch; on a legacy watching card a schema:2 watch is an explicit conversion. A legacy arm {hookId, taskId?} is only for a task that already has a bound task session and cannot be used on a new card.`,
 })
 
-/** The own-Project tool copy for the current taskSessions switch (enabled keeps the split wording). */
-export function ownProjectText(taskSessions = false) {
+/** The own-Project tool copy for the current taskSessions switch. */
+export function ownProjectText(taskSessions = TASK_SESSIONS_SETTING.defaultValue) {
   return taskSessions === true ? OWN_PROJECT_TEXT : Object.freeze({ ...OWN_PROJECT_TEXT, ...TASK_SESSIONS_OFF_TEXT })
 }
 

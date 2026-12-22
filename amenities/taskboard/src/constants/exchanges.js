@@ -5,6 +5,8 @@ export const EXCHANGE_KIND = Object.freeze({ message: 'message', request: 'reque
 export const EXCHANGE_STATE = Object.freeze({ open: 'open', answered: 'answered', escalated: 'escalated', withdrawn: 'withdrawn' })
 /** Who decided a request. A Project's answer is never recorded or worded as the owner's. */
 export const EXCHANGE_BY = Object.freeze({ project: 'project', owner: 'owner' })
+/** Why a task has no working lead now (view.js leadFailure). */
+export const LEAD_FAILURE = Object.freeze({ start: 'start', turn: 'turn' })
 export const EXCHANGE_LIMIT = Object.freeze({
   chars: Object.freeze({ min: 1, max: 4000 }),
   /** Open requests one task may have; settled entries kept on the card, newest last. */
@@ -27,8 +29,9 @@ export const EXCHANGE_TEXT = Object.freeze({
   ].join('\n'),
   answer: (item, text) => `Answer from your Project manager to your request ${item.id} ${JSON.stringify(item.text)} (the Project's decision, not the owner's words, and no approval of a high-risk request):\n\n${text}`,
   resumed: 'Your Project manager lifted its stop of this task. Check the state of your work sessions, then continue.',
-  failed: (task) => `Task ${quoted(task)}: its task session's last turn ended abnormally (an error or an interruption), so nobody is leading its work sessions now. Decide: ${TOOL.task} {action: "${TASK_ACTION.message}", taskId, text} to have it continue, or {action: "${TASK_ACTION.stop}", taskId} if its work sessions may be unsafe. Do not take over the engineering work.`,
+  failed: (task) => `Task ${quoted(task)}: its task session's last turn ended abnormally (an error or an interruption), so nobody is leading its work sessions now. If it keeps failing, the task model may be unavailable: tell the owner to check the task session model in Fishball’s settings. Decide: ${TOOL.task} {action: "${TASK_ACTION.message}", taskId, text} to have it continue, or {action: "${TASK_ACTION.stop}", taskId} if its work sessions may be unsafe. Do not take over the engineering work.`,
   notStopped: `You did not stop this task: it is running, or the owner stopped it and only the owner's message there continues it. To talk to it use action "${TASK_ACTION.message}".`,
+  ownerStopped: 'The owner stopped this task. Nothing was sent, queued or recorded. Wait until the owner continues it (their message in the task\'s view lifts the stop), then send it again.',
   startFirst: `This task has no task session yet. Start it with ${TOOL.task} {action: "${TASK_ACTION.start}", taskId}.`,
   stepNeeded: 'This task runs a procedure, so only one of its steps can be blocked. Ask the task to repeat the request with the stepId that waits.',
   activity: Object.freeze({

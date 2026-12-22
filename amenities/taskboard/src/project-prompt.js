@@ -90,7 +90,7 @@ export function renderProjectBoard(view, scope) {
  * Register the Project role's prompt content: the Project board guide (after the core persona) and a
  * live snapshot filtered by the trusted scope. No memo section or compaction reminder is registered.
  */
-export function registerProjectPrompt(agentCtx, service, scope, taskSessions = false) {
+export function registerProjectPrompt(agentCtx, service, scope, taskSessions) {
   const prompt = agentCtx.systemPrompt
   prompt.section({ name: PROJECT_PROMPT.sectionName, order: prompt.getSectionOrder(GUIDE.anchor) + GUIDE.offset, text: projectGuide(taskSessions) })
   prompt.context({

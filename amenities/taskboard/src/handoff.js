@@ -36,8 +36,10 @@ export const HANDOFF = Object.freeze({
   code: Object.freeze({
     /** Restated from core's contracts TASK_BRIEF.refusal.unavailable (a separate package): no core member to call. */
     unavailable: 'task-session-unavailable',
-    /** The config switch is off (the default): the card was created, but no task session was reserved or briefed. */
+    /** The config switch is off: the card was created, but no task session was reserved or briefed. */
     disabled: 'task-sessions-disabled',
+    /** A scheduled watching card: its Host schedule is its trigger, so it never gets a task session. */
+    scheduled: 'scheduled-watch',
     /** A rejection that carries no code of its own. */
     failed: 'handoff-failed',
     /** The card was closed or pruned before its handoff completed: nothing to run for it. */
@@ -48,7 +50,7 @@ export const HANDOFF = Object.freeze({
 
 const text = (value) => ({ type: HANDOFF.textBlock, text: value })
 
-/** The truthful per-card handoff answer while automatic task sessions are disabled: no session id is invented. */
+/** The truthful per-card handoff answer while automatic task sessions are switched off: no session id is invented. */
 export const disabledHandoff = () => Object.freeze({ ok: false, code: HANDOFF.code.disabled })
 
 /** The card's brief sections: the shared three, then a watching card's reaction when it has one. */
@@ -99,11 +101,12 @@ export function newHandoffRequest({ requestId, at, project, created, tasks, rese
   const byId = new Map(tasks.map((task) => [task.id, task]))
   return {
     requestId, at, project, created: structuredClone(created),
-    items: created.map((card, position) => ({
+    // A card without a reservation (a scheduled watch) is part of the request but is never handed off.
+    items: created.flatMap((card, position) => (reservations[position] === undefined ? [] : [{
       position, taskId: card.id, sessionId: reservations[position].sessionId,
       messageId: handoffMessageId(card.id), brief: briefOf(byId.get(card.id)),
       state: HANDOFF.state.reserved, createdAt: at,
-    })),
+    }])),
   }
 }
 

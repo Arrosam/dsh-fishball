@@ -111,7 +111,7 @@ function renderLiveBoard(board) {
  * Register the manager's prompt content: the guide section, the live board context, and Fishball's
  * memos once on its first model request after a successful compaction.
  */
-export function registerPrompt(agentCtx, live, store, taskSessions = false) {
+export function registerPrompt(agentCtx, live, store, taskSessions) {
   const prompt = agentCtx.systemPrompt
   // Required context survives Fishball's optional-context suppression and is refreshed after
   // automatic compaction. Only dispatch consumes it, not diagnostic or speculative assembly.
