@@ -38,12 +38,15 @@ const C = Object.freeze({
   skippedFolders: Object.freeze(['node_modules', 'tests', 'spikes', '.hidden']),
   timeoutMs: 60_000,
 });
-/** Fishball's regions a connected DSH draws main's look with, each with a text only that region holds, and the shell that carries them. */
+/** Fishball's regions main's look is told and drawn with outside fishball-ui, each with a text only that region holds, and the files that carry both. */
 const REGIONS = Object.freeze([
   Object.freeze({ name: 'drawn-icon', source: 'dsh-fishball/packages/core/ui/src/drawn-icon.js', own: '#d8e7ff' }),
   Object.freeze({ name: 'main-appearance', source: 'dsh-fishball/packages/core/ui/src/main-appearance.js', own: 'magenta' }),
 ]);
-const SHELL = 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js';
+const CARRIERS = Object.freeze({
+  'the connector shell': 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js',
+  'fishball-core': 'dsh-fishball/packages/core/src/main-icon/appearance.js',
+});
 const RUNNER = Object.freeze({
   workspaces: Object.freeze(['packages/*']),
   app: Object.freeze({ name: '@fixture/stamped-app', dir: 'packages/app' }),
@@ -239,19 +242,19 @@ test('node scripts/client-stamps.mjs stamps the repository it lives in, from any
   assert.deepEqual(clientFiles(elsewhere), []);
 });
 
-test('node scripts/client-stamps.mjs copies both Fishball regions into the connector shell: a drifted copy of either is rewritten', (t) => {
+for (const [carrier, file] of Object.entries(CARRIERS)) test('node scripts/client-stamps.mjs copies both Fishball regions into ' + carrier + ': a drifted copy of either is rewritten', (t) => {
   const sources = REGIONS.map(({ source }) => source);
-  const original = read(join(REPO, SHELL));
+  const original = read(join(REPO, file));
   for (const { name, own } of REGIONS) {
     const repo = scratch(t);
-    for (const file of [relative(REPO, SCRIPTS.stamps), ...sources]) put(repo, file, read(join(REPO, file)));
-    const { text, begin, finish } = regionOf(join(REPO, SHELL), name);
+    for (const needed of [relative(REPO, SCRIPTS.stamps), ...sources]) put(repo, needed, read(join(REPO, needed)));
+    const { text, begin, finish } = regionOf(join(REPO, file), name);
     const drifted = text.slice(begin, finish).replace(own, '');
     assert.notEqual(drifted, text.slice(begin, finish), 'control: ' + own + ' is in the region ' + name);
-    const shell = put(repo, SHELL, text.slice(0, begin) + drifted + text.slice(finish));
+    const copy = put(repo, file, text.slice(0, begin) + drifted + text.slice(finish));
     const { status, output } = spawnNode([join(repo, relative(REPO, SCRIPTS.stamps))], repo);
     assert.equal(status, 0, output);
-    assert.equal(read(shell), original, name);
+    assert.equal(read(copy), original, name);
   }
 });
 
