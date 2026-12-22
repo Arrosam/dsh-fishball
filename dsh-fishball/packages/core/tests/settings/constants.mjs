@@ -21,6 +21,8 @@ export { CONNECT, HOSTED_IMPORT }
 export const SUBJECT = Object.freeze({
   coreClient: path.join(PACKAGE_DIR, 'client.js'),
   config: path.join(PACKAGE_DIR, 'src', 'main', 'config.js'),
+  /** The chunks that hold the page's copy. */
+  pageScripts: Object.freeze(['client.settings.js', 'client.settings-kit.js'].map((file) => path.join(PACKAGE_DIR, file))),
 })
 
 /** Core's bundle name (slot key, openBundle) and its row's settings namespace: equal strings, two facts. */
@@ -101,12 +103,17 @@ export const MARK = Object.freeze({
 
 /** The five tabs in order (requirement 1): id, English label and the section's purpose line (copy.js). */
 export const TABS = Object.freeze([
-  Object.freeze({ id: 'general', label: 'General', purpose: 'The DSH default model Fishball follows, sidebar logo and the identity it shows to each DSH.' }),
+  Object.freeze({ id: 'general', label: 'General', purpose: 'The DSH default model Fishball follows, the main session\'s appearance and the identity it shows to each DSH.' }),
   Object.freeze({ id: 'connections', label: 'Connections', purpose: 'The DSHs Fishball manages, how it signs in, and how they open Fishball.' }),
   Object.freeze({ id: 'approvals', label: 'Approvals & wake', purpose: 'When Fishball must ask you first, and how events wake it.' }),
   Object.freeze({ id: 'addons', label: 'Add-ons', purpose: 'Optional helpers that run inside Fishball, each with its own switch.' }),
   Object.freeze({ id: 'plugins', label: 'Plugins', purpose: 'Plugins installed in Fishball\'s own DSH. Any change restarts Fishball.' }),
 ])
+/** The retired Sidebar logo setting's wording and copy keys, and what General's purpose line names instead, per language. */
+export const RETIRED_LOGO = Object.freeze({
+  words: /sidebar logo|侧边栏标志/i, keys: /\bfb\.(?:card\.)?logo\b/,
+  replacedBy: Object.freeze({ en: 'main session\'s appearance', zh: '主会话外观' }),
+})
 export const TAB = Object.freeze(Object.fromEntries(TABS.map((tab) => [tab.id, tab.id])))
 
 /** The design's card copy keys (data-settings-card) of the cards these rows open. */
@@ -139,6 +146,8 @@ export const PATH = Object.freeze({
   /** The legacy logo theme: still read (the appearance's legacy default colour), never written by the page. */
   brand: Object.freeze(['brandStyle']),
   appearance: Object.freeze(['appearance']),
+  appearanceIcon: Object.freeze(['appearance', 'icon']),
+  appearanceColor: Object.freeze(['appearance', 'color']),
   highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
   name: Object.freeze(['identity', 'name']),
   id: Object.freeze(['identity', 'id']),
@@ -267,6 +276,8 @@ export const APPEARANCE = Object.freeze({
    * saved value changed elsewhere).
    */
   stale: Object.freeze({ kind: 'stale', text: 'Changed elsewhere. Check before saving.' }),
+  /** The status line’s other data-fishball-appearance-status values these rows name. */
+  kind: Object.freeze({ clean: 'clean', dirty: 'dirty', saved: 'saved', failed: 'failed' }),
   /** The container width at and below which pickers and preview stack. */
   stackPx: 665,
   mark: Object.freeze({
@@ -312,6 +323,17 @@ export const APPEARANCE_LOOK = Object.freeze({
     hexes: Object.freeze(['#fff', '#000']),
   }),
   widths: Object.freeze({ wide: 666, stack: 665, aboveTiny: 381, tiny: 380, smallest: 256 }),
+  /** The chosen Custom's tick with its backing: the tick's own 16px box, inside the dot at both dot sizes (lead, 2026-12-22, R6a). */
+  tickBox: Object.freeze({ side: 16, dot: Object.freeze([Object.freeze([666, 22]), Object.freeze([380, 18])]) }),
+  /**
+   * The card's own surface / ink pair per theme (R6b): a drawing-palette colour's approved pair, and for any other colour
+   * 16% accent in the paper (#ffffff / #202226) and 40% accent in the text colour (#1c2028 / #f2f4fa), worked out by hand.
+   */
+  pairVars: Object.freeze({ surface: '--fb-ap-surface', ink: '--fb-ap-ink' }),
+  pairs: Object.freeze([
+    Object.freeze({ color: 'violet', light: Object.freeze({ surface: '#eddefd', ink: '#7136af' }), dark: Object.freeze({ surface: '#412858', ink: '#dcb3ff' }) }),
+    Object.freeze({ color: '#0891B2', light: Object.freeze({ surface: '#d7edf3', ink: '#144d5f' }), dark: Object.freeze({ surface: '#1c343c', ink: '#94ccdd' }) }),
+  ]),
   /** ≤665px (index.html 114-137). */
   stack: Object.freeze([
     ...probes('swatch', ['padding-left', 'padding-right'], '7px'), ...probes('swatch', ['column-gap'], '6px'), ...probes('swatch', ['font-size'], '12px'),

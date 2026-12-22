@@ -13,15 +13,17 @@
  * Requirements covered: D5 the chosen Custom's tick is primary ink (the card title's colour) on the card's paper (the
  * card's background), 2px padding, round, and contrasts with that backing for white and black hexes; a chosen preset's
  * tick stays white with no backing. D6 the ≤665px and ≤380px tiers' metrics, and no swatch label overflows its swatch
- * in a 256px container. Techniques: EP (every preset, Custom light and dark extremes, both themes), BVA (container width
- * 666 / 665 / 381 / 380 / 256).
+ * in a 256px container. R6a (2026-12-22) the chosen Custom's backing is the tick's own 16px box, inside the 22px dot and the
+ * narrow card's 18px one. R6b the card's surface / ink, and the chosen options' outline, glyph and tick backing, are the
+ * theme's pair. Techniques: EP (every preset, Custom light and dark extremes, both themes), BVA (container width
+ * 666 / 665 / 381 / 380 / 256), DT (R6b: theme × palette or mixed colour).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { chromeBinary, documentOf, measure, stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { WCAG, contrast } from 'fishball-test-helpers/wcag'
+import { WCAG, contrast, parseColour } from 'fishball-test-helpers/wcag'
 import { APPEARANCE as A, APPEARANCE_LOOK as LOOK } from './constants.mjs'
 import { openAppearance } from './appearance.mjs'
 import { show } from './page.mjs'
@@ -102,7 +104,22 @@ const LAYOUT = String(function layout(arg) {
     }
     if (sw.scrollWidth > sw.clientWidth) overflow.push({ key: input.getAttribute(arg.mark.color), scrollWidth: sw.scrollWidth, clientWidth: sw.clientWidth })
   }
-  return { values, overflow, width: box.getBoundingClientRect().width }
+  const size = (el) => { const r = el?.getBoundingClientRect(); return r ? [r.width, r.height] : null }
+  const tick = q('[' + arg.mark.color + ']:checked')?.nextElementSibling?.querySelector('svg')
+  return { values, overflow, width: box.getBoundingClientRect().width, tick: size(tick), dot: size(tick?.parentElement) }
+})
+/** The card's own surface / ink variables, and the chosen icon's and colour's outline, glyph and tick backing. */
+const PAIR = String(function pair(arg) {
+  const css = (el) => getComputedStyle(el)
+  const icon = document.querySelector('[' + arg.mark.icon + ']:checked')?.nextElementSibling
+  const swatch = document.querySelector('[' + arg.mark.color + ']:checked')?.nextElementSibling
+  const glyph = icon ? [...icon.children].find((el) => el.tagName.toLowerCase() === 'svg') : null
+  const tick = icon ? [...icon.children].find((el) => el.tagName.toLowerCase() !== 'svg' && el.querySelector('svg')) : null
+  if (!swatch || !glyph || !tick) return { missing: 'a chosen icon with its glyph and tick, or a chosen swatch' }
+  return {
+    surface: css(icon).getPropertyValue(arg.vars.surface).trim(), ink: css(icon).getPropertyValue(arg.vars.ink).trim(),
+    'icon outline': css(icon).borderTopColor, 'icon glyph': css(glyph).color, 'icon tick backing': css(tick).backgroundColor, 'swatch outline': css(swatch).borderTopColor,
+  }
 })
 
 const tickArg = Object.freeze({ color: M.color, card: M.card })
@@ -142,6 +159,29 @@ export function registerAppearanceLayoutCases() {
       }
       assert.deepEqual(errors, [], 'tick paint')
     })
+  }
+
+  for (const [width, dot] of LOOK.tickBox.dot) {
+    browserCase('APPEAR-TICK-BVA-01', width + 'px', '(Chromium) query container ' + width + 'px wide, Custom chosen: the tick with its backing measures ' + LOOK.tickBox.side + 'px (its padding inside), within the ' + dot + 'px dot', async (t) => {
+      const c = await openAppearance(t, { core: { [A.setting]: { icon: 'rocket', color: '#fff' } } })
+      const got = await measure(cardDocument(c, LIGHT), LAYOUT, layoutArg(width))
+      assert.equal(got.missing, undefined, show(got.missing))
+      assert.deepEqual({ tick: got.tick, dot: got.dot }, { tick: Array(2).fill(LOOK.tickBox.side), dot: Array(2).fill(dot) })
+    })
+  }
+
+  // ================================================================ R6b: the theme's surface / ink pair
+  for (const theme of LOOK.themes) {
+    for (const pair of LOOK.pairs) {
+      const { surface, ink } = pair[theme.id]
+      browserCase('APPEAR-PAIR-DT-01', theme.id + ' ' + pair.color, '(Chromium, DSH ' + theme.id + ') Rocket · ' + pair.color + ' saved: the card\'s surface is ' + surface + ' and its ink ' + ink + '; the chosen icon\'s outline, glyph and tick backing and the chosen swatch\'s outline are that ink', async (t) => {
+        const c = await openAppearance(t, { core: { [A.setting]: { icon: 'rocket', color: pair.color } } })
+        const got = await measure(cardDocument(c, theme), PAIR, { mark: M, vars: LOOK.pairVars })
+        assert.equal(got.missing, undefined, show(got.missing))
+        const expected = Object.fromEntries(Object.keys(got).map((part) => [part, parseColour(part === 'surface' ? surface : ink)]))
+        assert.deepEqual(Object.fromEntries(Object.entries(got).map(([part, colour]) => [part, parseColour(colour)])), expected)
+      })
+    }
   }
 
   // ================================================================ D6: the narrow tiers and the smallest card

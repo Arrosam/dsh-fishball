@@ -15,6 +15,8 @@ Authority: fixed F-WIRE interface (2026-11-16), R-FB-01–14, R-REM-05, R-OA-14,
 | Target | ST | line.kind target-unset → another kind after settings.mutate |
 | BRAND-CONFIG-DT-01 | EP/DT, both SDKs | Every partition through core's main-row Config and status (unit), one malformed cold start (object) from an on-disk core row, and the deepseek cold start in ST-01: exact `fishball` / `deepseek` survive; absent, null, empty, unknown, wrong case, number, array (even `["deepseek"]`), and object give `fishball` in the public status snapshot. |
 | BRAND-CONFIG-ST-01 | ST | From `deepseek`, reconcile each malformed value from disk in the same host: status stays available with `deepseek` or `fishball`. Valid edits through the same path must then select `fishball` and `deepseek`. |
+| APPEARANCE-SAVE-ST-01 | ST | The ops the settings card sends (taken from the card in the scripted page) for a preset, then a Custom colour: accepted by DSH's settings service, read back, and read back after a restart of the same home. |
+| APPEARANCE-SAVE-DT-01 | EP/ST | Hand-written appearance: text, number, null, list, object with bad members. Core starts; `identity.name` saves, reads back and survives the restart; one appearance save then stores an ordinary object that survives the next restart. DSH itself stores a list as `{}` once another setting is saved. |
 
 ## Deferred
 - E2E-CORE: cross-machine HTTPS callback completion and actual approval browser redirect. Includes matching Host web redirect_uri, callback state/issuer/PKCE success/error/replay and browser-cookie independence during an active attempt. No hosted child is launched.

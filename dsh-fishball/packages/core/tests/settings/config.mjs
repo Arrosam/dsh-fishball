@@ -11,13 +11,16 @@
  * Main-session appearance (2026-12-21): the Config accepts `appearance: {icon, color}` (icon a preset key or
  * 'drawing'; color a preset key or a hex text exactly as typed) and keeps it as stored; a malformed stored
  * appearance never throws (loose) and leaves the other settings read as before (APPEARANCE-CFG-*).
+ *
+ * CORE-WRITE-DT-01 (2026-12-22): the scripted page's form for core follows DSH's rule for the real Config, so a page that
+ * writes a path DSH refuses fails here as it does in DSH.
  */
 import assert from 'node:assert/strict'
 import { importBound } from 'fishball-test-helpers/bind'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { worldFor } from '../status/world.mjs'
-import { APPEARANCE, PATH, SUBJECT, DELAY } from './constants.mjs'
-import { show } from './page.mjs'
+import { APPEARANCE, CORE, PATH, SUBJECT, DELAY } from './constants.mjs'
+import { set, settingsWorld, show } from './page.mjs'
 
 const BRAND = Object.freeze({ default: 'fishball', other: 'deepseek', unknown: 'orca' })
 const config = () => importBound(SUBJECT.config)
@@ -75,6 +78,24 @@ export function registerConfigCases() {
       assert.doesNotThrow(() => { parsed = mod.Config(raw) })
       assert.equal(mod.valueAt(parsed, [...PATH.highRisk]), false)
       assert.equal(mod.valueAt(parsed, [...PATH.wakeWindow]), 3)
+    })
+  }
+
+  const identity = { name: 'Ada', id: 'fb-one' }
+  for (const [part, ops, accepted] of [
+    ['a live leaf', [set(PATH.name, 'Bo')], true],
+    ['the two appearance members', [set(PATH.appearanceIcon, 'rocket'), set(PATH.appearanceColor, '#0af')], true],
+    ['the identity object', [set(['identity'], { name: 'Bo' })], false],
+    ['the wake object', [set(['wake'], { quietWindowSeconds: 1 })], false],
+    ['the connect object', [set(['connect'], {})], false],
+    ['an unknown field', [set(['nowhere'], 1)], false],
+    ['a live leaf and an unknown field', [set(PATH.name, 'Bo'), set(['nowhere'], 1)], false],
+  ]) {
+    caseTest('CORE-WRITE-DT-01', part, 'saving ' + part + ' to core\'s form is ' + (accepted ? 'accepted' : 'refused: false, nothing written'), async () => {
+      const world = settingsWorld({ core: { identity } })
+      assert.equal(await world.services.configForms.get(CORE.namespace).mutate(ops), accepted)
+      if (!accepted) assert.deepEqual(world.valueOf(CORE.namespace), { identity })
+      else for (const { path, value } of ops) assert.deepEqual(path.reduce((node, key) => node[key], world.valueOf(CORE.namespace)), value)
     })
   }
 

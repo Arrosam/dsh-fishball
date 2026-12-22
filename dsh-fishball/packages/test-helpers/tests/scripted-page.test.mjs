@@ -2,7 +2,8 @@
  * fishball-test-helpers ./scripted-page and ./dsh-primitives: a probe client (fixtures/clients) run
  * unread in the scripted DSH page on the current DSH's Cordis.
  * Techniques: UC for the settings flow (open → edit → save), DT for the write answer (applied /
- * refused / transport failure) and the fetch routing (route × method × fallback), ST for
+ * refused / transport failure), a write against the namespace's Config (paths × Config given) and the
+ * fetch routing (route × method × fallback), ST for
  * `whileServed` (none → one → both → one → none → one served), EP for the locale lookup
  * (active, fallback, missing), the page's error kinds and Cordis's inject rule on `remote.models`,
  * BVA for settingsTextField's parse at the blank edge.
@@ -10,7 +11,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
-import { DSH_VERSION } from '../dsh.mjs'
+import { DSH_VERSION, importDsh } from '../dsh.mjs'
 import { DESIGN, STAND_IN, primitivesFor, realFormLogic } from '../dsh-primitives.mjs'
 import { createReactShim, findAll, snapshotStore, textOf } from '../react-shim.mjs'
 import { DSH_PAGE, SCRIPTED, createWorld, loadChunkAlone, loadPage, settle } from '../scripted-page.mjs'
@@ -72,6 +73,31 @@ for (const r of WRITE_ROWS) {
     assert.equal(page.byAttr(STAND_IN.saveFailed).length > 0, r.failed)
   })
 }
+
+const setOp = (path, value) => ({ op: DSH_PAGE.op.set, path, value })
+const CONFIG_ROWS = Object.freeze([
+  { row: 1, ops: [setOp(['group', 'leaf'], 'new')], ok: true, value: { group: { leaf: 'new', other: 'kept' } }, why: 'a live leaf' },
+  { row: 2, ops: [setOp(['group'], { leaf: 'new' })], ok: false, why: 'the object above it' },
+  { row: 3, ops: [setOp(['group', 'leaf'], 'new'), setOp(['group'], {})], ok: false, why: 'a live leaf and one refused path' },
+  { row: 4, ops: [setOp(['nowhere'], 1)], ok: false, why: 'an unknown field' },
+  { row: 5, ops: [setOp(['nowhere'], 1)], ok: true, bare: true, value: { group: { leaf: 'old', other: 'kept' }, nowhere: 1 }, why: 'an unknown field, no Config given' },
+])
+test(`HLP-PAGE-DT-04 [DSH ${DSH_VERSION}] a namespace with its Config refuses a write DSH refuses, whole and with false; without one it takes any path`, async () => {
+  const { default: Schema } = await importDsh('schemastery')
+  const Config = Schema.object({ group: Schema.object({ leaf: Schema.string().volatile(), other: Schema.string().volatile() }) })
+  const stored = { group: { leaf: 'old', other: 'kept' } }
+  for (const r of CONFIG_ROWS) {
+    const world = createWorld({ namespaces: { [PROBE.ns]: stored }, configs: r.bare ? {} : { [PROBE.ns]: Config } })
+    const form = world.services.configForms.get(PROBE.ns)
+    let told = 0
+    form.subscribe(() => { told += 1 })
+    assert.equal(await form.mutate(r.ops), r.ok, r.why)
+    assert.deepEqual(world.valueOf(PROBE.ns), r.ok ? r.value : stored, r.why)
+    assert.equal(form.getSnapshot().revision, SCRIPTED.revision + (r.ok ? 1 : 0), r.why)
+    assert.equal(told, r.ok ? 1 : 0, r.why + ': the form is told of a change only')
+    assert.deepEqual(world.mutations.map(({ ops }) => ops), [r.ops], 'the attempt is recorded')
+  }
+})
 
 test(`HLP-PAGE-ST-01 [DSH ${DSH_VERSION}] whileServed: registers when one namespace is served, keeps through a second, disposes when none is, registers again`, async (t) => {
   const world = createWorld({ clients: [PROBE.client] })

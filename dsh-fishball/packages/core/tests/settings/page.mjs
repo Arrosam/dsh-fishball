@@ -18,6 +18,7 @@
  * Handles: openPlugin() (Plugins → fishball-core), openWindow() (Settings → Fishball), and finders over the
  * rendered tree (tabs, cards, fields by their label, visibility under the kit's collapses).
  */
+import { importBound } from 'fishball-test-helpers/bind'
 import { createWorld, loadPage, settle } from 'fishball-test-helpers/scripted-page'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
@@ -28,6 +29,8 @@ export { settle, textOf }
 /** A value as the oracles' messages print it. */
 export const show = (v) => JSON.stringify(v)
 export const CORE_CLIENT = Object.freeze({ id: CORE.moduleId, file: SUBJECT.coreClient })
+/** Core's real row Config: every write to core's namespace meets DSH's own rule for it (scripted-page `configs`). */
+const CORE_CONFIGS = Object.freeze({ [CORE.namespace]: (await importBound(SUBJECT.config)).Config })
 const ok = (json) => ({ status: ROUTE.ok, json })
 
 /** DSH's plugin manager face (dsh-plugin-manager BundleInfo / PluginInfo records), answering the world's lists. */
@@ -104,7 +107,7 @@ export function settingsWorld({ core = {}, hosted = false, dshDefault = DEFAULT_
   const world = createWorld({
     base: FIXTURE.base, modal: true, hostRefs: true,
     remoteModels: { async catalog() { return { ok: true, value: CATALOG } } },
-    ...options, clients: [CORE_CLIENT],
+    configs: CORE_CONFIGS, ...options, clients: [CORE_CLIENT],
     services: { [DSH.pluginManager]: {}, ...services },
   })
   completeReact(world.React)

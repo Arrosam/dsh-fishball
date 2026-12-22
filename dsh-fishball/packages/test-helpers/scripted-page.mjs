@@ -16,7 +16,9 @@
  *   snapshot is `{status, value, base, user, revision, writable}`, `subscribe`, `mutate(ops, rev)`
  *   (plus `set`/`unset`); `whileServed(namespaces, register)` runs `register(served)` while one of
  *   them is served and its disposer when none is; `describe()`. The case serves and withdraws
- *   namespaces (`world.serve`, `world.unserve`) and decides each mutate's answer (`mutateAnswer`);
+ *   namespaces (`world.serve`, `world.unserve`) and decides each mutate's answer (`mutateAnswer`); a namespace
+ *   whose Config the case gives (`configs`) also refuses what DSH's own settings service refuses (./settings
+ *   `settingsWrite`: one path that is not volatile refuses the whole write);
  * - `remote`: `credentials.set(ref, value)` and `credentials.describe(refs)` as DSH Results
  *   (`{ok, value}`), `$on` (`world.emitRemote`); every other access is recorded in `remoteOther` and
  *   answers `{ok: false}`; also provided as the `remote.credentials` service, as DSH's gateway
@@ -41,6 +43,7 @@ import { applyPlugins, loadClients, pageRequire } from 'dsh-test-support/client-
 import { createBrowserSandbox } from './browser-sandbox.mjs'
 import { createDom } from './fake-dom.mjs'
 import { STAND_IN, primitivesFor } from './dsh-primitives.mjs'
+import { settingsWrite } from './settings.mjs'
 import { createReactShim, edit, effectDisposer, findAll, idempotent, jsxRuntime, press, reactDomModules, textOf } from './react-shim.mjs'
 import { settle as settleRounds } from './wait.mjs'
 
@@ -125,15 +128,19 @@ function namespaceForm(world, ns) {
     for (const fn of [...listeners]) fn()
   }
   refresh()
-  // `mutateAnswer`: true applies the ops; false answers false (a conflict); 'reject' throws (transport).
+  // `mutateAnswer`: true applies the ops DSH accepts; false answers false (a conflict); 'reject' throws (transport).
   const mutate = async (ops, expectedRevision) => {
-    world.mutations.push({ ns, ops: structuredClone(ops), expectedRevision })
+    // Cloned out of the page's realm, as the wire does: DSH takes only plain objects.
+    const sent = structuredClone(ops)
+    world.mutations.push({ ns, ops: sent, expectedRevision })
     world.sequence.push('mutate')
     const answer = world.mutateAnswer
     if (answer === SCRIPTED.answer.reject) throw new Error('scripted transport failure')
     if (answer !== true) return false
     const served = world.namespaces.get(ns)
     if (!served) return false
+    const Config = world.configs[ns]
+    if (Config && !(await settingsWrite({ id: ns, Config, raw: served.user, ops: sent, version: world.version })).ok) return false
     served.user = applyOps(served.user, ops)
     served.value = applyOps(served.value, ops)
     served.revision += 1
@@ -194,6 +201,8 @@ class ScriptedServices extends PageServices {
  * @param options.hash - the location fragment, or ''.
  * @param options.namespaces - `{ns: value}` or `{ns: {value, user?, base?, writable?, revision?}}` served at start
  *   (use `world.serve` for the long form; a plain value is served with `user` = value).
+ * @param options.configs - `{ns: Config}`: a namespace's real schemastery Config (./bind `importBound` of the package's
+ *   own module), which makes its writes follow DSH's rule; a namespace without one accepts any path.
  * @param options.credentials - `{ref: configured}`: what `credentials.describe` answers at start.
  * @param options.navigation - provide `pluginNavigation` (default true).
  * @param options.omit - service names this page does not provide.
@@ -213,12 +222,12 @@ class ScriptedServices extends PageServices {
  * @param options.version - the DSH whose Cordis and form logic run (default the current one).
  */
 export function createWorld({
-  clients = [], lang = 'en', locales = DSH_PAGE.locales, base = SCRIPTED.base, hash = '', namespaces = {}, credentials = {},
+  clients = [], lang = 'en', locales = DSH_PAGE.locales, base = SCRIPTED.base, hash = '', namespaces = {}, configs = {}, credentials = {},
   navigation = true, omit = [], services: extraServices = {}, activePanel = null, routes = [], remoteModels, chunkFiles = {},
   platform = {}, modal = false, hostRefs = false, shimOptions = {}, version = DSH_VERSION,
 } = {}) {
   const world = {
-    version, lang, base, hash, clients: [...clients], remoteModels, chunkFiles, platform, modal,
+    version, lang, base, hash, clients: [...clients], remoteModels, chunkFiles, platform, modal, configs,
     namespaces: new Map(),
     forms: new Map(),
     watchers: [],
