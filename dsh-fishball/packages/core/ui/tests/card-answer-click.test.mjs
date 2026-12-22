@@ -126,8 +126,8 @@ async function openApproval(t, shape) {
   const card = qCard([approvalQ(shape)])
   const next = qCard([free('q', 'FBTEST-CLICKUI next?')])
   const d = await opened(t, deckFrame([card, next]), { lang: 'zh' })
-  /** The posted body of the clicked approval, `clicked` spelled out here (support/deck-cards.mjs answerBody's rule). */
-  const body = (custom) => { const made = answerBody(card, card.questions[0], [LABEL.approve], custom); return { ...made, cards: [{ ...made.cards[0], answers: [approved(custom)] }] } }
+  /** The posted body of the clicked approval: answerBody adds clicked: true to an approving answer. */
+  const body = (custom) => answerBody(card, card.questions[0], [LABEL.approve], custom)
   return { card, next, d, body }
 }
 const NOTED = SHAPES.filter(({ needsNote }) => needsNote)

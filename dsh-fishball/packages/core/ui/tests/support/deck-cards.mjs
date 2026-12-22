@@ -140,8 +140,10 @@ export const projectedCard = (questions, source, extra = {}) => qCard(questions,
 export const ROW_SOURCE = 'fbtest-amenity'
 export const contributedRow = (id, title, extra = {}) => ({ id, source: ROW_SOURCE, title, ...extra })
 
-/** One wire answer of the route (R2): {id, selected, custom?}. */
-export const wireAnswer = (q, selected, custom) => ({ id: q.id, selected, ...(custom === undefined ? {} : { custom }) })
+/** Whether `selected` names an option of `q` marked approve: true. */
+const approves = (q, selected) => (q.options ?? []).some((option) => option.approve === true && selected.includes(option.label))
+/** One wire answer of the route (R2): {id, selected, custom?}, plus clicked: true when it selects the approving option. */
+export const wireAnswer = (q, selected, custom) => ({ id: q.id, selected, ...(custom === undefined ? {} : { custom }), ...(approves(q, selected) ? { clicked: true } : {}) })
 /**
  * The answer route's body for ONE captured send (core/contracts/ask-card.d.ts FishballQuestionSend): the card's
  * conversation, the live round and a submission id (as deck-live's posts() reports them once checked: DECK_LIVE.wire),
