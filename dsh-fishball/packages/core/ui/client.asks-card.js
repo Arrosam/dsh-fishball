@@ -72,11 +72,8 @@ window.__ModuleLoader__.load({
         const live = projects?.record(project.id)
         const name = live?.name || project.name || copy.projectUnnamed
         const iconId = live?.icon || project.icon
-        const icon = iconId ? projects?.icon(iconId) : undefined
-        const face = [
-          icon ? h('svg', { key: 'icon', width: ASKS_UI.icon.projectSize, height: ASKS_UI.icon.projectSize, viewBox: '0 0 ' + icon.box.width + ' ' + icon.box.height, 'aria-hidden': true }, h('path', { d: icon.d, fill: 'currentColor' })) : null,
-          h('span', { key: 'name' }, name),
-        ]
+        const icon = iconId ? projects?.icon({ id: project.id, icon: iconId }) : null
+        const face = [h(React.Fragment, { key: 'icon' }, icon), h('span', { key: 'name' }, name)]
         const chip = { className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
         if (!project.openable || projects?.canOpen() !== true) return h('span', chip, face)
         const label = copy.openProject(name)

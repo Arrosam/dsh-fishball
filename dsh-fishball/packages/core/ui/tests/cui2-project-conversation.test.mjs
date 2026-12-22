@@ -21,7 +21,7 @@
  *   disappeared project clears and fails closed, main sender preserved and no Project-only layout or guessed
  *   owner-row CSS hiding;
  * - PS1-WORKER (owner, 2026-12-20): projectRecord (live {name, icon} from the records last synced) and projectIcon (the
- *   built-in icon path, folder for an unknown id), which the ask deck's Project chip reads.
+ *   Project's icon drawn as the page draws it, self-drawn included; folder for an unknown id), which the ask deck's Project chip reads.
  *
  * Browser rows skip where no Chromium binary exists, as the existing contrast/avatar rows do.
  */
@@ -30,6 +30,7 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred, until } from 'fishball-test-helpers/wait'
+import { ICON, MALICIOUS } from './project-icon/constants.mjs'
 import { AVATAR } from './support/brand.mjs'
 import { evaluateHtml, hasChrome, stopMotionBrowser } from './brand/motion.mjs'
 import { NAV_PAGE, navPage } from './support/nav-page.mjs'
@@ -1925,25 +1926,61 @@ caseTest('CUI2-PS1-RECORD-01', 'live Project records from syncProjects', 'fishba
   assert.deepEqual(tp.ui.log.errors, [], 'no page errors')
 })
 
-caseTest('CUI2-PS1-ICON-01', 'built-in Project icon paths', 'fishballPageView.projectIcon(iconId) answers {d, box: {width: 24, height: 24}} for each of the six built-in icon ids folder/flag/rocket/book/wrench/flask, each d a non-empty SVG path and all six distinct; an unknown, empty, miscased or non-string id answers folder\'s path; answers are stable across calls', async (c) => {
+/** What a `projectIcon` element draws: its palette tile's colour and size (null without a tile), the svg's size and shapes. */
+function drawnFace(element) {
+  assert.equal(typeof element?.type, 'function', 'a React element: ' + JSON.stringify(element))
+  const root = element.type(element.props)
+  const children = (node) => [node?.children ?? node?.props?.children ?? []].flat(Infinity).filter(Boolean)
+  const tile = root.type === 'svg' ? null : root
+  const svg = tile ? children(tile)[0] : root
+  return {
+    tile: tile && { color: /tone-(\w+)/.exec(tile.props.className)?.[1], width: tile.props.style.width },
+    size: svg.props.width, viewBox: svg.props.viewBox, hidden: svg.props['aria-hidden'],
+    shapes: children(svg).map((node) => node.type), d: children(svg)[0]?.props.d,
+  }
+}
+/** The chip's own sizes are the deck's; any pair shows which one is used. */
+const SIZES = Object.freeze({ seat: 18, glyph: 12 })
+caseTest('CUI2-PS1-ICON-01', 'built-in Project icons', 'fishballPageView.projectIcon({id, icon}, {seat, glyph}) for a Project not synced draws the built-in icon named by `icon` as a bare aria-hidden glyph of the glyph size in a 24 × 24 box: six distinct paths for folder/flag/rocket/book/wrench/flask; an unknown, empty, miscased or non-string icon draws folder', async (c) => {
   const tp = await createPage(c)
   await settled(tp)
-  const service = tp.view()
-  assert.equal(typeof service?.projectIcon, 'function', 'fishballPageView.projectIcon is a function')
+  const face = (icon) => drawnFace(tp.view().projectIcon({ id: 'p_cui2_unknown', icon }, SIZES))
   const paths = {}
   for (const icon of ICONS) {
-    const drawn = service.projectIcon(icon)
-    assert.equal(typeof drawn?.d, 'string', icon + ': d is a string')
-    assert.ok(drawn.d.trim().length > 0 && /^[Mm]/.test(drawn.d.trim()), icon + ': d is an SVG path: ' + JSON.stringify(drawn.d))
-    assert.deepEqual({ width: drawn.box?.width, height: drawn.box?.height }, { width: 24, height: 24 }, icon + ': box 24 × 24')
-    assert.equal(service.projectIcon(icon).d, drawn.d, icon + ': stable across calls')
+    const drawn = face(icon)
+    assert.deepEqual([drawn.tile, drawn.size, drawn.viewBox, drawn.hidden, drawn.shapes], [null, SIZES.glyph, '0 0 24 24', 'true', ['path']], icon)
+    assert.match(drawn.d, /^M/i, icon + ': an SVG path')
     paths[icon] = drawn.d
   }
   assert.equal(new Set(Object.values(paths)).size, ICONS.length, 'six distinct built-in paths')
-  for (const unknown of ['dragon', '', 'Folder', 'ROCKET', 7, null, undefined]) {
-    const drawn = service.projectIcon(unknown)
-    assert.equal(drawn?.d, paths.folder, 'unknown icon ' + JSON.stringify(unknown) + ' draws folder')
-    assert.deepEqual({ width: drawn?.box?.width, height: drawn?.box?.height }, { width: 24, height: 24 }, 'unknown icon ' + JSON.stringify(unknown) + ': box 24 × 24')
-  }
+  for (const unknown of ['dragon', '', 'Folder', 'ROCKET', 7, null, undefined]) assert.equal(face(unknown).d, paths.folder, 'unknown icon ' + JSON.stringify(unknown) + ' draws folder')
+  assert.deepEqual(tp.ui.log.errors, [], 'no page errors')
+})
+
+caseTest('CUI2-PS1-ICON-02', 'self-drawn Project icons', 'fishballPageView.projectIcon of a synced Project draws that Project\'s live look, whatever `icon` is passed: self-drawn + colour = the palette tile of the seat size with the drawn glyph at 2/3; self-drawn alone = the bare drawn glyph; colour alone = the tile with the built-in glyph; a drawn icon outside the whitelist = the built-in icon; a later sync that clears the drawing returns to the built-in icon', async (c) => {
+  const tp = await createPage(c)
+  await settled(tp)
+  const colored = ICON.colored('mint', 1)
+  const glyph = ICON.six(2)
+  const [, hostile] = MALICIOUS[0]
+  const record = (id, fields) => ({ id, name: id, icon: 'book', projectSessionId: PROJECT.a, ...fields })
+  await tp.syncProjects([
+    record('p_both', colored), record('p_glyph', { ...glyph, iconColor: null }), record('p_color', { iconColor: 'blue' }),
+    record('p_bad', { ...hostile, iconColor: null }), record('p_plain', {}),
+  ])
+  await tp.ui.settle()
+  const face = (id) => drawnFace(tp.view().projectIcon({ id, icon: 'flag' }, SIZES))
+  const tags = (value) => value.drawnIcon.shapes.map((shape) => shape.tag)
+  const tile = (color) => ({ color, width: SIZES.seat })
+  const plain = face('p_plain')
+  const row = (id) => { const { tile: seat, size, shapes } = face(id); return [seat, size, shapes] }
+  assert.deepEqual(row('p_both'), [tile('mint'), SIZES.seat * 2 / 3, tags(colored)], 'drawn + colour')
+  assert.deepEqual(row('p_glyph'), [null, SIZES.glyph, tags(glyph)], 'drawn alone')
+  assert.deepEqual([...row('p_color'), face('p_color').d], [tile('blue'), SIZES.seat * 2 / 3, ['path'], plain.d], 'colour alone')
+  assert.deepEqual(face('p_bad'), plain, 'outside the whitelist')
+  assert.notEqual(plain.d, drawnFace(tp.view().projectIcon({ id: 'p_none', icon: 'flag' }, SIZES)).d, 'the live record\'s icon wins over the passed one')
+  await tp.syncProjects([record('p_both', { drawnIcon: null, iconColor: null, iconRevision: 2 })])
+  await tp.ui.settle()
+  assert.deepEqual(face('p_both'), plain, 'cleared')
   assert.deepEqual(tp.ui.log.errors, [], 'no page errors')
 })

@@ -6,8 +6,8 @@
  * Every frame is a global asks frame whose `projects` entries carry id, parent_project_id, projectSessionId, name, icon,
  * projectSessionStatus and archived (core ASK_FRAME, U1). The Fishball page's view service `fishballPageView` is a
  * recording stand-in this file installs on the page's context before fishball-ui loads (or leaves out): projectRecord
- * (the live record, undefined for an unknown id), projectIcon (a distinct test path per icon id, folder's for an unknown
- * one) and openProjectSession (resolves true, rejects or throws as a case says), each call recorded.
+ * (the live record, undefined for an unknown id), projectIcon (a React element for a Project and the chip's sizes: its
+ * self-drawn look by id, else a distinct test path per icon id, folder's for an unknown one) and openProjectSession (resolves true, rejects or throws as a case says), each call recorded.
  *
  * Covers:
  * - U2 chip content: the chip [data-fishball-deck-project="<projectId>"] reads the Project's name (live record first, else
@@ -116,7 +116,13 @@ function installPageView(cfg) {
   if (!cfg.service) return
   const view = {}
   view.projectRecord = (projectId) => { probe.records.push(projectId); const r = cfg.records[projectId]; return r === undefined ? undefined : { ...r } }
-  view.projectIcon = (icon) => { probe.icons.push(icon); return { d: cfg.paths[icon] ?? cfg.paths.folder, box: { width: 24, height: 24 } } }
+  // As the page: it draws the Project's own look by id (a self-drawn one here: cfg.drawn), else the built-in `icon`.
+  view.projectIcon = (project, sizes) => {
+    probe.icons.push(JSON.parse(JSON.stringify({ project, sizes })))
+    const { createElement } = window.deckProbe.React.React
+    return createElement('svg', { viewBox: '0 0 24 24', width: sizes.glyph, height: sizes.glyph, 'aria-hidden': 'true' },
+      createElement('path', { d: cfg.drawn[project.id] ?? cfg.paths[project.icon] ?? cfg.paths.folder, fill: 'currentColor' }))
+  }
   if (cfg.open) {
     view.openProjectSession = (target) => {
       probe.opens.push(JSON.parse(JSON.stringify(target ?? null)))
@@ -128,8 +134,8 @@ function installPageView(cfg) {
   window.deckProbe.seams.ctx[cfg.name] = view
 }
 /** `service`: false (no fishballPageView), or true with `open`: 'ok' | 'reject' | 'throw' | false (no openProjectSession). */
-const beforeLoad = ({ service = true, open = 'ok', records = RECORDS } = {}) =>
-  'function () { (' + installPageView + ')(' + JSON.stringify({ service, open, records, paths: ICON_PATH, failure: OPEN_FAILURE, name: SERVICE }) + ') }'
+const beforeLoad = ({ service = true, open = 'ok', records = RECORDS, drawn = {} } = {}) =>
+  'function () { (' + installPageView + ')(' + JSON.stringify({ service, open, records, drawn, paths: ICON_PATH, failure: OPEN_FAILURE, name: SERVICE }) + ') }'
 
 async function pageWith(t, frame, { session = MANAGER, view, lang } = {}) {
   const d = await live.open(t, { session, beforeLoad: beforeLoad(view), ...(lang ? { lang } : {}) })
@@ -159,7 +165,7 @@ const probeOf = (d) => d.run('window.__ps1chip')
  * The front card's one Project chip is as expected: its hook value, its visible text (the name or the generic word, never
  * the id), button or plain span, the accessible name of a button, the icon path or no svg.
  */
-function assertChip(chips, { projectId, text, button, icon, lang = 'en' }, note) {
+function assertChip(chips, { projectId, text, button, icon, path = ICON_PATH[icon], lang = 'en' }, note) {
   assert.equal(chips?.length, 1, note + ': exactly one Project chip: ' + show(chips))
   const [chip] = chips
   assert.equal(chip.value, projectId, note + ': hook value is the projectId')
@@ -177,7 +183,7 @@ function assertChip(chips, { projectId, text, button, icon, lang = 'en' }, note)
   if (icon) {
     assert.ok(chip.svg, note + ': an inline svg icon')
     assert.equal(chip.svg.hidden, 'true', note + ': the icon svg is aria-hidden')
-    assert.ok(chip.svg.paths.includes(ICON_PATH[icon]), note + ': the svg draws projectIcon(' + icon + '): ' + show(chip.svg))
+    assert.ok(chip.svg.paths.includes(path), note + ': the svg draws projectIcon(' + icon + '): ' + show(chip.svg))
   } else {
     assert.equal(chip.svg, null, note + ': no svg icon')
   }
@@ -248,6 +254,22 @@ deckCase('PS1-CHIP-SOURCE-DT-01', 'live record × frame entry', 'PS1-WORKER U2: 
   for (const [label, key, text, icon] of SOURCE_DT) {
     assertChip(await chipAt(d, CARD[key]), { projectId: ENTRY[key].id, text, button: true, icon }, label)
   }
+})
+
+/** A self-drawn icon's path: none of the built-in stand-ins. */
+const DRAWN_PATH = 'M7 7h3v3H7z'
+deckCase('PS1-CHIP-DRAWN-EP-01', 'self-drawn / built-in', 'PS1-WORKER U2 (2026-12-22): the chip asks the page to draw the Project by its id (with its built-in icon id as the fallback), so a Project with a self-drawn icon shows that drawing and not its built-in icon, as a button in main and as the plain chip in its own conversation; another Project beside it keeps its built-in icon', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid, CARD.parent]), { view: { drawn: { [P.kid]: DRAWN_PATH } } })
+  const drawn = { projectId: P.kid, text: NAME.kid, icon: 'rocket', path: DRAWN_PATH }
+  const own = await chipAt(d, CARD.kid)
+  assertChip(own, { ...drawn, button: true }, 'self-drawn in main')
+  assert.deepEqual(own[0].svg.paths, [DRAWN_PATH], 'only the drawing, no built-in glyph beside it')
+  assertChip(await chipAt(d, CARD.parent), { projectId: P.parent, text: NAME.parent, icon: 'flag', button: true }, 'built-in beside it')
+  const asked = (await probeOf(d)).icons
+  assert.ok(asked.some(({ project }) => project.id === P.kid && project.icon === 'rocket'), 'asked by id and built-in icon: ' + show(asked[0]))
+  await d.showSession(S.kid)
+  if (!(await d.state()).deck) await d.openDeck()
+  assertChip(await chipAt(d, CARD.kid), { ...drawn, button: false }, 'self-drawn in its own conversation')
 })
 
 // ============================================================================ U2/U3 language

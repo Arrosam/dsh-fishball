@@ -53,8 +53,9 @@ window.__ModuleLoader__.load({
           project: Object.freeze({ name: 'name', icon: 'icon', status: 'projectSessionStatus', archived: 'archived', active: 'active' }),
         }),
         // The Fishball page's view service (fishball-page PAGE.service): it opens a verified Project session
-        // (openProjectSession), knows the live Project records the board synced (projectRecord) and draws the built-in
-        // Project icons (projectIcon), so the deck neither restates the icon set nor opens a session itself.
+        // (openProjectSession), knows the live Project records the board synced (projectRecord) and draws a Project's
+        // icon (projectIcon: self-drawn and coloured ones included), so the deck neither restates the icon set nor opens
+        // a session itself.
         pageView: 'fishballPageView',
         // Core's two general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag): a question whose answer
         // must pick an option (text alone is held back), an option that is sent only with text beside it.
@@ -185,7 +186,9 @@ window.__ModuleLoader__.load({
         moreEpsilonPx: 2,
         // An IME confirms a candidate with an Enter whose keyCode is 229 (DSH keymap.ts's guard too).
         imeKeyCode: 229,
-        icon: Object.freeze({ size: 16, shieldSize: 12, stroke: 1.6, projectSize: 12 }),
+        icon: Object.freeze({ size: 16, shieldSize: 12, stroke: 1.6,
+          // The Project chip's icon: a palette tile, or a bare glyph, inside the chip's 20px height.
+          project: Object.freeze({ seat: 16, glyph: 12 }) }),
       })
 
       /**
