@@ -689,9 +689,10 @@ window.__ModuleLoader__.load({
      * The connector snapshot's `icons` and `appearances` as last stated. A frame without `windows` (a hidden tab, a
      * reconnect: the empty state) states nothing, so it keeps them, as followHosted keeps its entry: a gap never
      * turns an agent's mark back into the fish. The shell's apply follows the snapshot into it (followIdentities).
-     * Undefined until the page has heard from the connector: an agent's mark then waits, so a page refresh never
-     * shows the fish before the agent's own look (as Fishball's page waits for its settings).
+     * Undefined until the page has heard from the connector, or stopped waiting for it: an agent's mark then waits, so
+     * a page refresh never shows the fish before the agent's own look (as Fishball's page waits for its settings).
      */
+    const IDENTITY_WAIT_MS = 5000
     const NO_IDENTITIES = Object.freeze({ icons: Object.freeze({}), appearances: Object.freeze({}) })
     const knownIdentities = valueStore(undefined)
     /**
@@ -719,19 +720,24 @@ window.__ModuleLoader__.load({
       return { glyph: appearanceGlyphOf({ icon, accent }, drawn), hooks }
     }
     /**
-     * Follows the snapshot's `icons` and `appearances` into knownIdentities (above); its disposer empties it. The
-     * store calls its listeners for a frame, and for a stream that closed: without any frame yet, that is a connector
-     * that does not answer, and the fish is shown rather than an endless empty seat.
+     * Follows the snapshot's `icons` and `appearances` into knownIdentities (above); its disposer empties it. Without
+     * any frame the seat does not stay empty for ever: the fish is shown when the stream is refused (the store calls its
+     * listeners for a frame and for a stream that closed) and, for one that hangs or keeps retrying, after
+     * IDENTITY_WAIT_MS of a visible page, since a hidden one opens no stream. A later frame still brings the look.
      */
     function followIdentities(store) {
       const stated = (records) => (isDrawnRecord(records) ? records : {})
       let seen
+      let timer
+      const giveUp = () => { if (knownIdentities.get() === undefined) knownIdentities.set(NO_IDENTITIES) }
+      const watch = () => {
+        clearTimeout(timer)
+        if (!document.hidden && knownIdentities.get() === undefined) timer = setTimeout(giveUp, IDENTITY_WAIT_MS)
+      }
       const update = () => {
+        clearTimeout(timer)
         const snapshot = store.get()
-        if (!Array.isArray(snapshot?.windows)) {
-          if (knownIdentities.get() === undefined) knownIdentities.set(NO_IDENTITIES)
-          return
-        }
+        if (!Array.isArray(snapshot?.windows)) { giveUp(); return }
         const next = { icons: stated(snapshot.icons), appearances: stated(snapshot.appearances) }
         const text = JSON.stringify(next)
         if (text !== seen) { seen = text; knownIdentities.set(next) }
@@ -739,7 +745,14 @@ window.__ModuleLoader__.load({
       const unsubscribe = store.subscribe(update)
       // The store may hold a frame already (the marks part shares it).
       if (Array.isArray(store.get()?.windows)) update()
-      return () => { unsubscribe(); knownIdentities.set(undefined) }
+      watch()
+      document.addEventListener?.(VISIBILITY_EVENT, watch)
+      return () => {
+        document.removeEventListener?.(VISIBILITY_EVENT, watch)
+        clearTimeout(timer)
+        unsubscribe()
+        knownIdentities.set(undefined)
+      }
     }
 
     /** The fish's light as a dot on its mark (§13.6): no timer, no animation of its own. */

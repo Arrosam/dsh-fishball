@@ -37,6 +37,7 @@ import { pageServices } from 'dsh-connector-test-helpers/page/services'
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
 import { pathToFileURL } from 'node:url'
 import { WORLD } from './settings-constants.mjs'
+import { useManualClock } from './manual-clock.mjs'
 import { sleep } from 'dsh-connector-test-helpers/wait'
 
 export { textOf }
@@ -103,43 +104,6 @@ function recordingStorage(area, log) {
     setItem(key, value) { log.push({ area, key: String(key), value: String(value) }); items.set(String(key), String(value)) },
     removeItem(key) { items.delete(String(key)) },
     clear() { items.clear() },
-  }
-}
-
-/**
- * Replaces a page's timers with a manual clock: `advance(ms, settle)` runs every timer due within `ms` in time order
- * (an interval again every period), settling the page after each, then sets the clock to the end. Time is injected:
- * nothing fires until a case advances it.
- */
-function useManualClock(sandbox) {
-  let now = 0
-  let ids = 0
-  const timers = new Map()
-  const add = (every) => (fn, ms, ...args) => {
-    const period = Math.max(0, Number(ms) || 0)
-    timers.set(++ids, { at: now + period, every: every ? Math.max(1, period) : 0, fn, args })
-    return ids
-  }
-  const clear = (id) => { timers.delete(id) }
-  Object.assign(sandbox, { setTimeout: add(false), setInterval: add(true), clearTimeout: clear, clearInterval: clear })
-  return {
-    now: () => now,
-    async advance(ms, settle) {
-      const end = now + ms
-      for (let fired = 0; ; fired++) {
-        assert.ok(fired < WORLD.clockGuard, 'the page keeps scheduling timers at once (a timer loop)')
-        const due = [...timers].filter(([, timer]) => timer.at <= end).sort(([a, x], [b, y]) => x.at - y.at || a - b)[0]
-        if (!due) break
-        const [id, timer] = due
-        now = timer.at
-        if (timer.every) timer.at += timer.every
-        else timers.delete(id)
-        timer.fn(...timer.args)
-        await settle()
-      }
-      now = end
-      await settle()
-    },
   }
 }
 

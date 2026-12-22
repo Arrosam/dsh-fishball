@@ -7,10 +7,14 @@
  *   hosted entry unpaired, the plain fish;
  * - a stream closed for good before any frame → the plain fish at once, and a later frame still replaces it; an automatic
  *   retry or a malformed frame is still waiting;
+ * - the empty seat lasts at most 5000 ms of visible time (lead, 2026-12-23): a stream that hangs or keeps failing then
+ *   leaves the plain fish, which a later first snapshot still replaces; hidden time does not count, and nothing acts after
+ *   the first snapshot or the unmount;
  * - a page loaded in a hidden tab waits without a stream and shows the look when shown;
  * - the no-instance view (no agent) is the generic fish at once; a shell that starts after the shared store has a frame
  *   shows the look at once.
  * Techniques: a decision table (seat x the first snapshot) and state transitions of the stream before its first frame.
+ * Time is a manual clock (the page's timers, Date and performance.now), so a row waits as long as it says and no longer.
  * Every React commit of the page is recorded, so a mark drawn for one render only fails a row. Level: the U-DRAW world;
  * the frames are the real backend's, held at the transport. The seat's size and the refresh itself, in a browser:
  * ../layout/look-layout.test.mjs LOOK-LAYOUT-ST-02.
@@ -20,7 +24,7 @@ import test from 'node:test'
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
 import { LOOK, lookOf, preset } from '../../../tests/ui/appearance-support.mjs'
-import { fakeTimers } from '../../../tests/oauth-web/fakes.mjs'
+import { useManualClock } from '../../../tests/support/manual-clock.mjs'
 import { fishEntries, mountFish, mountHeader, openThenLoseInstance, routePathOf } from './cases.mjs'
 import { ATTR, FIXTURE, PORTAL, SLOT, TAG, WAIT, WINDOW } from './constants.mjs'
 import { SEATS, glyphNodes, hasFish, hostedOf, iconOf, json, mountSeat, seatNodes, setIdentity } from './drawn-icon-support.mjs'
@@ -29,6 +33,8 @@ import { attrOf, byTag, hostWorld, openPage, row, subtreeOf, withAttr } from './
 
 const draw = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), { timeout: WAIT.testMs }, fn)
 const F = FIXTURE.fishball
+/** The empty seat's limit, one step before it, a moment within it, and far more than it. */
+const LIMIT = Object.freeze({ ms: 5000, before: 4999, step: 1, within: 3000, long: 60_000 })
 const EMPTY = 'empty', FISH_MARK = 'fish', LEGACY = 'older drawing'
 const lookMark = (look) => 'look ' + look.icon
 
@@ -46,24 +52,29 @@ const seatIn = { fish: (tree) => (withAttr(tree, ATTR.fishMark).length ? tree.fl
 /** Records each distinct mark the page commits in `seat`, in order: `onCommit` for openPage. */
 function recorder(seat) {
   const marks = []
-  return { marks, onCommit(tree) { const mark = markOf(seatIn[seat](tree)); if (mark !== null && marks.at(-1) !== mark) marks.push(mark) } }
+  const history = { marks, commits: 0 }
+  return Object.assign(history, { onCommit(tree) { history.commits++; const mark = markOf(seatIn[seat](tree)); if (mark !== null && marks.at(-1) !== mark) marks.push(mark) } })
 }
 
-/** The page's snapshot stream before its first frame: `mode` decides each connection ('hold', 'retry', 'closed', 'live'). */
-function gatedStream(mode) {
+/**
+ * The page's snapshot stream before its first frame, on a manual clock: `mode` decides each connection ('hold', 'retry',
+ * 'closed', 'live'). `clock: false` leaves the page real time.
+ */
+function gatedStream(mode, { clock: manual = true } = {}) {
   const gate = Promise.withResolvers()
-  const timers = fakeTimers()
   const isEvents = (url) => new URL(url).pathname === routePathOf('events')
   const face = {
-    mode, timers,
+    mode, clock: undefined,
+    /** `ms` of the page's time pass, each timer due on the way run and settled. */
+    advance: (page, ms) => face.clock.advance(ms, page.settle),
     /** The held frame arrives. */
     release() { face.mode = 'live'; gate.resolve() },
-    /** Later connections work, and every pending retry (the browser's or the page's own) comes due. */
-    async recover(page) { face.mode = 'live'; for (const ms of new Set(timers.delays())) timers.fire(ms); await page.settle() },
+    /** Later connections work; `ms` pass, in which the browser's retry (or a slower one of the page's own) comes due. */
+    async recover(page, ms = WAIT.quietMs) { face.mode = 'live'; await face.advance(page, ms) },
     options: {
-      timers,
       beforeFrame: (url) => (isEvents(url) && face.mode === 'hold' ? gate.promise : undefined),
       prepare(sandbox) {
+        if (manual) { face.clock = useManualClock(sandbox.sandbox, sandbox.window); face.clock.dates() }
         const Base = sandbox.sandbox.EventSource
         class Gated extends Base {
           async pump() {
@@ -71,7 +82,7 @@ function gatedStream(mode) {
             if (!isEvents(this.url) || face.mode === 'live' || face.mode === 'hold') return super.pump()
             // As a browser does: no event stream in the answer closes the source for good; a network error retries it.
             this.readyState = face.mode === 'closed' ? Base.CLOSED : Base.CONNECTING
-            if (face.mode === 'retry') timers.setTimeout(() => { if (!this.closed) this.pump() }, WAIT.quietMs)
+            if (face.mode === 'retry') sandbox.sandbox.setTimeout(() => { if (!this.closed) this.pump() }, WAIT.quietMs)
             this.emit('error', {})
           }
         }
@@ -92,7 +103,8 @@ async function loaded(t, sdk, seat, args, { mode = 'hold', key = F.key, page: op
   const view = await mountSeat(page, seat)
   const nodes = () => seatNodes(view, seat)
   return {
-    w, page, view, stream, marks: history.marks, nodes,
+    w, page, view, stream, history, marks: history.marks, nodes,
+    advance: (ms) => stream.advance(page, ms),
     async waiting(what) {
       await page.settle()
       assert.equal(markOf(nodes()), EMPTY, what + ': the seat is not empty')
@@ -136,13 +148,13 @@ export function registerLookFirstCases(sdk) {
       const s = await loaded(t, sdk, seat, ROCKET, { mode: 'closed' })
       assert.equal(markOf(s.nodes()), FISH_MARK)
       assert.ok(s.marks.every((mark) => [EMPTY, FISH_MARK].includes(mark)), json(s.marks))
-      await s.stream.recover(s.page)
+      await s.stream.recover(s.page, LIMIT.long)
       assert.ok(await s.page.waitFor(() => markOf(s.nodes()) === lookMark(ROCKET.appearance)), 'after a later frame: ' + markOf(s.nodes()))
     })
     draw(sdk, 'LOOK-FIRST-ST-01', 'retrying, ' + seat, `the ${seat}: the first connections fail and the browser retries → still the empty seat, twice; then a frame → the look, no fish between`, async (t) => {
       const s = await loaded(t, sdk, seat, ROCKET, { mode: 'retry' })
       await s.waiting('the first failure')
-      for (const ms of new Set(s.stream.timers.delays())) s.stream.timers.fire(ms)
+      await s.advance(WAIT.quietMs)
       await s.waiting('the second failure')
       await s.stream.recover(s.page)
       await s.drawn(lookMark(ROCKET.appearance))
@@ -169,10 +181,88 @@ export function registerLookFirstCases(sdk) {
     })
   }
 
+  // ================================================================ the empty seat's limit
+  for (const seat of SEATS) {
+    for (const [mode, label] of [['hold', 'the stream hangs'], ['retry', 'every connection fails and is retried']]) {
+      draw(sdk, 'LOOK-FIRST-BVA-01', mode + ', ' + seat, `the ${seat}: ${label}: ${LIMIT.before} ms → still the empty seat; ${LIMIT.ms} ms → the plain fish, and it stays; the first snapshot later → the look`, async (t) => {
+        const s = await loaded(t, sdk, seat, ROCKET, { mode })
+        await s.advance(LIMIT.before)
+        await s.waiting(LIMIT.before + ' ms')
+        await s.advance(LIMIT.step)
+        await s.drawn(FISH_MARK)
+        await s.advance(LIMIT.long)
+        await s.drawn(FISH_MARK)
+        if (mode === 'hold') s.stream.release()
+        else await s.stream.recover(s.page, LIMIT.long)
+        await s.drawn(lookMark(ROCKET.appearance), [EMPTY, FISH_MARK])
+      })
+    }
+    draw(sdk, 'LOOK-FIRST-ST-06', 'opened hidden, ' + seat, `the ${seat} of a page opened hidden for ${LIMIT.long} ms, then shown with the stream hanging: a fresh ${LIMIT.ms} ms, then the fish`, async (t) => {
+      const s = await loaded(t, sdk, seat, ROCKET, { page: { hidden: true } })
+      await s.advance(LIMIT.long)
+      await s.waiting('hidden')
+      s.page.setHidden(false)
+      await s.page.settle()
+      await s.advance(LIMIT.before)
+      await s.waiting('shown for ' + LIMIT.before + ' ms')
+      await s.advance(LIMIT.step)
+      await s.drawn(FISH_MARK)
+    })
+    // Whether the wait goes on or starts afresh after an interruption is not stated: neither ends it earlier, nor later, than these.
+    draw(sdk, 'LOOK-FIRST-ST-06', 'hidden meanwhile, ' + seat, `the ${seat}: ${LIMIT.within} ms visible, ${LIMIT.long} ms hidden, shown → still the empty seat until the visible time reaches ${LIMIT.ms} ms; the fish within another ${LIMIT.ms} ms`, async (t) => {
+      const s = await loaded(t, sdk, seat, ROCKET)
+      await s.advance(LIMIT.within)
+      s.page.setHidden(true)
+      await s.page.settle()
+      await s.advance(LIMIT.long)
+      await s.waiting('hidden')
+      s.page.setHidden(false)
+      await s.page.settle()
+      await s.advance(LIMIT.before - LIMIT.within)
+      await s.waiting('shown again')
+      await s.advance(LIMIT.within + LIMIT.step)
+      await s.drawn(FISH_MARK)
+    })
+    draw(sdk, 'LOOK-FIRST-ST-07', 'in time, ' + seat, `the ${seat}: the first snapshot ${LIMIT.step} ms before the limit → the look; ${LIMIT.ms} ms more render nothing`, async (t) => {
+      const s = await loaded(t, sdk, seat, ROCKET)
+      await s.advance(LIMIT.before)
+      s.stream.release()
+      await s.drawn(lookMark(ROCKET.appearance))
+      await s.page.settle()
+      const { commits } = s.history
+      // Not longer: the window's own frame has a later deadline, which renders by right.
+      await s.advance(LIMIT.ms)
+      await s.drawn(lookMark(ROCKET.appearance))
+      assert.equal(s.history.commits, commits, 'a timer rendered after the first snapshot')
+    })
+    draw(sdk, 'LOOK-FIRST-ST-07', 'unmounted, ' + seat, `the ${seat} unmounted while waiting, then the plugin unloaded: ${LIMIT.long} ms more render nothing, set no state and log no error`, async (t) => {
+      let stale = 0
+      const s = await loaded(t, sdk, seat, ROCKET, { page: { onStale: () => { stale++ } } })
+      await s.advance(LIMIT.within)
+      await s.view.unmount()
+      await s.advance(LIMIT.within)
+      assert.deepEqual(s.marks, [EMPTY])
+      for (const { fiber } of [...s.page.plugins].reverse()) await fiber.dispose()
+      await s.page.settle()
+      const { commits } = s.history
+      await s.advance(LIMIT.long)
+      assert.deepEqual([s.history.commits, stale, s.page.errors], [commits, 0, []])
+    })
+  }
+  draw(sdk, 'LOOK-FIRST-ST-08', 'opened after the limit', 'the row waited the limit out and shows the fish → the window opened then has the fish in its header at once; the first snapshot → the look in both', async (t) => {
+    const s = await loaded(t, sdk, 'fish', ROCKET)
+    await s.advance(LIMIT.ms)
+    await s.drawn(FISH_MARK)
+    const view = await mountSeat(s.page, 'header')
+    assert.equal(markOf(seatNodes(view, 'header')), FISH_MARK)
+    s.stream.release()
+    for (const nodes of [s.nodes, () => seatNodes(view, 'header')]) await shows(s.page, nodes, ROCKET.appearance, 'after the first snapshot')
+  })
+
   draw(sdk, 'LOOK-FIRST-ST-03', 'no instance', 'the instance goes before the first snapshot: the hint view and its header are the generic fish at once, though the Fishball has a look', async (t) => {
     const w = await hostWorld(t, sdk, { hosted: hostedOf(F.key) })
     await setIdentity(w, F, ROCKET)
-    const page = await openPage(t, w, { ...gatedStream('hold').options, timers: undefined })
+    const page = await openPage(t, w, gatedStream('hold', { clock: false }).options)
     const view = await openThenLoseInstance(page, w)
     const header = seatNodes(view, 'header')
     assert.equal(markOf(header), FISH_MARK, 'the header')
@@ -195,6 +285,20 @@ export function registerLookFirstCases(sdk) {
         await view.unmount()
       }
     }
+  })
+  draw(sdk, 'LOOK-FIRST-ST-04', 'a late shell, refused', 'the shell\'s chunk arrives after the shared store\'s stream was refused, which it cannot know → the plain fish in the row and the header by its next refusal, and no later than the limit', async (t) => {
+    const w = await hostWorld(t, sdk, { hosted: hostedOf(F.key) })
+    await setIdentity(w, F, ROCKET)
+    const chunk = 'client.shell.js'
+    const stream = gatedStream('closed')
+    const page = await openPage(t, w, { ...stream.options, holdChunks: [chunk] })
+    await mountHeader(page)
+    const refused = () => page.streams.some((x) => new URL(x.url).pathname === routePathOf('events') && x.readyState === 2)
+    assert.ok(await page.waitFor(refused), 'harness: the shared store\'s stream was not refused')
+    await page.releaseChunk(chunk)
+    const views = [await mountSeat(page, 'fish'), await mountSeat(page, 'header')]
+    await stream.advance(page, LIMIT.ms)
+    for (const [i, seat] of SEATS.entries()) assert.equal(markOf(seatNodes(views[i], seat)), FISH_MARK, seat)
   })
   draw(sdk, 'LOOK-FIRST-ST-05', 'quick access', 'a page loading with two quick access agents, one with a look: their rows come with the first snapshot; the first renders its look first, the second the fish', async (t) => {
     const agents = [WINDOW.agent(1, F.name), WINDOW.agent(2, F.name)]
