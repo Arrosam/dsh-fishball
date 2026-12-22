@@ -105,20 +105,20 @@ export function mailboxEvent(fake, type, { sourceSessionId, payload, offer }) {
   }
 }
 /** The K1 descriptor of an answerable event (permission: an approval; question / plan-review: a question). */
-function descriptor(type, { approvalId, revision, prompt }) {
+function descriptor(type, { approvalId, revision, prompt, title = prompt }) {
   const offerId = K1.formatOfferId(approvalId, revision)
   const kind = K1.DECISION_KIND_OF[type] === K1.DECISION_KIND.approval ? K1.APPROVAL_KIND.approval : K1.APPROVAL_KIND.question
   const question = type === K1.EVENT_TYPE.planReview
     ? { id: 'fbtest-plan', question: prompt, intent: { kind: K1.PLAN_REVIEW, approve: 'Approve' } }
     : { id: 'fbtest-q', question: prompt }
   return {
-    approvalId, offerId, kind, prompt, choices: kind === K1.APPROVAL_KIND.approval ? [...K1.ANSWER_DECISIONS] : [], title: prompt,
+    approvalId, offerId, kind, prompt, choices: kind === K1.APPROVAL_KIND.approval ? [...K1.ANSWER_DECISIONS] : [], title,
     at: Date.now(), toolName: 'bash', callId: null, reason: prompt, quotes: [], ...(kind === K1.APPROVAL_KIND.question ? { questions: [question] } : {}),
   }
 }
 /** An answerable event (permission, question, plan-review, ask) of request `approvalId` at `revision`, raised by `worker`. */
-export function offerEvent(fake, type, { worker, approvalId, revision = K1.OFFER_ID.firstRevision, prompt = marker('offer') }) {
-  const payload = descriptor(type, { approvalId, revision, prompt })
+export function offerEvent(fake, type, { worker, approvalId, revision = K1.OFFER_ID.firstRevision, prompt = marker('offer'), title }) {
+  const payload = descriptor(type, { approvalId, revision, prompt, title })
   return mailboxEvent(fake, type, { sourceSessionId: worker, payload, offer: { offerId: payload.offerId, revision, decisionKind: K1.DECISION_KIND_OF[type] } })
 }
 /** The worker's turn-finished report carrying `text`. */

@@ -38,15 +38,18 @@ export async function createTaskSession(h, taskId) {
 /**
  * One fake target DSH listing `tools` (default: every connector tool). session_start answers a fresh worker id (or the
  * next of `box.next`) and lists it in sessions_list until released; approvals_list answers `box.requests` per worker
- * (none by default); `box.loseStart` drops the connection of the next session_start before it is answered; the follow-ups and both answer tools answer success. Every call is recorded by the fake (`calls`).
+ * (none by default); `box.titles` names a listed session (session_start keeps its title there), `box.listGate` holds and
+ * `box.listBroken` fails sessions_list; `box.loseStart` drops the connection of the next session_start before it is answered; the follow-ups and both answer tools answer success. Every call is recorded by the fake (`calls`).
  */
 export async function workerTarget(name, tools = connectorTools(K1.TOOLS)) {
-  const box = { workers: new Set(), requests: new Map(), next: [], n: 0, startGate: null, listGate: null, loseStart: false, sequence: 0 }
+  const box = { workers: new Set(), titles: new Map(), listBroken: false, requests: new Map(), next: [], n: 0, startGate: null, listGate: null, loseStart: false, sequence: 0 }
   const fake = await startFakeDsh({
     name, tools,
     onTool: async (tool, args) => {
-      if (tool === K1.TOOL.sessionStart) { if (box.startGate) await box.startGate.promise; const sessionId = box.next.shift() ?? name + '-worker-' + ++box.n; box.workers.add(sessionId); box.lastStarted = sessionId; if (box.loseStart) { box.loseStart = false; await fake.drop(); setTimeout(() => { void fake.restore() }, 300) } return { sessionId, managed: true, running: true } }
-      if (tool === K1.TOOL.sessionsList) return { sessions: [...box.workers].slice(0, args?.limit ?? 100).map((sessionId) => ({ sessionId, title: 'fbtest-ps1w worker', workspaceId: null, running: false, runningSubagents: 0, pendingInteraction: (box.requests.get(sessionId)?.length ?? 0) > 0 })) }
+      if (tool === K1.TOOL.sessionStart) { if (box.startGate) await box.startGate.promise; const sessionId = box.next.shift() ?? name + '-worker-' + ++box.n; box.workers.add(sessionId); box.titles.set(sessionId, args?.title); box.lastStarted = sessionId; if (box.loseStart) { box.loseStart = false; await fake.drop(); setTimeout(() => { void fake.restore() }, 300) } return { sessionId, managed: true, running: true } }
+      if (tool === K1.TOOL.sessionsList && box.listGate) await box.listGate.promise
+      if (tool === K1.TOOL.sessionsList && box.listBroken) throw new Error('fbtest: the list cannot be read')
+      if (tool === K1.TOOL.sessionsList) return { sessions: [...box.workers].slice(0, args?.limit ?? 100).map((sessionId) => ({ sessionId, title: box.titles.get(sessionId) ?? 'fbtest-ps1w worker', workspaceId: null, running: false, runningSubagents: 0, pendingInteraction: (box.requests.get(sessionId)?.length ?? 0) > 0 })) }
       if (tool === K1.TOOL.approvalsList) return { approvals: structuredClone(box.requests.get(args?.sessionId) ?? []) }
       if (tool === K1.TOOL.sessionMessage || tool === K1.TOOL.sessionRedirect) return { status: 'delivered', running: true }
       if (tool === K1.TOOL.sessionRead) return { messages: [{ seq: 1, role: 'assistant', author: String(args?.sessionId), text: 'fbtest-ps1w read of ' + args?.sessionId, images: [] }], truncated: false }

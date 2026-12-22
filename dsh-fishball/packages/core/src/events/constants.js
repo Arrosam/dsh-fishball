@@ -32,9 +32,10 @@ export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'f
  * that Project's lane (p_default's: main's, stamped). A record without the field was never queued by this rule (it is
  * decided at its next publication). `detachedField`: that task no longer holds the worker (it was detached, closed, or its
  * start was undone), so the item is its Project manager's, stamped with the Project alone. `rerouteField`: how
- * often its owner was decided anew after a move (delivery.js `rerouted`). `taskRef`: the `payloadRef` field naming a task-routed item's task.
+ * often its owner was decided anew after a move (delivery.js `rerouted`). `uncertainField`: true on main's
+ * record of a session that a lost start may have made (starts.js). `taskRef`: the `payloadRef` field naming a task-routed item's task.
  */
-export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId', projectField: 'projectId', detachedField: 'detached', rerouteField: 'workReroute' })
+export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId', projectField: 'projectId', detachedField: 'detached', rerouteField: 'workReroute', uncertainField: 'workUncertain' })
 
 /**
  * An event whose target epoch was retired before it was taken in (delivery.js `retire`). `field`: the ledger record's mark,

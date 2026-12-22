@@ -262,6 +262,25 @@ test('PS1W-R4-DT-01 a retirement without a source session follows the event it r
   assert.equal(await w.turns(w.main), turns, 'the unknown one starts no turn')
 })
 
+test('RV-T3-DT a task\'s notice to its manager (a give-up): P\'s task -> P\'s lane, taken in once, main no record and no turn; a Default task -> main', OPTIONS, async () => {
+  assert.deepEqual(await w.h.call('ps1wBoardOpen'), { ok: true })
+  await w.h.call('ps1wChanged')
+  /** How often `sessionId` took the board fact `key` in. */
+  const taken = async (sessionId, key) => (await w.h.call('w03Deliveries', { sessionId })).deliveries.flatMap((d) => d.all).filter((item) => item.key === key).length
+  const mainTurns = await w.turns(w.main)
+  for (const [name, projectId, sessionId, accept] of [['T3p', undefined, w.P, w.on.P], ['T3d', PS.defaultProject, w.main, w.on.main]]) {
+    const key = 'fbtest-give-up-' + requestId(name)
+    await w.h.call('ps1wNotice', { taskId: await w.card(name, projectId), key })
+    assert.ok(await until(async () => await taken(sessionId, key) > 0, HARNESS.budget.deliverMs, HARNESS.budget.pollMs), name + ': taken in by its manager')
+    await w.settle()
+    assert.equal(await taken(sessionId, key), 1, name + ': once')
+    await w.onlyOn(key, accept, name)
+    if (sessionId === w.main) continue
+    assert.equal(await taken(w.main, key), 0, 'main never takes it in')
+    assert.equal(await w.turns(w.main), mainTurns, 'main started no turn')
+  }
+})
+
 // ------------------------------------------------------------------------------------------------- audit
 
 for (const row of [{ id: 'a', path: ['Q'], who: 'P to Q' }, { id: 'b', path: ['Q', 'P'], who: 'P to Q to P' }]) {

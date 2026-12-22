@@ -61,6 +61,7 @@ export async function lanesWorld(label, { profileConfig } = {}) {
   w.repoint = async (from = w.fake, view = w.x) => {
     const fake = await workerTarget(from.label)
     for (const id of from.box.workers) fake.box.workers.add(id)
+    for (const [id, title] of from.box.titles) fake.box.titles.set(id, title)
     for (const [id, list] of from.box.requests) fake.box.requests.set(id, list)
     fake.box.sequence = 1_000
     w.fakes.push(fake)

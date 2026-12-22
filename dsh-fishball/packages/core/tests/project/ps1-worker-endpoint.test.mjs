@@ -1,6 +1,6 @@
 /**
- * PS1-WORKER and a target DSH whose address changes, a lost start, and records from before routing. Written from the lead's
- * requirements C1, C2, C5 and C7 (2026-12-22, after the formal review of 0a3d34e5b) only, black box:
+ * PS1-WORKER and a target DSH whose address changes, and records from before routing (a lost start is
+ * ./ps1-worker-lost-start.test.mjs). Written from the lead's requirements C1, C2 and C7 (2026-12-22, after the formal review of 0a3d34e5b) only, black box:
  * - C1 a worker (same target and session) under a new endpoint epoch, its binding on the old one still active or ended:
  *   every event goes to its last task's Project, never main; main may not answer, message or redirect it (forbidden,
  *   nothing sent) but may read, stop and release it; the Task's calls on it stay refused until its manager attaches it
@@ -8,13 +8,10 @@
  * - C2 an event accepted but not delivered when its epoch retires reaches the lane it was routed to (an undecided one: the
  *   Project), once, saying that the DSH's address changed and that it is information only, no longer answerable; its ledger
  *   record ends admitted; also after a cold restart; one already delivered keeps its own outcome;
- * - C5 a session nobody knew that raises events after a session_start whose answer was lost is that start's task's manager's
- *   (Default: main), later events and a restart included; the most recent unmatched start wins; another target's never
- *   counts; a session known before, or handed over by the owner, is main's; the Task is told not to start again blindly;
  * - C7 a request main was handed before records were routed (no owner in its ledger record) stays main's to answer.
  *
  * Level: system (./ps1-worker/lanes.mjs). Techniques: DT (event type x binding state x task kind; tool x caller), state
- * transitions (address changed -> attached again; held -> changed -> released / restarted; start lost -> events -> restart).
+ * transitions (address changed -> attached again; held -> changed -> released / restarted).
  */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
@@ -224,69 +221,6 @@ test('RV-C2-ST an event still undecided when the address changes (the board\'s p
   assert.equal((await admitted(w.h, w.A.sessionId, before.eventId)).length, 1, 'told once')
   assert.doesNotMatch(await textOf(w.A.sessionId, before.eventId), /\binformation only\b/i)
   await settledAs(before.eventId, 'admitted', 'before the change')
-})
-
-// ------------------------------------------------------------------------------------------------- C5
-
-const START = Object.freeze({ folder: '/tmp/fbtest-endpoint', title: 'fbtest-endpoint', message: 'fbtest-endpoint', attachments: [] })
-/** `task` starts a worker on `target` whose answer is lost; answers {worker, answer}. */
-async function lostStart(task, target) {
-  const name = nameOf(target.view, RAW.sessionStart)
-  await waitTools(w.h, task.sessionId, [name], 'the start tool')
-  target.fake.box.loseStart = true
-  const out = await w.h.call('call', { sessionId: task.sessionId, name, via: 'definition', args: { ...START, taskId: task.taskId } })
-  assert.equal(target.fake.box.loseStart, false, 'harness: the start arrived')
-  assert.ok(await until(async () => (await w.h.call('targets')).targets.find((t) => t.targetId === target.view.targetId)?.state === 'connected', HARNESS.budget.connectMs, HARNESS.budget.pollMs), 'harness: connected again')
-  return { worker: target.fake.box.lastStarted, answer: out.value }
-}
-async function lands(target, worker, accept, where) {
-  const event = permission(target.fake, worker)
-  target.fake.enqueue(event)
-  await recordedWhere(w.h, event.eventId, accept, where)
-  await w.settle(0.5)
-  await w.onlyOn(event.eventId, accept, where)
-  return event
-}
-
-test('RV-C5-ST a start whose answer is lost: the Task is told it may have reached the DSH and not to start again blindly; the unknown session\'s events go to its Project, later ones and those after a cold restart too; never main', OPTIONS, async () => {
-  const target = await w.target('lost')
-  const task = await w.led('c5')
-  const { worker, answer } = await lostStart(task, target)
-  assert.equal(answer.code, 'operation-failed', json(answer))
-  assert.match(json(answer), /\bmay (?:have|be)\b/i)
-  assert.match(json(answer), /\b(?:do not|don't|never)\b[^.]*\bstart\b[^.]*\b(?:again|another)\b/i, 'not again blindly: ' + json(answer))
-  const events = [await lands(target, worker, w.on.P, 'the first event'), await lands(target, worker, w.on.P, 'a later event')]
-  await w.restart()
-  events.push(await lands(target, worker, w.on.P, 'after the restart'))
-  await w.never(events.map((event) => event.eventId), 'main')
-})
-
-test('RV-C5-DT whose unknown session it is: a Default task\'s lost start -> main; a lost start on another target does not count -> main; a session that raised an event before the start -> main; one the owner hands over -> main', OPTIONS, async () => {
-  const [one, other] = [await w.target('c5one'), await w.target('c5other')]
-  const known = workerId('c5-known')
-  await lands(one, known, w.on.main, 'before any start')
-  await lostStart(await w.led('c5p'), one)
-  await lands(one, known, w.on.main, 'known before the start')
-  await lands(other, workerId('c5-elsewhere'), w.on.main, 'another target')
-  const handed = workerId('c5-handed')
-  const handover = handoverEvent(one.fake, handed)
-  one.fake.enqueue(handover)
-  await recordedWhere(w.h, handover.eventId, w.on.main, 'handed over')
-  await lands(one, handed, w.on.main, 'after the handover')
-  const { worker } = await lostStart(await w.led('c5d', PS.defaultProject), other)
-  await lands(other, worker, w.on.main, 'Default')
-})
-
-test('RV-C5-ST two lost starts on one target, P\'s task then Q\'s: the first unknown session is the most recent start\'s (Q), the next one the other\'s (P), a third nobody\'s (main); each keeps its owner', OPTIONS, async () => {
-  const target = await w.target('c5two')
-  await lostStart(await w.led('c5a'), target)
-  await lostStart(await w.led('c5b', w.project.Q), target)
-  const [first, second, third] = ['one', 'two', 'three'].map((name) => workerId('c5-' + name))
-  await lands(target, first, w.on.Q, 'the first unknown session')
-  await lands(target, second, w.on.P, 'the second')
-  await lands(target, third, w.on.main, 'the third')
-  await lands(target, first, w.on.Q, 'the first again')
-  await lands(target, second, w.on.P, 'the second again')
 })
 
 // ------------------------------------------------------------------------------------------------- C7

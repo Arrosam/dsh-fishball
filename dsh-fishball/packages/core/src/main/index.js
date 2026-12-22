@@ -93,7 +93,7 @@ import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
 import { createMainIcon, MAIN_ICON } from '../main-icon/index.js'
 import { STATUS_MODEL, createStatus } from '../status/index.js'
-import { OFFER, TARGET_LOG } from '../targets/constants.js'
+import { TARGET_SESSIONS, OFFER, TARGET_LOG } from '../targets/constants.js'
 import { createTargets } from '../targets/index.js'
 import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
@@ -400,7 +400,13 @@ export async function apply(ctx, config) {
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
   // Work events of a target wait while a guarded start runs there; `events` exists before any target can start one.
-  const starts = createStarts({ settled: () => { void events.republish() } })
+  const starts = createStarts({
+    settled: () => { void events.republish() },
+    async titles(source) {
+      const listed = await targets.callTool(source, MCP.tools.sessionsList, { limit: TARGET_SESSIONS.listLimit })
+      return new Map(listed.sessions.map(({ sessionId, title }) => [sessionId, title]))
+    },
+  })
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane,
     activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive() || taskPorts.seen(),
@@ -882,6 +888,8 @@ export async function apply(ctx, config) {
   }
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
+  /** Whether no Fishball session may answer that request: a grant DSH asks the owner for, or one of a session that may be a Project's. */
+  const notFishballs = (request) => events.answers.ownerDecides(request) || events.answers.uncertain(request)
   /**
    * C06: whether the actual caller may decide the request an answer tool names, checked on every guarded
    * call whether approvals.highRiskNeedsUser is on or off. A task answers only its own work request: the
@@ -916,7 +924,7 @@ export async function apply(ctx, config) {
     const targetId = caller?.[C.targetId]
     const endpointEpoch = caller?.[C.endpointEpoch]
     if (!nonBlank(targetId) || !nonBlank(endpointEpoch)) return ANSWER_CALL.allowed
-    if (events.answers.ownerDecides({ targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] })) return ANSWER_CALL.forbidden
+    if (notFishballs({ targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] })) return ANSWER_CALL.forbidden
     let owner
     try {
       owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
@@ -952,10 +960,10 @@ export async function apply(ctx, config) {
     // on each start because the task board registers and withdraws at any time; while none is held it answers
     // undefined and the bridge refuses the start `board-not-loaded`. No `target` here: each target runtime adds
     // its own epoch after spreading these options.
-    taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin }),
+    taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin, maybeLost: starts.maybeLost }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
-    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), formerWork: (worker) => recipients.formerWork(worker), mainMay: authorizeApproval }),
+    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), formerWork: (worker) => recipients.formerWork(worker), uncertain: (worker) => events.answers.uncertain(worker), mainMay: authorizeApproval }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
@@ -1038,7 +1046,7 @@ export async function apply(ctx, config) {
     table: ledger,
     link: ports,
     // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
-    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, present: presentOf, recheck: () => driver.recheck() },
+    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, uncertain: recipients.uncertainWork, present: presentOf, recheck: () => driver.recheck() },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())
@@ -1118,7 +1126,7 @@ export async function apply(ctx, config) {
     ownerOf: ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } }),
     check: (request) => events.answers.check(request),
     heldByMain: (request) => events.answers.heldByMain(request),
-    ownerDecides: (request) => events.answers.ownerDecides(request),
+    ownerDecides: (request) => notFishballs(request),
   })
   /** The Session the board binds `taskId` to now, or undefined when it binds none or cannot be read (`targetOfTask`'s refusals). */
   const taskSessionOf = (taskId) => {

@@ -97,6 +97,7 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  *   for main (no worker, an unbound one, or a task without its own Session); throws when it cannot be told yet.
  * @param options.present - `(event) => ContentBlock[]`: the model-facing framing of one event (the
  *   bridge's untrusted block; owned by the wiring, not by this module).
+ * @param options.uncertain - `(event) => boolean`: whether an event nobody owns may yet be a task's worker's.
  * @param options.live - `(source) => boolean`: whether an event's target epoch is current.
  * @param options.retiredEpoch - `(source) => boolean`: whether that epoch is over for good (the target has another one, or is
  *   gone), not merely without a running connection.
@@ -104,7 +105,7 @@ const textBlock = (text) => [{ type: TEXT.blockType, text }]
  * @param options.recheck - `() => void`: let the queue's driver look again at which of its items may be delivered.
  * @param options.logger - `{info, warn}` background log; never given payloads.
  */
-export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, live = () => true, retiredEpoch = () => false, now = Date.now, recheck = () => {}, logger }) {
+export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueForProject, present, ownerOf = () => null, uncertain = () => false, live = () => true, retiredEpoch = () => false, now = Date.now, recheck = () => {}, logger }) {
   /**
    * Keys this run enqueued (or is enqueuing) and not settled for good, so one record is published
    * once even when the interception's recovery moves it here before `recover` reads the ledger.
@@ -226,7 +227,9 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
     const record = ledger.get(key)
     if (routed(record)) return record
     const owner = retiredOwner(record.event) ?? ownerOf(record.event)
-    await ledger.move(key, (current) => current.state === STATE.fishball && !routed(current), () => ({ [WORK_ROUTE.field]: owner }))
+    await ledger.move(key, (current) => current.state === STATE.fishball && !routed(current), () => ({
+      [WORK_ROUTE.field]: owner, ...(owner === null && uncertain(record.event) ? { [WORK_ROUTE.uncertainField]: true } : {}),
+    }))
     return ledger.get(key)
   }
 

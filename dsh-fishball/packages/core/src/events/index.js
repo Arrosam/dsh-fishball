@@ -51,6 +51,7 @@ export function createEvents({ table, link, fishball, logger, now = Date.now }) 
     enqueueForTask: (taskId, input) => fishball.enqueueForTask(taskId, input),
     enqueueForProject: (projectId, input, taskId) => fishball.enqueueForProject(projectId, input, taskId),
     ownerOf: (event) => fishball.ownerOf?.(event) ?? null,
+    uncertain: (event) => fishball.uncertain?.(event) === true,
     present: (event, answerable) => fishball.present(event, answerable),
     recheck: () => fishball.recheck?.(),
     now,

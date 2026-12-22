@@ -203,6 +203,13 @@ export function ops(input) {
     },
     /** Lets a held model turn go (the base op `release` is another world's here). */
     ps1wRelease: ({ sessionId }) => { const resolve = input.model.holds?.get(sessionId); input.model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
+    /** A waking board fact of a task for its manager, as the board addresses one (Default Project's is main's lane). */
+    async ps1wNotice({ taskId, key }) {
+      const { instance: seen } = await board()
+      const event = { source: 'fishball-taskboard', key, wake: true, summary: 'fbtest notice ' + key, payloadRef: { taskId } }
+      await seen.boardQueue.enqueueForProject(state.tasks.get(taskId).projectId, event, taskId)
+      return true
+    },
     /** The board publishes a change of its view, as after any committed write. */
     async ps1wChanged() { (await board()).instance.boardQueue.setSource(VIEW_OF()); return true },
     /** What the board holds durably, and the same given back to a new process. */

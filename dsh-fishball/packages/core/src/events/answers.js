@@ -57,7 +57,7 @@ const refused = (code) => Object.freeze({ ok: false, code })
 /**
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.now - the clock, epoch milliseconds.
- * @returns {{ownerDecides: Function, routedTask: Function, seenBefore: Function, knownRoot: Function, needsOwner: Function, check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
+ * @returns {{ownerDecides: Function, uncertain: Function, routedTask: Function, seenBefore: Function, knownRoot: Function, needsOwner: Function, check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
  *   - `heldByMain({targetId, endpointEpoch, sessionId, requestId})`: whether the request's latest offer was routed to main
  *     (`WORK_ROUTE.field` null) and is still held for it. Synchronous, writes nothing.
  *   - `ownerDecides({targetId, endpointEpoch, sessionId, requestId})`: whether that question is a grant DSH itself asks the
@@ -65,6 +65,8 @@ const refused = (code) => Object.freeze({ ok: false, code })
  *   - `routedTask({targetId, sessionId})`: the task (`{taskId, endedAt}`) an event of that worker was last routed to, under
  *     any epoch of the target; undefined for none. `seenBefore({targetId, sessionId}, at)`: whether the owner handed that
  *     session over, or an event of it arrived before `at`. Both synchronous, writing nothing.
+ *   - `uncertain({targetId, sessionId})`: whether that session may be a Project task's worker, without proof (starts.js), so
+ *     main may not answer or direct it; an owner handover settles it. Synchronous, writes nothing.
  *   - `handedOverSince({targetId, endpointEpoch, sessionId, since})`: whether the owner handed that session to Fishball after
  *     `since` (epoch ms), so its earlier task no longer explains it. Synchronous, writes nothing.
  *   - `knownRoot({targetId, endpointEpoch, sessionId})`: whether the connector itself named that id as a managed root
@@ -94,6 +96,11 @@ export function createWorkAnswers({ ledger, now }) {
       const routed = workerRecords(targetId, sessionId).filter((record) => taskOwnerOf(record) !== undefined)
       const last = routed.reduce((newest, record) => (newest === undefined || record.sequence > newest.sequence ? record : newest), undefined)
       return last === undefined ? undefined : { taskId: taskOwnerOf(last), endedAt: last.receivedAt ?? last.event.at }
+    },
+    uncertain({ targetId, sessionId }) {
+      const records = workerRecords(targetId, sessionId)
+      const marked = records.filter((record) => record[WORK_ROUTE.uncertainField] === true)
+      return marked.length > 0 && !records.some(({ event, sequence }) => event.type === MCP.eventTypes.handover && sequence > marked.at(-1).sequence)
     },
     seenBefore({ targetId, sessionId }, at) {
       return workerRecords(targetId, sessionId).some(({ event, receivedAt }) => event.type === MCP.eventTypes.handover || (receivedAt ?? event.at) < at)

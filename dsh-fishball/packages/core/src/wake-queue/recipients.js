@@ -268,7 +268,7 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       last = held.lastWork?.(worker) ?? null
       if (undone !== undefined && !(last?.endedAt > undone.endedAt)) last = { ...undone, stepId: null, bindingId: null }
       // No binding explains it: an event of it already routed to a task does, else a start whose answer was lost.
-      const other = last === null ? history.routedTask(worker) ?? (event.type === undefined ? undefined : starts.lostTask(event.source, sessionId, (at) => history.seenBefore(worker, at))) : undefined
+      const other = last === null ? history.routedTask(worker) ?? lostStart(event, sessionId, worker) : undefined
       if (other !== undefined) last = { ...other, stepId: null, bindingId: null }
       projectId = last === null ? null : held.taskProjectId(last.taskId)
     } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
@@ -277,7 +277,26 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
   }
 
+  /** The task whose lost start made the event's session (events/starts.js); undefined when none did or it is not certain. */
+  function lostStart(event, sessionId, worker) {
+    if (event.type === undefined) return undefined
+    const found = starts.lostTask(event.source, sessionId, event.payload?.title, (at) => history.seenBefore(worker, at))
+    if (found?.waiting === true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    return found?.task
+  }
+
   return Object.freeze({
+    /**
+     * Whether an event that is nobody's (`ownerOfWork` null) comes from a session a lost start may have made, without proof:
+     * main is told of it, but may neither answer nor direct that session (events/answers.js `uncertain`).
+     */
+    uncertainWork(event) {
+      const sessionId = event?.sourceSessionId
+      if (typeof sessionId !== 'string' || event.type === MCP.eventTypes.handover) return false
+      const worker = { targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }
+      if (port()?.lastWork?.(worker) || history.routedTask(worker) !== undefined || starts.undoneTask(event.source, sessionId) !== undefined) return false
+      return starts.lostTask(event.source, sessionId, event.payload?.title, (at) => history.seenBefore(worker, at))?.uncertain === true
+    },
     /**
      * The non-Default Project's former worker `sessionId` (`formerOwner`) for main's own orders; null when it is none.
      * Throws `wake-unavailable` while that cannot be told.

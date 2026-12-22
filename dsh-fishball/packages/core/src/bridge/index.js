@@ -425,7 +425,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
     if (checked.ok !== true) return checked
     // From here until the attach is decided, core holds this target's unowned events (events/starts.js).
-    const end = taskStart.begin?.(target, task[TASK.args.taskId])
+    const end = taskStart.begin?.(target, task[TASK.args.taskId], args?.[TASK.titleArgument])
     const outcome = {}
     try {
       const result = await start(withoutTaskArguments(args))
@@ -669,6 +669,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       try {
         const owner = port.workOwner({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId })
         if (owner !== null && owner !== undefined) return refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+        if (workAnswers?.uncertain?.({ targetId: target.targetId, sessionId }) === true) return refusal(CODE.forbidden, { message: MAIN_SCOPE.uncertain })
         // A worker is one task's one-time executor: detached, or cut off by a new address, it is still not main's to use.
         const former = workAnswers?.formerWork?.({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }) ?? null
         return former === null ? undefined : refusal(CODE.forbidden, { taskId: former.taskId, message: MAIN_SCOPE.former })
@@ -682,7 +683,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     if (workAnswers?.knownRoot?.({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }) === true) return undefined
     const listed = await send(PROJECT.list, { [PROJECT.limitArgument]: PROJECT.listLimit })
     if (!Array.isArray(listed?.[PROJECT.listField])) return listed?.ok === false ? listed : refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })
-    if (!listed[PROJECT.listField].some((item) => item?.[FACADE.sessionArgument] === sessionId)) {
+    const entry = listed[PROJECT.listField].find((item) => item?.[FACADE.sessionArgument] === sessionId)
+    if (entry !== undefined && taskStart.maybeLost?.(target, entry[TASK.titleArgument]) === true) return refusal(CODE.forbidden, { message: MAIN_SCOPE.uncertain })
+    if (entry === undefined) {
       // A full page is cut there, so a missing id proves nothing.
       return listed[PROJECT.listField].length < PROJECT.listLimit ? refusal(CODE.forbidden, { message: MAIN_SCOPE.notManagedRoot }) : refusal(CODE.failed, { message: MAIN_SCOPE.listFull })
     }
