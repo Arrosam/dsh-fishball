@@ -29,16 +29,28 @@ export const WORK_ANSWERS = Object.freeze({
   refusal: Object.freeze({ expired: MCP.refusal.expired, settled: MCP.refusal.alreadySettled }),
 })
 
+/**
+ * DSH's own marks of a sandbox escalation to full access: the reason its approval request states (dsh-sandbox
+ * `approveEscalation`; the session's justification comes after it) and the call's argument.
+ */
+const FULL_ACCESS = Object.freeze({ mode: 'danger-full-access', argument: 'sandbox_permissions', reason: 'escalate sandbox to danger-full-access' })
+function asksFullAccess(payload) {
+  if (typeof payload?.reason === 'string' && payload.reason.startsWith(FULL_ACCESS.reason)) return true
+  try { return JSON.parse(payload?.arguments)?.[FULL_ACCESS.argument] === FULL_ACCESS.mode } catch { return false }
+}
+
 const refused = (code) => Object.freeze({ ok: false, code })
 
 /**
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.now - the clock, epoch milliseconds.
- * @returns {{check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
+ * @returns {{needsOwner: Function, check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
  *   - `heldByMain({targetId, endpointEpoch, sessionId, requestId})`: whether the request's latest offer was routed to main
  *     (`WORK_ROUTE.field` null) and is still held for it. Synchronous, writes nothing.
  *   - `handedOverSince({targetId, endpointEpoch, sessionId, since})`: whether the owner handed that session to Fishball after
  *     `since` (epoch ms), so its earlier task no longer explains it. Synchronous, writes nothing.
+ *   - `needsOwner({targetId, endpointEpoch, sessionId, requestId})`: whether only the owner's card may let that permission
+ *     request through: it asks for full access, or its offer is not in the ledger any more, so nothing tells what it asks.
  *   - `check({taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId})`: `{ok: true, key}` (the offer's
  *     ledger key) or `{ok: false, code}` (`WORK_ANSWERS.refusal`). Synchronous, writes nothing.
  *   - `answered(key)`: records that the answer to the offer `key` was accepted; resolves once written.
@@ -55,6 +67,11 @@ export function createWorkAnswers({ ledger, now }) {
     handedOverSince({ targetId, endpointEpoch, sessionId, since }) {
       return ledger.records().some(({ event }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
         && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && Date.parse(event.at) > since)
+    },
+    needsOwner({ targetId, endpointEpoch, sessionId, requestId }) {
+      const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
+      const offers = ledger.records().filter((record) => requestKeyOf(record) === request)
+      return offers.length === 0 || offers.some(({ event }) => asksFullAccess(event.payload))
     },
     heldByMain({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])

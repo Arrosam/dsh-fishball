@@ -92,6 +92,9 @@ export function checkGrant(spec, { toolName, args }) {
 /** Whether a stored grant covers this call (its session and tool already match). */
 function matches(stored, toolName, args) {
   if (stored.kind === GRANT_KIND.exact) return stored.argumentsDigest === argumentsDigest(args)
+  // The command text does not say how it runs: the same command asking for full access is another decision (an exact grant
+  // names it by its digest), so a prefix never lets it through unseen.
+  if (args?.[GRANT.fullAccess.argument] === GRANT.fullAccess.mode) return false
   return (commandTextOf(toolName, args) ?? '').startsWith(stored.prefix)
 }
 

@@ -530,6 +530,18 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     return result
   }
 
+  /** The refusal when `args` names no task that is a direct task of `projectId` now; undefined when it does. */
+  function notInProject(args, projectId) {
+    const { refused, port, task } = taskRequest(args, isProjectPort, projectId)
+    if (refused !== undefined) return refused
+    let owner
+    try { owner = port.taskProjectId(task.taskId) } catch (error) {
+      logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error))
+      return refusal(CODE.failed, { message: TEXT.notSent })
+    }
+    return owner === projectId ? undefined : projectRefusal(PROJECT.refusal.notInProject)
+  }
+
   /**
    * A Project scope's call (`PROJECT`, `mountProject`; owner, 2026-12-21), in this order; the first refusal ends it and
    * nothing is sent before it:
@@ -545,14 +557,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     let projectId
     try { projectId = projectOf(exec) } catch (error) { logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error)) }
     if (typeof projectId !== 'string' || projectId === '') return projectRefusal(PROJECT.refusal.notProject)
-    const { refused, port, task } = taskRequest(args, isProjectPort, projectId)
+    const refused = notInProject(args, projectId)
     if (refused !== undefined) return refused
-    let owner
-    try { owner = port.taskProjectId(task.taskId) } catch (error) {
-      logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error))
-      return refusal(CODE.failed, { message: TEXT.notSent })
-    }
-    if (owner !== projectId) return projectRefusal(PROJECT.refusal.notInProject)
     if (name === PROJECT.list) return listProject(name, args, exec, projectId)
     return workTask(name, args, exec, projectId)
   }
@@ -581,8 +587,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     }
     const own = listed.filter((session) => ownerOf(session) === task.taskId)
     // The task may have moved to another Project while the connector answered: its sessions are then no longer shown here.
-    const moved = taskRequest(args, isOwnerPort, projectId)
-    if (moved.refused !== undefined) return moved.refused
+    const moved = notInProject(args, projectId)
+    if (moved !== undefined) return moved
     return { ...result, [PROJECT.listField]: limit === undefined ? own : own.slice(0, limit) }
   }
 

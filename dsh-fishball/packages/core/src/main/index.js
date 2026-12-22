@@ -925,6 +925,7 @@ export async function apply(ctx, config) {
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
       useApproval: (ref, request, give, caller) => questions.useApproval(ref, request, give, caller),
       authorize: authorizeApproval,
+      ownerOnly: (request, caller) => events.answers.needsOwner({ ...request, targetId: caller?.[HIGH_RISK.caller.targetId], endpointEpoch: caller?.[HIGH_RISK.caller.endpointEpoch] }),
     }),
     // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
     // on each start because the task board registers and withdraws at any time; while none is held it answers

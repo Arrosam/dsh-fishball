@@ -9,6 +9,7 @@
  * holds back another, and a failed item stays journaled for the next retry.
  */
 import { LIMITS } from './constants/persistence.js'
+import { pendingHook } from './blocks.js'
 import { isClosed, isWatching } from './constants/statuses.js'
 import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
@@ -30,6 +31,9 @@ export const HANDOFF = Object.freeze({
     /** A watching card's reaction (its note, split task A01), after Background and only when the note is not blank. */
     reaction: Object.freeze(['Reaction each time its watch fires', 'note']),
     ownerWords: "Owner's words:",
+    /** A task created (or first started) while it waits: its Session is made and briefed at once, but must not begin. */
+    blocked: 'Blocked now, do not start',
+    blockedRule: (reason) => `${reason}\n\nThis task is waiting, so do not start the work: start no work session and change nothing yet. The task board tells you here when the wait ends; begin then.`,
     /** Requirements appended before the task had its Session (B06), in order. */
     additions: 'Added requirements',
   }),
@@ -61,6 +65,9 @@ function sectionsOf(task) {
   const [, field] = reaction
   return isWatching(task) && nonblank(task[field]) ? [...written, reaction] : written
 }
+/** Why the task waits, as its brief's last section, while an unresolved block holds it. */
+const blockOf = (task) => (pendingHook(task) !== undefined
+  ? [HANDOFF.brief.section(HANDOFF.brief.blocked, HANDOFF.brief.blockedRule(task.block.reason))] : [])
 /** The requirement additions a Session started later has not been told of, as one section. */
 const additionsOf = (task) => (task.additions?.length ? [HANDOFF.brief.section(HANDOFF.brief.additions, task.additions.map(({ text: words }) => words).join(HANDOFF.brief.separator))] : [])
 
@@ -73,7 +80,7 @@ const additionsOf = (task) => (task.additions?.length ? [HANDOFF.brief.section(H
  */
 export function briefOf(task) {
   const { brief: B } = HANDOFF
-  const body = [B.head(task), ...sectionsOf(task).map(([heading, field]) => B.section(heading, task[field])), ...additionsOf(task)].join(B.separator)
+  const body = [B.head(task), ...sectionsOf(task).map(([heading, field]) => B.section(heading, task[field])), ...additionsOf(task), ...blockOf(task)].join(B.separator)
   const ownerWords = task.ownerWords ?? NO_OWNER_WORDS
   return ownerWords.length === 0 ? [text(body)] : [text(body), text(B.ownerWords), ...structuredClone(ownerWords)]
 }

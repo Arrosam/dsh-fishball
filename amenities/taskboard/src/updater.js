@@ -220,7 +220,11 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       // is not lost.
       try {
         if (outcome?.toTask && !await ctl.release(event, { toFishball: true })) {
-          await store.change((doc) => ({ doc: withNotice(doc, outcome.notice) }))
+          // The receipt follows the fallback, so a later re-offer does not give the task the report its manager now has.
+          const receipt = receiptOf(event)
+          await store.change((doc) => ({
+            doc: withNotice({ ...doc, receipts: doc.receipts.map((entry) => (entry === receipt + TO_TASK ? receipt : entry)) }, outcome.notice),
+          }))
         }
       } finally {
         sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)

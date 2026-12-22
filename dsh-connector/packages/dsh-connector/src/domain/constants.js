@@ -110,6 +110,8 @@ export const ELLIPSIS = '…'
  */
 export const GRANT = Object.freeze({
   commandArgument: Object.freeze({ bash: 'command', pwsh: 'command', terminal_send: 'text' }),
+  /** DSH's shell argument that runs a call outside the sandbox. */
+  fullAccess: Object.freeze({ argument: 'sandbox_permissions', mode: 'danger-full-access' }),
   wildcard: '*',
   maxTimerMs: 2147483647,
   digest: 'sha256',
