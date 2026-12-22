@@ -10,7 +10,7 @@
  * reads (session event types, the Cordis fiber state).
  */
 
-import { STATE } from '../../contracts/constants.js'
+import { LEDGER, STATE } from '../../contracts/constants.js'
 
 /** States that hold the event for an interceptor and that a fallback may still move to Fishball. */
 export const UNDECIDED = Object.freeze([STATE.offered, STATE.open])
@@ -54,8 +54,9 @@ export const RETIRED_EPOCH = Object.freeze({
 export const STARTS = Object.freeze({
   title: Object.freeze({ dropped: /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/gu, maxBytes: 80 }),
   uncertainMs: 10 * 60_000,
-  /** Starts kept at most, oldest dropped first: one whose session never came would stay for good. */
+  /** Starts kept at most, oldest dropped first; and for how long (ms): as long as the ledger can tell who was known before. */
   kept: 100,
+  keptMs: LEDGER.finishedRetentionMs,
   store: Object.freeze({ domain: 'fishball_core_starts', version: 1, table: 'starts', malformed: 'malformed work-session start' }),
 })
 

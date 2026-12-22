@@ -43,10 +43,20 @@ export function createStarts({ settled, titles, store = NO_STORE, warn = () => {
   const known = new Map()
   /** Starts whose answer was lost, by target, oldest first: `{id, taskId, title, startedAt, endedAt}`; each is matched to one session. */
   const lost = new Map()
-  for (const { id, targetId, ...start } of store.all().sort((a, b) => a.startedAt - b.startedAt).slice(-STARTS.kept)) {
-    lost.set(targetId, [...(lost.get(targetId) ?? []), Object.freeze({ id, ...start, endedAt: now() })])
-  }
   const forget = (id) => { void store.forget(id).catch(warn) }
+  // Its end is not known after a restart; the start is, so a restart gives no session a new time of doubt.
+  for (const { id, targetId, ...start } of store.all().sort((a, b) => a.startedAt - b.startedAt)) {
+    lost.set(targetId, [...(lost.get(targetId) ?? []), Object.freeze({ id, ...start, endedAt: start.startedAt })])
+  }
+  /** Drops what no session came for: past `STARTS.keptMs`, or beyond the newest `STARTS.kept`. */
+  function prune() {
+    const all = [...lost.values()].flat().sort((a, b) => b.startedAt - a.startedAt)
+    const over = new Set(all.filter(({ startedAt }, index) => index >= STARTS.kept || now() - startedAt > STARTS.keptMs))
+    if (over.size === 0) return
+    for (const [targetId, starts] of lost) lost.set(targetId, starts.filter((start) => !over.has(start)))
+    for (const { id } of over) forget(id)
+  }
+  prune()
   /** The title of a session read for `lostTask`, by target and session; null when it is not listed or could not be read. */
   const read = new Map()
   function readTitle(source, sessionId) {
@@ -62,6 +72,7 @@ export function createStarts({ settled, titles, store = NO_STORE, warn = () => {
      */
     begin({ targetId, endpointEpoch }, taskId, title) {
       const epoch = keyOf(targetId, endpointEpoch)
+      prune()
       const startedAt = now()
       const id = randomUUID()
       void store.record(id, { targetId, taskId, title: titleKey(title), startedAt }).catch(warn)
