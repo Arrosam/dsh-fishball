@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts } from './tb2a/world.mjs'
-import { P, T1, TARGET, W1, accepted, fixture, json, next, refused, until, world } from './ps1-worker/world.mjs'
+import { P, QUESTION, T1, TARGET, W1, accepted, fixture, json, next, refused, until, world } from './ps1-worker/world.mjs'
 import { S04A, fakeCore, handoffOf, item as batchItem, memoryDomain, openBoard } from './s04a/world.mjs'
 import { coordinatorHarness, makeWatchInput } from './watch-slice-a/helpers.mjs'
 import { ids } from './unit/scheduler.mjs'
@@ -351,3 +351,96 @@ test('PS1W-PORT-LASTWORK-01 lastWork answers the newest ended binding of exactly
   const gone = await world(t, { doc: { ...doc, tasks: doc.tasks.filter((x) => ![T1.own, T1.own2].includes(x.id)) } })
   assert.equal(last(at, gone), null)
 })
+
+// --------------------------------------------------- BLK: a task created blocked is led, but its work waits (2026-12-22)
+
+const REASON = 'fbtest wait: 等 "窗口" <open>'
+const soon = (ms) => new Date(Date.now() + ms).toISOString()
+/** The hook of each kind, and how it resolves. */
+const WAITS = Object.freeze({
+  time: { hook: () => ({ kind: 'time', at: soon(600) }), resolve: async () => {} },
+  dependency: { hook: () => ({ kind: 'dependency', taskId: T1.own }), resolve: async (w) => accepted(await w.manage(P.own, W1.update, { id: T1.own, status: S.done }), 'the dependency ends') },
+  userFeedback: { hook: () => ({ kind: 'userFeedback', question: QUESTION }), resolve: (w) => w.ownerAnswers() },
+})
+const briefOf = (w, taskId) => w.taskCalls.ensure.findLast((c) => c.request.taskId === taskId).request.brief.map((b) => b.text ?? '').join('\n')
+const isLifted = (w, id) => Boolean(w.task(id).block?.unlockedAt) || w.task(id).status !== S.blocked
+
+for (const [kind, wait] of Object.entries(WAITS)) {
+  test('BLK-1a a task created blocked on a ' + kind + ' hook gets one session whose brief ends saying it is blocked now, the exact reason, that no work may start and that the board tells it when the wait ends; an in_progress one\'s brief says none of it', async (t) => {
+    const w = await on(t)
+    const out = accepted(await w.manage(P.own, TB2A.tool.add, { tasks: [work({ status: S.blocked, block: { reason: REASON, hook: wait.hook() } }), work()] }))
+    const [blocked, plain] = out.created.map((c) => c.id)
+    assert.deepEqual(ensured(w).sort(), [blocked, plain].sort(), 'one session each')
+    const text = briefOf(w, blocked)
+    const tail = text.slice(text.indexOf('fbtest background') + 'fbtest background'.length)
+    assert.match(tail, /\bblocked\b/i, text)
+    assert.ok(tail.includes(REASON) || tail.includes(json(REASON)), 'the exact reason: ' + tail)
+    assert.match(tail, /\b(?:not|no)\b[^.]*\b(?:start|begin|work)\b/i, tail)
+    assert.match(tail, /\bboard\b/i, tail)
+    assert.doesNotMatch(briefOf(w, plain), /\bblocked\b/i)
+  })
+
+  test('BLK-1b when the ' + kind + ' hook of a task created blocked resolves, its session alone is woken, once; nobody is before', async (t) => {
+    const w = await on(t)
+    const { id } = accepted(await w.manage(P.own, TB2A.tool.add, { tasks: [work({ status: S.blocked, block: { reason: REASON, hook: wait.hook() } })] })).created[0]
+    const waking = (list) => list.filter((r) => r.wake && json(r).includes(id)).map((r) => r.summary)
+    assert.deepEqual([waking(w.io.task), waking(w.io.project)], [[], []], 'while it waits')
+    await wait.resolve(w)
+    await until(() => isLifted(w, id) && waking(w.io.task).length > 0, 'the hook resolves and the task is told')
+    await w.settle(12)
+    assert.deepEqual([waking(w.io.task).length, waking(w.io.project)], [1, []])
+    assert.equal((await w.taskTurn(id)).filter((r) => r.wake).length, 1)
+  })
+}
+
+for (const [label, automatic] of [['its first start by the manager', false], ['the retry of its failed automatic start', true]]) {
+  test('BLK-1c a wait that ended before ' + label + ' is not in the brief; still one reserved session', async (t) => {
+    const w = await world(t, { taskSessions: automatic })
+    if (automatic) w.planTaskEnsure(() => ({ reject: 'fbtest-first-failed' }))
+    const { id } = accepted(await w.manage(P.own, TB2A.tool.add, { tasks: [work({ status: S.blocked, block: { reason: REASON, hook: WAITS.time.hook() } })] })).created[0]
+    assert.equal(w.sessionOf(id), null, 'precondition: no session yet')
+    await until(() => isLifted(w, id), 'the wait ends')
+    w.planTaskEnsure(() => ({}))
+    accepted(await w.act(P.own, A.start, { taskId: id }))
+    const text = briefOf(w, id)
+    assert.ok(!text.includes('fbtest wait') && !/\bblocked\b/i.test(text), text)
+    assert.deepEqual(sessionsOf([w], id), [w.sessionOf(id)])
+  })
+}
+
+// ------------------------------------------------------------------------------- VER: composed paths (2026-12-22)
+
+test('VER-D a worker whose request arrives before it is attached is nobody\'s for the board (workOwner and lastWork null, not a rejection), its task\'s from the guarded attach on, and its last task\'s after the binding ends', async (t) => {
+  const w = await world(t, { doc: fixture({ led: [T1.own] }) })
+  const at = { targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, sessionId: 'session-fbtest-early' }
+  const seen = () => [w.port().workOwner(at)?.taskId ?? null, w.port().lastWork(at)?.taskId ?? null]
+  w.io.workers.set(at.sessionId, 'waiting')
+  await w.observe()
+  assert.deepEqual(seen(), [null, null], 'before the attach')
+  const attaching = w.port().attach({ taskId: T1.own, ...at })
+  const { bindingId } = accepted(await attaching)
+  assert.deepEqual(seen(), [T1.own, null], 'attached')
+  await w.settle()
+  accepted(await w.manage(P.own, TB2A.tool.detach, { taskId: T1.own, bindingId }))
+  assert.deepEqual(seen(), [null, T1.own], 'ended')
+})
+
+for (const queued of [true, false]) {
+  test('VER-E the first turn of a task session ending abnormally before it read its brief wakes its manager once' + (queued ? '; the same turn end reported again after a restart is the same occurrence' : ', also when core\'s queue refused the notice until a restart'), async (t) => {
+    const first = await on(t)
+    const { id } = accepted(await first.manage(P.own, TB2A.tool.add, { tasks: [work()] })).created[0]
+    assert.equal(first.doc().handoffs[0].items[0].state, 'queued', 'precondition: the brief was never read')
+    if (!queued) first.core.instance.boardQueue.enqueueForProject = async () => { throw Object.assign(new Error('fbtest queue busy'), { code: 'fbtest-busy' }) }
+    const now = Date.now()
+    const fact = { taskId: id, sessionId: first.sessionOf(id), turn: 1, seq: 700_000, startedAtMs: now, endedAtMs: now, outcome: W1.outcome.interrupted, admitted: [] }
+    const end = async (w) => { for (const fn of [...w.io.taskEnds]) fn(structuredClone(fact)); await w.settle() }
+    // Core's durable queue takes one occurrence per key, over restarts too; this fake's lanes start empty, so keys are counted.
+    const told = (...worlds) => new Set(worlds.flatMap((w) => w.managerLane(P.own, id)).filter((r) => r.wake && /abnormal/i.test(r.summary)).map((r) => r.key)).size
+    await end(first)
+    assert.equal(told(first), queued ? 1 : 0, 'before the restart')
+    const second = await on(t, { doc: first.doc() })
+    await end(second)
+    assert.equal(told(first, second), 1, 'one occurrence in all')
+    for (const w of [first, second]) assert.deepEqual([w.managerLane(P.default, id), w.questions()], [[], []], 'main and the owner hear nothing')
+  })
+}

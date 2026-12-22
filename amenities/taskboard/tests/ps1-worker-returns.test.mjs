@@ -210,6 +210,18 @@ test('AUD-RISK-RETURN a return already recorded as its manager\'s notice keeps t
   assertManagerNotice(w, { taskId: TASK.own, projectId: OWN, report, label: 'after the re-offer' })
 })
 
+test('AUD-RISK-RETURN (fallback) a return of a task with its own Session that core refused to release is its manager\'s notice for good: re-offered when core would accept, also after the manager was told, it is not released to the task and no second notice is written', async (t) => {
+  const w = await world(t)
+  const { sessionId } = await boundWorker(w, TASK.ownFenced, { ownSession: true })
+  const report = next('fbtest aud refused release')
+  const event = turnFinished(sessionId, report)
+  assert.equal((await offer(w, JSON.parse(JSON.stringify(event)), false)).controls.released.length, 1, 'precondition: core refused the release')
+  assertManagerNotice(w, { taskId: TASK.ownFenced, projectId: OWN, report, label: 'fallback' })
+  const again = await offer(w, JSON.parse(JSON.stringify(event)), true)
+  assert.deepEqual([again.intercepted, again.controls.released], [true, []])
+  assertManagerNotice(w, { taskId: TASK.ownFenced, projectId: OWN, report, label: 'after the re-offer' })
+})
+
 test('AUD-RISK-RETURN (reverse) a return released to the task\'s own Session stays the task\'s when the same event is re-offered, also after a restart: never a manager notice', async (t) => {
   let w = await world(t)
   const { sessionId } = await boundWorker(w, TASK.ownBound, { ownSession: true })
