@@ -8,7 +8,7 @@ the build" win) on the [v3 design](<../../../docs/design/taskboard-v3/README.md>
 ([design](<../../../docs/design/project-session/README.md>)) are implemented through the
 current staging: Project creation/start and handoff, Project-role board/chat surfaces, Project
 routing and review rows, Project page/Home/icon/archive UI, Fishball-styled Project
-conversation, the default-off `taskSessions` switch (CANCEL-IMPL), and W16/TBROUTE (the owner
+conversation, the `taskSessions` switch (CANCEL-IMPL; on by default since 2026-12-22, §2), and W16/TBROUTE (the owner
 `POST /api/fishball-taskboard/project/start` route, a fresh board frame after
 archive/unarchive, and the durable Project-lane unarchive instruction/non-waking notice; W17b
 documents them below).
@@ -19,8 +19,7 @@ documents them below).
   all-Project index, guide and memo pad exist in the Fishball manager's main scope
   (`manager.registerSetup`); a non-Default Project gets its own Project session
   (`manager.registerProjectSetup`) with own-Project board tools and a Project-filtered guide and
-  live context; a task session (only when automatic task sessions are enabled or a task already
-  has its Session) gets only its own-card operations. No other DSH session has a board tab or
+  live context; a task session (every new work task's, unless `taskSessions` is off) gets only its own-card operations. No other DSH session has a board tab or
   judge. Without a compatible `fishballInstance` (apiVersion 2) the row is inert: no tools, no
   timers, no model calls, and its routes answer 503 `board-unavailable`.
 - **Projects.** Tasks are flat; each lives in exactly one Project, a board folder (not a DSH working
@@ -33,13 +32,13 @@ documents them below).
 - **Sessions under tasks.** Fishball attaches managed worker sessions to tasks
   (`taskboard_attach`). A worker session is identified by `(targetId, endpointEpoch, sessionId)`:
   core's local target id and epoch and the remote root session id. Each worker session may be
-  attached to only one live task. Separately, the old split's automatic task session per card is
-  off by default (`taskSessions: false`, §2 "Automatic task sessions"): without opt-in a new task is
-  a board card with no task session of its own (an already bound task keeps its Session).
+  attached to only one live task. Separately, each new work task gets its own task session, its
+  engineering lead (`taskSessions`, on by default, §2 "Automatic task sessions"); with the setting off a
+  new task is a board card until its manager starts that session (an already bound task keeps its Session).
 - **Two task kinds** (v4, the owner 2026-12-09). A **work** task is worked by sessions. A **watching**
   task keeps monitoring something that keeps happening; each time its watch fires, its own task
-  Session is told why and takes its reaction (A04). With automatic task sessions off a new watching
-  task has no task Session and cannot be armed (an already bound watching task keeps its Session and
+  Session is told why and takes its reaction (A04). A new scheduled watching
+  task has no task Session and cannot be armed that way (an already bound watching task keeps its Session and
   can still be armed by that Session). There is no backlog status: `todo` and the `watching` status
   of a work task are gone.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
@@ -164,9 +163,9 @@ board that had ever held 500 tasks refused every add.
 | `maxClosedTasks` | 500 | After every write, past the cap the oldest closed tasks (by `updatedAt`, normally their close) that nothing references are removed with their activity, wake record and ended bindings. An open task is never removed. When every excess closed task is referenced, they stay until a reference ends (the next write prunes them). |
 | `maxWatchHooks` | 500 | Saving one more hook past the cap first removes the oldest saved hooks (save order) that no task's watch names, as many as needed; when too few can go, nothing is removed and the save is refused `limit-reached` field `watchHooks`. |
 
-### Automatic task sessions (`taskSessions`, default off)
+### Automatic task sessions (`taskSessions`, default on)
 
-The owner-approved CANCEL-IMPL setting `taskSessions` (boolean, volatile, default `false`) turns the old "split" behavior back on when explicitly set `true`: every new card is handed off to its own Fishball task session — S04a's journaled `reserve`/`ensure` handoff when core provides both members, else S04's one-shot `create` fallback (no `handoffs` journal). With the default `false`, `taskboard_add` commits cards only and returns each created card with `handoff: {ok: false, code: 'task-sessions-disabled'}` (no `taskSessionId`, no reserve/ensure call, no journal entry, no brief and no tasks folder); `recoverHandoffs` is a no-op, including for an incomplete journal left by an earlier run. The old code paths stay for opt-in; a task that already carries a committed `taskSessionId` keeps its bound Session under the split's own-card/wake rules. The taskboard's guide, tool descriptions and Project guide are built at agent setup/remount from the live setting and state the default-off mode for new cards (a new task is a board card only; a new watching task gets no session and cannot be armed while off). Core's fixed role personas still contain some pre-CANCEL-IMPL/pre-PS1 wording, and the Project guide's watching-task sentence does not spell out that an already bound task keeps its Session (code copy outside this contract; open gap, DESIGN §42.8). Project sessions (PS1) are unchanged and work whether or not task sessions are on; main's read-only tool policy predates the split and stays read-only, and Project sessions are read-only too.
+`taskSessions` (boolean, volatile) is on by default since 2026-12-22 (the owner; DESIGN §42.11 has the rules for a stored `false`, existing tasks, duplicates and failures). Every new work card is handed off to its own Fishball task session — S04a's journaled `reserve`/`ensure` handoff when core provides both members, else S04's one-shot `create` fallback (no `handoffs` journal). Switched off (`false`), `taskboard_add` commits cards only and returns each created card with `handoff: {ok: false, code: 'task-sessions-disabled'}` (no `taskSessionId`, no reserve/ensure call, no journal entry, no brief and no tasks folder); `recoverHandoffs` finishes only the starts a manager asked for. A task that already carries a committed `taskSessionId` keeps its bound Session under the split's own-card/wake rules. The taskboard's guide, tool descriptions and Project guide are built at agent setup/remount from the live setting and state the mode in force; switched off, that is (a new task is a board card only; a new watching task gets no session and cannot be armed while off). Core's fixed role personas still contain some pre-CANCEL-IMPL/pre-PS1 wording, and the Project guide's watching-task sentence does not spell out that an already bound task keeps its Session (code copy outside this contract; open gap, DESIGN §42.8). Project sessions (PS1) are unchanged and work whether or not task sessions are on; main's read-only tool policy predates the split and stays read-only, and Project sessions are read-only too.
 
 A closed task is **referenced**, so never pruned, while: an open task or its current procedure step
 carries a dependency block on it (pending or already unlocked); an armed `taskDone` watch names it; it
@@ -299,8 +298,8 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     brief, procedure or attach, and answers `handoff: {ok:false, code:'scheduled-watch'}`. Any other `kind` value
     is `invalid-input` field `tasks[i].kind`. Existing legacy watching tasks keep their old arm/hook engine.
   - `procedure` is allowed with any work status (§9); it is refused on a scheduled Watch.
-  - **Handoff (split tasks S04/S04a; only with `taskSessions: true`).** Scheduled watching items are
-    excluded from handoff (their created entry carries `handoff: {ok:false, code:'scheduled-watch'}`). With the default-off setting (§2
+  - **Handoff (split tasks S04/S04a; unless `taskSessions` is off).** Scheduled watching items are
+    excluded from handoff (their created entry carries `handoff: {ok:false, code:'scheduled-watch'}`). With the setting off (§2
     Automatic task sessions) none of this journal/handoff runs and each created card answers `handoff:
     {ok: false, code: 'task-sessions-disabled'}`. When the setting is on, the batch commit also writes one
     `handoffs` request keyed by the
@@ -1371,7 +1370,7 @@ handled board notices and did not change the task.
 Conditions from the same turn are queued together. Board wakes are ordinary events: they restart
 core's shared quiet window. Core waits for idle before starting an automatic turn; the board
 has no separate idle check or timer. See [the wake queue](<../../DESIGN.md#29-one-wake-queue-per-manager-2026-12-14>).
-A task with its own Session (split B05, DESIGN §41; only with `taskSessions: true` or on an already bound
+A task with its own Session (split B05, DESIGN §41; every new work task unless `taskSessions` is off, and any already bound
 task) is submitted again only after each completed turn of that Session (core's `boardQueue.onTaskTurnEnd`),
 on its own task lane; main's, a Project's and other tasks' turns never re-submit it. A manager-addressed
 task without its own Session is followed up at its owning manager's completed turn end

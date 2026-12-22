@@ -226,7 +226,7 @@ same in standalone and hosted mode, and no plugin injects a section into it.
 - **Shipped presets:** `preset-standard`, `preset-ptc`, `preset-cordis` and `preset-minimal` are
   switched off, not deleted. They are the same on both SDKs.
 - **Offered presets:** `fishball`, the default and the only DSH-shipped one left; Fishball's own
-  `fishball-task` (used by task sessions when automatic task sessions are opted in) and
+  `fishball-task` (used by task sessions) and
   `fishball-project` (used by each non-Default Project session). The consultant preset was
   removed with fishball-consultant (the owner, 2026-12-22, PS1-ADVISOR).
 - **Policy:** sandbox `read-only`; approval `ask`; permission

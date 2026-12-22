@@ -22,9 +22,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   it has one) is told why and takes its reaction, then re-arms itself (split task A04). It is `watching`
   or `dropped` and is created by `taskboard_add` with `kind` and `status` `watching`, unarmed, then
   armed only by its own task Session with `taskboard_watch_own` (split task A02). There is no `todo`.
-  Automatic task sessions are off by default (`taskSessions: false`): a new task is a board card with
-  no task session of its own, and a watching task without a task Session cannot be armed; task
-  sessions and watch arming are opt-in through the row setting (Project sessions still work).
+  Each new work task gets its own task session, its engineering lead (`taskSessions`, on by default); with
+  the setting off a new task is a board card until its manager starts that session. A scheduled watching
+  task has none (Project sessions work either way).
 - **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`), Project
   `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
   guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
@@ -128,9 +128,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Caps** (row settings, default 500 each): `maxOpenTasks` open tasks (adding past it is refused
   `limit-reached`); `maxClosedTasks` done/dropped tasks, past which the oldest closed tasks nothing still
   references are removed; `maxWatchHooks` saved watch hooks, past which the oldest hooks no task's watch
-  names are removed (or the save is refused when none can go). `taskSessions` (boolean, default `false`)
-  turns the old automatic split back on: when off, `taskboard_add` creates board cards only (no task session,
-  handoff journal or tasks folder) and `recoverHandoffs` is a no-op. See the contract §2 "Caps" and
+  names are removed (or the save is refused when none can go). `taskSessions` (boolean, default `true`)
+  gives each new work task its own task session: when off, `taskboard_add` creates board cards only (no task
+  session, handoff journal or tasks folder) and `recoverHandoffs` finishes only starts a manager asked for. See the contract §2 "Caps" and
   "Automatic task sessions".
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked Auto-update model, a returning step with auto-judge instructions is judged by one forced

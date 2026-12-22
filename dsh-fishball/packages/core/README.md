@@ -8,7 +8,7 @@
 
 - **Coordinates many DSHs from one place.** Link each DSH by its MCP endpoint; Fishball sees their sessions side by side, named after each DSH.
 - **Asks you only when it must.** Managed sessions' permission requests, questions and plan reviews come to Fishball first. What it cannot settle within your words reaches you as question cards above the composer of Fishball's chat.
-- **Keeps a Task Board.** Work and watching tasks in Projects, each Project's own Project session (Project sessions are read-only for files and talk to the owner in Fishball's conversation style), with the sessions attached to them; automatic per-task sessions are off by default (`taskSessions`).
+- **Keeps a Task Board.** Work and watching tasks in Projects, each Project's own Project session (Project sessions are read-only for files and talk to the owner in Fishball's conversation style), with the sessions attached to them; each new work task gets its own session, which leads the work (`taskSessions`, on by default).
 - **Remembers how you like it.** A persona, private Skills and creator-only own schedules.
 - **Stays outside your files.** It reaches a managed DSH only through that DSH's public MCP endpoint (`dsh-agent-connector`), never through its files.
 
