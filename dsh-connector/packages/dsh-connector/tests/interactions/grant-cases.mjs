@@ -86,6 +86,28 @@ export function registerGrantCases(sdk) {
       await assertCovered(w, p, sid, tool, base + ' b')
     })
   }
+  // APR-2 (the owner, 2026-12-22): running outside the sandbox is a different, high-risk call; a prefix never reaches it.
+  row(sdk, 'GRT-12', 'DT (prefix / exact grant x the call\'s sandbox_permissions)', 'a prefix grant covers the same command without the argument and with workspace-write, never with danger-full-access (offered); an exact grant covers only its exact arguments, danger-full-access included', async (t) => {
+    const { w, p, sid } = await start(t)
+    const FULL = { sandbox_permissions: 'danger-full-access' }
+    const WRITE = { sandbox_permissions: 'workspace-write' }
+    const base = tok('g12')
+    assert.ok(accepted((await granted(w, p, sid, SHELL, base + ' a', prefixGrant(base))).reply))
+    await assertCovered(w, p, sid, SHELL, base + ' b')
+    await assertCovered(w, p, sid, SHELL, base + ' c', { command: base + ' c', ...WRITE })
+    await assertOffered(w, p, sid, SHELL, base + ' d', { command: base + ' d', ...FULL })
+    await assertOffered(w, p, sid, SHELL, base + ' a', { command: base + ' a', ...FULL })
+    await assertCovered(w, p, sid, SHELL, base + ' e')
+    // Exact grants, each on a command no prefix covers.
+    for (const [given, others] of [[{}, [FULL, WRITE]], [WRITE, [FULL, {}]], [FULL, [WRITE, {}]]]) {
+      const command = tok('g12x')
+      const r = await asked(w, p, sid, { tool: SHELL, text: command, args: { command, ...given } })
+      assert.ok(accepted(await answer(p, r, A.grant(exactGrant()))))
+      await decided(w, command, sid)
+      await assertCovered(w, p, sid, SHELL, command, { command, ...given })
+      for (const other of others) await assertOffered(w, p, sid, SHELL, command, { command, ...other })
+    }
+  })
   row(sdk, 'GRT-08s', 'EP (a trailing *)', 'the * is dropped: grants_list shows the prefix without it; it covers', async (t) => {
     const { w, p, sid } = await start(t)
     const base = tok('g8s')

@@ -75,6 +75,8 @@ export function ops(input) {
     Object.assign(port, {
       async bindTaskSession({ taskId, taskSessionId }) { bindings.set(taskId, taskSessionId); return { ok: true, revision: bindings.size } },
       taskSessionIdFor(taskId) { return bindings.get(taskId) ?? null },
+      // Q04: every bound task is open, in its first generation (core re-reads it before it admits input or a resume).
+      taskStanding(taskId) { return bindings.has(taskId) ? { taskSessionId: bindings.get(taskId), generation: 1, open: true } : null },
       taskIdForSession(sessionId) {
         state.lookups.push(sessionId === undefined ? '$undefined' : sessionId)
         if (kind === W.port.throws) throw new Error(W.lookupFailure)

@@ -296,7 +296,8 @@ const expectedShape = (name, task) => {
 test('F06-DECL M and set-up tasks A (bound) and C (unbound) declare the four own tools (task: + required taskId, no target anywhere); plain preset U and ordinary O none; stock schedule_* only in O', OPTIONS, async () => {
   assert.equal(W.surface.taskSessions, 'function', 'harness: fishballInstance.taskSessions.create (S03): ' + json(W.surface))
   for (const role of [W.role.M, W.role.A, W.role.C, W.role.U, W.role.O]) {
-    const { declared, resolved, listed } = await W.h.call('schedDeclared', { sessionId: role.id })
+    const { declared, resolved, listed, refused } = await W.h.call('schedDeclared', { sessionId: role.id, bound: role !== W.role.C })
+    if (role === W.role.C) assert.equal(refused, 'task-admission-refused', 'an unbound task Session takes no input (L00)')
     const names = declared.map((d) => d.name)
     const where = role.label + ' declares ' + json(names)
     if (role === W.role.O) {
@@ -608,6 +609,8 @@ async function stockDenied(id, label) {
       for (const name of OWN.native) {
         for (const via of [VIA.definition, VIA.native]) assertAbsent(await run(role.id, name, args[name], via), label + ': ' + role.label + ' ' + name)
       }
+      // Unbound C takes no input at all (L00, F06-DECL), so no model step of it exists to try.
+      if (role === W.role.C) continue
       assertAbsent(await run(role.id, 'schedule_create', args.schedule_create, VIA.step), label + ': ' + role.label + ' step schedule_create')
       assertAbsent(await run(role.id, 'schedule_edit', args.schedule_edit, VIA.step), label + ': ' + role.label + ' step schedule_edit')
     }
@@ -638,10 +641,10 @@ test('F06-4 DT stock schedule_* (host-inherited, then Agent-local in M and A, th
   try {
     await stockDenied(id, 'Agent-local')
     for (const role of [W.role.M, W.role.A, W.role.B, W.role.C, W.role.U]) {
-      const { declared, system, resolved } = await W.h.call('schedDeclared', { sessionId: role.id })
+      const { declared, system, resolved } = await W.h.call('schedDeclared', { sessionId: role.id, bound: role !== W.role.C })
       assert.deepEqual(declared.map((d) => d.name).filter((n) => OWN.native.includes(n)), [], role.label + ' declares no stock tool')
       assert.deepEqual(resolved.filter((n) => OWN.native.includes(n)), [], role.label + ' resolves no stock tool')
-      assert.ok(guidanceRetracted(system), role.label + ': the stock tool:schedule guidance is not in effect')
+      if (role !== W.role.C) assert.ok(guidanceRetracted(system), role.label + ': the stock tool:schedule guidance is not in effect')
     }
     await stockDenied(id, 'Agent-local, after a turn')
   } finally {
@@ -694,13 +697,14 @@ test('F06-CALLER EP the main definitions executed without exec.agent are refused
 
 // ---------------------------------------------------------------------------------- role setup
 
-test('F06-ROLE ST/DT S03 task role setup: no taskSchedules member; a task Session from taskSessions.create declares the four with taskId, is refused until bound, then manages its own; handle.dispose() withdraws them; a plain preset Session never had them; M keeps them without taskId', OPTIONS, async () => {
+test('F06-ROLE ST/DT S03 task role setup: no taskSchedules member; a task Session from taskSessions.create declares the four with taskId, is refused until bound, then manages its own; handle.dispose() withdraws them, and DSH opening the bound Session again composes them once more; a plain preset Session never had them; M keeps them without taskId', OPTIONS, async () => {
   assert.equal(W.surface.taskSchedules, 'undefined', 'fishballInstance has no taskSchedules member: ' + json(W.surface))
   const D = Object.freeze({ id: await createTask(W.h, F.taskId.D), label: 'D', taskId: F.taskId.D })
   // S04: create bound D through the preset port; the preset bindings without D stand for a board that holds none for D.
   assert.deepEqual(await portBind(defaultBindings()), { ok: true }, 'harness: the preset port without D')
   assert.equal((await W.h.call('presets', { sessionId: D.id })).preset, F.taskPreset, 'harness: D runs ' + F.taskPreset)
-  const { declared } = await W.h.call('schedDeclared', { sessionId: D.id })
+  const { declared, refused } = await W.h.call('schedDeclared', { sessionId: D.id, bound: false })
+  assert.equal(refused, 'task-admission-refused', 'D takes no input while no task holds it (L00)')
   assert.deepEqual(sorted(declared.map((d) => d.name)), sorted(OWN_TOOLS), 'D declares each own tool once and no stock tool')
   for (const { name, parameters } of declared) assert.deepEqual(shapeOf(parameters), expectedShape(name, true), 'D ' + name)
   try {
@@ -717,12 +721,10 @@ test('F06-ROLE ST/DT S03 task role setup: no taskSchedules member; a task Sessio
     const released = await W.h.call('releaseTask', { sessionId: D.id, names: OWN_TOOLS })
     assert.deepEqual({ resolved: released.resolved, executed: released.executed }, { resolved: [], executed: [] }, 'disposed task Agent: neither resolved nor executable: ' + json(released))
     assert.equal(released.stillLive, false, 'DSH no longer holds the disposed Agent')
-    // The same Session resolved again (the world re-opens it, so it is live again before the snapshot) is a plain
-    // fishball-task Session: no task role setup ran for it, so no own tool.
-    assert.deepEqual((await W.h.call('schedDeclared', { sessionId: D.id })).resolved, [], 'D after dispose resolves no own tool')
-    await unchanged('D re-resolved after dispose', async () => {
-      for (const name of OWN_TOOLS) assertAbsent(await run(D.id, name, { [F.argument]: D.taskId }, VIA.native), 'D after dispose ' + name)
-    }, CALLS.writes)
+    // The same Session opened again by DSH itself is a task Session again (a bound cold Session is composed at open,
+    // PS1-WORKER): its own tools return and it manages its own schedules.
+    assert.deepEqual(sorted((await W.h.call('schedDeclared', { sessionId: D.id })).resolved), sorted(OWN_TOOLS), 'D opened again resolves its own tools, no stock one')
+    await deleteOwn(D, (await createOwn(D, 'F06-ROLE again')).id)
   } finally {
     await portBind(defaultBindings())
   }

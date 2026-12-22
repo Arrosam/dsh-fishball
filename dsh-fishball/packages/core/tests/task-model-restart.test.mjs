@@ -257,6 +257,11 @@ async function recovered(one, selection, where) {
   assert.equal((await call('trRequests', { sessionId: one.sessionId })).at(-1).texts.split(one.text).length, 2, where + ': the same conversation, its brief once')
   assert.equal((await call('s07Ends', { sessionId: one.sessionId })).at(-1).kind, 'completed', where + ': completes')
 }
+/** The manager's message as the board delivers it when the failed turn never took the brief: the handoff is run again (ensure), the message waits on the lane behind the brief. */
+async function managerMessage(one) {
+  await wake(one.taskId)
+  assert.deepEqual(await call('trEnsure', one), { ok: true, sessionId: one.sessionId }, 'the same Session is handed its brief again')
+}
 async function choose(selection) { await setTaskModel(selection); await quiet() }
 
 test('TR-M4-ST-01 the chosen model is unavailable after a cold restart: a woken Task session asks no model and its turn ends unsuccessfully; main and the Project run on; an available choice and a manager\'s message recover it in the same Session', OPTIONS, async () => {
@@ -282,12 +287,15 @@ test('TR-M4-ST-02 a new task on an unavailable model: no request, its turn ends 
   await recovered(one, OTHER, 'recovered')
 })
 
-test('TR-M4-ST-03 a new task whose first turn failed on an unavailable model, then an available choice: the manager\'s message alone recovers it in the same Session', OPTIONS, async () => {
+test('TR-M4-ST-03 a new task whose first turn failed on an unavailable model, then an available choice: the manager\'s message (the board hands the brief over again, core\'s lane holds the message until then) recovers it in the same Session', OPTIONS, async () => {
   await choose(GONE)
   const one = await goneTask('gone-managed')
   await choose(OTHER)
-  await wake(one.taskId)
+  await managerMessage(one)
   await firstRequestOf(one.sessionId, 'the manager\'s message')
+  assert.ok(await until(async () => json(await call('l08UserMessages', { sessionId: one.sessionId })).includes('manager message'), WAIT.ms, WAIT.pollMs), 'the message itself is delivered after the brief')
+  await call('trOpen', { sessionId: one.sessionId })
+  await quiet()
   await recovered(one, OTHER, 'recovered')
 })
 
@@ -299,7 +307,10 @@ test('TR-M4-ST-04 the same new task after a cold restart: the board\'s creation 
   assert.deepEqual(await call('trEnsure', one), { ok: true, sessionId: one.sessionId })
   await failsWithoutRequest(one.sessionId, from, 'ensured again')
   await choose(OTHER)
-  await wake(one.taskId)
+  await managerMessage(one)
   await firstRequestOf(one.sessionId, 'the manager\'s message')
+  assert.ok(await until(async () => json(await call('l08UserMessages', { sessionId: one.sessionId })).includes('manager message'), WAIT.ms, WAIT.pollMs), 'the message itself is delivered after the brief')
+  await call('trOpen', { sessionId: one.sessionId })
+  await quiet()
   await recovered(one, OTHER, 'recovered')
 })

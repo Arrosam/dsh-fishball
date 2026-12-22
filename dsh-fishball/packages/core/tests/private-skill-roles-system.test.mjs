@@ -51,11 +51,14 @@ const W = {}
 before(async () => {
   W.h = await bootCore(undefined, { extension: SYS.extension, overlay: SYS.overlay })
   W.M = (await W.h.call('ensure')).id
+  // S04: core binds each new task Session through the board port held at its creation.
+  assert.deepEqual(await W.h.call('portRegister', { kind: TOOL_WORLD.port.full, bindings: {} }), { ok: true }, 'harness: an empty preset port')
   for (const [label, taskId] of [['A', ROLES.task.A], ['B', ROLES.task.B]]) {
     const out = await W.h.call('createTask', { taskId })
     assert.deepEqual({ live: out.live, sameAgent: out.sameAgent }, { live: true, sameAgent: true }, 'harness: task ' + label + ': ' + json(out))
     W[label] = Object.freeze({ id: out.sessionId, taskId })
   }
+  await W.h.call('portWithdraw')
   const bound = await W.h.call('portRegister', { kind: TOOL_WORLD.port.full, bindings: { [W.A.taskId]: W.A.id, [W.B.taskId]: W.B.id } })
   assert.deepEqual(bound, { ok: true }, 'harness: the preset port binds A and B')
   W.root = await W.h.call('skillRoot')

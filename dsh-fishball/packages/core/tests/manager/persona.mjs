@@ -144,6 +144,35 @@ export function registerPersonaCases() {
     assert.ok(lines.some((l) => /\bhigh[ -]risk\b/i.test(l) && l.includes('ask_user') && l.includes('userApproval')), 'ask_user stays the high-risk proof')
     assert.ok(lines.some((l) => /\bmanager\b/i.test(l) && /\bnever approves\b/i.test(l) && /\bhigh[ -]risk\b/i.test(l)), 'a manager\'s answer is never that proof')
   })
+  // Who approves what (the owner, 2026-12-22): "a simple, not irreversible request can be approved directly as long as it
+  // does not stray from the goal". | request | the Task | : low, reversible, on goal | allows itself; off goal | rejects;
+  // high risk or unsure | the owner's card.
+  const decidesLine = async () => personaLines(await taskPersonaText()).filter((l) => l.includes(W.approvalAnswer) && /\brisk "low" or "high"/.test(l))
+  test(name('PS1W-APR-3-DT-01', 'the Task persona: a low-risk, reversible request serving the goal is allowed directly, needing no card, brief or owner words; one off the goal is rejected; a high-risk one, or one it is unsure about, needs the owner\'s card for that very request'), async () => {
+    const [line, ...more] = await decidesLine()
+    assert.ok(line && more.length === 0, 'one line states how it decides')
+    const said = sentencesOf(line)
+    const find = (patterns, what) => assert.ok(said.some((s) => patterns.every((p) => p.test(s))), what + ': ' + line)
+    find([/\blow risk\b/i, /\breversible\b/i, /\bgoal\b/i, /\ballow it directly\b/i, /\bno card\b/i], 'allows directly')
+    find([/\bneither\b[^.]*\bbrief\b[^.]*\bowner\b[^.]*\bmention/i], 'needs no mention')
+    find([/\bstrays? from the goal\b/i, /\breject\b/i], 'rejects off-goal')
+    find([/\bhigh[- ]risk\b/i, /\bunsure\b/i, /\bthat very request\b/i, /\bask_user\b/, /\buserApproval\b/], 'the owner\'s card')
+    find([/\bdanger-full-access\b/, /\balways high\b/i], 'full access is always high')
+  })
+  test(name('PS1W-APR-3-DT-02', 'the Task persona lists the high-risk kinds: irreversible, deleting or overwriting data, credentials, outbound actions, system changes, danger-full-access, and says to treat the unsure as high'), async () => {
+    const line = personaLines(await taskPersonaText()).find((l) => /^- High risk:/.test(l)) ?? ''
+    expectWords(line, [/\birreversible\b/i, /\bdelet/i, /\boverwrit/i, /\bcredentials\b/i, /\boutbound\b/i, /\bsystem\b/i, /\bdanger-full-access\b/, /\bunsure\b/i])
+  })
+  test(name('PS1W-APR-3-EP-01', 'the old rule is gone: no Task persona line allows low risk only when the brief, the owner\'s words or an answered card cover it; main\'s persona still allows only within the user\'s allowance'), async () => {
+    assert.deepEqual(sentencesOf(await taskPersonaText()).filter((s) => /\ballow\b/i.test(s) && /\bonly when\b/i.test(s) && /\b(?:brief|owner|card)\b/i.test(s)), [])
+    assert.ok(sentencesOf(await persona()).some((s) => /\ballow/i.test(s) && /\bonly\b/i.test(s) && /\b(?:allowance|authoriz|user)/i.test(s)), 'main keeps its rule')
+  })
+  test(name('PS1W-PERSONA-DT-04', 'AUD-P2-05: the Task and the Project persona both say that a call on a step\'s work session needs that stepId beside the taskId'), async () => {
+    for (const [role, text] of [['Task', await taskPersonaText()], ['Project', await projectPersonaText()]]) {
+      assert.ok(sentencesOf(text).some((s) => /\bstepId\b/.test(s) && /\btaskId\b/.test(s) && /\b(?:step|needs?|add)\b/i.test(s) && !/\boptional\b/i.test(s)), role + ' names stepId for a step\'s worker')
+    }
+    assert.ok(sentencesOf(await taskPersonaText()).some((s) => /\bstepId\b/.test(s) && /\bevery\b/i.test(s) && /\bcalls?\b/i.test(s)), 'on every call')
+  })
   test(name('PS1W-PERSONA-EP-03', 'the Project persona names taskboard_task for working with its tasks\' sessions; the manager tool is not the Task\'s'), async () => {
     const lines = personaLines(await projectPersonaText()).filter((l) => l.includes('taskboard_task'))
     assert.ok(lines.some((l) => /\bstart\b/i.test(l) && /\bstop\b/i.test(l) && /\bescalate\b/i.test(l)), 'the Project persona works through taskboard_task')

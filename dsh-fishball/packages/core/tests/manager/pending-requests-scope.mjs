@@ -113,6 +113,9 @@ function board() {
   const b = {
     bindings, calls, unknown, routes, settled, checks,
     /** The worker's current active binding on `view` (default X), else undefined. */
+    /** The requests main was handed while no task held their worker: they stay main's to answer (events/answers.js heldByMain). */
+    mains: new Set(),
+    heldByMain: ({ requestId }) => b.mains.has(requestId),
     current: (worker, view = X) => bindings.find((y) => y.active && y.sessionId === worker && y.targetId === view.targetId && y.endpointEpoch === view.endpointEpoch),
     /** The ledger routes each of `requests` (its offerId as given) under the worker's CURRENT binding. */
     route(worker, requests, view = X) {
@@ -189,7 +192,7 @@ async function watcher(role, plan, owners, { views = [X], scope } = {}) {
     },
   }
   const ownScope = scope ?? (role === ROLE.main
-    ? new mod.RequestScope({ ownerOf: owners.ownerOf, check: owners.check, logger: w.logger })
+    ? new mod.RequestScope({ ownerOf: owners.ownerOf, check: owners.check, heldByMain: owners.heldByMain, logger: w.logger })
     : new mod.TaskRequestScope({ ownerOf: owners.ownerOf, check: owners.check, taskId: W4.task[role], isBound: () => w.bound.value, logger: w.logger }))
   mod.watchPendingRequests({
     agentCtx: w.agentCtx, agent: w.agent, targets, onTurnEnd, enqueueWake: w.enqueueWake, logger: w.logger,
@@ -301,7 +304,7 @@ export function registerPendingScopeCases() {
   })
 
   // ============================================================== W04-2: who lists what (decision table)
-  row('W04-2', 'DT-01 owner × ledger × scope', 'A lists a1 (step) and a2 (routed to A under its current binding); B lists b; main lists m (unbound), old-epoch and other-target (no owner on X\'s current epoch), not-routed, older-binding (routed under a detached binding) and revision (the ledger routed r1, the live offer is r2): check refused expired; nobody lists unknown (ownerOf throws), settled (check already-settled) or look-alike (task A-2\'s); each headline counts its own only; A and B call approvals_list only for sessions whose current owner they are; check asked with the guard\'s seven fields', async () => {
+  row('W04-2', 'DT-01 owner × ledger × scope', 'A lists a1 (step) and a2 (routed to A under its current binding); B lists b; main lists m (unbound), old-epoch and other-target (no owner on X\'s current epoch) and not-routed (bound since, but main was handed it first); nobody lists older-binding (routed under a detached binding), revision (the ledger routed r1, the live offer is r2) (AUD-P2-02: check refused expired, never main\'s), unknown (ownerOf throws), settled (check already-settled) or look-alike (task A-2\'s); each headline counts its own only; A and B call approvals_list only for sessions whose current owner they are; check asked with the guard\'s seven fields', async () => {
     const w = W4.worker
     const req = {
       a1: old('permission'), a2: old('question'), b: old('permission'), m: old('plan'), unknown: old('permission'), oldEpoch: old('question'),
@@ -319,13 +322,14 @@ export function registerPendingScopeCases() {
     owners.bind(w.otherTarget, W4.task.A, { view: Y })
     owners.own(w.lookalike, W4.task.lookalike, [req.lookalike])
     owners.bind(w.notRouted, W4.task.A)
+    owners.mains.add(req.notRouted.approvalId)
     owners.own(w.olderBinding, W4.task.A, [req.olderBinding])
     owners.rebind(w.olderBinding, W4.task.A)
     owners.own(w.settled, W4.task.A, [req.settled])
     owners.settled.add(req.settled.offerId)
     owners.own(w.revision, W4.task.A, [r1])
     const own = {
-      [ROLE.main]: ['m', 'oldEpoch', 'otherTarget', 'notRouted', 'olderBinding', 'revision'],
+      [ROLE.main]: ['m', 'oldEpoch', 'otherTarget', 'notRouted'],
       [ROLE.A]: ['a1', 'a2'],
       [ROLE.B]: ['b'],
     }
@@ -381,7 +385,7 @@ export function registerPendingScopeCases() {
   }
 
   // ============================================================== W04-2: counters per scope over ownership changes (ST)
-  row('W04-2', 'ST-01 counters per scope', 'A: {a1} k1 r1 → {a1} k2 r2 (B\'s b and the unowned m around) → x routed to A on a1\'s worker: {a1,x} k1, a1 r3, x r1 → x settled (still live): {a1} k1, a1 r4; main meanwhile: {m} k1 r1 → {m} k2 r2 → b re-bound to A without a new route (check expired): {m,b} k1, m r3, b r1; x (settled) is never main\'s', async () => {
+  row('W04-2', 'ST-01 counters per scope', 'A: {a1} k1 r1 → {a1} k2 r2 (B\'s b and the unowned m around) → x routed to A on a1\'s worker: {a1,x} k1, a1 r3, x r1 → x settled (still live): {a1} k1, a1 r4; main meanwhile: {m} k1 r1 → {m} k2 r2 → b re-bound to A without a new route (check expired; AUD-P2-02: never main\'s): {m} k3 r3 → y, handed to main while a third worker was unbound, that worker then bound to A: {m,y} k1, m r4, y r1; x (settled) is never main\'s', async () => {
     const [a1, b, m, x] = [old('permission'), old('question'), old('plan'), old('question')]
     const plan = planOf([[W4.worker.a1, [a1]], [W4.worker.b, [b]], [W4.worker.m, [m]]])
     const owners = board()
@@ -406,8 +410,13 @@ export function registerPendingScopeCases() {
     owners.settled.add(x.offerId)
     await step(a, 1, [[a1, 4]], 'A 4 (x settled)')
     owners.rebind(W4.worker.b, W4.task.A)
-    const n = await step(main, 1, [[m, 3], [b, 1]], 'main 3 (b bound to A, its offer routed under B\'s old binding)')
-    assert.equal(n.text.includes(x.approvalId), false, 'main lists a settled request')
+    await step(main, 3, [[m, 3]], 'main 3 (b bound to A, its offer routed under B\'s old binding)')
+    const y = old('permission')
+    plan[X.targetId].sessions.push(...planOf([[W4.worker.notRouted, [y]]])[X.targetId].sessions)
+    owners.mains.add(y.approvalId)
+    owners.bind(W4.worker.notRouted, W4.task.A)
+    const n = await step(main, 1, [[m, 4], [y, 1]], 'main 4 (y was handed to main first)')
+    for (const d of [x, b]) assert.equal(n.text.includes(d.approvalId), false, 'main lists ' + d.approvalId)
   })
 
   // ============================================================== W04-2: asked and left-out entries per scope (DT)
@@ -597,7 +606,7 @@ export function registerPendingScopeCases() {
     assertListedOnly(notice, [p, q], [], 'main')
     assert.deepEqual(answerCall(notice, p), { sessionId: W4.worker.a1, [WN.idLabel.permission]: p.approvalId, offerId: p.offerId })
   })
-  row('W04-7', 'EP-02 default check refuses', 'scopes given ownerOf but no check (the default refuses expired): a request of a worker bound to A → A lists nothing (no enqueue), main lists it', async () => {
+  row('W04-7', 'EP-02 default check refuses', 'scopes given ownerOf but no check (the default refuses expired): a request of a worker bound to A → neither A nor main lists it (no enqueue); once main is told it was handed it first, main does', async () => {
     mod ??= await importBound(R.entry)
     const d = old('permission')
     const plan = planOf([[W4.worker.a1, [d]]])
@@ -606,6 +615,9 @@ export function registerPendingScopeCases() {
     const a = await watcher(ROLE.A, plan, owners, { scope: new mod.TaskRequestScope({ ownerOf: owners.ownerOf, taskId: W4.task.A, isBound: () => true }) })
     await turn(a, 0)
     const main = await watcher(ROLE.main, plan, owners, { scope: new mod.RequestScope({ ownerOf: owners.ownerOf }) })
-    assertListedOnly((await turn(main, 1)).notice, [d], [], 'main')
+    await turn(main, 0)
+    owners.mains.add(d.approvalId)
+    const held = await watcher(ROLE.main, plan, owners, { scope: new mod.RequestScope({ ownerOf: owners.ownerOf, heldByMain: owners.heldByMain }) })
+    assertListedOnly((await turn(held, 1)).notice, [d], [], 'main')
   })
 }

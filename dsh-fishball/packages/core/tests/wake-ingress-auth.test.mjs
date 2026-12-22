@@ -66,8 +66,10 @@ for (const coreFirst of [true, false]) {
     const live = { session: { id: OTHER, snapshotEvents: () => [] } }
     await service.setup(ctx, live)
     assert.equal(entry.fiber.state, ACTIVE)
-    assert.deepEqual(tools, ['heartbeat_focus'])
+    // F07 (DESIGN §41): the heartbeat's focus tool is removed; its setup is seen by the view it answers for this very Agent.
+    assert.deepEqual(tools, [])
     assert.equal(typeof ctx.bail(VIEW, live)?.isCurrent, 'function')
+    assert.equal(ctx.bail(VIEW, { ...live }), undefined, 'for this Agent only')
   })
 }
 
