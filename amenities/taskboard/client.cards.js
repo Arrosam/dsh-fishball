@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
           running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, plural(t, 'running', running)) : null,
           h(WakeLine, { wake: task.wake, text: wake }),
           // Nobody leads the task now (view.js leadFailure): why, and how to retry.
-          failure ? h('span', { className: S.leadFailure, [HOOK.leadFailure]: failure.kind }, t('leadFailure.' + failure.kind, { code, reason: failure.reason ?? '' })) : null)
+          failure ? h('span', { className: S.leadFailure, [HOOK.leadFailure]: failure.kind }, t('leadFailure.' + failure.kind, { code, reason: failure.reason ?? '', n: failure.count ?? '' })) : null)
       }
 
       /** The quote the board puts in Fishball's composer: one JSON object, the full id and the title as shown. */

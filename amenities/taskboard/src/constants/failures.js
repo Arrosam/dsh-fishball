@@ -17,6 +17,8 @@ export const FAILURE = Object.freeze({
   }),
   /** The most characters of a give-up's reason and of its progress. */
   chars: 4000,
+  /** How much of a give-up's reason a card and the manager's live view show; the notice has all of it. */
+  shown: 200,
   /**
    * What a reason may not carry to a card or another session: absolute, home and Windows paths, and credentials. A URL
    * keeps its host. Masking errs on the side of hiding, so a word after "token:" goes too; a path with spaces keeps its

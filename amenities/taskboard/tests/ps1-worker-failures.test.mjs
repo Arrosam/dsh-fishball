@@ -6,45 +6,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, guideText } from './tb2a/world.mjs'
+import { CODE, LED, MAX, ORDINARY, WORKER, failsWith, giveUp, givesUp, led, move, notices, on, reads, reminders, texts, withCode } from './ps1-worker/failures.mjs'
 import { P, QUESTION, T1, TARGET, W1, accepted, failureOf, fixture, json, next, procedureTask, refused, until, withWords, work, world } from './ps1-worker/world.mjs'
 
 const A = W1.action
 const C = W1.code
 const S = TB2A.status
 const O = W1.outcome
-const MAX = 4000
-const WORKER = 'session-fbtest-failures-worker'
-const CODE = 'QUOTA'
-/** Core's code of an abnormal end, as its turn-end fact carries it. */
-const withCode = Object.freeze({ errorCode: CODE })
 const ROUTE = Object.freeze({ drop: '/api/fishball-taskboard/drop', sendBack: '/api/fishball-taskboard/send-back', reopen: '/api/fishball-taskboard/reopen' })
 const REVIEW = Object.freeze({ whatToReview: 'fbtest what', howToVerify: 'fbtest how' })
 const FAR = Object.freeze({ reason: 'fbtest waits', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' } })
-const LED = [T1.own, T1.own2, T1.def, T1.sib]
-const led = (t, options = {}) => world(t, { doc: fixture({ led: LED }), ...options })
-const on = (t, options = {}) => world(t, { taskSessions: true, ...options })
-const texts = () => ({ reason: next('reason'), progress: next('progress') })
-const giveUp = (w, taskId, args = texts()) => w.own(taskId, W1.giveUp, { taskId, ...args })
-/** The task gives up inside a turn that then completes, as it really does; answers its words. */
-async function givesUp(w, taskId, args = texts()) {
-  await w.taskTurn(taskId, O.completed, async () => { accepted(await giveUp(w, taskId, args), 'give up') })
-  return args
-}
-/** Waking records about a task that are no ordinary follow-up, move or request: the notices of its failures. */
-const ORDINARY = /^(?:move:|exchange:|wake:|unhandled:|\[)/
-const notices = (w, manager, taskId) => w.managerLane(manager, taskId).filter((r) => r.wake && !ORDINARY.test(r.key))
-/** What a manager reads of them over its next turns. */
-async function reads(w, manager, taskId, turns = 2) {
-  const got = []
-  for (let i = 0; i < turns; i += 1) got.push(...await w.projectTurn(manager))
-  return got.filter((r) => r.wake && !ORDINARY.test(r.key) && r.text.includes(taskId))
-}
-const reminders = async (w, taskId, turns = 3) => {
-  const got = []
-  for (let i = 0; i < turns; i += 1) got.push(...await w.taskTurn(taskId))
-  return got.filter((r) => r.wake)
-}
-const move = (w, taskId, from, to) => w.manage(from, W1.update, { id: taskId, project_id: to })
 async function unchanged(w, label, run) {
   const before = w.frozen()
   const out = await run()
@@ -132,8 +103,6 @@ for (const [label, second] of Object.entries(SECOND)) for (const read of [false,
   })
 }
 
-/** T1.own's session ends a turn with an error; code undefined: core knew none. */
-const failsWith = (w, errorCode, id = T1.own) => w.taskTurn(id, O.interrupted, undefined, errorCode === undefined ? {} : { errorCode })
 /** How often manager reads a failure notice of T1.own from now on. */
 const told = async (w, manager = P.own) => (await reads(w, manager, T1.own, 3)).length
 

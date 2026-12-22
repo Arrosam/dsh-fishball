@@ -58,7 +58,7 @@ export function judged(wake, mark, at) {
  * What counts as progress of a task led by its own Session: everything `handlingMark` sees (a change of the task or a step,
  * a binding or its report, the task's own report), and the last exchange with its manager, whose words are new input.
  */
-export const leadMark = (doc, task) => JSON.stringify([handlingMark(doc, task), task.latestReport?.at ?? null, task.exchanges?.at(-1)?.id ?? null, task.exchanges?.at(-1)?.state ?? null])
+export const leadMark = (doc, task) => JSON.stringify([handlingMark(doc, task), task.exchanges?.at(-1)?.id ?? null, task.exchanges?.at(-1)?.state ?? null])
 /** The unit's stall after its task Session's completed turn judged its unjudged admission: one more reminder in vain, or undefined. */
 export const remindedAgain = (wake, mark) => (wake.admittedMark === mark ? { count: (wake.stall?.count ?? 0) + 1, seq: wake.admission, mark } : undefined)
 /** Whether a task Session has been reminded of the unit as often as it is. */
