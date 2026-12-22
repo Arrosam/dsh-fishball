@@ -1,25 +1,38 @@
 /**
  * What to do next once the board has emptied (docs/design/empty-board-suggestions): one record on the board says
- * which emptying this is (`epoch`) and how far its one model request got. Pure rules: what counts as empty and
- * how the record follows it.
+ * which emptying this is (`epoch`) and how far its one model request got. Pure rules first (what counts as empty,
+ * which records may back a suggestion, what an answer is worth), then the runner that waits, asks and answers the page.
+ *
+ * At most one request per emptying: `running` is durable before anything is sent, and a `running` record found at
+ * start is failed, never sent again. The host has no idempotent dispatch, so a crash may lose a round but not pay twice.
  */
-import { isClosed } from './constants/statuses.js'
+import { Buffer } from 'node:buffer'
+import { HOST } from './constants/host.js'
+import { LOG } from './constants/presentation.js'
+import { STATUS, isClosed } from './constants/statuses.js'
 import { SUGGESTION } from './constants/suggestions.js'
-import { projectArchiveKnown, projectSessionIdOf } from './project-handoff.js'
+import { CODE } from './constants/transitions.js'
+import { codePoints, isRecord, nonblank, refusal } from './input.js'
+import { languageOf } from './language.js'
+import { dataText } from './model.js'
+import { isArchivedSession, projectArchiveKnown, projectSessionIdOf } from './project-handoff.js'
 import { projection, visibleProjectIds } from './projects.js'
 
-const { phase: PHASE } = SUGGESTION
+const { phase: PHASE, kind: KIND, sourceType: TYPE } = SUGGESTION
+const IN_PROGRESS = Object.freeze([PHASE.pending, PHASE.running])
 
-/** Home's open tasks (archived Projects left out), or undefined while the archive that decides it cannot be read. */
+/**
+ * Home's open tasks (archived Projects left out), or undefined while the archive that decides it cannot be read: the
+ * record then waits and nothing is shown or asked, since an archived Project's records could not be told apart.
+ */
 function openCount(doc) {
-  const open = doc.tasks.filter((task) => !isClosed(task))
-  if (open.length === 0) return 0
   if (!projectArchiveKnown() && doc.projects.some(projectSessionIdOf)) return undefined
   const shown = visibleProjectIds(projection(doc))
-  return open.filter((task) => shown.has(task.project_id)).length
+  return doc.tasks.filter((task) => !isClosed(task) && shown.has(task.project_id)).length
 }
 
 const withState = (doc, epoch, phase, picks) => ({ ...doc, suggestions: { epoch, phase, ...(picks === undefined ? {} : { picks }) } })
+const isAt = (doc, epoch, phase) => doc.suggestions?.epoch === epoch && doc.suggestions.phase === phase
 
 /**
  * `doc` with its record following its open tasks (store.js bindClearing, so in the commit that changed them). Only a
@@ -32,4 +45,200 @@ export function trackClearing(doc) {
   if (state === undefined) return withState(doc, SUGGESTION.firstEpoch, open > 0 ? PHASE.active : PHASE.none)
   if (open > 0) return state.phase === PHASE.active ? doc : withState(doc, state.epoch, PHASE.active)
   return state.phase === PHASE.active ? withState(doc, state.epoch + 1, PHASE.pending) : doc
+}
+
+const newestFirst = (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+
+/**
+ * The records a suggestion may rest on, newest first per kind: finished tasks of visible Projects, main's memos and
+ * the visible Projects. `data` is all the model reads of one; `stamp` tells a later change of it; `name` is the label's.
+ */
+function sourcesOf(doc) {
+  const view = projection(doc)
+  const shown = visibleProjectIds(view)
+  const named = (kind, id, stamp, name, data) => ({ kind, id, stamp, name, data: { id, type: TYPE[kind], ...data } })
+  return {
+    tasks: doc.tasks.filter((task) => task.status === STATUS.done && shown.has(task.project_id)).toSorted(newestFirst)
+      .map((task) => named(KIND.task, task.id, task.version, view.byId.get(task.project_id).name, { title: task.title, project: view.path(task.project_id) })),
+    memos: doc.memos.toSorted(newestFirst).map((memo) => named(KIND.memo, memo.id, memo.updatedAt, undefined, { text: memo.text })),
+    projects: view.order.filter((project) => shown.has(project.id))
+      .map((project) => named(KIND.project, project.id, project.name, project.name, { path: view.path(project.id) })),
+  }
+}
+
+/**
+ * One request's input within the byte limit: the most recent work first, then the Projects; an entry that does not fit is
+ * left out whole. Undefined without a finished task or a memo: Project names alone say nothing about what is next.
+ */
+function requestOf(doc, language) {
+  const { tasks, memos, projects } = sourcesOf(doc)
+  const system = SUGGESTION.system(language)
+  const room = SUGGESTION.inputBytes - Buffer.byteLength(system)
+  const dataOf = (sources) => ({ sources: sources.map((source) => source.data) })
+  const fitted = (kept, candidates) => candidates.reduce((sources, source) => {
+    const next = [...sources, source]
+    return Buffer.byteLength(dataText(dataOf(next))) <= room ? next : sources
+  }, kept)
+  const evidence = fitted([], [...tasks.slice(0, SUGGESTION.recent.tasks), ...memos.slice(0, SUGGESTION.recent.memos)])
+  if (evidence.length === 0) return undefined
+  const sources = fitted(evidence, projects)
+  return { system, data: dataOf(sources), sources }
+}
+
+/** A usable title: one trimmed line within the bound; anything else is undefined. */
+function titleOf(value) {
+  if (!nonblank(value)) return undefined
+  const title = value.trim()
+  return codePoints(title) > SUGGESTION.titleChars.max || SUGGESTION.titleBreak.test(title) ? undefined : title
+}
+
+/** The answer's usable picks: an unusable one is dropped alone; an answer of another shape throws. */
+function picksOf(text, sources) {
+  const invalid = () => refusal(SUGGESTION.invalidAnswer)
+  let answer
+  try { answer = JSON.parse(text.trim().replace(SUGGESTION.fence, '$1')) } catch { throw invalid() }
+  if (!isRecord(answer) || !Array.isArray(answer.suggestions)) throw invalid()
+  const offered = new Map(sources.map((source) => [source.id, source]))
+  const picks = new Map()
+  for (const item of answer.suggestions) {
+    const title = titleOf(item?.title)
+    const source = offered.get(item?.sourceId)
+    if (title !== undefined && source !== undefined && !picks.has(title)) picks.set(title, { title, sourceId: source.id, stamp: source.stamp })
+  }
+  return [...picks.values()].slice(0, SUGGESTION.picks)
+}
+
+/** The picks whose source is still there, visible and unchanged, each with its place in the record and that source. */
+function standingPicks(doc, picks = []) {
+  const { tasks, memos, projects } = sourcesOf(doc)
+  const known = new Map([...tasks, ...memos, ...projects].map((source) => [source.id, source]))
+  return picks.map((pick, index) => ({ pick, index, source: known.get(pick.sourceId) }))
+    .filter(({ pick, source }) => source !== undefined && source.stamp === pick.stamp)
+}
+
+/** `doc` with an answered round closed on the picks that still stand. */
+function answered(doc, epoch, picks) {
+  const standing = standingPicks(doc, picks).map(({ pick }) => pick)
+  return standing.length > 0 ? withState(doc, epoch, PHASE.ready, standing) : withState(doc, epoch, PHASE.none)
+}
+
+/**
+ * The runner of one board binding. `mainModel()`: the provider and model main runs on now; `managerSessionId()`: main's
+ * Session; `language`: src/language.js, used until a page has said which language it shows; `changed()`: tells the
+ * pages to read again. `on(event, fn)`: DSH's events. Returns the page's `read` and the binding's `dispose`.
+ */
+export function createSuggestions({ store, model, mainModel, managerSessionId, language, changed, on, logger }) {
+  let disposed = false
+  /** The round being waited for and its timer; the round being asked about and its abort. */
+  let waiting
+  let asking
+  let shownLanguage
+  const checks = new Set()
+  const failed = (error) => logger.warn(LOG.suggestionsFailed, error?.code ?? error?.name)
+
+  /** Keep the timer and the request to the stored round: a task that opened, or a newer round, ends both. */
+  function follow() {
+    const doc = store.read()
+    if (waiting !== undefined && !isAt(doc, waiting.epoch, PHASE.pending)) {
+      clearTimeout(waiting.timer)
+      waiting = undefined
+    }
+    if (asking !== undefined && !isAt(doc, asking.epoch, PHASE.running)) {
+      asking.abort.abort()
+      asking = undefined
+    }
+    if (disposed || waiting !== undefined || doc.suggestions?.phase !== PHASE.pending) return
+    const { epoch } = doc.suggestions
+    const timer = setTimeout(() => void ask(epoch).catch(failed), SUGGESTION.debounceMs)
+    timer.unref?.()
+    waiting = { epoch, timer }
+  }
+
+  async function ask(epoch) {
+    let route
+    let request
+    await store.change((doc) => {
+      if (disposed || !isAt(doc, epoch, PHASE.pending)) return {}
+      route = mainModel()
+      request = requestOf(doc, shownLanguage ?? language.read())
+      if (request === undefined || SUGGESTION.meteredProviders.includes(route?.provider)) return { doc: withState(doc, epoch, PHASE.none) }
+      return { doc: withState(doc, epoch, route === undefined || openCount(doc) === undefined ? PHASE.failed : PHASE.running) }
+    })
+    // Only a durable `running` of this round, still standing after the queue, is sent.
+    if (disposed || !isAt(store.read(), epoch, PHASE.running)) return
+    const abort = new AbortController()
+    asking = { epoch, abort }
+    let picks
+    try { picks = picksOf(await model.complete(route, request, abort.signal), request.sources) } catch (error) {
+      if (!abort.signal.aborted) failed(error)
+    }
+    if (disposed) return
+    await store.change((doc) => {
+      if (!isAt(doc, epoch, PHASE.running)) return {}
+      return { doc: picks === undefined ? withState(doc, epoch, PHASE.failed) : answered(doc, epoch, picks) }
+    })
+  }
+
+  /** An archive change is no board write: commit what it did to the record, if anything. */
+  function reconcile() {
+    const doc = store.read()
+    if (!disposed && store.canWrite() && trackClearing(doc) !== doc) void store.change(() => ({})).catch(failed)
+  }
+  function archiveChanged() {
+    if (disposed) return
+    reconcile()
+    changed()
+  }
+  /** DSH only announces that a session is about to leave the archive: look again until it has. */
+  function awaitUnarchived(sessionId, left = SUGGESTION.unarchiveCheck.times) {
+    const timer = setTimeout(() => {
+      checks.delete(timer)
+      if (left > 1 && isArchivedSession(sessionId)) awaitUnarchived(sessionId, left - 1)
+      else archiveChanged()
+    }, SUGGESTION.unarchiveCheck.ms)
+    timer.unref?.()
+    checks.add(timer)
+  }
+
+  /**
+   * The page's read: only main's own page (`sessionId`) gets it, and every answer is checked against the board as it is
+   * now, so a click reads again and trusts what stands. `active`: nothing to show (a task is open, or visibility unknown).
+   */
+  function read({ sessionId, language: shown }) {
+    if (!nonblank(sessionId) || sessionId !== managerSessionId()) throw refusal(CODE.notManager)
+    if (nonblank(shown)) shownLanguage = languageOf(shown)
+    reconcile()
+    const doc = store.read()
+    const { epoch = SUGGESTION.firstEpoch, phase = PHASE.active, picks } = doc.suggestions ?? {}
+    const answer = (word, items = []) => ({ ok: true, epoch, phase: word, items })
+    if (openCount(doc) !== 0) return answer(PHASE.active)
+    // A board that can no longer be written never settles its round.
+    if (IN_PROGRESS.includes(phase)) return answer(store.canWrite() ? SUGGESTION.loading : PHASE.failed)
+    if (phase !== PHASE.ready) return answer(phase)
+    const items = standingPicks(doc, picks).map(({ pick, index, source: { kind, id, name } }) => ({
+      index, title: pick.title, source: { kind, id, ...(name === undefined ? {} : { name }) },
+    }))
+    return items.length > 0 ? answer(PHASE.ready, items) : answer(PHASE.none)
+  }
+
+  const releases = [
+    store.bindClearing(trackClearing), store.onChange(follow),
+    // The language a page last showed holds until the owner changes DSH's own setting.
+    language.onChange(() => { shownLanguage = undefined }),
+    on(HOST.sessionArchived, archiveChanged), on(HOST.sessionUnarchiving, ({ sessionId }) => awaitUnarchived(sessionId)),
+  ]
+  // A request left running by an earlier binding or a crash may have been paid for: failed, never sent again.
+  void store.change((doc) => (doc.suggestions?.phase === PHASE.running ? { doc: withState(doc, doc.suggestions.epoch, PHASE.failed) } : {}))
+    .then(follow).catch(failed)
+
+  return Object.freeze({
+    read,
+    dispose() {
+      disposed = true
+      for (const release of releases) release()
+      for (const timer of checks) clearTimeout(timer)
+      clearTimeout(waiting?.timer)
+      asking?.abort.abort()
+    },
+  })
 }

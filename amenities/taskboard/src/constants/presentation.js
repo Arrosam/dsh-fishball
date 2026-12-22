@@ -131,6 +131,8 @@ export const LOG = Object.freeze({
   inventoryFailed: 'could not read the managed sessions of target %s (%s)',
   /** The reason, then which model-port check refused the reply (`noField` when none named one). */
   updateFailed: 'task board step judge handed the step to Fishball (%s; check %s)', noField: 'none',
+  /** An emptied board's one suggestion round failed; the code names a check, never the board's or the model's text. */
+  suggestionsFailed: 'task board could not suggest next steps (%s)',
   /** Main's identity icon could not be handed to core (docs/project-icon.md); the next board change retries. */
   mainIconFailed: 'task board could not hand main\'s icon to fishball-core (%s)',
   coreMissing: 'fishball-core-missing: the task board is Fishball\'s and stays inert without a compatible fishball-core',

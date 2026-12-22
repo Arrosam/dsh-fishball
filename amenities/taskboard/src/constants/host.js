@@ -58,6 +58,10 @@ export const ROUTE = Object.freeze({
   models: '/api/fishball-taskboard/models',
   /** The owner page's report navigation lookup (split task U13): one card's current task-session binding. */
   taskSession: '/api/fishball-taskboard/task-session',
+  /** The emptied board's next steps, for main's own page only (its session id and the language it shows). */
+  suggestions: '/api/fishball-taskboard/suggestions',
+  sessionIdParam: 'sessionId',
+  languageParam: 'lang',
   taskIdParam: 'taskId',
   projectIdParam: 'projectId',
   zoneParam: 'tz',
@@ -83,6 +87,8 @@ export const HOST = Object.freeze({
   ...FISHBALL_HOST,
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', profileContext: 'profileContext',
+  /** DSH's default model, which main opens on (fishball-core src/model/selection.js). */
+  defaultModel: 'agentDefaultModel',
   /** DSH host services the scheduled Watch coordinator reads (looked up lazily, never injected). */
   schedule: 'schedule', agentPresets: 'agentPresets', workingDirectory: 'workingDirectory',
   /** Live MCP connection statuses and registered tool definitions the Watch source health reads at call time. */
@@ -112,6 +118,8 @@ export const HOST = Object.freeze({
   /** PS1 core fishballInstance board-only Project-session capability and DSH agent/archive lookups. */
   projectSessions: 'projectSessions',
   workspaceRegistry: 'workspaceRegistry',
+  /** DSH's archive events: after a session was archived, and before one leaves the archive. */
+  sessionArchived: 'workspace/session-archived', sessionUnarchiving: 'workspace/session-unarchiving',
   /** DSH's live agent service: Project session running state is read from its live Agent. */
   agents: 'agents',
   outcomeCompleted: 'completed', targetConnected: 'connected',

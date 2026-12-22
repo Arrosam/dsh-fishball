@@ -1,7 +1,8 @@
 /**
- * The step judge's model port: one session-less request on the owner's route declaring the given tools (no
- * agent loop, no retry, never another model). Only a reply ending in tool calls with exactly one call is
- * accepted, and only that call is returned; text and reasoning are never applied. Also lists the pickable models.
+ * The board's model port: one session-less request on the given route (no agent loop, no retry, never another
+ * model). The step judge's declares the given tools: only a reply ending in tool calls with exactly one call is
+ * accepted, and only that call is returned; text and reasoning are never applied. The next-step suggestions'
+ * declares none and takes only the text of a reply that ended by itself. Also lists the pickable models.
  */
 import { Buffer } from 'node:buffer'
 import { HOST } from './constants/host.js'
@@ -20,6 +21,8 @@ const CHUNK = Object.freeze({ start: 'block-start', delta: 'text-delta', reasoni
 const { textInput: TEXT, reasoningBlock: REASONING, toolCallBlock: CALL } = MODEL
 const SYSTEM = JUDGE.system
 const FINISH = Object.freeze({ stop: 'stop', error: 'error', aborted: 'aborted', length: 'max-tokens', tools: 'tool-calls' })
+/** How a reply ends without failing; one that is not the ending asked for is an unusable answer. */
+const ENDINGS = Object.freeze([FINISH.stop, FINISH.length, FINISH.tools])
 const MIN_INPUT = Buffer.byteLength(SYSTEM)
 const supportsText = value => value.inputModalities === undefined || value.inputModalities.includes(TEXT)
 /**
@@ -72,12 +75,14 @@ async function untilAbort(signal, work) {
   }
 }
 
-function requestInput({ data, tools }) {
-  // Escape control-marker starters in the serialized data only; decoded JSON is unchanged.
-  const text = JSON.stringify(data).replace(/[<｜]/gu, char => char === '<' ? '\\u003c' : '\\uff5c')
+/** The user message of `data`: control-marker starters are escaped in the serialized form only; decoded JSON is unchanged. */
+export const dataText = (data) => JSON.stringify(data).replace(/[<｜]/gu, char => char === '<' ? '\\u003c' : '\\uff5c')
+
+function requestInput({ system, data, tools }) {
+  const text = dataText(data)
   // Bound the local payload without assuming a provider's tokenizer: bytes over-count tokens, so a
   // payload that fits is within the budget. Too large is skipped, never trimmed (no partial report).
-  const tokens = Buffer.byteLength(SYSTEM) + Buffer.byteLength(text) + Buffer.byteLength(JSON.stringify(tools))
+  const tokens = Buffer.byteLength(system) + Buffer.byteLength(text) + (tools === undefined ? 0 : Buffer.byteLength(JSON.stringify(tools)))
   if (tokens > UPDATE_LIMIT.inputTokens) throw new ModelError(WHY.inputBudget)
   return { text, tokens }
 }
@@ -91,8 +96,8 @@ function checkUsage(usage, contextWindow, maxTokens) {
   if (output > maxTokens) throw new ModelError(WHY.invalidOutput, MODEL.check.outputTokens)
 }
 
-/** The reply's one tool call `{name, arguments}` (block-end's canonical form); any other reply is refused. */
-async function readCall(call, options, signal) {
+/** The blocks of a reply that ended as `ending` (one of FINISH), bounded while they stream; any other ending is refused. */
+async function readBlocks(call, options, signal, ending) {
   const blocks = new Map()
   // Reasoning and the answer (text and the call's arguments) are bounded apart: the answer always by its own cap.
   const buffered = { [TEXT]: 0, [REASONING]: 0 }
@@ -104,9 +109,8 @@ async function readCall(call, options, signal) {
       case CHUNK.finish:
         finish = chunk.reason?.kind
         if (finish === FINISH.error || finish === FINISH.aborted) throw safeFailure(chunk.reason.failure, signal)
-        if (finish === FINISH.length || finish === FINISH.stop) throw new ModelError(WHY.invalidOutput, MODEL.check.finish + finish)
-        if (finish !== FINISH.tools) throw new ModelError(WHY.modelFailed)
-        break
+        if (finish === ending) break
+        throw ENDINGS.includes(finish) ? new ModelError(WHY.invalidOutput, MODEL.check.finish + finish) : new ModelError(WHY.modelFailed)
       case CHUNK.usage:
         checkUsage(chunk.usage, call.context?.contextWindow, call.config.maxTokens ?? UPDATE_LIMIT.outputTokens)
         break
@@ -139,10 +143,22 @@ async function readCall(call, options, signal) {
         throw new ModelError(WHY.invalidOutput, MODEL.check.chunk + chunk?.type)
     }
   }
-  if (finish !== FINISH.tools || [...blocks.values()].some(block => block.framed && !block.closed)) throw new ModelError(WHY.invalidOutput)
-  const calls = [...blocks.values()].filter(block => block.kind === CALL)
+  if (finish !== ending || [...blocks.values()].some(block => block.framed && !block.closed)) throw new ModelError(WHY.invalidOutput)
+  return [...blocks.values()]
+}
+
+/** The reply's one tool call `{name, arguments}` (block-end's canonical form); any other reply is refused. */
+async function readCall(call, options, signal) {
+  const calls = (await readBlocks(call, options, signal, FINISH.tools)).filter(block => block.kind === CALL)
   if (calls.length !== 1 || !calls[0].closed) throw new ModelError(WHY.invalidOutput, MODEL.check.calls)
   return { name: calls[0].name, arguments: calls[0].text }
+}
+
+/** The reply's text; a reply that calls a tool (none was declared) is refused. */
+async function readText(call, options, signal) {
+  const blocks = await readBlocks(call, options, signal, FINISH.stop)
+  if (blocks.some(block => block.kind === CALL)) throw new ModelError(WHY.invalidOutput, MODEL.check.calls)
+  return blocks.filter(block => block.kind === TEXT).map(block => block.text).join('')
 }
 
 export function createModelPort(ctx) {
@@ -173,6 +189,29 @@ export function createModelPort(ctx) {
     return prepareListed(llm, route, tokens, signal)
   }
 
+  /** One request (`{system, data, tools?}`) and what `read` takes of its reply; a failure before dispatch reads model-unavailable. */
+  async function dispatch(model, request, read, signal) {
+    const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
+    const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
+    const { system, tools } = request
+    let fallback = WHY.modelUnavailable
+    try {
+      bounded.throwIfAborted()
+      const input = requestInput(request)
+      const call = await prepareRoute(model, input.tokens, bounded)
+      const options = Object.freeze({ ...call.config, system, ...(tools === undefined ? {} : { tools }), signal: bounded, messages: Object.freeze([
+        Object.freeze({ role: MODEL.userRole, source: Object.freeze({ kind: MODEL.userRole }), content: Object.freeze([
+          Object.freeze({ type: TEXT, text: input.text }),
+        ]) }),
+      ]) })
+      fallback = WHY.modelFailed
+      // No agent loop, session identity, tool executor, or retry. Prepared SDK streams are single-dispatch.
+      return await untilAbort(bounded, () => read(call, options, bounded))
+    } catch (error) {
+      throw safeFailure(error, bounded, fallback)
+    }
+  }
+
   return {
     has: (model) => prepareRoute(model, MIN_INPUT, AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)).then(() => true, () => false),
     async models() {
@@ -194,26 +233,9 @@ export function createModelPort(ctx) {
       }))
       return groups.flat().filter(Boolean)
     },
-    /** One judge request (`request`: `{data, tools}`) and its one tool call; a failure before dispatch reads model-unavailable. */
-    async call(model, request, signal) {
-      const deadline = AbortSignal.timeout(UPDATE_LIMIT.timeoutMs)
-      const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline
-      let fallback = WHY.modelUnavailable
-      try {
-        bounded.throwIfAborted()
-        const input = requestInput(request)
-        const call = await prepareRoute(model, input.tokens, bounded)
-        const options = Object.freeze({ ...call.config, system: SYSTEM, tools: request.tools, signal: bounded, messages: Object.freeze([
-          Object.freeze({ role: MODEL.userRole, source: Object.freeze({ kind: MODEL.userRole }), content: Object.freeze([
-            Object.freeze({ type: TEXT, text: input.text }),
-          ]) }),
-        ]) })
-        fallback = WHY.modelFailed
-        // No agent loop, session identity, tool executor, or retry. Prepared SDK streams are single-dispatch.
-        return await untilAbort(bounded, () => readCall(call, options, bounded))
-      } catch (error) {
-        throw safeFailure(error, bounded, fallback)
-      }
-    },
+    /** One judge request (`request`: `{data, tools}`) and its one tool call. */
+    call: (model, request, signal) => dispatch(model, { ...request, system: SYSTEM }, readCall, signal),
+    /** One request without tools (`request`: `{system, data}`) and its text. */
+    complete: (model, { system, data }, signal) => dispatch(model, { system, data }, readText, signal),
   }
 }

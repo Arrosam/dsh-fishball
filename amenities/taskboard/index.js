@@ -18,6 +18,7 @@ import { boardLimits } from './src/limits.js'
 import { taskSessionsEnabled } from './src/config.js'
 import { createModelPort } from './src/model.js'
 import { createSessions } from './src/sessions.js'
+import { createSuggestions } from './src/suggestions.js'
 import { createScheduler } from './src/scheduler.js'
 import { createService } from './src/service.js'
 import { newId, taskResumed, unpaused } from './src/board-context.js'
@@ -200,8 +201,19 @@ export async function apply(ctx, config) {
       if (before !== after) void scheduler.evaluate()
     }).catch((error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name))
     disposers.push(...registerPanels({ instance, current, store, onBoard, stateOf, now, logger, owner: () => bound, language }))
+    // Next steps for an emptied board (src/suggestions.js), on the model main runs on now: its live Agent's own choice,
+    // else the DSH default core opens main on. Read only; main's Session, log and prompt are never touched.
+    const mainModel = () => {
+      const { provider, model: id } = managerScope()?.agent.model?.current?.() ?? ctx.get(HOST.defaultModel)?.currentSelection?.() ?? {}
+      return nonblank(provider) && nonblank(id) ? { provider, model: id } : undefined
+    }
+    const suggestions = createSuggestions({
+      store, model, mainModel, managerSessionId: () => current()?.manager.sessionId?.(), language, logger,
+      changed: notifyChanged, on: (event, fn) => ctx.on(event, fn),
+    })
+    disposers.push(suggestions.dispose)
     // C04: a task's own block on its question card asks core's task cards whether that question is still open.
-    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards, taskSessions, notify: notifyChanged, logger })
+    const service = createService({ store, sessions, stateOf, scheduler, instance: current, model, now, limits, cards: () => current()?.taskCards, taskSessions, notify: notifyChanged, logger, suggestions })
     // First on the close queue, before any route or tool can start a close over its journal.
     void service.recoverClose().catch(() => {})
     bound = service

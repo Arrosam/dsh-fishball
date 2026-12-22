@@ -1288,7 +1288,33 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   close "Back to task board", sits in that same corner at the same size (the user, 2026-11-29: after a
   click the eyes stay where they clicked, so the way back must be right there).
 
-### Routes (owner-only `connection.fetch`; no session parameter)
+### Next steps (the emptied board; the owner, 2026-12-22)
+
+Design: [docs/design/empty-board-suggestions](<../../../docs/design/empty-board-suggestions/PLAN.md>). When the last open
+task Home shows closes, Fishball's model suggests 0–2 next steps.
+
+- **Empty** means no `in_progress`, `blocked`, `awaiting_review` or `watching` task outside archived Projects (an archived
+  ancestor counts). Only a step from open to empty starts a round (`epoch` + 1), recorded in the commit that caused it;
+  archiving the last Project with open tasks is one too. A board first seen empty (new, or upgraded) starts none.
+- **At most one request per round.** `pending` waits until the board has stayed empty for 3 s, then `running` is saved before
+  the request is sent. Reads, reloads, windows and languages send nothing. After a restart `pending` waits its 3 s again, a
+  finished round stands, and a leftover `running` is `failed`, never sent again. A task that opens ends the round: the request
+  is aborted and a late answer dropped.
+- **Model:** the provider and model main runs on now (its live Agent's `model.current()`, else DSH's `agentDefaultModel`), never
+  another one, no retry. The `anthropic` provider is billed per token and never called (`none`); no model is `failed`.
+- **Request:** one session-less request without tools, on the step judge's port and limits (§7). The user message is only
+  `{sources:[{id, type:'completed_task', title, project} | {id, type:'memo', text} | {id, type:'project', path}]}`: the 5 newest
+  `done` tasks of visible Projects, the 3 newest memos, the visible Projects. System text and data share 4096 bytes; an entry
+  that does not fit is left out. With neither a done task nor a memo nothing is sent (`none`).
+- **Answer:** `{"suggestions":[{title, sourceId}]}`. A pick is kept when its title is one line of 1–120 code points, not a
+  repeat, and its `sourceId` was in this request; others are dropped, at most 2 kept, none left is `none`. Any other shape
+  is `failed`. The source label comes from the board's own record. Only title, `sourceId` and the source's version are saved.
+- **Reads** check every pick again: one whose source changed, went or was archived is left out and not replaced. `phase` is
+  `active` (nothing to show: a task is open, or the archive cannot be read), `loading`, `ready`, `none` or `failed`. Suggestions never
+  enter the board view, `taskboard_read`, a Project tool or a prompt; a changed record only publishes a fresh board frame.
+- **Language:** the one main's page last reported (`lang`), until DSH's language setting changes; without one, that setting.
+
+### Routes (owner-only `connection.fetch`; only `suggestions` takes a session)
 
 | Route | Body → answer |
 |---|---|
@@ -1308,6 +1334,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
 | `POST /api/fishball-taskboard/project/start` | `{projectId|id, brief:{goal, criteria, background}}` or `{projectId|id, goal, criteria, background}` → `{ok, revision, project, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; non-empty brief validation naming the field; migrates a legacy Project with a complete brief; refuses Default 400 `default-project`, unknown 404 `project-not-found`, archived 409 `project-archived`, deleting 409 `project-deleting`; retries `start-failed` reusing stored reserved session/requestId/brief; identical complete brief replay idempotent; changed/partial brief fields 400 `invalid-input` naming the field; no `icon` field |
 | `POST /api/fishball-taskboard/settings` | exactly one of `{updaterModel: null|{provider, model}}`, `{resume: true}` |
 | `GET /api/fishball-taskboard/models` | `{ok, models:[{provider, model, providerName, name}]}` (Fishball's own DSH catalog) |
+| `GET /api/fishball-taskboard/suggestions?sessionId=<main>&lang=<ui locale>` | `{ok, epoch, phase, items:[{index, title, source:{kind, id, name?}}]}` (§4 Next steps); 409 `not-manager` for any session but main |
 | `GET /api/fishball-taskboard/task-session?taskId=<id>` | `{ok, taskId, sessionId}`: that card's current committed task-session binding (U13); 400 `invalid-input` for a blank/missing id, 409 `TASK_SESSION_UNAVAILABLE` for an unknown or unbound card |
 | `GET /api/fishball-taskboard/project-session?projectId=<id>` | `{ok, projectId, sessionId}`: the committed bound active Project session for a non-Default Project (the archived Project still answers its binding); 400 `invalid-input` field `projectId` when missing/blank; 409 `project-session-unavailable` for unknown/Default/legacy/starting/start-failed/unbound Projects |
 | `GET /api/fishball-taskboard/events` | SSE board frames (fallback when the page stream is absent): each frame is the board view itself, carrying `managerSessionId` at its top level (the page stream's frame wraps it as `{managerSessionId, board}`) |
