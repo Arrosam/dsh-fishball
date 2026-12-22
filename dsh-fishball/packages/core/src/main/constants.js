@@ -5,7 +5,7 @@
  */
 import { SEAM_BRAND, UI_INSTANCE } from 'fishball-shared/ui-seam'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
-import { QUICK_ACCESS_FIELD, SETTINGS } from '../settings/constants.js'
+import { QUICK_ACCESS_FIELD, SETTINGS, TASK_MODEL_SETTING } from '../settings/constants.js'
 import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
@@ -57,6 +57,8 @@ export const MAIN = Object.freeze({
     quickAccessUrl: Object.freeze([QUICK_ACCESS_FIELD]),
     /** LOGO-BUTTON: the sidebar logo's theme (`SEAM_BRAND.setting`, a top-level scalar field). */
     brandStyle: Object.freeze([SEAM_BRAND.setting]),
+    /** The task Sessions' own model, one nested path per field; absent follows main's model. */
+    taskModel: Object.freeze(Object.fromEntries(TASK_MODEL_SETTING.fields.map((field) => [field, Object.freeze([TASK_MODEL_SETTING.name, field])]))),
     /** The high-risk approval gate (asks/high-risk.js); absent reads its default (on). */
     highRiskNeedsUser: HIGH_RISK.setting,
     /** The queue's single delay setting, read live for each ordinary wake. */

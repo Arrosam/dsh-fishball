@@ -1,11 +1,14 @@
 /**
- * Task Sessions follow main's model (DESIGN §41.1, split task S07).
+ * The followers of one configured model (DESIGN §41.1, split task S07). The composition (main/index.js) makes one
+ * per role, each over its own source: Project Sessions follow this DSH's default model, as main does; task
+ * Sessions follow the owner's task-session model (`taskModel`), or that same default while it is unset. A change
+ * of one source therefore never reaches the other role.
  *
- * Main runs on one effective selection (manager/session.js `effectiveModel`: this DSH's current
- * default model, with an unsupported effort dropped). Every open task Session follows that same selection:
- * - before its first input: `follow` applies it in the task's role setup, before DSH publishes the
+ * The source's effective selection is manager/session.js `effectiveModelOf` (an unsupported effort dropped). Every
+ * open Session of the role ("task" below, a Project alike) runs on it:
+ * - before its first input: `follow` applies it in the role setup, before DSH publishes the
  *   Session and so before S04's brief is delivered;
- * - after a change of the DSH default (`changed`): a task that is idle gets it at once, which only records
+ * - after a change of the source (`changed`): a task that is idle gets it at once, which only records
  *   DSH's model selection and never wakes it; a task in a turn keeps the selection that turn started
  *   with and gets the new one once the turn has closed (its `turn/end`, however it ended), before its
  *   next turn's first request.
@@ -15,11 +18,15 @@
  * same turn (dsh-agent runtime types), so only `turn/end` proves no step of the turn is left.
  *
  * The selection is applied through the manager session's own `syncModel`, so a task selects only a
- * change, as main does. Nothing here is task configuration: tasks have no model setting of their own
- * (task book S07 §4), and a task never changes DSH's default model.
+ * change, as main does. One Session has no model setting of its own, and none changes DSH's default model.
+ *
+ * A model this DSH does not route is selected all the same. DSH has no way to hold a Session for its model: its
+ * session API refuses an owner's own send (`session/model-unavailable`), but input through the Agent (a brief, a
+ * wake) starts a turn, and that turn then ends in DSH's own model error. Selecting nothing would instead let the
+ * turn run on the model selected before, a silent fallback.
  */
 
-export const TASK_MODEL = Object.freeze({
+export const MODEL_FOLLOWER = Object.freeze({
   /** DSH's post-commit Session log feed (dsh-session), delivered to the Agent's own scope only. */
   sessionEvent: 'session/event',
   /** The durable event that closes a turn, whatever its outcome (dsh-agent-loop). */
@@ -29,22 +36,22 @@ export const TASK_MODEL = Object.freeze({
   /** The Agent status in which no turn runs (dsh-agent `AgentStatus`). */
   idle: 'idle',
   /** The effect that stops following an Agent when its scope is disposed. */
-  label: 'fishball-core: task model follower',
+  label: 'fishball-core: session model follower',
 })
 
 /**
  * @param {object} options
  * @param {() => Promise<{provider: string, model: string, reasoningEffort?: string}|undefined>} options.effective -
- *   the newest effective selection (the manager session's `effectiveModel`); never rejects.
+ *   the source's newest effective selection (the manager session's `effectiveModelOf`); never rejects.
  * @param {(live: object, selection: object|undefined) => void} options.sync - applies a selection to one Agent when
  *   it differs (the manager session's `syncModel`); never throws.
  * @returns {Readonly<{follow(agentCtx: object, live: object): Promise<void>, changed(): Promise<void>}>}
- *   - `follow`: in a task's role setup (agentCtx: its Agent scope): applies the effective selection and follows later
+ *   - `follow`: in a Session's role setup (agentCtx: its Agent scope): applies the effective selection and follows later
  *     changes until the scope is disposed. Throws what Cordis throws for a disposed scope.
- *   - `changed`: told after each change of DSH's default model; resolves once the open tasks that are idle have the
+ *   - `changed`: told after each change of the source; resolves once the open tasks that are idle have the
  *     new selection. Never rejects.
  */
-export function createTaskModels({ effective, sync }) {
+export function createModelFollowers({ effective, sync }) {
   /** Followed task Agents, each with the number of the last change it has applied. */
   const followers = new Map()
   /** Changes read so far; a change read later is newer. */
@@ -69,10 +76,10 @@ export function createTaskModels({ effective, sync }) {
   async function follow(agentCtx, live) {
     // A change read after this point is newer than the read below and is applied by `changed`.
     const follower = { applied: changes }
-    agentCtx.effect(() => () => { if (followed(live, follower)) followers.delete(live) }, TASK_MODEL.label)
+    agentCtx.effect(() => () => { if (followed(live, follower)) followers.delete(live) }, MODEL_FOLLOWER.label)
     followers.set(live, follower)
-    agentCtx.on(TASK_MODEL.sessionEvent, (session, event) => {
-      if (session !== live.session || event.type !== TASK_MODEL.turnEnd) return
+    agentCtx.on(MODEL_FOLLOWER.sessionEvent, (session, event) => {
+      if (session !== live.session || event.type !== MODEL_FOLLOWER.turnEnd) return
       // DSH refuses an append while it is still publishing one, so the selection is recorded in a
       // microtask: it runs before the loop resumes from the closed turn, so before the next turn's
       // first step reads the model (dsh-agent-loop: turn/end is appended synchronously before the
@@ -81,8 +88,8 @@ export function createTaskModels({ effective, sync }) {
     })
     // The Agent stays `running` for a moment after its turn/end, so a check that answers in that moment is skipped by
     // `changed`; the Agent turning idle catches it up. Idle means no turn runs, so no request of a turn can change.
-    agentCtx.on(TASK_MODEL.status, ({ status }) => {
-      if (status === TASK_MODEL.idle && followed(live, follower)) catchUp(live, follower)
+    agentCtx.on(MODEL_FOLLOWER.status, ({ status }) => {
+      if (status === MODEL_FOLLOWER.idle && followed(live, follower)) catchUp(live, follower)
     })
     const selection = await effective()
     if (followed(live, follower)) sync(live, selection)
@@ -93,12 +100,12 @@ export function createTaskModels({ effective, sync }) {
     if (followers.size === 0) return
     const change = ++changes
     const selection = await effective()
-    // Overlapping reads answer in read order (latestSelection), so an older change never replaces a newer one.
+    // Overlapping reads answer in read order (effectiveModelOf), so an older change never replaces a newer one.
     if (change > known.change) known = { change, selection }
     // Only Agents still followed now, after the catalog was read: a task disposed meanwhile is left alone. A task
     // that started a turn meanwhile keeps its selection until that turn ends.
     for (const [live, follower] of followers) {
-      if (live.status === TASK_MODEL.idle) catchUp(live, follower)
+      if (live.status === MODEL_FOLLOWER.idle) catchUp(live, follower)
     }
   }
 

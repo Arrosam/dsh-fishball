@@ -149,13 +149,19 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
 - **Connect**: browser OAuth through the connector's approval page. A loopback target may be plain
   http; any other target must be https. From a browser on another machine, Fishball's page must be
   served over https (callback `/api/fishball/connect/callback`), else `web-callback-insecure`.
-- **DSH default model** (provider, model, reasoning effort): Fishball has no model setting of its
-  own; the manager session, open task sessions and open Project sessions always follow this DSH's current default model
+- **DSH default model** (provider, model, reasoning effort): main has no model setting of its
+  own; the manager session and open Project sessions always follow, and open task sessions follow unless **Task session model** is set, this DSH's current default model
   (`agentDefaultModel`), synced on startup/restart and on every change (a busy session keeps its current turn and catches up after its turn ends; an unsupported effort falls back to the model's default). This card reads and edits
   DSH's own `agent-default-model` settings form, and Fishball follows the save through DSH's loader. The
   hosted instance's first-run onboarding wizard writes the same child-DSH default. The instance's
   model sync copies providers and model lists only and never sets the default; consultant, Watchdog
   and task-board model choices are independent.
+- **Task session model** (`taskModel.provider`, `.model`, `.reasoningEffort`): the model of Fishball's task
+  sessions only; main, Project sessions and workers never use it. Unset (**Follow main**), tasks run on main's
+  model and effort. With a model and no effort (**Model default**), or an effort the model does not support, the
+  model's own default effort is used. A save reaches idle tasks at once without waking them, a running task after
+  its turn, and a reopened task when it resumes. A chosen model that is unavailable is never replaced by main's:
+  task turns end in DSH's model error, and the card says so, until it is back, another is chosen or it is reset.
 - **Sidebar logo** (`brandStyle`): Fishball's fish or DeepSeek's whale in fishball-ui's sidebar brand
   row; absent or unknown reads as Fishball.
 - **Wake delay (seconds)** (`wake.quietWindowSeconds`, default 10, whole numbers 0–2,147,483):

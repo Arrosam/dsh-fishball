@@ -5,7 +5,7 @@
  *
  * The settings redesign (docs/design/settings-redesign, approved 2026-12-06; contracts in IMPLEMENTATION.md):
  * one page, the same in both hosts (Fishball → Settings → Fishball, and Plugins → fishball-core), as five tabs:
- * - General: the DSH default model and effort Fishball follows, the sidebar logo with its live preview, the identity (name, id);
+ * - General: the DSH default model and effort Fishball follows, the task sessions' own model, the sidebar logo with its live preview, the identity (name, id);
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
@@ -62,6 +62,8 @@ window.__ModuleLoader__.load({
         quickAccessUrl: Object.freeze(['quickAccessUrl']),
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
         brand: Object.freeze(['brandStyle']),
+        /** src/settings/constants.js `TASK_MODEL_SETTING`; its fields are `defaultModel.fields`' names. */
+        taskModel: Object.freeze(['taskModel']),
         wake: Object.freeze(['wake']),
         toolText: Object.freeze(['toolText']),
         noticeJournal: Object.freeze(['noticeJournal']),
@@ -400,7 +402,7 @@ window.__ModuleLoader__.load({
 
     // ---- General
 
-    /** DSH's saved default selection as the model control's value, or undefined when incomplete. */
+    /** A saved selection (DSH's default, the task-session model) as the model control's value, or undefined when incomplete. */
     function modelSelection(value) {
       const F = SHARED.defaultModel.fields
       if (!isObject(value) || typeof value[F.provider] !== 'string' || value[F.provider] === ''
@@ -409,18 +411,61 @@ window.__ModuleLoader__.load({
         ...(typeof value[F.reasoningEffort] === 'string' && value[F.reasoningEffort] !== '' ? { reasoningEffort: value[F.reasoningEffort] } : {}) }
     }
 
+    /** The form ops that save `selection` under `base`; undefined clears every field. */
+    const selectionOps = (base, selection) => Object.values(SHARED.defaultModel.fields).map((field) => op([...base, field], selection?.[field]))
+
     function ModelCard({ card }) {
       const { ctx, kit, t } = card
       const model = useConfigForm(ctx, kit, SHARED.defaultModel.namespace)
       const immediate = useImmediate({ kit, t, write: model.write })
-      const save = (selection) => {
-        const F = SHARED.defaultModel.fields
-        return immediate.save([op([F.provider], selection.provider), op([F.model], selection.model), op([F.reasoningEffort], selection.reasoningEffort)])
-      }
       const state = model.state ?? card.state
       return h(kit.Card, { k: 'fb.card.model', state, saved: immediate.saved },
         h(kit.ModelRows, { k: 'fb.model', effortKey: 'fb.effort', value: modelSelection(model.value), disabled: model.disabled || card.disabled,
-          onChange: (selection) => { if (selection !== undefined) void save(selection) } }),
+          onChange: (selection) => { if (selection !== undefined) void immediate.save(selectionOps([], selection)) } }),
+        immediate.error)
+    }
+
+    /**
+     * What `selection` runs as in DSH's catalog: its words, and whether the catalog lacks the model or its effort.
+     * The words follow core's rule (manager/session.js effectiveSelection): an unsupported effort is the model's default.
+     */
+    function effectiveView(kit, catalog, selection) {
+      const choice = kit.modelChoices(catalog.value).find((entry) => entry.value === kit.modelValue(selection))
+      const reasoning = choice?.reasoning
+      const effort = reasoning?.efforts.find((entry) => entry.id === selection.reasoningEffort)
+      const saved = selection.reasoningEffort
+      const known = catalog.status === kit.catalog.ready
+      return {
+        words: [choice?.label ?? selection.provider + ' / ' + selection.model,
+          effort?.name ?? (choice ? reasoning && kit.copy.word('modelDefault') : saved)].filter(Boolean).join(' · '),
+        unavailable: known && choice === undefined,
+        droppedEffort: choice !== undefined && saved !== undefined && effort === undefined ? saved : undefined,
+      }
+    }
+
+    /**
+     * The task sessions' own model: unset follows main (the DSH default). Below the rows, the model in use and where
+     * it comes from; a saved model or effort DSH does not offer is named here, never silently replaced.
+     */
+    function TaskModelCard({ card }) {
+      const { ctx, kit } = card
+      const main = useConfigForm(ctx, kit, SHARED.defaultModel.namespace)
+      const catalog = kit.useModelCatalog()
+      const immediate = useImmediate(card)
+      const own = modelSelection(at(card.value, SHARED.path.taskModel))
+      const inherited = own === undefined
+      const effective = own ?? modelSelection(main.value)
+      const view = effective && effectiveView(kit, catalog, effective)
+      const save = (selection) => void immediate.save(selectionOps(SHARED.path.taskModel, selection))
+      return h(kit.Card, { k: 'fb.card.taskModel', state: card.state, saved: immediate.saved, 'data-fishball-task-model': true },
+        h(kit.ModelRows, { k: 'fb.taskModel', effortKey: 'fb.taskEffort', value: own, disabled: card.disabled, unsetLabel: kit.copy.word('followMain'),
+          effortUnsetLabel: kit.copy.word('modelDefault'), groups: catalog.value?.groups ?? [], status: catalog.status, onChange: save }),
+        h(kit.Line, null,
+          h(kit.StateLine, { tone: view?.unavailable ? 'bad' : 'idle', 'data-fishball-task-model-effective': true }, kit.copy.word('modelInUse', { model: view?.words ?? kit.copy.word('notSet') })),
+          h(kit.KitTag, { tone: inherited ? 'plain' : 'accent', 'data-fishball-task-model-source': true }, kit.copy.word(inherited ? 'fromMain' : 'fromHere')),
+          inherited ? null : h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: card.disabled, onClick: () => save(undefined) }, kit.copy.word('resetToMain'))),
+        h(kit.FieldError, { text: !inherited && view.unavailable ? kit.copy.word('taskModelUnavailable') : null }),
+        h(kit.FieldError, { text: !inherited && view.droppedEffort !== undefined ? kit.copy.word('effortUnsupported', { effort: view.droppedEffort }) : null }),
         immediate.error)
     }
 
@@ -862,7 +907,7 @@ window.__ModuleLoader__.load({
         h(kit.FieldError, { text: refusal })) : null
       const S = PAGE.section
       const sections = [
-        { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
+        { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(TaskModelCard, { key: 'taskModel', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
         { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },

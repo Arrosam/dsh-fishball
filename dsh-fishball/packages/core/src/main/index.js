@@ -39,8 +39,9 @@
  * recovery) to register. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
  * target reconnects the parent; a change of this DSH's default model (`agentDefaultModel`, which
- * Fishball follows instead of keeping a model setting) is applied to the live manager and to every
- * open task Session after its current turn (S07, manager/task-model.js); a change of the quick access
+ * main follows instead of keeping a model setting) is applied to the live manager and to every open
+ * Project Session after its current turn (S07, manager/task-model.js); a change of the task-session
+ * model (`taskModel`, or that default while it is unset) likewise to every open task Session; a change of the quick access
  * URL is offered to every target, the parent included (targets/offer.js), and so is each change of
  * main's self-drawn icon the board sets (`mainIcon`, main-icon/index.js).
  */
@@ -82,8 +83,8 @@ import { createProjectBriefGate, PROJECT_BRIEF_GATE } from '../manager/project-b
 import { createProjectSessions, createProjectSessionResumer } from '../manager/project-session.js'
 import { createProjectHandoff } from '../manager/project-handoff.js'
 import { createProjectSessionsMember } from '../manager/project-sessions-member.js'
-import { createTaskModels } from '../manager/task-model.js'
-import { defaultModelOf } from '../model/selection.js'
+import { createModelFollowers } from '../manager/task-model.js'
+import { defaultModelOf, selectionOf } from '../model/selection.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
@@ -459,8 +460,12 @@ export async function apply(ctx, config) {
   // service's task setup with the id the board preset, then bound to its card through the board's port and given
   // its brief (task-handoff.js). Only the board reaches it (task-sessions-member.js).
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
-  // Its model follows main's effective selection from that setup on, before its first input (S07).
-  const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
+  // Its model follows the task-session model, or main's while that is unset, from that setup on, before its first
+  // input (S07). Projects always follow main's, so each role has its own followers over its own source.
+  const taskModel = () => selectionOf(settings('taskModel')) ?? defaultModelOf(ctx)
+  const followersOf = (source) => createModelFollowers({ effective: session.effectiveModelOf(source), sync: session.syncModel })
+  const taskModels = followersOf(taskModel)
+  const projectModels = followersOf(() => defaultModelOf(ctx))
   /** The live Agent of `taskId`'s committed task Session, or undefined when cold/unknown. */
   const liveTaskAgent = (taskId) => {
     const sessionId = taskPorts.port()?.taskSessionIdFor?.(taskId)
@@ -645,7 +650,7 @@ export async function apply(ctx, config) {
         projectBriefGate.watch(agentCtx, live)
         recipients.prepareProject(agentCtx, live)
         projectBriefGate.prepare(live)
-        await taskModels.follow(agentCtx, live)
+        await projectModels.follow(agentCtx, live)
       })()
       projectCompositions.set(live, work)
       work.catch(() => { if (projectCompositions.get(live) === work) projectCompositions.delete(live) })
@@ -807,9 +812,10 @@ export async function apply(ctx, config) {
     isCurrentWorkTurn: (...args) => targets?.isCurrentWorkTurn(...args),
     callTool: (source, toolName, args) => targets.callTool(source, toolName, args),
   })
-  // Whether the manager's current model reads images: the façade's image tools and an answer's images ask it.
-  const imagesSupported = async () => {
-    const selection = session.currentModel()
+  // Whether the asking Agent's current model reads images (a task may run on another model than main): the façade's
+  // image tools ask for the caller, an answer's images for the receiver. Main's model stands for an unknown Agent.
+  const imagesSupported = async ({ agent } = {}) => {
+    const selection = selectionOf(agent?.model?.current?.()) ?? session.currentModel()
     if (selection === undefined) return true
     // Read on use (MAIN.inject leaves `llm` out): a property read of a service the row does not inject throws.
     const info = await ctx.get(MAIN.llm)?.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
@@ -1279,7 +1285,7 @@ export async function apply(ctx, config) {
   ctx.provide(MAIN.service, instance)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
-  followSettings(ctx, { targets, session, taskModels, setting, clientId, warn })
+  followSettings(ctx, { targets, session, taskModel, taskModels, projectModels, setting, clientId, warn })
 
   // The instance must be discoverable for plugins to register. Publication to the driver is
   // separate: do not dispatch while the ledger, journal or legacy answer claims are restoring.
@@ -1472,7 +1478,7 @@ function idInForce(read, generated, logger) {
  * the local listener; each change is compared with the last value seen, so an unrelated save
  * changes nothing.
  */
-function followSettings(ctx, { targets, session, taskModels, setting, clientId, warn }) {
+function followSettings(ctx, { targets, session, taskModel, taskModels, projectModels, setting, clientId, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
@@ -1492,15 +1498,15 @@ function followSettings(ctx, { targets, session, taskModels, setting, clientId, 
   ctx.on(MAIN.event.settingsUpdated, changed)
   // The DSH default model can change on another row's fiber, so its own follower is global; an
   // unrelated volatile save compares equal and does nothing.
-  const modelKey = () => JSON.stringify(defaultModelOf(ctx))
-  let seenModel = modelKey()
+  // Tasks compare their own source: a default change behind a set task-session model is no change for them.
+  const defaultChanged = changeOf(() => JSON.stringify(defaultModelOf(ctx)))
+  const taskModelChanged = changeOf(() => JSON.stringify(taskModel()))
   const modelChanged = () => {
-    const nextModel = modelKey()
-    if (nextModel !== seenModel) {
-      seenModel = nextModel
-      void session.applyModel().catch(warn(MAIN.text.model))
-      void taskModels.changed().catch(warn(MAIN.text.model))
-    }
+    const applied = [
+      ...(defaultChanged() ? [session.applyModel(), projectModels.changed()] : []),
+      ...(taskModelChanged() ? [taskModels.changed()] : []),
+    ]
+    for (const apply of applied) void apply.catch(warn(MAIN.text.model))
   }
   // DSH updates the default model's volatile config references on the `agent-default-model` fiber
   // and emits `loader/volatile-update` filtered to that fiber; Fishball's own row must receive it
