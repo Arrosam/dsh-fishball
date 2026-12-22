@@ -33,6 +33,7 @@ export const DSH = Object.freeze({
   /** DSH's Settings window navigation slot and the label of Fishball's entry there. */
   settingsSection: 'settings.section',
   settingsLabel: 'Fishball',
+  models: 'remote.models',
   pluginManager: 'remote.pluginManager',
   focus: 'focus',
   /** The hosted child's row namespace: served only in an instance-run child (IMPLEMENTATION.md, Instance). */
@@ -118,6 +119,7 @@ export const CARD = Object.freeze({
 export const WORD = Object.freeze({
   saved: '✓ Saved', save: 'Save', discard: 'Discard', discardQ: 'Discard changes?',
   restartNeeded: 'Restart needed', restartFishball: 'Restart Fishball',
+  unavailable: 'Unavailable', modelDefault: 'This DSH\'s default model',
   builtIn: 'Built in', noTargets: 'No DSH targets',
   /** The Test's results (requirement C) as the page names them. */
   test: Object.freeze({ reachable: 'Reachable', unreachable: 'Not reachable', 'not-fishball': 'Not Fishball', 'blocks-framing': 'Blocks framing' }),
@@ -229,10 +231,16 @@ export const viewOf = (targetId, extra = {}) => Object.freeze({
 })
 export const parentView = () => viewOf(TARGET.parentId, { kind: TARGET.kind.parent, url: FIXTURE.parentUrl, name: FIXTURE.parentName, serverName: FIXTURE.parentName, removable: false, urlEditable: false, order: 0 })
 
-/** DSH's model catalog (remote.session.modelCatalog() value; test data). */
+/** DSH's legacy model catalog (remote.session.modelCatalog() value; test data). */
 export const CATALOG = Object.freeze({
   groups: Object.freeze([Object.freeze({ id: 'fbtest-p1', name: 'Fbtest Provider', models: Object.freeze([Object.freeze({ id: 'm-alpha', name: 'Fbtest Alpha' }), Object.freeze({ id: 'm-beta', name: 'Fbtest Beta' })]) })]),
 })
+/** Distinct DSH 0.3 model catalog (remote.models.catalog() value; test data), so oracles tell the two sources apart. */
+export const MODELS_CATALOG = Object.freeze({
+  groups: Object.freeze([Object.freeze({ id: 'fbtest-mg1', name: 'Fbtest Models Provider', models: Object.freeze([Object.freeze({ id: 'm-primary-a', name: 'Primary Model A' }), Object.freeze({ id: 'm-primary-b', name: 'Primary Model B' })]) })]),
+})
+/** An empty ready catalog value (ok with no groups): ready with only the unset option, never a fallback trigger. */
+export const EMPTY_CATALOG = Object.freeze({ groups: Object.freeze([]) })
 
 /** A token value made fresh per call, so no secret is a literal of this folder. */
 export const freshToken = () => 'fbtest-token-' + randomBytes(18).toString('base64url')

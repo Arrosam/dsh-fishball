@@ -5,7 +5,8 @@
  * - core's namespace (core: null serves nothing) and, for a hosted child, the instance's child-side row
  *   namespace (dsh-instance-child), listed in configForms.describe() as DSH 0.2.2-rc.3 lists namespaces
  *   (rows {ns, ...});
- * - remote.session.modelCatalog (CATALOG) and DSH's plugin manager (remote.pluginManager: listBundles,
+ * - the model catalog: legacy remote.session.modelCatalog (CATALOG) by default, or DSH 0.3's remote.models
+ *   (options.models) with optional remoteSession override (null: no remote.session service), and DSH's plugin manager (remote.pluginManager: listBundles,
  *   listPlugins, setBundleEnabled, setPluginEnabled; every call recorded in world.manager.calls);
  * - core's routes: the target list (world.targets: a list of views, or a function answering
  *   {status, json} or a promise of one), every target POST (world.answers[route](body), default {ok: true}),
@@ -93,13 +94,20 @@ function coreRoutes(world) {
  * One page world (not loaded yet).
  * @param options.core core's namespace value, or null for "not served" (default {}).
  * @param options.hosted serve the instance's child-side row (a hosted child) when true.
+ * @param options.models remote.models service face (undefined: not provided, as on older hosts).
+ * @param options.remoteSession remote.session face (default legacy modelCatalog serving CATALOG; null: not provided).
+ * @param options.services extra Cordis services by name (passed through to createWorld).
  * @param options.* anything createWorld takes (lang, navigation, …).
  */
-export function settingsWorld({ core = {}, hosted = false, ...options } = {}) {
+export function settingsWorld({
+  core = {}, hosted = false, models, services: extraServices = {},
+  remoteSession = { async modelCatalog() { return { ok: true, value: CATALOG } } },
+  ...options
+} = {}) {
   const world = createWorld({
     base: FIXTURE.base, modal: true, hostRefs: true, ...options, clients: [CORE_CLIENT],
-    remoteSession: { async modelCatalog() { return { ok: true, value: CATALOG } } },
-    services: { [DSH.pluginManager]: {} },
+    remoteSession,
+    services: { ...extraServices, ...(models === undefined ? {} : { [DSH.models]: models }), [DSH.pluginManager]: {} },
   })
   completeReact(world.React)
   world.manager = { bundles: [], plugins: [], calls: [] }
