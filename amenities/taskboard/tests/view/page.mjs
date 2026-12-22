@@ -163,10 +163,11 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     world: w, tree, all,
     text: (nodes = tree()) => nodes.map(textOf).join(' '),
     sheets: () => w.page.styleTexts(),
-    async deliver(view) {
+    /** One page-stream frame of `view`, naming `manager` as main (null: core does not know main yet). */
+    async deliver(view, { manager = FIXTURE.manager } = {}) {
       const live = subscribers.filter((s) => !s.gone && s.topic === TASKBOARD.topic)
       if (live.length === 0) throw new Error('the tab subscribed to no ' + PAGE_STREAM.client + ' topic ' + TASKBOARD.topic + '; topics: ' + JSON.stringify(subscribers.map((s) => s.topic)))
-      for (const s of live) s.sink.frame?.({ managerSessionId: FIXTURE.manager, board: view })
+      for (const s of live) s.sink.frame?.({ managerSessionId: manager, board: view })
       await page.settled()
       tab.view = view
       if (open !== null && !tab.opened && sessionId === FIXTURE.manager) { tab.opened = true; await tab.openProject(open) }
@@ -282,6 +283,17 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     lines: (role) => findAll(tree(), (n) => n.props?.role === role && textOf(n).trim() !== '').map((n) => textOf(n).trim()),
   }
   return tab
+}
+/** The board's entry in the conversation header of `sessionId`, mounted beside the tab in the same page. */
+export function mountHeader(tab, sessionId) {
+  const entry = tab.world.entries(TASKBOARD.headerSlot).find((e) => [e.options.id, e.options.key].includes(TASKBOARD.moduleId))
+  if (!entry) throw new Error('the task board registers no header entry: ' + JSON.stringify(tab.world.entries(TASKBOARD.headerSlot).map((e) => e.options)))
+  const key = TASKBOARD.headerSlot + ':' + sessionId
+  tab.world.shim.mount(key, () => tab.world.renderEntry(entry, { sessionId }))
+  return {
+    nodes: () => tab.world.shim.treeOf(key) ?? [],
+    async unmount() { tab.world.shim.unmountRoot(key); await tab.settle() },
+  }
 }
 export function layoutRoot(tab, width = BOUND.tabPx, origin = { left: 0, top: 0 }) {
   const [root, ...more] = tab.world.dom.hosted().filter((e) => e.getAttribute(HOOK.root) !== null)

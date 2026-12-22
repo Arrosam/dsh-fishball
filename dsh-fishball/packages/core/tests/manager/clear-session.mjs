@@ -388,6 +388,21 @@ function registerSessionClear() {
     assert.equal(heard.includes(oldId), false, 'the old id was announced again')
   })
 
+  test(name('CLR-ST-06', 'manager.onSessionChange', 'over the real session, a plugin\'s listeners hear each change of manager.sessionId() once, already answered: main\'s id once attached, then undefined and the new id of a clear; one that throws between them affects neither them nor the clear'), T, async (t) => {
+    const { w } = await clearWorld(t, {}, { service: true })
+    const manager = await publicManager(w, CLEAR.adapter)
+    const [before, after] = [[], []]
+    const hear = (heard) => manager.onSessionChange((id) => heard.push({ id, answered: manager.sessionId() }))
+    hear(before)
+    manager.onSessionChange(() => { throw failure(CLEAR.otherFailure) })
+    hear(after)
+    const { oldId } = await activated(w)
+    const newId = await w.service.clearSession()
+    assert.notEqual(newId, oldId)
+    const expected = [oldId, undefined, newId].map((id) => ({ id, answered: id }))
+    assert.deepEqual([before, after], [expected, expected])
+  })
+
   test(name('CLR-ST-07', 'after close', 'after close(), clear rejects with ManagerSessionError chat-unavailable; nothing is archived and chat.json is unchanged'), T, async (t) => {
     const { w, fake } = await clearWorld(t)
     await activated(w)
