@@ -48,12 +48,12 @@ test('the all-in-one client exposes Configure without loading or registering a n
     },
   }
   entry.factory(require).apply(ctx)
-  // The Adapter + Watchdog part starts once both the settings kit and the amenities chunk have loaded.
+  // The Adapter part starts once both the settings kit and the amenities chunk have loaded.
   await settleUntil(() => parts.length > 0)
 
   assert.ok(!chunks.includes(BUNDLE.shellChunk), 'the root client does not request the native shell chunk')
   assert.ok(plugins.includes(BUNDLE.amenitiesChunk), 'unrelated amenities still load')
-  assert.deepEqual(parts, [BUNDLE.name], 'the bundle starts its Adapter + Watchdog part under its own name')
+  assert.deepEqual(parts, [BUNDLE.name], 'the bundle starts its Adapter part under its own name')
   assert.deepEqual(registrations.filter(([name]) => name === BUNDLE.settingsSection), [])
   assert.deepEqual(registrations.filter(([name]) => name === BUNDLE.configure), [[BUNDLE.configure, BUNDLE.name]])
 })

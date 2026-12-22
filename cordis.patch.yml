@@ -11,19 +11,6 @@
     - id: dsh-connector-adapter
       name: 'dsh-connector-adapter'
       config: {}
-    - id: preset-watchdog
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: watchdog
-        name: Watchdog
-        description: Supervises a managed session for its manager (dsh-connector-watchdog).
-        order: 90
-        plugins:
-          - id: tool-registry-native
-            name: '@deepseek-ai/dsh-tool-registry-native'
-    - id: dsh-connector-watchdog
-      name: 'dsh-connector-watchdog'
-      config: {}
     - id: dsh-instance
       name: 'dsh-instance'
       config: {}

@@ -10,7 +10,6 @@ import { checkAmenity } from './amenity-boundaries.mjs';
 const LAYOUT = {
   heartbeat: ['amenities/heartbeat', 'fishball-heartbeat'],
   taskboard: ['amenities/taskboard', 'fishball-taskboard'],
-  watchdog: ['amenities/watchdog', 'dsh-connector-watchdog'],
   adapter: ['dsh-connector/packages/dsh-connector-adapter', 'dsh-connector-adapter'],
   core: ['dsh-fishball/packages/core', 'fishball-core'],
   fishballShared: ['dsh-fishball/packages/shared', 'fishball-shared'],
@@ -70,7 +69,7 @@ async function assertForbiddenEdge(root, directory, addEdge, removeEdge) {
 
 const ENVIRONMENTS = [
   [['heartbeat', 'taskboard'], 'core', 'fishballShared'],
-  [['watchdog', 'adapter'], 'connector', 'connectorShared'],
+  [['adapter'], 'connector', 'connectorShared'],
 ];
 
 for (const [owners, environment, shared] of ENVIRONMENTS) {
@@ -104,8 +103,9 @@ const MANIFEST_CASES = [
   ['taskboard', 'dependencies', 'heartbeat'],
   ['heartbeat', 'dependencies', 'taskboard'],
   ['taskboard', 'devDependencies', 'heartbeat'],
-  ['watchdog', 'peerDependencies', 'adapter'],
-  ['adapter', 'optionalDependencies', 'watchdog'],
+  // The connector side has one amenity since Watchdog was removed (PS1-ADVISOR): its edges cross the sides.
+  ['heartbeat', 'peerDependencies', 'adapter'],
+  ['adapter', 'optionalDependencies', 'heartbeat'],
   ['taskboard', 'bundledDependencies', 'heartbeat'],
   ['taskboard', 'bundleDependencies', 'heartbeat'],
   ['heartbeat', 'dependencies', 'taskboard', 'scoped'],
@@ -155,17 +155,17 @@ const SOURCE_CASES = [
   ['taskboard', 'sibling subpath re-export', (p) => `export * from '${p.heartbeat.name}/feature';\n`],
   ['heartbeat', 'scoped sibling import', (p) => staticImport(p.taskboard.name), { scoped: true }],
   ['heartbeat', 'scoped sibling subpath import', (p) => staticImport(`${p.taskboard.name}/feature`), { scoped: true }],
-  ['watchdog', 'dynamic import of adapter', (p) => `void import('${p.adapter.name}');\n`, { file: 'src/lazy.mjs' }],
-  ['adapter', 'require of watchdog', (p) => `require('${p.watchdog.name}');\n`, { file: 'src/load.cjs' }],
+  ['taskboard', 'dynamic import of adapter', (p) => `void import('${p.adapter.name}');\n`, { file: 'src/lazy.mjs' }],
+  ['adapter', 'require of heartbeat', (p) => `require('${p.heartbeat.name}');\n`, { file: 'src/load.cjs' }],
   ['taskboard', 'relative sibling entry import', () => staticImport('../../heartbeat/src/index.js')],
   ['taskboard', 'normalized relative import of a sibling’s private shared code',
     () => staticImport('./private/../../../heartbeat/src/private/shared.js')],
   ['taskboard', 'relative source import of its environment',
     () => staticImport('../../../dsh-fishball/packages/core/src/index.js')],
-  ['watchdog', 'relative adapter import across layout roots',
+  ['taskboard', 'relative adapter import across layout roots',
     () => staticImport('../../../dsh-connector/packages/dsh-connector-adapter/src/index.js')],
-  ['adapter', 'relative watchdog import across layout roots',
-    () => staticImport('../../../../amenities/watchdog/src/index.js')],
+  ['adapter', 'relative heartbeat import across layout roots',
+    () => staticImport('../../../../amenities/heartbeat/src/index.js')],
 ];
 
 for (const [owner, scenario, source, { file = FIXTURE.entry, scoped = false } = {}] of SOURCE_CASES) {

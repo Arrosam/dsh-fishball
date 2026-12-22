@@ -12,7 +12,7 @@ const FIXTURE = Object.freeze({
   prefix: '.pack-manifest-test-',
   component: path.relative(MONOREPO, COMPONENT),
   packages: Object.freeze([
-    CONNECTOR, 'dsh-connector-shared', 'dsh-connector-adapter', 'dsh-connector-watchdog',
+    CONNECTOR, 'dsh-connector-shared', 'dsh-connector-adapter',
   ]),
   /** The deleted umbrella (owner decision 2026-12-05): no tarball, and nothing to publish. */
   withdrawn: 'dsh-connector-amenities',

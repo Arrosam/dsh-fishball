@@ -1,20 +1,22 @@
-// The members' Configure pages (the settings redesign: the same staged cards as the connector page's Watchdog tab
-// and Advanced → Adapter). Techniques: a decision table of the served rows → the plugins.row.config entries
-// (either member alone, both, none; the connector row not needed), EP of the view (summary / page) and of the
+// The member's Configure page (the settings redesign: the same staged card as the connector page's Advanced →
+// Adapter). Techniques: a decision table of the served rows → the plugins.row.config entries (the adapter, the
+// removed dsh-connector-watchdog's row an older profile may still serve, both, none; the connector row not needed), EP of the view (summary / page) and of the
 // form state (read-only disables the card). Registered once per DSH version of the run.
 import assert from 'node:assert/strict'
 import { caseTest, forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { settingsWorld } from '../support/settings-world.mjs'
-import { PAGE, WORD } from '../support/settings-constants.mjs'
+import { PAGE, WORD, WORLD } from '../support/settings-constants.mjs'
 import { ROW, openConfigure } from './page.mjs'
 
-const CARDS = Object.freeze({ [ROW.watchdog]: [PAGE.card.watchdog, PAGE.card.wdlimits], [ROW.adapter]: [PAGE.card.adapter] })
+const CARDS = Object.freeze({ [ROW.adapter]: [PAGE.card.adapter] })
+const RETIRED = WORLD.ns.retiredWatchdog
 
 forEachVersion((sdk) => {
-  for (const served of [[], [ROW.adapter], [ROW.watchdog], [ROW.adapter, ROW.watchdog]]) {
-    caseTest(sdk, 'CFG-DT-01', served.join(' + ') || 'none', `members served: ${JSON.stringify(served)} (the connector row not) → Configure entries ${JSON.stringify(served.map(PAGE.rowKey))}`, async (t) => {
+  for (const served of [[], [ROW.adapter], [RETIRED], [ROW.adapter, RETIRED]]) {
+    const expected = served.filter((row) => row !== RETIRED).map(PAGE.rowKey)
+    caseTest(sdk, 'CFG-DT-01', served.join(' + ') || 'none', `rows served: ${JSON.stringify(served)} (the connector row not) → Configure entries ${JSON.stringify(expected)}`, async (t) => {
       const w = await settingsWorld(t, { sdk, connector: null, members: Object.fromEntries(served.map((row) => [row, {}])) })
-      assert.deepEqual(w.entries(PAGE.rowSlot).map((e) => e.options.key).sort(), served.map(PAGE.rowKey).sort())
+      assert.deepEqual(w.entries(PAGE.rowSlot).map((e) => e.options.key).sort(), expected.sort())
       assert.deepEqual(w.entries(PAGE.pluginSlot), [], 'a Plugins page entry without the connector row')
       assert.deepEqual(w.errors, [])
     })

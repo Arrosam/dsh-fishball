@@ -501,7 +501,7 @@ export function createSessionPort(ctx, options) {
      * turn-finished). The manager's stop is a stop of the whole tree (the user's decision of
      * 2026-11-21): the root's turn, every subagent and every background job of the tree
      * (tree-stop.js), so the session truly stands still, also when the root's own turn had already
-     * ended while its subagents ran. A plugin's stop (the watchdog's, dshConnectorSessions) keeps
+     * ended while its subagents ran. A plugin's stop (dshConnectorSessions.stop) keeps
      * DSH's Stop-button meaning: the root's running turn only. Given a non-empty `reason`, a plugin's
      * stop cancels with DSH's `hook` cause carrying it (PLUGIN_STOP), so the reported turn-finished
      * names the plugin's reason instead of the user. The manager's own `reason` is not recorded:
@@ -514,8 +514,8 @@ export function createSessionPort(ctx, options) {
       const { running } = await activityOf(sessionId)
       admit()
       // The manager's own stop reports no turn-finished (WAKE-REDUCE, the user's decision), also
-      // for a turn end held behind the tree it stops; a plugin's stop (the watchdog's,
-      // dshConnectorSessions) is not the manager's and is reported.
+      // for a turn end held behind the tree it stops; a plugin's stop
+      // (dshConnectorSessions.stop) is not the manager's and is reported.
       if (byManager) {
         stoppedByManager(sessionId)
         stopTree(ctx, sessionId, logger, stoppedByManager)

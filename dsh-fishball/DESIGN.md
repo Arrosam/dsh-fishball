@@ -726,6 +726,18 @@ The staging implementation superseded §31's manager-only board and the 2026-11-
 | Hosted child | dsh-instance treats `fishball-consultant` as a retired library, as fishball-board (§28, `PLACEMENT.checkout.retiredLibraries`): the next start drops its declaration, unlinks a managed live link and deletes its owned copies under `vendor/` and `node_modules/`. No user action. |
 | Running state | None to migrate: each consultation's subagent was disposed of before `consultant_ask` returned, and nothing was kept between asks. |
 
+## Watchdog: removed (2026-12-22)
+
+**Why.** The owner decided (2026-12-21/22, approved PS1-ADVISOR report, §7) that the session hierarchy (§42.11) replaces the separate Watchdog. Supervision is done by that hierarchy: a task's own session supervises its workers (it starts and directs them and answers their requests), and a Project supervises its tasks through their reports, status, requests and run events, never by reading transcripts. The former design is [watchdog-project-notes.md](<../dsh-connector/docs/watchdog-project-notes.md>) (history) and git history before this change.
+
+| Point | Decision |
+|---|---|
+| Removed | The package `dsh-connector-watchdog` (`amenities/watchdog`) with its judge side sessions, patrol, drift event and permission delegate; the connector's dependency on and bundling of it; the rows `preset-watchdog` and `dsh-connector-watchdog` in the connector's and the root bundle's patches; its `session_start` shadow (`superviseAllStarts`) and the tools `watchdog_session_start`, `watchdog_brief`, `_refine`, `_pause`, `_resume`; its settings, the connector page's Watchdog tab and cards, the hosted onboarding wizard's Watchdog step; core's `WATCHDOG` contract, `TASK_START.tools.watchdogSessionStart`, the drift wake class and the persona lines about Watchdog supervision; the integration package `connector-watchdog` and its release, publish, package-icon, boundary and lab entries. |
+| Kept (generic) | The connector's `dshConnectorSessions` (permission delegates, bounded reads, Stop with a reason, `start` with `afterManaged`) and `dshConnectorToolOverrides` v2 (name shadowing, the Tool overrides tab), with K1's `delegate` offer field and `settlement {by: delegate}`: published host-service APIs that any plugin may use. No bundled plugin uses them now; removing them is an owner decision. Native session management, approvals, offer revisions, settlement and dedupe are unchanged. |
+| Old saved settings | A profile patch row that still names `dsh-connector-watchdog` or `preset-watchdog` makes DSH warn "patch: entry … not found" and skip it (cordis-plugin-include), so the connector and the bundle still boot. A served row of a still installed old Watchdog gets no Configure page and no card (CFG-DT-01). |
+| Old standalone install | A `dsh-connector-watchdog` the owner added as its own bundle keeps loading against the kept generic services until removed (`dsh plugin --profile <profile> remove dsh-connector-watchdog`); its contributed tools are no longer guarded or named by core, and its drift event is an unlisted contributed type (it wakes). Unsupported. |
+| Shared library | `dsh-connector-shared/live-settings` now has one DSH-side user, dsh-connector-adapter: kept in place, against R-ARCH-08 rule (5), as `redact` and `request-host` are (§21 "R-ARCH-08 users"): **open question for the owner**. |
+
 ## 36. Hosts bundle their amenities; the umbrellas are deleted (2026-12-05)
 
 **Why.** The owner decided that every package stays its own npm package, but installing the connector
@@ -736,7 +748,7 @@ are deleted. Plan and migration: [packaging-bundle](<../docs/design/packaging-bu
 | Point | Decision |
 |---|---|
 | Fishball side | `fishball-core` lists `fishball-heartbeat` and `fishball-taskboard` in `dependencies` and `bundleDependencies` (fishball-consultant until its removal on 2026-12-22); its patch inserts their rows with unchanged ids, so saved settings carry over. Each member keeps its own patch for a standalone install. No member imports core and core's code imports none of them. |
-| Connector side | `dsh-agent-connector` depends on and bundles `dsh-connector-adapter` and `dsh-connector-watchdog`, inserts their rows (plus `preset-watchdog`) and carries their settings pages (`client.amenities.js`). The root `dsh-fishball-bundle` depends on `dsh-agent-connector` and `dsh-instance` only. |
+| Connector side | `dsh-agent-connector` depends on and bundles `dsh-connector-adapter` (dsh-connector-watchdog and its `preset-watchdog` row until their removal on 2026-12-22), inserts its row and carries its settings page (`client.amenities.js`). The root `dsh-fishball-bundle` depends on `dsh-agent-connector` and `dsh-instance` only. |
 | Settings pages | fishball-heartbeat has its own `client.js`, registered for both origins: installed alone or through fishball-core. |
 | Hosted child | dsh-instance places `fishball-core` alone and withdraws an older `fishball-amenities` from an existing child before installing (no user action). |
 | Standalone migration | Remove `dsh-connector-amenities` / `fishball-amenities` **before** upgrading: two bundles inserting one row id stop DSH's boot. |
@@ -756,7 +768,7 @@ Fishball at the owner's own public address.
 | Exposed URL | Superseded by §38: merged into the Quick access URL. `remotePageUrl` removed. |
 | Fishball port | A DSH-level setting the instance owns (owner, 2026-12-06): dsh-instance's `childPort` (1–65535, empty = automatic), set on the instance's settings page; read at each launch and probed; a busy one fails the start with `CHILD_PORT_BUSY` on that page instead of moving to another port (Decision 1, revised by the owner on 2026-12-08 after security finding I-01: a tunnel aimed at the fixed port, and the framed Quick access URL with any `?token=`, would otherwise reach whatever process holds it; it used to fall back to an automatic port with a warning). Fishball's own settings do not show it: Fishball is a complete DSH that the instance manages. |
 | Hosted permissions | Only a fixed loopback port and the Quick access URL host on the /api fence; sign-in, debugger-flag removal and plugin operations from the main DSH are unchanged ([instance README](<../dsh-fishball-instance/packages/dsh-instance/README.md>)). |
-| Connector | Tabs Access tokens, Sidebar (show, display name, Override URL, order), Watchdog, Tool overrides, Advanced, About, on the Plugins page and as a "Fishball connector" Settings section. |
+| Connector | Tabs Access tokens, Sidebar (show, display name, Override URL, order), Tool overrides, Advanced, About (the Watchdog tab left with Watchdog, 2026-12-22), on the Plugins page and as a "Fishball connector" Settings section. |
 
 ## 38. Single sidebar URL (2026-12-07)
 

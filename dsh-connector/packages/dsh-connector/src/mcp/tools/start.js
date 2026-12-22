@@ -4,7 +4,7 @@
  * The order is the port's (domain/session-port.js `start`): create → title → model → `onCreated`
  * → first message. `onCreated` makes the caller the session's manager (R-ROUTE-01) and then runs
  * the plugin's own `afterManaged(sessionId, managed)`, both before the first message is sent. So a
- * plugin that claims the session there (Watchdog's brief) holds it before the session's first turn
+ * plugin that claims the session there (as the removed Watchdog's brief did) holds it before the session's first turn
  * can ask for anything (the user, 2026-11-21: close the gap when the session is created).
  */
 import { REFUSAL } from '../../../mcp-schema/index.js'

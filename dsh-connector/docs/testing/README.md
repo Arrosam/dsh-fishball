@@ -80,6 +80,6 @@ for changed case titles and accepts an optional `--map <file>` for additional ma
 A baseline behaviour that is neither run nor mapped (renamed or withdrawn, with a reason)
 fails the check.
 
-Use inventory package names (for example `dsh-connector,dsh-connector-ui`). Pass both the
-Watchdog package and connector–Watchdog integration names files when checking
-`dsh-connector-watchdog`, since its live cases moved to the integration package.
+Use inventory package names (for example `dsh-connector,dsh-connector-ui`). The baseline's
+`dsh-connector-watchdog` rows stay as history: that package and its integration package were removed
+(owner decision, PS1-ADVISOR), so nothing checks them any more.

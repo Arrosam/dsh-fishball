@@ -77,7 +77,7 @@ export function registerBatchEventCases() {
     assert.deepEqual(wake.class, { wake: 'wake', silent: 'silent' })
     assert.equal(wake.defaults.quietWindowSeconds, R.quietWindowSeconds)
     assert.equal(wake.defaults.maxBatch, R.maxBatch)
-    for (const type of [...R.wake, R.drift]) assert.equal(wake.defaults.classes[type], wake.class.wake, type)
+    for (const type of R.wake) assert.equal(wake.defaults.classes[type], wake.class.wake, type)
     for (const type of R.silent) assert.equal(wake.defaults.classes[type], wake.class.silent, type)
   })
   row(ID.defaults, 'no batching option', 'createEvents without batching uses the defaults: one message is not delivered at 10 s − 1 ms, and is at 10 s', async (t) => {

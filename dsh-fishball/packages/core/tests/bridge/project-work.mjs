@@ -78,7 +78,7 @@ const SESSIONS = Object.freeze([
 const OWN_LISTED = (taskId) => SESSIONS.filter((s) => s.owner === taskId).map((s) => s.sessionId)
 
 /**
- * One world: a fake link listing `tools` (every connector tool and Watchdog's start by default), a fake port whose
+ * One world: a fake link listing `tools` (every connector tool by default), a fake port whose
  * taskProjectId answers from `projects`, and the façade with the task policy over the port. `order` records every
  * port call and link call in the order they happen. 'policy': 'port' | 'empty' (port() gives none) | 'throws' | 'none'.
  */

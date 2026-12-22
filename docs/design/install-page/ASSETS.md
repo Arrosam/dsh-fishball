@@ -42,11 +42,11 @@ are lab names (`laptop`, `build-server`); every URL in an image is loopback. No 
 
 | File | Purpose |
 | --- | --- |
-| [`dsh-connector/packages/dsh-connector/screenshots.json`](../../../dsh-connector/packages/dsh-connector/screenshots.json) | Catalog screenshot list, 6 entries inside the package folder |
+| [`dsh-connector/packages/dsh-connector/screenshots.json`](../../../dsh-connector/packages/dsh-connector/screenshots.json) | Catalog screenshot list, 5 entries inside the package folder (C4 removed with Watchdog) |
 | [`…/dsh-connector/assets/screenshots/c1-phone-pairing.png`](../../../dsh-connector/packages/dsh-connector/assets/screenshots/c1-phone-pairing.png) | C1: **New token → Connect a phone: Tunnel** with the QR; QR, token and tunnel hostname blurred in the page before capture. The throwaway token was switched off and deleted right after, and the lab tunnel stopped |
 | [`…/dsh-connector/assets/screenshots/c2-tokens.png`](../../../dsh-connector/packages/dsh-connector/assets/screenshots/c2-tokens.png) | C2: Access tokens with three agents (Fishball (hosted), Claude Code, Phone), values never shown |
 | [`…/dsh-connector/assets/screenshots/c3-hand-over.png`](../../../dsh-connector/packages/dsh-connector/assets/screenshots/c3-hand-over.png) | C3: the header **Handover to…** menu listing Fishball (online) and Claude Code; a second session is marked managed |
-| [`…/dsh-connector/assets/screenshots/c4-watchdog.png`](../../../dsh-connector/packages/dsh-connector/assets/screenshots/c4-watchdog.png) | C4: Watchdog: judge model chosen, **Supervise new sessions** on, patrol limits |
+| ~~`c4-watchdog.png`~~ | Removed with `dsh-connector-watchdog` (the owner, 2026-12-22, PS1-ADVISOR). The A6 packages image (`src/a6-packages.html`) still draws Watchdog and needs a re-render. |
 | [`…/dsh-connector/assets/screenshots/c5-approval-page.png`](../../../dsh-connector/packages/dsh-connector/assets/screenshots/c5-approval-page.png) | C5: the OAuth approval page on the lab port asking for a token for "Claude Code (unverified)"; nothing typed |
 | [`…/dsh-connector/assets/screenshots/c6-external-agent.png`](../../../dsh-connector/packages/dsh-connector/assets/screenshots/c6-external-agent.png) | C6: terminal view of a real run of a small MCP client as agent "Claude Code": tools, start a session, list, read the result |
 | [`…/dsh-connector/assets/connector-icon-256.png`](../../../dsh-connector/packages/dsh-connector/assets/connector-icon-256.png) | 256 x 256 icon: fish with a teal wrench badge |

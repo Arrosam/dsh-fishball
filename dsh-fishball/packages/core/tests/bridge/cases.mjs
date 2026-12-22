@@ -280,9 +280,8 @@ export function registerFacadeCases() {
   // while every other listed tool stays offered as listed. The start's offered schema (listed + taskId required + stepId
   // optional) is shown where a start is offered, on a task scope's mount (required-task-start.mjs R8).
   caseTest('TASKSTART-BRIDGE F-FACADE EP', 'main offers no start (real DSH)', `${START_TOOLS.join(' and ')} are not offered to main's model (C1); every other listed tool is, exactly as listed`, async (t) => {
-    const watchdogStart = toolNamed(TASK_START.tools.watchdogSessionStart)
-    const tools = listed(FIXTURE.remote, [watchdogStart])
-    assert.ok(START_TOOLS.every((name) => tools.some((tool) => tool.name === name)), 'harness: the target lists both starts')
+    const tools = listed(FIXTURE.remote)
+    assert.ok(START_TOOLS.every((name) => tools.some((tool) => tool.name === name)), 'harness: the target lists the start')
     const w = await AgentFacadeWorld.open(t, { tools })
     const offered = await w.offered()
     assertOffersEvery(offered, tools)

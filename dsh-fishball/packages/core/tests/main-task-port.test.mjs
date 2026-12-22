@@ -2,7 +2,7 @@
  * Required task start, the main row half (src/main/index.js): core holds one task port, registered through
  * `fishballInstance.taskPort.register(port)`, and every target's start tools ask that holder on each call
  * (`bridgeOptions.taskStart`). Requirements (the user, 2026-12-16):
- *   M1 no port held: `session_start` and `dsh-connector-watchdog.watchdog_session_start` are refused
+ *   M1 no port held: `session_start` (the one guarded start since Watchdog's removal, PS1-ADVISOR) is refused
  *      `board-not-loaded` and call nothing (no connector start, no cleanup);
  *   M2 a port held: `check` runs, then the start reaches the connector, then `attach`, for each start tool;
  *   M3 `register` returns a function that withdraws the port. A second `register` while one is held throws a

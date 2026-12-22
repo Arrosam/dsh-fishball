@@ -11,11 +11,11 @@ import path from 'node:path'
 // SEAM_TARGETS) still loads the in-process RFIX rows; only the Connect rows read these routes.
 import * as SEAM from 'fishball-shared/ui-seam'
 import { FAKE, FAKE_MODELS } from 'fishball-test-helpers/fake-llm'
-// A namespace import for the same reason (WATCHDOG is newer than the R-FIX-CORE fixes): the RFIX
+// A namespace import for the same reason (some contract values are newer than the R-FIX-CORE fixes): the RFIX
 // regression rows must load on their base commits; rows needing a missing value fail on their own.
 import * as CONTRACTS from '../../contracts/constants.js'
 
-export const { CONNECT, FISHBALL_MODEL, MCP, WATCHDOG } = CONTRACTS
+export const { CONNECT, FISHBALL_MODEL, MCP } = CONTRACTS
 
 /** fishball-core's own folder (this file is packages/<core>/tests/manager/). */
 export const CORE_DIR = path.join(import.meta.dirname, '..', '..')
@@ -134,36 +134,6 @@ export const PERSONA_FIX = Object.freeze({
 })
 
 /**
- * WD-PERSONA rows (the user's decision, 2026-11-22): when a DSH offers Watchdog (the
- * dsh-connector-watchdog amenity's tools), a session Fishball wants supervised is started with
- * Watchdog's watchdog_session_start instead of the connector's session_start, with purpose and
- * approvable scope; Watchdog supervises the session
- * from its first request; watchdog_brief only covers what a running session asks after the brief.
- * The words come from that decision; the patterns only find them in prose.
- */
-export const PERSONA_WATCHDOG = Object.freeze({
-  /** The contract's tool table as the requirement names it: exactly these two tools. */
-  tools: Object.freeze({ sessionStart: 'watchdog_session_start', brief: 'watchdog_brief' }),
-  watchdog: /\bWatchdog\b/,
-  /** "when/if/where a DSH offers (has, provides, lists) Watchdog", or "Watchdog is offered/available". */
-  conditional: /\b(?:when|if|where|whenever)\b[^.:;]{0,80}\b(?:offers?|has|provides?|lists?|exposes?)\b[^.:;]{0,40}\bWatchdog\b|\bWatchdog\b[^.:;]{0,40}\bis (?:offered|available|present|listed)\b/i,
-  insteadOf: /\binstead of\b|\brather than\b|\bin place of\b|\bnot\b/i,
-
-  purpose: /\bpurpose\b/i,
-  approvableScope: /\bapprovable scope\b|\bscope\b[^.]{0,40}\bapprov/i,
-  supervises: /\bsupervis/i,
-  firstRequest: /\bfirst (?:permission )?request\b/i,
-  only: /\bonly\b/i,
-  afterBrief: /\bafter\b|\b(?:subsequent|later|future)\b/i,
-  running: /\brunning\b/i,
-  /** The connector tool Watchdog's start replaces (K1's name). */
-  connectorStart: 'session_start',
-  /** A sentence that would forbid session_start outright, or make Watchdog's start unconditional. */
-  forbidsStart: (start, watchdogStart) => new RegExp(`\\b(?:never|do not|don't|must not)\\b[^.]{0,40}\\b(?:use|call)\\b[^.]{0,20}\\b${start}\\b|\\balways\\b[^.]{0,40}\\b${watchdogStart}\\b`, 'i'),
-
-})
-
-/**
  * MGR-QMULTI rows (the lead's requirements R1–R4, 2026-12-01, fix-ask-user-multiselect): the words of the ask_user
  * description and the multiSelect problem, and fixture questions.
  */
@@ -232,7 +202,7 @@ export const PERSONA_RELAY = Object.freeze({
   owner: Object.freeze([/\bowner\b/i, /\bFishball\b/, /\bask_user\b/, /\bcard\b/i]),
 })
 
-/** Markdown markers for the Watchdog line's style check. */
+/** Markdown markers for a persona line's style check. */
 export const PERSONA_BOLD = Object.freeze({
   lineBreak: '\n', carriageReturn: '\r', marker: '**',
   chinesePunct: Object.freeze(['，', '。', '！', '？', '；', '：', '、', '）', '」', '”', '…', '—', '（', '【', '》']),

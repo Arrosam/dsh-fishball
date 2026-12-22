@@ -129,7 +129,7 @@ export const CODE = Object.freeze({
  * contract's values are read from `TASK_START`; what is left here is the façade's own:
  * - `tools`: the guarded start tools, as the link lists them;
  * - `startedSession`: the field of a start's answer that holds the new session's id (the connector's start.js
- *   `{ok: true, sessionId, …}`; Watchdog's start answers the same plus `supervised`);
+ *   `{ok: true, sessionId, …}`);
  * - `schema`: the start's own arguments as `tools` are offered to the model (contracts `TaskStartArgs`): `taskId` a
  *   required string, `stepId` an optional one. They are added to the listed schema of `tools` only, and stripped
  *   again before the connector call, which never sees them;

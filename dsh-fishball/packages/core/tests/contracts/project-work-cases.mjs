@@ -17,7 +17,7 @@ const PW = Object.freeze({
   tools: Object.freeze(['session_stop', 'session_release', 'sessions_list']),
   /** The requirement's "nothing else from the target": answers, prompts, grants, workspace creation, inbox and pairing. */
   withheld: Object.freeze([
-    'session_start', 'dsh-connector-watchdog.watchdog_session_start', 'session_message', 'session_redirect', 'session_read',
+    'session_start', 'session_message', 'session_redirect', 'session_read',
     'workspaces_list', 'models_list', 'presets_list',
     'approval_answer', 'question_answer', 'approvals_list', 'prompts_list', 'prompt_answer', 'grants_list', 'grant_revoke',
     'workspace_create', 'inbox_poll', 'inbox_ack', 'pair', 'attachment_put', 'attachment_read', 'set_name', 'set_access_url',

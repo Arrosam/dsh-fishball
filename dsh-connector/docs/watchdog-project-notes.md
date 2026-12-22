@@ -1,5 +1,12 @@
 # dsh-fishball-watchdog: handoff notes for a separate future project
 
+> **Removed (owner decision, PS1-ADVISOR, 2026-12-21/22).** `dsh-connector-watchdog` and its
+> `preset-watchdog` row are gone from this repository; these notes are kept as history only.
+> Supervision is done by Fishball's session hierarchy: a Task session supervises its own workers, and
+> a Project supervises its Tasks through their reports and run events, never their transcripts. The
+> connector's generic `dshConnectorSessions` (delegates, Stop, start) and `dshConnectorToolOverrides`
+> services stay, with no bundled consumer.
+
 > **Status (2026-11-21; packaging as of 2026-12-08):** implemented as its own package,
 > `dsh-connector-watchdog` (`amenities/watchdog/`). `dsh-agent-connector` depends on and bundles it
 > and inserts its rows (`preset-watchdog`, `dsh-connector-watchdog`), so installing the connector

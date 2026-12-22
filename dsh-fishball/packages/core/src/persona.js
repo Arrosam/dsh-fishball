@@ -1,6 +1,6 @@
 /** Fishball's role personas: main (the owner's coordinator), task (one card's own session) and project (one Project's manager session). Tool names are base names; target names are resolved at runtime. */
 import { RECOMMENDED_PLUGINS } from 'fishball-shared/recommended'
-import { APPROVAL, MCP, PROJECT_SESSION, TARGETS, TASK_START, WATCHDOG } from '../contracts/constants.js'
+import { APPROVAL, MCP, PROJECT_SESSION, TARGETS, TASK_START } from '../contracts/constants.js'
 import { ASK_TOOL, QUESTION_CARD } from './asks/constants.js'
 import { BOARD_HOOK, BOARD_TOOL as BOARD } from './board-tools.js'
 import { FACADE } from './bridge/constants.js'

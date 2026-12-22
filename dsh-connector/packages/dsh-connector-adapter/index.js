@@ -11,7 +11,7 @@
  * It depends on no other DSH-side plugin and on nothing of the Fishball side (design §1.0): its
  * OAuth browser client is its own src/oauth-client.js (moved out of dsh-connector-shared by C-WIRE-2:
  * R-ARCH-08 strict, the adapter is its only DSH-side user). From dsh-connector-shared it uses only
- * ./live-settings, which dsh-connector-watchdog uses too.
+ * ./live-settings (its other user, dsh-connector-watchdog, was removed by the owner, PS1-ADVISOR).
  */
 import * as defaultSdk from '@modelcontextprotocol/client'
 import * as defaultMcpClient from '@deepseek-ai/dsh-mcp-client'

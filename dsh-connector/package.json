@@ -1,13 +1,12 @@
 {
   "name": "dsh-connector-monorepo",
   "private": true,
-  "description": "DSH Connector for DeepSeek Harness: dsh-agent-connector (connector + UI components), the amenities dsh-connector-adapter and dsh-connector-watchdog (each its own package, installed with the connector), and dsh-connector-shared.",
+  "description": "DSH Connector for DeepSeek Harness: dsh-agent-connector (connector + UI components), the amenity dsh-connector-adapter (its own package, installed with the connector), and dsh-connector-shared.",
   "license": "MIT",
   "type": "module",
   "workspaces": [
     "packages/dsh-connector",
     "packages/dsh-connector-adapter",
-    "../amenities/watchdog",
     "packages/dsh-connector-shared",
     "packages/dsh-connector-test-helpers",
     "../test-support",

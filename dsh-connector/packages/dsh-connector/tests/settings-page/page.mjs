@@ -1,12 +1,12 @@
 /**
  * The settings-page area's openers over the shared world (../support/settings-world.mjs): the world with the
- * connector's namespace served (and both members, so every tab has its cards), and the page opened in either host.
+ * connector's namespace served (and its member, so every tab has its cards), and the page opened in either host.
  */
 import { settingsWorld } from '../support/settings-world.mjs'
 import { PAGE, WORLD } from '../support/settings-constants.mjs'
 
-/** The world (options as settingsWorld's), the connector row and both members served. */
-export const pageWorld = (t, sdk, options = {}) => settingsWorld(t, { sdk, members: { [WORLD.ns.adapter]: {}, [WORLD.ns.watchdog]: {} }, ...options })
+/** The world (options as settingsWorld's), the connector row and its member served. */
+export const pageWorld = (t, sdk, options = {}) => settingsWorld(t, { sdk, members: { [WORLD.ns.adapter]: {} }, ...options })
 
 /** Opens the page on the Plugins page (view page) at `tab`; answers {w, v}. */
 export async function openPlugin(t, sdk, { tab, ...options } = {}) {

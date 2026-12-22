@@ -57,7 +57,8 @@ export const TASK_START_RULE = Object.freeze({
   skillFile: path.join(PACKAGE_DIR, 'src', 'skills', 'fishball-task-dispatch', 'SKILL.md'),
   /** The skill's sections start at a level-2 heading. */
   sectionBreak: '\n## ',
-  startTools: Object.freeze(['session_start', 'watchdog_session_start']),
+  /** Watchdog's start left with dsh-connector-watchdog (owner decision, PS1-ADVISOR): session_start alone. */
+  startTools: Object.freeze(['session_start']),
   /**
    * PS1-WORKER C6 (the approved model, 2026-12-22): only a task's own Session starts work sessions, so the start rule is
    * the Task persona's; main's and the Project persona state no part of it. The skill, for the Task, names only

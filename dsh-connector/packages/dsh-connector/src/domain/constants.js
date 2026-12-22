@@ -36,8 +36,8 @@ export const TREE_STOP = Object.freeze({
 })
 
 /**
- * A plugin's Stop with a reason (`dshConnectorSessions.stop`, e.g. Watchdog's drift stop; the user,
- * 2026-11-21: "Watchdog's stop must be distinguishable"). DSH's own cancel (sessionController.cancel,
+ * A plugin's Stop with a reason (`dshConnectorSessions.stop`; the user,
+ * 2026-11-21, for the since removed Watchdog: "Watchdog's stop must be distinguishable"). DSH's own cancel (sessionController.cancel,
  * the Stop button) always records `{kind: 'user'}` (dsh-api-session-controller commands.ts), so the
  * turn-finished read "cancelled (user)". DSH's AgentCancelCause has a `hook` kind with a reason for a
  * plugin's own cancel (dsh-session types.ts; dsh-deepseek-account uses it), which `turn/end` records

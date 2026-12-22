@@ -7,13 +7,13 @@
  * - WD-PERSONA re-based by the approved PS1-WORKER model (2026-12-22): only a task's own Session starts and directs work
  *   sessions. The start guidance (workspace placement, models, preset, start rule) is the Task persona's
  *   (TASK_PERSONA_ROLE); main's and the Project persona hold none of it and never tell their role to start, message or
- *   redirect a worker (C6: PS1W-PERSONA rows). Watchdog mentions are not judged here (removed on another branch);
+ *   redirect a worker (C6: PS1W-PERSONA rows).
  * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's
  *   default; in the Task persona since PS1-WORKER.
  * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decisions
  *   (the owner, 2026-12-22, PS1-ADVISOR, the Consultant removed): engineering decision-type questions are aligned with
  *   the responsible Task, the task session that owns the work; business decisions go to the owner with a Fishball card.
- * The words come from those decisions; the patterns only find them in prose. EP over each rule; DT Watchdog offered / not.
+ * The words come from those decisions; the patterns only find them in prose. EP over each rule.
  */
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
