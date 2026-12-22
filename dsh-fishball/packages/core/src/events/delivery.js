@@ -476,7 +476,8 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
      * could not be read can be). Resolves once tried; never rejects.
      */
     async republish() {
-      if (!closed && unpublished.length > 0) await flush([])
+      // Also with none waiting now: a flush under way may put one back after this call (flushes run one at a time).
+      if (!closed) await flush([])
     },
     /**
      * @param {readonly object[]} refs - the items' `payloadRef`s.

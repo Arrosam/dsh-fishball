@@ -72,6 +72,17 @@ export async function lanesWorld(label, { profileConfig } = {}) {
     if (from === w.fake) Object.assign(w, { fake, x: now })
     return { fake, view: now }
   }
+  /** The owner removes `view`'s DSH in the settings and adds the same one again: a new target id. Answers {fake, view}; kept as w.fake / w.x too. */
+  w.readd = async (from = w.fake, view = w.x) => {
+    const removed = await h.call('targetAction', { op: 'remove', args: [view.targetId, { confirmed: true }] })
+    assert.equal(removed?.ok, true, 'harness: removed: ' + json(removed))
+    const again = await w.target(from.label.split('-').at(-1))
+    for (const id of from.box.workers) again.fake.box.workers.add(id)
+    again.fake.box.sequence = 2_000
+    assert.notEqual(again.view.targetId, view.targetId, 'harness: a new target id')
+    if (from === w.fake) Object.assign(w, { fake: again.fake, x: again.view })
+    return again
+  }
   /** The host closed and booted again on the same home, the board as it was; `whileDown` runs in between. */
   w.restart = async (whileDown) => {
     const held = await h.call('ps1wDump')

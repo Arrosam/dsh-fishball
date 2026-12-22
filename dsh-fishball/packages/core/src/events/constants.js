@@ -46,6 +46,19 @@ export const RETIRED_EPOCH = Object.freeze({
   note: 'Fishball notice: the address of the DSH this came from changed after it was received. It is information only: nothing can be answered, sent or stopped under the old address. If the work goes on, the worker must be attached to its task again.',
 })
 
+/**
+ * Work-session starts (starts.js). `title`: how DSH stores a session's title (dsh-session-title), so both sides are compared
+ * in that form: the characters it drops, and the UTF-8 bytes it keeps. `uncertainMs`: how long after a start's answer was
+ * lost a session seen for the first time may still be the one it made, without proof.
+ */
+export const STARTS = Object.freeze({
+  title: Object.freeze({ dropped: /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/gu, maxBytes: 80 }),
+  uncertainMs: 10 * 60_000,
+  /** Starts kept at most, oldest dropped first: one whose session never came would stay for good. */
+  kept: 100,
+  store: Object.freeze({ domain: 'fishball_core_starts', version: 1, table: 'starts', malformed: 'malformed work-session start' }),
+})
+
 /** Retired Task Board v2 events can still arrive from a persisted mailbox. */
 export const RETIRED_BOARD_EVENT = Object.freeze({
   types: Object.freeze(['work-lifecycle', 'work-arm-request']),

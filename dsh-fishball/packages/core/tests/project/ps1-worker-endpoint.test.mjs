@@ -189,7 +189,9 @@ for (const cold of [false, true]) test('RV-C2-ST events accepted but undelivered
   for (const row of rows) for (const event of row.events) {
     const where = row.who + ' ' + event.type
     assert.equal((await admitted(w.h, row.session, event.eventId)).length, 1, where + ': once')
-    assertInformationOnly(await textOf(row.session, event.eventId), where)
+    const told = await textOf(row.session, event.eventId)
+    assertInformationOnly(told, where)
+    assert.doesNotMatch(told, /\banswer it only with\b/i, where + ': names no tools to answer it with (MUT C20)')
     await settledAs(event.eventId, 'admitted', where)
     for (const other of rows.filter((x) => x !== row)) assert.deepEqual(await admitted(w.h, other.session, event.eventId), [], where + ': not for ' + other.who)
   }
@@ -256,4 +258,75 @@ test('RV-C7-ST a permission and a question main was handed whose ledger record n
       assert.deepEqual(byMain.sent, [args], raw + ' by main')
     }
   } finally { for (const { one } of rows) w.fake.box.requests.delete(one.sessionId) }
+})
+
+test('RV2-MUT-C09 a record from before routing that nobody took in yet is not main\'s: a Project\'s queued request, its owner field missing, is refused to main (forbidden), nothing sent', OPTIONS, async () => {
+  const one = await w.worker(await w.card('c09'))
+  await w.archive(w.project.P, true)
+  try {
+    const request = requestId('c09')
+    const event = permission(w.fake, one.sessionId, request)
+    w.fake.enqueue(event)
+    await recordedWhere(w.h, event.eventId, w.on.P, 'queued on P')
+    assert.deepEqual(await w.h.call('ps1wLedger', { eventId: event.eventId, strip: true }).then(({ state, routed }) => ({ state, routed })), { state: 'fishball', routed: false }, 'harness: held, no owner in the record')
+    const { value, sent } = await mainCall(RAW.approvalAnswer, argsFor(RAW.approvalAnswer, one.sessionId, request))
+    assert.deepEqual([value.code, sent], [FORBIDDEN, []], json(value))
+  } finally { await w.archive(w.project.P, false) }
+})
+
+// ------------------------------------------------------------------------------------------------- N17
+// The owner removes a DSH in the settings and adds the same one again: it gets a new target id (the review of 5954a1130).
+
+for (const [who, led] of [['a task with its Session', true], ['a task without one', false]]) {
+  test('RV2-N17-ST the DSH of a worker of ' + who + ' is removed and added again: its events go to the former Project, main gets no record and no turn; main may neither answer, message nor redirect it (nothing sent), but read and stop it; the Task gets no control back', OPTIONS, async () => {
+    const one = await w.worker(led ? w.A.taskId : await w.card('n17'))
+    await w.readd()
+    const mainTurns = await w.turns(w.main)
+    const request = requestId('n17')
+    const events = [permission(w.fake, one.sessionId, request), resultEvent(w.fake, { worker: one.sessionId }), messageEvent(w.fake, { worker: one.sessionId })]
+    w.fake.enqueue(...events)
+    for (const event of events) await recordedWhere(w.h, event.eventId, w.on.P, event.type)
+    await w.settle()
+    for (const event of events) await w.onlyOn(event.eventId, w.on.P, event.type)
+    await w.never(events.map((event) => event.eventId), 'main')
+    assert.equal(await w.turns(w.main), mainTurns, 'main started no turn')
+    for (const raw of [RAW.approvalAnswer, RAW.sessionMessage, RAW.sessionRedirect]) {
+      const { value, sent } = await mainCall(raw, argsFor(raw, one.sessionId, request))
+      assert.deepEqual([value.code, sent], [FORBIDDEN, []], raw + ': ' + json(value))
+    }
+    for (const raw of [RAW.sessionRead, RAW.sessionStop]) {
+      const args = argsFor(raw, one.sessionId)
+      assert.deepEqual((await mainCall(raw, args)).sent, [args], raw)
+    }
+    if (!led) return
+    await waitTools(w.h, w.A.sessionId, [nameOf(w.x, RAW.sessionMessage), nameOf(w.x, RAW.approvalAnswer)], 'the Task\'s tools on it')
+    for (const raw of [RAW.sessionMessage, RAW.sessionStop, RAW.approvalAnswer]) {
+      const { value, sent } = await taskCall(w.A, raw, argsFor(raw, one.sessionId, request))
+      assert.deepEqual([value.ok, sent], [false, []], raw + ' by the Task: ' + json(value))
+    }
+  })
+}
+
+test('RV2-N17-EP never mixed: a session of a second DSH that still exists beside the first, with the very id of a Project\'s worker on the first, is main\'s and main answers it; the first one\'s events stay its Task\'s; a Default task\'s worker on a DSH added again is main\'s', OPTIONS, async () => {
+  const one = await w.worker(w.A.taskId)
+  const second = await w.target('second')
+  second.fake.box.workers.add(one.sessionId)
+  const request = requestId('n17b')
+  const there = permission(second.fake, one.sessionId, request)
+  const here = permission(w.fake, one.sessionId)
+  second.fake.enqueue(there)
+  w.fake.enqueue(here)
+  await recordedWhere(w.h, there.eventId, w.on.main, 'the second DSH')
+  await recordedWhere(w.h, here.eventId, w.on.task(w.A.sessionId), 'the first')
+  await w.settle()
+  await w.onlyOn(there.eventId, w.on.main, 'the second DSH')
+  const args = argsFor(RAW.approvalAnswer, one.sessionId, request)
+  const { result, calls } = await observed([second.fake], () => w.h.call('managerCall', { tool: nameOf(second.view, RAW.approvalAnswer), args }))
+  assert.equal(JSON.parse(result.result.text).ok, true, json(result.result))
+  assert.deepEqual(calls.filter((c) => c.name === RAW.approvalAnswer).map((c) => c.args), [args])
+  const ofDefault = await w.worker(await w.card('n17d', PS.defaultProject))
+  await w.readd()
+  const event = permission(w.fake, ofDefault.sessionId)
+  w.fake.enqueue(event)
+  await recordedWhere(w.h, event.eventId, w.on.main, 'Default')
 })

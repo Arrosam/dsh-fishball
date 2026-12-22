@@ -115,6 +115,7 @@ export const MAIN = Object.freeze({
     resume: 'resuming pending notices',
     taskTurnEnd: 'publishing a task turn end',
     taskResume: 'resuming a task session',
+    startStore: 'recording a work-session start',
     projectTurnEnd: 'publishing a project turn end',
     projectResume: 'resuming a project session for an answer',
     /** PS1 diagnostics of a Project Session's composition (main/index.js ensureProjectComposed). */

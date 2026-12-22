@@ -21,6 +21,10 @@ import { PS1W_WORLD } from './names.mjs'
 export { prepare, ready } from '../../w03/world.mjs'
 
 const W = PS1W_WORLD
+/** This process's clock, loaded before DSH and core: `ps1wClock` moves what they read as now ahead; timers are untouched. */
+const clock = { aheadMs: 0 }
+const realNow = Date.now.bind(Date)
+Date.now = () => realNow() + clock.aheadMs
 const clone = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
 /** The board's source view: every record current, shown by its summary. */
 const VIEW_OF = () => ({ isCurrent: () => true, isObsolete: () => false, present: (record) => [{ type: 'text', text: String(record?.summary ?? '') }], settle: async () => {} })
@@ -47,7 +51,11 @@ export function ops(input) {
    * binding (active or ended) under another epoch of the same target (contracts lastWork).
    */
   function lastAnswer(args) {
-    const own = state.work.filter((b) => state.tasks.has(b.taskId) && b.targetId === args?.targetId && b.sessionId === args?.sessionId)
+    const mine = state.work.filter((b) => state.tasks.has(b.taskId) && b.sessionId === args?.sessionId)
+    const here = mine.filter((b) => b.targetId === args?.targetId)
+    // The board's rule for a DSH removed and added again: with none here, the bindings of targets that are gone.
+    const listed = new Set((instance().ui.targets.list()?.targets ?? []).map(({ targetId }) => targetId))
+    const own = here.length > 0 || !listed.has(args?.targetId) ? here : mine.filter((b) => !listed.has(b.targetId))
     const newest = (list) => list.sort((x, y) => (y.endedAt ?? Infinity) - (x.endedAt ?? Infinity) || (y.order ?? 0) - (x.order ?? 0))[0]
     const b = newest(own.filter((x) => !x.active && x.endpointEpoch === args.endpointEpoch)) ?? newest(own.filter((x) => x.endpointEpoch !== args.endpointEpoch))
     return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt ?? b.attachedAt } : null
@@ -210,6 +218,12 @@ export function ops(input) {
       await seen.boardQueue.enqueueForProject(state.tasks.get(taskId).projectId, event, taskId)
       return true
     },
+    /** The board's waking words for a task's own Session, as it hands over a manager's message. */
+    async ps1wTaskMessage({ taskId, key }) {
+      await (await board()).instance.boardQueue.enqueueForTask(taskId, { source: 'fishball-taskboard', key, wake: true, summary: 'fbtest manager message ' + key, payloadRef: { taskId } })
+      return true
+    },
+    ps1wClock({ aheadMs }) { clock.aheadMs = aheadMs; return true },
     /** The board publishes a change of its view, as after any committed write. */
     async ps1wChanged() { (await board()).instance.boardQueue.setSource(VIEW_OF()); return true },
     /** What the board holds durably, and the same given back to a new process. */

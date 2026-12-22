@@ -277,6 +277,10 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
   }
 
+  function ofProject(taskId) {
+    try { return port()?.taskProjectId?.(taskId) !== DEFAULT_PROJECT } catch { return true }
+  }
+
   /** The task whose lost start made the event's session (events/starts.js); undefined when none did or it is not certain. */
   function lostStart(event, sessionId, worker) {
     if (event.type === undefined) return undefined
@@ -295,8 +299,10 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       if (typeof sessionId !== 'string' || event.type === MCP.eventTypes.handover) return false
       const worker = { targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }
       if (port()?.lastWork?.(worker) || history.routedTask(worker) !== undefined || starts.undoneTask(event.source, sessionId) !== undefined) return false
-      return starts.lostTask(event.source, sessionId, event.payload?.title, (at) => history.seenBefore(worker, at))?.uncertain === true
+      return starts.lostTask(event.source, sessionId, event.payload?.title, (at) => history.seenBefore(worker, at))?.uncertain?.some((taskId) => ofProject(taskId)) === true
     },
+    /** Whether `taskId` is a non-Default Project's, or cannot be told: main manages Default's own tasks, lost starts included. */
+    ofProject,
     /**
      * The non-Default Project's former worker `sessionId` (`formerOwner`) for main's own orders; null when it is none.
      * Throws `wake-unavailable` while that cannot be told.

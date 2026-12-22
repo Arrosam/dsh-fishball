@@ -5,6 +5,11 @@
  * - a session of that target nobody knew before the start is that start's only when its TITLE equals the start's exactly.
  *   An offer names its session's title; for another event core reads sessions_list once while the event waits. Two open
  *   lost starts of different tasks with that title, another title, an unlisted session, an unreadable list: not claimed;
+ * - RV2-R4 (the review of 5954a1130, N4) both titles are compared as DSH keeps them (one line, spaces collapsed, cut to 80
+ *   UTF-8 bytes at a character): one that then fits several tasks' starts is not claimed; a restart before the worker's
+ *   first event loses nothing;
+ * - RV2-N9 only a session first seen within 10 minutes of the lost start is uncertain; a Default task's lost start makes none
+ *   uncertain (main manages it); the refusal says how the owner frees the session: Take back, then Hand over;
  * - a claimed session is its task's manager's, later events and a restart included;
  * - an unclaimed one that raised an event while a lost start of that target is open is main's as any unowned one, but
  *   whose it is is not known: main may not answer, message or redirect it (nothing sent; the owner answers in that DSH),
@@ -13,12 +18,13 @@
  * - without an open lost start of that target everything is as before.
  *
  * Level: system (./ps1-worker/lanes.mjs), one fake target per case. Techniques: DT (evidence x title source; tool x
- * session), BVA (the title: exact, case, a trailing space, a prefix), state transitions (lost -> claimed / uncertain ->
+ * session), BVA (the title: exact, case, a prefix, 80 / 81 bytes; 9 / 11 minutes), state transitions (lost -> claimed / uncertain ->
  * restarted / handed over).
  */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
+import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { HARNESS, PS1W_WORLD as PS, json, marker, messageEvent, nameOf, observed, offerEvent, recordedWhere, requestId, waitTools, workerId } from './ps1-worker/fixture.mjs'
 import { handoverEvent, lanesWorld } from './ps1-worker/lanes.mjs'
@@ -26,6 +32,11 @@ import { handoverEvent, lanesWorld } from './ps1-worker/lanes.mjs'
 const E = K1.EVENT_TYPE
 const RAW = K1.TOOL
 const OPTIONS = Object.freeze({ timeout: 400_000 })
+/** DSH's own title rule and the byte budget its session-title row ships with. */
+const TITLE_BYTES = 80
+const { normalizeSessionTitle } = await importRuntime('dsh-session-title')
+const asDshKeeps = (title) => normalizeSessionTitle(title, TITLE_BYTES)
+const MINUTE = 60_000
 
 let w
 before(async () => { w = await lanesWorld('ps1w_lost') })
@@ -86,6 +97,7 @@ async function unknownToMain(target, sessionId, requests, where) {
     assert.deepEqual(sent, [], where + ', ' + raw + ': nothing sent')
     assert.match(json(value), NOT_KNOWN, where + ', ' + raw + ': whose it is is not known: ' + json(value))
     assert.match(json(value), /\bowner\b/i, where + ', ' + raw + ': the owner answers there: ' + json(value))
+    assert.match(json(value), /\bTake back\b.*\bHand over\b/is, where + ', ' + raw + ': how the owner frees it: ' + json(value))
   }
 }
 async function sentByMain(target, raw, args, where) {
@@ -151,10 +163,10 @@ test('RV-C5-DT whose session it is: a Default task\'s lost start -> main; a lost
 
 // ---------------------------------------------------------------------------------------- not claimed
 
-test('RV-T2-DT no evidence, never claimed -> main: another title, only its case, a trailing space, a prefix of it; for an event without a title: another listed title, an unlisted session, an unreadable list', OPTIONS, async () => {
+test('RV-T2-DT no evidence, never claimed -> main: another title, only its case, a prefix of it; for an event without a title: another listed title, an unlisted session, an unreadable list', OPTIONS, async () => {
   const target = await w.target('none')
   const { title } = await lostStart(await w.led('t2n'), target, 'Fbtest Lost Title')
-  for (const [name, other] of [['another title', 'fbtest something else'], ['case', title.toLowerCase()], ['trailing space', title + ' '], ['prefix', title.slice(0, -1)]]) {
+  for (const [name, other] of [['another title', 'fbtest something else'], ['case', title.toLowerCase()], ['prefix', title.slice(0, -1)]]) {
     const worker = stranger(target, other)
     await lands(target, offer(target, worker, other), w.on.main, 'offer, ' + name)
     await lands(target, report(target, stranger(target, other)), w.on.main, 'listed, ' + name)
@@ -214,4 +226,91 @@ test('RV-T2-EP control, no lost start open on the target: an unknown session\'s 
   await lands(target, offer(target, worker, 'fbtest ordinary', request), w.on.main, 'an offer')
   await sentByMain(target, RAW.approvalAnswer, argsFor(RAW.approvalAnswer, worker, request), 'control')
   await sentByMain(target, RAW.sessionMessage, argsFor(RAW.sessionMessage, worker), 'control')
+})
+
+// ------------------------------------------------------------------------------------------- RV2-R4
+
+test('RV2-R4-DT a lost start whose title DSH keeps differently is still found: 40 Chinese characters, 104 bytes of English, double spaces, a line break, outer spaces, exactly 80 bytes and 81: each session\'s offer names DSH\'s own form -> P\'s', OPTIONS, async () => {
+  const target = await w.target('norm')
+  const rows = [
+    ['40 Chinese characters', '修复登录页面在弱网环境下反复刷新并丢失已经填写的表单内容这个长期存在的问题现在'.padEnd(40, '修').slice(0, 40)],
+    ['104 bytes', 'Fix the login page that reloads again and again on a weak network and loses the form that was filled in!!'.padEnd(104, '.').slice(0, 104)],
+    ['double spaces', 'Fix  the   login page'], ['a line break', 'Fix the\nlogin form'], ['outer spaces', '  Fix the login button '],
+    ['80 bytes', 'b'.repeat(TITLE_BYTES)], ['81 bytes', 'c'.repeat(TITLE_BYTES + 1)],
+  ]
+  for (const [name, title] of rows) {
+    const { worker } = await lostStart(await w.led('norm' + rows.findIndex((row) => row[0] === name)), target, title)
+    if (name !== '80 bytes') assert.notEqual(asDshKeeps(title), title, 'harness: DSH changes ' + name)
+    const event = await lands(target, offer(target, worker, asDshKeeps(title)), w.on.P, name)
+    await w.never([event.eventId], 'main')
+  }
+})
+
+test('RV2-R4-ST an event without a title: DSH\'s listed form of a long title is matched as well', OPTIONS, async () => {
+  const target = await w.target('normlist')
+  const { worker, title } = await lostStart(await w.led('normlist'), target, 'd'.repeat(TITLE_BYTES + 30))
+  target.fake.box.titles.set(worker, asDshKeeps(title))
+  await lands(target, report(target, worker), w.on.P, 'listed')
+})
+
+test('RV2-R4-DT two open lost starts of different tasks whose titles DSH keeps alike (only the spaces differ; one is the other\'s first 80 bytes; both are cut to the same start): not claimed -> main; with one of them alone it is', OPTIONS, async () => {
+  const long = 'e'.repeat(TITLE_BYTES)
+  for (const [i, [name, first, second]] of [['spaces', 'Fix  it now', 'Fix it  now'], ['one cut', long, long + ' and more'], ['both cut', long + ' one', long + ' two']].entries()) {
+    const target = await w.target('alike' + i)
+    const { worker } = await lostStart(await w.led('alikep' + i), target, first)
+    const alone = i === 0
+    if (alone) await lands(target, offer(target, worker, asDshKeeps(first)), w.on.P, name + ', alone')
+    const again = alone ? await lostStart(await w.led('alikep2' + i), target, first) : { worker }
+    await lostStart(await w.led('alikeq' + i, w.project.Q), target, second)
+    assert.equal(asDshKeeps(first), asDshKeeps(second), 'harness: alike')
+    await lands(target, offer(target, again.worker, asDshKeeps(first)), w.on.main, name)
+  }
+})
+
+test('RV2-R4-ST a cold restart between the lost answer and the worker\'s first event: still claimed -> P, main nothing; a start matched before the restart stays matched: another session with its title is not claimed after it', OPTIONS, async () => {
+  const target = await w.target('cold')
+  const matched = await lostStart(await w.led('coldm'), target)
+  await lands(target, offer(target, matched.worker, matched.title), w.on.P, 'matched before')
+  const open = await lostStart(await w.led('coldo'), target)
+  await w.restart()
+  await reconnected(target)
+  const event = await lands(target, offer(target, open.worker, open.title), w.on.P, 'its first event after the restart')
+  await w.never([event.eventId], 'main')
+  await lands(target, offer(target, stranger(target, matched.title), matched.title), w.on.main, 'another one with the matched title')
+})
+
+// ------------------------------------------------------------------------------------------- RV2-N9
+
+test('RV2-N9-BVA an unmatched lost start: a session first seen 9 minutes after it is uncertain to main; one first seen 11 minutes after it is main\'s as any other (answer and message sent); the one with the exact title is still the Project\'s', OPTIONS, async () => {
+  const target = await w.target('window')
+  const { worker, title } = await lostStart(await w.led('window'), target)
+  const seen = async (aheadMs, where) => {
+    await w.h.call('ps1wClock', { aheadMs })
+    const named = 'fbtest ' + where
+    const sessionId = stranger(target, named)
+    const request = requestId('window')
+    await lands(target, offer(target, sessionId, named, request), w.on.main, where)
+    return { worker: sessionId, request }
+  }
+  try {
+    const near = await seen(9 * MINUTE, '9 minutes')
+    await unknownToMain(target, near.worker, { [RAW.approvalAnswer]: near.request }, '9 minutes')
+    const far = await seen(11 * MINUTE, '11 minutes')
+    await sentByMain(target, RAW.approvalAnswer, argsFor(RAW.approvalAnswer, far.worker, far.request), '11 minutes')
+    await sentByMain(target, RAW.sessionMessage, argsFor(RAW.sessionMessage, far.worker), '11 minutes')
+    // The title is proof enough whenever its session first speaks.
+    const event = await lands(target, offer(target, worker, title), w.on.P, 'the exact title, 11 minutes')
+    await w.never([event.eventId], 'main')
+  } finally { await w.h.call('ps1wClock', { aheadMs: 0 }) }
+})
+
+test('RV2-N9-DT a Default task\'s lost start locks nothing: main answers and messages an unknown session, one with that very title included', OPTIONS, async () => {
+  const target = await w.target('ofdefault')
+  const { worker, title } = await lostStart(await w.led('n9d', PS.defaultProject), target)
+  for (const [name, sessionId, named] of [['another title', stranger(target, 'fbtest unrelated'), 'fbtest unrelated'], ['its title', worker, title]]) {
+    const request = requestId('n9')
+    await lands(target, offer(target, sessionId, named, request), w.on.main, name)
+    await sentByMain(target, RAW.approvalAnswer, argsFor(RAW.approvalAnswer, sessionId, request), name)
+    await sentByMain(target, RAW.sessionMessage, argsFor(RAW.sessionMessage, sessionId), name)
+  }
 })

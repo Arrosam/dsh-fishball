@@ -28,7 +28,7 @@ import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { until } from 'fishball-test-helpers/wait'
 import { answerRoute, approveQuestion, frame, taskAsk, waitAdmitted, waitIdle } from '../c06/fixture.mjs'
-import { HARNESS, admittedAll, createTaskSession, json, marker, messageEvent, nameOf, observed, offerEvent, recordedWhere, requestId, turnsEnded, waitTools } from './ps1-worker/fixture.mjs'
+import { HARNESS, admittedAll, createTaskSession, json, marker, messageEvent, nameOf, observed, offerEvent, recordedWhere, requestId, waitTools } from './ps1-worker/fixture.mjs'
 import { lanesWorld } from './ps1-worker/lanes.mjs'
 
 const APPROVAL = K1.TOOL.approvalAnswer
@@ -137,7 +137,7 @@ test('PS1W-R5-ST-01 the Task\'s own card, in main\'s deck and the Project\'s: th
   assert.equal(await w.turns(w.main), mainTurns, 'main was not woken')
 })
 
-test('PS1W-R5-ST-02 a task without a Session: the Project gets the request; the Task Session started afterwards is reminded of it, and its own card\'s approval lets it through exactly once; main is not woken', OPTIONS, async () => {
+test('PS1W-R5-ST-02 a task without a Session: the Project gets the request; the Task Session started afterwards is reminded of it once its brief\'s turn ended (RV2-R6), and its own card\'s approval lets it through exactly once; main is not woken', OPTIONS, async () => {
   const taskId = await w.card('late')
   const worker = (await w.worker(taskId)).sessionId
   const mainTurns = await w.turns(w.main)
@@ -147,11 +147,6 @@ test('PS1W-R5-ST-02 a task without a Session: the Project gets the request; the 
   try {
     const task = { taskId, sessionId: await createTaskSession(w.h, taskId) }
     await waitTools(w.h, task.sessionId, [nameOf(w.x, APPROVAL)], 'its answer tool')
-    const before = await w.turns(task.sessionId)
-    const ping = messageEvent(w.fake, { worker })
-    w.fake.enqueue(ping)
-    await admittedAll(w.h, task.sessionId, [ping.eventId], 'a work turn')
-    await turnsEnded(w.h, task.sessionId, before + 1, 'its work turn')
     const reminded = async () => (await w.h.call('w03Deliveries', { sessionId: task.sessionId })).deliveries.some((d) => d.all.some((i) => i.origin === WAKE_ORIGIN.pendingRequest && (i.text || d.text).includes(req.request)))
     assert.ok(await until(reminded, HARNESS.budget.deliverMs, HARNESS.budget.pollMs), 'the Task is reminded of the open request')
     await refused(task, argsOf(req, D.allow, LOW), NEEDED, 'before its card')
@@ -192,7 +187,7 @@ for (const [who, callerOf] of Object.entries(CALLERS)) {
   test('PS1W-APR-1-EP-' + who + ' not forced, answered by ' + who + ': a workspace-write escalation (reason or argument), a plain request, and a justification or command that only mentions danger-full-access are each allowed low without a card, sent once', OPTIONS, async () => {
     const caller = await callerOf()
     for (const [name, marks] of [
-      ['workspace-write reason', escalation('workspace-write')], ['workspace-write argument', permissions('workspace-write')], ['plain', {}],
+      ['workspace-write reason', escalation('workspace-write')], ['workspace-write argument', permissions('workspace-write')], ['RV2-N14 an older connector: no sandboxMode at all', {}],
       ['RV-C6 sandboxMode workspace-write', { sandboxMode: 'workspace-write' }], ['RV-C6 sandboxMode read-only', { sandboxMode: 'read-only' }],
       ['justification mentions it', escalation('workspace-write', 'not ' + FULL + ', only the workspace')],
       ['reason mentions it', { reason: 'fbtest: explains what escalate sandbox to ' + FULL + ' means' }],
@@ -222,14 +217,18 @@ test('PS1W-APR-1-ST-setting approvals.highRiskNeedsUser off: the Task\'s allow l
 for (const [who, callerOf] of Object.entries(CALLERS)) {
   test('RV-C3-DT-' + who + ' a question event asking for an approval (computer use; with and without a remembered choice; as the second question of a batch) answered by ' + who + ': refused, nothing sent; an ordinary question is sent', OPTIONS, async () => {
     const caller = await callerOf()
-    const approval = (remember) => ({
-      id: 'cua-app-access', question: 'Allow computer use to control Mail?', options: ['Allow', 'Deny', 'Always allow'].map((label) => ({ label })),
+    const approval = (remember, id = 'cua-app-access') => ({
+      id, question: 'Allow computer use to control Mail?', options: ['Allow', 'Deny', 'Always allow'].map((label) => ({ label })),
       intent: { kind: 'approval', approve: 'Allow', reject: 'Deny', ...(remember ? { remember: { approve: 'Always allow' } } : {}) },
     })
     const plain = { id: 'fbtest-q', question: 'Which colour?' }
+    /** As a connector from before the intent was relayed sends DSH's own computer-use questions: known by their id alone. */
+    const byId = (id) => { const { intent: _intent, ...rest } = approval(false, id); return rest }
     const name = nameOf(w.x, K1.TOOL.questionAnswer)
     if (caller.task) await waitTools(w.h, caller.task.sessionId, [name], 'the Task\'s question tool')
-    for (const [label, questions, sent] of [['remember', [approval(true)], false], ['no remember', [approval(false)], false], ['second of a batch', [plain, approval(true)], false], ['ordinary', [plain], true]]) {
+    for (const [label, questions, sent] of [['remember', [approval(true)], false], ['no remember', [approval(false)], false], ['second of a batch', [plain, approval(true)], false],
+      ['MUT C02 any other question with the intent', [approval(false, 'fbtest-other-grant')], false], ['MUT C03 cua-app-access without an intent', [byId('cua-app-access')], false], ['MUT C03 cua-system-input without an intent', [byId('cua-system-input')], false],
+      ['ordinary', [plain], true]]) {
       const request = requestId('c3')
       const event = offerEvent(w.fake, K1.EVENT_TYPE.question, { worker: caller.worker, approvalId: request })
       const payload = { ...event.payload, questions }
@@ -244,3 +243,24 @@ for (const [who, callerOf] of Object.entries(CALLERS)) {
     }
   })
 }
+
+test('RV2-MUT-C33 main\'s reminder after a work turn: it lists an unheld worker\'s open permission, never that worker\'s computer-use question, which only the owner answers', OPTIONS, async () => {
+  // As a connector from before the intent was relayed lists it: a newer one never offers such a question at all.
+  const worker = (await w.worker(null)).sessionId
+  const open = permission(worker)
+  const grant = offerEvent(w.fake, K1.EVENT_TYPE.question, { worker, approvalId: requestId('c33') })
+  const payload = { ...grant.payload, questions: [{ id: 'cua-app-access', question: 'Allow computer use to control Mail?', options: [{ label: 'Allow' }, { label: 'Deny' }] }] }
+  const asked = { ...grant, payload, payloadDigest: createHash('sha256').update(JSON.stringify(payload)).digest('hex') }
+  w.fake.enqueue(open, asked)
+  await admittedAll(w.h, w.main, [open.eventId, asked.eventId], 'main is handed both')
+  w.fake.box.requests.set(worker, [open.payload, payload])
+  try {
+    await w.settle()
+    const ping = messageEvent(w.fake, { worker: null })
+    w.fake.enqueue(ping)
+    await admittedAll(w.h, w.main, [ping.eventId], 'a work turn')
+    const seen = async () => (await w.h.call('w03Deliveries', { sessionId: w.main })).deliveries.flatMap((d) => d.all.filter((i) => i.origin === WAKE_ORIGIN.pendingRequest).map((i) => i.text || d.text))
+    assert.ok(await until(async () => (await seen()).some((text) => text.includes(open.payload.approvalId)), HARNESS.budget.deliverMs, HARNESS.budget.pollMs), 'the permission is listed')
+    assert.deepEqual((await seen()).filter((text) => text.includes(payload.approvalId)), [], 'the grant is not')
+  } finally { w.fake.box.requests.delete(worker) }
+})

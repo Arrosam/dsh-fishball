@@ -66,6 +66,7 @@ import { presentEvent as presentOf } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
 import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
+import { openStarts } from '../events/starts-store.js'
 import { createStarts } from '../events/starts.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
@@ -206,8 +207,8 @@ export async function apply(ctx, config) {
   // 1. tables, and the generated id (identity.js)
   let targets, questions
   const own = ownedHandles(ctx, () => Promise.all([targets?.close(), questions?.close()]))
-  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated, scheduleOwners] = await Promise.all([
-    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners),
+  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated, scheduleOwners, startStore] = await Promise.all([
+    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners), own(openStarts),
   ])
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
@@ -401,6 +402,8 @@ export async function apply(ctx, config) {
   const boardOpening = { isLive: () => false }
   // Work events of a target wait while a guarded start runs there; `events` exists before any target can start one.
   const starts = createStarts({
+    store: startStore,
+    warn: (error) => logger.warn(MAIN.text.failed, MAIN.text.startStore, codeOf(error)),
     settled: () => { void events.republish() },
     async titles(source) {
       const listed = await targets.callTool(source, MCP.tools.sessionsList, { limit: TARGET_SESSIONS.listLimit })
@@ -954,7 +957,7 @@ export async function apply(ctx, config) {
     // on each start because the task board registers and withdraws at any time; while none is held it answers
     // undefined and the bridge refuses the start `board-not-loaded`. No `target` here: each target runtime adds
     // its own epoch after spreading these options.
-    taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin, maybeLost: starts.maybeLost }),
+    taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin, maybeLost: (target, title) => starts.maybeLost(target, title).some((taskId) => recipients.ofProject(taskId)) }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
     workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), formerWork: (worker) => recipients.formerWork(worker), uncertain: (worker) => events.answers.uncertain(worker), mainMay: authorizeApproval }),

@@ -200,7 +200,7 @@ export const MAIN_SCOPE = Object.freeze({
   withheld: Object.freeze(Object.values(TASK_START.tools)),
   orders: Object.freeze([MCP.tools.sessionMessage, MCP.tools.sessionRedirect]),
   answers: Object.freeze([MCP.tools.approvalAnswer, MCP.tools.questionAnswer, MCP.tools.promptAnswer]),
-  uncertain: 'This session may belong to a Project\'s task whose start lost its answer, and nothing proves whose it is. Nothing was sent. The owner answers or directs it in that DSH; you may read, stop or release it, or the owner can hand it over to you.',
+  uncertain: 'This session may belong to a Project\'s task whose start lost its answer, and nothing proves whose it is. Nothing was sent. The owner answers or directs it in that DSH; you may read, stop or release it. For it to be yours, the owner first takes it back in that DSH (Take back) and then hands it over to Fishball (Hand over).',
   former: 'This session worked for a Project\'s task, and it is not yours to direct. Nothing was sent. Tell that Project (taskboard_project_message); you may only read, stop or release the session.',
   ownerUnknown: 'Whether a task holds this session cannot be read now, so nothing was sent. Try again when the task board is loaded.',
   listFull: 'You manage more sessions there than one list shows, and this one has raised no event yet, so whose it is cannot be told. Nothing was sent. Release sessions you no longer need, then try again.',
