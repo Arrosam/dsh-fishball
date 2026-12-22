@@ -3,7 +3,8 @@
  * R-ARCH-03, R-CON-10, R-TOK-03, R-TOK-11). It does four things, and works with dsh-connector-ui
  * uninstalled:
  * 1. its own settings page (docs/design/settings-redesign, approved 2026-12-06), one page with the settings kit's
- *    tabs (Access tokens, Sidebar, Watchdog, Tool overrides, Advanced, About), in two hosts: the Plugins page's
+ *    tabs (Access tokens, Sidebar, Tool overrides, Advanced, About; the Watchdog tab left with dsh-connector-watchdog,
+ *    removed by the owner, PS1-ADVISOR, 2026-12-22), in two hosts: the Plugins page's
  *    `plugins.bundle.config` entry keyed `dsh-agent-connector`, and its own "Fishball connector" section of DSH's
  *    Settings window (Decision 5; the generated section shell client.fishball-settings.js), while DSH serves the
  *    row's settings;
@@ -12,8 +13,8 @@
  * 3. the one home of the browser helpers over the connector UI backend (`UI_CLIENT`, exported as
  *    `ui`): the snapshot stream, the POST helper and the value store. The marks part and
  *    dsh-connector-ui's shell and attention part all draw from it, so a page opens one stream;
- * 4. the amenities part (client.amenities.js): the cards and Configure pages of its bundled members
- *    dsh-connector-adapter and dsh-connector-watchdog (packaging-bundle, 2026-12-05).
+ * 4. the amenities part (client.amenities.js): the card and Configure page of its bundled member
+ *    dsh-connector-adapter (packaging-bundle, 2026-12-05).
  *
  * Tokens: Access tokens manages tokens only (create, rename, revoke, delete, delete unused); the Sidebar tab holds each
  * paired agent's display name (the token entry's `displayName`, never its label), Override URL, order (the token order) and Show in sidebar (the
@@ -70,7 +71,7 @@ window.__ModuleLoader__.load({
       kitChunk: './client.settings-kit.js',
       /** ConfigFormSnapshot.status values. */
       status: Object.freeze({ unavailable: 'unavailable', loading: 'loading' }),
-      tabs: Object.freeze({ tokens: 'tokens', sidebar: 'sidebar', watchdog: 'watchdog', overrides: 'overrides', advanced: 'advanced', about: 'about' }),
+      tabs: Object.freeze({ tokens: 'tokens', sidebar: 'sidebar', overrides: 'overrides', advanced: 'advanced', about: 'about' }),
       effect: Object.freeze({ locale: 'dsh-connector: settings page words', page: 'dsh-connector: settings page' }),
     })
     /**
@@ -1145,7 +1146,6 @@ window.__ModuleLoader__.load({
       const sections = [
         { id: T.tokens, key: 'cn.tokens', render: () => h(TokensTab, { page }) },
         { id: T.sidebar, key: 'cn.sidebar', render: () => h(SidebarTab, { page }) },
-        { id: T.watchdog, key: 'cn.watchdog', render: () => h(members.Watchdog) },
         { id: T.overrides, key: 'cn.overrides', render: () => h(OverridesTab, { page }) },
         { id: T.advanced, key: 'cn.advanced', render: () => [h(ApprovalCard, { key: 'approval', page }), h(PhoneCard, { key: 'phone', page }), h(LimitsCard, { key: 'limits', page }), h(members.Adapter, { key: 'adapter' })] },
         { id: T.about, key: 'cn.about', render: () => h(AboutTab, { page }) },
@@ -1206,4 +1206,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 10c901419ee5d9d8 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 462fe7809f3014b0 */

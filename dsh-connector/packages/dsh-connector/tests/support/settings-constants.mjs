@@ -14,7 +14,11 @@ export const WORLD = Object.freeze({
   moduleId: 'dsh-agent-connector',
   /** FBTEST_CONNECTOR_CLIENT: another client.js (a base-commit copy beside the same chunks), for a regression check. */
   client: process.env.FBTEST_CONNECTOR_CLIENT ?? path.join(CONNECTOR, 'client.js'),
-  ns: Object.freeze({ connector: 'dsh-connector', adapter: 'dsh-connector-adapter', watchdog: 'dsh-connector-watchdog' }),
+  /**
+   * `retiredWatchdog`: the row of the removed dsh-connector-watchdog (owner decision, PS1-ADVISOR), which an older
+   * profile may still serve; the pages must draw nothing for it.
+   */
+  ns: Object.freeze({ connector: 'dsh-connector', adapter: 'dsh-connector-adapter', retiredWatchdog: 'dsh-connector-watchdog' }),
   tokensField: 'tokens',
   op: Object.freeze({ set: 'set', unset: 'unset' }),
   status: Object.freeze({ ready: 'ready', unavailable: 'unavailable' }),
@@ -91,22 +95,22 @@ export const PAGE = Object.freeze({
   editorSlot: 'dsh-connector.settings.editor',
   editorId: 'dsh-connector',
   view: Object.freeze({ page: 'page', summary: 'summary' }),
-  tabs: Object.freeze(['tokens', 'sidebar', 'watchdog', 'overrides', 'advanced', 'about']),
-  tabLabels: Object.freeze(['Access tokens', 'Sidebar', 'Watchdog', 'Tool overrides', 'Advanced', 'About']),
+  tabs: Object.freeze(['tokens', 'sidebar', 'overrides', 'advanced', 'about']),
+  tabLabels: Object.freeze(['Access tokens', 'Sidebar', 'Tool overrides', 'Advanced', 'About']),
   card: Object.freeze({
-    tokens: 'cn.card.tokens', agents: 'cn.card.agents', watchdog: 'cn.card.watchdog', wdlimits: 'cn.card.wdlimits',
+    tokens: 'cn.card.tokens', agents: 'cn.card.agents',
     overrides: 'cn.card.overrides', approval: 'cn.card.approval', limits: 'cn.card.limits', adapter: 'cn.card.adapter', about: 'cn.about', readme: 'cn.about.readme',
     phone: 'cn.card.phone',
   }),
   /** The cards each tab shows, in order. */
   tabCards: Object.freeze({
-    tokens: Object.freeze(['cn.card.tokens']), sidebar: Object.freeze(['cn.card.agents']), watchdog: Object.freeze(['cn.card.watchdog', 'cn.card.wdlimits']),
+    tokens: Object.freeze(['cn.card.tokens']), sidebar: Object.freeze(['cn.card.agents']),
     overrides: Object.freeze(['cn.card.overrides']), advanced: Object.freeze(['cn.card.approval', 'cn.card.phone', 'cn.card.limits', 'cn.card.adapter']), about: Object.freeze(['cn.about']),
   }),
   attr: Object.freeze({
     row: 'data-dsh-connector-token-row', group: 'data-dsh-connector-token-group', newToken: 'data-dsh-connector-new-token', reveal: 'data-dsh-connector-reveal',
     agent: 'data-dsh-connector-sidebar-agent', override: 'data-dsh-connector-override', limit: 'data-dsh-connector-limit',
-    watchdogLimit: 'data-dsh-connector-watchdog-limit', adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
+    adapterServer: 'data-dsh-connector-adapter-server', deleteUnused: 'data-dsh-connector-delete-unused',
     /** M3: the Pair phone button and the dialog's QR (both removed by token-first item 1, R1.6: asserted absent), the Phone tag and the Phone card (= the tunnel state). */
     pairPhone: 'data-dsh-connector-pair-phone', phoneQr: 'data-dsh-connector-phone-qr', phone: 'data-dsh-connector-phone',
     /** The owner's pencil (2026-12-10): a token row's rename button (= its entry key) and the inline label editor it opens. */
@@ -152,14 +156,6 @@ export const WORD = Object.freeze({
   createFailed: (code) => 'No token was created (' + code + ').',
   copied: 'Copied',
   version: 'Version', packageLabel: 'Package', readme: 'Show README', unavailable: 'Unavailable',
-  patrol: 'Patrol interval', judgeTime: 'Judgement time limit', msgs: 'Messages per check', bytes: 'Bytes per check',
-  /** "Supervise new sessions" (the owner, 2026-12-09) replaced "Supervise all starts" and the "Default scope" row, which is never shown. */
-  superviseAll: 'Supervise new sessions', superviseAllZh: '监督新会话', removedScope: 'Default scope', judgeModel: 'Judge model',
-  /** The tip under name shadowing (docs/design/override-name-shadowing UI.md §3, "proposed"). */
-  superviseAllTip: Object.freeze({
-    en: "On: agents' session_start is Watchdog's. It starts the session as the built-in one does and supervises it, with title and message as purpose. Handed-over sessions and sessions started in DSH are not supervised. Default on.",
-    zh: '开启：agent 使用的 session_start 是 Watchdog 的。它像内置的一样启动会话，并以标题和消息为目的监督该会话；移交的会话和在 DSH 中启动的会话不受监督。默认开启。',
-  }),
   /** The Tool overrides tab under name shadowing (UI.md §2.2, §2.4): read-only groups of a built-in tool's registrations. */
   overrides: Object.freeze({
     purpose: Object.freeze({

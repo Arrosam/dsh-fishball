@@ -5,7 +5,8 @@ import { bareName, specifiers, stripComments } from './module-specifiers.mjs'
 
 const POLICY = Object.freeze({
   fishball: Object.freeze(['amenities/heartbeat', 'amenities/taskboard', 'amenities/consultant']),
-  connector: Object.freeze(['dsh-connector/packages/dsh-connector-adapter', 'amenities/watchdog']),
+  // amenities/watchdog was removed (owner decision, PS1-ADVISOR): the adapter is the connector side's one amenity.
+  connector: Object.freeze(['dsh-connector/packages/dsh-connector-adapter']),
   environment: Object.freeze({ fishball: ['fishball-core', 'fishball-shared', 'fishball-ui', 'fishball-page', 'fishball-child-plugins', 'fishball-recommend-plugins'], connector: ['dsh-agent-connector', 'dsh-connector-shared'] }),
   manifest: 'package.json', installed: 'node_modules',
   dependencies: Object.freeze(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']),

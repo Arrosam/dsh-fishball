@@ -2,7 +2,8 @@
  * `dshConnectorSessions`: what a main-DSH plugin needs to act for the agent that manages a session
  * (the user, 2026-11-20, for dsh-connector-watchdog: a generic connector feature instead of a
  * Watchdog hook; watchdog-project-notes.md §4). Provided by dsh-connector (src/wire/domain.js).
- * Types only.
+ * Types only. dsh-connector-watchdog itself was removed (owner decision, PS1-ADVISOR, 2026-12-22): the
+ * service stays as a generic extension point, with no bundled consumer.
  *
  * Planned, not provided yet (the user's order, 2026-11-20: delegates first, then Watchdog, then
  * this): `backends`, hosted session backends (a Claude Code or Codex subagent run as a managed-only
@@ -120,7 +121,7 @@ export interface DshConnectorSessions {
    * `session_start` for `principalKey` (the principal a contributed tool's call came from): the
    * same schema check, payload rules and start, and the new session is managed by that principal.
    * `afterManaged(sessionId, managed)` is awaited after the session is managed and before its first
-   * message is sent, so whatever the plugin sets up there (a delegate's claim, Watchdog's brief)
+   * message is sent, so whatever the plugin sets up there (such as a delegate's claim)
    * holds from the session's first turn (the user, 2026-11-21). A throw from it is logged and the
    * start still answers. Refusals are K1 codes (`invalid-arguments`, `limit-exceeded`, …).
    * The session gets the native start's tracked-work assignment, so `session_read`'s `checkTurn`

@@ -1,9 +1,11 @@
-# The connector's rows, and the rows of the plugins it depends on (dsh-connector-adapter,
-# dsh-connector-watchdog), each its own package. DSH makes only a profile's direct dependencies
-# bundles, so the connector brings its members' rows in its own patch (as DSH's dsh-cua-bundle does);
-# each member installed alone uses its own patch instead. The member rows repeat each member's own
-# cordis.patch.yml and the root bundle's: change them together. Do not also install a member as a
+# The connector's rows, and the row of the plugin it depends on (dsh-connector-adapter), its own
+# package. DSH makes only a profile's direct dependencies bundles, so the connector brings its
+# member's row in its own patch (as DSH's dsh-cua-bundle does); the member installed alone uses its
+# own patch instead. The member row repeats the member's own cordis.patch.yml and the root bundle's:
+# change them together. Do not also install a member as a
 # direct dependency beside the connector: both would insert the same rows.
+# dsh-connector-watchdog and its preset-watchdog row were removed (the owner, PS1-ADVISOR, 2026-12-22):
+# a profile whose own patch still edits those rows gets only cordis's "patch: entry not found" warning.
 - insert:
     - id: dsh-connector
       name: 'dsh-agent-connector'
@@ -13,17 +15,4 @@
       config: {}
     - id: dsh-connector-adapter
       name: 'dsh-connector-adapter'
-      config: {}
-    - id: preset-watchdog
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: watchdog
-        name: Watchdog
-        description: Supervises a managed session for its manager (dsh-connector-watchdog).
-        order: 90
-        plugins:
-          - id: tool-registry-native
-            name: '@deepseek-ai/dsh-tool-registry-native'
-    - id: dsh-connector-watchdog
-      name: 'dsh-connector-watchdog'
       config: {}

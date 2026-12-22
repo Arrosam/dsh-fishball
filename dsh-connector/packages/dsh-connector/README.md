@@ -7,12 +7,11 @@
 - **Connect any MCP agent with one token.** One `dsht_...` token per agent, over MCP with OAuth 2.1 (client credentials for scripts, a browser approval page for interactive clients).
 - **Pair a phone by QR code.** Create a token, choose **Connect a phone: Tunnel**, and scan the QR; the connector runs a Cloudflare Quick Tunnel with no account or configuration.
 - **Hand over and take back.** Every session menu gets **Hand over to <agent>**; a managed session shows **Managed by <agent>** and **Take back**.
-- **A Watchdog that stays in scope.** The bundled `dsh-connector-watchdog` checks supervised sessions against their goal with its own model and approves only permission requests that fall within the allowed scope.
 - **Sign this DSH in to other DSHs.** The bundled `dsh-connector-adapter` lets this DSH's agent use another DSH's connector.
 
 ## Install
 
-1. Quit DSH, then run `dsh plugin --profile web add dsh-agent-connector` (replace `web` with your profile). It brings the Watchdog and the adapter with it.
+1. Quit DSH, then run `dsh plugin --profile web add dsh-agent-connector` (replace `web` with your profile). It brings the adapter with it.
 2. Start DSH and open **Plugins → Fishball connector → Access tokens → New token**. Name it after the agent, click **Create** and copy the `dsht_...` value.
 3. Give the token to your agent with this DSH's MCP endpoint, `http://127.0.0.1:<port>/api/agent/mcp`, or choose **Tunnel** under the token to pair a phone.
 
@@ -36,7 +35,6 @@
 ![Screenshot: a new token's phone pairing panel with the QR code, the token and the tunnel hostname blurred](assets/screenshots/c1-phone-pairing.png)
 ![Screenshot: the Access tokens list with three agents: Fishball (hosted), Claude Code and Phone](assets/screenshots/c2-tokens.png)
 ![Screenshot: the Handover to menu listing Fishball and Claude Code, beside a session managed by Fishball](assets/screenshots/c3-hand-over.png)
-![Screenshot: Watchdog settings with a judge model chosen and Supervise new sessions switched on](assets/screenshots/c4-watchdog.png)
 ![Screenshot: the OAuth approval page asking for a token to authorize Claude Code](assets/screenshots/c5-approval-page.png)
 ![Screenshot: a terminal where a small MCP client starts a session on this DSH and reads its result](assets/screenshots/c6-external-agent.png)
 
@@ -79,12 +77,20 @@ Start DSH. pnpm may report DSH's own packages as missing peers. DSH provides the
 you can ignore that warning.
 
 The connector depends on and bundles
-[`dsh-connector-adapter`](https://www.npmjs.com/package/dsh-connector-adapter) and
-[`dsh-connector-watchdog`](https://www.npmjs.com/package/dsh-connector-watchdog), and its patch
-inserts their rows, so this one install loads both; their settings are on its Plugins page. Do not
-also add either of them directly, and remove an older `dsh-connector-amenities` before upgrading
+[`dsh-connector-adapter`](https://www.npmjs.com/package/dsh-connector-adapter), and its patch
+inserts its row, so this one install loads it; its settings are on the connector's Plugins page. Do not
+also add it directly, and remove an older `dsh-connector-amenities` before upgrading
 (`dsh plugin --profile web remove dsh-connector-amenities`): both would insert the same rows and
 DSH would not start. Saved settings carry over (the row ids are unchanged).
+
+`dsh-connector-watchdog` was removed (owner decision, PS1-ADVISOR): supervision is done by Fishball's
+session hierarchy (a Task session supervises its workers; a Project supervises its Tasks through their
+reports and run events, never their transcripts). Upgrading drops its bundled copy and its
+`preset-watchdog` and `dsh-connector-watchdog` rows. A profile whose own patch still edits those rows
+only gets DSH's "patch: entry not found" warning; an older `dsh-connector-watchdog` added directly
+keeps loading on its own until you remove it (`dsh plugin --profile web remove dsh-connector-watchdog`).
+The connector keeps its generic `dshConnectorSessions` (permission delegates, Stop, start) and
+`dshConnectorToolOverrides` services for other plugins.
 
 ## Uninstall
 
@@ -470,9 +476,9 @@ packages/dsh-connector/
   index.js           the dsh-connector row; composes src/wire/
   client.js          browser half: the settings page, loads client.marks.js and client.amenities.js, exports `ui`
   client.marks.js    Hand over / Take back, "Managed by", the managed row mark
-  client.amenities.js  the adapter's and Watchdog's settings pages (Configure and Fishball settings card)
-  cordis.patch.yml   inserts the dsh-connector and dsh-connector-ui rows, then the members'
-                     dsh-connector-adapter, preset-watchdog and dsh-connector-watchdog rows
+  client.amenities.js  the adapter's settings page (Configure and Fishball settings card)
+  cordis.patch.yml   inserts the dsh-connector and dsh-connector-ui rows, then the member's
+                     dsh-connector-adapter row
   src/               host code (table below)
   mcp-schema/        ./mcp-schema: the K1 contract (schemas, events, codes, limits)
   tools/             ./tools: the K2 contribution contract and defineTool
@@ -543,10 +549,9 @@ on the current DSH. Each folder has one `*.test.mjs` entry. See
 | `ui` | The UI backend: marks, Hand over targets and lights, attention latch, notify, owner-only routes, event stream, contributed tools. |
 | `wire` | The row wired in a real DSH web profile: discovery, identity and the DSH name ([MULTI-2](<tests/wire/README-MULTI-2.md>)); `wire/review` holds the review regressions. |
 
-Behaviour across packages is tested in the integration packages:
-[`connector-watchdog`](<../../integration/connector-watchdog/README.md>) (Watchdog beside the
-connector in one DSH) and [`package-icons`](<../../integration/package-icons/README.md>) (the
-connector's icon is the reference the other icons are checked against). They run before a release.
+Behaviour across packages is tested in the integration package
+[`package-icons`](<../../integration/package-icons/README.md>) (the connector's icon is the
+reference the other icons are checked against). It runs before a release.
 
 ## Licence
 

@@ -148,7 +148,7 @@ function useManualClock(sandbox) {
  * @param options.sdk - the SDK whose Cordis applies the plugins.
  * @param options.lang - the page language.
  * @param options.connector - the connector row's settings value (`tokens`, `approval`, limits…); null: not served.
- * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
+ * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter; the retired dsh-connector-watchdog for compat rows).
  * @param options.pairs - `{[entryKey]: {id, name, nameGenerated, connected, hosted, url, source, agentUrl, override, sidebarName}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
  * @param options.phone - a state route phone block (`{tunnel: {state, reason, hostname, since, restarts}, cloudflaredSet}`; none by default), `world.phone` afterwards.

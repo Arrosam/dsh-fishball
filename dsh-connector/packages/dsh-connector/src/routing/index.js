@@ -225,7 +225,7 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     // The native MCP start, with the credential generation of the request that started it.
     manageWork,
     /**
-     * A plugin's start for a principal (dshConnectorSessions.start, e.g. watchdog_session_start):
+     * A plugin's start for a principal (dshConnectorSessions.start):
      * the same work assignment as the native start, so session_read's checkTurn and turn-finished's
      * assignment hold for it too. A plugin call carries no request generation, so the principal's
      * current one stands in: a disabled or revoked entry has none, and the session is then managed

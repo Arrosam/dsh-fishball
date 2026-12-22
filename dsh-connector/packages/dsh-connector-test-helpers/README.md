@@ -52,8 +52,7 @@ tests/              helpers.test.mjs  independence.test.mjs
 - **connector-world/** boots a real installed DSH web runtime in a throwaway home, as an ordinary
   profile with this checkout's connector installed as a bundle and a scripted fake model; no
   hosted child is ever launched. The connector suites (`interactions`, `mcp-http`, `oauth-web`,
-  `settings-page`, `wire`), the UI component's `layout` suite and `integration/connector-watchdog`
-  use it.
+  `settings-page`, `wire`), and the UI component's `layout` suite use it.
 - The older host worker (`legacy-host/`) is deleted (the user's decision 2026-12-08): it linked
   `dsh-instance`, which lives in the dsh-fishball-instance repository. The UI component's `shell` and
   `contract/embed` rows that needed it are withdrawn (`WITHDRAWN_BY.legacyHost` in `./withdrawn`).

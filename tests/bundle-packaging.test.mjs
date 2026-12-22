@@ -1,6 +1,7 @@
 // The all-in-one bundle's packaging after the umbrellas were deleted (owner decision 2026-12-05): it
 // depends on exactly the connector and the instance, its patch still inserts every parent row, and it
-// ships a generated copy of the connector's Adapter + Watchdog settings chunk under its own loader id.
+// ships a generated copy of the connector's Adapter settings chunk under its own loader id (Watchdog and
+// its preset-watchdog / dsh-connector-watchdog rows were removed by the owner, PS1-ADVISOR).
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -20,7 +21,7 @@ const BUNDLE = Object.freeze({
   dependencies: Object.freeze(['dsh-agent-connector', 'dsh-instance']),
   /** Every parent row, in the order the bundle has always inserted them. */
   rows: Object.freeze(['dsh-fishball-bundle', 'dsh-connector', 'dsh-connector-ui', 'dsh-connector-adapter',
-    'preset-watchdog', 'dsh-connector-watchdog', 'dsh-instance']),
+    'dsh-instance']),
   chunk: 'client.amenities.js',
   /** The connector's chunk the bundle's copy is generated from (scripts/client-stamps.mjs). */
   source: 'dsh-connector/packages/dsh-connector/client.amenities.js',

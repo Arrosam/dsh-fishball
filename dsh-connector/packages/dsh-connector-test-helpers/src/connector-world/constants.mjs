@@ -181,7 +181,7 @@ export const DSH = Object.freeze({
 export const ENV = Object.freeze({
   /**
    * JSON: extra packages to link at the first boot ([{name, dir, bundle?}]), as bundles unless
-   * `bundle: false`: a member a linked host bundles (the connector's watchdog) is linked beside it as
+   * `bundle: false`: a member a linked host bundles (the connector's adapter) is linked beside it as
    * a plain dependency, so its folder resolves DSH's packages while only the host's patch inserts its rows.
    */
   link: 'FBWIRE_LINK',

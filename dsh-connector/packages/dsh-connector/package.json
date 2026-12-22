@@ -53,7 +53,7 @@
     "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
   "//dependencies": "Fishball owns the MCP server: both supported hosts provide a client, not a server. Node 2.1.2 requires server ^2.4.0; pin the pair exactly (K1 SDK_PINS). The HTTP endpoint uses toNodeHandler, not serveStatic. hono satisfies the HTTP adapter stack in DSH's hoisted pnpm profiles with autoInstallPeers disabled.",
-  "//dependencies:members": "Installing the connector installs its side's plugins (the owner, 2026-12-05; docs/design/packaging-bundle): dsh-connector-adapter and dsh-connector-watchdog, each still its own package. DSH makes only a profile's direct dependencies bundles, so cordis.patch.yml inserts their rows (as DSH's dsh-cua-bundle does); they resolve through these dependencies. @modelcontextprotocol/client is the bundled adapter's one third-party dependency, pinned as the adapter pins it and declared here because a bundled package's own dependencies are not installed.",
+  "//dependencies:members": "Installing the connector installs its side's plugins (the owner, 2026-12-05; docs/design/packaging-bundle): dsh-connector-adapter, still its own package (dsh-connector-watchdog was removed by the owner, PS1-ADVISOR 2026-12-22). DSH makes only a profile's direct dependencies bundles, so cordis.patch.yml inserts their rows (as DSH's dsh-cua-bundle does); they resolve through these dependencies. @modelcontextprotocol/client is the bundled adapter's one third-party dependency, pinned as the adapter pins it and declared here because a bundled package's own dependencies are not installed.",
   "//dependencies:qrcode": "qrcode draws the phone pairing QR on the host side as an SVG string (owner decision Q5, 2026-12-09; docs/design/connector-mcp-qr §5.2), so the browser chunk needs no dependency. Pinned exactly, like the MCP SDK pair; not bundled: pnpm installs it in the profile like hono.",
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",
@@ -61,26 +61,22 @@
     "@modelcontextprotocol/server": "2.4.0",
     "dsh-connector-adapter": "1.3.1",
     "dsh-connector-shared": "1.3.1",
-    "dsh-connector-watchdog": "1.3.1",
     "hono": "^4.11.4",
     "qrcode": "1.5.4"
   },
-  "//bundleDependencies": "dsh-connector-shared (R-ARCH-08, the DSH side's library) is bundled, as in the instance, so the tarball carries it and an install fetches nothing from a registry. The connector uses its ./redact, the secret-shape scrub a contributed tool's refusal message passes (design §13.5; C-EXT, decided by Fishball 2026-11-14); the members use its ./live-settings. The members are bundled too, as the dsh-connector-amenities umbrella bundled them. @modelcontextprotocol/client is not (the owner, 2026-12-06): bundling it copied its closure, zod included, into this package's node_modules, where the connector's own zod imports would resolve that copy instead of the profile's pnpm-installed zod. pnpm installs it in the profile beside the connector's other MCP SDK packages, and the bundled adapter resolves it there; an offline add takes it from the release's store.",
+  "//bundleDependencies": "dsh-connector-shared (R-ARCH-08, the DSH side's library) is bundled, as in the instance, so the tarball carries it and an install fetches nothing from a registry. The connector uses its ./redact, the secret-shape scrub a contributed tool's refusal message passes (design §13.5; C-EXT, decided by Fishball 2026-11-14); the adapter uses its ./live-settings. The adapter is bundled too, as the dsh-connector-amenities umbrella bundled it. @modelcontextprotocol/client is not (the owner, 2026-12-06): bundling it copied its closure, zod included, into this package's node_modules, where the connector's own zod imports would resolve that copy instead of the profile's pnpm-installed zod. pnpm installs it in the profile beside the connector's other MCP SDK packages, and the bundled adapter resolves it there; an offline add takes it from the release's store.",
   "bundleDependencies": [
     "dsh-connector-adapter",
-    "dsh-connector-shared",
-    "dsh-connector-watchdog"
+    "dsh-connector-shared"
   ],
-  "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate. dsh-agent-preset and dsh-tool-registry-native are named by the preset-watchdog row this patch inserts.",
+  "//peerDependencies": "Host packages are resolved from the running DSH installation (verified in spike S8). '*' because engines.dsh is the real compatibility gate.",
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "*",
-    "@deepseek-ai/dsh-agent-preset": "*",
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-scope": "*",
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-session-title": "*",
     "@deepseek-ai/dsh-storage-domain": "*",
-    "@deepseek-ai/dsh-tool-registry-native": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/schemastery": "*",
     "yaml": "*",

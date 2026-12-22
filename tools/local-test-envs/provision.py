@@ -10,7 +10,7 @@ from runtime import json_write
 
 GIT = '/usr/bin/git'
 PLUGIN_PATHS = {
-    # Brings dsh-connector-watchdog (and the adapter), so onboarding's Watchdog step is testable.
+    # Brings its bundled dsh-connector-adapter.
     'connector': 'dsh-connector/packages/dsh-connector',
     'instance': 'dsh-fishball-instance/packages/dsh-instance',
 }
@@ -18,8 +18,8 @@ FISHBALL = 'dsh-fishball'
 AMENITIES = 'amenities'
 BASE_BUNDLES = ('@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app')
 PLUGIN_NAMES = {'connector': 'dsh-agent-connector', 'instance': 'dsh-instance'}
-# Plugins whose patch inserts rows for their bundled member packages (the connector: its adapter and
-# watchdog, docs/design/packaging-bundle). DSH resolves every row's module from the profile root, and
+# Plugins whose patch inserts rows for their bundled member packages (the connector: its adapter,
+# docs/design/packaging-bundle). DSH resolves every row's module from the profile root, and
 # a packed install brings the members along, but a bare link: does not, so the members are linked
 # beside it (never declared, so they are not extra bundles).
 UMBRELLAS = ('connector',)

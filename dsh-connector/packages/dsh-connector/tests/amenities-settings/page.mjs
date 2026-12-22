@@ -18,4 +18,4 @@ export function memberCard(w, v, k, row, attr) {
   return stagedCard(w, v, k, row, (card, name) => (attr ? v.one(v.byAttr(attr, name, card), name) : v.field(name, card)))
 }
 
-export const ROW = Object.freeze({ watchdog: WORLD.ns.watchdog, adapter: WORLD.ns.adapter })
+export const ROW = Object.freeze({ adapter: WORLD.ns.adapter })
