@@ -12,13 +12,14 @@ const reject = (code) => Promise.reject(new NativeRuntimeError(code))
  * @param deps.lifecycle - `{status() → {state, code, plugin?}, onChange(fn) → dispose, retry() → Promise}`
  *   (`retry` restarts a `failed` child, and nothing else)
  * @param deps.origin - `() => string | undefined`, the ready child's `http://127.0.0.1:<port>`
+ * @param deps.generation - `() => string | undefined`, the attached child launch's id
  * @param deps.ticket - `({audience, view, lang}) => Promise<string>` for the current generation
  * @param deps.hosted - the hosted-token rules (hosted.js); `agentEntry()` is the entry the child holds
  * @param deps.providerSync - `{status, check, add}`
  * @param deps.admitRemote - optional `(request, {view, lang})` returning the opt-in relay URL or undefined
  * @returns {object} the K3 `DshInstanceChild`
  */
-export function createChildLocator({ lifecycle, origin, ticket, hosted, providerSync, admitRemote }) {
+export function createChildLocator({ lifecycle, origin, generation, ticket, hosted, providerSync, admitRemote }) {
   const ready = () => lifecycle.status().state === CHILD_STATE.ready
   /** The child's origin under a served hostname, or null. */
   function originUnder(hostname) {
@@ -33,6 +34,7 @@ export function createChildLocator({ lifecycle, origin, ticket, hosted, provider
     status: () => lifecycle.status(),
     onChange: (fn) => lifecycle.onChange(fn),
     origin: originUnder,
+    generation: () => (ready() ? generation() : undefined) ?? null,
     async admit({ view, lang, hostname } = {}) {
       if (!LOOPBACK.all.includes(hostname)) return reject(REFUSAL.hostnameRefused)
       // An untyped caller's view or language outside K3's is its own bug, not the child being down.
