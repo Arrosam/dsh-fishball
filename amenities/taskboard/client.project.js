@@ -358,9 +358,9 @@ window.__ModuleLoader__.load({
               h(IconTrashOutlineRegular, { size: BOARD.smallIcon }), t('deleteProject')))
           : null
         const actions = [
-          canOpen ? button(t('openProjectSession'), () => { void openSession(project) }, { key: 'open-session', variant: BOARD.variant.primary, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
+          canOpen ? button(t('openProjectSession'), () => { void openSession(project) }, { key: 'open-session', variant: BOARD.variant.primary, className: S.sessionSlot, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
           backTo ? button(h(React.Fragment, null, h(IconChevronLeftOutlineRegular, { size: BOARD.smallIcon }), h('span', { className: S.backLabel }, backLabel)), goBack, {
-            key: 'back-session', variant: BOARD.variant.primary, className: S.backSession, title: backLabel, 'aria-label': backLabel,
+            key: 'back-session', variant: BOARD.variant.primary, className: S.sessionSlot, title: backLabel, 'aria-label': backLabel,
             disabled: opening, [HOOK.action]: BOARD.action.backSession, [HOOK.backTarget]: backTo.id,
           }) : null,
           state === BOARD.projectState.unavailable ? button(t('startWithBrief'), () => setBriefOpen((open) => !open), {
@@ -377,7 +377,8 @@ window.__ModuleLoader__.load({
           h('div', { className: classes(S.projectHeader, S.enter), onKeyDown },
             banner,
             h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
-              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip), actions.length ? h('div', { className: S.projectActions }, actions) : null,
+              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip),
+              actions.length ? h('div', { className: classes(S.projectActions, backTo && S.backActions) }, actions) : null,
               briefForm, picker, line)),
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }

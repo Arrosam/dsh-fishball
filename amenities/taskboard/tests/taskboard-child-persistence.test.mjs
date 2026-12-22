@@ -13,7 +13,8 @@ import { boardTab, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, mountHeaderEntry, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { accessibleName, formFields, inputValue, norm, show, truthy } from './view/tbui-readers.mjs'
-import { sectionToggle, tilesOf, zoneOf } from './view/board-readers.mjs'
+import { parentsOf, sectionToggle, tilesOf, zoneOf } from './view/board-readers.mjs'
+import { cascadeOf } from './view/css-cascade.mjs'
 
 /** The requirement's contract (page kind, hooks, classes, copy); test data, not read from the client. */
 const TCP = Object.freeze({
@@ -43,6 +44,16 @@ const TCP = Object.freeze({
   draftName: 'fbtest tcp half-typed name',
   /** R3: the first entry, and two later ones. */
   rounds: Object.freeze([1, 2, 3]),
+  /** L1-L4: the strip hook, the narrow-board breakpoint (inclusive) with the widths around it, a usual width, Home's title gap. */
+  strip: Object.freeze({
+    hook: 'data-fishball-project-strip', archive: 'archive-project',
+    narrow: Object.freeze([379, 380]), wide: Object.freeze([381, 480]), homeGapPx: 12,
+  }),
+  /** L2's BVA on the parent's name: short, about as long as the slot, far longer, one unbroken word, CJK. */
+  parentNames: Object.freeze({
+    short: 'A', 'about the slot': 'Desktop release', 'very long': 'Release engineering shelf with a very long Project name that cannot fit in the narrow task board strip at all',
+    'long unbroken': 'releaseengineeringshelfwithoutasinglebreakopportunityanywhereinitsname', CJK: '桌面版发布与文档站点以及接口示例的年度整理项目',
+  }),
 })
 
 // ------------------------------------------------------------------------------- the fixture (test data)
@@ -66,8 +77,8 @@ const ALL = [DEFAULT, release, docs, api, notes, orphan, startBay, startKid, fai
 /** One open task in each of release, docs and api, so main's board reaches their places through a task row. */
 const TASKS = () => [task(1, { project: release }), task(2, { project: docs }), task(3, { project: api })]
 /** The board frame; orphan's parent points at a Project the board does not hold. */
-function frameOf(revision = 1, { more = [], procedures = [] } = {}) {
-  const frame = tbuiFrame([...TASKS(), ...more], ALL, { revision, procedures })
+function frameOf(revision = 1, { more = [], procedures = [], projects = [] } = {}) {
+  const frame = tbuiFrame([...TASKS(), ...more], [...ALL, ...projects], { revision, procedures })
   return { ...frame, projects: frame.projects.map((p) => (p.id === orphan.id ? { ...p, parent_project_id: TCP.missingParent } : p)) }
 }
 /** A closed task of docs, so its page has a Done section. */
@@ -207,6 +218,56 @@ const rootOf = (p) => ({ board: p.name, back: p.parent ? [TCP.copy.en.backTo(p.p
 /** A board browsed in place to `p`, which is not its session's own Project. */
 const browsedAt = (p) => ({ board: p.name, back: [], open: [TBUI.label.openSession] })
 const assertPlace = (s, place, label) => assert.deepEqual(placeOf(s.tab), place, label + ': the board shows ' + show(placeOf(s.tab)) + ', expected ' + show(place))
+// ------------------------------------------------------------------------------- the Project strip's declared layout (L1-L4)
+/** What decides where a box and its items go (declared values: the harness has no layout engine here). */
+const LAYOUT = Object.freeze(['display', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-self', 'order', 'row-gap', 'column-gap', 'flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width', 'height', 'box-sizing',
+  ...['margin', 'padding'].flatMap((box) => ['top', 'right', 'bottom', 'left'].map((side) => box + '-' + side))])
+const layoutOf = (css, node) => Object.fromEntries(LAYOUT.map((name) => [name, css(node, name) ?? null]))
+const PX = /^\d+(\.\d+)?px$/
+const FULL = '100%'
+const childrenOf = (node) => node.children.filter((n) => typeof n !== 'string')
+/** From `node` up to, not including, `top`. */
+function pathUp(parents, node, top) { const out = []; for (let at = node; at !== top; at = parents.get(at)) { assert.ok(at, 'inside its container'); out.push(at) } return out }
+/** The nearest element holding both nodes. */
+function holderOf(parents, a, b) { const above = new Set(); for (let at = a; at; at = parents.get(at)) above.add(at); let at = b; while (at && !above.has(at)) at = parents.get(at); return at }
+/**
+ * The strip on screen with the board `width` px wide: the strip, the actions box (what holds the session button and
+ * Archive) and the slot (the actions' item that is, or holds, the session button).
+ */
+function stripAt(s, width) {
+  const css = cascadeOf(s.tab, width)
+  const parents = parentsOf(s.tab)
+  const [strip, ...more] = s.tab.byAttr(TCP.strip.hook)
+  const [button, ...others] = [...backs(s.tab), ...opensOf(s.tab)]
+  const [archive] = s.tab.action(TCP.strip.archive)
+  assert.ok(strip && button && archive && !more.length && !others.length, 'one strip with one session button and Archive')
+  const actions = holderOf(parents, button, archive)
+  assert.ok(actions !== strip && pathUp(parents, actions, strip).length === 1, 'the actions are one item of the strip')
+  return { css, parents, strip, actions, button, archive, slot: pathUp(parents, button, actions).at(-1) }
+}
+/** The slot's size in the actions row, and what could grow or shrink it. */
+function slotOf({ css, slot }) {
+  const basis = css(slot, 'flex-basis')
+  return { size: basis === 'auto' ? css(slot, 'width') : basis, grow: css(slot, 'flex-grow'), shrink: css(slot, 'flex-shrink') }
+}
+function assertFixed(slot, label) {
+  assert.ok(PX.test(slot.size) && Number(slot.grow) === 0 && Number(slot.shrink) === 0, label + '\'s slot is not a fixed px length that neither grows nor shrinks: ' + show(slot))
+}
+/** The px between the title row and `next` (default: whatever the header draws under it): the header's gap and the boxes' own edges. */
+function titleGap(s, width, next) {
+  const css = cascadeOf(s.tab, width)
+  const parents = parentsOf(s.tab)
+  const [h2] = findAll(s.tab.tree(), (n) => n.tag === 'h2')
+  const header = s.tab.byAttr(HOME.hook.sticky)[0]
+  const title = pathUp(parents, h2, header).at(-1)
+  const below = childrenOf(header)[childrenOf(header).indexOf(title) + 1]
+  const boxes = pathUp(parents, next ?? below, header)
+  assert.equal(boxes.at(-1), below, 'nothing is drawn between them')
+  const [, ...around] = boxes
+  const px = [css(header, 'row-gap'), css(title, 'margin-bottom'), css(title, 'padding-bottom'), ...boxes.map((n) => css(n, 'margin-top')), ...around.map((n) => css(n, 'padding-top'))]
+  assert.ok(px.every((v) => v === '0' || PX.test(v)), 'px lengths: ' + show(px))
+  return px.reduce((sum, v) => sum + Number.parseFloat(v), 0)
+}
 /** Back did nothing on the page: no back(), no Project session opened, still `p`'s own board. */
 function assertStayed(s, p, label, opened = 0) {
   if (s.pageView) {
@@ -736,6 +797,119 @@ export function registerTaskboardChildPersistence() {
       if (libraryRow(s)) await inBoardBack(s)
       atRoot(s, 'after leaving the editor')
       assertClean(s.tab, label)
+    })
+  }
+
+  // ================================================================ E (L1-L4): the session button's one slot in the Project strip
+  // One Project with either button: Back on its own session, Open Project session where a board above is browsed to it.
+  const BOTH = [
+    ['docs', docs, async (s) => { await visit(s, release.projectSessionId); await browse(s, docs) }],
+    ['api', api, async (s) => { await visit(s, release.projectSessionId); await browse(s, docs, api) }],
+    ['a child of a long-named Project', longKid, async (s) => { await visit(s, longParent.projectSessionId); await browse(s, longKid) }],
+  ]
+  const [NARROW, WIDE] = [TCP.strip.narrow.at(-1), TCP.strip.wide[0]]
+  /** `read(s)` on `own`'s strip with Back, then with Open Project session. */
+  async function withEither(c, own, browseTo, read, lang = 'en') {
+    const s = await scene(c, { onScreen: own.projectSessionId, kept: true, lang })
+    assert.equal(backs(s.tab).length, 1, 'Back on ' + own.name + '\'s own session')
+    const back = read(s)
+    await browseTo(s)
+    assert.equal(opensOf(s.tab).length, 1, 'Open Project session where ' + own.name + ' is browsed')
+    return { back, open: read(s) }
+  }
+  for (const [label, own, browseTo] of BOTH) {
+    for (const width of [NARROW, WIDE]) {
+      caseTest('TCP-40', label + ', ' + width + ' px', 'L1 DT (' + label + ', a ' + width + ' px board): Back and Open Project session each sit in a slot of a fixed px length that neither grows nor shrinks, the same for both', async (c) => {
+        const { back, open } = await withEither(c, own, browseTo, (s) => slotOf(stripAt(s, width)))
+        assertFixed(back, 'Back')
+        assertFixed(open, 'Open Project session')
+        assert.deepEqual(back, open, 'the same slot')
+      })
+    }
+    caseTest('TCP-41', label, 'L1 ST (' + label + ', a ' + WIDE + ' px board): the strip, its items and the actions row declare the same layout, item for item, with Back as with Open Project session', async (c) => {
+      const { back, open } = await withEither(c, own, browseTo, (s) => {
+        const { css, strip, actions, slot } = stripAt(s, WIDE)
+        return { strip: layoutOf(css, strip), items: childrenOf(strip).map((n) => layoutOf(css, n)), actions: childrenOf(actions).map((n) => (n === slot ? 'the slot' : layoutOf(css, n))) }
+      })
+      assert.deepEqual(back, open)
+    })
+  }
+
+  // L2: Back's label by the parent's name (BVA).
+  const NAMED = Object.entries(TCP.parentNames).map(([label, name], i) => {
+    const parent = tbuiProject('p_tcp_named_' + i, name)
+    return { label, parent, kid: tbuiProject('p_tcp_named_kid_' + i, 'Named kid ' + i, { parent }) }
+  })
+  const onNamedKid = (c, { parent, kid }, lang = 'en') => scene(c, { onScreen: kid.projectSessionId, kept: true, lang, frame: frameOf(1, { projects: [parent, kid] }) })
+  for (const named of NAMED) {
+    for (const lang of ['en', 'zh']) {
+      caseTest('TCP-42', named.label + ' ' + lang, '(' + lang + ') L2 BVA (parent name ' + named.label + '): the Back button\'s title and accessible name are the full "Back to <parent>"; its label holds the same full text on one line, cut with an ellipsis inside the slot; the chevron before it does not shrink', async (c) => {
+        const s = await onNamedKid(c, named, lang)
+        const full = TCP.copy[lang].backTo(named.parent.name)
+        const { css, parents, button, slot } = stripAt(s, NARROW)
+        assert.deepEqual([button.props.title, button.props['aria-label']], [full, full], 'title and accessible name')
+        const label = findAll([button], (n) => n !== button && norm(textOf(n)) === full).at(-1)
+        assert.ok(label, 'an element of the button holds the whole label')
+        assert.deepEqual({ wrap: css(label, 'white-space'), cut: css(label, 'text-overflow') }, { wrap: 'nowrap', cut: 'ellipsis' }, 'one line with an ellipsis')
+        assert.match(css(label, 'overflow-x'), /^(hidden|clip)$/, 'what does not fit is cut')
+        // From the label up to the slot, a box must be able to be narrower than its text, or the label is never cut.
+        for (const box of pathUp(parents, label, slot)) assert.ok(css(box, 'flex-shrink') !== '0' && (css(box, 'overflow-x') !== 'visible' || Number.parseFloat(css(box, 'min-width')) === 0), 'the label can be narrower than its text: ' + show(layoutOf(css, box)))
+        const chevron = childrenOf(parents.get(label)).find((n) => findAll([n], (m) => m.tag === 'svg').length > 0)
+        assert.ok(chevron, 'a chevron beside the label')
+        assert.equal(css(chevron, 'flex-shrink'), '0', 'the chevron does not shrink')
+      })
+    }
+  }
+  caseTest('TCP-43', 'one slot for every parent name', 'L1/L2 BVA: the Back slot is the same fixed px length whatever the parent\'s name (' + NAMED.map((n) => n.label).join(', ') + ', and Main session)', async (c) => {
+    const slots = {}
+    for (const named of NAMED) slots[named.label] = slotOf(stripAt(await onNamedKid(c, named), WIDE))
+    slots.main = slotOf(stripAt(await scene(c, { onScreen: notes.projectSessionId, kept: true }), WIDE))
+    for (const [label, slot] of Object.entries(slots)) { assertFixed(slot, 'Back to ' + label); assert.deepEqual(slot, slots.main, label + ': the same slot') }
+  })
+
+  // L3: the gap over the strip, by how the Project page was reached.
+  for (const [label, own, browseTo] of BOTH) {
+    caseTest('TCP-44', label, 'L3 EP (' + label + '): the gap between the title row and the Project strip is the same on its own session\'s root as where it is browsed, on a wide and a narrow board', async (c) => {
+      const gaps = (s) => Object.fromEntries([WIDE, NARROW].map((width) => [width, titleGap(s, width, stripAt(s, width).strip)]))
+      const { back, open } = await withEither(c, own, browseTo, gaps)
+      assert.deepEqual(back, open, 'px over the strip by board width: own session ' + show(back) + ', browsed ' + show(open))
+    })
+  }
+  caseTest('TCP-45', 'main\'s Home', 'L3 regression: main\'s Home keeps ' + TCP.strip.homeGapPx + ' px between its title row and what follows, on a wide and a narrow board', async (c) => {
+    const s = await scene(c, { onScreen: FIXTURE.manager, kept: true })
+    assert.ok(onHome(s.tab), 'main\'s Home')
+    for (const width of [WIDE, NARROW]) assert.equal(titleGap(s, width), TCP.strip.homeGapPx, width + ' px board')
+  })
+
+  // L4: the narrow board (BVA around the breakpoint).
+  /** Whether the actions take a whole row of the strip under the name, and where their items stand in it. */
+  function rowOf({ css, parents, strip, actions, button, archive, slot }) {
+    const items = childrenOf(actions)
+    return {
+      ownRow: css(strip, 'flex-wrap') === 'wrap' && [css(actions, 'flex-basis'), css(actions, 'width')].includes(FULL),
+      underTheName: childrenOf(strip).at(-1) === actions && css(actions, 'order') === '0',
+      toTheRight: /^(flex-end|end|right)$/.test(css(actions, 'justify-content')) && css(actions, 'flex-direction') === 'row',
+      together: items.indexOf(pathUp(parents, archive, actions).at(-1)) - items.indexOf(slot) === 1 && !items.some((n) => [css(n, 'flex-basis'), css(n, 'width')].includes(FULL)),
+    }
+  }
+  for (const own of [docs, longKid, notes]) {
+    for (const width of TCP.strip.narrow) {
+      caseTest('TCP-46', own.name + ', ' + width + ' px', 'L4 BVA (' + own.name + '\'s own session, a ' + width + ' px board): the actions take a whole row of the strip under the name, their items to the right, Back directly before Archive with neither taking a row of its own', async (c) => {
+        const s = await scene(c, { onScreen: own.projectSessionId, kept: true })
+        assert.deepEqual(rowOf(stripAt(s, width)), { ownRow: true, underTheName: true, toTheRight: true, together: true })
+      })
+    }
+    caseTest('TCP-47', own.name, 'L4 BVA (' + own.name + '\'s own session): from ' + WIDE + ' px the actions do not take a row of their own by rule', async (c) => {
+      const s = await scene(c, { onScreen: own.projectSessionId, kept: true })
+      for (const width of TCP.strip.wide) assert.equal(rowOf(stripAt(s, width)).ownRow, false, width + ' px board')
+    })
+  }
+  for (const [label, own, browseTo] of BOTH) {
+    caseTest('TCP-48', label, 'L4 regression (' + label + ' browsed, Open Project session): the strip, its avatar and name and the actions box declare the same layout on a narrow board as on a wide one', async (c) => {
+      const s = await scene(c, { onScreen: own.projectSessionId, kept: true })
+      await browseTo(s)
+      const at = (width) => { const { css, strip } = stripAt(s, width); return [strip, ...childrenOf(strip)].map((n) => layoutOf(css, n)) }
+      for (const width of TCP.strip.narrow) assert.deepEqual(at(width), at(WIDE), width + ' px board')
     })
   }
 }
