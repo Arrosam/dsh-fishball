@@ -123,10 +123,12 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
   }
   /**
    * The stops in progress, by task. A resume, a detach or a move of that task waits for them (`settled`), so a stop call
-   * still on its way never lands on work that was resumed or handed over after it.
+   * still on its way never lands on work that was resumed or handed over after it. With none in progress `settled` answers undefined at once, so
+   * a caller that waits only then keeps its place in the write queue.
    */
   const stops = new Map()
-  async function settled(taskId) {
+  const settled = (taskId) => (stops.has(taskId) ? stopEnded(taskId) : undefined)
+  async function stopEnded(taskId) {
     const deadline = AbortSignal.timeout(EXCHANGE_LIMIT.stopWaitMs)
     const expired = new Promise((_resolve, reject) => {
       deadline.addEventListener('abort', () => reject(refusal(CODE.unavailable, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.stopRunning })), { once: true })

@@ -541,7 +541,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (!isRecord(args)) invalid()
     if (typeof args.bindingId !== 'string') invalid('bindingId')
     // A stop on its way to this worker lands before the worker can be handed to another task (task-lead.js).
-    await lead.settled(args.taskId)
+    const stopping = lead.settled(args.taskId)
+    if (stopping !== undefined) await stopping
     return board.write((doc, at) => {
       if (scope !== undefined) taskInScope(doc, args.taskId, 'taskId', scope)
       else taskIn(doc, args.taskId)
@@ -560,7 +561,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     // Refuse a foreign/missing task before any arm check or close preparation; the scope is checked again in the write.
     if (scope !== undefined && isRecord(args) && typeof args.id === 'string') taskInScope(store.read(), args.id, 'id', scope)
     // Likewise the task itself is handed to another manager only after its present manager's stop has landed.
-    if (isRecord(args) && Object.hasOwn(args, 'project_id')) await lead.settled(args.id)
+    const stopping = isRecord(args) && Object.hasOwn(args, 'project_id') ? lead.settled(args.id) : undefined
+    if (stopping !== undefined) await stopping
     const runtime = watchNow()
     const target = isRecord(args) && typeof args.id === 'string' ? store.read().tasks.find((task) => task.id === args.id) : undefined
     if (runtime && target !== undefined) {
