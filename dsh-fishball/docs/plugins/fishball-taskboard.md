@@ -122,7 +122,7 @@ HandoffRequest = { requestId, at, project: {id, project_path}, created: [{id, ti
                     // sessionId is reserved from requestId+position; messageId is fb_brief_<taskId>; brief is the frozen block snapshot
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
               owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
-               failed?: { noticeId, projectId, cause, code?, reason?, progress?, count?, step?, told? },   // the task's incident (DESIGN §42.11)
+               failed?: { noticeId, projectId, cause, code?, reason?, progress?, count?, steps?, told?, tried?, before?, unread?, again? },   // the task's incident (DESIGN §42.11)
                cutByClose?: string,   // a turn cut for a close still in progress
                paused?: { reason: 'owner-stop', at, noticeId } | { reason: 'manager-stop', at } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
 ```
@@ -267,7 +267,7 @@ TaskView = Task (with `kind`) + `project_path`, `sessions:[{bindingId, targetId,
 `latestReport?` (the task's own published latest report, absent until one is published),
 `approvedReview?` (`{whatToReview, howToVerify}` retained after the owner approves a whole task),
 `review?` (`{id, whatToReview, howToVerify}` while awaiting review), `leadFailure?` (why an open task has no working
-lead: `{kind: 'start', code}`, `{kind: 'turn', code?}` or `{kind: 'give-up', reason}`, DESIGN §42.11; not while the task is stopped), `allowed` (the statuses a manual
+lead: `{kind: 'start', code}`, `{kind: 'turn', code?}`, `{kind: 'give-up', reason}` or `{kind: 'unhandled', count}`, DESIGN §42.11; not while the task is stopped), `allowed` (the statuses a manual
 change may pick now, §3.1; `[]` while locked), `lock?` (`{code, hint}` while a waiting, running or
 unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`state`
 `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the

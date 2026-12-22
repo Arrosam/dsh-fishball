@@ -389,7 +389,7 @@ exchange, the separate phone listener (LAN and WebSocket tunnel) and mDNS are go
   DSH's log gets one line for it with the session, the tool, the request, the agent and its reason
   (a secret-looking value in the reason is masked there). A standing grant is always low risk
   (`grant-needs-low-risk`): it covers later calls nobody has seen, and a prefix grant covers longer
-  commands too, but never a call that asks for `danger-full-access`. The connector has no switch for high-risk allows (removed 2026-11-30; a stored
+  commands too, but never a call that asks for `danger-full-access` or comes from a session that runs in it. The connector has no switch for high-risk allows (removed 2026-11-30; a stored
   `requests.allowHighRisk` is ignored); a managing agent may apply its own policy, and Fishball by
   default asks you before it allows a high-risk request. High-risk allows via `prompt_answer` follow the same rules.
 - A session's management ends with `session_release` (the agent's own), **Take back** (yours), or

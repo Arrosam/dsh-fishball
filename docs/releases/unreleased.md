@@ -43,8 +43,11 @@ released, and update the links to this file.
 ## Upgrade notes
 
 - A Project from before Project sessions has none until you start it on the board; until then its workers' events wait.
-- Going back to an older version after this one has not been tested: it does not know the stop marks, requests and start
-  records this version keeps in the board, nor the routes in Fishball's event records.
+- **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
+  formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
+  up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
+- Update the connector in each linked DSH too. An older one does not tell Fishball that a session runs with full access, so
+  such a session's requests are judged by their call alone.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
 - A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and
