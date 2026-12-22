@@ -47,9 +47,12 @@ export const triedAgain = (doc, taskId) => (incidentOf(doc, taskId) === undefine
 export function tellFailure(doc, task, noticeId, incident) {
   const standing = incidentOf(doc, task.id)
   if (standing?.projectId === task.project_id && (standing.cause === CAUSE.giveUp || sameFailure(standing, incident))) return doc
-  const facts = Object.fromEntries(Object.entries(doc.facts ?? {}).filter(([, fact]) => fact.failure === undefined || !fact.taskIds?.includes(task.id)))
-  const marked = withTaskWake({ ...doc, facts }, task.id, (record) => ({ ...record, failed: { ...incident, noticeId, projectId: task.project_id } }))
-  return { ...marked, facts: { ...marked.facts, [noticeId]: { noticeId, taskIds: [task.id], wake: true, failure: incident.cause, text: failureText(marked, task), ...managerAddress(task) } } }
+  const marked = withTaskWake(doc, task.id, (record) => ({ ...record, failed: { ...incident, noticeId, projectId: task.project_id } }))
+  const fact = { noticeId, taskIds: [task.id], wake: true, failure: incident.cause, text: failureText(marked, task), ...managerAddress(task) }
+  // A board not bound to core's queue yet has no facts; withNotice keeps its old form whole.
+  if (marked.facts === undefined) return withNotice(marked, fact)
+  const others = Object.fromEntries(Object.entries(marked.facts).filter(([, item]) => item.failure === undefined || !item.taskIds?.includes(task.id)))
+  return { ...marked, facts: { ...others, [noticeId]: fact } }
 }
 
 /** After a move: an incident the old manager had not taken in is told to the new one, once per move. */
