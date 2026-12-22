@@ -360,13 +360,25 @@ window.__ModuleLoader__.load({
           onMove({ located: at !== here, keepOutcome })
         }
         const go = (name, back = false) => visit({ name, back })
+        /**
+         * An entry into this board's session (`createArrivals`): back to the root, wherever it was left. Not the owner's
+         * move within the board, so it takes no focus (the conversation keeps it), and a board already at its root is
+         * left as it is. The procedure editor alone stays open, over the root: its draft is saved nowhere else.
+         */
+        const arrive = () => {
+          const name = screen === BOARD.screen.editor ? screen : BOARD.screen.board
+          if (name === screen && here === root) return
+          visit({ name, at: root })
+          navigated.current = false
+          setMoved(false)
+        }
         /** The directory's levels from the root to Project `at` (Home first on main), each opening its board place. */
         const trailTo = (at) => [
           ...(root === BOARD.home ? [{ key: BOARD.homeCrumb, name: t('home'), home: true, onOpen: () => visit({ at: BOARD.home, back: true }) }] : []),
           ...levelsTo(at).map((project) => ({ key: project.id, name: project.name, onOpen: () => visit({ at: project.id, back: true }) })),
         ]
         const scrollport = { ref: pane, rootRef: scrollRoot, place: placeOf(screen, here), restore, active: screen === BOARD.screen.board, heading }
-        return { screen, here, root, path, moved, moves, visit, go, trailTo, inScope, scrollport }
+        return { screen, here, root, path, moved, moves, visit, go, arrive, trailTo, inScope, scrollport }
       }
       return { Corner, Screen, BoardPane, usePlaces }
     }

@@ -276,9 +276,10 @@ window.__ModuleLoader__.load({
        * The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does.
        * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
        * headed by Default's name), or the Project whose own Project session shows it.
-       * `arrivals` (`createArrivals`) keeps the board open on the session a Back leads to.
+       * `arrivals` (`createArrivals`) keeps the board open on the session a Back leads to; `arrival` numbers this
+       * session's entries that show the board, each of which puts it back at `root`.
        */
-      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals }) {
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
@@ -344,6 +345,14 @@ window.__ModuleLoader__.load({
           },
         })
         const { screen, here, visit, go, trailTo, inScope } = places
+        // DSH keeps this body mounted while other sessions are on screen (`keepMounted`), so a place browsed before
+        // leaving would still show on the next entry, with Open in Back's seat; a fresh mount starts at its root anyway.
+        const arrived = React.useRef(arrival)
+        React.useLayoutEffect(() => {
+          if (arrived.current === arrival) return
+          arrived.current = arrival
+          places.arrive()
+        }, [arrival])
         const hereProject = forest.byId.get(here)
         const hereArchived = hereProject?.archived === true
         // Focus belongs to the owner opening Drop, not a later live regroup that remounts its card.
@@ -539,13 +548,14 @@ window.__ModuleLoader__.load({
       const makeTab = (ctx, feed, t, arrivals) => function TaskboardTab({ sessionId, inputActions }) {
         const language = useLanguage(ctx)
         const { board, lost, closed, recovered, unavailable } = useFeed(feed)
+        const arrival = React.useSyncExternalStore(arrivals.subscribe, () => arrivals.countOf(sessionId))
         // Without the board, the tab holds one line in the board's root.
         const note = (notice) => h(Root, { mode: BOARD.mode.view }, h(Notice, notice))
         if (board === undefined) return note({ text: unavailable ? t('unavailable') : lost ? t(closed ? 'closed' : 'lost') : t('loading') })
         const root = boardRootOf(board, sessionId)
         if (root === undefined) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
-        // Keyed by its root: another session's board starts at its own top, never at a place the last one left.
-        return h(ManagerBoard, { key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals })
+        // Keyed by its root: another root's board starts at its own top, never at a place the last one left.
+        return h(ManagerBoard, { key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals, arrival })
       }
 
       /** Nothing on screen: the session `mounted` reads where DSH offers none. */
@@ -555,7 +565,8 @@ window.__ModuleLoader__.load({
        * its board, rooted at that Project, in that session's right column; once per entry, so a board the owner collapses
        * stays collapsed until the next entry, and the column's own expand or the header checklist reopens it in place.
        * DSH keeps one right column per session and a pane holds one tab of a page kind, so the open reveals that
-       * session's one board rather than adding a second. Main is entered as before (its board is not forced open)
+       * session's one board rather than adding a second. That body stays mounted between entries, so each such entry is
+       * also counted (`countOf`) for the board to return to its root. Main is entered as before (its board is left alone)
        * unless a Back led there (`expect`), so the board stays open all the way up the Project tree.
        */
       function createArrivals(ctx, showBoard) {
@@ -566,6 +577,10 @@ window.__ModuleLoader__.load({
         let served
         // A session whose next entry opens its board whatever its root (Back's target).
         let expected
+        // Each session's entries that showed its board, and the mounted tabs following their own session's.
+        const counts = new Map()
+        const listeners = new Set()
+        const countOf = (sessionId) => counts.get(sessionId) ?? 0
         ctx.effect(() => mounted.subscribe(() => {
           const now = mounted.getSnapshot()
           if (now !== served) served = undefined
@@ -574,6 +589,8 @@ window.__ModuleLoader__.load({
         }), BOARD.name + ': arrivals')
         return {
           mounted,
+          countOf,
+          subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
           expect: (sessionId) => { expected = sessionId },
           /** Session `sessionId`, whose board is rooted at `root`, is drawn: serve its entry once while it is on screen. */
           enter(sessionId, root) {
@@ -582,6 +599,8 @@ window.__ModuleLoader__.load({
             const asked = expected === sessionId
             if (asked) expected = undefined
             if (root !== BOARD.home || asked) {
+              counts.set(sessionId, countOf(sessionId) + 1)
+              for (const listener of listeners) listener()
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
               // rather than taking the header (and its checklist) down from inside an effect.
               try { showBoard() } catch (error) { ctx.logger?.warn?.(BOARD.log.entryOpen, error) }
