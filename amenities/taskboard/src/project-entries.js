@@ -39,6 +39,8 @@ const FIELD_TEXT = Object.freeze({
   }),
 })
 
+const OTHER_PROJECT_ACTIONS = Object.freeze(Object.values(PROJECT.action).filter((action) => action !== PROJECT.action.create))
+
 const OPERATION = Object.freeze({
   read: Object.freeze({ tool: TOOL.read, run: (service, args, _exec, scope) => service.read(args, scope) }),
   add: Object.freeze({
@@ -104,7 +106,8 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
   // They call no service, so a create is refused here before its arguments are read (project-service.js refuses it too).
   return [...tools, ...watchManagerTools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (args, exec) => {
     if (exec?.agent !== agent) throw refusal(callerRefusal)
-    const creates = tool.name === TOOL.project && (args.action === undefined || args.action === PROJECT.action.create)
+    // Anything but another known action is an attempt to create, however it is spelt, and gets the same explanation.
+    const creates = tool.name === TOOL.project && !OTHER_PROJECT_ACTIONS.includes(args.action)
     throw creates ? createMainOnly() : refusal(CODE.projectNotAllowed)
   }))]
 }

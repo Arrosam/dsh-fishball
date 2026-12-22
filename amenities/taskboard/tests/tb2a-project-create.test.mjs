@@ -90,6 +90,9 @@ const ATTEMPTS = Object.freeze([
   ['with parent null', createArgs({ parent_project_id: null })],
   ['under an unknown Project', createArgs({ parent_project_id: pid(997) })],
   ['with the action alone', { action: 'create' }],
+  // Only the four exact other actions are something else; whatever else stands in `action` is taken as a create.
+  ...[['"Create"', 'Create'], ['" create"', ' create'], ['a quoted "create"', '"create"'], ['["create"]', ['create']], ['null', null], ['missing', undefined], ['an unknown word', 'fbtest-make'], ['"Start"', 'Start'], ['" delete"', ' delete'], ['["list"]', ['list']]]
+    .flatMap(([label, action]) => [['with the action ' + label, createArgs({ action })], ['with the action ' + label + ' alone', action === undefined ? {} : { action }]]),
   ['without a goal', createArgs({ goal: undefined })],
   ['with blank criteria', createArgs({ criteria: ' \t\n' })],
   ['with a number as background', createArgs({ background: 42 })],
@@ -134,9 +137,9 @@ test('TB2A-PROJ-CREATE-ST-01 the refusal holds for a tool kept from an earlier s
   await forced(reopened, await reopened.projectInfo(OWN), 'after a restart', createArgs())
 })
 
-test('TB2A-PROJ-CREATE-EP-03 actions: start, rename, list and delete stay project-not-allowed, also with complete create arguments; no effect', async (t) => {
+test('TB2A-PROJ-CREATE-EP-03 actions: start, rename, list and delete (exactly these) stay project-not-allowed, also with complete create arguments; no effect', async (t) => {
   const { w, info } = await world(t)
-  for (const args of [{ action: 'start', id: CHILD }, { action: 'rename', id: CHILD, name: 'fbtest renamed' }, { action: 'list' }, { action: 'delete', id: CHILD }, createArgs({ action: 'delete' })]) {
+  for (const args of [{ action: 'start', id: CHILD }, { action: 'rename', id: CHILD, name: 'fbtest renamed' }, { action: 'list' }, { action: 'delete', id: CHILD }, ...['start', 'rename', 'list', 'delete'].map((action) => createArgs({ action }))]) {
     await withoutEffect(w, args.action, async () => refusal(await w.callProject(info, T.project, args, { callId: callId('action') }), C.projectNotAllowed))
   }
 })
