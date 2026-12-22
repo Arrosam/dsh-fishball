@@ -54,16 +54,25 @@ export function board(tasks, projects = []) {
   return { ok: true, revision: 1, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: V3.defaultId, projects: projectEntries(projects, tasks), home, procedures: [] }
 }
 const has = (n, name, value) => n.props?.[name] !== undefined && n.props[name] !== false && (value === undefined || String(n.props[name]) === String(value))
-function tabInfo(React) {
+/**
+ * Where the tab bodies are: `of(sessionId)` answers a session's {onScreen, expanded} (DSH's `tab.visible` needs both), and
+ * `subscribe` tells of a change. By default every body is displayed.
+ */
+const FOREGROUND = Object.freeze({ onScreen: true, expanded: true })
+const DISPLAYED = Object.freeze({ of: () => FOREGROUND, subscribe: () => () => {} })
+function tabInfo(React, place, sessionId) {
   const [id, content] = [FIXTURE.tabId, FIXTURE.tabId + '-content']
-  const info = {
-    sidebar: { expanded: true, fullscreen: false }, panel: { id: id + '-pane', isFloating: false },
+  const signal = new AbortController().signal
+  const infoAt = (expanded, visible) => ({
+    sidebar: { expanded, fullscreen: false }, panel: { id: id + '-pane', isFloating: false },
     tab: {
-      id, kind: TASKBOARD.moduleId, contentId: content, visible: true, navigation: { address: content, params: undefined, revision: 0 },
-      signal: new AbortController().signal, actions: { bindCommands: () => () => {}, openResource() {}, openTab() {}, close() {} },
+      id, kind: TASKBOARD.moduleId, contentId: content, visible, navigation: { address: content, params: undefined, revision: 0 },
+      signal, actions: { bindCommands: () => () => {}, openResource() {}, openTab() {}, close() {} },
     },
-  }
-  return () => React.useSyncExternalStore(() => () => {}, () => info)
+  })
+  // One stable snapshot per state, as useSyncExternalStore requires.
+  const infos = new Map([true, false].flatMap((expanded) => [true, false].map((visible) => [expanded + '/' + visible, infoAt(expanded, visible)])))
+  return () => React.useSyncExternalStore(place.subscribe, () => { const { onScreen, expanded } = place.of(sessionId); return infos.get(expanded + '/' + (onScreen && expanded)) })
 }
 export function quoteSpy(answer = true) {
   const spy = { calls: [], answer }
@@ -89,7 +98,8 @@ function pageDom(w) {
   const connected = (el) => { for (let at = el; at; at = at.parentElement) if (at === w.dom.html) return !el.removed; return false }
   const hiddenUp = (el) => { for (let at = el; at; at = at.parentElement) if (at.hasAttribute(HOOK.hidden)) return true; return false }
   Object.assign(w.dom.Element.prototype, {
-    focus() { if (active) active.focused = false; active = this; this.focused = true },
+    // As in a browser, an element inside [hidden] (a kept session off screen) takes no focus.
+    focus() { if (hiddenUp(this)) return; if (active) active.focused = false; active = this; this.focused = true },
     blur() { this.focused = false; if (active === this) active = null },
     getClientRects() { return connected(this) && !hiddenUp(this) ? [this.getBoundingClientRect()] : [] },
   })
@@ -121,7 +131,9 @@ function pageDom(w) {
 }
 // MOTION: `media` is what the page's matchMedia answers ((query) => boolean; the reduced-motion rows), when given.
 // SHARE R6: `dom` gives every drawn node a page element (pageDom) for the focus rows.
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false } = {}) {
+// `sidebarRight`, `sidebarTabs`: the right-sidebar controller and tab registry DSH offers the page (default: bare
+// stand-ins); `place`: where the bodies are drawn (DISPLAYED). DSH's own three: ./dsh-sidebar.mjs.
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false, sidebarRight = { openTab() {}, openResource() {} }, sidebarTabs = { register() { return () => {} } }, place = DISPLAYED } = {}) {
   let mirror = null
   const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }], ...(dom ? { shimOptions: { commit: (tree, slotOf) => mirror.commit(tree, slotOf) } } : {}) })
   if (dom) mirror = pageDom(w)
@@ -146,8 +158,8 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
   Object.assign(w.services, {
-    [RIGHT_SIDEBAR.controller]: { openTab() {}, openResource() {} },
-    [RIGHT_SIDEBAR.tabs]: { register() { return () => {} } },
+    [RIGHT_SIDEBAR.controller]: sidebarRight,
+    [RIGHT_SIDEBAR.tabs]: sidebarTabs,
     [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
   })
   w.provided.push(RIGHT_SIDEBAR.controller, RIGHT_SIDEBAR.tabs, PAGE_STREAM.client)
@@ -155,12 +167,23 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   const page = await loadPage(t, w)
   const body = w.entries(TASKBOARD.bodySlot).find((e) => e.options.key === TASKBOARD.moduleId)
   if (!body) throw new Error(TASKBOARD.moduleId + ' registered no ' + TASKBOARD.bodySlot + ' body: ' + JSON.stringify({ errors: w.errors, failedFibers: w.failedFibers }))
-  const owner = { useTabInfo: tabInfo(w.React), sessionId, ...(quotes ? { inputActions: quotes.actions } : {}) }
-  await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, owner))
-  const tree = () => w.shim.treeOf(FIXTURE.mountKey)
+  /** One session's board body, as an element; `more`: owner props over the harness's own (its useTabInfo). */
+  const renderBody = (id, more) => w.renderEntry(body, { sessionId: id, ...(quotes ? { inputActions: quotes.actions } : {}), ...more })
+  /** Mounts the one body of FIXTURE.mountKey for session `id`: another session's is another body, as in DSH. */
+  async function mountBody(id) {
+    const [useTabInfo, before, replacing] = [tabInfo(w.React, place, id), subscribers.length, w.shim.roots().includes(FIXTURE.mountKey)]
+    await page.mount(FIXTURE.mountKey, () => w.React.createElement(w.React.Fragment, { key: id }, renderBody(id, { useTabInfo })))
+    // Session after session on one page: the stream answers the new body's subscription with the topic's current frame. (A
+    // case that unmounts first delivers its own frames.)
+    if (replacing && tab?.view && subscribers.slice(before).some((s) => !s.gone && s.topic === TASKBOARD.topic)) await tab.deliver(tab.view)
+  }
+  let tab
+  await mountBody(sessionId)
+  /** The nodes the tab's readers look at (keepSession and readFrom move them). */
+  let tree = () => w.shim.treeOf(FIXTURE.mountKey)
   const all = () => findAll(tree(), () => true)
-  const tab = {
-    world: w, tree, all,
+  tab = {
+    world: w, tree: () => tree(), all, renderBody,
     text: (nodes = tree()) => nodes.map(textOf).join(' '),
     sheets: () => w.page.styleTexts(),
     /** One page-stream frame of `view`, naming `manager` as main (null: core does not know main yet). */
@@ -173,7 +196,22 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       if (open !== null && !tab.opened && sessionId === FIXTURE.manager) { tab.opened = true; await tab.openProject(open) }
     },
     async unmount() { await page.unmount(FIXTURE.mountKey) },
-    async remount(id = sessionId) { await page.mount(FIXTURE.mountKey, () => w.renderEntry(body, { ...owner, sessionId: id })) },
+    remount: (id = sessionId) => mountBody(id),
+    /** Point the tab's readers at the nodes `read()` answers. */
+    readFrom(read) { tree = read },
+    /**
+     * DSH's keepMounted (dsh-client-ui-sidebar-right tab-registry, RightbarRoot): each session has its own right column,
+     * and its visited tab body stays mounted, state kept, under a [hidden] wrapper while another session is on screen.
+     * Mounts session `id`'s own body on its first visit only and points the tab's readers at it. Start from
+     * `unmount()`, which removes boardTab's own single body.
+     */
+    async keepSession(id) {
+      const seat = FIXTURE.mountKey + '-' + id
+      tree = () => w.shim.treeOf(seat)
+      if (w.shim.roots().includes(seat)) { w.shim.rerender(); return page.settled() }
+      const useTabInfo = tabInfo(w.React, place, id)
+      return page.mount(seat, () => w.React.createElement('div', { hidden: !place.of(id).onScreen }, renderBody(id, { useTabInfo })))
+    },
     async lateFrame(view) {
       for (const s of subscribers.filter((x) => x.gone && x.topic === TASKBOARD.topic)) s.sink.frame?.({ managerSessionId: FIXTURE.manager, board: view })
       await page.settled()

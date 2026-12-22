@@ -29,5 +29,7 @@ export const TBUI = Object.freeze({
   }),
   http: Object.freeze({ ok: 200, badRequest: 400, conflict: 409, unavailable: 503 }),
   pageService: 'fishballPageView',
+  /** The conversation-header checklist entry the task board registers (mounted per session with {sessionId}). */
+  header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard' }),
   key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
 })

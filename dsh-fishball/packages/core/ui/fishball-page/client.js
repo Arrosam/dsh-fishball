@@ -3528,6 +3528,9 @@ window.__ModuleLoader__.load({
           openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
           openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
           viewTarget: () => session.viewTarget(),
+          // A Project session's board returns to main through the main row's own explicit return (session.back),
+          // when its Project's parent is Default (docs/design/taskboard-child-persistence); never a direct openSession.
+          back: () => session.back(),
         })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null

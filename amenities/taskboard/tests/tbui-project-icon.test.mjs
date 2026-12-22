@@ -17,6 +17,7 @@ import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { activate, ensurePicker, headerIconTrigger, iconOptions, optionForIcon, parentMap, show, truthy, visibleIn } from './view/tbui-readers.mjs'
 import { tilesOf, tr } from './view/board-readers.mjs'
+import { cssRules, declsOf, splitTop } from './view/css-cascade.mjs'
 
 // Contract data (docs/project-icon.md and the lead's requirements); test data only.
 const ICON = Object.freeze({
@@ -251,44 +252,12 @@ function assertOnlyImage(diff, label) {
 const byMark = (snap, m) => snap.find((s) => s.mark === m)
 
 // ---- Stylesheet readers (the generated board sheets) ----
-/** Flat list of {selector, decls} from CSS text, descending into at-rule blocks. */
-function cssRules(text) {
-  const out = []
-  let depth = 0; let start = 0; let prelude = ''
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (ch === '{') { if (depth === 0) { prelude = text.slice(start, i).trim(); start = i + 1 } depth++ }
-    else if (ch === '}') {
-      depth--
-      if (depth === 0) {
-        const body = text.slice(start, i)
-        if (prelude.startsWith('@')) out.push(...cssRules(body))
-        else out.push({ selector: prelude, decls: body })
-        start = i + 1
-      }
-    }
-  }
-  return out
-}
-/** Split a selector list / a selector at top level (outside parentheses). */
-function splitTop(text, sep) {
-  const parts = []; let depth = 0; let cur = ''
-  for (const ch of text) {
-    if (ch === '(') depth++
-    if (ch === ')') depth--
-    if (depth === 0 && sep.test(ch)) { parts.push(cur); cur = ''; continue }
-    cur += ch
-  }
-  parts.push(cur)
-  return parts.map((p) => p.trim()).filter(Boolean)
-}
 const subjectOf = (selector) => splitTop(selector, /[\s>+~]/).at(-1) ?? ''
-const declsOf = (decls) => Object.fromEntries(decls.split(';').map((d) => d.trim()).filter(Boolean).map((d) => { const at = d.indexOf(':'); return [d.slice(0, at).trim().toLowerCase(), d.slice(at + 1).trim()] }))
 const classesOf = (node) => String(node?.props?.className ?? '').split(/\s+/).filter(Boolean)
 /** Rules whose subject (last compound) is a hovered element of one of the node's classes. */
 function hoverRules(tab, node) {
   const cls = classesOf(node)
-  const rules = tab.sheets().flatMap(cssRules)
+  const rules = tab.sheets().flatMap((sheet) => cssRules(sheet))
   const hovered = (compound) => /:hover\b/.test(compound) && cls.some((c) => new RegExp('\\.' + c + '(?![\\w-])').test(compound))
   const own = []
   for (const r of rules) {

@@ -43,7 +43,9 @@ export function registerTbuiA11yMotion() {
   caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, the icon avatar trigger, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief, Home Archived (N) disclosure and (updated, taskboard-project-entry) each Home Project tile, itself one native button; the header renders no separate Change icon text button; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
     const tab = await boardTab(c, { open: null })
     installPageView(tab)
-    await tab.deliver(frame([DEFAULT, alpha, archived, legacy]))
+    // An open task in Alpha: main's board reaches Alpha's page through its row; Alpha's own Project-session board no
+    // longer offers Open Project session for Alpha itself (taskboard-child-persistence B1).
+    await tab.deliver(tbuiFrame([openTaskIn(1, alpha)], [DEFAULT, alpha, archived, legacy]))
     // Active Project page controls.
     await tab.openProject(alpha.id)
     assertNamedNativeButtons(tab, [findControls(tab, PATTERN.openSession).find((n) => n.tag === 'button')], 'Open Project session')

@@ -98,6 +98,8 @@ window.__ModuleLoader__.load({
           reviewStatusChanged: 'REVIEW_STATUS_CHANGED', reviewReplaced: 'REVIEW_REPLACED', reviewSessionBusy: 'REVIEW_SESSION_BUSY',
         }),
         http: Object.freeze({ ok: 200 }),
+        /** A Project start's failed handoff: the codes safe to show (one lowercase token, never a path or message), and the host's own untyped code (PROJECT.run.failedCode) shown for any other. */
+        handoff: Object.freeze({ code: /^[a-z][a-z0-9_-]{0,63}$/, failed: 'handoff-failed' }),
         screen: Object.freeze({ board: 'board', settings: 'settings', procedures: 'procedures', editor: 'editor', flow: 'flow' }),
         /** Home's cockpit (docs/design/taskboard-home): the light ink on accent fills and a pressed numeral's tone share. */
         cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
@@ -138,6 +140,7 @@ window.__ModuleLoader__.load({
         }),
         header: Object.freeze({ slot: 'conversation.session.header.actions', id: 'fishball-taskboard', order: 92 }),
         tabSlot: 'sidebar.right.pane.tab',
+        tabTitleSlot: 'sidebar.right.pane.tab.title',
         guide: Object.freeze({ id: 'board', order: 60 }),
         tooltip: Object.freeze({ side: 'bottom', align: 'end', portal: true }),
         button: Object.freeze({ type: 'button', size: 'sm', variant: 'ghost' }),
@@ -147,6 +150,10 @@ window.__ModuleLoader__.load({
         /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
         panePx: 12,
         smallIcon: 14,
+        /** The Project strip's one seat for Open Project session and Back: the design's 136px, widened for DSH's small button around the English Open (139px). */
+        sessionSlotPx: 140,
+        /** The width a Project's name and state keep in the strip before the actions wrap under them (CSS px). */
+        projectNamePx: 160,
         /** The owner's Drop / Reopen slot (CSS px): the action and the Cancel replacing it share it, so the way back covers the pressed control. */
         slotPx: 28,
         fishPx: 44,
@@ -261,6 +268,8 @@ window.__ModuleLoader__.load({
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
         styleId: 'fishball-taskboard-style',
+        /** Log lines of the board's own failures (never shown to the owner). */
+        log: Object.freeze({ entryOpen: 'fishball-taskboard: open on entry failed' }),
         /** Fishball's magenta (fishball-ui's brand), or DSH's accent under the DeepSeek brand. Fills and marks only: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum. */
         accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
         /** The onboarding welcome's smiling fish (dsh-instance client.onboarding.js `FISH_MARK`, hero view box, `smileEye`), restated: change both together. */
@@ -311,13 +320,14 @@ window.__ModuleLoader__.load({
           projectStrip: 'data-fishball-project-strip', projectMeta: 'data-fishball-project-meta', projectState: 'data-fishball-project-state',
           projectName: 'data-fishball-project-name', projectNameInput: 'data-fishball-project-name-input', projectAvatar: 'data-fishball-project-avatar',
           projectGlyph: 'data-fishball-project-glyph', projectPicker: 'data-fishball-project-picker', iconOption: 'data-fishball-icon-option',
-          projectLine: 'data-fishball-project-line', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
+          projectLine: 'data-fishball-project-line', projectLineName: 'data-fishball-project-line-name', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
           unarchiveInput: 'data-fishball-unarchive-input', projectMenu: 'data-fishball-project-menu', startBrief: 'data-fishball-start-brief',
           archivedSection: 'data-fishball-archived-projects', archivedToggle: 'data-fishball-archived-toggle', archivedProject: 'data-fishball-archived-project',
           // Self-drawn icons and the theme: the seat of the icon (the box of a tile or folder row), its palette key, the drawn
           // SVG (its revision), the picker's current drawn entry and the board root's theme colour.
           projectSeat: 'data-fishball-project-seat', iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
           iconCurrent: 'data-fishball-icon-current', theme: 'data-fishball-theme',
+          backTarget: 'data-fishball-back-target',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
@@ -325,7 +335,7 @@ window.__ModuleLoader__.load({
         action: Object.freeze({
           resume: 'resume', settings: 'settings', back: 'back',
           toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
-          openProjectSession: 'open-project-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
+          openProjectSession: 'open-project-session', backSession: 'back-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
           saveProjectName: 'save-project-name', cancelProjectName: 'cancel-project-name', archiveProject: 'archive-project',
           confirmArchive: 'confirm-archive-project', unarchiveProject: 'unarchive-project', moreProject: 'more-project',
           startWithBrief: 'start-with-brief', confirmStartBrief: 'confirm-start-brief', retryStart: 'retry-start', retryProject: 'retry-project',
@@ -379,10 +389,11 @@ window.__ModuleLoader__.load({
           projectStrip: 'fb-tb-project-strip', projectMeta: 'fb-tb-project-meta', projectAvatar: 'fb-tb-project-avatar', projectIdentity: 'fb-tb-project-identity',
           projectName: 'fb-tb-project-name', projectState: 'fb-tb-project-state', projectActions: 'fb-tb-project-actions', projectMore: 'fb-tb-project-more',
           projectMenu: 'fb-tb-project-menu', menuItem: 'fb-tb-menu-item', projectPicker: 'fb-tb-project-picker', projectOptions: 'fb-tb-project-options',
-          projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line',
+          projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line', projectLineName: 'fb-tb-project-line-name',
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area', dialogText: 'fb-tb-dialog-text',
           tileWrap: 'fb-tb-tile-wrap', tileArchived: 'fb-tb-tile-archived',
+          sessionSlot: 'fb-tb-session-slot', backLabel: 'fb-tb-back-label',
           archivedSection: 'fb-tb-archived-projects', archivedToggle: 'fb-tb-archived-toggle', archivedTiles: 'fb-tb-archived-tiles', archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
           watchCard: 'fb-tb-watch-card', watchTop: 'fb-tb-watch-top', watchTitleRow: 'fb-tb-watch-title-row', watchLine: 'fb-tb-watch-line', watchSub: 'fb-tb-watch-sub', watchPending: 'fb-tb-watch-pending',
           watchActions: 'fb-tb-watch-actions', watchChip: 'fb-tb-watch-chip', watchMuted: 'fb-tb-watch-muted', watchPanelWrap: 'fb-tb-watch-panel-wrap',
@@ -410,6 +421,7 @@ window.__ModuleLoader__.load({
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. A notice is queued for Fishball.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
         // PS1 Project header, icons, lifecycle and Home archived list.
         projectSession: 'Project session', openProjectSession: 'Open Project session', openProjectSessionOf: 'Open Project session: {name}',
+        backTo: 'Back to {name}', mainSession: 'Main session',
         changeProjectIcon: 'Change Project icon (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
         enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started. Retry start, then open it.',
         enterUnavailable: 'Not done: {name} has no Project session to open.',
@@ -455,6 +467,7 @@ window.__ModuleLoader__.load({
         reviewStatusChanged: 'Not done: the task is now {status}.', reviewReplaced: 'Not done: a newer review was filed.',
         reviewSessionBusy: 'Not done: session {session} is {state}.',
         staleCleanup: 'The task’s sessions were already detached; some may still be running.',
+        startNotDone: 'Not done: the Project session could not start ({code}). Try again.',
         refused: 'Refused ({code}). {hint}', failed: 'Not done: the board could not be written. Try again.',
         // The summary.
         openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
@@ -504,6 +517,7 @@ window.__ModuleLoader__.load({
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         projectSession: '项目会话', openProjectSession: '打开项目会话', openProjectSessionOf: '打开项目会话：{name}',
+        backTo: '返回{name}', mainSession: '主会话',
         changeProjectIcon: '更改项目图标（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
         enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动，请重试启动后再进入。',
         enterUnavailable: '未完成：{name} 没有可打开的项目会话。',
@@ -547,6 +561,7 @@ window.__ModuleLoader__.load({
         reviewStatusChanged: '未完成：任务现在是{status}。', reviewReplaced: '未完成：已有更新的复核请求。',
         reviewSessionBusy: '未完成：会话 {session} {state}。',
         staleCleanup: '任务的关联会话已解除关联；部分会话可能仍在运行。',
+        startNotDone: '未完成：项目会话无法启动（{code}），请重试。',
         refused: '被拒绝（{code}）。{hint}', failed: '未完成：无法写入任务板，请重试。',
         openByStatus: '按状态统计的未结束任务', clean: '干得好，任务板清空了',
         quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quotedTip: '已引用',

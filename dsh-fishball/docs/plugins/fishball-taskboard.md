@@ -1147,6 +1147,8 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
 [v3 design](<../../../docs/design/taskboard-v3/README.md>); quotes follow
 [docs/proposals/taskboard-quotes/](<../proposals/taskboard-quotes/README.md>).
 
+- **The tab's label** follows a language switch in place, through DSH's tab title seat
+  (`sidebar.right.pane.tab.title`): DSH keeps a tab type's own title as it read when the tab was opened.
 - **No bars** (the owner, 2026-12-05): counts are numbers only, except a Project page's summary, which keeps
   the v3 stacked status bar (the owner, 2026-12-06).
 - **Home is the cockpit** ([Home design](<../../../docs/design/taskboard-home/README.md>), approved
@@ -1213,7 +1215,13 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   optional instruction field and **Unarchive project**, plus the danger-area Delete; its task cards
   hide task owner write controls (Drop, Reopen, task Approve and step Approve) and the procedures entry
   is hidden (read-only cues). A
-  failed Project write shows its failure/retry line with the lowercase canonical code. The page, Home
+  failed Project write shows its failure/retry line with the lowercase canonical code; a start whose
+  answer is 200 with `handoff:{ok:false, code}` (Retry start, also from a Home tile, or Start with brief)
+  is such a failure and shows `Not done: the Project session could not start (<code>). Try again.` (a
+  value that is not a plain code token shows as `handoff-failed`), until a retry begins or the Project
+  becomes active. A shown failed write follows a language switch. Home's one line, under the tiles, is
+  headed by the failed Project's live name (one line, cut with an ellipsis, full in its `title`) unless
+  its sentence already names it. The page, Home
   tile and open Project conversation repaint live name/icon/state from board frames; archive/unarchive
   publish a fresh board frame (same revision) so an open page shows Archived/active without reload.
 - **A card**: title, status, and what keeps the task going: "1 session running" / "N sessions

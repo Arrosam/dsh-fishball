@@ -70,7 +70,7 @@ const SLOT = Object.freeze({
   listId: 'fishball-page.sessions', retiredListPriority: -1.5, shadowPriority: -1, stripPriority: -2,
 })
 /** The fishballPageView members that stay (the list is no longer one of them). */
-const VIEW_MEMBERS = Object.freeze(['openTask', 'syncTasks', 'openProjectSession', 'syncProjects', 'viewTarget'])
+const VIEW_MEMBERS = Object.freeze(['openTask', 'syncTasks', 'openProjectSession', 'syncProjects', 'viewTarget', 'back'])
 const SERVICE = Object.freeze({ view: 'fishballPageView', stream: 'fishballPageStream', topic: 'fishball-taskboard', list: 'SessionList' })
 const HEALTH = Object.freeze({ live: 'live', stale: 'stale', closed: 'closed' })
 const PROJECT_STATUS = Object.freeze({ active: 'active', starting: 'starting', failed: 'start-failed' })
