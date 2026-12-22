@@ -233,7 +233,8 @@
     # The Fishball page's manager-session route (src/session/route.js).
     - { id: fishball-core-session, name: fishball-core/session-route }
     # Each Session's last message time, a DSH session projection the page's Project sessions list
-    # orders by (src/session/activity.js; docs/design/sidebar-project-sessions).
+    # orders by, and whether its latest reply failed, for that list's red light
+    # (src/session/activity.js; docs/design/sidebar-project-sessions and sidebar-status-lights).
     - { id: fishball-core-session-activity, name: fishball-core/session-activity }
     # Fishball UI component (sub-package under ./ui/): Fishball page, Recommended tab (standalone
     # only), the instance-run child's Plugins page changes, sidebar targets, ask cards and brand
