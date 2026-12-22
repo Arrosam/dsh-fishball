@@ -19,7 +19,10 @@ const startSchema = Object.freeze({
  */
 export async function openStarts(ctx, { defineDomain, domainTable }) {
   const domain = await ctx.storage.domain.open(defineDomain({
-    name: STARTS.store.domain, version: STARTS.store.version, tables: { [STARTS.store.table]: domainTable(startSchema) },
+    name: STARTS.store.domain, version: STARTS.store.version,
+    // Only an aid: a malformed record is set aside and logged by DSH, never a reason not to start.
+    invalidRecords: 'backup-and-skip',
+    tables: { [STARTS.store.table]: domainTable(startSchema) },
   }))
   const starts = domain.table(STARTS.store.table)
   return Object.freeze({
