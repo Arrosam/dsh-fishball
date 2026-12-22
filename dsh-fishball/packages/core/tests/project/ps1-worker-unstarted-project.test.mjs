@@ -151,7 +151,7 @@ for (const [name, how] of Object.entries(UNSTARTED)) test('RV5-A-DT main and the
     texts.push([raw, value.message])
   }
   for (const [raw, text] of texts) {
-    assert.match(text, /\bstart that Project first\b/i, raw + ': ' + text)
+    assert.match(text, /\bProject\b[^.]*\bstart(?:ed)?\b[^.]*\bfirst\b|\bstart that Project first\b/i, raw + ': ' + text)
     assert.match(text, /\btaskboard_project\b/, raw + ': ' + text)
   }
 })

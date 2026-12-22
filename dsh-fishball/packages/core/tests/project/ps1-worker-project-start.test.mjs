@@ -43,7 +43,7 @@ async function heardOnce(id, where) {
 
 test('RV5-A-REAL a permission request under a never started Project: main hears once that this Project must be started, without a word of the request; its allow is refused, nothing sent; main starts it with a brief and the request is delivered to the Project\'s session once', OPTIONS, async () => {
   const project = await createProject()
-  const { created: [{ id: taskId }] } = await call(project.session, 'taskboard_add', { tasks: [{ title: next('task'), ...brief() }] })
+  const { created: [{ id: taskId }] } = await call(project.session, 'taskboard_add', { tasks: [{ title: next('task'), ...brief(), status: 'blocked', block: { reason: 'fbtest', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' } } }] })
   const worker = 'fbtest-worker-' + next('w').replace(/\W+/g, '-')
   fake.box.workers.add(worker)
   await call(project.session, 'taskboard_attach', { taskId, sessionId: worker, target: target.targetId })

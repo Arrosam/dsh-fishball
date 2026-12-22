@@ -210,7 +210,7 @@ export function ops(input) {
     },
     ps1wTurnEnds: ({ sessionId }) => state.turnEnds.filter((fact) => fact.sessionId === sessionId),
     /** Ends the running turn of a Session with a cancel of `kind`. */
-    ps1wCancel({ sessionId, kind }) { ctx.agents.get(sessionId).cancel({ kind }); input.model.holds?.get(sessionId)?.(); input.model.holds?.delete(sessionId); return true },
+    ps1wCancel({ sessionId, kind }) { ctx.agents.get(sessionId).cancel(kind === 'hook' ? { kind, reason: 'fbtest-hook' } : { kind }); input.model.holds?.get(sessionId)?.(); input.model.holds?.delete(sessionId); return true },
     /** A work binding as the board holds it ({taskId, stepId?, targetId, endpointEpoch, sessionId}); answers its bindingId. */
     ps1wSeed({ binding }) { return seed(binding) },
     ps1wDetach({ bindingId }) { const b = state.work.find((x) => x.bindingId === bindingId); if (b) Object.assign(b, { active: false, endedAt: Date.now(), order: ++state.bindings }); return Boolean(b) },
