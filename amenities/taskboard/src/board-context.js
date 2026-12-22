@@ -109,9 +109,23 @@ export const managerResumed = (doc, taskId) => (isManagerStopped(doc, taskId) ? 
 function taskFailed(doc, { taskId, sessionId }, key, closing) {
   const task = boundTask(doc, taskId, sessionId)
   if (!task || isClosed(task) || closing || isStopped(doc, taskId)) return doc
-  const noticeId = SCHEDULE.notice.failed + key
-  return { ...doc, facts: { ...doc.facts, [noticeId]: { noticeId, taskIds: [taskId], wake: true, text: EXCHANGE_TEXT.failed(task), ...managerAddress(task) } } }
+  return tellFailure(doc, task, SCHEDULE.notice.failed + key)
 }
+/**
+ * Tells `task`'s manager now of its failed Session. `wakes[taskId].failed` remembers the telling until that manager took it
+ * in (settleFact), since a queued notice of the old Project turns obsolete when the task moves.
+ */
+function tellFailure(doc, task, noticeId) {
+  const marked = withTaskWake(doc, task.id, (record) => ({ ...record, failed: { noticeId, projectId: task.project_id } }))
+  return { ...marked, facts: { ...marked.facts, [noticeId]: { noticeId, taskIds: [task.id], wake: true, text: EXCHANGE_TEXT.failed(task), ...managerAddress(task) } } }
+}
+/** After a move: a failure the old manager had not taken in is told to the new one, once per move. */
+function readdressFailure(doc, task) {
+  const failed = doc.wakes[task.id]?.failed
+  if (failed === undefined || failed.projectId === task.project_id) return doc
+  return tellFailure(doc, task, [failed.noticeId, task.project_id, task.version].join(SCHEDULE.notice.separator))
+}
+const withoutFailure = (doc, taskId) => withTaskWake(doc, taskId, ({ failed: _told, ...record }) => record)
 /** The owner's message or card answer admitted in `sessionId`, the Session the board binds `taskId` to, lifts that task's Stop latch (B05); L08 also uses it for a verified reopen. */
 export function taskResumed(doc, taskId, sessionId) {
   if (!boundTask(doc, taskId, sessionId) || !isStopped(doc, taskId)) return {}
@@ -466,11 +480,11 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
       continue
     }
     // A manager-addressed owner instruction or non-waking Project context still stands: follow the task. Only
-    // waking manager facts of the old Project are withdrawn; the destination move fact replaces them. A failed task
-    // session is still the new manager's to know (taskFailed), and a request filed after the move, before this observer
-    // ran, is already addressed to it.
-    if ((fact.instruction === true || fact.wake === false || id.startsWith(SCHEDULE.notice.failed)
-      || (fact.exchangeId !== undefined && fact.projectId === task.project_id)) && !fact.closed) {
+    // waking manager facts of the old Project are withdrawn; the destination move fact replaces them. A
+    // request or failure filed after the move, before this observer ran, is already addressed to the new manager; older
+    // ones are told again below (readdressFailure, readdressRequests).
+    const own = (fact.exchangeId !== undefined || id.startsWith(SCHEDULE.notice.failed)) && fact.projectId === task.project_id
+    if ((fact.instruction === true || fact.wake === false || own) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
       if (!isDeepStrictEqual(moved, fact)) changed = true
@@ -523,7 +537,7 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
     }
   }
   const moved = !changed && !wakesChanged ? doc : { ...doc, ...(changed ? { facts: nextFacts } : {}), ...(wakesChanged ? { wakes } : {}) }
-  return readdressRequests(moved, task)
+  return readdressRequests(readdressFailure(moved, task), task)
 }
 
 /**
@@ -713,6 +727,7 @@ function settleFact(doc, record, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
+    if (outcome === FACT.admitted && prior?.failed?.noticeId === key) next = withoutFailure(next, taskId)
     // The stopped task was told of its owner's Stop (B05, taskStopped): it decides now, so the latch lifts.
     if (outcome === FACT.admitted && prior?.paused?.noticeId === key) next = withoutTaskStop(next, taskId)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
@@ -944,6 +959,8 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
       const ended = end && !repeat ? withConsumedTurn(derived, fact) : derived
+      // A completed turn of the Session itself means it leads the task again: a later move tells no old failure.
+      if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: withoutFailure(ended, taskId) }
       return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, holds(doc).has(taskId)) : ended }
     })
     if (stopping && !projectStop) fence(lane, -1)
