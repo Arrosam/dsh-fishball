@@ -417,15 +417,21 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     if (refused !== undefined) return refused
     const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
     if (checked.ok !== true) return checked
-    const result = await send(withoutTaskArguments(args))
-    const sessionId = result?.[TASK.startedSession]
-    if (typeof sessionId !== 'string' || sessionId === '') return result
-    if (closed) return staleStart(sessionId)
-    const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
-    // An attach the board accepted was written while this epoch was still current (the board checks it at the write),
-    // so the start stands even if the epoch retired since: that binding is the retired epoch's, as any other is then.
-    if (attached.ok === true) return result
-    return closed ? staleStart(sessionId) : undoStart(attached, sessionId)
+    // From here until the attach is decided, core holds this target's unowned events (events/starts.js).
+    const end = taskStart.begin?.(target, task[TASK.args.taskId])
+    let undone
+    try {
+      const result = await send(withoutTaskArguments(args))
+      const sessionId = result?.[TASK.startedSession]
+      if (typeof sessionId !== 'string' || sessionId === '') return result
+      if (closed) return staleStart(sessionId)
+      const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
+      // An attach the board accepted was written while this epoch was still current (the board checks it at the write),
+      // so the start stands even if the epoch retired since: that binding is the retired epoch's, as any other is then.
+      if (attached.ok === true) return result
+      undone = sessionId
+      return closed ? staleStart(sessionId) : await undoStart(attached, sessionId)
+    } finally { end?.(undone) }
   }
 
   /**

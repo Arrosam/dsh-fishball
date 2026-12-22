@@ -13,11 +13,11 @@ import { CODE } from './constants/transitions.js'
 import { taskInScope } from './board.js'
 import { managerResumed, managerStopped, newId } from './board-context.js'
 import { controlSession, stopTaskSession } from './close.js'
-import { answerRequest, askManager, escalateRequest, sendMessage } from './exchanges.js'
+import { answerRequest, askManager, checkNotOwnerStopped, escalateRequest, sendMessage } from './exchanges.js'
 import { HANDOFF, handoffRecords, markOnDemand, newHandoffRequest, openHandoffOf, pruneHandoffs } from './handoff.js'
 import { actionArgs, refusal } from './input.js'
 import { activeBindings, hasTaskSession, withActivity } from './tasks.js'
-import { isManagerStopped, isStopped } from './wake.js'
+import { isManagerStopped } from './wake.js'
 import { isScheduledWatch } from './watch/classification.js'
 
 const FIELD = Object.freeze({ taskId: 'taskId' })
@@ -30,10 +30,10 @@ const ACTION_FIELDS = Object.freeze({
 const STOP_REASON = "Stopped by the task's Project manager"
 
 /**
- * @param {{board: object, handoffs: {run(requestId: string): Promise<object[]>}, instance: () => object|undefined, taskOut: (id: string) => object}} options
+ * @param {{store: object, board: object, handoffs: {run(requestId: string): Promise<object[]>}, instance: () => object|undefined, taskOut: (id: string) => object}} options
  * @returns {{manage(args: object, scope: {projectId: string}): Promise<object>, ask(args: {taskId: string, question: string, stepId?: string}): Promise<object>}}
  */
-export function createTaskLead({ board, handoffs, instance, taskOut }) {
+export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
   /** The open direct task the caller manages, as committed in this write. */
   function managed(doc, taskId, scope) {
     const task = taskInScope(doc, taskId, FIELD.taskId, scope)
@@ -48,7 +48,7 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
    * Words accepted before that Stop stay queued and are delivered once, after the owner continues the task.
    */
   const unlessOwnerStopped = (change) => (doc, task, ...rest) => {
-    if (isStopped(doc, task.id) && !isManagerStopped(doc, task.id)) throw refusal(CODE.taskOwnerStopped, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.ownerStopped })
+    checkNotOwnerStopped(doc, task, FIELD.taskId)
     return change(doc, task, ...rest)
   }
   /** One exchange (exchanges.js) written on the managed task. */
@@ -57,6 +57,9 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
       const { doc: next, exchange: entry, blockId } = change(doc, managed(doc, taskId, scope), args, at, newId)
       return { doc: next, ...(entry === undefined ? {} : { exchangeId: entry.id }), ...(blockId === undefined ? {} : { blockId }) }
     })
+    // Its words wait behind the brief; one that failed before being taken in is sent again now, or they never move.
+    const pending = openHandoffOf(store.read(), taskId)
+    if (pending !== undefined && store.read().wakes[taskId]?.failed !== undefined) await handoffs.run(pending.requestId, (item) => item.taskId === taskId)
     return answered(done, taskId, { ...(done.exchangeId ? { exchangeId: done.exchangeId } : {}), ...(done.blockId ? { blockId: done.blockId } : {}) })
   }
 
@@ -70,7 +73,9 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
       if (isScheduledWatch(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
       const pending = openHandoffOf(doc, taskId)
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.
-      if (hasTaskSession(task) && pending?.item.lastError === undefined) return { sessionId: task.taskSessionId }
+      // So is one whose first turn failed before its brief was taken in (an unavailable model): the brief goes again.
+      const unbriefed = pending !== undefined && doc.wakes[taskId]?.failed !== undefined
+      if (hasTaskSession(task) && pending?.item.lastError === undefined && !unbriefed) return { sessionId: task.taskSessionId }
       // Only this task's own item: its batch mates may have failed, been closed or moved to another manager. A start asked
       // for again also lifts a stop that met the earlier, unfinished one.
       if (pending !== undefined) return { doc: markOnDemand(managerResumed(doc, taskId), pending, task), requestId: pending.requestId }
@@ -112,6 +117,7 @@ export function createTaskLead({ board, handoffs, instance, taskOut }) {
 
   /** Lifts the manager's own stop and tells the Task to go on, in one write. */
   const resume = exchange((doc, task, { text }, at, issue) => {
+    checkNotOwnerStopped(doc, task, FIELD.taskId)
     if (hasTaskSession(task) && !isManagerStopped(doc, task.id)) throw refusal(CODE.notManagerStopped, FIELD.taskId, undefined, { hint: EXCHANGE_TEXT.notStopped })
     const lifted = withActivity(managerResumed(doc, task.id), task.id, ACTIVITY.exchange, EXCHANGE_TEXT.activity.resumed, at)
     return sendMessage(lifted, lifted.tasks.find((item) => item.id === task.id), { text: text ?? EXCHANGE_TEXT.resumed }, at, issue)

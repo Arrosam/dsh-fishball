@@ -20,6 +20,7 @@ import { nonblank, refusal, taskText } from './input.js'
 import {
   hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, unitsOf, withActivity, withExchange, withNotice, withTask, withTasks,
 } from './tasks.js'
+import { isOwnerStopped } from './wake.js'
 
 const isOpen = (item) => item.kind === EXCHANGE_KIND.request && item.state === EXCHANGE_STATE.open
 /** The open Task→manager requests of `task` (a closed task has none). */
@@ -67,6 +68,13 @@ const firstTelling = (task) => ({ count: 0, pending: true, projectId: task.proje
 function checkLed(task) {
   if (isClosed(task)) throw refusal(CODE.taskClosed, 'taskId')
   if (!hasTaskSession(task)) throw refusal(CODE.taskSessionUnavailable, 'taskId', undefined, { hint: EXCHANGE_TEXT.startFirst })
+}
+/**
+ * What a manager may not do while the owner's Stop of the task stands: say anything to it. Refused before anything is
+ * written, so nothing of the manager's waits behind that Stop (the owner, 2026-12-22).
+ */
+export function checkNotOwnerStopped(doc, task, field) {
+  if (isOwnerStopped(doc, task.id)) throw refusal(CODE.taskOwnerStopped, field, undefined, { hint: EXCHANGE_TEXT.ownerStopped })
 }
 const textOf = (value, field) => taskText(value, EXCHANGE_LIMIT.chars, field)
 
@@ -140,6 +148,21 @@ export const readdressRequests = (doc, task) => openRequests(task).filter((item)
 export const withdrawStranded = (doc) => doc.tasks.reduce((next, task) => (task.exchanges ?? [])
   .filter((item) => item.state === EXCHANGE_STATE.escalated && !unitsOf(task).concat(task).some((unit) => unit.block?.id === item.blockId))
   .reduce((result, item) => withExchange(result, task.id, item.id, { state: EXCHANGE_STATE.withdrawn }), next), doc)
+
+/**
+ * The manager's words (an exchange or a requirement addition) that a turn of the Task took but ended before reading, the
+ * owner's Stop above all: DSH drops such a message. They are queued again under a new key, a bounded number of times; the
+ * Stop's latch then holds them until the owner continues the task.
+ */
+export function redeliver(doc, { key, summary, payloadRef }) {
+  const { redelivery = 0, taskIds: [taskId] } = payloadRef
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (task === undefined || isClosed(task) || redelivery >= EXCHANGE_LIMIT.redeliveries) return doc
+  return withNotice(doc, {
+    ...payloadRef, noticeId: [key, redelivery + 1].join(SCHEDULE.notice.separator), text: summary, wake: true,
+    recipient: FACT_RECIPIENT.task, redelivery: redelivery + 1,
+  })
+}
 
 /** One telling left the queue: `admitted` counts it as handed to the manager. */
 export function settleTelling(doc, taskId, exchangeId, admitted) {

@@ -66,6 +66,7 @@ import { presentEvent as presentOf } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
 import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
+import { createStarts } from '../events/starts.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
@@ -76,6 +77,7 @@ import { createManagerSession } from '../manager/session.js'
 import { applyProjectPersona, applyTaskPersona } from '../manager/persona.js'
 import { installDirectReplies } from '../manager/direct-reply.js'
 import { createCommitGate } from '../manager/commit-gate.js'
+import { isTaskId } from '../manager/roles.js'
 import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
@@ -228,9 +230,9 @@ export async function apply(ctx, config) {
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
   // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
-  // PS1: a Project Session DSH opened before the port could name its Project is composed once a port can (composeRunningProjects).
+  // PS1: a Project Session DSH opened before the port could name its Project is composed once a port can (composeRunningRoles).
   const taskPorts = taskPortHolder(() => {
-    driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers(); composeRunningProjects()
+    driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers(); composeRunningRoles()
   }, () => questions.bindingsChanged())
   // L00: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
   const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
@@ -395,10 +397,13 @@ export async function apply(ctx, config) {
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
+  // Work events of a target wait while a guarded start runs there; `events` exists before any target can start one.
+  const starts = createStarts({ settled: () => { void events.republish() } })
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane,
     activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
     archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
+    starts, handedOverSince: (request) => events.answers.handedOverSince(request),
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
@@ -480,15 +485,50 @@ export async function apply(ctx, config) {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     return ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
   }
+  /**
+   * One role setup per live Agent, whether core's factory made it or DSH opened it natively: concurrent callers share the
+   * run, and a failed one may be tried again. `compositions` tells which Agents already have theirs.
+   */
+  const composedOnce = (setup) => {
+    const compositions = new WeakMap()
+    const compose = (agentCtx, live, request) => {
+      let work = compositions.get(live)
+      if (work === undefined) {
+        work = setup(agentCtx, live, request)
+        compositions.set(live, work)
+        work.catch(() => { if (compositions.get(live) === work) compositions.delete(live) })
+      }
+      return work
+    }
+    return { compositions, compose }
+  }
+  const { compositions: taskCompositions, compose: composeTaskSession } = composedOnce(async (agentCtx, live, request) => {
+    await service.setupTask(agentCtx, live, request)
+    briefGate.watch(agentCtx, live)
+    recipients.prepareTask(agentCtx, live)
+    briefGate.prepare(live)
+    await taskModels.follow(agentCtx, live)
+  })
+  /** Whether `sessionId` is under the id prefix core reserves for task Sessions (task-session.js). */
+  const isTaskSessionId = (sessionId) => typeof sessionId === 'string' && sessionId.startsWith(TASK_SESSION.sessionPrefix)
+  /**
+   * A cold task Session DSH opened itself (the owner opens the task's view) runs as that task's Agent too, before its
+   * restored input is released: its tools and lane, and the task-session model in force now. Without a board port to name
+   * its task it is composed when one registers.
+   */
+  async function ensureTaskComposed(live, signal) {
+    if (!isTaskSessionId(live?.id) || taskCompositions.has(live)) return
+    const taskId = taskIdOfSession(live.id)
+    if (!isTaskId(taskId)) return
+    try { await composeTaskSession(live.ctx, live, { taskId }) } catch (error) {
+      logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error))
+      throw error
+    }
+    if (signal?.aborted !== true) recipients.publishTask(live)
+  }
   const taskSessionOptions = {
     model: () => session.currentModel(),
-    async setup(agentCtx, live, request) {
-      await service.setupTask(agentCtx, live, request)
-      briefGate.watch(agentCtx, live)
-      recipients.prepareTask(agentCtx, live)
-      briefGate.prepare(live)
-      await taskModels.follow(agentCtx, live)
-    },
+    setup: (agentCtx, live, request) => composeTaskSession(agentCtx, live, request),
     published: recipients.publishTask,
   }
   const taskSessionControls = Object.freeze({
@@ -645,26 +685,16 @@ export async function apply(ctx, config) {
   // PS1: Project Sessions are blank ordinary Sessions under their reserved ids, created/resumed only through the
   // board's fail-closed handoff. Their role setup runs the project ledger (persona, direct replies, message_user,
   // Project cards, silent answer copies), prepares/publishes their own wake lane and follows main's model.
-  /** Live Project Agents whose role setup this row already ran; one composition per Agent instance. */
-  const projectCompositions = new WeakMap()
   /** In-flight reply safety-net installs of live Project Agents (ensureProjectReplyFallback), one per Agent. */
   const replyFallbacks = new WeakMap()
-  /** Run the Project role setup once per live Agent, whether core's factory resumed it or DSH opened it natively. */
-  function composeProjectSession(agentCtx, live, request) {
-    let work = projectCompositions.get(live)
-    if (work === undefined) {
-      work = (async () => {
-        await service.setupProject(agentCtx, live, request)
-        projectBriefGate.watch(agentCtx, live)
-        recipients.prepareProject(agentCtx, live)
-        projectBriefGate.prepare(live)
-        await projectModels.follow(agentCtx, live)
-      })()
-      projectCompositions.set(live, work)
-      work.catch(() => { if (projectCompositions.get(live) === work) projectCompositions.delete(live) })
-    }
-    return work
-  }
+  /** The Project role setup, once per live Agent. */
+  const { compositions: projectCompositions, compose: composeProjectSession } = composedOnce(async (agentCtx, live, request) => {
+    await service.setupProject(agentCtx, live, request)
+    projectBriefGate.watch(agentCtx, live)
+    recipients.prepareProject(agentCtx, live)
+    projectBriefGate.prepare(live)
+    await projectModels.follow(agentCtx, live)
+  })
   function publishProjectSession(live) {
     if (!recipients.isProjectAgent(live)) return
     // Mirror main's published hook: write a copy pinned to this Project log before the lane is bound, so the
@@ -753,17 +783,17 @@ export async function apply(ctx, config) {
     return live
   }
   /**
-   * PS1: compose every live Agent no role setup has composed yet: Project Sessions DSH opened before this row
-   * listened for agent/created, or before a board port could name their Project. An archived Project stays
+   * PS1: compose every live Agent no role setup has composed yet: Project and task Sessions DSH opened before this row
+   * listened for agent/created, or before a board port could name their Project or task. An archived one stays
    * suspended (as its lane does). Each failure is already warned by ensureProjectComposed.
    */
-  function composeRunningProjects() {
+  function composeRunningRoles() {
     let agents
     try { agents = ctx.get(QUESTION_CARD.services.agents)?.list?.() } catch { return }
     if (!Array.isArray(agents)) return
     for (const live of agents) {
       if (projectCompositions.has(live) || archivedSession(live.id)) continue
-      void ensureProjectComposed(live).catch(() => {})
+      void (isTaskSessionId(live.id) ? ensureTaskComposed(live) : ensureProjectComposed(live)).catch(() => {})
     }
   }
   const projectSessionOptions = {
@@ -795,6 +825,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => {
     const off = ctx.on(HOST.agentCreated, async ({ agent: live, source, signal } = {}) => {
       if (live === undefined || projectCompositions.has(live)) return
+      if (isTaskSessionId(live.id)) return ensureTaskComposed(live, signal)
       if (isProjectSessionId(live.id)) {
         logger.info(MAIN.text.projectCreated, live.id, source, projectIdOfSession(live.id) ?? MAIN.text.unresolved, portState())
       }
@@ -805,7 +836,7 @@ export async function apply(ctx, config) {
   // Agents DSH opened before the listener above existed (e.g. across a row reload) never raise agent/created for this
   // row. No board port is held yet, so this only gives Project-prefixed ones their reply safety net (and the
   // not-composed warning); the port registration's sweep composes them.
-  composeRunningProjects()
+  composeRunningRoles()
   ctx.effect(() => () => { projectBriefGate.close(); briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -899,7 +930,7 @@ export async function apply(ctx, config) {
     // on each start because the task board registers and withdraws at any time; while none is held it answers
     // undefined and the bridge refuses the start `board-not-loaded`. No `target` here: each target runtime adds
     // its own epoch after spreading these options.
-    taskStart: Object.freeze({ port: taskPorts.port }),
+    taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
     workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), mainMay: authorizeApproval }),

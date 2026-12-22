@@ -22,7 +22,7 @@ import { buildWatchDetailView } from './watch/read-model-builder.js'
 import { WATCH_SERVICE_SURFACE } from './watch/constants.js'
 import { checkFields, invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
-import { activeBindings, attach, closeBindings, hasTaskSession, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
+import { activeBindings, attach, closeBindings, hasTaskSession, isActive, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { toolUpdateIntent } from './whole-close.js'
 import { boardView, taskView } from './view.js'
@@ -32,6 +32,8 @@ import { availableTo } from './procedures.js'
 import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
 import { createOwnerService } from './owner.js'
 import { createTaskLead } from './task-lead.js'
+import { checkNotOwnerStopped } from './exchanges.js'
+import { TASK_SESSIONS_SETTING } from './config.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 import {
@@ -56,11 +58,11 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
 /**
  * `limits()`: the board's caps now (limits.js boardLimits). `cards()`: core's task question cards
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
- * `taskSessions()`: whether the old automatic split (one task Session per new card) is on now;
- * false by default, read at each add/recovery so the owner's setting applies without remounting.
+ * `taskSessions()`: whether each new work card gets its own task Session now;
+ * on by default, read at each add/recovery so the owner's setting applies without remounting.
  * `notify()`: publishes a fresh board frame (the row's one change fan-out to SSE and page topics).
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, notify, logger }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => TASK_SESSIONS_SETTING.defaultValue, notify, logger }) {
   let self
   const watchNow = () => watchRuntimeOf(self)
   const board = boardStore({ store, scheduler, now })
@@ -254,7 +256,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * Returns the addition and the card.
    */
   async function append(args, scope) {
-    const done = await board.write((doc, at) => appendTask(doc, args, at, newId, { scope }))
+    const done = await board.write((doc, at) => {
+      const appended = appendTask(doc, args, at, newId, { scope })
+      // An addition is delivered to the task's Session like the manager's message, so the owner's Stop refuses it too.
+      if (hasTaskSession(appended.task)) checkNotOwnerStopped(doc, appended.task, 'id')
+      return appended
+    })
     return { ok: true, revision: done.revision, addition: done.addition, task: taskOut(args.id) }
   }
 
@@ -509,6 +516,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const binding = activeBindings(store.read()).find((item) => sessionKey(item) === key)
       return binding === undefined ? null : { taskId: binding.taskId, stepId: binding.stepId ?? null, bindingId: binding.bindingId }
     },
+    /** PS1-WORKER: the task that held a worker no task holds now, for its late events (contracts `lastWork`). */
+    lastWork(args) {
+      if (!isRecord(args)) return null
+      const doc = store.read()
+      const key = sessionKey(args)
+      const last = doc.bindings.filter((item) => !isActive(item) && sessionKey(item) === key && doc.tasks.some((task) => task.id === item.taskId))
+        .reduce((newest, item) => (newest === undefined || item.endedAt >= newest.endedAt ? item : newest), undefined)
+      return last === undefined ? null : { taskId: last.taskId, stepId: last.stepId ?? null, bindingId: last.bindingId, endedAt: last.endedAt }
+    },
   })
 
   function detachSession(args, scope) {
@@ -624,8 +640,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const scope = options?.scope
     const runtime = watchNow()
     const watchOptions = runtime?.sourceOptions?.() ?? {}
+    // A replayed request is answered from its receipt before anything is validated again or the setting is read.
+    const replayed = nonblank(options?.requestId) && handoffRecordOf(store.read(), options.requestId) !== undefined
     let addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, watchOptions)
-    const watching = Array.isArray(args?.tasks) && args.tasks.some((item) => isRecord(item) && item.kind === TASK_KIND.watching)
+    const watching = !replayed && Array.isArray(args?.tasks) && args.tasks.some((item) => isRecord(item) && item.kind === TASK_KIND.watching)
     if (watching) {
       // Validate the whole batch and pre-resolve the Watch preset before any board or Host write.
       const initial = store.read()
@@ -652,7 +670,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       return done
     }
     // Switched off: the cards only. No reserve/ensure, no journal, no handoff and no tasks folder.
-    if (!splitTaskSessions()) return answer(await commit(addCards), disabledHandoff)
+    if (!replayed && !splitTaskSessions()) return answer(await commit(addCards), disabledHandoff)
     const member = instance()?.[HANDOFF.member]
     if (typeof member?.reserve !== 'function' || typeof member?.ensure !== 'function') {
       const done = await commit(addCards)
@@ -748,7 +766,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})
   }
 
-  const lead = createTaskLead({ board, handoffs, instance, taskOut })
+  const lead = createTaskLead({ store, board, handoffs, instance, taskOut })
 
   // The core board port is one object: task-session members plus the Project-session members (contracts FishballBoardPort).
   const boardPort = Object.freeze({ ...taskPort, ...projects.projectPort })

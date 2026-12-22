@@ -57,7 +57,7 @@
  * here: the cutover's composition calls it explicitly, after the targets settled and before
  * `recover`; without it, `recover` enqueues every live `fishball` record as before.
  */
-import { REASON, STATE, TEXT } from '../../contracts/constants.js'
+import { MCP, REASON, STATE, TEXT } from '../../contracts/constants.js'
 import { LOG, WORK_ROUTE } from './constants.js'
 import { codeOf } from './diagnostics.js'
 import { CONNECTOR_WAKE, laneKindOf, laneTaskOf, projectOwnerOf, taskOwnerOf, wakes, wakeInputOf } from './wake.js'
@@ -204,13 +204,24 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
   const routed = (record) => Object.hasOwn(record, WORK_ROUTE.field)
 
   /**
+   * The owner of the event a `retirement` without a source session is about, so it follows that event instead of going
+   * to main; undefined for any other event, or when that event is unknown or main's.
+   */
+  function retiredOwner(event) {
+    if (event.type !== MCP.eventTypes.retirement || typeof event.sourceSessionId === 'string') return undefined
+    const about = ledger.records().find((record) => record.eventId === event.payload?.retiredEventId
+      && record.event.source.targetId === event.source.targetId && record.event.source.endpointEpoch === event.source.endpointEpoch)
+    return about?.[WORK_ROUTE.field] ?? undefined
+  }
+
+  /**
    * The record of `key` with its owner decided (the header): read once and written before any queue write. A
    * record that left `fishball` meanwhile keeps none and is answered as it is (the caller skips it).
    */
   async function withOwner(key) {
     const record = ledger.get(key)
     if (routed(record)) return record
-    const owner = ownerOf(record.event)
+    const owner = retiredOwner(record.event) ?? ownerOf(record.event)
     await ledger.move(key, (current) => current.state === STATE.fishball && !routed(current), () => ({ [WORK_ROUTE.field]: owner }))
     return ledger.get(key)
   }
@@ -223,7 +234,7 @@ export function createDelivery({ ledger, enqueueWake, enqueueForTask, enqueueFor
       const taskId = taskOwnerOf(record)
       const projectId = projectOwnerOf(record)
       const input = wakeInputOf(record)
-      await (taskId === undefined ? enqueueWake(input) : projectId === undefined ? enqueueForTask(taskId, input) : enqueueForProject(projectId, input, taskId))
+      await (taskId === undefined ? enqueueWake(input) : projectId === undefined ? enqueueForTask(taskId, input) : enqueueForProject(projectId, input, record[WORK_ROUTE.field][WORK_ROUTE.detachedField] === true ? null : taskId))
       return true
     } catch (error) {
       logger?.warn(LOG.deliverFailed, ledger.get(key)?.eventId, codeOf(error))

@@ -52,7 +52,8 @@ function leadFailureOf(doc, task) {
   if (isClosed(task)) return undefined
   const code = hasTaskSession(task) ? undefined : openHandoffOf(doc, task.id)?.item.lastError
   if (code !== undefined) return { kind: LEAD_FAILURE.start, code }
-  return doc.wakes[task.id]?.failed === undefined ? undefined : { kind: LEAD_FAILURE.turn }
+  // While it is stopped the card says that instead: the stop, not the earlier error, is why nothing runs.
+  return doc.wakes[task.id]?.failed === undefined || isStopped(doc, task.id) ? undefined : { kind: LEAD_FAILURE.turn }
 }
 /**
  * One card as the board shows it, computed from that card's own data: its bindings, procedure, review, wake and

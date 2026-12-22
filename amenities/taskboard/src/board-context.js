@@ -16,7 +16,7 @@ import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
 import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf } from './tasks.js'
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
-import { awaitsManager, exchangeCurrent, readdressRequests, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
+import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
@@ -153,6 +153,8 @@ const FACT = Object.freeze({
   repeat: (turn, taskId) => JSON.stringify([turn, taskId]),
   followUp: (id) => 'Task board: follow up on task ' + id + '.',
   journalKey: (id) => FACT.source + ':' + id,
+  /** Core's outcome of a message its turn took but never read (wake-queue/store.js). */
+  dismissed: 'dismissed',
   admitted: 'admitted', text: 'text', oneTask: 1,
   /** Main's lane among the Stop fences, which a task's lane keys by its Session id (never equal to a symbol). */
   mainLane: Symbol('main'),
@@ -721,6 +723,7 @@ function settleFact(doc, record, outcome, at) {
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, outcome === FACT.admitted)
+    if (outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
     // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
     if (ref.outcome === STATUS.dropped) continue
     const prior = next.wakes[taskId]

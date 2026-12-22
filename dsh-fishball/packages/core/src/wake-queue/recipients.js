@@ -24,7 +24,7 @@
  * moment a batch was taken.
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { PROJECT_SESSION, REASON } from '../../contracts/constants.js'
+import { MCP, PROJECT_SESSION, REASON } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { isProjectId, isTaskId } from '../manager/roles.js'
 import { PROJECT_RECORD, projectRecordOf, projectSessionAvailable } from '../manager/project-message.js'
@@ -47,6 +47,8 @@ export const WAKE_RECIPIENTS = Object.freeze({
   reason: Object.freeze({ unavailable: WAKE_DRIVER.inputAllowedHeldReason, unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
 
+/** No start is known to run (events/starts.js), for a composition without the guarded start. */
+const NO_STARTS = Object.freeze({ inFlight: () => false, undoneTask: () => undefined })
 const { standing: STANDING } = WAKE_DRIVER
 const heldFor = (reason) => Object.freeze({ state: STANDING.held, reason })
 const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
@@ -102,8 +104,9 @@ const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
  *   - `ownerOfWork(event)` (W03): the task owning the worker that raised a connector `event` (`sourceSessionId` on
  *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}` when that task has
  *     its own Session (its lane), or `{taskId, stepId, bindingId, projectId}` when it has none (PS1-WORKER: the lane of
- *     the task's owning Project session, `enqueueForProject`; p_default's is main's). Null for main: no worker, an
- *     unbound one, a port without `taskProjectId` (a board that predates Projects); also null with no board at all
+ *     the task's owning Project session, `enqueueForProject`; p_default's is main's). A worker no task holds any more is
+ *     its last non-Default task's Project's, marked `detached` (`formerOwner`); while a start is in flight on its target it
+ *     is not decided. Null for main: no worker, one that never worked for a task, a port without `taskProjectId` (a board that predates Projects); also null with no board at all
  *     (no port, none starting) or a port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
  *     board is starting but has not registered its port yet (`boardStarting`; the board registers it only after
  *     core's connector recovery), or the port's read throws or answers malformed: the owner is then not guessed
@@ -115,7 +118,7 @@ const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, starts = NO_STARTS, handedOverSince = () => false, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
   /** Project Agents prepared by their role setup and not yet disposed: the only Agents a project lane accepts. */
@@ -248,6 +251,26 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     }
   }
 
+  /**
+   * The Project a worker no task holds any more last worked for (the owner, 2026-12-22: a non-Default task's worker never
+   * wakes main, late events after a detach or close included), as a `detached` owner; null for main: it never held a
+   * task, that task is gone or Default's, or the owner handed the session to Fishball since.
+   */
+  function formerOwner(held, event, sessionId) {
+    if (event.type === MCP.eventTypes.handover || typeof held.taskProjectId !== 'function') return null
+    const undoneTask = starts.undoneTask(event.source, sessionId)
+    let last
+    let projectId
+    try {
+      last = undoneTask === undefined ? held.lastWork?.({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) ?? null
+        : { taskId: undoneTask, stepId: null, bindingId: null }
+      projectId = last === null ? null : held.taskProjectId(last.taskId)
+    } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
+    if (last === null || !isProjectId(projectId) || projectId === DEFAULT_PROJECT) return null
+    if (undoneTask === undefined && handedOverSince({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId, since: last.endedAt })) return null
+    return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
+  }
+
   return Object.freeze({
     async activate(target) {
       if (target === MAIN_TARGET) return activateMain()
@@ -299,7 +322,11 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       try { owner = held.workOwner({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) } catch (error) {
         throw wakeRefusal(WAKE_REFUSAL.unavailable, error)
       }
-      if (owner === null) return null
+      if (owner === null) {
+        // A start in flight may be about to attach this very worker: wait for it (events/starts.js), never guess main.
+        if (starts.inFlight(event.source)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+        return formerOwner(held, event, sessionId)
+      }
       if (!isTaskId(owner?.taskId) || typeof owner.bindingId !== 'string' || !(owner.stepId === null || typeof owner.stepId === 'string')) {
         throw wakeRefusal(WAKE_REFUSAL.unavailable)
       }

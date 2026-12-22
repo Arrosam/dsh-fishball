@@ -30,9 +30,10 @@ export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'f
  * record is first queued: null for main, or `{taskId, stepId, bindingId}` (contracts `TaskWorkOwner`) for the task's
  * own Session, or (PS1-WORKER) the same plus `projectField` for a task without its own Session, whose record goes to
  * that Project's lane (p_default's: main's, stamped). A record without the field was never queued by this rule (it is
- * decided at its next publication). `taskRef`: the `payloadRef` field naming a task-routed item's task.
+ * decided at its next publication). `detachedField`: that task no longer holds the worker (it was detached, closed, or its
+ * start was undone), so the item is its Project manager's, stamped with the Project alone. `taskRef`: the `payloadRef` field naming a task-routed item's task.
  */
-export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId', projectField: 'projectId' })
+export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId', projectField: 'projectId', detachedField: 'detached' })
 
 /** Retired Task Board v2 events can still arrive from a persisted mailbox. */
 export const RETIRED_BOARD_EVENT = Object.freeze({

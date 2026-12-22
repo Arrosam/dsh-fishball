@@ -290,6 +290,8 @@ export const ownerStands = (doc, task, unit = task) => awaitsFishball(task, unit
 
 /** Whether the owner's Stop of `taskId`'s own turn is latched (split task B05, board-context.js taskStopped). */
 export const isStopped = (doc, taskId) => doc.wakes[taskId]?.paused != null
+/** Whether that latch is the owner's own Stop of the task. */
+export const isOwnerStopped = (doc, taskId) => isStopped(doc, taskId) && !isManagerStopped(doc, taskId)
 /** Whether that latch is its manager's stop (taskboard_task), which only that manager or the owner lifts. */
 export const isManagerStopped = (doc, taskId) => doc.wakes[taskId]?.paused?.reason === PAUSE_REASON.managerStop
 

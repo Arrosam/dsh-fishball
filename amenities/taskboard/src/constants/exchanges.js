@@ -13,6 +13,8 @@ export const EXCHANGE_LIMIT = Object.freeze({
   open: 20, settled: 40,
   /** How often one open request wakes its manager: at once, then at the manager's next turn ends; it then stays in its live view. */
   tells: 3,
+  /** How often words a turn took but ended before reading (a Stop, an error) are queued for the task again. */
+  redeliveries: 3,
 })
 /** taskboard_task's actions (project-entries.js). */
 export const TASK_ACTION = Object.freeze({ start: 'start', message: 'message', answer: 'answer', escalate: 'escalate', stop: 'stop', resume: 'resume' })
@@ -31,7 +33,7 @@ export const EXCHANGE_TEXT = Object.freeze({
   resumed: 'Your Project manager lifted its stop of this task. Check the state of your work sessions, then continue.',
   failed: (task) => `Task ${quoted(task)}: its task session's last turn ended abnormally (an error or an interruption), so nobody is leading its work sessions now. If it keeps failing, the task model may be unavailable: tell the owner to check the task session model in Fishball’s settings. Decide: ${TOOL.task} {action: "${TASK_ACTION.message}", taskId, text} to have it continue, or {action: "${TASK_ACTION.stop}", taskId} if its work sessions may be unsafe. Do not take over the engineering work.`,
   notStopped: `You did not stop this task: it is running, or the owner stopped it and only the owner's message there continues it. To talk to it use action "${TASK_ACTION.message}".`,
-  ownerStopped: 'The owner stopped this task. Nothing was sent, queued or recorded. Wait until the owner continues it (their message in the task\'s view lifts the stop), then send it again.',
+  ownerStopped: 'The owner stopped this task. Nothing was sent, queued or recorded. Wait until the owner continues it (their message in the task\'s view lifts the stop), then send it again. The same holds for a requirement addition.',
   startFirst: `This task has no task session yet. Start it with ${TOOL.task} {action: "${TASK_ACTION.start}", taskId}.`,
   stepNeeded: 'This task runs a procedure, so only one of its steps can be blocked. Ask the task to repeat the request with the stepId that waits.',
   activity: Object.freeze({

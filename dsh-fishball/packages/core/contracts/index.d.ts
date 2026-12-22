@@ -449,6 +449,12 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    */
   workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
   /**
+   * PS1-WORKER: the task whose ended binding held that worker last (the newest ended one whose task the board still has),
+   * and when it ended; null without one. Reads only. Core asks it for an event of a worker no task holds now, so a
+   * non-Default task's worker never falls to main. Optional: without it such an event is main's, as before.
+   */
+  lastWork?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): (TaskWorkOwner & { readonly endedAt: number }) | null
+  /**
    * C04: core's report that the owner's answer to a task's card question was admitted in the Session that filed it,
    * sent before the card settles and again on a replay of that outcome (so a repeat must change nothing). The board
    * unlocks the block of that task, still bound to that Session, that waits on exactly that question, with the answer

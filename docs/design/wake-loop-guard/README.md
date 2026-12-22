@@ -8,7 +8,7 @@ existing projected userFeedback question card; there is no new UI.
 ## Scope
 
 - Manager lanes only: main’s turns for Default Project tasks and each Project session’s turns for its own tasks
-  (`board-context.js` `managerTurn`). A task’s own task Session lane (opt-in `taskSessions`) is unchanged.
+  (`board-context.js` `managerTurn`). A task’s own task Session lane (`taskSessions`, on by default since 2026-12-22) is unchanged.
 - Per woken unit (a task, or a step of its running procedure), keyed like the existing `wakes[unitId]` record.
   Nothing affects other tasks, other units, event arrival or the core quiet window.
 

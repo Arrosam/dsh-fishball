@@ -34,9 +34,11 @@ const refused = (code) => Object.freeze({ ok: false, code })
 /**
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.now - the clock, epoch milliseconds.
- * @returns {{check: Function, answered: Function, heldByMain: Function}}
+ * @returns {{check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
  *   - `heldByMain({targetId, endpointEpoch, sessionId, requestId})`: whether the request's latest offer was routed to main
  *     (`WORK_ROUTE.field` null) and is still held for it. Synchronous, writes nothing.
+ *   - `handedOverSince({targetId, endpointEpoch, sessionId, since})`: whether the owner handed that session to Fishball after
+ *     `since` (epoch ms), so its earlier task no longer explains it. Synchronous, writes nothing.
  *   - `check({taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId})`: `{ok: true, key}` (the offer's
  *     ledger key) or `{ok: false, code}` (`WORK_ANSWERS.refusal`). Synchronous, writes nothing.
  *   - `answered(key)`: records that the answer to the offer `key` was accepted; resolves once written.
@@ -50,6 +52,10 @@ export function createWorkAnswers({ ledger, now }) {
   }
 
   return Object.freeze({
+    handedOverSince({ targetId, endpointEpoch, sessionId, since }) {
+      return ledger.records().some(({ event }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
+        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && Date.parse(event.at) > since)
+    },
     heldByMain({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
       const revisions = ledger.records().filter((record) => requestKeyOf(record) === request)
