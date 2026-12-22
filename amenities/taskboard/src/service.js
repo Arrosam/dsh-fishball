@@ -5,7 +5,7 @@
  */
 import { CLOSE, CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
-import { ID } from './constants/persistence.js'
+import { ID, TASK_SESSION } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS, TASK_KIND } from './constants/statuses.js'
@@ -16,7 +16,6 @@ import { isManagerStopped, isStopped } from './wake.js'
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
-import { TASK_SESSION } from './constants/persistence.js'
 import { watchRuntimeOf } from './watch/runtime.js'
 import { isScheduledWatch } from './watch/classification.js'
 import { buildWatchDetailView } from './watch/read-model-builder.js'
@@ -365,7 +364,6 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return attachOn(resolveTarget(args.target), args)
   }
 
-  /** The attach of `args.sessionId` on the one target epoch `target` (`{targetId, endpointEpoch}`), already resolved. */
   /**
    * No work session joins a stopped task through a guarded start: one already starting when the stop came is refused here,
    * inside the attach's own write, and core then stops and releases it. The stop itself reaches those attached before it.
@@ -373,6 +371,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function checkStartable(doc, taskId) {
     if (isStopped(doc, taskId)) throw refusal(CODE.taskStopped, WORKER.taskField, undefined, { hint: EXCHANGE_TEXT.stoppedStart })
   }
+  /** The attach of `args.sessionId` on the one target epoch `target` (`{targetId, endpointEpoch}`), already resolved. */
   async function attachOn(target, args, scope, guardedStart = false) {
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
     if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw targetUnavailable()

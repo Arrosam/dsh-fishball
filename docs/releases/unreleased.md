@@ -42,6 +42,11 @@ released, and update the links to this file.
 
 ## Upgrade notes
 
+- A Project from before Project sessions has none until you start it on the board; until then its workers' events wait.
+- Going back to an older version after this one has not been tested: it does not know the stop marks, requests and start
+  records this version keeps in the board, nor the routes in Fishball's event records.
+- Permission requests for computer use now show only in the session that asks, never in Fishball.
+
 - A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and
   supervises nothing, whatever its **superviseAllStarts** setting says, and it does not say so. Remove it with
   `dsh plugin --profile <profile> remove dsh-connector-watchdog`.

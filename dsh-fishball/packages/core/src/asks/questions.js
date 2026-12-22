@@ -756,7 +756,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const forProvider = checked.members.filter(({ record }) => record.direct === true)
       if (forProvider.length > 0) {
         // A provider takes words only: refused rather than dropping the owner's files unsaid.
-        if (parts.length > 0) return refusal(REFUSAL.invalidArguments, Q.directAttachments)
+        if (parts.length > 0) return { ...refusal(REFUSAL.invalidArguments), message: Q.directAttachments }
         if (!await answeredDirectly(round, forProvider, { submissionId, requestHash, closed: false })) return refusal(REFUSAL.operationFailed)
         checked.members = checked.members.filter(({ record }) => record.direct !== true)
         live = projectedFor(sessionId)

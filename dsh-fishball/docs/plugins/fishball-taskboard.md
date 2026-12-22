@@ -117,11 +117,13 @@ Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attach
             lastReport?: { at, outcome, text, truncated } }
 HandoffRequest = { requestId, at, project: {id, project_path}, created: [{id, title, project_id}],   // host call identity (S04a); original cards for replay
   items: [{position, taskId, sessionId, messageId, brief, state: 'reserved'|'bound'|'queued'|'admitted'|'cancelled',
-           createdAt, boundAt?, queuedAt?, admittedAt?, cancelledAt?, lastError?, lastErrorAt?}] }
+           createdAt, boundAt?, queuedAt?, admittedAt?, cancelledAt?, lastError?, lastErrorAt?, toldAt?, onDemand?}] }
+                    // toldAt: its manager was told of the failure; onDemand: a manager's own start (DESIGN §42.11)
                     // sessionId is reserved from requestId+position; messageId is fb_brief_<taskId>; brief is the frozen block snapshot
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
               owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
-              paused?: { reason: 'owner-stop', at, noticeId } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
+               failed?: { noticeId, projectId, told? },   // the task session's last turn ended abnormally (DESIGN §42.11)
+               paused?: { reason: 'owner-stop', at, noticeId } | { reason: 'manager-stop', at } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
 ```
 
 A fresh board holds one Project, `p_default` named **Default Project**, at Home; it is identified by
@@ -205,11 +207,11 @@ returns the new `revision`. An unknown key is refused first, before any other ch
 `invalid-input` naming it (`tasks[i].<key>` for an item): the removed `parentId`, `subtasks` and
 `progress` are refused even as `null`, `[]` or `0`. A refused call changes nothing (no revision, no wake).
 
-**Main's registered tools (14).** The coordinator tools `taskboard_read`, `taskboard_project`
+**Main's registered tools (16).** The coordinator tools `taskboard_read`, `taskboard_project`
 (`create`/`start` only; `rename`/`list`/`delete` are refused `project-not-allowed`), `taskboard_project_message`
 (main only), `taskboard_memo` (main only), plus the Default-pinned own-Project entries
 `taskboard_add`, `taskboard_update`, `taskboard_append`, `taskboard_attach`, `taskboard_detach`,
-`taskboard_procedure`, `taskboard_step`, `taskboard_watch_pause`, `taskboard_watch_resume` and
+`taskboard_task`, `taskboard_procedure`, `taskboard_step`, `set_project_icon`, `taskboard_watch_pause`, `taskboard_watch_resume` and
 `taskboard_watch_convert` (the same operations and rules as a Project session, with the trusted scope
 pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owner-decision tool.
 
@@ -219,9 +221,11 @@ pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owne
 | `taskboard_add` | `tasks` (1+ work `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`, or watching `{title, note?, status: "watching", kind: "watching", watch}` with a complete schema:2 `watch`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: scheduled Watch `{ok: false, code: 'scheduled-watch'}`; work card `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); a scheduled Watch edits `title`/`note`/complete schema:2 `watch` through the coordinator (Host prompt/timing edit first); a schema:2 `watch` on a legacy watching card is an explicit conversion; a legacy arm `{hookId, taskId?}` is only for an existing bound legacy task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
 | `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
-| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry answering `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
+| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session may only `create` a child Project (its own Project or Default as the parent); every other action is `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
 | `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
 | `taskboard_memo` | main only: `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
+| `taskboard_task` | `action: start {taskId} | message {taskId, text} | answer {taskId, requestId, text} | escalate {taskId, requestId, question, reason} | stop {taskId} | resume {taskId, text?}` for own direct tasks | `{ok, revision, task, ...}` with the action's outcome (DESIGN §42.11) |
+| `taskboard_ask_project` | task session only: `taskId`, `question`, `stepId?` | `{ok, revision, requestId, task}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?`, `stepId?` | `{ok, revision, bindingId, sessionState, from, to}` |
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
 | `taskboard_procedure` | `action: list {project?} | create {name, stages, project_id?} | update {id, expectedVersion, name?, stages?} | delete {id}` | a Project session (and main's `p_default` scope) lists only procedures available to its own Project (own + ancestors + global), creates only its own Project's procedure, and updates/deletes only its own Project's procedures; foreign/global/ancestor are `project-not-owned` |
@@ -362,7 +366,7 @@ Project session's entries refuse a foreign/missing task or Project before side e
 trusted scope inside every write (`task-not-in-project` / `project-not-owned`). Every role's tool
 guard runs inside its own `execute`, so a direct/forced call reaches no close, stop, release,
 managed-session query, board write or wake. A Project session gets its own-Project entries
-(`project-entries.js`, `project-tools.js`) and the refusal-only `taskboard_project` and
+(`project-entries.js`, `project-tools.js`) and the create-only `taskboard_project` and
 `taskboard_write_watch_hook` entries (`project-not-allowed`); it never gets `taskboard_memo`,
 `taskboard_project_message`, owner-decision routes or task-session control. A task session gets only
 `TASK_OPERATIONS` when core provides its guarded task setup; main's session never mounts task entries.
@@ -393,7 +397,7 @@ post-compaction memo reminder are registered in main's setup; a Project session 
 Project guide and filtered live context (no memos, no other Projects); a task Session registers no board
 context, so neither its requests nor its first one after a compaction carry another card.
 
-**Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main only) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
+**Incremental append (split task B06).** `taskboard_append {id, text, expectedVersion?}` (main for Default tasks, a Project session for its own) and `taskboard_append_own {taskId, text, expectedVersion?}` (a task's own card only; another id is `task-not-owned` before any write) append one ordered requirement addition without replacing the brief, the owner's words or the note. All checks run in one write: unknown keys and nonblank `text` (`invalid-input` naming the key or `text`), then the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`). Success stores `{id: 'ad_…', text, at}` on `task.additions` in commit order and raises the task version; the card view lists them after the original requirements. Each committed addition of a card with its own task Session creates one task-addressed queue fact (`recipient: task`, key `addition:<additionId>`, never main), published like any board fact. The task's next input carries only the not-yet-delivered additions in commit order, each as one text block of its exact text (no brief, owner words or other task); while its current turn runs the queue waits, and after a batch is admitted a later append delivers only the new additions. An ordinary `taskboard_update` note edit creates no addition and queues nothing. A refusal writes no addition, version, activity or queue fact.
 
 **Latest report (split task U12).** `taskboard_report_own {taskId, text, expectedVersion?}` is the task-role entry's explicit report publish. Its `taskId` is the caller's verified bound card (core's S02 guard and task-entries.js; never inferred from a session list or its order), and unknown keys, a non-string `taskId` or blank `text` are `invalid-input`. All checks run in one board write: the open card at `expectedVersion` (`not-found`, `stale`, `TASK_CLOSED`), then `task.latestReport = {text, at}` replaces only that task's previous latest report (exact text kept; no history or list) and raises the task version. Ordinary updates (note, title, status, procedure, owner decisions) spread the task and never create, replace or clear it; cards saved before U12 carry no `latestReport` and none is fabricated from notes, reviews, chat, sessions, activity or tool results. A refusal writes nothing. Success answers `{ok: true, task}` like `taskboard_read_own`, and the board view includes `latestReport` on open and closed cards. The card shows only the latest report text (with its task identifier for selection) in the open card and in the closed condensed row's details, even when there is no note; no transcript or old reports are shown.
 
@@ -490,7 +494,7 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Read its own card (`taskboard_read_own`) | no | no | yes (B02) |
 | Block its own card (`taskboard_block_own`) | no | no | yes (B03), or on its own open question card (C04) |
 | Create tasks (`taskboard_add`) | Default only (pinned `p_default`) | own Project only | no |
-| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | refusal-only entry: `project-not-allowed` | no tool |
+| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | `create` a child Project only; every other action `project-not-allowed` | no tool |
 | Message a Project session (`taskboard_project_message`) | yes (non-Default Project only) | no | no |
 | Memos (`taskboard_memo`) | yes (main only) | no | no |
 | Procedure library (`taskboard_procedure`) | Default-owned procedures; list Default's available set | own Project's procedures; list own + ancestors + global; foreign/global/ancestor refused `project-not-owned` | no |
@@ -512,17 +516,18 @@ Main's coordinator tools are checked against the manager Agent; its own-Project 
 `p_default` and refuse any other Project's task (`task-not-in-project`) or Project selector
 (`project-not-owned`). A Project session's entries re-read its trusted `identity.projectId` inside
 every write. A task Session exists only for a card that already has its committed `taskSessionId` or
-when task sessions are opted in; every task Session gets its own-card entries mounted through core's
+unless `taskSessions` is off; every task Session gets its own-card entries mounted through core's
 `taskTools.register` as described below (the setting does not gate task-role tools for existing task Sessions; it controls automatic creation and its recovery for new cards). Project sessions also receive `message_user`, Project card tools and the shared
 Fishball direct-reply presentation from core; they receive no private-skill tools, no own-schedule
-tools, no session-control/subagent tools and no MCP target tools.
+tools and no session-control/subagent tools; their only MCP target tools are `session_stop`, `session_release` and
+`sessions_list` for their own direct tasks.
 
 ### Projects
 
 Main's `taskboard_project` takes only the keys of its action (any other is `invalid-input`), and
 only `create` and `start` are accepted there; `rename`, `list` and `delete` are refused
 `project-not-allowed` (Project listing is part of `taskboard_read`; rename/archive/unarchive/icon/delete
-are owner routes). A Project session gets a refusal-only `taskboard_project` entry answering
+are owner routes). A Project session's `taskboard_project` only creates child Projects; anything else answers
 `project-not-allowed`.
 
 - `create {name, parent_project_id?, icon?, goal, criteria, background}` commits one Project with a
@@ -857,7 +862,7 @@ approvals never archive the task Session and leave other tasks untouched.
 asynchronous stop, a whole-task close writes a durable early marker in `closing` (`phase: 'closing'`, the
 task's committed Session binding and generation, no session outcomes yet); a refusal before the detach
 commit clears it and a step's close never writes it. `fishballInstance.taskPort.taskStanding(taskId)`
-answers `{taskSessionId, generation, open, closing}`: `open: false` while closing or done/dropped, `closing:
+answers `{taskSessionId, generation, open, closing, stopped?}` (`stopped: true` while its manager stopped it): `open: false` while closing or done/dropped, `closing:
 true` during the whole-task close. Core's `src/task-admission.js` is the one admission decision, read anew
 at each use: task, binding, generation, closing, closed and DSH-archived input is refused with its reason
 (`closing`, `closed`, `archived`, `generation-changed`, `binding-changed`, `unbound`, `unavailable`,
@@ -885,7 +890,7 @@ exists and its header/history belong to that task without opening or creating an
 only that Session id with `workspaceRegistry.unarchiveSession(sessionId)`, disposes any live Agent left from
 before the close, grants admission to exactly that controlled resume under the next generation
 (`task-admission.js` `grantReopen`), and explicitly resumes it by the same id through the task role
-composition at main's current model and effort (the S05/S07 resume path). Ordinary sends stay refused
+composition at the task-session model in force, main's while it is unset (the S05/S07 resume path). Ordinary sends stay refused
 until the board commits. On success the board commits the reopen in one write: status `in_progress` (or
 `watching` with no arm), generation advanced by one, old wake facts/admission state cleared (including the
 owner-Stop latch), an `owner` activity line, and one deterministic instruction fact
@@ -1407,7 +1412,7 @@ watching task with no arm. A watching task's entry reads, for example:
 - Task t_w1 "Release notice" (watching for 2d; woken 1× since 1m ago):
   Why: its watch "Release notice from dispatch" (poll) fired 1m ago: the script check matched. Your reaction when it fires (quoted): "Then follow up with the release notes."
   Options:
-  a. React now → attach a session with taskboard_attach (with stepId on its procedure) and brief it with the reaction.
+  a. React now → start the task's session with taskboard_task {action: "start", taskId}; it carries out the reaction.
   b. No longer wanted → status "dropped".
 ```
 

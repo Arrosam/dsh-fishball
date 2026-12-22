@@ -124,7 +124,6 @@ export function newHandoffRequest({ requestId, at, project, created, tasks, rese
   }
 }
 
-/** Keep every incomplete request; retain the newest `max` settled ones as idempotent replay receipts. */
 /** This task's own incomplete item, as `{requestId, item}`, or undefined. */
 export function openHandoffOf(doc, taskId) {
   for (const { requestId, items } of handoffRecords(doc)) {
@@ -141,6 +140,7 @@ export const markOnDemand = (doc, { requestId, item }, task) => changeItem(doc, 
   ...entry, onDemand: true, ...(entry.state === HANDOFF.state.reserved ? { brief: briefOf(task) } : {}),
 }))
 
+/** Keep every incomplete request; retain the newest `max` settled ones as idempotent replay receipts. */
 export function pruneHandoffs(records, max = LIMITS.handoffRequests) {
   let kept = 0
   const keep = new Set()

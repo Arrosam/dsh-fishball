@@ -29,14 +29,14 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
   guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
   Default-pinned own-Project entries (`taskboard_add`, `taskboard_update`, `taskboard_append`,
-  `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`). Main has no
+  `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`, `taskboard_task`). Main has no
   `taskboard_write_watch_hook` and no owner-decision tool. A non-Default Project session gets the same
   own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus
-  refusal-only `taskboard_project`/`taskboard_write_watch_hook` entries (`project-not-allowed`) and
+  a create-only `taskboard_project`, a refusal-only `taskboard_write_watch_hook` (`project-not-allowed`) and
   core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
-  files (`read`/`read_image`). Task sessions (only when they exist) get only their own-card
+  files (`read`/`read_image`). Task sessions get only their own-card
   operations: `taskboard_read_own`, `taskboard_block_own`, `taskboard_submit_own`, `taskboard_watch_own`,
-  `taskboard_append_own`, `taskboard_report_own` and restricted `taskboard_step` (done, skip, redo,
+  `taskboard_append_own`, `taskboard_report_own`, `taskboard_ask_project` and restricted `taskboard_step` (done, skip, redo,
   block; never stage revision), guarded by the bound `taskId`.
 - **Project sessions (PS1).** Each non-Default Project gets one blank ordinary DSH session under a
   reserved `session-fishball-project-…` id in `<profile home>/fishball/projects/<projectId>` with
@@ -66,9 +66,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `icon`/rename/archive/unarchive/start/delete are owner routes; `GET project-session` is the verified
   lookup behind Open Project session. Project deletion archives the removed Projects' bound Project
   sessions **before** closing their tasks (publishing a fresh frame after that archive call), then
-  moves the closed tasks to Default. Give-up/abnormal failure notices do not exist on the board yet
-  (only final-approval completion and owner Drop); core persona wording still has a pre-CANCEL-IMPL
-  gap (see DESIGN §42.8).
+  moves the closed tasks to Default. A task session's abnormal end or failed start is told to its
+  manager (DESIGN §42.11).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
   internal task (no child task on the board) with its own status, session, hooks and wakes; a work
@@ -186,7 +185,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
-| `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default off); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
+| `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default on); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
 | `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects, create/start/handoff, owner icon/rename/archive/unarchive/start routes and deletion (archive Project sessions before task close); the services' shared Store, fact routing/move bookkeeping and helpers |
 | `src/store.js`, `src/migration.js`, `src/prompt.js`, `src/panels.js` | the store, its one-at-a-time queue and the one-time alpha reset; the v3.2 → v4 migration; the prompt guide, live board context and compaction reminder; core's waiting panel and sidebar notices |

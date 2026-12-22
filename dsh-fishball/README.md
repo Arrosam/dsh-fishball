@@ -4,8 +4,8 @@
 > This component documents the Fishball-side packages (`fishball-core`, its amenities, etc.) for **advanced users and developers**. For the one-click embedded bundle (`dsh-fishball-bundle`), standalone setup, and MCP integration guide, see **[`dsh-fishball-bundle`](https://github.com/Arrosam/dsh-fishball/tree/main)**.
 
 Fishball is an always-on personal assistant for DeepSeek Harness (DSH). It keeps one long-lived
-main session plus one read-only Project session for each non-Default Project (and, only when
-explicitly opted in, one task session per board card) that gather information from your other
+main session plus one read-only Project session for each non-Default Project (and, unless
+switched off, one task session per work task) that gather information from your other
 sessions, from plugins and from you. It reads, sorts, decides and delegates, but does no work itself
 and never writes local files (its own private Skills are the one exception).
 

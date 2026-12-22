@@ -1,6 +1,6 @@
 # fishball-core
 
-**The Fishball coordinator for a dedicated DSH.** A long-lived Fishball manager session — with one Project session for each non-Default Project and, when opted in, one task session per card — watches the DeepSeek Harness (DSH) instances you link to it and brings you only what needs you.
+**The Fishball coordinator for a dedicated DSH.** A long-lived Fishball manager session — with one Project session for each non-Default Project and, unless switched off, one task session per work task — watches the DeepSeek Harness (DSH) instances you link to it and brings you only what needs you.
 
 > **Do not install this on the DSH you work in.** fishball-core turns its whole DSH into Fishball: it switches off that DSH's other agent presets and its session-creating rows. For Fishball on your own DSH, install [`dsh-fishball-bundle`](../../../README.md) (catalog entry `dsh-fishball`) instead; it runs fishball-core for you in a private child DSH.
 

@@ -60,10 +60,10 @@ export const requestFact = (task, item, ...key) => ({
 })
 
 /**
- * How often a request was handed to its manager (`count`) and whether one telling is still queued (`pending`), for the
- * Project it was last addressed to: at most EXCHANGE_LIMIT.tells, then it only stands in that manager's live view.
+ * `told`: how often a request was handed to its manager (`count`) and whether one telling is still queued (`pending`, its
+ * notice `noticeId`), for the Project it was last addressed to: at most EXCHANGE_LIMIT.tells, then it only stands in that
+ * manager's live view.
  */
-/** `told`: how often the manager took the request in, and the notice (`noticeId`) of the telling still on its way. */
 const firstTelling = (task, { noticeId }) => ({ count: 0, pending: true, noticeId, projectId: task.project_id })
 
 /** An exchange needs an open task led by its own Session; a manager's refusal says how to start one. */

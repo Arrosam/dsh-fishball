@@ -99,7 +99,7 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 | --- | --- |
 | **Hand over / Take back** | Hand any DSH session to Fishball from the session menu, and take it back whenever you want. |
 | **Approvals and questions** | Permission requests, questions and plan reviews go from the session to Fishball, and on to you only when they need you. |
-| **Supervision** | The session hierarchy supervises: a task’s own session supervises its workers, and a Project supervises its tasks through their reports and run events, never their transcripts. (The separate Watchdog was removed, owner decision PS1-ADVISOR.) |
+| **Supervision** | The session hierarchy supervises: a task’s own session supervises its workers, and the Project session supervises its Project’s tasks through their reports and run events, never their transcripts. (The separate Watchdog was removed, owner decision PS1-ADVISOR.) |
 | **Progress updates** | Fishball’s final replies and useful worker updates appear directly in chat. The sidebar calls attention to key task changes and new Fishball cards. |
 | **Task board and memo pad** | `fishball-taskboard` keeps Fishball's tasks in Projects (folders), with the sessions working on them, in a sidebar tab. You approve, send back, drop or reopen tasks there; Fishball edits the rest. |
 | **Always warm** | `fishball-heartbeat` keeps Fishball's prompt cache warm with useful turns while it is idle. |
@@ -183,7 +183,7 @@ Run Fishball in its own DSH and point it at one or more DSH instances you want i
 dsh plugin --profile web add dsh-agent-connector@1.3.1
 ```
 
-The connector brings and loads `dsh-connector-adapter`; its settings are on the connector's plugin page. Watchdog (`dsh-connector-watchdog`) was removed (owner decision, PS1-ADVISOR): supervision is done by the session hierarchy. A task’s own session supervises its workers, and a Project supervises its tasks through their reports and run events, never their transcripts. Upgrading drops its rows; an older `dsh-connector-watchdog` added on its own keeps loading until you remove it (`dsh plugin --profile web remove dsh-connector-watchdog`).
+The connector brings and loads `dsh-connector-adapter`; its settings are on the connector's plugin page. Watchdog (`dsh-connector-watchdog`) was removed (owner decision, PS1-ADVISOR): supervision is done by the session hierarchy. A task’s own session supervises its workers, and the Project session supervises its Project’s tasks through their reports and run events, never their transcripts. Upgrading drops its rows; an older `dsh-connector-watchdog` added on its own keeps loading until you remove it (`dsh plugin --profile web remove dsh-connector-watchdog`).
 
 Start it, open **Plugins → Fishball connector**, and click **New token** under **Tokens**. Enter a label and click **Save**. Copy the `dsht_...` token now, because it is shown only once.
 
