@@ -101,6 +101,8 @@ Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null
             icon?: 'folder'|'flag'|'rocket'|'book'|'wrench'|'flask',  // legacy records without one resolve to 'folder' on read
             projectSessionId?: 'session-fishball-project-<digest>',   // reserved on creation, bound once; absent for legacy/Default
             projectSessionStatus?: 'starting' | 'active' | 'start-failed',
+            firstTurn?: 'awaited' | 'failed' | 'retried',   // until the session completed a turn (DESIGN §42.11)
+            startNotice?: { noticeId, again? },   // main was told that it needs a start (DESIGN §42.11)
             brief?: { goal, criteria, background, ownerWords: ContentBlock[], messageId, createdAt, attachments?: [] },
             projectHandoff?: { requestId, state: 'reserved'|'bound'|'queued'|'admitted'|'failed', lastError? } }
             // p_default never stores the session group above: main is its root Project session.
@@ -595,7 +597,7 @@ are owner routes). A Project session's `taskboard_project` only creates child Pr
 **Record and binding.** Each non-Default Project created through `taskboard_project create` carries
 `icon`, `projectSessionId` (`session-fishball-project-<digest>` reserved deterministically from the
 host request id and position 0), `projectSessionStatus` (`starting` until the brief is queued or
-admitted, `active` after, `start-failed` after a failed start/handoff), the immutable `brief`
+admitted, `active` after, `start-failed` after a failed start/handoff or a first turn that ended in an error), the immutable `brief`
 (`goal`, `criteria`, `background`, host-extracted `ownerWords`, `messageId`
 `fb_project_brief_<projectId>`, `createdAt`; optional `attachments` exists in the stored shape but the
 current create path supplies owner words only) and the single handoff record `{requestId, state:
@@ -621,7 +623,8 @@ before handing over the brief once as its first ordinary user message via role s
 (no main history; the brief is `Fishball project <id>` with Goal, Acceptance criteria, Background and,
 only when owner words exist, `Owner's words:` + the admitted blocks); returns once queued, not waiting
 for the turn. A stored log with the brief already admitted binds idempotently and reports
-`projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
+`projectBriefAdmitted` without creating/sending again. A Project whose first turn failed is left to an explicit
+start (Retry start or main's `start`), which goes on in the same session. Restart/refresh `recoverProjects` re-runs the
 reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation
 resumes its original Session via `resumeForProject` only with a committed bound/queued/admitted record
 and a verified stored log; an archived session is not activated until unarchived. The brief is never

@@ -42,7 +42,10 @@ released, and update the links to this file.
 
 ## Upgrade notes
 
-- A Project from before Project sessions has none until you start it on the board; until then its workers' events wait.
+- A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
+  workers' events wait. The main chat is told once when something waits.
+- A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
+  when it fires.
 - **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
   formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
