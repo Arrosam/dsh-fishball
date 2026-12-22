@@ -123,4 +123,4 @@ window.__ModuleLoader__.load({
     return { name: EMBED.name, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 7c21b72ff4a7bb69 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 15e6e319abba96ef */

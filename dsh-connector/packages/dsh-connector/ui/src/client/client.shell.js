@@ -877,13 +877,14 @@ window.__ModuleLoader__.load({
         const check = useChildStatus(route.status, statusGeneration)
         const status = check?.answer
         const launch = check?.launch
-        // The launch whose page last reported ready in this window.
-        const [shownLaunch, setShownLaunch] = React.useState(null)
+        // The launch whose page last reported ready in this window: undefined before any did, null
+        // for a launch without an id (an older instance).
+        const [shownLaunch, setShownLaunch] = React.useState(undefined)
         const ready = status?.status?.state === CHILD_UI.readyState
         // A ready process isn't a restored connection: after a restart the tag says running again only
         // once the new launch's page has reported ready, and after a hidden spell only once a poll has.
         // The launch the window opened with is no restart, so its first load keeps the process's state.
-        const reconnecting = ready && (check.unconfirmed || launch !== (shownLaunch ?? check.firstLaunch))
+        const reconnecting = ready && (check.unconfirmed || launch !== (shownLaunch === undefined ? check.firstLaunch : shownLaunch))
         const state = check?.unreadable ? FRAME_UI.unknown : reconnecting ? FRAME_UI.loading : status?.status?.state ?? FRAME_UI.loading
         const code = check?.unreadable ? null : status?.status?.code
         const hostedUrl = frameUrl(useHostedUrl(), page, lang)
