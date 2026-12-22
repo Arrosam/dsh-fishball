@@ -4,19 +4,19 @@
  * - MGR-SET-EP-04 (F-FIX, the user's decisions of 2026-11-16/17; NO-DIRECT-TO-USER R6/R7 and H3, 2026-11-30): no
  *   ask_agent, no escalation or permission card; only Fishball asks the user, with its own ask_user card; exact
  *   permission checks with low- and high-risk examples; coordinate only;
- * - WD-PERSONA (the user's decision, 2026-11-22): when a DSH offers Watchdog, a supervised session is started with
- *   watchdog_session_start instead of session_start, with purpose and approvable scope; watchdog_brief covers only what
- *   a running session asks after the brief; the guidance is conditional and the session_start guidance stays;
+ * - WD-PERSONA (owner decision 2026-12-21/22, PS1-ADVISOR, replacing the user's 2026-11-22 Watchdog guidance): Watchdog
+ *   is removed and the session hierarchy supervises, so the persona names no Watchdog and none of its tools, and the
+ *   session_start guidance stays;
  * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's default.
  * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decision-type
  *   questions (high-risk included) go first to consultant_ask when it is offered; its untrusted advice goes into the
  *   ask_user card or the decision; the consultant never decides a high-risk matter, only the owner's card approval counts.
- * The words come from those decisions; the patterns only find them in prose. EP over each rule; DT Watchdog offered / not.
+ * The words come from those decisions; the patterns only find them in prose. EP over each rule.
  */
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, PERSONA_WATCHDOG as WD, WATCHDOG, personaLines } from './constants.mjs'
+import { MCP, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, PERSONA_WATCHDOG as WD, personaLines } from './constants.mjs'
 
 /** PERSONA_ROLE as published, one text. */
 export async function personaText() {
@@ -26,12 +26,6 @@ export async function personaText() {
 }
 const linesNaming = (text, word) => personaLines(text).filter((l) => l.includes(word))
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
-/** The guidance on the line containing Watchdog start; wording and sentence order can change. */
-export const startLine = (text) => {
-  const lines = linesNaming(text, WATCHDOG.tools.sessionStart)
-  assert.ok(lines.length > 0, 'missing ' + WATCHDOG.tools.sessionStart)
-  return lines[0]
-}
 const test = ({ id, text }, fn) => caseTest(id, '', text, fn)
 const name = (id, text) => ({ id, text })
 
@@ -101,46 +95,16 @@ export function registerPersonaCases() {
     expectWords(managed, [/\bmanag\w*\b/i, /\bonly\b/i, /\bstart\w*\b/i, /\bsession_message\b/, /\bhand[ -]?(?:off|over)\b|\bhand\w* (?:it |the task )?(?:off|over)\b/i])
     assert.match(text, /\bsession_start\b/)
   })
-  // ------------------------------------------------------------------ the instruction
-  test(name('WD-PERSONA-EP-02', 'when Watchdog is available, use its start for supervised sessions instead of session_start'), async () => {
-    const rule = startLine(await persona())
-    // watchdog_session_start contains session_start: look for the standalone connector name.
-    assert.ok(rule.replaceAll(WATCHDOG.tools.sessionStart, '').includes(MCP.tools.sessionStart), 'missing the connector start alternative')
-    assert.match(rule, WD.conditional)
-    assert.match(rule, WD.insteadOf)
-    assert.match(rule, WD.supervises)
-  })
-  test(name('WD-PERSONA-EP-03', 'Watchdog start specifies the session purpose and approvable scope'), async () => {
-    const rule = startLine(await persona())
-    assert.match(rule, WD.purpose)
-    assert.match(rule, WD.approvableScope)
-  })
-  test(name('WD-PERSONA-EP-04', 'Watchdog start supervises from the first request'), async () => {
-    const rule = startLine(await persona())
-    assert.match(rule, WD.supervises)
-    assert.match(rule, WD.firstRequest)
-  })
-  test(name('WD-PERSONA-EP-05', 'Watchdog brief only covers subsequent requests from a running session'), async () => {
-    const found = linesNaming(await persona(), WATCHDOG.tools.brief)
-    assert.ok(found.some((rule) => WD.only.test(rule) && WD.afterBrief.test(rule) && WD.running.test(rule)), 'missing the running-session, post-brief limit')
-  })
-
-  // ------------------------------------------------------------------ DT: the condition decides the tool
-  // | Watchdog offered | start a supervised session with |
-  // | yes              | watchdog_session_start          | every line naming a Watchdog tool is under the condition
-  // | no               | session_start (as before)       | session_start's own guidance stays unconditional and is never forbidden
-  test(name('WD-PERSONA-DT-01', 'Watchdog offered: every persona line naming a Watchdog tool states the condition (a DSH offering Watchdog); none names one unconditionally'), async () => {
+  // ------------------------------------------------------------------ Watchdog removed (PS1-ADVISOR)
+  test(name('WD-PERSONA-EP-02', 'Watchdog is removed: the persona names no Watchdog and none of its tools'), async () => {
     const text = await persona()
-    const lines = Object.values(WATCHDOG.tools).flatMap((n) => linesNaming(text, n))
-    assert.ok(lines.length >= 1, 'no persona line names a Watchdog tool')
-    assert.deepEqual([...new Set(lines)].filter((l) => !WD.conditional.test(l)), [])
+    assert.equal(WD.watchdog.test(text), false, 'the persona still names Watchdog')
+    assert.deepEqual(WD.retiredTools.filter((tool) => text.includes(tool)), [])
   })
-  test(name('WD-PERSONA-DT-02', 'Watchdog not offered: session_start guidance stays in lines that do not mention Watchdog, and no line forbids session_start outright'), async () => {
+  test(name('WD-PERSONA-DT-02', 'session_start guidance stays, and no sentence forbids session_start outright'), async () => {
     const text = await persona()
-    const plain = linesNaming(text, MCP.tools.sessionStart).filter((l) => !WD.watchdog.test(l) && !l.includes(WATCHDOG.tools.sessionStart))
-    assert.ok(plain.length >= 1, 'no session_start guidance outside the Watchdog line')
-    const forbids = sentencesOf(text).filter((s) => WD.forbidsStart(MCP.tools.sessionStart, WATCHDOG.tools.sessionStart).test(s))
-    assert.deepEqual(forbids, [])
+    assert.ok(linesNaming(text, MCP.tools.sessionStart).length >= 1, 'no session_start guidance')
+    assert.deepEqual(sentencesOf(text).filter((s) => WD.forbidsStart(MCP.tools.sessionStart).test(s)), [])
   })
 
   // ------------------------------------------------------------------ placement and handoff
@@ -157,14 +121,6 @@ export function registerPersonaCases() {
     assert.ok(lines.some((l) => l.includes(MCP.tools.modelsList) && /\bmodel\b/i.test(l)), 'discover available models')
     assert.ok(lines.some((l) => l.includes(MCP.tools.sessionMessage) && /\b(?:steer|same task|follow[ -]?up)\b/i.test(l)), 'use session_message to steer existing work')
   })
-
-  // ------------------------------------------------------------------ persona style (the bold rule, R-B1/R-B2)
-  test(name('WD-PERSONA-EP-09', 'style kept: the Watchdog line has balanced bold markers and no Chinese punctuation just inside a closing **'), async () => {
-    const line = startLine(await persona())
-    assert.equal(line.split(PERSONA_BOLD.marker).length % 2, 1, 'odd number of ** in ' + line)
-    assert.deepEqual(PERSONA_BOLD.chinesePunct.filter((p) => line.includes(p + PERSONA_BOLD.marker)), [])
-  })
-
 
   // ------------------------------------------------------------------ PRESETS-PERSONA
   test(name('PRESETS-PERSONA-EP-03', 'that line says preset is only an id from presets_list, and to omit it for DSH\'s default'), async () => {

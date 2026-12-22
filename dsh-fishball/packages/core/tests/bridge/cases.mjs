@@ -284,8 +284,7 @@ export function registerFacadeCases() {
 
   // Required task start (contracts TASK_START): the start tools' schemas, as a real DSH offers them to the model.
   caseTest('TASKSTART-BRIDGE F-FACADE EP', 'start schemas (real DSH)', `${START_TOOLS.join(' and ')} are offered with the connector's schema plus taskId (required string) and stepId (optional string); every other tool exactly as listed`, async (t) => {
-    const watchdogStart = toolNamed(TASK_START.tools.watchdogSessionStart)
-    const tools = listed(FIXTURE.remote, [watchdogStart])
+    const tools = listed(FIXTURE.remote)
     const w = await AgentFacadeWorld.open(t, { tools })
     const offered = await w.offered()
     assertOffersEvery(offered, tools)

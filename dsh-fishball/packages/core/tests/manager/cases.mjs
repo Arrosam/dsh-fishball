@@ -17,8 +17,7 @@ import { scenario } from 'fishball-test-helpers/dsh-world'
 import { startFakeTarget } from 'fishball-test-helpers/fake-connector'
 import { sleep, until } from 'fishball-test-helpers/wait'
 import { CORE_EXTENSION, NATIVE_MANAGER, coreEnv, corePackages, post } from '../support/core-world.mjs'
-import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, RETIRED, ROUTE, TOOLS, WATCHDOG, WORLD } from './constants.mjs'
-import { personaText, startLine } from './persona.mjs'
+import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSONA, PERSONA_WATCHDOG, RETIRED, ROUTE, TOOLS, WORLD } from './constants.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
 const isCoreTool = (name) => [TOOLS.ask, TOOLS.withdraw, TOOLS.message, ...TOOLS.ownSchedules].includes(name) || TOOLS.privateSkill.test(name)
@@ -281,12 +280,13 @@ export function registerManagerCases() {
     for (const word of PERSONA.absent) assert.equal(system.includes(word), false, word + ' still in the persona')
   })
 
-  // WD-PERSONA (the user's decision, 2026-11-22): what the manager's model reads; the persona text rows are persona.mjs.
-  test(name('WD-PERSONA-SYS-01', 'the manager\'s real model request carries the Watchdog instruction line, naming both Watchdog tools and session_start'), async () => {
+  // WD-PERSONA (owner decision 2026-12-21/22, PS1-ADVISOR: Watchdog removed): what the manager's model reads; the
+  // persona text rows are persona.mjs.
+  test(name('WD-PERSONA-SYS-01', 'the manager\'s real model request names session_start and none of the removed Watchdog tools'), async () => {
     const f = await read('managerTurn')
     const system = f.managerTurn.map((r) => r.system).join('\n')
-    assert.ok(system.includes(startLine(await personaText())), 'the Watchdog line is not in the manager\'s system prompt')
-    for (const word of [...Object.values(WATCHDOG.tools), MCP.tools.sessionStart]) assert.ok(system.includes(word), word + ' missing from the manager\'s system prompt')
+    assert.ok(system.includes(MCP.tools.sessionStart), MCP.tools.sessionStart + ' missing from the manager\'s system prompt')
+    assert.deepEqual(PERSONA_WATCHDOG.retiredTools.filter((tool) => system.includes(tool)), [])
   })
 
   // ------------------------------------------------------------------ MGR-ID: generated identity (R-ID-10, DESIGN §20)

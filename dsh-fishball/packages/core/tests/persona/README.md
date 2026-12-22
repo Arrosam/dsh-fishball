@@ -17,8 +17,8 @@ outside `**` markers, because DSH's chat renderer shows `**还在进行中：**d
 ## Required task start (PTS-*)
 
 [task-start-cases.mjs](<task-start-cases.mjs>) reads the persona's `PERSONA_ROLE` and the
-fishball-task-dispatch skill's text: both state that `session_start` and `watchdog_session_start` require
-`taskId`, that `stepId` is optional and follows `taskboard_attach`'s rules, that the start attaches the
+fishball-task-dispatch skill's text: both state that `session_start` requires
+`taskId` (`watchdog_session_start` left with Watchdog, owner decision PS1-ADVISOR), that `stepId` is optional and follows `taskboard_attach`'s rules, that the start attaches the
 session (no second attach), and that `board-not-loaded` is retryable with no replacement session in another
 folder (PTS-01); neither tells Fishball to call `taskboard_attach` (PTS-02); the other rules stay (PTS-03);
 the persona row still carries the persona text (PTS-04). These cases were written by the implementing

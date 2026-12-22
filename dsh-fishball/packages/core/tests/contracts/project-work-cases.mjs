@@ -1,7 +1,7 @@
 /**
  * PROJECT_WORK, the contract unit (owner, 2026-12-21): a non-Default Project session's work-session tools. Written from
- * the requirement only: every Project session is offered, per target, session_start, Watchdog's public
- * dsh-connector-watchdog.watchdog_session_start, session_message, session_redirect, session_read, session_stop,
+ * the requirement only: every Project session is offered, per target, session_start (Watchdog's start left with
+ * dsh-connector-watchdog, removed by the owner, PS1-ADVISOR), session_message, session_redirect, session_read, session_stop,
  * session_release and sessions_list, plus the task-free listings workspaces_list, models_list and presets_list; nothing
  * else of the target (no answer, prompt, grant, workspace_create, inbox or pairing tool). A caller without its own
  * Project is refused project-not-owned; a task outside it task-not-in-project. The port's check, attach and binding read
@@ -16,7 +16,7 @@ import { core, coreConstants, sameSet, unfrozen } from './surface.mjs'
 const PW = Object.freeze({
   exportName: 'PROJECT_WORK',
   tools: Object.freeze([
-    'session_start', 'dsh-connector-watchdog.watchdog_session_start', 'session_message', 'session_redirect',
+    'session_start', 'session_message', 'session_redirect',
     'session_read', 'session_stop', 'session_release', 'sessions_list',
   ]),
   discovery: Object.freeze(['workspaces_list', 'models_list', 'presets_list']),
@@ -39,7 +39,7 @@ export function registerProjectWorkContractCases() {
     assert.ok(Object.hasOwn(c, PW.exportName), `constants.js does not export ${PW.exportName}`)
     assert.deepEqual(unfrozen(c[PW.exportName], PW.exportName), [])
   })
-  caseTest('K3a-PROJWORK-EP-02', 'tools', 'the work tools are both starts, the five follow-ups and sessions_list; the discovery listings are workspaces_list, models_list and presets_list', async () => {
+  caseTest('K3a-PROJWORK-EP-02', 'tools', 'the work tools are the start, the five follow-ups and sessions_list; the discovery listings are workspaces_list, models_list and presets_list', async () => {
     const { tools, discovery } = await constants()
     sameSet(Object.values(tools), PW.tools, 'PROJECT_WORK.tools')
     sameSet(Object.values(discovery), PW.discovery, 'PROJECT_WORK.discovery')

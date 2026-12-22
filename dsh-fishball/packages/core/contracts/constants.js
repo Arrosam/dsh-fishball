@@ -166,8 +166,6 @@ export const WAKE = Object.freeze({
       message: WAKE_CLASS.wake,
       notice: WAKE_CLASS.wake,
       ask: WAKE_CLASS.wake,
-      // The watchdog's drift event (dsh-connector-watchdog), a contributed type.
-      'contributed:dsh-connector-watchdog.drift': WAKE_CLASS.wake,
       state: WAKE_CLASS.silent,
       settlement: WAKE_CLASS.silent,
       retirement: WAKE_CLASS.silent,
@@ -419,29 +417,13 @@ export const WAKE_QUEUE = Object.freeze({
   connectorContextTypes: Object.freeze([MCP.eventTypes.settlement, MCP.eventTypes.retirement, MCP.eventTypes.state]),
 })
 
-/**
- * dsh-connector-watchdog's contributed tools the persona names (their local names; the model sees
- * each with the connector's MCP prefix and `MCP.namespace.externalName`). The amenity is optional:
- * the persona tells Fishball to use them only when a DSH offers them.
- * `sessionStart` starts a session already briefed, so Watchdog supervises it from its first request;
- * `brief` covers only what a running session asks after the brief (the gap the user's 2026-11-22
- * decision closes at creation).
- */
-export const WATCHDOG = Object.freeze({
-  tools: Object.freeze({ sessionStart: 'watchdog_session_start', brief: 'watchdog_brief' }),
-})
-
 // ------------------------------------------------------------------------- required task start (index.d.ts)
-
-// dsh-connector-watchdog's package name, the namespace of its contributed tools' public names
-// (amenities/watchdog/src/constants.js; core does not import the amenity).
-const WATCHDOG_NAMESPACE = 'dsh-connector-watchdog'
 
 /**
  * A guarded start names the task it works for (index.d.ts `FishballTaskPort`, `fishballInstance.taskPort`).
- * - `tools`: the two start tools the guard covers: the connector's `session_start` and Watchdog's
- *   start by its public name (namespace, `MCP.namespace.separator`, local name);
- * - `args`: the argument names both take, frozen: `taskId` required, `stepId` optional, each read by
+ * - `tools`: the start tool the guard covers: the connector's `session_start` (Watchdog's start left with
+ *   dsh-connector-watchdog, removed by the owner, PS1-ADVISOR; the session hierarchy supervises instead);
+ * - `args`: the argument names it takes, frozen: `taskId` required, `stepId` optional, each read by
  *   the rules of taskboard_attach's argument of the same name;
  * - `refusal`: the codes core's guard and the task board's port share. `boardNotLoaded` is the
  *   answer while no port is registered: a start is refused, never let through. The other four are
@@ -453,10 +435,7 @@ const WATCHDOG_NAMESPACE = 'dsh-connector-watchdog'
  *   undone by these calls on the started session, in this order: stop, then release.
  */
 export const TASK_START = Object.freeze({
-  tools: Object.freeze({
-    sessionStart: MCP.tools.sessionStart,
-    watchdogSessionStart: WATCHDOG_NAMESPACE + MCP.namespace.separator + WATCHDOG.tools.sessionStart,
-  }),
+  tools: Object.freeze({ sessionStart: MCP.tools.sessionStart }),
   args: Object.freeze({ taskId: 'taskId', stepId: 'stepId' }),
   refusal: Object.freeze({
     boardNotLoaded: 'board-not-loaded',
@@ -638,7 +617,7 @@ export const PROJECT_REFUSAL = Object.freeze({
 /**
  * A Project session's work-session tools (index.d.ts `fishballInstance` Project work mount; owner, 2026-12-21): the
  * connector tools every Project session, nested ones included, is offered on each target for its own direct tasks.
- * - `tools`: both guarded starts (`TASK_START`), the follow-ups on a worker one of its tasks already holds (message,
+ * - `tools`: the guarded start (`TASK_START`), the follow-ups on a worker one of its tasks already holds (message,
  *   redirect, read, stop, release) and `sessions_list` filtered to one task's workers. Every call names `taskId`, a
  *   direct task of the caller's own Project, which the board re-checks inside its check, attach and binding read.
  *   No answer tool: a worker's permission and question requests still route as before (main for a task without its
@@ -651,7 +630,6 @@ export const PROJECT_REFUSAL = Object.freeze({
 export const PROJECT_WORK = Object.freeze({
   tools: Object.freeze({
     sessionStart: TASK_START.tools.sessionStart,
-    watchdogSessionStart: TASK_START.tools.watchdogSessionStart,
     sessionMessage: MCP.tools.sessionMessage,
     sessionRedirect: MCP.tools.sessionRedirect,
     sessionRead: MCP.tools.sessionRead,

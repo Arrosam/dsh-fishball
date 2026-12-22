@@ -28,7 +28,7 @@ const RAW = Object.freeze({
   stop: K1.TOOL.sessionStop, release: K1.TOOL.sessionRelease, list: K1.TOOL.sessionsList,
   workspaces: K1.TOOL.workspacesList, models: K1.TOOL.modelsList, presets: K1.TOOL.presetsList,
 })
-/** The requirement's Project set as this target lists it (it lists no Watchdog start). */
+/** The requirement's Project set as this target lists it. */
 const PROJECT_TOOLS = Object.freeze(Object.values(RAW))
 const WITHHELD = Object.freeze([K1.TOOL.approvalAnswer, K1.TOOL.questionAnswer, K1.TOOL.workspaceCreate, K1.TOOL.approvalsList, K1.TOOL.attachmentRead, K1.TOOL.attachmentPut])
 const CODE = Object.freeze({ notProject: 'project-not-owned', notInProject: 'task-not-in-project', notBound: 'WORK_SESSION_NOT_BOUND' })

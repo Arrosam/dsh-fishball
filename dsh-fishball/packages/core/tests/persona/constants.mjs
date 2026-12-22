@@ -57,7 +57,8 @@ export const TASK_START_RULE = Object.freeze({
   skillFile: path.join(PACKAGE_DIR, 'src', 'skills', 'fishball-task-dispatch', 'SKILL.md'),
   /** The skill's sections start at a level-2 heading. */
   sectionBreak: '\n## ',
-  startTools: Object.freeze(['session_start', 'watchdog_session_start']),
+  /** Watchdog's start left with dsh-connector-watchdog (owner decision, PS1-ADVISOR): session_start alone. */
+  startTools: Object.freeze(['session_start']),
   taskId: 'taskId',
   attachTool: 'taskboard_attach',
   genericLoader: /use the skill tool/i,
@@ -81,7 +82,6 @@ export const TASK_START_RULE = Object.freeze({
   keptPersona: Object.freeze([
     'Never substitute another folder or Ungrouped.',
     'On workspaceError, report the failure and existing session ID; do not start a replacement.',
-    'Pass the same arguments plus purpose and approvable scope.',
   ]),
   keptSkill: Object.freeze([
     '(`STEP_ALREADY_STAFFED`)',

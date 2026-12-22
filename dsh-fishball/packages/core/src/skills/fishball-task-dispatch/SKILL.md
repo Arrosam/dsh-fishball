@@ -20,7 +20,7 @@ For every decision-type question, including how to split the work, ask `consulta
 
 ## 3. Start every session on the same task
 
-Start each session, including testers and rework sessions, on the same task: `session_start` and `watchdog_session_start` both require `taskId`. `stepId` is optional and follows `taskboard_attach`'s rules. The start itself attaches the new session to that task and step. Never call `taskboard_attach` for a session you just started: a second attach is refused.
+Start each session, including testers and rework sessions, on the same task: `session_start` requires `taskId`. `stepId` is optional and follows `taskboard_attach`'s rules. The start itself attaches the new session to that task and step. Never call `taskboard_attach` for a session you just started: a second attach is refused.
 
 - A task accepts multiple sessions, but a procedure step rejects a second live binding (`STEP_ALREADY_STAFFED`). A task with an unfinished procedure needs a `stepId`, so each unit gets **its own step**. Choose an unstaffed open step in the current stage, or a first-stage step if the procedure has not opened. Omit `stepId` when there is no unfinished procedure.
 - Confirm success by checking the start's result and recording the returned session ID. A refused start attaches nothing: never claim attachment after a refusal or error. On `STEP_ALREADY_STAFFED`, start with another suitable open step on the same task and check again, or report the failure.

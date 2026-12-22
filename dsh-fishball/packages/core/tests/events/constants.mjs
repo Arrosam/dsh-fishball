@@ -212,7 +212,7 @@ export const WAKE_CONTRACT = Object.freeze({
    */
   config(overrides = {}) {
     const { wake, silent } = coreValue('WAKE').class
-    const classes = Object.fromEntries([...[...WAKE_REQUIRED.wake, WAKE_REQUIRED.drift].map((type) => [type, wake]), ...WAKE_REQUIRED.silent.map((type) => [type, silent])])
+    const classes = Object.fromEntries([...WAKE_REQUIRED.wake.map((type) => [type, wake]), ...WAKE_REQUIRED.silent.map((type) => [type, silent])])
     return { quietWindowSeconds: WAKE_REQUIRED.quietWindowSeconds, maxBatch: WAKE_REQUIRED.maxBatch, classes, ...overrides }
   },
 })
@@ -231,8 +231,6 @@ export const WAIT = Object.freeze({
 export const WAKE_REQUIRED = Object.freeze({
   quietWindowSeconds: 10,
   maxBatch: 20,
-  /** Item 1: the watchdog's contributed drift event, a WAKE type by default. */
-  drift: CONTRIBUTED_TYPE_PREFIX + 'dsh-connector-watchdog.drift',
   wake: Object.freeze([EVENT_TYPE.permission, EVENT_TYPE.question, EVENT_TYPE.planReview, EVENT_TYPE.turnFinished, EVENT_TYPE.handover, EVENT_TYPE.takeback, EVENT_TYPE.message, EVENT_TYPE.notice, EVENT_TYPE.ask]),
   silent: Object.freeze([EVENT_TYPE.state, EVENT_TYPE.settlement, EVENT_TYPE.retirement]),
   /** Item 4: the settings' bounds (whole numbers). */

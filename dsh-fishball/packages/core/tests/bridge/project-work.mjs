@@ -5,7 +5,7 @@
  *
  * Requirement restated (call rules in order; nothing goes to the port's check / attach / workSession or the link before a
  * refusal):
- *   M  a Project scope is offered exactly the PROJECT_WORK tools the target lists (Watchdog's start only when listed),
+ *   M  a Project scope is offered exactly the PROJECT_WORK tools the target lists,
  *      under the names main's scope gets; never an answer, prompt, grant, workspace_create, inbox or pairing tool;
  *      projectOf must be a function; the mount answers a disposer;
  *   R1 projectOf(exec) gives no Project (undefined, null, '', a non-string) or throws -> project-not-owned;
@@ -80,7 +80,7 @@ const SESSIONS = Object.freeze([
 const OWN_LISTED = (taskId) => SESSIONS.filter((s) => s.owner === taskId).map((s) => s.sessionId)
 
 /**
- * One world: a fake link listing `tools` (every connector tool and Watchdog's start by default), a fake port whose
+ * One world: a fake link listing `tools` (every connector tool by default), a fake port whose
  * taskProjectId answers from `projects`, and the façade with the task policy over the port. `order` records every
  * port call and link call in the order they happen. 'policy': 'port' | 'empty' (port() gives none) | 'throws' | 'none'.
  */
@@ -158,8 +158,8 @@ export function registerProjectWorkBridgeCases() {
     for (const raw of [...OFFERED, ...WITHHELD].filter((n) => !CORE_TOOL_VISIBILITY.linkOwned.includes(n))) assert.ok(w.offered(w.rootScope).includes(w.facade.offeredName(raw)), 'root keeps ' + raw)
   })
 
-  caseTest(ID, 'M EP-02', 'only what the target lists: without Watchdog\'s start (and without session_redirect) neither is offered; a target listing nothing of them offers nothing', async () => {
-    const tools = ALL_LISTED.filter((n) => n !== TASK_START.tools.watchdogSessionStart && n !== MCP.tools.sessionRedirect)
+  caseTest(ID, 'M EP-02', 'only what the target lists: without session_redirect it is not offered; a target listing nothing of them offers nothing', async () => {
+    const tools = ALL_LISTED.filter((n) => n !== MCP.tools.sessionRedirect)
     const w = await world({ tools })
     const wanted = OFFERED.filter((n) => tools.includes(n))
     assert.deepEqual([...w.offered()].sort(), offeredNames(w, wanted).sort())

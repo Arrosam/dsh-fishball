@@ -5,9 +5,9 @@
  *
  * | id     | technique              | requirement                                                       | expected |
  * |--------|------------------------|-------------------------------------------------------------------|----------|
- * | PTS-01 | DT (document x rule)   | each of the nine parts of the rule, in each document              | one passage of the document names both start tools and taskId and matches the part |
+ * | PTS-01 | DT (document x rule)   | each of the nine parts of the rule, in each document              | one passage of the document names the start tool and taskId and matches the part |
  * | PTS-02 | EP (invalid: old rule) | neither document tells Fishball to call taskboard_attach           | every sentence naming the tool with "call" forbids it |
- * | PTS-03 | EP (kept rules)        | F04 removes the loader instruction only                            | folder, Watchdog and skill step rules remain; no generic loader instruction |
+ * | PTS-03 | EP (kept rules)        | F04 removes the loader instruction only                            | folder and skill step rules remain (the Watchdog rule left with Watchdog, PS1-ADVISOR); no generic loader instruction |
  * | PTS-04 | EP (runtime unchanged) | the persona row still carries the persona text                     | PERSONA_ROW.config.prefix is PERSONA_ROLE |
  */
 import assert from 'node:assert/strict'

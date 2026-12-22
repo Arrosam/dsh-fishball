@@ -112,8 +112,9 @@ async function oneUncut(b, types) {
 }
 
 export function registerBatchUnitCases() {
-  // EP: each default WAKE type (item 1), the watchdog's drift and another contributed type (classOf: an unlisted type wakes).
-  for (const type of [...R.wake, R.drift, contributedType()]) {
+  // EP: each default WAKE type (item 1) and a contributed type (classOf: an unlisted type wakes). The removed
+  // Watchdog's drift type (PS1-ADVISOR) is no longer listed; an old one is an unlisted contributed type.
+  for (const type of [...R.wake, contributedType()]) {
     row(ID.wakeTypes, type, `a ${type} event alone is handed over once the window passed (not 1 ms before)`, async () => {
       const b = await batcher()
       const [event] = await b.add(type)

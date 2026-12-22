@@ -163,7 +163,7 @@ test('PS1 applyProjectPersona regression: task persona still mounts task text an
 // chores; the Project persona names its work-session tools and a create-only taskboard_project, and no longer denies
 // creating Projects or session tools.
 const PROJECT_WORK_TOOLS = Object.freeze([
-  'session_start', 'watchdog_session_start', 'session_message', 'session_redirect', 'session_read', 'session_stop',
+  'session_start', 'session_message', 'session_redirect', 'session_read', 'session_stop',
   'session_release', 'sessions_list',
 ])
 const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean)

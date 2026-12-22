@@ -1,9 +1,9 @@
 /**
  * REQUIRED-TASK-START, the contract unit (2026-12-16): core's contracts gain `fishballInstance.taskPort`
  * (the task board's port registration), the port's pre-check and its attach after a start, the frozen
- * argument names, Watchdog's start by its public name, the cleanup order and the shared refusal codes.
- * Written from the requirement: session_start and dsh-connector-watchdog.watchdog_session_start require
- * taskId and take an optional stepId; no registered port refuses a start with a distinct retryable code;
+ * argument names, the cleanup order and the shared refusal codes.
+ * Written from the requirement: session_start requires taskId and takes an optional stepId (Watchdog's
+ * start and core's WATCHDOG contract were removed by the owner, PS1-ADVISOR); no registered port refuses a start with a distinct retryable code;
  * a failed attach after a start is undone by stop, then release; the pre-check writes nothing.
  * Techniques: EP (each frozen value against the requirement), decision table (refusal × retryable),
  * BVA (the argument list: one required, one optional; each method takes exactly one argument).
@@ -26,7 +26,9 @@ const TS = Object.freeze({
   refusalShape: 'TaskPortRefusal',
   checkResult: 'TaskPortCheck',
   attachResult: 'TaskPortAttach',
-  tools: Object.freeze({ sessionStart: 'session_start', watchdogSessionStart: 'dsh-connector-watchdog.watchdog_session_start' }),
+  tools: Object.freeze({ sessionStart: 'session_start' }),
+  /** The removed Watchdog contract (owner decision, PS1-ADVISOR): no longer exported. */
+  retired: 'WATCHDOG',
   argNames: Object.freeze({ taskId: 'taskId', stepId: 'stepId' }),
   refusal: Object.freeze({
     boardNotLoaded: 'board-not-loaded',
@@ -60,13 +62,13 @@ export function registerTaskStartContractCases() {
     assert.ok(Object.hasOwn(c, TS.exportName), `constants.js does not export ${TS.exportName}`)
     assert.deepEqual(unfrozen(c[TS.exportName], TS.exportName), [])
   })
-  caseTest('K3a-TASKSTART-EP-02', 'tools', 'the guarded tools are session_start and Watchdog\'s public dsh-connector-watchdog.watchdog_session_start', async () => {
+  caseTest('K3a-TASKSTART-EP-02', 'tools', 'the guarded tool is session_start alone', async () => {
     assert.deepEqual({ ...(await constants()).tools }, TS.tools)
   })
-  caseTest('K3a-TASKSTART-EP-03', 'tools', 'the guarded tool names agree with MCP.tools and WATCHDOG.tools', async () => {
-    const { MCP, WATCHDOG, TASK_START } = await coreConstants()
-    assert.equal(TASK_START.tools.sessionStart, MCP.tools.sessionStart)
-    assert.ok(TASK_START.tools.watchdogSessionStart.endsWith(MCP.namespace.separator + WATCHDOG.tools.sessionStart))
+  caseTest('K3a-TASKSTART-EP-03', 'tools', 'the guarded tool name agrees with MCP.tools; core no longer exports the WATCHDOG contract', async () => {
+    const c = await coreConstants()
+    assert.equal(c.TASK_START.tools.sessionStart, c.MCP.tools.sessionStart)
+    assert.equal(Object.hasOwn(c, TS.retired), false, TS.retired + ' is still exported')
   })
   caseTest('K3a-TASKSTART-EP-04', 'args', 'the frozen argument names are exactly taskId and stepId', async () => {
     assert.deepEqual({ ...(await constants()).args }, TS.argNames)

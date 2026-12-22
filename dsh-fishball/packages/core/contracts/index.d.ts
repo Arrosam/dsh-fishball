@@ -351,7 +351,7 @@ export interface FishballRoleSetups {
 export type TaskStartRefusal = 'board-not-loaded' | 'not-found' | 'TASK_CLOSED' | 'STEP_REQUIRED' | 'SESSION_ALREADY_BOUND'
 
 /**
- * The arguments `session_start` and `watchdog_session_start` require for a guarded start
+ * The arguments `session_start` requires for a guarded start
  * (`TASK_START.args`): `taskId` required, `stepId` optional, each with the rules of
  * taskboard_attach's argument of the same name (a task with an unfinished procedure needs a step).
  */
