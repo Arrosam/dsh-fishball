@@ -291,7 +291,8 @@ export async function apply(ctx, config) {
       // entries pinned to Default Project p_default (the same guarded operations a Project session gets for its own
       // Project). No write-watch-hook tool and no Project list/rename/delete tool: those are removed or owner routes.
       const splitTaskSessions = taskSessions()
-      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords })) agentCtx.tools.register(tool)
+      const caller = Object.freeze({ scope: projectScopeOf(identity), sessionId: agent.session?.id })
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords, caller })) agentCtx.tools.register(tool)
       for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store, splitTaskSessions)
       onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })

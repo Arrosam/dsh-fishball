@@ -22,7 +22,7 @@ export const TB2A = Object.freeze({
   code: Object.freeze({
     invalidInput: 'invalid-input', projectNotFound: 'project-not-found',
     defaultProject: 'default-project', projectSessionUnavailable: 'project-session-unavailable',
-    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned',
+    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned', projectCreateMainOnly: 'project-create-main-only',
     taskNotInProject: 'task-not-in-project', projectNotAllowed: 'project-not-allowed',
     notFound: 'not-found', projectDeleting: 'project-deleting',
   }),

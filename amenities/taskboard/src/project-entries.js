@@ -8,8 +8,9 @@ import { HOST, TOOL } from './constants/host.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, refusal } from './input.js'
+import { createMainOnly } from './projects.js'
 import { boardTool, fieldsOf, hostRequestId } from './tools.js'
-import { OWN_PROJECT_TEXT, PROJECT_CREATE_TOOL, PROJECT_REFUSED_TOOLS, SET_ICON_TEXT, ownProjectText } from './project-tools.js'
+import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, SET_ICON_TEXT, ownProjectText } from './project-tools.js'
 import { watchTools } from './watch/watch-tools.js'
 
 const FIELD_TEXT = Object.freeze({
@@ -99,21 +100,11 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
   }))
   const watchManagerTools = watchTools({ service, agent, identity, scope })
   if (scope.role !== HOST.role.project) return [...tools, ...watchManagerTools]
-  // A Project session creates child Projects only (PROJECT_CREATE_TOOL), under its own Project or Default, through main's
-  // create path with the host call id, so a repeated call replays the committed Project instead of minting a second one.
-  const createDeclared = Object.keys(PROJECT_CREATE_TOOL.fields)
-  tools.push(boardTool(TOOL.project, PROJECT_CREATE_TOOL.description, fieldsOf(PROJECT_CREATE_TOOL.fields), async (args, exec) => {
+  // Forbidden tools stay visible only as explicit refusals: the Project role has no Project lifecycle or watch-hook authority.
+  // They call no service, so a create is refused here before its arguments are read (project-service.js refuses it too).
+  return [...tools, ...watchManagerTools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (args, exec) => {
     if (exec?.agent !== agent) throw refusal(callerRefusal)
-    if (args.action !== PROJECT.action.create) throw refusal(CODE.projectNotAllowed, 'action')
-    const extra = extraKey(args, createDeclared)
-    if (extra !== undefined) throw refusal(CODE.invalidInput, extra)
-    return service.project(args, {
-      ownerWords: await ownerWords(exec), requestId: hostRequestId(exec), parents: [scope.projectId, PROJECT.defaultId],
-    })
-  }))
-  // Forbidden tools stay visible only as explicit refusals: the Project role has no other Project lifecycle or watch-hook authority.
-  return [...tools, ...watchManagerTools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (_args, exec) => {
-    if (exec?.agent !== agent) throw refusal(callerRefusal)
-    throw refusal(CODE.projectNotAllowed)
+    const creates = tool.name === TOOL.project && (args.action === undefined || args.action === PROJECT.action.create)
+    throw creates ? createMainOnly() : refusal(CODE.projectNotAllowed)
   }))]
 }

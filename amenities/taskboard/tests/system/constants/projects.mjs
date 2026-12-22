@@ -12,7 +12,7 @@ export const PROJECT = Object.freeze({
   code: Object.freeze({
     notFound: 'project-not-found', nameTaken: 'project-name-taken', isDefault: 'default-project', deleting: 'project-deleting',
     sessionUnavailable: 'project-session-unavailable', archived: 'project-archived', notOwned: 'project-not-owned',
-    taskNotInProject: 'task-not-in-project', notAllowed: 'project-not-allowed', invalidInput: 'invalid-input',
+    taskNotInProject: 'task-not-in-project', notAllowed: 'project-not-allowed', createMainOnly: 'project-create-main-only', invalidInput: 'invalid-input',
   }),
   field: Object.freeze({
     name: 'name', parent: 'parent_project_id', id: 'id', project: 'project', projectId: 'project_id',

@@ -26,7 +26,7 @@ import { sessionOut } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import {
-  createProject, changeProjectIcon, withBuiltInIcon, claimOf, deletionScope, projectArgs, projectById, projection, projectName, renameProject,
+  createMainOnly, createProject, changeProjectIcon, withBuiltInIcon, claimOf, deletionScope, projectArgs, projectById, projection, projectName, renameProject,
 } from './projects.js'
 import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
@@ -264,16 +264,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return work
   }
 
-  /**
-   * A scoped creator's parent rule: `parents` lists the only parents it may name (a Project session: its own
-   * Project or Default Project). A missing parent is invalid-input and any other is project-not-owned, both
-   * before the reserve, so a refused call creates no Project, Session id or brief. Main passes no list.
-   */
-  function checkParent(args, parents) {
-    if (parents === undefined) return
-    if (args.parent_project_id === undefined || args.parent_project_id === null) invalid(PROJECT.parentField)
-    if (!parents.includes(args.parent_project_id)) throw refusal(CODE.projectNotOwned, PROJECT.parentField)
-  }
+  /** Whether a setup's trusted scope and Session are main's, and that Session is main's now (a Clear replaces it). */
+  const isLiveMain = (scope, sessionId) => scope?.role === HOST.role.main && nonblank(sessionId) && core()?.manager?.sessionId?.() === sessionId
+  const requireMain = (options) => { if (!isLiveMain(options?.scope, options?.sessionId)) throw createMainOnly() }
 
   /**
    * A replayed create must carry the arguments its request id committed: each one is compared with the committed
@@ -293,14 +286,17 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   }
 
   /**
-   * One new Project: validate everything, reserve its Session id in the same commit, then ensure.
-   * `options.parents`: see `checkParent` (omitted for main, whose parent may be any Project or Home).
+   * One new Project: validate everything, reserve its Session id in the same commit, then ensure. Only main creates
+   * (owner, 2026-12-23): `options.scope` and `options.sessionId` are the calling setup's trusted scope and Session, never
+   * arguments, and a caller that names neither is refused, not taken for main. This is the one place a Project is
+   * added, so no tool, stale setup or future caller gets past it. Main may name any Project, or Home, as the parent.
    */
   async function createProjectWithBrief(args, options = {}) {
     const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
     const done = await board.write((doc, at) => {
-      // The caller's parent rule comes first, so a replay never answers a Project its caller may not create.
-      checkParent(args, options?.parents)
+      // Inside the write and before the replay: main may have been replaced while this waited, and a refused caller
+      // neither reads nor resumes another's Project.
+      requireMain(options)
       // S04a idempotent replay: the same host request identity with the same arguments finds its committed
       // Project (if any) and retries only its handoff; it never creates a second Project, Session id or brief.
       // Changed arguments are refused inside this write, so nothing is written and no handoff is resumed.
@@ -472,7 +468,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const color = args.color === undefined ? undefined : projectIconColor(args.color)
     const forbidden = () => refusal(CODE.iconForbidden)
     const liveCaller = (project) => (scope.role === HOST.role.main
-      ? nonblank(sessionId) && core()?.manager?.sessionId?.() === sessionId
+      ? isLiveMain(scope, sessionId)
       : nonblank(sessionId) && project.projectSessionId === sessionId)
     let written
     try {
@@ -589,6 +585,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   })
 
   function project(args, options = {}) {
+    // Before the arguments are read, so a refused caller is told the rule and not how to fix its call.
+    if (isRecord(args) && args.action === PROJECT.action.create) requireMain(options)
     projectArgs(args)
     switch (args.action) {
       case PROJECT.action.create: return createProjectWithBrief(args, options)

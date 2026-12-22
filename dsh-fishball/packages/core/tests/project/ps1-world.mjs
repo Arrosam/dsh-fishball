@@ -201,17 +201,17 @@ async function ps1WorldOf(raw, taskSessions) {
   return world
 }
 
-async function bootPs1(t, api, { taskSessions = false, wakeQuietSeconds } = {}, scenario) {
+async function bootPs1(t, api, { taskSessions = false, wakeQuietSeconds, ...hostOptions } = {}, scenario) {
   let result
   await api.boot(async (raw) => {
     await mountRealTaskboard(t, raw, { taskSessions })
     const world = await ps1WorldOf(raw, taskSessions)
     result = await scenario(world)
-  }, wakeQuietSeconds === undefined ? {} : { mainConfig: { wake: { quietWindowSeconds: wakeQuietSeconds } } })
+  }, { ...hostOptions, ...(wakeQuietSeconds === undefined ? {} : { mainConfig: { wake: { quietWindowSeconds: wakeQuietSeconds } } }) })
   return result
 }
 
-/** One booted real core+taskboard world; `taskSessions` is the taskboard row's opt-in config (default off). */
+/** One booted real core+taskboard world; `taskSessions` is the taskboard row's opt-in config (default off); `executor` and `scriptedRuntime` are ../manager/ptc-host.mjs's. */
 export async function withPs1World(t, options = {}, scenario) {
   return withP4(t, async (api) => {
     // The taskboard's reset check expects the profile's storages directory to exist before its first open.

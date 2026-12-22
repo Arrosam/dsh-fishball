@@ -11,6 +11,7 @@ import { createScheduler } from '../../src/scheduler.js'
 import { createService } from '../../src/service.js'
 import { emptyDoc } from '../../src/store.js'
 import { bindProjectRuntime } from '../../src/project-handoff.js'
+import { asMain } from '../main-caller.mjs'
 import { WORK_BRIEF } from '../work-brief.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 import { SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from '../v4-support.mjs'
@@ -289,7 +290,7 @@ export async function openL09(t, { doc = emptyDoc(), state = createCoreState(), 
       return answer(() => service.drop({ taskId, expectedVersion: task.version }))
     },
     step(args) { return answer(() => service.step(args)) },
-    project(args) { return answer(() => service.project(args)) },
+    project(args) { return answer(() => service.project(args, asMain(core.instance, args))) },
     deleteProject(args) { return answer(() => service.deleteProject(args)) },
     async recoverClose() { await service.recoverClose(); await flush() },
     async recoverDeletion() { await service.recoverDeletion(); await flush() },

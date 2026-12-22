@@ -537,7 +537,7 @@ export type TaskPortWork = { readonly ok: true; readonly bindingId: string; read
 export type ProjectRefusalCode =
   | 'default-project' | 'project-deleting' | 'project-not-found' | 'project-name-taken'
   | 'project-session-unavailable' | 'project-archived' | 'project-not-owned'
-  | 'task-not-in-project' | 'project-not-allowed' | 'invalid-input'
+  | 'task-not-in-project' | 'project-not-allowed' | 'project-create-main-only' | 'invalid-input'
 
 /** Legacy uppercase board spellings accepted through PROJECT_REFUSAL.legacy (mapped to ProjectRefusalCode). */
 export type LegacyProjectRefusalCode = 'DEFAULT_PROJECT' | 'PROJECT_DELETING' | 'PROJECT_NOT_FOUND' | 'PROJECT_NAME_TAKEN'

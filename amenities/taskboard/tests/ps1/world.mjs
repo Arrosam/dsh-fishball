@@ -4,6 +4,7 @@
 // port contract, brief/ownerWords storage, legacy migration, and restart recovery/delete rows.
 import { answer, json } from '../v4-support.mjs'
 import { memoryDomain, openBoard } from '../s04a/world.mjs'
+import { asMain } from '../main-caller.mjs'
 import { projectRecord } from '../tb2a/world.mjs'
 import { emptyDoc } from '../../src/store.js'
 import { bindProjectRuntime } from '../../src/project-handoff.js'
@@ -80,12 +81,13 @@ export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain()
   const w = {
     ...board, core, domain, service, store,
     port: () => service.taskPort,
-    project: (args, options) => answer(() => service.project(args, options)),
+    /** As main's tool calls it; a case about another caller uses `service.project` itself. */
+    project: (args, options) => answer(() => service.project(args, asMain(core.instance, args, options))),
     start: (args, options) => answer(() => service.project({ action: 'start', ...args }, options)),
     archive: (projectId) => coreAnswer(() => service.archiveProject({ projectId })),
     unarchive: (projectId) => coreAnswer(() => service.unarchiveProject({ projectId })),
     startRoute: (body) => answer(() => service.startProjectRoute(body)),
-    create: (name, extra = {}, options) => answer(() => service.project({ action: 'create', name, ...PS1_BRIEF, ...extra }, options)),
+    create: (name, extra = {}, options) => w.project({ action: 'create', name, ...PS1_BRIEF, ...extra }, options),
     view: () => service.view(),
     entry: (projectId) => service.view().projects.find((project) => project.id === projectId) ?? null,
     stored: (projectId) => store.read().projects.find((project) => project.id === projectId) ?? null,
@@ -96,6 +98,17 @@ export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain()
     calls: () => core.calls,
   }
   return w
+}
+
+/** Hold the board's next writes (as if others were queued before them) until release(). */
+export function gateWrites(domain) {
+  const store = domain.domain.global
+  const set = store.set
+  let release
+  const gate = { waiting: false, release: () => { store.set = set; release() } }
+  const opened = new Promise((resolve) => { release = resolve })
+  store.set = async (next) => { gate.waiting = true; await opened; return set(next) }
+  return gate
 }
 
 /** Deep clone through JSON (test values only). */

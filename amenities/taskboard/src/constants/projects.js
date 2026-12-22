@@ -87,8 +87,13 @@ export const PROJECT = Object.freeze({
   normalForm: 'NFC',
   idSpelling: /^p_(?:default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
   action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete' }),
-  /** The create argument naming the new Project's parent (a Project session's create must give it). */
+  /** The create argument naming the new Project's parent. */
   parentField: 'parent_project_id',
+  /**
+   * What a session refused a create is told, and the Project guide says beforehand (owner, 2026-12-23): a brief quotes
+   * the request its Project came from, so a session that may create repeats it. The owner carries the need to main.
+   */
+  createHint: 'Only the main session creates Projects. Do not retry with another name or parent, and do not ask main to create it. Tell the owner which sub-Projects are needed and why, so that the owner can ask main.',
   /** Who asked for a deletion preview; a confirm token is valid only for the same caller. */
   caller: Object.freeze({ owner: 'owner', manager: 'manager' }),
   token: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),

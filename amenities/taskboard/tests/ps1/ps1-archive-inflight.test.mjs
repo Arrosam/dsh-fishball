@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { until } from 'fishball-test-helpers/wait'
-import { PS1_DEFAULTS, clone, domainWithProjects, json, openPs1, refused, standingRecord } from './world.mjs'
+import { PS1_DEFAULTS, clone, domainWithProjects, gateWrites, json, openPs1, refused, standingRecord } from './world.mjs'
 
 const WAIT = Object.freeze({ untilMs: 5_000, pollMs: 2 })
 const STATUS = PS1_DEFAULTS.status
@@ -116,16 +116,6 @@ for (const target of ['own', 'parent']) {
 // R5 (lead, 2026-12-23): a start with an icon writes the board between its checks and core's ensure. What an archive or a
 // deletion did during that write decides the start, not the checks before it.
 const [, , [, ICON_START]] = STARTS
-/** Hold the board's next writes (as if others were queued before them) until release(). */
-function gateWrites(domain) {
-  const store = domain.domain.global
-  const set = store.set
-  let release
-  const gate = { waiting: false, release: () => { store.set = set; release() } }
-  const opened = new Promise((resolve) => { release = resolve })
-  store.set = async (next) => { gate.waiting = true; await opened; return set(next) }
-  return gate
-}
 const writeWaits = async (gate, label) => assert.ok(await until(() => gate.waiting, WAIT.untilMs, WAIT.pollMs), 'precondition: ' + label + ' waits')
 /** The failed Project's start with an icon, its checks passed and its icon write waiting; answers how to let it go on. */
 async function pendingIconStart(w) {
