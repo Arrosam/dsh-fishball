@@ -82,7 +82,7 @@ export function replyFailedProjection() {
     init: () => false,
     apply(state, event) {
       const kind = event?.type === REPLY_FAILED.turnEnd ? event.data?.reason?.kind : undefined
-      return Object.hasOwn(REPLY_FAILED.outcomes, kind ?? '') ? REPLY_FAILED.outcomes[kind] : state
+      return typeof kind === 'string' && Object.hasOwn(REPLY_FAILED.outcomes, kind) ? REPLY_FAILED.outcomes[kind] : state
     },
     wire: Object.freeze({ viewSchema: failedSchema, view: (state) => state }),
   })
