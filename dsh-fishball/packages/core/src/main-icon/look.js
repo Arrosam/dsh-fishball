@@ -1,11 +1,10 @@
 /**
  * Main's look as a connected DSH draws it (docs/design/connected-look): the arguments of embed-UI's
  * `identity.set` for one link. The setting itself is never sent, only what the Fishball page shows for it, resolved
- * by the page's own rules (ui/src/main-appearance.js), so the two cannot disagree and a chosen drawing that is
+ * by the page's own rules (appearance.js), so the two cannot disagree and a chosen drawing that is
  * missing reads as the fish there while the choice stays here for the drawing's return.
  */
-import { MAIN_APPEARANCE, appearanceChoiceOf, appearanceLookOf } from '../../ui/src/main-appearance.js'
-import { drawnIconOf } from '../../ui/src/drawn-icon.js'
+import { MAIN_APPEARANCE, appearanceChoiceOf, appearanceLookOf, drawnIconOf } from './appearance.js'
 import { MAIN_ICON } from './constants.js'
 
 /** Whether a connector's listed `identity.set` takes the look: its own schema says so, whatever its version. */

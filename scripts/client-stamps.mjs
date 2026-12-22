@@ -63,10 +63,11 @@ const CLIENT_COPIES = Object.freeze([
   kitCopy('amenities/consultant', 'fishball-consultant'),
 ])
 
-// The browser parts that draw the main session's look: the sidebar brand, the page and the settings card, and the
-// connector's sidebar entry in a connected DSH (docs/design/connected-look), which ships its own copy like the rest.
+// Who reads the main session's look: the sidebar brand, the page and the settings card, the connector's sidebar entry
+// in a connected DSH (docs/design/connected-look), and core, which sends the look there and imports nothing of fishball-ui.
 const LOOK_CLIENTS = Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js',
-  'dsh-fishball/packages/core/client.settings.js', 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js'])
+  'dsh-fishball/packages/core/client.settings.js', 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js',
+  'dsh-fishball/packages/core/src/main-icon/appearance.js'])
 
 /**
  * Shared regions of classic browser modules, which can import no package module: the text between
