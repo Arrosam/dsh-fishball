@@ -1,5 +1,8 @@
 # Connector override as name shadowing: Stage 1 UI design
 
+> **Removed (the owner, 2026-12-22):** the feature this document designs is gone from the connector, and so is its
+> only consumer, `dsh-connector-watchdog` ([release note](<../../releases/unreleased.md>)). Kept as history.
+
 Status: **UI design only** (stage 1 of the feature-dev flow, next to [PLAN.md](<PLAN.md>)). Nothing here is implemented.
 Base: branch `design/override-name-shadowing` at `1ec0ea07` (staging `994da392`).
 Scope: the connector settings page's **Tool overrides** tab (PLAN M2) and the **Watchdog** tab's "Supervise new sessions" row (PLAN M3's visible part).

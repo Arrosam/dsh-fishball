@@ -105,7 +105,7 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
      `dsh-instance` removes `fishball-amenities` from the Fishball child at its next start.
    - **Standalone managed DSH**: quit DSH, run `dsh plugin --profile <profile> remove dsh-connector-amenities`,
      then upgrade `dsh-agent-connector`. The adapter keeps its saved settings (same row id). A separately
-     added `dsh-connector-watchdog` (removed, PS1-ADVISOR) keeps loading until it is removed the same way.
+     added `dsh-connector-watchdog` (removed, PS1-ADVISOR) still loads but does nothing; remove it the same way.
    - **Standalone Fishball DSH**: quit DSH, run `dsh plugin --profile <profile> remove fishball-amenities`,
      then upgrade `fishball-core`. Heartbeat and task board keep their saved settings.
    - Skipping the removal leaves two bundles inserting the same rows, and DSH does not start; removing the

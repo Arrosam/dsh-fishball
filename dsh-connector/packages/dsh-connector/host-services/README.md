@@ -10,11 +10,9 @@ or a code here is a K3 amendment.
 | `dshConnectorHandover` | dsh-connector | the connector's own UI backend (`src/ui/`), for its marks part with Hand over / Take back (DESIGN.md §28; formerly dsh-connector-ui) | [handover.d.ts](<handover.d.ts>) |
 | `dshConnectorTokens` | dsh-connector | the instance's host row | [tokens.d.ts](<tokens.d.ts>) |
 | `dshInstanceChild` | the instance's host row | dsh-connector-ui | [child.d.ts](<child.d.ts>) |
-| `dshConnectorSessions` | dsh-connector | any main-DSH plugin; none is bundled since dsh-connector-watchdog was removed (owner decision, PS1-ADVISOR), and the generic service is kept for other plugins: permission delegates, bounded reads, Stop (with an optional reason, recorded as DSH's `hook` cancel cause) and `start` (`session_start` for a principal, with an `afterManaged` step before the first message) for managed sessions; `startInput` / `startOutput` / `startDescription`, session_start's schemas and text for a tool that stands in for it | [sessions.d.ts](<sessions.d.ts>) |
-| `dshConnectorToolOverrides` (`apiVersion: 2`) | dsh-connector | any main-DSH plugin; none is bundled since dsh-connector-watchdog (its `session_start` shadow) was removed (owner decision, PS1-ADVISOR), and the generic service is kept for other plugins. Any plugin may register a tool under a built-in tool's name (not `pair`); only the last registered live one of a name is exposed ([design](<../../../../docs/design/override-name-shadowing/ARCH.md>)) | [overrides.d.ts](<overrides.d.ts>) |
 | `dshConnectorUi` | dsh-connector | dsh-connector-ui (its routes are also read by the connector's own marks part, `client.marks.js`) | [ui.d.ts](<ui.d.ts>) |
 
-- Each is a Cordis service of the same process, with `apiVersion: 1` (`dshConnectorToolOverrides`: `2`). A consumer looks it up at
+- Each is a Cordis service of the same process, with `apiVersion: 1`. A consumer looks it up at
   runtime (`ctx.get`); a trailing `?` in `inject` is not optional injection in Cordis. A consumer treats any other
   value as the service being absent (embed-UI then logs `instance-missing`).
 - None is reachable over MCP, HTTP or from a browser. None carries a credential reference or an
@@ -22,6 +20,11 @@ or a code here is a K3 amendment.
   returns the new hosted value once, in process, to the instance (K1d; design §5.4, R1).
 - `dshInstanceChild` is the instance's service. It is declared here so that its only consumer needs
   one type folder. The instance never imports this folder.
+
+- **Removed (the owner, 2026-12-22):** `dshConnectorSessions` (`sessions.d.ts`: permission delegates, bounded
+  reads, Stop, `start`) and `dshConnectorToolOverrides` (`overrides.d.ts`: name shadowing). Their only consumer,
+  dsh-connector-watchdog, was removed the same day. Breaking for a plugin that injects either; no replacement
+  ([release note](<../../../../docs/releases/unreleased.md>)).
 
 ## Frozen choices
 
