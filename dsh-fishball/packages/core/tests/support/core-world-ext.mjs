@@ -82,6 +82,13 @@ export function ops({ ctx, model, world }) {
     if (!producers.has(pluginId)) producers.set(pluginId, producer(pluginId))
     return producers.get(pluginId)
   }
+  /** The board's port as core needs it to know who holds a session: here no task holds any; answers after registering it. */
+  let withdrawBoard
+  function holdBoard({ held = true } = {}) {
+    withdrawBoard?.()
+    withdrawBoard = held ? instance().taskPort.register({ check: async () => ({ ok: true }), attach: async () => ({ ok: true, bindingId: 'fbtest-board' }), workOwner: () => null }) : undefined
+    return true
+  }
   async function managerNotify(input) {
     const { pluginId } = input
     const instance = await registerProducer(pluginId)
@@ -121,6 +128,7 @@ export function ops({ ctx, model, world }) {
     async ensure() { const a = await ensure(); const b = await ensure(); return { a, b, id: managerId(), ids: ctx.agents.list().map((x) => x.session.id) } },
     managerId,
     managerNotify,
+    holdBoard,
     async registerBoardSource({ pluginId }) { await registerProducer(pluginId) },
     stageLegacyNotice(input) {
       const journal = path.join(ctx.profileContext.home, NOTICE_WORLD.journal)

@@ -637,9 +637,10 @@ test('W01-START-DT-01 session_start: a check refusal passes through unchanged wi
 
 // --------------------------------------------------------------------------------- main regression
 
-test('W01-MAIN regression: main\'s own tool names are unchanged by the task mounts; main\'s session_message and session_read on X still reach X unchanged without asking the board', OPTIONS, async () => {
+test('W01-MAIN regression: main\'s own tool names are unchanged by the task mounts; main\'s session_message to a managed session no task holds and its session_read on X still reach X unchanged; the task\'s workSession is not asked', OPTIONS, async () => {
   await fresh()
-  const worker = await startWorker(W.A, W01.task.A, 'x')
+  const worker = 'fbtest-w01-main-own'
+  W.fakes.x.box.managed.add(worker)
   const main = names(await W.h.call('managerTools'))
   for (const n of W.mainBefore) assert.ok(main.includes(n), 'main still offers ' + n)
   assert.equal(new Set(main).size, main.length, 'no duplicate names in main\'s offer')
