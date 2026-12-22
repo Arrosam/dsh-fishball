@@ -51,8 +51,10 @@ export const disabledHandoff = () => Object.freeze({ ok: false, code: HANDOFF.co
 /** The card's brief sections: the shared three, then a watching card's reaction when it has one. */
 function sectionsOf(task) {
   const { sections, reaction } = HANDOFF.brief
+  // A card from before briefs were required may lack a section when its Session is started later (task-lead.js).
+  const written = sections.filter(([, name]) => nonblank(task[name]))
   const [, field] = reaction
-  return isWatching(task) && nonblank(task[field]) ? [...sections, reaction] : sections
+  return isWatching(task) && nonblank(task[field]) ? [...written, reaction] : written
 }
 
 /**

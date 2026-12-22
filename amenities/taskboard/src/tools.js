@@ -43,7 +43,7 @@ const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 /** Some models JSON-encode every value (2026-11-29): a string is decoded only into the kind its field takes. */
 const isBoolean = (value) => typeof value === 'boolean'
 const DECODES = Object.freeze({
-  tasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord, watch: isRecord, hook: isRecord, stages: Array.isArray,
+  tasks: Array.isArray, taskIds: Array.isArray, block: isRecord, review: isRecord, ownerQuestion: isRecord, watch: isRecord, hook: isRecord, stages: Array.isArray,
   procedure: (value) => isRecord(value) || value === null,
   expectedVersion: Number.isInteger,
   delete: isBoolean,

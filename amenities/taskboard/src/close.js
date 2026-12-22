@@ -216,7 +216,7 @@ function closeRecovery(doc, at) {
 }
 
 /** The connector's tree stop or release of one session through core's per-target bridge; false when it fails. */
-async function controlSession(instance, binding, name, reason) {
+export async function controlSession(instance, binding, name, reason) {
   try {
     const client = instance()?.bridge(NAMESPACE, [HOST.sessionStop, HOST.sessionRelease], { targetId: binding.targetId, endpointEpoch: binding.endpointEpoch })
     return (await client?.call(name, { sessionId: binding.sessionId, reason }))?.ok === true
@@ -255,7 +255,7 @@ async function withdrawCards(instance, task) {
  * core without the member leaves it `unknown` (its admission gates still refuse old input).
  * @returns {Promise<{outcome: string, code?: string}|undefined>} undefined for a task without its own Session.
  */
-async function stopTaskSession(instance, taskId, identity) {
+export async function stopTaskSession(instance, taskId, identity) {
   if (!nonblank(identity?.taskSessionId)) return undefined
   const member = instance()?.[HOST.taskSessions]
   if (typeof member?.stopActivity !== 'function') return { outcome: TASK_SESSION_OUTCOME.unknown }

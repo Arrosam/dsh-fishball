@@ -7,7 +7,7 @@ export const BOARD_TOOL = Object.freeze({
   add: 'taskboard_add', read: 'taskboard_read', update: 'taskboard_update', project: 'taskboard_project',
   projectMessage: 'taskboard_project_message', append: 'taskboard_append', step: 'taskboard_step',
   procedure: 'taskboard_procedure', memo: 'taskboard_memo', attach: 'taskboard_attach', detach: 'taskboard_detach',
-  writeWatchHook: 'taskboard_write_watch_hook',
+  writeWatchHook: 'taskboard_write_watch_hook', task: 'taskboard_task', askProject: 'taskboard_ask_project',
   readOwn: 'taskboard_read_own', blockOwn: 'taskboard_block_own', submitOwn: 'taskboard_submit_own',
   watchOwn: 'taskboard_watch_own', appendOwn: 'taskboard_append_own', reportOwn: 'taskboard_report_own',
 })

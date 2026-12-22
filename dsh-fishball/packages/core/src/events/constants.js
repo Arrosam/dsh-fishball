@@ -27,11 +27,12 @@ export const DISPATCH = Object.freeze({ interceptor: 'interceptor', fishball: 'f
 /**
  * W03: which session a connector record delivered to Fishball is for (DESIGN §41.1: work events go to the task that
  * owns the worker, never main). `field`: the ledger record's field holding it once decided, written before the
- * record is first queued: null for main, or `{taskId, stepId, bindingId}` (contracts `TaskWorkOwner`). A record
- * without the field was never queued by this rule (it is decided at its next publication). `taskRef`: the
- * `payloadRef` field naming a task-routed item's task.
+ * record is first queued: null for main, or `{taskId, stepId, bindingId}` (contracts `TaskWorkOwner`) for the task's
+ * own Session, or (PS1-WORKER) the same plus `projectField` for a task without its own Session, whose record goes to
+ * that Project's lane (p_default's: main's, stamped). A record without the field was never queued by this rule (it is
+ * decided at its next publication). `taskRef`: the `payloadRef` field naming a task-routed item's task.
  */
-export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId' })
+export const WORK_ROUTE = Object.freeze({ field: 'workOwner', taskRef: 'taskId', projectField: 'projectId' })
 
 /** Retired Task Board v2 events can still arrive from a persisted mailbox. */
 export const RETIRED_BOARD_EVENT = Object.freeze({

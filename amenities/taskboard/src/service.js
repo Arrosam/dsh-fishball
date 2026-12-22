@@ -30,6 +30,7 @@ import { projection, resolveProject } from './projects.js'
 import { availableTo } from './procedures.js'
 import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
 import { createOwnerService } from './owner.js'
+import { createTaskLead } from './task-lead.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 import {
@@ -706,9 +707,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
 
   /** Retry every incomplete journaled handoff (split task S04a): called on attach at cold start and safe any time. */
   async function recoverHandoffs() {
-    if (!splitTaskSessions()) return []
     if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
-    const pending = handoffRecords(store.read()).filter(handoffIncomplete).map((record) => record.requestId)
+    // A Session its manager started (task-lead.js) is finished whatever the automatic setting says now.
+    const pending = handoffRecords(store.read()).filter((record) => handoffIncomplete(record) && (record.onDemand === true || splitTaskSessions())).map((record) => record.requestId)
     return Promise.all(pending.map((requestId) => handoffs.run(requestId)))
   }
 
@@ -756,6 +757,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})
   }
 
+  const lead = createTaskLead({ board, handoffs, instance, taskOut })
+
   // The core board port is one object: task-session members plus the Project-session members (contracts FishballBoardPort).
   const boardPort = Object.freeze({ ...taskPort, ...projects.projectPort })
 
@@ -792,6 +795,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs, projectMessage,
+    /** taskboard_task: the manager's actions on a direct task's own Session (task-lead.js). */
+    manageTask: lead.manage,
+    /** taskboard_ask_project: the Task's request to its manager, answered with its own card like its other entries. */
+    async askProject(args) {
+      const { requestId } = await lead.ask(args)
+      return { ...readOwn(args), requestId }
+    },
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings, taskPort: boardPort,

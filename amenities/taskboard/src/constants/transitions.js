@@ -4,18 +4,15 @@ import { TEXT } from './presentation.js'
 import { TOOL } from './host.js'
 
 /**
- * The required task start (fishball-core contracts TASK_START, 2026-12-16) in the words the guide, the tools, the wakes
- * and the hints share: both start tools require taskId and attach the session they start, so Fishball never calls
- * taskboard_attach for it; taskboard_attach stays for an existing session not yet on the task. The start tools are
- * named as Fishball sees them (core's persona names them so); this row restates them, as HOST restates the connector's.
+ * How a task gets staffed, in the words the guides, the tools, the wakes and the hints share (approved PS1-ADVISOR report,
+ * 2026-12-22): a manager (main for Default Project, a Project session for its own) starts the task's own session, which
+ * alone starts work sessions. taskboard_attach stays for handing over a session that already exists.
  */
-const START_TOOLS = Object.freeze({ connector: 'session_start', watchdog: 'watchdog_session_start' })
-const startTools = (joiner) => START_TOOLS.connector + joiner + START_TOOLS.watchdog
 export const TASK_START_TEXT = Object.freeze({
-  rule: `Both ${startTools(' and ')} require taskId (with stepId for a procedure step) and attach the session they start: never call ${TOOL.attach} for a session you just started. Use ${TOOL.attach} only for an existing session that is not yet on the task.`,
-  /** Start a new session for the task; `args` names the task's arguments ("its taskId", "its taskId and stepId"). */
-  fresh: (args) => `start a new session with ${startTools(' or ')} and ${args} (the start attaches it)`,
-  /** Attach a session that already exists; `args`, if any, the attach's own ("with its stepId"). */
+  rule: `Engineering work is led by the task's own task session: ${TOOL.task} {action: "start", taskId} gives a task one, and only it starts, briefs and redirects work sessions (its session_start requires taskId, plus stepId for a procedure step, and attaches the session). You have no tool to start or message a work session. Use ${TOOL.attach} only to hand an existing session that is not yet on a task over to it.`,
+  /** Staff the task: its manager gives it a task session. */
+  lead: `start its task session with ${TOOL.task} {action: "start", taskId}`,
+  /** Hand over a session that already exists; `args`, if any, the attach's own ("with its stepId"). */
   existing: (args) => `${TOOL.attach} an existing session not yet on the task${args ? ' ' + args : ''}`,
 })
 
@@ -59,18 +56,18 @@ export const TRANSITION_CODE = Object.freeze({
   /** A running procedure's task status follows its steps, and a final review waits for its last stage (unopened too); a complete one is never set done by hand. */
   procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
-const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (${TASK_START_TEXT.fresh('its taskId')}, or ${TASK_START_TEXT.existing()}), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or a dependency on a watching task for an outside event. There is no backlog status.`
+const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (${TASK_START_TEXT.lead}, or ${TASK_START_TEXT.existing()}), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or a dependency on a watching task for an outside event. There is no backlog status.`
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
-  [TRANSITION_CODE.inProgressViaRunning]: `Nobody sets in_progress by hand: ${TASK_START_TEXT.fresh('its taskId')}, ${TASK_START_TEXT.existing('and make it run')}, or prompt an attached one; a running attached session moves an open work task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to in_progress).`,
+  [TRANSITION_CODE.inProgressViaRunning]: `Nobody sets in_progress by hand: ${TASK_START_TEXT.lead}, ${TASK_START_TEXT.existing('and make it run')}, or have it prompt an attached one; a running attached session moves an open work task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to in_progress).`,
   [TRANSITION_CODE.stillRunning]: 'An attached session is still running, which keeps this task in_progress. Stop those sessions first (or wait until they finish), then change the status. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions.',
   [TRANSITION_CODE.waitingForOwner]: 'An attached session is waiting for the owner (a question, plan review or permission), which keeps this task blocked. Once the owner answers, the task returns to in_progress by itself; then change the status if needed. Marking it done or dropped is allowed now: that stops, releases and detaches its sessions (withdrawing the pending question).',
   [TRANSITION_CODE.stateUnknown]: 'An attached session\'s state is unknown (its DSH is not connected). Wait until it is known, or detach it, then change the status. Marking it done or dropped is allowed now: its sessions are detached (one that cannot be reached is named in the result).',
-  [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, prompt its attached session: once it runs, the task is in_progress again.',
+  [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, tell its task session: once one of its work sessions runs, the task is in_progress again.',
   [TRANSITION_CODE.initialRequired]: `Give each new task a status (a watching task, kind "${TASK_KIND.watching}": ${STATUS.watching}). ` + CREATE_HINT,
   [TRANSITION_CODE.initialNotAllowed]: `A new work task starts ${STATUS.inProgress} or ${STATUS.blocked}; a watching task (kind "${TASK_KIND.watching}") starts ${STATUS.watching}. ` + CREATE_HINT,
   [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. A watching task is created by ${TOOL.add} with kind and status "${STATUS.watching}", with no hook yet. It is watching or dropped; it is never blocked, in review or done. Only its own task session arms or re-arms its watch with ${TOOL.watchOwn}.`,
-  [TRANSITION_CODE.procedureIncomplete]: `This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead: staff it (${TASK_START_TEXT.fresh('its taskId and stepId')}, or ${TASK_START_TEXT.existing('with its stepId')}; staffing a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.`,
+  [TRANSITION_CODE.procedureIncomplete]: `This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead: staff it (${TASK_START_TEXT.lead}, which staffs its steps; staffing a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.`,
 })
 /** Statuses removed in v4, refused invalid-input on `status` with the replacement named. */
 export const REMOVED_STATUS_HINT = Object.freeze({
@@ -130,6 +127,9 @@ export const CODE = Object.freeze({
   sessionAlreadyBound: 'SESSION_ALREADY_BOUND',
   /** Report navigation asked for a card whose current binding has no task Session (U13): never a fallback. */
   taskSessionUnavailable: 'TASK_SESSION_UNAVAILABLE',
+  /** A Task's request to its manager (exchanges.js) that this task never filed, or that is already answered or escalated. */
+  requestNotFound: 'REQUEST_NOT_FOUND',
+  requestSettled: 'REQUEST_SETTLED',
   /** The task port's workSession (core contracts TASK_WORK.refusal.notBound): the worker is not an active binding of that task. */
   workSessionNotBound: 'WORK_SESSION_NOT_BOUND',
   targetUnavailable: 'TARGET_UNAVAILABLE',

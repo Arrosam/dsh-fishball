@@ -855,7 +855,11 @@ export async function apply(ctx, config) {
     try {
       owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
     } catch { return ANSWER_CALL.forbidden }
-    return owner === null ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
+    // PS1-WORKER: main still settles a Default task's request while that task has no Session of its own, and one it was
+    // itself handed before requests went to a task's manager; every other task's request waits for that task's Session.
+    if (owner === null || owner.projectId === PROJECT_SESSION.defaultProjectId) return ANSWER_CALL.allowed
+    const routed = { targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] }
+    return owner.projectId !== undefined && events.answers.heldByMain(routed) ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
   }
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
@@ -945,13 +949,24 @@ export async function apply(ctx, config) {
    */
   async function enqueueWorkForTask(taskId, input) {
     await recipients.enqueueForTask(taskId, input)
-    await queue.discard([{ target: MAIN_TARGET, source: input.source, key: input.key }])
+    await discardMainWork(input)
   }
+  /**
+   * PS1-WORKER: a connector record queued on `projectId`'s lane for `taskId`, a task without its own Session: its manager
+   * learns of it. Default's lane is main's own: an upgrade's main item of the record has the same identity and reference
+   * (events/wake.js `laneTaskOf`), so the enqueue replays it and nothing is withdrawn there.
+   */
+  async function enqueueWorkForProject(projectId, input, taskId) {
+    await recipients.enqueueForProject(projectId, input, taskId)
+    if (projectId !== PROJECT_SESSION.defaultProjectId) await discardMainWork(input)
+  }
+  /** The unhanded main item of one connector record, once an owner decided later no longer leaves it on main's lane. */
+  const discardMainWork = (input) => queue.discard([{ target: MAIN_TARGET, source: input.source, key: input.key }])
   const events = createEvents({
     table: ledger,
     link: ports,
     // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
-    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, ownerOf: recipients.ownerOfWork, present: presentOf },
+    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, present: presentOf },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())
@@ -1009,8 +1024,8 @@ export async function apply(ctx, config) {
     await composeProjectDirectReplies(agentCtx, live, logger)
   }))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectPersona, (agentCtx) => { applyProjectPersona(agentCtx.systemPrompt) }))
-  // Every Project session, nested ones included, gets the work-session tools root has for its own direct tasks (owner,
-  // 2026-12-21): every target's, each call refused unless its taskId is a direct task of the caller's Project. The caller
+  // Every Project session, nested ones included, gets the safety and status tools of a manager for its own direct tasks'
+  // work sessions (contracts `PROJECT_WORK`): every target's, each call refused unless its taskId is a direct task of the caller's Project. The caller
   // is this very Agent while the board still binds its Session to the Project it was set up for; anything else answers
   // no Project, so a call that reaches the definition some other way is refused before anything is sent.
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectWork, (agentCtx, live, identity) => {

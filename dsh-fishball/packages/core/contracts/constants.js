@@ -510,8 +510,10 @@ export const TASK_BRIEF = Object.freeze({
  * DESIGN §41.1, split task W01).
  * - `tools`: the connector tools a task is offered on each target, and no others: the guarded start
  *   (`TASK_START`), the three follow-ups on a worker it already holds and (W03) the two answers to a request
- *   one of its workers raised. No session list, release, redirect, prompt or raw tool: knowing a worker's id
- *   never grants control of it;
+ *   one of its workers raised. PS1-WORKER (2026-12-22): as the engineering lead it also redirects and releases its own
+ *   workers. No session list, prompt or raw tool: knowing a worker's id never grants control of it;
+ * - `discovery`: the read-only listings a start's `folder`, `model` and `preset` come from. They read the DSH, not a
+ *   session, so only the caller's own `taskId` is checked;
  * - `answers`: each answer tool's argument naming the request it answers (the connector's `approvalId` /
  *   `questionId`, both the request's `payload.approvalId`), and `offerArgument`, the offer id it names. A task's
  *   answer is sent only for the latest revision Fishball received of a request it routed to that task under the
@@ -530,7 +532,10 @@ export const TASK_WORK = Object.freeze({
     sessionStop: MCP.tools.sessionStop,
     approvalAnswer: MCP.tools.approvalAnswer,
     questionAnswer: MCP.tools.questionAnswer,
+    sessionRedirect: MCP.tools.sessionRedirect,
+    sessionRelease: MCP.tools.sessionRelease,
   }),
+  discovery: Object.freeze({ workspacesList: MCP.tools.workspacesList, modelsList: MCP.tools.modelsList, presetsList: MCP.tools.presetsList }),
   answers: Object.freeze({ [MCP.tools.approvalAnswer]: 'approvalId', [MCP.tools.questionAnswer]: 'questionId' }),
   offerArgument: 'offerId',
   refusal: Object.freeze({ notBound: 'WORK_SESSION_NOT_BOUND' }),
@@ -638,28 +643,21 @@ export const PROJECT_REFUSAL = Object.freeze({
 /**
  * A Project session's work-session tools (index.d.ts `fishballInstance` Project work mount; owner, 2026-12-21): the
  * connector tools every Project session, nested ones included, is offered on each target for its own direct tasks.
- * - `tools`: both guarded starts (`TASK_START`), the follow-ups on a worker one of its tasks already holds (message,
- *   redirect, read, stop, release) and `sessions_list` filtered to one task's workers. Every call names `taskId`, a
- *   direct task of the caller's own Project, which the board re-checks inside its check, attach and binding read.
- *   No answer tool: a worker's permission and question requests still route as before (main for a task without its
- *   own Session), so a Project has none to answer;
- * - `discovery`: the read-only listings a start's `folder`, `model` and `preset` come from, as root has them. They
- *   name no task (they read the DSH, not a session), so only the caller's own Project is checked;
+ * - `tools` (PS1-WORKER; approved PS1-ADVISOR report, 2026-12-22): a Project manages its tasks, it does not direct their
+ *   engineering, so it gets only the safety actions on a worker one of its tasks holds (stop, release) and
+ *   `sessions_list` filtered to one task's workers. No start, message, redirect or read: those are the Task Session's
+ *   (`TASK_WORK`), which the Project starts and talks to through the board. No answer tool either: a worker's request
+ *   waits for its Task. Every call names `taskId`, a direct task of the caller's own Project, which the board re-checks
+ *   inside its own binding read;
  * - `refusal`: `notProject` when the caller is not a non-Default Project's bound session now; `notInProject` for a
  *   task that is not a direct task of the caller's Project (missing, foreign, Default's and moved away alike).
  */
 export const PROJECT_WORK = Object.freeze({
   tools: Object.freeze({
-    sessionStart: TASK_START.tools.sessionStart,
-    watchdogSessionStart: TASK_START.tools.watchdogSessionStart,
-    sessionMessage: MCP.tools.sessionMessage,
-    sessionRedirect: MCP.tools.sessionRedirect,
-    sessionRead: MCP.tools.sessionRead,
     sessionStop: MCP.tools.sessionStop,
     sessionRelease: MCP.tools.sessionRelease,
     sessionsList: MCP.tools.sessionsList,
   }),
-  discovery: Object.freeze({ workspacesList: MCP.tools.workspacesList, modelsList: MCP.tools.modelsList, presetsList: MCP.tools.presetsList }),
   refusal: Object.freeze({ notProject: PROJECT_REFUSAL.projectNotOwned, notInProject: PROJECT_REFUSAL.taskNotInProject }),
 })
 
