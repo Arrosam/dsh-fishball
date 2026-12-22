@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
       /**
        * One Project write at a time with its failure/retry line. `send` resolves `{ ok }`, keeps the failed
        * request for Retry, and runs `req.after` on success (including a retried success) for focus/state cleanup;
-       * `startFailed` in its answer says the Project was committed but its session did not start.
+       * `req.onStartFailed` runs instead when the Project was committed but its session did not start.
        * `projects`: the live board's. A start may succeed elsewhere (another tab, Fishball, a restart), so a start
        * failure's line goes once the Project it started is active; that Project need not be the surface's own.
        */
@@ -67,9 +67,10 @@ window.__ModuleLoader__.load({
           if (failure === undefined) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
           // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
           setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
-          return { ok: false, result, startFailed: failure.startFailed === true }
+          if (failure.startFailed) req.onStartFailed?.()
+          return { ok: false, result }
         }
-        return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
+        return { busy, outcome: started ? undefined : outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
@@ -240,13 +241,13 @@ window.__ModuleLoader__.load({
           event?.preventDefault?.()
           if (!briefReady || write.busy) return
           const closeBrief = () => { setBriefOpen(false); setBrief(EMPTY_BRIEF); titleRef.current?.focus?.({ preventScroll: true }) }
-          const { startFailed } = await write.send({
+          await write.send({
             path: BOARD.route.projectStart,
             payload: { projectId: project.id, goal: brief.goal, criteria: brief.criteria, background: brief.background },
             after: closeBrief,
+            // The brief is stored for good even though the session did not start, so the form is done; Retry re-sends it.
+            onStartFailed: closeBrief,
           })
-          // The brief is stored for good even though the session did not start, so the form is done; Retry re-sends it.
-          if (startFailed) closeBrief()
         }
         const confirmArchive = async () => {
           await write.send({ path: BOARD.route.projectArchive, payload: { projectId: project.id }, after: () => { pendingFocus.current = true } })

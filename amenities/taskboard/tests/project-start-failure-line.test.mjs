@@ -367,35 +367,55 @@ export function registerProjectStartFailureLine() {
   const onTitle = (tab) => activeElementIs(tab, tab.action(PSF.action.title))
   // When the start-failed frame arrives, relative to the failed answer.
   const FRAME_ORDERS = ['before', 'after', 'never']
+  /** After a failed brief handoff: its line, no form, focus on the title button. */
+  function assertBriefClosed(tab, code) {
+    assertStartFailure(tab, BRIEF, code)
+    assert.deepEqual(briefFormParts(tab), [0, 0], 'the brief form is closed once the answer failed')
+    assert.ok(onTitle(tab), 'focus is on the Project title button')
+  }
+  /** Open `action`'s popup, then press Escape once where the focus is: it closes. */
+  async function assertOneEscapeCloses(tab, label, action) {
+    const expanded = () => String(tab.action(action)[0]?.props?.['aria-expanded']) === 'true'
+    await click(tab, action)
+    assert.ok(expanded(), label + ' is open')
+    await pressEscape(tab, tab.all().find((n) => tab.elementOf(n) === tab.activeElement()), expanded)
+    assert.equal(expanded(), false, 'one Escape closed ' + label)
+  }
   async function briefFailed(c, order) {
     const tab = await BRIEF.open(c, { dom: true })
     const frame = () => tab.deliver(startedFrame(tab, legacy, PSF.status.startFailed))
     const held = await sendHeld(tab, () => click(tab, PSF.action.submitBrief))
     if (order === 'before') await frame()
     await held.answer(handoffFailed(legacy))
-    assertStartFailure(tab, BRIEF)
-    assert.deepEqual(briefFormParts(tab), [0, 0], 'the brief form is closed once the answer failed')
-    assert.ok(onTitle(tab), 'focus is on the Project title button')
+    assertBriefClosed(tab)
     if (order === 'after') await frame()
     return tab
   }
   for (const order of FRAME_ORDERS) {
     caseTest('PSF-ST-14', 'frame ' + order, 'R7 ST (start-failed frame ' + (order === 'never' ? 'not yet sent' : order + ' the answer') + '): a failed brief handoff closes the form, puts keyboard focus on the Project title button and keeps both so', async (c) => {
       const tab = await briefFailed(c, order)
-      assertStartFailure(tab, BRIEF)
-      assert.deepEqual(briefFormParts(tab), [0, 0], 'no brief form')
-      assert.ok(onTitle(tab), 'focus is still on the Project title button')
+      assertBriefClosed(tab)
     })
     for (const [label, action] of [['the icon picker', PSF.action.icon], ['the More menu', PSF.action.more]]) {
       caseTest('PSF-ST-15', label + ', frame ' + order, 'R7 ST (start-failed frame ' + (order === 'never' ? 'not yet sent' : order + ' the answer') + '): after a failed brief handoff, ' + label + ' is opened and ONE Escape closes it', async (c) => {
-        const tab = await briefFailed(c, order)
-        const expanded = () => String(tab.action(action)[0]?.props?.['aria-expanded']) === 'true'
-        await click(tab, action)
-        assert.ok(expanded(), label + ' is open')
-        await pressEscape(tab, tab.all().find((n) => tab.elementOf(n) === tab.activeElement()), expanded)
-        assert.equal(expanded(), false, 'one Escape closed ' + label)
+        await assertOneEscapeCloses(await briefFailed(c, order), label, action)
       })
     }
+  }
+  for (const [label, first] of [['HTTP 503', () => refusal(PSF.code.other, TBUI.http.unavailable)], ['network failure', () => 'reject']]) {
+    caseTest('PSF-ST-17', label, 'R7 ST (first ' + label + ', then a failed handoff): the first failure keeps the form and the typed brief; the line\'s Retry answered with a failed handoff shows the new line, closes the form without a frame, puts focus on the Project title button, and ONE Escape closes the icon picker opened next', async (c) => {
+      const tab = await BRIEF.open(c, { dom: true })
+      tab.answer(TBUI.route.start, first)
+      await click(tab, PSF.action.submitBrief)
+      assert.equal(linesOf(tab).length, 1, 'the first failure shows a line')
+      assert.deepEqual(formFields(tab).map(inputValue), Object.values(PSF.brief), 'the first failure keeps the form and the typed brief')
+      tab.answer(TBUI.route.start, () => handoffFailed(legacy))
+      await click(tab, PSF.action.retry)
+      assert.deepEqual(starts(tab), Array(2).fill(startBody(BRIEF.body)), 'Retry sends the same brief')
+      assertBriefClosed(tab)
+      await assertOneEscapeCloses(tab, 'the icon picker', PSF.action.icon)
+      assertStartFailure(tab, BRIEF)
+    })
   }
   for (const [label, action] of [['Retry start', PSF.action.retryStart], ['the line\'s Retry', PSF.action.retry]]) {
     caseTest('PSF-ST-16', label, 'R4 ST (header, ' + label + '): a failed start does not move focus to the Project title', async (c) => {
