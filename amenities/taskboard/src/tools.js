@@ -89,7 +89,7 @@ export function createTools({ service, isManager, notManager, ownerWords }) {
       goal: FIELD(TEXT.goal), criteria: FIELD(TEXT.criteria), background: FIELD(TEXT.background), id: FIELD(TEXT.projectId),
     }, async (args, exec) => {
       if (isRecord(args) && REMOVED_PROJECT_ACTIONS.includes(args.action)) throw refusal(CODE.projectNotAllowed, 'action')
-      return service.project(args, { ownerWords: await ownerWords(exec), requestId: hostRequestId(exec) })
+      return service.project(args, { ownerWords: await ownerWords(exec), requestId: hostRequestId(exec), byMain: true })
     }),
     tool(PROJECT_MESSAGE_TOOL.name, PROJECT_MESSAGE_TOOL.description, fieldsOf(PROJECT_MESSAGE_TOOL.fields), async (args, exec) => service.projectMessage(args, { messageId: hostRequestId(exec) })),
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),

@@ -13,6 +13,7 @@ import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
 import { FAILURE } from './constants/failures.js'
 import { failureRead, failureText, failureUnread, tellAgain, gaveUp, handled, readdressFailure, tellFailure, turnCompleted } from './failures.js'
+import { startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -451,7 +452,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
   // A manager's completed turn that left a Task's request unanswered is told of it again (exchanges.js, capped).
   const told = inVain.reduce((result, { task, count, steps }) => tellFailure(result, task, newId(SCHEDULE.notice.failed), { cause: FAILURE.cause.unhandled, count, ...(steps.length === 0 ? {} : { steps }) }), tellUnread(tellCutEnds(derived)))
   const next = turn === undefined ? told : doc.tasks.filter((task) => managerTurn(task, turn)).reduce((result, task) => retoldRequests(result, task, turn.key), told)
-  return readdressFires(stallBlocks.reduce((result, stalled) => withStallBlock(result, stalled, { at, newId, language: language.read() }), next))
+  return tellWaitingStarts(readdressFires(stallBlocks.reduce((result, stalled) => withStallBlock(result, stalled, { at, newId, language: language.read() }), next)))
 }
 
 /**
@@ -604,6 +605,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
   const laneHeld = (record) => record.target?.sessionId !== undefined && !isContext(record)
     && (stopped.has(record.target.sessionId) || stopping(record.target.sessionId))
   function resolve(key, ref) {
+    if (ref.needsStart !== undefined || ref.startedAgain !== undefined) return startFactCurrent(doc, key, ref) ? { ref, ready: true } : undefined
     const [taskId] = ref.taskIds ?? []
     if (!taskId) return { ref, ready: true }
     // Watch reports are durable manager reports (payloadRef.reportId). Once queued they stay
@@ -688,6 +690,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
       // L04: a final approval is rendered as the completion fact alone, never grouped into follow-up instructions.
       if (ref.closed) return completionFact(task)
       if (ref.failure !== undefined) return failureText(doc, task)
+      if (ref.needsStart !== undefined) return startText(doc.projects.find(({ id }) => id === ref.needsStart))
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
         return watched ? wakeEntry({ ...watched, now: at, tally: tallyOf(watched.task.id, record, at), role }) : ref.text ?? record.summary
@@ -755,6 +758,7 @@ const isContext = ({ class: wakeClass, wake }) => wakeClass === WAKE_CLASS.conte
 /** Only a confirmed admission changes presentation history. A replay cannot move it backwards. */
 function settleFact(doc, record, outcome, at) {
   const { key, seq, payloadRef, timeMs } = record
+  if (payloadRef?.needsStart !== undefined) return outcome === FACT.admitted ? {} : { doc: startUnread(doc, payloadRef.needsStart, key) }
   // Only merged legacy records carry a wake bit per cause. New queue records store the
   // derived class; a context such as step approval may still name its task.
   const legacy = doc.legacy?.[key]
@@ -1010,7 +1014,8 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       derivedAt = now()
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
-      const ended = end && !repeat ? withConsumedTurn(derived, fact) : derived
+      const consumedDoc = end && !repeat ? withConsumedTurn(derived, fact) : derived
+      const ended = consumedDoc
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: turnCompleted(ended, taskId) }
       return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, now()) : ended }

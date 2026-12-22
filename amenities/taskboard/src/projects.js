@@ -67,6 +67,8 @@ export function projection(doc) {
       ...drawnFieldsOf(project),
       projectSessionId: sessionless ? null : (project.projectSessionId ?? null),
       projectSessionStatus: sessionless ? null : (project.projectSessionStatus ?? null),
+      // Why its start or its first turn failed (project-start.js): a code, for the page beside Retry start.
+      ...(project.projectSessionStatus === PROJECT.session.status.startFailed && project.projectHandoff?.lastError !== undefined ? { startError: project.projectHandoff.lastError } : {}),
       archived: projectSessionArchived(project),
       running: projectSessionRunning(project),
       direct: direct.get(project.id), subtree: subtree.get(project.id),

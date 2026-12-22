@@ -1037,7 +1037,10 @@ export async function apply(ctx, config) {
    * (events/wake.js `laneTaskOf`), so the enqueue replays it and nothing is withdrawn there.
    */
   async function enqueueWorkForProject(projectId, input, taskId) {
-    await recipients.enqueueForProject(projectId, input, taskId)
+    try { await recipients.enqueueForProject(projectId, input, taskId) } catch (error) {
+      void recipients.projectWaits(projectId)
+      throw error
+    }
     if (projectId !== PROJECT_SESSION.defaultProjectId) await discardMainWork(input)
   }
   /** The unhanded main item of one connector record, once an owner decided later no longer leaves it on main's lane. */

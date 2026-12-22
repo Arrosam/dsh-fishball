@@ -276,6 +276,9 @@ window.__ModuleLoader__.load({
             'aria-label': t('renameProjectOf', { name: project.name }), title: t('renameProject'), onClick: startEditName,
           }, project.name)
         const stateChip = state ? h('span', { className: S.projectState, [HOOK.projectState]: state }, t('projectState.' + state)) : null
+        // Why a start or the first turn failed (projects.js entry `startError`), beside Retry start.
+        const startError = state === BOARD.projectState.startFailed && project.startError
+          ? h('span', { className: S.leadFailure, [HOOK.projectStartError]: project.startError }, t('projectStartError', { code: project.startError })) : null
         const picker = pickerOpen
           ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
@@ -339,7 +342,7 @@ window.__ModuleLoader__.load({
           h('div', { className: classes(S.projectHeader, S.enter), onKeyDown },
             banner,
             h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
-              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip), actions.length ? h('div', { className: S.projectActions }, actions) : null,
+              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip, startError), actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }

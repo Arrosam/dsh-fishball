@@ -659,6 +659,11 @@ export interface ProjectTreeEntry {
 export interface FishballBoardPort extends FishballTaskSessionPort, FishballProjectSessionPort {}
 
 export interface FishballProjectSessionPort {
+  /**
+   * PS1-WORKER additive (optional): core holds work for a Project whose session does not run because its start failed or it
+   * was never started. The board tells main once that it needs a start; it says nothing of what waits.
+   */
+  projectWaiting?(args: { readonly projectId: string }): Promise<{ readonly ok: true } | TaskPortRefusal>
   projectHandoffState(projectId: string): ProjectHandoffState | null | undefined
   bindProjectSession(args: { readonly projectId: string; readonly projectSessionId: string }): Promise<
     { readonly ok: true; readonly revision: number } | TaskPortRefusal
@@ -816,6 +821,8 @@ export interface ManagerTurnEnd {
   readonly outcome: TurnOutcome
   /** PS1-WORKER additive: DSH's error code of a turn that ended with an error, when it is a plain code word; never its message. */
   readonly errorCode?: string
+  /** PS1-WORKER additive: true when the turn ended in an error of its own (not a stop, a cancel or a teardown). */
+  readonly error?: true
   readonly admitted: readonly WakeItem[]
 }
 

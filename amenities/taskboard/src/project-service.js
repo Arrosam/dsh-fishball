@@ -32,6 +32,7 @@ import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
+import { firstTurnFailed, retried, startFailed, tellNeedsStart, withStarted } from './project-start.js'
 import { serialQueue } from './store.js'
 import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
@@ -173,28 +174,26 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       if (!project || project.projectSessionId !== sessionId || project.projectHandoff?.requestId !== requestId) return {}
       const current = project.projectHandoff
       const nextState = current.state === SESSION_STATE.admitted ? SESSION_STATE.admitted : state
-      const nextHandoff = withProjectHandoff(current, nextState)
       if (project.projectSessionStatus === SESSION_STATUS.active && current.state === nextState && current.lastError === undefined) return {}
-      const next = { ...project, projectSessionStatus: SESSION_STATUS.active, projectHandoff: nextHandoff }
-      return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) } }
+      return { doc: withStarted(doc, project, nextState) }
     })
   }
 
-  /** Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker. */
-  async function settleHandoffFailure(projectId, sessionId, requestId, code) {
+  /**
+   * Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker.
+   * Main is told (project-start.js), except of its own call (`byMain`), whose answer says it. A `recovery` that fails as
+   * before is the same situation; an explicit start that fails is a new one.
+   */
+  async function settleHandoffFailure(projectId, sessionId, requestId, code, { recovery = false, byMain = false } = {}) {
     await board.write((doc) => {
       const project = doc.projects.find((item) => item.id === projectId)
       if (!project || project.projectSessionId !== sessionId || project.projectHandoff?.requestId !== requestId) return {}
       const current = project.projectHandoff
       const failedBeforeBind = current.state === SESSION_STATE.reserved || current.state === SESSION_STATE.failed
       const nextState = failedBeforeBind ? SESSION_STATE.failed : current.state
-      if (project.projectSessionStatus === SESSION_STATUS.startFailed && current.state === nextState && current.lastError === code) return {}
-      const next = {
-        ...project,
-        projectSessionStatus: SESSION_STATUS.startFailed,
-        projectHandoff: withProjectHandoff(current, nextState, code),
-      }
-      return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) } }
+      if (recovery && project.projectSessionStatus === SESSION_STATUS.startFailed && current.state === nextState && current.lastError === code) return {}
+      const failed = { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), startFailed(project, nextState, code)) }
+      return { doc: byMain ? failed : tellNeedsStart(failed, projectId) }
     })
   }
 
@@ -203,7 +202,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
    * reserved Session id and stored brief. Never creates a second id or rewrites the brief; every step
    * decides from the committed record and core's Session store/history. Concurrent triggers coalesce.
    */
-  async function ensureHandoff(projectId) {
+  async function ensureHandoff(projectId, how) {
     const doc = board.read()
     const project = doc.projects.find((item) => item.id === projectId)
     if (!project) throw refusal(CODE.projectNotFound, 'projectId')
@@ -217,9 +216,13 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
       return projectAnswer(projectId, { ok: true, sessionId })
     }
+    if (project.firstTurn === PROJECT.firstTurn.failed) await board.write((current) => {
+      const failed = current.projects.find((item) => item.id === projectId)
+      return failed === undefined ? {} : { doc: { ...current, projects: current.projects.with(current.projects.indexOf(failed), retried(failed)) } }
+    })
     const pss = projectSessionsCapability()
     if (typeof pss?.ensure !== 'function') {
-      await settleHandoffFailure(projectId, sessionId, requestId, CODE.projectSessionUnavailable)
+      await settleHandoffFailure(projectId, sessionId, requestId, CODE.projectSessionUnavailable, how)
       return projectAnswer(projectId, { ok: false, code: CODE.projectSessionUnavailable })
     }
     try {
@@ -230,22 +233,23 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       })
       const settled = ensureAnswer(answer, sessionId)
       if (settled === undefined) {
-        await settleHandoffFailure(projectId, sessionId, requestId, PROJECT.run.failedCode)
+        await settleHandoffFailure(projectId, sessionId, requestId, PROJECT.run.failedCode, how)
         return projectAnswer(projectId, { ok: false, code: PROJECT.run.failedCode })
       }
       await settleHandoffSuccess(projectId, sessionId, requestId, settled.state)
       return projectAnswer(projectId, { ok: true, sessionId })
     } catch (error) {
       const code = typeof error?.code === 'string' && error.code !== '' ? canonicalProjectCode(error.code) : PROJECT.run.failedCode
-      await settleHandoffFailure(projectId, sessionId, requestId, code)
+      await settleHandoffFailure(projectId, sessionId, requestId, code, how)
       return projectAnswer(projectId, { ok: false, code })
     }
   }
 
-  function finishHandoff(projectId) {
+  /** `how`: `{recovery?, byMain?}`, see settleHandoffFailure. */
+  function finishHandoff(projectId, how) {
     const running = ensuring.get(projectId)
     if (running !== undefined) return running
-    const work = ensureHandoff(projectId).finally(() => { if (ensuring.get(projectId) === work) ensuring.delete(projectId) })
+    const work = ensureHandoff(projectId, how).finally(() => { if (ensuring.get(projectId) === work) ensuring.delete(projectId) })
     ensuring.set(projectId, work)
     return work
   }
@@ -306,7 +310,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       })
       return { doc: result.doc, id: result.id }
     })
-    return finishHandoff(done.id)
+    return finishHandoff(done.id, { byMain: options?.byMain })
   }
 
   /**
@@ -336,10 +340,11 @@ export function createProjectService({ board, closes, scheduler, instance, notif
           projectSessionStatus: SESSION_STATUS.starting,
           brief,
           projectHandoff: { requestId, state: SESSION_STATE.reserved },
+          firstTurn: PROJECT.firstTurn.awaited,
         }
         return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(current), next) } }
       })
-      return finishHandoff(args.id)
+      return finishHandoff(args.id, { byMain: options.byMain })
     }
     // The stored brief is immutable: start/retry never rewrites it.
     for (const key of PROJECT.brief.fields) if (args[key] !== undefined) invalid(key)
@@ -353,7 +358,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         return result.doc === doc ? {} : { doc: result.doc }
       })
     }
-    return finishHandoff(args.id)
+    return finishHandoff(args.id, { byMain: options.byMain })
   }
 
   /**
@@ -409,8 +414,10 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const pending = doc.projects.filter((project) => project.id !== DEFAULT_PROJECT
       && nonblank(project.projectSessionId) && project.brief && project.projectHandoff
       && !(claim?.projects.has(project.id))
+      // A Project whose first turn failed waits for an explicit start (owner, 2026-12-23).
+      && !firstTurnFailed(project)
       && !(project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active))
-    return Promise.all(pending.map((project) => finishHandoff(project.id).catch((error) => (
+    return Promise.all(pending.map((project) => finishHandoff(project.id, { recovery: true }).catch((error) => (
       { ok: false, code: typeof error?.code === 'string' ? canonicalProjectCode(error.code) : CODE.unavailable }
     ))))
   }
@@ -716,13 +723,18 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
           return { settled: false }
         }
-        const next = {
-          ...project, projectSessionStatus: SESSION_STATUS.active,
-          projectHandoff: withProjectHandoff(project.projectHandoff, SESSION_STATE.admitted),
-        }
-        return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) }, settled: true }
+        return { doc: withStarted(doc, project, SESSION_STATE.admitted), settled: true }
       })
       return { ok: true, revision: done.revision, settled: done.settled === true }
+    }),
+    /** Core holds something for this Project that its session cannot take: main hears once that it needs a start (project-start.js). */
+    projectWaiting: portMethod(async ({ projectId }) => {
+      await board.write((doc) => {
+        projectById(doc, projectId, 'projectId')
+        const next = tellNeedsStart(doc, projectId)
+        return next === doc ? {} : { doc: next }
+      })
+      return { ok: true }
     }),
     projectSessionIdFor(projectId) {
       if (!nonblank(projectId)) return null

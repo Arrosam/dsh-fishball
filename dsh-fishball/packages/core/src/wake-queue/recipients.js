@@ -43,6 +43,7 @@ export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
   projectUnbindLabel: 'fishball-core: project wake binding',
+  projectWaitsFailed: 'the board could not be told that a project needs a start (%s)',
   projectBindFailed: 'a project session could not be bound to its wake lane (%s); its wakes wait unbound',
   reason: Object.freeze({ unavailable: WAKE_DRIVER.inputAllowedHeldReason, unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
@@ -277,6 +278,8 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
   }
 
+  /** Projects the board was told of as waiting for a start. */
+  const waitingProjects = new Set()
   function ofProject(taskId) {
     try { return port()?.taskProjectId?.(taskId) !== DEFAULT_PROJECT } catch { return true }
   }
@@ -407,12 +410,30 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
      * PS1: record one Project-lane fact batch for `projectId`'s lane (p_default -> main), each
      * record stamped `delivery: {projectId, taskId}` ({taskId:null} for a project-level record).
      */
+    /**
+     * A worker's event could not go to `projectId`'s lane: when only a start lets that Project's session run, the board is
+     * told that something waits, once until the Project took one (`enqueueForProject`).
+     */
+    async projectWaits(projectId) {
+      const held = port()
+      if (waitingProjects.has(projectId) || typeof held?.projectWaiting !== 'function') return
+      // Read as it is: one that was never started has no session record to check (null status).
+      let status
+      try { status = held.projectHandoffState?.(projectId)?.status } catch { return }
+      if (projectId === DEFAULT_PROJECT || (status !== null && status !== PROJECT_SESSION.status.startFailed)) return
+      waitingProjects.add(projectId)
+      try { if ((await held.projectWaiting({ projectId }))?.ok !== true) waitingProjects.delete(projectId) } catch (error) {
+        waitingProjects.delete(projectId)
+        logger?.warn(WAKE_RECIPIENTS.projectWaitsFailed, codeOf(error))
+      }
+    },
     async enqueueForProject(projectId, events, taskId = null) {
       if (!isProjectId(projectId) || !(taskId === null || taskId === undefined || isTaskId(taskId))) throw wakeRefusal(WAKE_REFUSAL.invalid)
       const target = targetOfProject(projectId)
       const inputs = Array.isArray(events) ? events : [events]
       if (inputs.some((event) => event?.target !== undefined || event?.delivery !== undefined)) throw wakeRefusal(WAKE_REFUSAL.invalid)
       const delivery = Object.freeze({ projectId, taskId: taskId ?? null })
+      waitingProjects.delete(projectId)
       await queue.enqueue(inputs.map((event) => ({ ...event, target, delivery })))
     },
     /** Board-callable withdrawal of one task's queued Project-lane facts when the task moves away. */
