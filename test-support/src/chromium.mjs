@@ -158,6 +158,8 @@ function tabFace(devtools, targetId, sessionId) {
     scheme: (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }),
     /** `fn` (a function or its source) applied in the page to `args` passed as JSON; its JSON value. */
     call: (fn, ...args) => evaluate('(' + fn + ')(' + args.map((a) => JSON.stringify(a) ?? String(undefined)).join(',') + ')'),
+    /** Moves the real mouse to viewport coordinates (hover). */
+    move: (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
     /** A real (trusted, user-activating) mouse click at viewport coordinates. */
     async click(x, y, button = 'left') {
       for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 })

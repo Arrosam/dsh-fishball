@@ -23,11 +23,12 @@ export async function sidebarWorld(sdk) {
 /**
  * One agent: a hosted entry (the hosted service's createHosted) or a token made on the settings page, then the
  * stock client authenticated with it, paired (unless `pair: false`) and listening (`listen: true`, "connected").
+ * `id` is the client id, a fresh one by default (one Fishball on two DSHs, or pairing again, keeps its id).
  */
-export async function agent(t, w, { hosted = false, pair = true, listen = false, label = SIDEBAR.label.agent, name } = {}) {
+export async function agent(t, w, { hosted = false, pair = true, listen = false, label = SIDEBAR.label.agent, name, id = fresh() } = {}) {
   const made = hosted ? (await w.service(SURFACE.service.tokens, 'createHosted', fresh(SIDEBAR.instance))).value : await createToken(w, label)
   assert.ok(made?.entryKey, 'no entry made: ' + JSON.stringify(made))
-  const a = { entryKey: made.entryKey, id: fresh(), value: made.value }
+  const a = { entryKey: made.entryKey, id, value: made.value }
   if (!pair) return a
   a.client = await connect(t, w, { id: a.id, value: made.value })
   // `name`: the agent's own name sent with pair (the hosted Fishball's Identity "Name"); `a.name` is the name the pair got.

@@ -24,14 +24,16 @@ const embedPanels = (page) => page.embedDrawn().filter((r) => r.slot === SLOT.ma
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Each listed agent publishes a URL unless excluded by the test partition. */
-async function windowsWorld(t, sdk, { agents = [[A1, { online: true }]], host = {}, page: pageOptions = {}, publish = () => true } = {}) {
+export async function windowsWorld(t, sdk, { agents = [[A1, { online: true }]], host = {}, page: pageOptions = {}, publish = () => true } = {}) {
   const w = await hostWorld(t, sdk, { windowAgent: false, ...host })
   w.handover.set({ principals: agents.map(([p, over]) => row(p, over)) })
+  // A paired principal has its pair in the store too, as the real pair store and hand-over service agree.
+  for (const [p, over] of agents) if (over.paired !== false) w.pairs.bind(p)
   agents.forEach(([p], i) => { if (publish(i)) w.publishAccess(p.key) })
   const page = await openPage(t, w, pageOptions)
   return { w, page }
 }
-const mountAccess = (page, index = 0) => {
+export const mountAccess = (page, index = 0) => {
   const entry = mainEntries(page)[index]
   return page.mount(SLOT.main, {}, (e) => e === entry)
 }
@@ -40,7 +42,7 @@ async function assertAccessFrame(page, view, w) {
   assert.equal(withAttr(view.tree(), WINDOW.frame)[0].props.src, WINDOW.url)
   assert.deepEqual(w.child.admissions, [], 'quick access must never mint a trusted admission')
 }
-const expectEntries = async (page, keys, what) => {
+export const expectEntries = async (page, keys, what) => {
   const want = keys.map(WINDOW.id)
   assert.ok(await page.waitFor(() => same(ids(page), want) && same(mainKeys(page), want)), `${what}: sidebar ${JSON.stringify(ids(page))}, main ${JSON.stringify(mainKeys(page))}`)
 }

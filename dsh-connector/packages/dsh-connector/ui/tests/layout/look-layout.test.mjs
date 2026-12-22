@@ -1,0 +1,235 @@
+/**
+ * The connected look measured and painted (docs/design/connected-look; lead, 2026-12-23; the requirement is restated in
+ * ../draw/look-draw.test.mjs): a real DSH with the shipped bundle, real MCP clients sending `identity.set`, and DSH's own
+ * sidebar in a real headless Chromium. The one stand-in is the instance row (instance-fixture/: a stopped child), so the
+ * hosted Fishball row and its window exist without launching one.
+ * - LOOK-LAYOUT-DT-01 (row x look x scheme x sidebar width): the tile is exactly the seat's size (16 px expanded, 18 px
+ *   collapsed), rounded, on DSH's glyph seat, its glyph two thirds of it; surface and ink are the look's of the scheme DSH
+ *   shows, the fish's eye the accent; black and white, and preset Blue against its own hex, included;
+ * - LOOK-LAYOUT-DT-02 (state x scheme): a row at rest, hovered and selected paints exactly as without a look, the tile
+ *   keeps its paint in each, and :root and body gain no property or attribute;
+ * - LOOK-LAYOUT-DT-03 (light x scheme): unread adds the dot beside an unchanged tile, important also moves it; opening ends both;
+ * - LOOK-LAYOUT-DT-04 (window x scheme): the hosted and a quick access window's header draw their own tile at 18 px.
+ * Everything changes live: one page load per row.
+ */
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import test from 'node:test'
+import { caseName, forEachVersion } from 'dsh-connector-test-helpers/cases'
+import { ENV } from 'dsh-connector-test-helpers/connector-world/constants'
+import { okCall, saveTokens } from 'dsh-connector-test-helpers/connector-world/steps'
+import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
+import { FISH } from 'dsh-connector-test-helpers/static/icon-set'
+import { sleep } from 'dsh-connector-test-helpers/wait'
+import { K1 } from '../../../tests/sidebar/constants.mjs'
+import { agent, eventually, snapshot } from '../../../tests/sidebar/steps.mjs'
+import { LOOK, SCHEMES, accentOf, assertAccent, assertPaint, drawn, lookOf, paintOf, preset } from '../../../tests/ui/appearance-support.mjs'
+import { CHROME, PX } from './constants.mjs'
+import { noBrowser, openDsh } from './world.mjs'
+
+const SEAT = Object.freeze({
+  extension: path.join(import.meta.dirname, 'instance-fixture', 'index.js'), scenario: 'look-layout',
+  /** The three agents, in sidebar order: the hosted Fishball and two quick access agents. */
+  names: Object.freeze({ hosted: 'Look Hosted', first: 'Look First', second: 'Look Second' }),
+  /** A reserved name: opening the window frames nothing. */
+  url: 'https://quick-access.example.invalid/board',
+  expanded: 16, collapsed: 18, header: 18, glyph: 2 / 3,
+  collapse: 'Collapse sidebar', signal: 'embed-ui.attention.signal',
+  look: 'data-fishball-agent-look', accent: 'data-fishball-agent-accent', dot: '[data-fishball-dot]', darkHook: 'data-ds-dark-theme',
+  /** DSH's own row transitions, waited out before a measure. */
+  paintMs: 400,
+})
+const LOOKS = Object.freeze([
+  ...[['rocket', 'violet'], ['fishball', 'magenta'], ['fishball', LOOK.black], ['fishball', LOOK.white], ['chat', LOOK.black], ['book', 'blue'], ['book', LOOK.blueHex], ['flask', LOOK.white]].map(([icon, color]) => preset(icon, color)),
+  drawn(LOOK.custom),
+])
+
+/** Page-side: everything the rows assert about the first look tile under `root` (null without one). */
+const TILE = `(root) => {
+  const tile = root?.querySelector('[${SEAT.look}]')
+  if (!tile) return null
+  const box = (el) => { const b = el.getBoundingClientRect(); return { width: b.width, height: b.height, x: b.left + b.width / 2, y: b.top + b.height / 2 } }
+  const s = getComputedStyle(tile)
+  const svg = tile.querySelector('svg')
+  const eye = tile.querySelector('path[d="${FISH.eye}"]')
+  const shapes = [...svg.querySelectorAll('path, circle, rect, line, polyline, polygon')].filter((e) => e !== eye)
+  return {
+    look: tile.getAttribute('${SEAT.look}'), accent: tile.getAttribute('${SEAT.accent}'), box: box(tile), surface: s.backgroundColor, radius: parseFloat(s.borderTopLeftRadius) * (s.borderTopLeftRadius.endsWith('%') ? tile.offsetWidth / 100 : 1), opacity: s.opacity, animation: s.animationName,
+    glyph: box(svg), inks: shapes.flatMap((e) => { const c = getComputedStyle(e); return [c.fill, c.stroke].filter((v) => v !== 'none') }), eye: eye && getComputedStyle(eye).fill,
+  }
+}`
+/** Page-side: the sidebar row named `label`: its tile, its glyph seat, its own paint and its dots. */
+const ROW = `(label) => {
+  const button = [...document.querySelectorAll('nav button')].find((b) => b.getAttribute('aria-label') === label)
+  if (!button) return null
+  const b = button.getBoundingClientRect(), seat = button.firstElementChild.getBoundingClientRect()
+  const paint = (el) => { const s = getComputedStyle(el); return { background: s.backgroundColor, image: s.backgroundImage, color: s.color, shadow: s.boxShadow, border: s.borderColor, weight: s.fontWeight } }
+  const title = [...button.querySelectorAll('span')].find((e) => e.textContent === label && !e.children.length)
+  return {
+    at: { x: b.left + b.width / 2, y: b.top + b.height / 2 }, seat: { x: seat.left + seat.width / 2, y: seat.top + seat.height / 2 }, box: { width: b.width, height: b.height },
+    selected: button.getAttribute('aria-current') === 'page', paint: { row: paint(button.parentElement), button: paint(button), title: title && paint(title) },
+    dots: [...button.querySelectorAll('${SEAT.dot}')].map((d) => { const r = d.getBoundingClientRect(); return { width: r.width, height: r.height, background: getComputedStyle(d).backgroundColor } }),
+    tile: (${TILE})(button),
+  }
+}`
+/** Page-side: the open window's header (outside the sidebar) holding a look tile. */
+const HEADER = `() => (${TILE})([...document.querySelectorAll('header')].find((h) => h.querySelector('[${SEAT.look}]') && !h.closest('nav')))`
+/** Page-side: every custom property and attribute of :root and body. */
+const PAGE_ROOT = `() => [document.documentElement, document.body].map((el) => ({
+  attributes: [...el.attributes].map((a) => a.name + '=' + a.value).sort(),
+  properties: [...el.computedStyleMap()].filter(([name]) => name.startsWith('--')).map(([name, value]) => name + ':' + value.join(' ')).sort(),
+}))`
+
+/** One painted tile against its look: size, roundness, glyph, surface, ink and the fish's eye. */
+function assertTile(tile, look, size, scheme, why) {
+  assert.ok(tile, why + ': no look tile')
+  assert.deepEqual([tile.look, tile.accent], [look.icon, accentOf(look.color)], why)
+  const near = (got, want, what) => assert.ok(Math.abs(got - want) <= PX.epsilon, why + ': ' + what + ' ' + got + ', want ' + want)
+  for (const side of ['width', 'height']) { near(tile.box[side], size, 'tile ' + side); near(tile.glyph[side], size * SEAT.glyph, 'glyph ' + side) }
+  for (const axis of ['x', 'y']) near(tile.glyph[axis], tile.box[axis], 'glyph centre ' + axis)
+  assert.ok(tile.radius > 0 && tile.radius < size / 2, why + ': radius ' + tile.radius)
+  assert.equal(tile.opacity, '1', why)
+  const { surface, ink } = paintOf(look.color, scheme)
+  assertPaint(tile.surface, surface, why + ': surface')
+  assert.ok(tile.inks.length > 0, why + ': the glyph has no paint')
+  for (const got of tile.inks) assertPaint(got, ink, why + ': ink')
+  assert.equal(tile.eye !== null, look.icon === 'fishball', why + ': the fish\'s eye')
+  if (tile.eye) assertAccent(tile.eye, look.color, why + ': the eye')
+}
+
+/**
+ * A DSH with exactly the three agents online, and its page open in `scheme`. `send(who, args)` is identity.set by that
+ * agent; `row(who)` and `header()` measure once the page drew what `want` accepts.
+ */
+async function lookPage(t, sdk, scheme) {
+  const w = await scenario(sdk, SEAT.scenario, { env: { [ENV.extension]: SEAT.extension } })
+  assert.equal((await saveTokens(w, [])).ok, true)
+  const agents = {}
+  for (const [who, name] of Object.entries(SEAT.names)) {
+    agents[who] = await agent(t, w, { hosted: who === 'hosted', listen: true, name })
+    if (who !== 'hosted') await okCall(agents[who].client, K1.TOOL.setAccessUrl, { url: SEAT.url })
+  }
+  await eventually(async () => (await snapshot(w)).quickAccess?.length === 2)
+  // The attention latch outlives a row's agents: opening the window clears it.
+  await w.owner('POST', '/api/dsh-connector/ui/opened', {})
+  const { tab, b } = await openDsh(t, w.origin, w.dsh.cookie, { scheme })
+  const names = JSON.stringify(Object.values(SEAT.names))
+  await b.waitFor(tab, `${names}.every((n) => (${ROW})(n))`, CHROME.loadMs, 'the three Fishball rows')
+  assert.equal(await tab.evaluate(`document.body.hasAttribute('${SEAT.darkHook}')`), scheme === 'dark', 'harness: DSH did not follow ' + scheme)
+  const row = (who) => tab.call(ROW, SEAT.names[who])
+  const face = {
+    tab, row,
+    header: () => tab.call(HEADER),
+    root: () => tab.call(PAGE_ROOT),
+    call: (who, tool, args) => okCall(agents[who].client, tool, args),
+    /** Sends a look and waits for the row to state it (the paint is the oracle, read after). */
+    async send(who, args) {
+      await face.call(who, LOOK.publicTool, args)
+      const { icon, color } = args.appearance
+      await eventually(async () => { const { tile } = await row(who); return tile?.look === icon && tile.accent === accentOf(color) })
+      await sleep(SEAT.paintMs)
+    },
+    async rest() { await tab.move(CHROME.away.x, CHROME.away.y); await sleep(SEAT.paintMs) },
+    async hover(who) { const { at } = await row(who); await tab.move(at.x, at.y); await sleep(SEAT.paintMs) },
+    async open(who) {
+      const { at } = await row(who)
+      await tab.click(at.x, at.y)
+      assert.ok(await eventually(async () => (await row(who)).selected), who + ' did not open')
+      await sleep(SEAT.paintMs)
+    },
+  }
+  return face
+}
+
+function rowOf(sdk, id, part, title, fn) {
+  test(caseName(sdk, id, part, title), { timeout: CHROME.testMs }, async (t) => {
+    const reason = await noBrowser()
+    if (reason) { t.skip(reason); return }
+    await fn(t)
+  })
+}
+
+forEachVersion((sdk) => {
+  for (const scheme of SCHEMES) {
+    rowOf(sdk, 'LOOK-LAYOUT-DT-01', scheme, scheme + ': ' + LOOKS.length + ' looks on the hosted and both quick access rows, sidebar expanded (16 px) and collapsed (18 px): size, seat, glyph, surface, ink and eye', async (t) => {
+      const page = await lookPage(t, sdk, scheme)
+      const everyRow = async (size) => {
+        // Each row shows another look at once: a tile that borrowed a neighbour's paint would fail.
+        for (const [i] of LOOKS.entries()) {
+          const looks = Object.keys(SEAT.names).map((who, n) => [who, LOOKS[(i + n) % LOOKS.length]])
+          for (const [who, args] of looks) await page.send(who, args)
+          for (const [who, { appearance }] of looks) {
+            const row = await page.row(who)
+            const why = [scheme, size + 'px', who, appearance.icon, appearance.color].join(' ')
+            assertTile(row.tile, appearance, size, scheme, why)
+            for (const axis of ['x', 'y']) assert.ok(Math.abs(row.tile.box[axis] - row.seat[axis]) <= PX.epsilon, why + ': off DSH\'s glyph seat on ' + axis)
+          }
+        }
+      }
+      await everyRow(SEAT.expanded)
+      await page.tab.evaluate(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '${SEAT.collapse}').click()`)
+      await sleep(CHROME.settleMs)
+      await everyRow(SEAT.collapsed)
+    })
+
+    rowOf(sdk, 'LOOK-LAYOUT-DT-02', scheme, scheme + ': rest, hover and selected rows paint as without a look; the tile keeps its paint; nothing on :root or body', async (t) => {
+      const page = await lookPage(t, sdk, scheme)
+      const look = lookOf('fishball', LOOK.custom)
+      /** {state: row} of the first quick access row; it ends selected, with the pointer away. */
+      const states = async () => {
+        await page.open('second')
+        await page.rest()
+        const rest = await page.row('first')
+        await page.hover('first')
+        const hover = await page.row('first')
+        await page.open('first')
+        await page.rest()
+        return { rest, hover, selected: await page.row('first') }
+      }
+      const plain = await states()
+      const rootBefore = await page.root()
+      for (const state of ['hover', 'selected']) assert.notDeepEqual(plain[state].paint, plain.rest.paint, 'harness: ' + state + ' paints as rest')
+      assert.equal(plain.rest.tile, null)
+      await page.send('first', preset(look.icon, look.color))
+      assert.deepEqual(await page.root(), rootBefore, 'a look changed :root or body')
+      const looked = await states()
+      for (const state of Object.keys(plain)) {
+        assert.deepEqual([looked[state].paint, looked[state].box], [plain[state].paint, plain[state].box], state + ': the row itself changed')
+        assertTile(looked[state].tile, look, SEAT.expanded, scheme, scheme + ' ' + state)
+      }
+    })
+
+    rowOf(sdk, 'LOOK-LAYOUT-DT-03', scheme, scheme + ': signal → a visible dot on the hosted row, the tile unchanged; important → the tile also moves; the window opened → neither; the quick access rows have no dot', async (t) => {
+      const page = await lookPage(t, sdk, scheme)
+      const look = lookOf('rocket', 'leaf')
+      for (const who of Object.keys(SEAT.names)) await page.send(who, preset(look.icon, look.color))
+      const expect = async (dots, moving, what) => {
+        assert.ok(await eventually(async () => { const r = await page.row('hosted'); return r.dots.length === dots && (r.tile.animation !== 'none') === moving }), what + ': ' + JSON.stringify(await page.row('hosted')))
+        const { tile, dots: seen } = await page.row('hosted')
+        // A moving tile's bounding box turns with it; its paint does not.
+        if (moving) assertPaint(tile.surface, paintOf(look.color, scheme).surface, what)
+        else assertTile(tile, look, SEAT.expanded, scheme, scheme + ' ' + what)
+        for (const dot of seen) assert.ok(dot.width > 0 && dot.height > 0 && dot.background !== 'rgba(0, 0, 0, 0)', what + ': an invisible dot ' + JSON.stringify(dot))
+        for (const who of ['first', 'second']) { const r = await page.row(who); assert.deepEqual([r.dots, r.tile.animation], [[], 'none'], what + ': ' + who) }
+      }
+      await expect(0, false, 'nothing')
+      await page.call('hosted', SEAT.signal, { important: false })
+      await expect(1, false, 'signal')
+      await page.call('hosted', SEAT.signal, { important: true })
+      await expect(1, true, 'important')
+      await page.open('hosted')
+      await expect(0, false, 'opened')
+    })
+
+    rowOf(sdk, 'LOOK-LAYOUT-DT-04', scheme, scheme + ': the hosted window\'s header and a quick access window\'s each draw their own agent\'s tile at 18 px, followed live', async (t) => {
+      const page = await lookPage(t, sdk, scheme)
+      const own = { hosted: drawn(LOOK.black), second: preset('fishball', 'coral') }
+      for (const [who, args] of Object.entries(own)) await page.send(who, args)
+      for (const [who, args] of [...Object.entries(own), ['second', preset('wrench', LOOK.white)]]) {
+        await page.open(who)
+        await page.send(who, args)
+        assertTile(await page.header(), args.appearance, SEAT.header, scheme, [scheme, 'header', who, args.appearance.icon].join(' '))
+      }
+    })
+  }
+})

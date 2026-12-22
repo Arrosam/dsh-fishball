@@ -192,3 +192,20 @@ a read failure → 500 `operation-failed`). The routing world's FakeSessions hol
 |---|---|---|
 | RFC-UI01 | DT (route × given id × root state), EP | POST handover of C, R unmanaged → 200, marks [R: B], no mark for C; of G with R managed by A → 409 `conflict`, marks unchanged; POST takeback of C, R managed → 200, no mark; R unmanaged → 409 `not-managed`; the session store unreadable → 500 `operation-failed` for both, marks unchanged |
 | RFC-UI02 | BVA (N = 1, 2, 2000), ST | a stream nobody reads; N changes → a reader that starts then gets ≤ 3 frames, the last the current snapshot (count N); stalled 2000 → draining → each later change one frame = snapshot; a draining reader sees each change in order; stalled 2000 then cancel / abort / close → the stream ends with ≤ 3 frames left; later changes do not throw; read → changes 1, 2 → read → change 3 → drain: the last frame read is the latest snapshot (3) and no frame older than one already read follows it |
+
+## The connected look (appearance.test.mjs, connected-look.test.mjs)
+
+`embed-ui.identity.set({icon, appearance?: {icon, color}})` (docs/design/connected-look; lead, 2026-12-23). Vocabulary, partitions and the tile's
+expected paint are in appearance-support.mjs, the drawings in icon-support.mjs; both are shared with ../wire and ../../ui/tests.
+
+| Id | Technique | Rows |
+|---|---|---|
+| LOOK-EP-01…04 | EP, BVA | the empty state; each icon; each colour key, the lowest and highest hex, hex case kept lowercase; every drawing the whitelist accepts |
+| LOOK-EP-05…10 | EP | unknown icons and colours (case, spaces, hex lengths, CSS, markup, URLs, prototype names, non-strings), wrong shapes, non-objects → `invalid-appearance`; every bad icon → `invalid-icon`; nothing changed, no frame |
+| LOOK-DT-01 | DT (payload × look kind) | only `drawing` goes with geometry, and that uncoloured; only a preset with null or a versioned clear |
+| LOOK-DT-02 | DT (icon × colour) | chosen independently |
+| LOOK-ST-01…03 | ST, the stream watched | presets; a drawing recoloured at its revision, stale, redrawn; icon null re-admits, a versioned clear does not; both maps in one frame, none for a no-op |
+| LOOK-ST-04 | ST | a call without a look (an older Fishball) drops the cached one, also at an equal revision; stale and invalid ones change nothing |
+| LOOK-ST-05, -06 | ST | two principals of one name; offline and the contribution's end |
+| LOOK-UC-01 | UC | through the real contribution service |
+| LOOK-WIRE-* (../wire/connected-look.test.mjs) | UC, ST, EP, BVA | a real DSH with the shipped rows and real MCP clients: the listed schema, every kind of call, state route and stream; disabled, deleted and re-paired entries; two DSHs and a restart |

@@ -226,3 +226,18 @@ the entry (`options.hosted`, `publishHosted`). Ids `HOSTED-PAGE-*`, `HOSTED-SHOW
 | OPEN-WINDOW (open-window-cases.mjs) | DT, EP | Open in new window: present on the hosted row framing a url (loopback en, tunnel zh: label and lang) and on quick access rows (also without credentialless); absent on the admission, the hostname refusal, a child not ready and the hint; a click calls window.open(src, _blank, noopener,noreferrer) once |
 
 Retired: HOSTED-PAGE-LOOPBACK (the browser half has no loopback list since the single sidebar URL); remote-page-cases.mjs (REMOTE-EP-01…05, REMOTE-DT-01, REMOTE-FR-01, REMOTE-ST-01: the removed setting).
+
+## The connected look (look-draw.test.mjs, ../layout/look-layout.test.mjs)
+
+A principal's `appearances` entry as embed-UI draws it (docs/design/connected-look; lead, 2026-12-23): one tile with `data-fishball-agent-look` and
+`data-fishball-agent-accent`, keyed by principal.
+
+| Id | Technique | Rows |
+|---|---|---|
+| LOOK-DRAW-DT-01 | DT (seat × whose look) | hosted row and header; two quick access agents of one name, rows and headers |
+| LOOK-DRAW-DT-02 | DT (look × light) | the tile stays the mark; dot, wag and label as with the fish; only the first quick access row is lit |
+| LOOK-DRAW-EP-01 | EP | nine icons (all different) and eleven colours, live |
+| LOOK-DRAW-ST-01…05 | ST | preset, drawing and an older Fishball's icon; reordered, renamed, moved; the row hidden; no instance (generic fish); offline |
+| LOOK-DRAW-ST-06 | ST (hidden tab, stream dropped × hosted, first, second agent) | the last look stays until the next frame |
+| LOOK-DRAW-EP-02…04 | EP | tampered snapshots: no record → the fish, unknown icon → fishball, unknown colour → magenta, malformed geometry → fishball; prototype-named principal keys; no received text, no error |
+| LOOK-LAYOUT-DT-01…04 | DT, in Chromium over a real DSH, light and dark | sizes (16 / 18 / header 18, glyph ⅔), surface, ink and eye; rest / hover / selected rows and :root as without a look; unread and important; both window headers |
