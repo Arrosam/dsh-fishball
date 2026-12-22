@@ -264,7 +264,7 @@ export function registerRequiredTaskStartCases() {
 
   // ---------------------------------------------------------------- R6: undo
   caseTest(ID, 'R6 DT', 'a refused attach is undone by session_stop then session_release; the error keeps the attach code and names the session', each(async (tool, start) => {
-    for (const code of [TASK_START.refusal.alreadyBound, TASK_START.refusal.taskClosed, 'STEP_NOT_OPEN']) {
+    for (const code of [TASK_START.refusal.unknownTask, TASK_START.refusal.taskClosed, 'STEP_NOT_OPEN']) {
       const w = await world({ port: { attach: { ok: false, code, field: TASK_START.args.taskId } } })
       const result = await start(w, { ...START_ARGS, taskId: 't1' })
       refusalOf(result, code)
@@ -285,13 +285,22 @@ export function registerRequiredTaskStartCases() {
     assert.deepEqual(thrown.link.calls.map((entry) => entry.name), [tool, STOP, RELEASE])
 
     const stopRefused = await world({
-      port: { attach: { ok: false, code: TASK_START.refusal.alreadyBound } },
+      port: { attach: { ok: false, code: TASK_START.refusal.taskClosed } },
       cleanupAnswer: { [STOP]: { ok: false, code: MCP.refusal.operationFailed } },
     })
     const result = await start(stopRefused, { ...START_ARGS, taskId: 't1' })
-    refusalOf(result, TASK_START.refusal.alreadyBound)
+    refusalOf(result, TASK_START.refusal.taskClosed)
     assert.equal(result.sessionId, SESSION)
     assert.deepEqual(stopRefused.link.calls.map((entry) => entry.name), [tool, STOP, RELEASE], 'release is still tried after a failed stop')
+  }))
+
+  // The formal review of 2026-12-22 (P3): the started session already works for another task, so it is not this one's to stop.
+  caseTest(ID, 'R6 EP bound elsewhere', 'an attach refused because the session already belongs to another task is not undone: no stop, no release; the error keeps the code and names the session', each(async (tool, start) => {
+    const w = await world({ port: { attach: { ok: false, code: TASK_START.refusal.alreadyBound, field: 'sessionId' } } })
+    const result = await start(w, { ...START_ARGS, taskId: 't1' })
+    refusalOf(result, TASK_START.refusal.alreadyBound)
+    assert.equal(result.sessionId, SESSION)
+    assert.deepEqual(w.link.calls.map((entry) => entry.name), [tool])
   }))
 
   // ---------------------------------------------------------------- R7: the two policies side by side

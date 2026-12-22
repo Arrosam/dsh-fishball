@@ -88,7 +88,7 @@ export function registerRoleToolsBridgeCases() {
       const args = orderArgs('w-own-1')
       assert.equal((await own.task(raw, { ...args, taskId: 't_fbtest_own', ...step }))?.ok, true, raw)
       assert.deepEqual(own.order.map((e) => [e.at === 'link' ? e.name : e.at, e.args]), [
-        ['workSession', { taskId: 't_fbtest_own', ...step, ...TARGET, sessionId: 'w-own-1' }], [raw, args]], raw + ': asked, then sent without task fields')
+        ['workSession', { taskId: 't_fbtest_own', ...step, ...TARGET, sessionId: 'w-own-1', ...(raw === T.sessionRedirect ? { order: true } : {}) }], [raw, args]], raw + ': asked, then sent without task fields')
       const refusal = { ok: false, code: CODE.notBound, field: 'sessionId' }
       const foreign = await roleWorld({ port: { work: refusal } })
       assert.deepEqual(await foreign.task(raw, { ...orderArgs('w-other-1'), taskId: 't_fbtest_own', ...step }), refusal, raw)

@@ -54,7 +54,7 @@ const RAW = Object.freeze({ start: 'session_start', message: 'session_message', 
 const FOLLOW_UPS = Object.freeze([RAW.message, RAW.read, RAW.stop])
 const WORK_TOOLS = Object.freeze(Object.values(RAW))
 /** lostAnswer: core's code for a call that failed after it was sent (the W02-3 system row's answer lost with the old link). */
-const CODE = Object.freeze({ stale: 'unknown-target', alreadyBound: 'SESSION_ALREADY_BOUND', lostAnswer: 'operation-failed' })
+const CODE = Object.freeze({ stale: 'unknown-target', taskClosed: 'TASK_CLOSED', lostAnswer: 'operation-failed' })
 const W02 = Object.freeze({
   extension: path.join(import.meta.dirname, 'w02', 'world.mjs'),
   overlay: Object.freeze([Object.freeze({ id: 'fishball-taskboard', disabled: true })]),
@@ -275,7 +275,7 @@ test('W02-1 control, epoch unchanged: A starts a worker on X (check, one start, 
   assert.equal(value?.ok, true, 'the message is delivered: ' + json(value))
   assert.deepEqual(since(m).filter((c) => c.name !== K1.TOOL.sessionsList).map((c) => [c.target, c.name, c.args]), [[fake.label, RAW.message, withoutTask(args)]], 'X receives exactly this one request (a membership read is not counted here)')
   log = methodsOf(await portLog())
-  assert.deepEqual(log.map((e) => [e.method, e.args]), [[WW.method.workSession, { taskId: W02.task.A, ...epochOf(view), sessionId: worker }]], 'one query, on X\'s epoch; nothing written')
+  assert.deepEqual(log.map((e) => [e.method, e.args]), [[WW.method.workSession, { taskId: W02.task.A, ...epochOf(view), sessionId: worker, order: true }]], 'one query (an order), on X\'s epoch; nothing written')
   assert.equal((await viewOf(view.targetId)).endpointEpoch, view.endpointEpoch, 'the epoch did not change')
   const bound = (await board()).filter((b) => b.active && b.sessionId === worker)
   assert.deepEqual(bound.map((b) => [b.taskId, b.targetId, b.endpointEpoch]), [[W02.task.A, view.targetId, view.endpointEpoch]], 'the binding keeps the original epoch')
@@ -312,7 +312,7 @@ for (const raw of FOLLOW_UPS) {
     assertStale(valueOf(out, raw), raw)
     assert.deepEqual(since(m), [], 'no request reached any endpoint (old or replacement): ' + json(since(m)))
     const log = methodsOf(await portLog())
-    assert.deepEqual(log.map((e) => [e.method, e.args]), [[WW.method.workSession, { taskId: W02.task.A, ...epochOf(view), sessionId: worker }]], 'the one query was about the old epoch; no attach')
+    assert.deepEqual(log.map((e) => [e.method, e.args]), [[WW.method.workSession, { taskId: W02.task.A, ...epochOf(view), sessionId: worker, ...(raw === RAW.message ? { order: true } : {}) }]], 'the one query was about the old epoch; no attach')
     assert.deepEqual(await board(), boardBefore, 'the board gained no binding')
     assert.equal((await board()).some((b) => b.endpointEpoch === next.endpointEpoch), false, 'no binding on the new epoch')
   })
@@ -389,10 +389,10 @@ test('W02-3 the old endpoint accepted session_start but its answer is delayed; t
 
 // -------------------------------------------------------------------- D: refused attach, late
 
-test('W02-D-02 a refused attach (SESSION_ALREADY_BOUND) held while the target moves to a new endpoint: the answer is the stale unknown-target naming the started sessionId; no undo (no stop, no release) is sent anywhere. Control: the same refusal without an epoch change is undone on the old endpoint (stop, then release)', OPTIONS, async () => {
+test('W02-D-02 a refused attach (TASK_CLOSED) held while the target moves to a new endpoint: the answer is the stale unknown-target naming the started sessionId; no undo (no stop, no release) is sent anywhere. Control: the same refusal without an epoch change is undone on the old endpoint (stop, then release)', OPTIONS, async () => {
   await fresh()
   const { fake: old, view } = await freshTarget('d2-old')
-  const refusal = { ok: false, code: CODE.alreadyBound, field: 'sessionId' }
+  const refusal = { ok: false, code: CODE.taskClosed, field: 'taskId' }
 
   // Control (epoch unchanged): the undo is observable on this endpoint.
   await W.h.call('w02ScriptAttach', { refusals: [refusal] })
@@ -402,7 +402,7 @@ test('W02-D-02 a refused attach (SESSION_ALREADY_BOUND) held while the target mo
   try { await untilWaiting(WW.method.attach) } finally { await release(WW.method.attach) }
   let value = valueOf(await pending, 'control')
   await quiet()
-  assert.equal(value?.code, CODE.alreadyBound, 'control: the attach\'s own code: ' + json(value))
+  assert.equal(value?.code, CODE.taskClosed, 'control: the attach\'s own code: ' + json(value))
   const undone = since(m).filter((c) => [RAW.stop, K1.TOOL.sessionRelease].includes(c.name)).map((c) => [c.target, c.name, c.args?.sessionId])
   assert.deepEqual(undone, [[old.label, RAW.stop, value.sessionId], [old.label, K1.TOOL.sessionRelease, value.sessionId]], 'control: stop then release on the old endpoint')
 

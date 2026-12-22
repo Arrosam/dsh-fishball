@@ -93,7 +93,7 @@ export function registerTaskModelCases() {
       for (const [model, name] of [[REASONING, 'with efforts'], [PLAIN, 'without efforts']]) {
         const page = await open(t, saved(model, 'no-such-effort'), { lang })
         const text = textOf(card(page))
-        assert.equal(text.split('no-such-effort').length - 1, 1, name + ': ' + text)
+        assert.equal(page.phrases(card(page)).filter((phrase) => phrase.includes('no-such-effort')).length, 1, name + ': ' + text)
         assert.match(text, words.error, name)
         assert.doesNotMatch(text, words.fallback, name)
         for (const { name: label } of model.reasoning?.efforts ?? []) assert.equal(marked(page, EFFECTIVE).includes(label), false, name + ', shown in use: ' + marked(page, EFFECTIVE))

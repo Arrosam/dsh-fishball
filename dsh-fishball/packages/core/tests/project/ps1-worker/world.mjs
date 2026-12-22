@@ -50,7 +50,7 @@ export function ops(input) {
     const own = state.work.filter((b) => state.tasks.has(b.taskId) && b.targetId === args?.targetId && b.sessionId === args?.sessionId)
     const newest = (list) => list.sort((x, y) => (y.endedAt ?? Infinity) - (x.endedAt ?? Infinity) || (y.order ?? 0) - (x.order ?? 0))[0]
     const b = newest(own.filter((x) => !x.active && x.endpointEpoch === args.endpointEpoch)) ?? newest(own.filter((x) => x.endpointEpoch !== args.endpointEpoch))
-    return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt ?? null } : null
+    return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId, endedAt: b.endedAt ?? b.attachedAt } : null
   }
   function workAnswer(args) {
     // An order (a message or a redirect) is refused while the task is stopped (contracts TaskWorkTarget.order).
@@ -63,7 +63,7 @@ export function ops(input) {
   }
   function seed(binding) {
     const bindingId = W.bindingPrefix + ++state.bindings
-    state.work.push({ stepId: null, active: true, ...binding, bindingId })
+    state.work.push({ stepId: null, active: true, attachedAt: Date.now(), ...binding, bindingId })
     return bindingId
   }
   const sessionOfProject = (projectId) => state.projects.get(projectId)?.sessionId ?? null

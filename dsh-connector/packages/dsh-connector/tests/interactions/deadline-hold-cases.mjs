@@ -182,13 +182,11 @@ export function registerDeadlineHoldCases(sdk) {
     })
   }
 
-  // RV-C3: any approval intent in the batch keeps the whole batch with the owner.
-  const approval = (name, remember) => { const [q] = CUA.appAccess(name); const { remember: kept, ...intent } = q.intent; return { ...q, intent: remember ? { ...intent, remember: kept } : intent } }
-  const plain = (name) => ({ ...CUA.notice(name)[0], id: 'fbtest-plain' })
+  // RV-C3. DSH itself refuses an approval beside other questions (BAD_INTENT), so a mixed batch cannot be raised here.
+  const approval = (name, remember) => { const [q] = CUA.appAccess(name); const { remember: kept, ...intent } = q.intent; return remember ? { ...q, intent: { ...intent, remember: kept } } : { ...q, options: q.options.slice(0, 2), intent } }
   for (const [label, batch, answers] of [
     ['remember', (name) => [approval(name, true)], CUA.allowAnswer],
     ['no remember', (name) => [approval(name, false)], CUA.allowAnswer],
-    ['the second question of a batch', (name) => [plain(name), approval(name, true)], [{ id: 'fbtest-plain', selected: ['OK'] }, ...CUA.allowAnswer]],
   ]) for (const timeoutMs of [undefined, DEADLINE.longMs]) {
     row(sdk, 'RV-C3-01', `DT (managed, approval intent: ${label}, ${timeoutMs === undefined ? 'blocking' : 'with timeoutMs'})`, 'no event for the principal, not in approvals_list, question_answer by its session refused; the own card shows the questions unchanged, holdTimeout never called; the owner\'s answer is the ask\'s result', async (t) => {
       const { w, p, sid } = await setup(t, M.hold)

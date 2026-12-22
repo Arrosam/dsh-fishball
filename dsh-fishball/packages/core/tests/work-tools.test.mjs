@@ -372,7 +372,7 @@ test('W01-1 A starts a worker on X, messages it (marker), reads it and stops it:
     assert.deepEqual(calls.filter((c) => FOLLOW_UPS.includes(c.name) && c.name !== raw), [], raw + ': no other follow-up sent')
     log = await portLog()
     const asked = log.filter((e) => e.method === WW.method.workSession)
-    assert.deepEqual(asked.map((e) => e.args), [{ taskId: W01.task.A, ...epochOf('x'), sessionId: worker }], raw + ': the board is asked about A\'s worker on X\'s epoch')
+    assert.deepEqual(asked.map((e) => e.args), [{ taskId: W01.task.A, ...epochOf('x'), sessionId: worker, ...(raw === RAW.message ? { order: true } : {}) }], raw + ': the board is asked about A\'s worker on X\'s epoch')
     assert.ok(asked[0].at <= sent[0].at, raw + ': asked before the call')
     if (raw === RAW.read) assert.equal(answer.messages?.[0]?.text, readText(worker), 'read: X\'s answer for that worker')
     if (raw === RAW.stop) assert.equal(answer.stopped, true, 'stop: X\'s answer')
@@ -503,7 +503,7 @@ test('W01-DT-01 workSession cells through core (target x epoch x session x activ
     const where = cell.label + ' ' + raw
     const value = valueOf(result, where)
     const asked = (await portLog()).filter((e) => e.method === WW.method.workSession).map((e) => e.args)
-    assert.deepEqual(asked, [{ taskId: W01.task.A, ...(cell.stepId === undefined ? {} : { stepId: cell.stepId }), ...epochOf(cell.key), sessionId: cell.sessionId }], where + ': what core asks')
+    assert.deepEqual(asked, [{ taskId: W01.task.A, ...(cell.stepId === undefined ? {} : { stepId: cell.stepId }), ...epochOf(cell.key), sessionId: cell.sessionId, ...(raw === RAW.message ? { order: true } : {}) }], where + ': what core asks')
     const sent = calls.filter((c) => c.name === raw)
     if (cell.ok) {
       assert.equal(value?.ok, true, where + ': ' + json(value))
@@ -616,8 +616,8 @@ test('W01-START-DT-01 session_start: a check refusal passes through unchanged wi
   const log = await portLog()
   assert.deepEqual(log.filter((e) => e.method === WW.method.check).map((e) => e.args), [{ taskId: W01.task.A, stepId: W01.step.s1 }])
   assert.deepEqual(log.filter((e) => e.method === WW.method.attach).map((e) => e.args), [{ taskId: W01.task.A, stepId: W01.step.s1, ...epochOf('x'), sessionId: worker }])
-  // A refused attach.
-  const refusal = { ok: false, code: CODE.alreadyBound, field: FIELD.sessionId }
+  // A refused attach (one bound elsewhere is not undone: bridge/required-task-start.mjs R6 EP bound elsewhere).
+  const refusal = { ok: false, code: CODE.taskClosed, field: FIELD.taskId }
   await W.h.call('script', { attach: [refusal] })
   const boardBefore = await board()
   const expectedWorker = W01.target.x + '-worker-' + (W.fakes.x.box.n + 1)

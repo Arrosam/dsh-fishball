@@ -93,6 +93,16 @@ const blockOf = async (task) => {
 }
 const requestOf = async (task, requestId) => (await taskOf(task.id)).exchanges.find((x) => x.id === requestId)
 
+/**
+ * The task waits for something else now, as a task that handled its answer would: this scripted model changes nothing, and
+ * a task that is reminded in vain is reported to its manager, which is another rule than the one tested here.
+ */
+async function waitsNow(task) {
+  const block = { reason: 'fbtest waits', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' } }
+  if (task.stepId) await call(task.session, 'taskboard_step', { taskId: task.id, stepId: task.stepId, action: 'block', block })
+  else await call(task.session, 'taskboard_block_own', { taskId: task.id, block })
+}
+
 /** The answer is settled as the owner's, and the task's session was given its words in one waking message of their own. */
 async function taskHasIt(task, { requestId, card }, words) {
   await when(async () => (await carrying(task.session, words)).length > 0, 'the task gets the owner\'s words')
@@ -125,6 +135,7 @@ for (const [who, isDefault] of [['a Project session', false], ['main, for a Defa
     const words = next('OWNER WORDS')
     await ownerAnswers(asked.card, words)
     await taskHasIt(task, asked, words)
+    await waitsNow(task)
     await nothingNew(watched, before, words, 'after the answer')
   })
 }
@@ -158,9 +169,11 @@ test('B2c other cards stay open in the same deck: the answered question\'s task 
   const words = [next('OWNER WORDS'), next('OWNER WORDS')]
   await ownerAnswers(first.card, words[0])
   await taskHasIt(one, first, words[0])
+  await waitsNow(one)
   assert.deepEqual([await isOpen(second.card), (await requestOf(two, second.requestId)).state, await carrying(two.session, words[0])], [true, 'escalated', []], 'the other one waits')
   await ownerAnswers(second.card, words[1])
   await taskHasIt(two, second, words[1])
+  await waitsNow(two)
   for (const text of words) await nothingNew([project.session, main], before, text, 'both answered')
 })
 
