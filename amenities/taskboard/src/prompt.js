@@ -107,7 +107,7 @@ function renderLiveBoard(board) {
   // Its tasks nobody leads now and why, as a Project sees it on each task of its own view.
   const leadFailures = board.tasks.filter((task) => task.project_id === PROJECT.defaultId).flatMap((task) => {
     const leadFailure = leadFailureOf(board, task)
-    return leadFailure === undefined ? [] : [{ taskId: task.id, ...leadFailure }]
+    return leadFailure === undefined ? [] : [{ taskId: task.id, leadFailure }]
   })
   return watching.length || dependencies.length || feedback.length || openRequests.length || leadFailures.length
     ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, dependencies, feedback, openRequests, ...(leadFailures.length === 0 ? {} : { leadFailures }) }) : MEMO_CONTEXT.absent
