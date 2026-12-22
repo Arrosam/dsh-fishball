@@ -208,9 +208,11 @@ const kebab = (name) => (name.startsWith('--') ? name : name.replace(/[A-Z]/g, (
 /** Initial values of the properties cases read. */
 const INITIAL = Object.freeze({
   'flex-grow': '0', 'flex-shrink': '1', 'flex-basis': 'auto', 'flex-wrap': 'nowrap', 'flex-direction': 'row', order: '0', 'align-self': 'auto', 'justify-content': 'normal',
-  width: 'auto', height: 'auto', 'min-width': 'auto', 'max-width': 'none', 'row-gap': '0', 'column-gap': '0', 'white-space': 'normal', 'overflow-x': 'visible', 'text-overflow': 'clip',
+  width: 'auto', height: 'auto', 'min-width': 'auto', 'max-width': 'none', 'row-gap': '0', 'column-gap': '0', 'white-space': 'normal', 'overflow-x': 'visible', 'overflow-y': 'visible', 'text-overflow': 'clip',
   ...Object.fromEntries(['margin', 'padding'].flatMap((box) => SIDES.map((side) => [box + '-' + side, '0']))),
 })
+/** Of those, the ones a child takes from its parent. */
+const INHERITED = new Set(['white-space'])
 const INLINE_RANK = Number.MAX_SAFE_INTEGER / 4
 const IMPORTANT_RANK = Number.MAX_SAFE_INTEGER / 2
 
@@ -240,5 +242,5 @@ export function cascadeOf(tab, width) {
   }
   const inherited = (node, name) => { for (let at = node; at; at = parents.get(at)) { const hit = own(at).get(name); if (hit) return hit.value } return undefined }
   const substituted = (node, value) => value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g, (all, name, fallback) => inherited(node, name) ?? fallback ?? all)
-  return (node, name) => { const hit = own(node).get(name); return hit ? substituted(node, hit.value) : INITIAL[name] }
+  return (node, name) => { const value = INHERITED.has(name) ? inherited(node, name) : own(node).get(name)?.value; return value === undefined ? INITIAL[name] : substituted(node, value) }
 }

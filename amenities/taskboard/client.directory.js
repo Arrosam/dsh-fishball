@@ -363,7 +363,8 @@ window.__ModuleLoader__.load({
         /**
          * An entry into this board's session (`createArrivals`): back to the root, wherever it was left. Not the owner's
          * move within the board, so it takes no focus (the conversation keeps it), and a board already at its root is
-         * left as it is. The procedure editor alone stays open, over the root: its draft is saved nowhere else.
+         * left as it is. The procedure editor alone stays open, over the root, with its draft; a line half-typed on a
+         * card or header of the place left goes with it, as on any move between places.
          */
         const arrive = () => {
           const name = screen === BOARD.screen.editor ? screen : BOARD.screen.board

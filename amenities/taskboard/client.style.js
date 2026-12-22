@@ -377,6 +377,8 @@ window.__ModuleLoader__.load({
         `.${S.backLabel}{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         // A Project session's root heads its strip with the browsing page's gap, not Home's: the strip keeps its height on the page.
         `.${S.cockpit}:has(>.${S.projectHeader}){gap:8px}`,
+        // Likewise its title stays one line, as the directory's is; the strip under it shows the whole name.
+        `.${S.cockpit}:has(>.${S.projectHeader}) .${S.heading}{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.projectMore}{position:relative;display:inline-flex}`,
         `.${S.projectMenu}{position:absolute;top:100%;inset-inline-end:0;z-index:4;display:grid;gap:2px;min-width:150px;margin:2px 0 0;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.menuItem}{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border:0;border-radius:var(--dsw-radius-xs);background:none;font:inherit;color:var(--dsw-alias-state-error-primary);text-align:start;cursor:pointer}`,
@@ -468,6 +470,8 @@ window.__ModuleLoader__.load({
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
         // Beside a fixed seat a narrow strip leaves the name a few pixels: Back's actions take the row below it.
         `@container (max-width:${BOARD.grid.narrowPx}px){.${S.backActions}{flex:1 0 100%;justify-content:flex-end}}`,
+        // Open keeps its own width there: beside it, every pixel the seat adds is taken from the name.
+        `@container (max-width:${BOARD.grid.narrowPx}px){.${S.projectActions}:not(.${S.backActions})>.${S.sessionSlot}{flex:initial;width:auto;overflow:visible;white-space:normal}}`,
         `@container (max-width:${BOARD.watch.narrowPx}px){.${S.watchFields}{grid-template-columns:1fr}.${S.watchFieldWide}{grid-column:auto}.${S.watchRun}{grid-template-columns:52px 76px minmax(0,1fr)}}`,
       ].join('')
       return { css }

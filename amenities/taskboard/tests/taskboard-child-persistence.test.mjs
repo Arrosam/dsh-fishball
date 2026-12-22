@@ -253,6 +253,29 @@ function slotOf({ css, slot }) {
 function assertFixed(slot, label) {
   assert.ok(PX.test(slot.size) && Number(slot.grow) === 0 && Number(slot.shrink) === 0, label + '\'s slot is not a fixed px length that neither grows nor shrinks: ' + show(slot))
 }
+/** Open Project session as DSH's Button sizes itself: nothing of the board's declares its box. */
+const NATURAL = Object.freeze({
+  'flex-grow': '0', 'flex-shrink': '1', 'flex-basis': 'auto', width: 'auto', 'min-width': 'auto', 'max-width': 'none', height: 'auto', order: '0', 'align-self': 'auto',
+  'overflow-x': 'visible', 'overflow-y': 'visible', 'white-space': 'normal',
+})
+const declared = (css, node, names) => Object.fromEntries(names.map((name) => [name, css(node, name)]))
+/** How a text is laid on its line: ONE_LINE, or PLAIN (it wraps, nothing is cut). */
+const LINE = Object.freeze(['white-space', 'overflow-x', 'text-overflow'])
+const ONE_LINE = Object.freeze({ 'white-space': 'nowrap', 'overflow-x': 'hidden', 'text-overflow': 'ellipsis' })
+const PLAIN = Object.freeze({ 'white-space': 'normal', 'overflow-x': 'visible', 'text-overflow': 'clip' })
+/** The innermost element under `root` (itself included) whose whole text is `text`. */
+const holding = (root, text) => findAll([root], (n) => norm(textOf(n)) === text).at(-1)
+/** The title row's h2 text `name`: how its line is laid, and whether each box up to the row can be narrower than it. */
+function titleLine(s, width, name) {
+  const css = cascadeOf(s.tab, width)
+  const parents = parentsOf(s.tab)
+  const [h2] = findAll(s.tab.tree(), (n) => n.tag === 'h2')
+  const text = holding(h2, name)
+  assert.ok(text, 'the title holds the whole name: ' + show(norm(textOf(h2))))
+  const row = pathUp(parents, h2, s.tab.byAttr(HOME.hook.sticky)[0]).at(-1)
+  const boxes = pathUp(parents, text, row)
+  return { row: css(row, 'flex-wrap'), line: declared(css, text, LINE), canShrink: boxes.every((n) => css(n, 'flex-shrink') !== '0' && (css(n, 'overflow-x') !== 'visible' || Number.parseFloat(css(n, 'min-width')) === 0)) }
+}
 /** The px between the title row and `next` (default: whatever the header draws under it): the header's gap and the boxes' own edges. */
 function titleGap(s, width, next) {
   const css = cascadeOf(s.tab, width)
@@ -809,8 +832,8 @@ export function registerTaskboardChildPersistence() {
   ]
   const [NARROW, WIDE] = [TCP.strip.narrow.at(-1), TCP.strip.wide[0]]
   /** `read(s)` on `own`'s strip with Back, then with Open Project session. */
-  async function withEither(c, own, browseTo, read, lang = 'en') {
-    const s = await scene(c, { onScreen: own.projectSessionId, kept: true, lang })
+  async function withEither(c, own, browseTo, read, more = {}) {
+    const s = await scene(c, { onScreen: own.projectSessionId, kept: true, frame: frameOf(1, more) })
     assert.equal(backs(s.tab).length, 1, 'Back on ' + own.name + '\'s own session')
     const back = read(s)
     await browseTo(s)
@@ -818,7 +841,14 @@ export function registerTaskboardChildPersistence() {
     return { back, open: read(s) }
   }
   for (const [label, own, browseTo] of BOTH) {
-    for (const width of [NARROW, WIDE]) {
+    for (const width of TCP.strip.narrow) {
+      caseTest('TCP-40', label + ', ' + width + ' px', '(corrected: the slot is shared above the breakpoint only) L1/L4 BVA (' + label + ', a ' + width + ' px board): Back keeps its slot of a fixed px length; Open Project session has the size DSH\'s Button gives itself, with nothing declared over it', async (c) => {
+        const { back, open } = await withEither(c, own, browseTo, (s) => { const at = stripAt(s, width); return { slot: slotOf(at), box: declared(at.css, at.slot, Object.keys(NATURAL)), button: declared(at.css, at.button, Object.keys(NATURAL)) } })
+        assertFixed(back.slot, 'Back')
+        assert.deepEqual([open.box, open.button], [NATURAL, NATURAL], 'Open Project session\'s own size')
+      })
+    }
+    for (const width of TCP.strip.wide) {
       caseTest('TCP-40', label + ', ' + width + ' px', 'L1 DT (' + label + ', a ' + width + ' px board): Back and Open Project session each sit in a slot of a fixed px length that neither grows nor shrinks, the same for both', async (c) => {
         const { back, open } = await withEither(c, own, browseTo, (s) => slotOf(stripAt(s, width)))
         assertFixed(back, 'Back')
@@ -860,11 +890,11 @@ export function registerTaskboardChildPersistence() {
       })
     }
   }
-  caseTest('TCP-43', 'one slot for every parent name', 'L1/L2 BVA: the Back slot is the same fixed px length whatever the parent\'s name (' + NAMED.map((n) => n.label).join(', ') + ', and Main session)', async (c) => {
-    const slots = {}
-    for (const named of NAMED) slots[named.label] = slotOf(stripAt(await onNamedKid(c, named), WIDE))
-    slots.main = slotOf(stripAt(await scene(c, { onScreen: notes.projectSessionId, kept: true }), WIDE))
-    for (const [label, slot] of Object.entries(slots)) { assertFixed(slot, 'Back to ' + label); assert.deepEqual(slot, slots.main, label + ': the same slot') }
+  caseTest('TCP-43', 'one slot for every parent name', 'L1/L2 BVA: on a narrow and a wide board the Back slot is the same fixed px length whatever the parent\'s name (' + NAMED.map((n) => n.label).join(', ') + ', and Main session)', async (c) => {
+    const slotsIn = (s) => [NARROW, WIDE].map((width) => slotOf(stripAt(s, width)))
+    const main = slotsIn(await scene(c, { onScreen: notes.projectSessionId, kept: true }))
+    for (const slot of main) assertFixed(slot, 'Back to main')
+    for (const named of NAMED) assert.deepEqual(slotsIn(await onNamedKid(c, named)), main, named.label + ': the same slot as Back to main')
   })
 
   // L3: the gap over the strip, by how the Project page was reached.
@@ -912,6 +942,32 @@ export function registerTaskboardChildPersistence() {
       for (const width of TCP.strip.narrow) assert.deepEqual(at(width), at(WIDE), width + ' px board')
     })
   }
+
+  // The title row by the Project's own name (BVA: the names of L2), its root against the browsing page.
+  for (const [label, name] of Object.entries(TCP.parentNames)) {
+    const own = tbuiProject('p_tcp_titled', name, { parent: release })
+    caseTest('TCP-49', label, 'title row BVA (own name ' + label + '): on the Project\'s own session, as where it is browsed, the title is the whole name on one line cut with an ellipsis, in a row that does not wrap, on a wide and a narrow board; the strip under it shows the whole name uncut', async (c) => {
+      const { back, open } = await withEither(c, own, async (s) => { await visit(s, release.projectSessionId); await browse(s, own) }, (s) => [WIDE, NARROW].map((width) => {
+        const { css, strip } = stripAt(s, width)
+        const inStrip = holding(strip, name)
+        assert.ok(inStrip, 'the strip shows the whole name')
+        assert.deepEqual(declared(css, inStrip, LINE), PLAIN, 'the strip\'s name is not cut')
+        return titleLine(s, width, name)
+      }), { projects: [own] })
+      const oneLine = { row: 'nowrap', line: ONE_LINE, canShrink: true }
+      assert.deepEqual(open, [oneLine, oneLine], 'browsed')
+      assert.deepEqual(back, [oneLine, oneLine], 'on its own session')
+    })
+  }
+  caseTest('TCP-50', 'a root Project', 'title row EP: the session of a root Project with a very long name (no session button in its strip) has the same one-line title', async (c) => {
+    const s = await scene(c, { onScreen: longParent.projectSessionId, kept: true })
+    for (const width of [WIDE, NARROW]) assert.deepEqual(titleLine(s, width, longParent.name), { row: 'nowrap', line: ONE_LINE, canShrink: true }, width + ' px board')
+  })
+  caseTest('TCP-51', 'main\'s Home', 'title row regression: main\'s Home title is not cut: it wraps as before', async (c) => {
+    const s = await scene(c, { onScreen: FIXTURE.manager, kept: true })
+    assert.ok(onHome(s.tab), 'main\'s Home')
+    for (const width of [WIDE, NARROW]) assert.deepEqual(titleLine(s, width, heading(s.tab)).line, PLAIN, width + ' px board')
+  })
 }
 
 registerTaskboardChildPersistence()
