@@ -84,7 +84,8 @@ export function decisionRuleBroken(decision, risk, reason, argumentsStatus, asse
   if (trimmed(reason).length === 0) return REFUSAL.reasonRequired
   if (decision === APPROVAL_DECISION.reject) return undefined
   if ((risk !== RISK.low || riskOf(assessment) !== RISK.low) && decision === APPROVAL_DECISION.grant) return REFUSAL.grantNeedsLowRisk
-  if (argumentsIncomplete(argumentsStatus)) return REFUSAL.argumentsIncomplete
+  // Also a call whose target a mask hides (the owner, 2026-12-24): nobody allows what cannot be shown.
+  if (argumentsIncomplete(argumentsStatus) || assessment.blocked !== undefined) return REFUSAL.argumentsIncomplete
   return undefined
 }
 
@@ -124,7 +125,14 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
       return { mode, ...(host === undefined ? { root: workspaceRoot } : { host }) }
     } catch { return {} }
   }
-  const assessed = (call, session, reason) => assessCall({ ...call, ...placeOf(session), reason })
+  /** The arguments the called tool declares, by DSH's registry for that agent; undefined where it cannot say (a tool called from a program). */
+  const takesOf = (toolName, agent) => {
+    try {
+      const properties = ctx.get(APPROVAL.tools)?.get(toolName, agent)?.parameters?.properties
+      return properties === undefined ? undefined : Object.keys(properties)
+    } catch { return undefined }
+  }
+  const assessed = (call, agent, reason) => assessCall({ ...call, ...placeOf(agent.session), takes: takesOf(call.toolName, agent), reason })
 
   /** The descriptor one offer carries (K1 `descriptor`, timer-free). */
   const descriptorOf = (request, title) => Object.freeze({
@@ -199,7 +207,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     const args = argumentsOf(req.agent.session, req.callId, req.toolName, readLimits().argumentExcerptBytes)
     const call = { sessionId, toolName: req.toolName, callId: req.callId, args }
     // Read anew by every reader of a showing prompt, which has no offer to withdraw when the session's mode changes.
-    call.assess = () => assessed(call, req.agent.session, req.reason)
+    call.assess = () => assessed(call, req.agent, req.reason)
     if (managerOf(sessionId) === undefined) return gate.show(via, call)
     if (argumentsIncomplete(args.status)) {
       if (req.signal?.aborted) return APPROVAL.outcome.cancelled
@@ -245,6 +253,11 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     request.settling = true
     try {
       if (!await routing.settle(request.offerId, principalSettlement(request, decision, risk, reason), { principalKey })) return false
+    } catch (error) {
+      // Still waiting, and passed over by a change of its session meanwhile.
+      request.settling = false
+      reoffer(request.session)
+      throw error
     } finally { request.settling = false }
     if (decision === APPROVAL_DECISION.reject) wording.reject(request.sessionId, request.callId, request.toolName, reason)
     end(request.id, { call: FINAL[decision].call })

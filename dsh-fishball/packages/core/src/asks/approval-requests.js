@@ -68,6 +68,8 @@ const sourceOf = ({ targetId, endpointEpoch }) => ({ targetId, endpointEpoch })
  * @returns the `approvals` port of questions.js, and `inspect`, the high-risk gate's (high-risk.js)
  */
 export function createApprovalRequests({ answers, authorize, ownerOf, targets, callTool, changed, logger }) {
+  /** A read of a DSH that may hang: it fails after `readMs`, so one DSH never holds up the owner's answer. */
+  const readTool = (...call) => Promise.race([callTool(...call), new Promise((_resolve, reject) => { AbortSignal.timeout(APPROVAL_CARD.readMs).addEventListener('abort', reject) })])
   const bindingOf = (request, caller) => ({ targetId: caller?.[C.targetId], endpointEpoch: caller?.[C.endpointEpoch], ...request })
   async function answered(binding) {
     try { await answers.answeredOffer(binding) } catch (error) { logger?.warn(ASK_LOG.answeredFailed, codeOf(error)) }
@@ -78,7 +80,7 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
   /** The rows of the connector's live list a request is in, or undefined when it cannot be read. */
   async function rowsOf(channel, binding) {
     try {
-      const result = await callTool(sourceOf(binding), channel.list, channel.args(binding))
+      const result = await readTool(sourceOf(binding), channel.list, channel.args(binding))
       return result?.ok === true && Array.isArray(result[channel.rows]) ? result[channel.rows].filter(isRecord) : undefined
     } catch { return undefined }
   }
@@ -130,7 +132,7 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
     if (issuer.taskId !== undefined) return offers
     const lists = await Promise.all(targets().map(async (view) => {
       const prompts = (await rowsOf(CHANNEL.prompt, view) ?? []).filter((row) => row.promptId === ref && nonBlank(row.sessionId))
-      const listed = prompts.length > 0 ? [] : (await undecidedOn(view, callTool, EVERY_SESSION, new Set())).filter(({ descriptor }) => descriptor?.offerId === ref)
+      const listed = prompts.length > 0 ? [] : (await undecidedOn(view, readTool, EVERY_SESSION, new Set())).filter(({ descriptor }) => descriptor?.offerId === ref)
       return [...prompts.map((row) => ({ ...sourceOf(view), sessionId: row.sessionId, requestId: ref })),
         ...listed.map(({ sessionId, descriptor }) => ({ ...sourceOf(view), sessionId, requestId: descriptor.approvalId, offerId: ref }))]
     }))
@@ -176,7 +178,13 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
       return found.ok ? found : { ...found, code: HIGH_RISK.unavailableCode[found.reason] ?? MCP.refusal.expired }
     },
 
-    /** Rejects the request with the owner's words. A failure is the caller's to log: nothing can allow the request any more either way. */
+    /** Whether the request is known to wait no longer (read live), or not under this offer: then an unconfirmed rejection needs no word. */
+    async over(approval) {
+      const found = await read(approval)
+      return !found.ok && APPROVAL_CARD.over.includes(found.reason)
+    },
+
+    /** Rejects the request with the owner's words. It throws when the connector did not take it; nothing can allow the request any more either way. */
     async reject(approval, text) {
       const channel = channelOf(approval)
       const reason = [...text].slice(0, APPROVAL_CARD.rejectChars).join('')

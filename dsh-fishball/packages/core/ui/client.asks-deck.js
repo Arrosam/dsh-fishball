@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, viewerOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, sendHeldOf, allowHeldOf, rejectsNow, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, viewerOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, sendHeldOf, rejectsNow, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const MARK = ASKS_UI.choiceMark
       const V = ASKS_UI.viewerScope
       const PHASE = ASKS_UI.inputPhase
@@ -572,9 +572,8 @@ window.__ModuleLoader__.load({
           const chosen = chosenOf(key)
           if (clearsTyping(entry.question, text, chosen, entry.kind) && !confirmed(key, index)) return
           const next = pickChoice(entry.question, text, index, chosen, entry.kind)
-          // The card disables these too; a pick is refused here as well, since Allow is what an approval stands on.
-          const allowHeld = entry.card.approval ? allowHeldOf(entry, state.reviewed) : null
-          if (allowHeld === ASKS_UI.approval.held.ended || (next.fresh && allowHeld !== null)) return
+          // A click meant for the card before this one must not allow this one's request.
+          if (next.fresh && !(front.key === key && performance.now() - front.since >= ASKS_UI.approval.settleMs)) return
           // Kept before the draft changes, so the draft's change already finds it (noteComposer).
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
           if (next.text !== null) writeDraft(draftOf({ text: next.text }))
@@ -582,6 +581,9 @@ window.__ModuleLoader__.load({
           else if (next.mark && !insertMark(next.mark)) store.set({ chosen: state.chosen })
           else if (next.unmark) removeMarks(port.read())
         }
+        /** The card drawn in front and since when; Allow waits for it (`pick`). */
+        let front = {}
+        const fronted = (key) => { front = { key, since: performance.now() } }
         /** Whether an IME composes in DSH's editor: a write there would split or lose the composition. */
         const composing = () => composerCardNear(port.anchor)?.querySelector(DSH.editor)?.hasAttribute(DSH.composing) === true
         /** Writes DSH's draft as `change` makes it (an approval's pick, client.asks-model.js APPROVAL_PICK); false while it cannot. */
@@ -782,7 +784,7 @@ window.__ModuleLoader__.load({
 
         return Object.freeze({
           ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, boundTo, draftSlot, bindComposer,
-          connect, restoreHome, historyHeld, pick, review, unmarkChat, noteComposer, posting, open, close, finish, retry,
+          connect, restoreHome, historyHeld, pick, fronted, review, unmarkChat, noteComposer, posting, open, close, finish, retry,
         })
       }
 
@@ -1470,6 +1472,7 @@ window.__ModuleLoader__.load({
           // The expanded card (expandedKeyOf), never a front of the window's own reckoning.
           const front = shown.find((entry) => entry.key === expandedKeyOf(state))
           const frontKey = front?.key
+          React.useLayoutEffect(() => deck.fronted(frontKey), [frontKey])
           // A closed round, or none named yet, locks only its own issuer's cards (C03): another issuer's card stays answerable.
           const roundLocked = front?.answerable === true && (!front.deckId || state.closedDecks.includes(front.deckId))
           // A Project conversation has no main deckId: only its front card's own issuer round locks it (roundLocked).

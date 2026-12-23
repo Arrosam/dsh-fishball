@@ -40,6 +40,8 @@ export const APPROVAL = Object.freeze({
   waterfall: 'approval/request',
   /** DSH's service that tells the sandbox mode a session's calls run in. */
   sandboxPolicy: 'sandboxPolicy',
+  /** DSH's tool registry: what a tool declares. */
+  tools: 'tools',
   /** DSH's service that tells the other machine a session's calls run on, if any. */
   workingDirectory: 'workingDirectory',
   /** The session events that change what that policy answers: dsh-sandbox-policy's mode and dsh-working-directory's directory. */

@@ -744,7 +744,9 @@ Additive in shape, stricter in rule (the owner's approved plan, docs/design/appr
   `prompts_list` row: `{risk, labels, mode?, requestedMode?, workdir?, fields, blocked?}`. `risk` is `low`, `high` or
   `unknown` (treat it as high); `labels` say what was recognised. `fields` are the call's arguments in parts
   `{text?, mark?}`: `danger` marks the text a risk was found in, `masked` a credential, which has no `text`. `blocked`:
-  `incomplete` (the arguments are not whole) or `hidden` (a mask covers something not known to be a credential).
+  `incomplete` (the arguments are not whole) or `hidden` (a mask may cover what the call runs or acts on). A field with
+  `extra` is an argument the tool is not known to declare: its name is the session's own word.
+- An allow or a grant of a request with `blocked` is refused `arguments-incomplete`, for every agent.
 - The `risk` of `approval_answer` and `prompt_answer` is still required for allow and grant, but only the assessment
   counts: a settlement and the high-risk log line record it, and a grant needs it `low` (`grant-needs-low-risk`).
 - A standing grant covers only a call with complete arguments that is assessed `low`. Grants stored by an earlier version

@@ -36,10 +36,14 @@ export interface FishballQuestion {
 export interface ApprovalCallField {
   readonly name: string
   readonly parts: readonly { readonly text?: string; readonly mark?: 'danger' | 'masked' }[]
+  /** The tool is not known to declare this argument: its name is the session's own word, shown as such. */
+  readonly extra?: true
 }
 
 /** Why an approval card can no longer allow its request; also the `reason` of a send refused for it. */
 export type ApprovalUnavailable = 'request-ended' | 'request-changed' | 'request-moved' | 'request-unreadable'
+  /** A card of its own, read-only: the owner's rejection did not reach the request's DSH, which may still be waiting. */
+  | 'rejection-undelivered'
 
 /**
  * The permission request an approval card is about (src/asks/approval-requests.js), all of it read from the connector that
