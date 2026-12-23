@@ -36,7 +36,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
-import { FACTS, FACT_WORDS, LIGHT, childSentence, STATUS, TREE, ago, defaultProject, forest, node, openTree, pid, rowLabel, sameColour, sid, treePage } from './support/tree-page.mjs'
+import { FACTS, FACT_WORDS, LIGHT, childSentence, STATUS, TREE, ago, defaultProject, forest, hexChannels, node, openTree, pid, rowLabel, sameColour, sid, treePage } from './support/tree-page.mjs'
 
 after(stopFrameEnvironment)
 
@@ -1355,6 +1355,42 @@ const SHAPES = Object.freeze([
   ['answer', 'a diamond', { outer: false, inner: false }, { light: '#FFCD32', dark: '#FFD455' }],
   ['unread', 'a circle', { outer: false, inner: true }, { light: '#006F40', dark: '#4DDF99' }],
 ])
+/** A CSS ink as a computed colour (a probe's own background would be forced with the rest). */
+const inkOf = (hex) => 'rgb(' + hexChannels(hex).join(', ') + ')'
+caseTest('SSL-FORCED-DT-01', 'forced colours', 'under the system\u2019s own colours (forced-colors: active) the failed, waiting and unread marks keep their inks and shapes in the slot, repeated on a folded row and on a rail icon, in the light and dark themes; the replying ring stays visible in the slot and on the icon', async (c) => {
+  const ps = forest([...FACTS.map((f) => node('own' + f)), ...REPEATED.map((f) => node('p' + f, {}, [node('k' + f)]))])
+  const p = await page(c, ps, { activity: quiet(ps) })
+  if (!p) return
+  await feeder(p, VIA.card).set({ ...Object.fromEntries(FACTS.map((f) => ['own' + f, [f]])), ...Object.fromEntries(REPEATED.map((f) => ['k' + f, [f]])) })
+  await p.forcedColors(true)
+  assert.equal(await p.tab.evaluate("matchMedia('(forced-colors: active)').matches"), true, 'precondition: forced colours')
+  /** One mark by its key and place, against the design. */
+  const drawn = async (key, place, [fact, shape, corners, inks]) => {
+    for (const [theme, ink] of Object.entries(inks)) {
+      await p.call('darkTheme', theme === 'dark')
+      const m = await p.mark(pid(key), place)
+      const what = fact + ' ' + (place ?? 'slot') + ' ' + theme
+      assert.ok(m, what + ': drawn')
+      assert.deepEqual({ outer: m.outer, inner: m.inner }, { outer: Array(4).fill(corners.outer), inner: Array(4).fill(corners.inner) }, what + ': ' + shape + ': ' + show(m))
+      assert.ok(sameColour(m.colour, inkOf(ink), 3), what + ': ink ' + m.colour + ', expected ' + ink)
+    }
+  }
+  const ring = async (place) => {
+    for (const dark of [false, true]) {
+      await p.call('darkTheme', dark)
+      const m = await p.mark(pid('ownrunning'), place)
+      assert.ok(m && m.w >= PX.mark - 1 && m.h >= PX.mark - 1 && !m.centre, 'the ring, ' + (place ?? 'slot') + (dark ? ' dark' : ' light') + ': ' + show(m))
+    }
+  }
+  await ring()
+  for (const row of SHAPES) await drawn('own' + row[0], undefined, row)
+  for (const row of SHAPES.filter(([f]) => REPEATED.includes(f))) await drawn('p' + row[0], LIGHT[row[0]], row)
+  await p.toggleSidebar()
+  await ring('badge')
+  for (const row of SHAPES) await drawn('own' + row[0], 'badge', row)
+  for (const row of SHAPES.filter(([f]) => REPEATED.includes(f))) await drawn('p' + row[0], 'badge', row)
+  await noErrors(p)
+})
 for (const [fact, shape, corners, inks] of SHAPES) {
   caseTest('SSL-SHAPE-DT-01', fact, fact + ' is drawn as ' + shape + ' (told apart without its colour), whole and centred inside the 12 px slot, in the design\u2019s ink in the light and dark themes', async (c) => {
     const p = await page(c, forest([node('a')]))

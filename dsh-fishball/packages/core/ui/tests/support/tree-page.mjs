@@ -24,10 +24,13 @@
  *   a collapse / drawer change of the frame remounts them (DSH draws the rail and the column as different trees);
  * - primitives: Button the one <button type=button>; Tooltip its anchor child, cloned as DSH's does, carrying the label
  *   it would show in data-fbtest-tooltip and its hover and focus delays (none given: no attribute); StateDot an aria-hidden span carrying
- *   data-state (and the className it is given).
+ *   data-state (and the className it is given), while ongoing DSH's own loader: its parts, inline sizes and stylesheet
+ *   (dsh-client-ui-primitives StateDot.tsx and .module.css of the current DSH).
  * Pointer 'inside' is a native pointerenter / pointerleave dispatched on ul[role=tree] (the requirement's own
  * definition); keys are trusted DevTools key presses on the focused element; hover is a trusted mouse move.
  */
+import { readFileSync } from 'node:fs'
+import { runtimeFile } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { createReact } from './deck-react.mjs'
 import { nativeDictionary } from './lite-env.mjs'
@@ -198,7 +201,17 @@ function prepareTree(args, spec, createReact) {
     if (!R.React.isValidElement(anchor)) return anchor ?? null
     return R.React.cloneElement(anchor, { [spec.hooks.tip]: disabled ? undefined : typeof label === 'function' ? label() : label, [spec.hooks.tipDelay]: delayMs, [spec.hooks.tipFocusDelay]: focusDelayMs })
   }
-  primitives.StateDot = ({ state, className }) => h('span', { 'data-state': state, 'aria-hidden': 'true', className })
+  const dsh = (name) => spec.stateDot.prefix + name
+  const loader = new CSSStyleSheet()
+  loader.replaceSync(spec.stateDot.css)
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, loader]
+  primitives.StateDot = ({ state, className, size }) => {
+    if (state !== spec.signal.ongoing) return h('span', { 'data-state': state, 'aria-hidden': 'true', className })
+    const edge = size ?? 14
+    const half = (side) => h('span', { className: dsh('spinnerClip'), 'data-side': side }, h('span', { className: dsh('spinnerArc') }))
+    return h('span', { 'data-state': state, 'aria-hidden': 'true', className: [dsh('spinner'), className].filter(Boolean).join(' '), style: { width: edge, height: edge, '--dsh-state-dot-stroke': edge / 12 + 'px', '--dsh-state-dot-inset': edge / 16 + 'px' } },
+      h('span', { className: dsh('spinnerTrack') }), h('span', { className: dsh('spinnerRotor') }, half('left'), half('right')))
+  }
 
   const store = (initial) => {
     let value = initial
@@ -540,13 +553,14 @@ function prepareTree(args, spec, createReact) {
       ul.style.width = 2 * px - inner() + 'px'
       return inner()
     },
-    /** Show only one mark of a row (null: all again), its lane's or the one it repeats for `light`, and answer its box. */
+    /** Show only one mark of a row (null: all again), its lane's, the one it repeats for `light` or a rail icon's ('badge'), and answer its box. */
     isolate(key, light) {
       for (const el of document.querySelectorAll('[data-fbtest-isolated]')) { el.style.visibility = ''; el.removeAttribute('data-fbtest-isolated') }
       if (key === null) return null
       const row = rowOf(key)
-      const lane = one(row, light ? '[' + H.heldLight + '="' + light + '"]' : '[' + H.lane + ']')
+      const lane = one(row, light === 'badge' ? '[' + H.badge + ']' : light ? '[' + H.heldLight + '="' + light + '"]' : '[' + H.lane + ']')
       if (!lane) return null
+      row.scrollIntoView({ block: 'center' })
       const set = (el, value) => { el.style.visibility = value; el.setAttribute('data-fbtest-isolated', '') }
       set(row, 'hidden')
       for (const el of row.querySelectorAll('*')) if (el.style.visibility !== '' || getComputedStyle(el).visibility === 'visible') set(el, 'hidden')
@@ -587,6 +601,11 @@ function prepareTree(args, spec, createReact) {
   }
 }
 
+/** DSH's StateDot stylesheet with its module class names under one prefix, as a bundler would rename them. */
+const STATE_DOT = Object.freeze({
+  prefix: 'fbtest-dsh-',
+  get css() { return readFileSync(runtimeFile('dsh-client-ui-primitives', 'src/client/StateDot.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\.(?=[a-z][A-Za-z]*[\s,:.)[{])/g, '.' + this.prefix) },
+})
 /** LITE's prepareShell: the test React, then prepareTree with `spec`. */
 const shellFor = (spec) => '(() => { const createReact = ' + String(createReact) + '; return (args) => (' + String(prepareTree) + ')(args, ' + JSON.stringify(spec) + ', createReact) })()'
 /** LITE's native dictionaries: empty frame labels, and DSH's workspace words. */
@@ -639,7 +658,7 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
   const live = await liveFrame(t, {
     width, ...(collapsed === undefined ? {} : { collapsed }),
     start: { locale: lang, dicts: DICTS, keepStorage, session: { sessionId: TREE.main } },
-    prepareShell: shellFor({ ...TREE, lookupAtStart: lookup }),
+    prepareShell: shellFor({ ...TREE, stateDot: { prefix: STATE_DOT.prefix, css: STATE_DOT.css }, lookupAtStart: lookup }),
   })
   if (!live) return null
   const call = (name, ...args) => live.tab.evaluate('__tree.' + name + '(' + args.map((a) => JSON.stringify(a) ?? 'undefined').join(',') + ')')
@@ -682,7 +701,9 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async projections(map) { await call('setProjections', map); await handle.tick() },
     refreshes: () => call('refreshes'),
     topics: () => call('topics'),
-    /** A picture of a row's lane mark alone, or of the one it repeats for `light`, read back as MARK_PROBE answers it. */
+    /** The system's own colours (a high-contrast palette) in force or not. */
+    async forcedColors(on) { await live.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: on ? 'active' : 'none' }] }); await handle.tick() },
+    /** A picture of a row's lane mark alone, of the one it repeats for `light` or of a rail icon's ('badge'), read back as MARK_PROBE answers it. */
     async mark(key, light) {
       const lane = await call('isolate', key, light)
       if (lane === null) return null
