@@ -21,7 +21,7 @@ const ASSESSMENTS = Object.freeze([
   ['low, the required members only', LOW, true],
   ['high, every member and every part', {
     risk: 'high', labels: ['recursive-delete', 'credential', 'unknown'], mode: 'workspace-write', requestedMode: 'danger-full-access', workdir: '/work/project', blocked: 'hidden',
-    fields: [{ name: 'command', parts: [{ text: 'tool ' }, { text: 'rm -rf x', mark: 'danger' }, { mark: 'masked' }] }, { name: 'empty', parts: [] }],
+    fields: [{ name: 'command', parts: [{ text: 'tool ' }, { text: 'rm -rf x', mark: 'danger' }, { mark: 'masked' }] }, { name: 'empty', parts: [] }, { name: 'note', parts: [{ text: 'x' }], extra: true }],
   }, true],
   ['unknown, incomplete', { risk: 'unknown', labels: ['unknown'], fields: [], blocked: 'incomplete' }, true],
   ['a risk nobody defined', { ...LOW, risk: 'medium' }, false],
