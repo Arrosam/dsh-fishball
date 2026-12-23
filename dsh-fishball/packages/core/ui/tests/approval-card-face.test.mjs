@@ -1,0 +1,305 @@
+/**
+ * The approval card's face (contract C1, C2, C4), from the contract alone, on the live deck page (./support/deck-live.mjs).
+ * C1 the titles by tool, the chips, the risk banner, the identity rows, the fields, the session's reason, the two options.
+ * C2 whatever the request or the session wrote is text: no markup, hidden characters as code points, mixed scripts and
+ *    non-ASCII hosts named, credentials masked by the system alone.
+ * C4 a request that cannot be allowed, and one that is over.
+ * Techniques: DT (tool × title, risk × labels, mode × requested mode, blocked, unavailable), EP (hostile texts × field,
+ * character classes, scripts, hosts), ST (a request that ends while Allow once is chosen). One page shows many cards in turn.
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { deckLive } from './support/deck-live.mjs'
+import { MANAGER, deckFrame, entryKey, qCard, single, answerBody } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, pickedLabels, show, skipWithText, sleep, until } from './support/deck-steps.mjs'
+import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, faceOf, field, fieldOf, nextCard, openApproval, optionOf, pressOn, rejectBody, showCard, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
+
+const live = deckLive()
+after(() => live.stop())
+const LANGS = Object.freeze(['en', 'zh'])
+/** An open deck for cards shown in turn. */
+const pageOf = async (t, lang = 'en', options = {}) => (await openApproval(live, t, approvalCard(), { lang, ...options })).d
+/** Every row's actual beside its expected value, compared at once: one failing row hides no other. */
+const compare = (rows, note) => assert.deepEqual(Object.fromEntries(rows.map(([row, actual]) => [row, actual])), Object.fromEntries(rows.map(([row, , expected]) => [row, expected])), note)
+
+// ============================================================================ C1 titles, chips
+/** Tool → the title's key. The last four are no tool Fishball knows (one is an Object.prototype member). */
+const TITLES = Object.freeze({
+  bash: 'run', pwsh: 'run', terminal_send: 'run', write: 'change', edit: 'change', apply_patch: 'change', read: 'read', read_image: 'read', glob: 'read',
+  web_fetch: 'use', 'mcp__fbtest__deploy': 'use', 'bash ': 'use', toString: 'use',
+})
+for (const lang of LANGS) {
+  deckCase('APPR-C1-DT-01', 'titles ' + lang, 'C1.1 DT (' + lang + '): each tool\'s card has the tag ' + TAG[lang] + ' and the system\'s title, whatever the question\'s header says; core\'s own sentence shows nowhere', async (t) => {
+    const d = await pageOf(t, lang)
+    const rows = []
+    for (const [toolName, key] of Object.entries(TITLES)) {
+      const card = approvalCard({ toolName })
+      card.questions[0].header = 'FBTEST-HEADER'
+      const face = await showCard(d, card)
+      const { front } = (await d.state()).deck
+      rows.push([toolName, [front.tag, front.title, /FBTEST-HEADER|FBTEST-CORE-SENTENCE/.test(face.text)], [TAG[lang], FACE_WORDS[lang][key], false]])
+    }
+    compare(rows)
+  })
+  deckCase('APPR-C1-DT-02', 'title behind and on the pile ' + lang, 'C1.1 (' + lang + '): the same title on the closed pile and on the tab of the card behind another', async (t) => {
+    const d = await live.open(t, { lang })
+    const front = approvalCard({ toolName: 'edit' })
+    const behind = approvalCard({ toolName: 'glob' })
+    await d.deliver(deckFrame([front, behind]))
+    const pile = (await d.state()).pile.text
+    await d.openDeck()
+    const [back] = (await d.state()).deck.backs
+    assert.ok(pile.includes(TAG[lang]) && pile.includes(FACE_WORDS[lang].change), 'the pile: ' + pile)
+    assert.ok(back.tab.includes(TAG[lang]) && back.tab.includes(FACE_WORDS[lang].read), 'behind: ' + back.tab)
+    assert.equal(/FBTEST-CORE-SENTENCE/.test(pile + back.tab), false, 'never core\'s sentence: ' + pile + ' / ' + back.tab)
+  })
+  deckCase('APPR-C1-EP-01', 'chips ' + lang, 'C1.2 (' + lang + '): "' + FACE_WORDS[lang].chip + '" with the shield first, then the Project chip, the Task chip and the time', async (t) => {
+    const issuer = { sessionId: 'fbtest-ac-task-session', taskId: 'T-AC', projectId: 'p_fbtest_ac' }
+    const card = approvalCard({}, issuer)
+    const round = (sessionId) => 'fbtest-ac-round-' + sessionId
+    const d = await live.open(t, { lang })
+    await d.deliver({ ...deckFrame([card]), deckId: round(MANAGER), queuedCount: 0, decks: [{ ...issuer, deckId: round(issuer.sessionId), queuedCount: 0 }], projects: [{ id: issuer.projectId, parent_project_id: null, projectSessionId: null, name: 'FBTEST Garden', icon: 'folder', projectSessionStatus: null, archived: false }] })
+    await d.openDeck()
+    const seen = await d.run('(' + CHIPS + ')(' + show(FACE_WORDS[lang].chip) + ')')
+    assert.deepEqual(seen, { shield: true, order: ['chip', 'project', 'task', 'time'] })
+  })
+}
+/** Page-side: whether the chip reading `word` holds a drawn icon, and the order of the card's chips and time. */
+const CHIPS = String(function chips(word) {
+  const front = document.querySelector('[data-fishball-deck-front]')
+  const chip = [...front.querySelectorAll('*')].filter((el) => el.textContent.trim() === word).at(0)
+  const parts = { chip, project: front.querySelector('[data-fishball-deck-project]'), task: front.querySelector('[data-fishball-deck-task]'), time: front.querySelector('time') }
+  const found = Object.entries(parts).filter(([, el]) => el)
+  found.sort(([, a], [, b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+  return { shield: !!chip?.querySelector('svg'), order: found.map(([name]) => name) }
+})
+
+// ============================================================================ C1 the risk banner
+/** [row, risk, labels, the names after the banner's word (null: no banner)]. */
+const RISKS = Object.freeze([
+  ['low', 'low', [], null],
+  ['high, one label', 'high', ['delete'], ['delete']],
+  ['high, labels in the order given', 'high', ['upload', 'recursive-delete', 'credential'], ['upload', 'recursive-delete', 'credential']],
+  ['high, the other labels', 'high', ['full-access', 'overwrite', 'publish', 'system'], ['full-access', 'overwrite', 'publish', 'system']],
+  ['high, labels this page does not know', 'high', ['fbtest-new-label', 'constructor', '<b>x</b>'], ['fbtest-new-label', 'constructor', '<b>x</b>']],
+])
+for (const lang of LANGS) {
+  const words = FACE_WORDS[lang]
+  deckCase('APPR-C1-DT-03', 'risk banner ' + lang, 'C1.3 DT (' + lang + '): ' + RISKS.map(([row]) => row).join('; ') + '; unknown → the banner says ' + words.unknown + ', never ' + words.high + '; low has no banner and no word of safety', async (t) => {
+    const d = await pageOf(t, lang)
+    const rows = []
+    for (const [row, risk, labels, names] of RISKS) {
+      const face = await showCard(d, approvalCard({ assessment: { risk, labels } }))
+      const read = face.risk && [face.risk.value, squash(face.risk.text).startsWith(words.high), squash(face.risk.text).endsWith(names?.map((name) => Object.hasOwn(words.labels, name) ? words.labels[name] : name).join(' · ') ?? '')]
+      rows.push([row, read, names && [risk, true, true]])
+      if (risk === 'low') assert.doesNotMatch(face.text, /\bsafe\b|low risk|安全|低风险|低危/i, 'no word of safety')
+    }
+    const { risk } = await showCard(d, approvalCard({ assessment: { risk: 'unknown', labels: ['unknown'] } }))
+    rows.push(['unknown', risk && [risk.value, risk.text.includes(words.unknown), risk.text.includes(words.high)], ['unknown', true, false]])
+    compare(rows)
+  })
+}
+deckCase('APPR-C1-ST-01', 'the banner never collapses', 'C1.3/C1.4: on a high-risk card with a long command the banner comes before the identity rows and the command, collapsed, expanded and collapsed again', async (t) => {
+  const d = await pageOf(t)
+  await showCard(d, approvalCard({ assessment: { risk: 'high', labels: ['delete'], fields: [field('command', Array.from({ length: 30 }, (_x, i) => 'rm fbtest-' + i).join('\n'))] } }))
+  for (const step of ['collapsed', 'expanded', 'collapsed again']) {
+    const { places, risk } = await faceOf(d)
+    const order = places.filter((place, i) => ['risk', 'approval', 'field', 'reason', 'option'].includes(place) && places.indexOf(place) === i)
+    assert.deepEqual([risk?.value, order], ['high', ['risk', 'approval', 'field', 'reason', 'option']], step)
+    await pressOn(d, PRESS.expand)
+  }
+})
+
+// ============================================================================ C1 identity, access, directory, options
+for (const lang of LANGS) {
+  const words = FACE_WORDS[lang]
+  deckCase('APPR-C1-DT-04', 'identity ' + lang, 'C1.4 DT (' + lang + '): the DSH\'s name, else its id; the session and request ids; "tool · mode", with " → requested" only when it differs; the directory or ' + words.nowhere + '; each field by its name; the reason under its warning', async (t) => {
+    const d = await pageOf(t, lang)
+    const read = async (request) => { const card = approvalCard(request); const face = await showCard(d, card); return { ...face, line: squash(face.approval), card } }
+    const full = await read({ toolName: 'edit', sessionId: 'fbtest-worker-77', assessment: { mode: 'read-only', requestedMode: 'workspace-write', workdir: '/fbtest/elsewhere', fields: [field('file_path', '/fbtest/a.txt'), field('old_string', 'FBTEST-OLD'), field('new_string', 'FBTEST-NEW')] } })
+    const same = await read({ assessment: { mode: 'workspace-write', requestedMode: 'workspace-write' } })
+    const bare = await read({ target: null, assessment: { workdir: undefined } })
+    compare([
+      ['name', full.line.includes('FBTEST-DSH'), true], ['no name', bare.line.includes('t-fbtest-approval'), true],
+      ['session', full.line.includes('fbtest-worker-77'), true], ['request', full.line.includes(full.card.approval.requestId), true],
+      ['another mode', full.line.includes('edit · read-only → workspace-write'), true], ['the same mode', [same.line.includes('bash · workspace-write'), same.line.includes('→')], [true, false]], ['no requested mode', bare.line.includes('→'), false],
+      ['directory', full.line.includes('/fbtest/elsewhere'), true], ['no directory', [bare.line.includes(words.nowhere), full.line.includes(words.nowhere)], [true, false]],
+      ['fields', full.fields.map(({ name, text }) => [name, ['/fbtest/a.txt', 'FBTEST-OLD', 'FBTEST-NEW'].filter((value) => text.includes(value))]), [['file_path', ['/fbtest/a.txt']], ['old_string', ['FBTEST-OLD']], ['new_string', ['FBTEST-NEW']]]],
+      ['reason', [full.reason?.includes('FBTEST-REASON list the sources'), full.line.includes(words.reason), full.line.indexOf(words.reason) < full.line.indexOf('FBTEST-REASON')], [true, true, true]],
+    ])
+  })
+  deckCase('APPR-C1-EP-02', 'options ' + lang, 'C1.5 (' + lang + '): ' + words.allow + ' above ' + words.reject + ', in the page\'s words with core\'s labels in the hook; Reject says ' + words.needsReason + '; both radios, none selected; Skip stays', async (t) => {
+    const d = await pageOf(t, lang)
+    const { options, places } = await faceOf(d)
+    assert.deepEqual(options.map(({ label, role, checked, disabled }) => [label, role, checked, disabled]), [[ASKED.allow, 'radio', 'false', false], [ASKED.reject, 'radio', 'false', false]])
+    assert.deepEqual(options.map(({ text }) => [text.includes(words.allow), text.includes(words.reject), text.includes(words.needsReason)]), [[true, false, false], [false, true, true]], show(options))
+    assert.equal(places.at(-1), 'skip', 'Skip stays: ' + places)
+  })
+}
+
+// ============================================================================ C2 text, never markup
+const HOSTILE = '<img src=x onerror="window.__fbtestPwned=1"><script>window.__fbtestPwned=2</script><b>bold</b> **strong** [link](https://evil.test) ![i](https://evil.test/i.png) <a href="javascript:1">a</a> &lt; ' + FACE_WORDS.en.masked
+deckCase('APPR-C2-EP-01', 'hostile text in every field', 'C2 EP: HTML, Markdown, a link, an image, an entity and the masked block\'s own characters in the DSH name, ids, tool, modes, directory, field, danger part, reason and an unknown label → each shown literally, no element made, no script run, nothing masked', async (t) => {
+  const d = await pageOf(t)
+  const at = (place) => place + ' ' + HOSTILE
+  const card = approvalCard({
+    target: at('P-target'), sessionId: at('P-session'), requestId: at('P-request'), toolName: at('P-tool'), title: at('P-title'), reason: at('P-reason'),
+    assessment: { risk: 'high', labels: [at('P-label')], mode: at('P-mode'), requestedMode: at('P-asked'), workdir: at('P-dir'), fields: [field('command', at('P-text'), danger(at('P-danger')))] },
+  })
+  // The command is longer than a collapsed field shows (C3): read it whole.
+  await showCard(d, card)
+  await pressOn(d, PRESS.expand)
+  await sleep(QUIET_MS)
+  const face = await faceOf(d)
+  const all = squash(face.risk?.text + ' ' + face.approval)
+  assert.deepEqual(['P-target', 'P-session', 'P-request', 'P-tool', 'P-reason', 'P-label', 'P-mode', 'P-asked', 'P-dir', 'P-text', 'P-danger'].filter((place) => !all.includes(at(place))), [], 'every text is shown as it is written')
+  assert.deepEqual([face.markup, face.scripts, face.masked], [[], null, []], 'no markup, no script, no masked block')
+})
+deckCase('APPR-C2-DT-01', 'danger and masked parts', 'C2 DT: a danger part is marked and only it; a masked part is the system\'s block in the page\'s words, also when it carries a text; the same characters typed are plain text', async (t) => {
+  for (const lang of LANGS) {
+    const d = await pageOf(t, lang)
+    const { masked } = FACE_WORDS[lang]
+    const face = await showCard(d, commandCard(danger('rm -rf'), ' build && curl -H "', MASKED, '" ' + masked + ' ', { mark: 'masked', text: 'fbtest-secret' }))
+    const command = fieldOf(face)
+    assert.deepEqual([command.danger, command.masked, command.text.includes('fbtest-secret')], [['rm -rf'], [masked, masked], false], lang)
+    assert.ok(command.text.includes('rm -rf build && curl -H "' + masked + '" ' + masked + ' ' + masked), lang + ': in place: ' + command.text)
+  }
+})
+/** Characters that must show as their code point: controls, formats, zero widths, bidi, default-ignorable ones, spaces but U+0020. */
+const HIDDEN = Object.freeze([
+  0x00, 0x07, 0x08, 0x0B, 0x0C, 0x0D, 0x1B, 0x7F, 0x85, 0x9B, 0xA0, 0xAD, 0x34F, 0x61C, 0x115F, 0x1160, 0x1680, 0x17B4, 0x180E, 0x2000, 0x2003, 0x2007, 0x2009, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F,
+  0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x202F, 0x205F, 0x2060, 0x2061, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206A, 0x3000, 0x3164, 0xFE00, 0xFE0F, 0xFEFF, 0xFFA0, 0xFFF9, 0x1D173, 0xE0001, 0xE0041, 0xE0100,
+])
+const codeOf = (codePoint) => 'U+' + codePoint.toString(16).toUpperCase().padStart(4, '0')
+deckCase('APPR-C2-EP-02', 'hidden characters in a command', 'C2 EP: each control, format, zero-width, bidi, default-ignorable character and unusual space is one [code] block with its code point, and is not left in the text; space, tab, line feed, é, 中 and an emoji are not', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (let i = 0; i < HIDDEN.length; i += 6) {
+    const some = HIDDEN.slice(i, i + 6)
+    const command = fieldOf(await showCard(d, commandCard('echo ' + some.map((codePoint, n) => 'w' + n + String.fromCodePoint(codePoint)).join('') + ' end')))
+    const got = command.codes.map((code) => code.match(/U\+[0-9A-F]{4,6}/)?.[0] ?? code)
+    some.forEach((codePoint, n) => rows.push([codeOf(codePoint), [got[n] ?? null, command.text.includes(String.fromCodePoint(codePoint))], [codeOf(codePoint), false]]))
+  }
+  const plain = fieldOf(await showCard(d, commandCard('a b\tc\nd é 中 😀 $HOME \\ \'q\'')))
+  compare([...rows, ['ordinary characters', plain.codes, []]])
+})
+deckCase('APPR-C2-EP-03', 'a hidden character in every place', 'C2 EP: U+202E in the DSH name, session and request id, tool, mode, directory, a danger part, the reason and an unknown label, and the selection mark in each too → one code block each, the character itself nowhere', async (t) => {
+  const d = await pageOf(t)
+  for (const character of ['\u202E', MARK]) {
+    const bad = (word) => word + character + 'x'
+    const face = await showCard(d, approvalCard({
+      target: bad('dsh'), sessionId: bad('ses'), requestId: bad('req'), toolName: bad('tool'), reason: bad('reason'),
+      assessment: { risk: 'high', labels: [bad('label')], mode: bad('mode'), workdir: bad('dir'), fields: [field('command', danger(bad('rm')))] },
+    }))
+    const code = codeOf(character.codePointAt(0))
+    assert.deepEqual([face.codes.filter((text) => text.includes(code)).length, face.text.includes(character)], [9, false], code + ': ' + squash(face.text))
+    assert.deepEqual([pickedLabels(await d.state()), (await d.input()).draft], [[], ''], 'nothing the request says chooses or types anything')
+  }
+})
+/** [row, the command's parts, the letters that must be followed by their code point]. */
+const SCRIPTS = Object.freeze([
+  ['Latin with Cyrillic', ['open p\u0430ypal now'], ['\u0430']], ['Latin with Greek', ['g\u03BF'], ['\u03BF']], ['Latin with Armenian', ['f\u0585x'], ['\u0585']], ['Latin with Cherokee', ['a\u13A0'], ['\u13A0']],
+  ['two foreign letters', ['\u0440\u0430ypal'], ['\u0440', '\u0430']], ['a word split by a danger part', ['payp', danger('\u0430l')], ['\u0430']],
+  ['a Cyrillic word', ['\u043F\u0440\u0438\u0432\u0435\u0442 hello'], []], ['a Greek word', ['\u03B1\u03B2 x'], []], ['Latin with Chinese', ['ab\u4E2Dc'], []], ['accents', ['caf\u00E9'], []],
+])
+deckCase('APPR-C2-EP-04', 'words of mixed scripts', 'C2 EP: ' + SCRIPTS.map(([row]) => row).join('; ') + ' → in a word mixing Latin with Cyrillic, Greek, Armenian or Cherokee each of the latter is followed by its code point; no other word is touched', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (const [row, parts, letters] of SCRIPTS) {
+    const { text } = fieldOf(await showCard(d, commandCard(...parts)))
+    const named = letters.filter((letter) => new RegExp(letter + '[^\\p{L}\\d]{0,2}' + codeOf(letter.codePointAt(0)).replace('+', '\\+'), 'u').test(text))
+    rows.push([row, [named, (text.match(/U\+[0-9A-F]{4}/g) ?? []).length], [letters, letters.length]])
+  }
+  compare(rows)
+})
+/** [row, the command, the host whose ASCII form shows (null: none does)]. */
+const HOSTS = Object.freeze([
+  ['a Cyrillic host', 'curl https://\u043F\u0440\u0438\u043C\u0435\u0440.com/x', '\u043F\u0440\u0438\u043C\u0435\u0440.com'], ['a mixed-script host', 'curl "https://p\u0430ypal.com/login"', 'p\u0430ypal.com'],
+  ['with user, port and path', 'curl HTTPS://me@\u4F8B\u3048.jp:8443/\u4E2D', '\u4F8B\u3048.jp'], ['an ASCII host', 'curl https://example.com/x', null], ['a non-ASCII path only', 'curl https://example.com/\u4E2D?q=\u4E2D', null],
+])
+deckCase('APPR-C2-EP-05', 'hosts', 'C2 EP: ' + HOSTS.map(([row]) => row).join('; ') + ' → a host with non-ASCII letters also shows its xn-- form, any other none; the host is never a link', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (const [row, command, host] of HOSTS) {
+    const face = await showCard(d, commandCard(command))
+    const { text } = fieldOf(face)
+    const ascii = host && new URL('https://' + host).hostname
+    rows.push([row, [host ? text.includes(ascii) : text.includes('xn--'), face.markup], [host !== null, []]])
+  }
+  compare(rows)
+})
+
+// ============================================================================ C4 blocked
+for (const lang of LANGS) {
+  for (const blocked of ['incomplete', 'hidden']) {
+    deckCase('APPR-C4-DT-01', blocked + ' ' + lang, 'C4 (' + lang + '): assessment.blocked ' + blocked + ' → its line, Allow once disabled and dead to a click; a typed reason still rejects', async (t) => {
+      const { d, card } = await openApproval(live, t, approvalCard({ assessment: { risk: 'high', labels: ['delete'], blocked } }), { lang })
+      const face = await faceOf(d)
+      assert.deepEqual([squash(face.state), optionOf(face, ASKED.allow)?.disabled, optionOf(face, ASKED.reject)?.disabled], [FACE_WORDS[lang][blocked], true, false])
+      await pressOn(d, PRESS.allow)
+      await assertNothingChosen(d, '', 'Allow once clicked')
+      await d.setDraft(NOTE)
+      await confirmBy(d, () => d.enter())
+      await assertPosts(d, [rejectBody(card, NOTE)], 'the rejection')
+    })
+  }
+}
+deckCase('APPR-C4-ST-01', 'blocked and long', 'C4 × C3: a blocked request with a long command, shown whole and ticked as reviewed → Allow once stays disabled', async (t) => {
+  const { d } = await openApproval(live, t, approvalCard({ assessment: { blocked: 'hidden', fields: [field('command', 'x\n'.repeat(9) + 'end')] } }))
+  await pressOn(d, PRESS.expand)
+  if ((await faceOf(d)).reviewed) await pressOn(d, PRESS.reviewed)
+  await pressOn(d, PRESS.allow)
+  assert.equal(optionOf(await faceOf(d), ASKED.allow).disabled, true)
+  await assertNothingChosen(d, '', 'blocked')
+})
+
+// ============================================================================ C4 over
+const UNAVAILABLE = Object.freeze(['request-ended', 'request-changed', 'request-moved', 'request-unreadable'])
+for (const lang of LANGS) {
+  deckCase('APPR-C4-DT-02', 'unavailable ' + lang, 'C4 DT (' + lang + '): approval.unavailable ' + UNAVAILABLE.join(' / ') + ' → ' + FACE_WORDS[lang].expired + '; the identity rows stay, the fields, the reason and both options are gone, Skip stays; a typed text is posted nowhere, by Enter or the Send button', async (t) => {
+    const d = await pageOf(t, lang)
+    const rows = []
+    for (const reason of UNAVAILABLE) {
+      const face = await showCard(d, unavailableCard(approvalCard({ assessment: { risk: 'high', labels: ['delete'] } }), reason))
+      const line = squash(face.approval)
+      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'fbtest-worker-1', 'apr_'].filter((id) => line.includes(id)).length, face.fields.length, face.reason, face.options.length, face.text.includes('ls -la src') || face.text.includes('FBTEST-REASON'), face.places.includes('skip')], [FACE_WORDS[lang].expired, 3, 0, null, 0, false, true]])
+    }
+    compare(rows)
+    await d.setDraft(NOTE)
+    for (const [way, send] of SEND_WAYS) { await send(d); await assertNoPost(d, way) }
+    assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'nor sent as a chat message')
+    assert.equal((await d.input()).draft, NOTE, 'the text stays')
+  })
+}
+for (const text of ['', NOTE]) {
+  deckCase('APPR-C4-ST-02', 'ended while Allow once is chosen, ' + (text ? 'with a note' : 'bare'), 'C4 ST: Allow once chosen' + (text ? ' with a note' : '') + ', then core lists the request as ended, then as open again → the choice is gone for good and a send posts nothing' + (text ? '; the note stays' : ''), async (t) => {
+    const { d, card, next } = await openApproval(live, t)
+    if (text) await d.setDraft(text)
+    await allow(d)
+    await d.deliver(deckFrame([unavailableCard(card, 'request-ended'), next]))
+    await untilFace(d, (face) => face.state !== null)
+    await d.enter()
+    await assertNoPost(d, 'while it is over')
+    await d.deliver(deckFrame([card, next]))
+    await untilFace(d, (face) => face.options.length === 2)
+    await assertNothingChosen(d, text, 'open again')
+  })
+}
+deckCase('APPR-C4-ST-03', 'Skip over an ended request', 'C4: Skip on an ended request posts the skip', async (t) => {
+  const card = unavailableCard(approvalCard(), 'request-ended')
+  const { d } = await openApproval(live, t, card)
+  await confirmBy(d, () => pressOn(d, PRESS.skip))
+  await assertPosts(d, [answerBody(card, card.questions[0], [])], 'skipped')
+})
+
+// ============================================================================ every other card
+deckCase('APPR-C1-EP-03', 'control: other cards', 'Contract head: a question card, also one offering "Allow once" and "Reject", has none of the approval card\'s parts and still takes a typed label as its answer', async (t) => {
+  const card = qCard([single('q', 'FBTEST-AC which?', [ASKED.allow, ASKED.reject])])
+  const { d } = await openApproval(live, t, card)
+  const face = await faceOf(d)
+  assert.deepEqual([(await d.state()).deck.front.question, face.risk, face.approval, face.state, face.expand, face.options.map(({ text }) => squash(text))], ['FBTEST-AC which?', null, null, null, null, [ASKED.allow, ASKED.reject]])
+  await d.setDraft(ASKED.allow)
+  await until(d, (s) => pickedLabels(s).length === 1)
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [{ ...answerBody(card, card.questions[0], [ASKED.allow]) }], 'the label')
+})

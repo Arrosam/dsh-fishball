@@ -1,0 +1,116 @@
+/**
+ * The approval card's layout and keyboard (contract C8), from the contract alone, on Chromium's own layout in the live deck
+ * page (./support/deck-live.mjs): nothing wider than the card, long words wrap, one column of options, every control by Tab.
+ * Techniques: EP (light / dark × 740 / 390 px × the card's states), ST (Tab → Show all → checkbox → Allow once → send).
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { deckLive } from './support/deck-live.mjs'
+import { answerBody, entryKey } from './support/deck-cards.mjs'
+import { assertPosts, confirmBy, deckCase, frontKey, pickedLabels, show, until } from './support/deck-steps.mjs'
+import { ASKED, MASKED, NOTE, PRESS, allowBody, approvalCard, danger, faceOf, field, openApproval, pressOn, rejectBody, showCard, unavailableCard, untilFace } from './support/approval-card.mjs'
+
+const live = deckLive()
+after(() => live.stop())
+const PX = 1
+const WIDTHS = Object.freeze([[740, { width: 1200, height: 900 }], [390, { width: 390, height: 844 }]])
+/** A word with no place to break. */
+const word = (n) => 'fbtest'.repeat(Math.ceil(n / 6)).slice(0, n)
+const wide = (more = {}, assessment = {}) => approvalCard({
+  target: word(90), sessionId: word(120), requestId: word(120), toolName: word(80), reason: word(160), ...more,
+  assessment: { risk: 'high', labels: ['full-access', 'recursive-delete', 'credential', word(90)], mode: word(60), requestedMode: word(60), workdir: '/' + word(200), fields: [field('command', word(170)), field(word(80), 'curl ', danger(word(70)), MASKED, word(70))], ...assessment },
+})
+const long = () => wide({}, { fields: [field('command', word(900)), field('patch', Array.from({ length: 12 }, () => word(200)).join('\n'))] })
+/** [row, the card, what is done before it is measured]. */
+const STATES = Object.freeze([
+  ['short', () => wide()], ['long, collapsed', long], ['long, expanded', long, (d) => pressOn(d, PRESS.expand)],
+  ['blocked', () => wide({}, { blocked: 'incomplete' })], ['over', () => unavailableCard(wide(), 'request-ended')],
+])
+/** Page-side: whatever of the front card reaches past its body or hides text sideways, and where the options are. */
+const LAYOUT = String(function layout(px) {
+  const front = document.querySelector('[data-fishball-deck-front]')
+  const area = front.querySelector('[data-fishball-deck-scroll]')
+  const view = area.getBoundingClientRect()
+  const name = (el) => el.tagName + '.' + el.className + [...el.attributes].map((a) => a.name).filter((n) => n.startsWith('data-fishball')).join(' ')
+  // An element nobody can see (a visually hidden input) takes no room.
+  const seen = [...area.querySelectorAll('*')].filter((el) => el.checkVisibility({ checkVisibilityCSS: true }) && el.offsetWidth !== 1 && el.getClientRects().length > 0)
+  const lines = seen.flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === 3 && n.nodeValue.trim()).flatMap((n) => { const range = document.createRange(); range.selectNodeContents(n); return [...range.getClientRects()].map((r) => [el, r]) }))
+  const past = [...seen.map((el) => [el, el.getBoundingClientRect()]), ...lines].filter(([, r]) => r.right > view.right + px || r.left < view.left - px).map(([el]) => name(el))
+  const options = [...front.querySelectorAll('[data-fishball-deck-option]')].map((el) => { const r = el.getBoundingClientRect(); return { label: el.getAttribute('data-fishball-deck-option'), left: Math.round(r.left), width: Math.round(r.width), top: r.top, bottom: r.bottom } })
+  return {
+    past: [...new Set(past)], sideways: [...new Set(seen.filter((el) => el.scrollWidth > el.clientWidth + px && el.clientWidth > 0 && getComputedStyle(el).display !== 'inline').map(name))],
+    area: area.scrollWidth - area.clientWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth, options, text: area.textContent.length,
+  }
+})
+for (const dark of [false, true]) {
+  for (const [width, viewport] of WIDTHS) {
+    deckCase('APPR-C8-EP-01', (dark ? 'dark ' : 'light ') + width + 'px', 'C8 EP: ' + STATES.map(([row]) => row).join('; ') + ', every id, name and path one long word → nothing reaches past the card or scrolls sideways; the options are one column, Allow once above Reject', async (t) => {
+      const { d } = await openApproval(live, t, approvalCard(), { width, viewport, lang: dark ? 'zh' : 'en' })
+      if (dark) { await d.run('document.body.setAttribute("data-ds-dark-theme", ""), true'); await d.settle() }
+      for (const [row, make, act] of STATES) {
+        const card = make()
+        const face = await showCard(d, card)
+        assert.ok(face.approval?.includes(word(120)), row + ': precondition: the approval block is drawn with its long ids')
+        await act?.(d)
+        const { past, sideways, area, page, options } = await d.run('(' + LAYOUT + ')(' + PX + ')')
+        assert.deepEqual({ past, sideways, area: Math.max(area, 0), page: Math.max(page, 0) }, { past: [], sideways: [], area: 0, page: 0 }, row)
+        if (row === 'over') continue
+        const [first, second] = options
+        assert.deepEqual([options.map(({ label }) => label), first.left === second.left && first.width === second.width, first.bottom <= second.top], [[ASKED.allow, ASKED.reject], true, true], row + ': ' + show(options))
+      }
+    })
+  }
+}
+
+// ============================================================================ the keyboard
+const KEY = Object.freeze({
+  Tab: { key: 'Tab', code: 'Tab', keyCode: 9 }, Space: { key: ' ', code: 'Space', keyCode: 32, text: ' ' }, Enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' },
+  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 }, ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+})
+const press = async (d, name) => { await d.tab.press(KEY[name]); await d.settle() }
+/** Whether the focus is on (or, for a hooked label, in) `selector`. */
+const focused = (d, selector) => d.run('!!document.activeElement?.closest(' + show(selector) + ') || !!document.querySelector(' + show(selector) + ')?.contains(document.activeElement)')
+/** Tab from the card's start until `selector` has the focus; an option may be one arrow away from the other (a radio group). */
+async function tabTo(d, selector) {
+  await d.run('(() => { const front = document.querySelector("[data-fishball-deck-front]"); front.tabIndex = -1; front.focus({ preventScroll: true }); front.removeAttribute("tabindex"); return true })()')
+  const group = [PRESS.allow, PRESS.reject]
+  for (let i = 0; i < 30; i++) {
+    if (await focused(d, selector)) return
+    if (group.includes(selector) && await focused(d, group.find((other) => other !== selector))) {
+      await press(d, selector === PRESS.allow ? 'ArrowUp' : 'ArrowDown')
+      if (await focused(d, selector)) return
+    }
+    await press(d, 'Tab')
+  }
+  assert.fail('Tab never reaches ' + selector)
+}
+deckCase('APPR-C8-ST-01', 'to Allow once', 'C8 ST: a long card by keyboard alone: Show all, the checkbox, Allow once, each reached by Tab and worked by a key; aria-checked says so; Enter in the composer → ONE POST', async (t) => {
+  const { d, card } = await openApproval(live, t, approvalCard({ assessment: { fields: [field('command', word(400))] } }))
+  await tabTo(d, PRESS.expand)
+  await press(d, 'Enter')
+  assert.equal((await untilFace(d, (face) => face.expand?.expanded === 'true')).expand.expanded, 'true')
+  await tabTo(d, PRESS.reviewed)
+  await press(d, 'Space')
+  assert.equal((await untilFace(d, (face) => face.reviewed?.checked)).reviewed.checked, true)
+  await tabTo(d, PRESS.allow)
+  await press(d, 'Space')
+  await until(d, (s) => pickedLabels(s).length > 0)
+  assert.deepEqual((await faceOf(d)).options.map(({ role, checked }) => [role, checked]), [['radio', 'true'], ['radio', 'false']])
+  await confirmBy(d, () => d.enter())
+  await assertPosts(d, [allowBody(card)], 'by keyboard')
+})
+deckCase('APPR-C8-ST-02', 'Reject and Skip', 'C8 ST: Reject reached and chosen by keyboard, then sent with a reason; Skip reached and pressed by keyboard', async (t) => {
+  const first = await openApproval(live, t)
+  await tabTo(first.d, PRESS.reject)
+  await press(first.d, 'Space')
+  await until(first.d, (s) => pickedLabels(s).length > 0)
+  assert.deepEqual((await faceOf(first.d)).options.map(({ checked }) => checked), ['false', 'true'])
+  await first.d.setDraft(NOTE)
+  await confirmBy(first.d, () => first.d.enter())
+  await assertPosts(first.d, [rejectBody(first.card, NOTE)], 'Reject')
+  const second = await openApproval(live, t)
+  await tabTo(second.d, PRESS.skip)
+  await confirmBy(second.d, () => press(second.d, 'Enter'))
+  assert.equal(await frontKey(second.d), entryKey(second.next))
+  await assertPosts(second.d, [answerBody(second.card, second.card.questions[0], [])], 'Skip')
+})

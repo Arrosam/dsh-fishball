@@ -233,6 +233,18 @@ export const GESTURE = String(function gesture(seat, selector, type, init) {
   editor.removeEventListener(type, seen)
   return { prevented: event.defaultPrevented, reached }
 })
+/** Page-side: a paste or a drop carrying `flavours` ({type: data}) and maybe a file, on DSH's editor; answers whether it was default-prevented. */
+const TRANSFER = String(function transfer(selector, type, flavours, withFile) {
+  const data = new DataTransfer()
+  for (const [flavour, value] of Object.entries(flavours)) data.setData(flavour, value)
+  if (withFile) data.items.add(new File(['fbtest'], 'fbtest.txt', { type: 'text/plain' }))
+  const init = { bubbles: true, cancelable: true }
+  const event = type === 'paste' ? new ClipboardEvent(type, { ...init, clipboardData: data }) : new DragEvent(type, { ...init, dataTransfer: data })
+  document.querySelector(selector).dispatchEvent(event)
+  return event.defaultPrevented
+})
+/** `type`: 'paste' or 'drop'. The stand-in editor inserts nothing itself: false means DSH's own editor would take it. */
+export const transferTo = (d, type, flavours, withFile = false) => d.run('(' + TRANSFER + ')(' + [HOOK.dshInput, type, flavours, withFile].map(show).join(', ') + ')')
 /** The undo and redo gestures [name, type, init], and a plain key that is neither. */
 export const UNDO = Object.freeze([
   ['Mod+Z', 'keydown', { key: 'z', code: 'KeyZ', mod: true }],
