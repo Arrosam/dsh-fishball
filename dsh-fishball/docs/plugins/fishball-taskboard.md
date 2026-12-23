@@ -223,7 +223,7 @@ pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owne
 | `taskboard_add` | `tasks` (1+ work `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`, or watching `{title, note?, status: "watching", kind: "watching", watch}` with a complete schema:2 `watch`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: scheduled Watch `{ok: false, code: 'scheduled-watch'}`; work card `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); a scheduled Watch edits `title`/`note`/complete schema:2 `watch` through the coordinator (Host prompt/timing edit first); a schema:2 `watch` on a legacy watching card is an explicit conversion; a legacy arm `{hookId, taskId?}` is only for an existing bound legacy task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
 | `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
-| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry answering `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
+| `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session: `create` only, `parent_project_id` required (its own Project or `p_default`), any other action `project-not-allowed` | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}, next?}`; see Projects/Project sessions below |
 | `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
 | `taskboard_memo` | main only: `id?`, `text?`, `delete?`: no `id` adds a memo (`text`); `id` + `text` replaces its text; `id` + `delete: true` deletes it | `{ok, revision, memo}`; a delete answers `{ok, revision, deleted: id}` |
 | `taskboard_attach` | `taskId`, `sessionId`, `target?` (targetId or target name; optional when exactly one target is connected), `expectedVersion?`, `stepId?` | `{ok, revision, bindingId, sessionState, from, to}` |
@@ -364,8 +364,8 @@ Project session's entries refuse a foreign/missing task or Project before side e
 trusted scope inside every write (`task-not-in-project` / `project-not-owned`). Every role's tool
 guard runs inside its own `execute`, so a direct/forced call reaches no close, stop, release,
 managed-session query, board write or wake. A Project session gets its own-Project entries
-(`project-entries.js`, `project-tools.js`) and the refusal-only `taskboard_project` and
-`taskboard_write_watch_hook` entries (`project-not-allowed`); it never gets `taskboard_memo`,
+(`project-entries.js`, `project-tools.js`) a create-only `taskboard_project` for child Projects
+and the refusal-only `taskboard_write_watch_hook` entry (`project-not-allowed`); it never gets `taskboard_memo`,
 `taskboard_project_message`, owner-decision routes or task-session control. A task session gets only
 `TASK_OPERATIONS` when core provides its guarded task setup; main's session never mounts task entries.
 Canonical Project refusal codes are lowercase (`default-project`, `project-not-found`,
@@ -492,7 +492,7 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Read its own card (`taskboard_read_own`) | no | no | yes (B02) |
 | Block its own card (`taskboard_block_own`) | no | no | yes (B03), or on its own open question card (C04) |
 | Create tasks (`taskboard_add`) | Default only (pinned `p_default`) | own Project only | no |
-| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | refusal-only entry: `project-not-allowed` | no tool |
+| Manage a Project (`taskboard_project`) | `create`/`start` only; `rename`/`list`/`delete` refused `project-not-allowed` | `create` only, under its own Project or `p_default`; other actions `project-not-allowed` | no tool |
 | Message a Project session (`taskboard_project_message`) | yes (non-Default Project only) | no | no |
 | Memos (`taskboard_memo`) | yes (main only) | no | no |
 | Procedure library (`taskboard_procedure`) | Default-owned procedures; list Default's available set | own Project's procedures; list own + ancestors + global; foreign/global/ancestor refused `project-not-owned` | no |

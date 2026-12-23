@@ -31,8 +31,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Default-pinned own-Project entries (`taskboard_add`, `taskboard_update`, `taskboard_append`,
   `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`). Main has no
   `taskboard_write_watch_hook` and no owner-decision tool. A non-Default Project session gets the same
-  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus
-  refusal-only `taskboard_project`/`taskboard_write_watch_hook` entries (`project-not-allowed`) and
+  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus a
+  create-only `taskboard_project` for child Projects, the refusal-only `taskboard_write_watch_hook` (`project-not-allowed`) and
   core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
   files (`read`/`read_image`). Task sessions (only when they exist) get only their own-card
   operations: `taskboard_read_own`, `taskboard_block_own`, `taskboard_submit_own`, `taskboard_watch_own`,
