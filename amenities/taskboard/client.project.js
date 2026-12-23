@@ -213,13 +213,15 @@ window.__ModuleLoader__.load({
        * `supersede` is called at each choice here that an earlier pending lookup must not override (Open, Back, Archive, Delete);
        * it takes what drops the header's own lookup, for the board to call once the owner goes elsewhere.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, supersede }) {
+      function ProjectHeader({ t, board, project, page, deletion, visible, rootRef, own = false, parent, toMain, supersede }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
         const iconLabel = projectIconLabel(t, project)
         const [menuOpen, setMenuOpen] = React.useState(false)
         const [archiveOpen, setArchiveOpen] = React.useState(false)
+        // A modal shows nothing on a board out of sight, yet blocks the page.
+        React.useEffect(() => { if (!visible) setArchiveOpen(false) }, [visible])
         const [editingName, setEditingName] = React.useState(false)
         const [nameDraft, setNameDraft] = React.useState('')
         const [briefOpen, setBriefOpen] = React.useState(false)

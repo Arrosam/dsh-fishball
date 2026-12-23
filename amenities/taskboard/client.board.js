@@ -368,9 +368,9 @@ window.__ModuleLoader__.load({
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
-        // This body also stays mounted behind the column's other tabs, where a modal shows nothing yet blocks the page: a deletion
-        // preview, asked for or open, goes once the board is not displayed.
-        React.useLayoutEffect(() => { if (!visible) { places.moves.current += 1; deletion.cancel() } }, [visible])
+        // A deletion preview, asked for or open, goes once its Project's page does: to another place (a live frame can move the board),
+        // or out of sight (this body stays mounted behind the column's other tabs, where a modal shows nothing yet blocks the page).
+        React.useLayoutEffect(() => { places.moves.current += 1; deletion.cancel() }, [visible, here])
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // The procedure screens' location, kept while it is in this board's scope (`inScope`); a deleted Project, or one
         // a live update moved under another root, falls back to the board's root (Home's library on main, the root
@@ -405,7 +405,7 @@ window.__ModuleLoader__.load({
         if (screen === BOARD.screen.editor && draftInScope) {
           const frame = child(BOARD.screen.procedures, [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: () => go(BOARD.screen.procedures, true) }])
           // A finished library write returns to the list with its outcome line.
-          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: () => visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true }) }))
+          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, visible, titleId: id + '-delete-procedure', done: () => visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true }) }))
         }
         // A task's flow shows only while its Project is in this board's scope; otherwise the board place shows, as for a deleted task.
         const flowTask = board.tasks.find((task) => task.id === flowTaskId && inScope(task.project_id))
@@ -524,7 +524,7 @@ window.__ModuleLoader__.load({
           ...frame, title: project.name, ...parentPlace,
           band: h(React.Fragment, null,
             h(ProjectHeader, {
-              key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
+              key: project.id, t, board, project, page, deletion, visible, rootRef: places.scrollport.rootRef,
               own, parent: forest.byId.get(project.parent_project_id), toMain,
               supersede: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
             }),
@@ -534,7 +534,7 @@ window.__ModuleLoader__.load({
         h(FolderRows, { view, children }),
         h(StatusSections, { view, tasks: direct }),
         children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
-        deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
+        deletion.preview?.id === here ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
       /**
