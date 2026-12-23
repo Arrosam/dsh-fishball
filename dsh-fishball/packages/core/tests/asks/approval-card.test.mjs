@@ -427,6 +427,8 @@ for (const [label, rejecting] of [['answers a refusal', async () => ({ ok: false
   const cardId = await w.approve()
   assert.equal((await w.submit([cardOf(cardId, rejected(WHY))])).ok, true)
   for (const when of ['now', 'restarted']) {
+    // SPEC-3 C3: the card that says so appears shortly after; the filing below must not be compared across it.
+    await until(() => undelivered(w).length > 0, WAIT.quietMs * 20, WAIT.pollMs)
     await w.refusedFile(form(), when)
     assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false, when)
     await w.restart()
@@ -575,25 +577,37 @@ row('AC-UPG-ST', 'returned', 'B12: an earlier approval answer DSH gave back → 
 })
 
 // ============================================================================ SPEC-3 C4 the upgrade notice (ST)
+/** Main's session attaches, as at each start of core (main/index.js prepareWake): twice, then `expected` notices are listed and stay so. */
+async function attached(w, expected, note) {
+  w.questions.prepare({ ...w.agent, id: FIXTURE.otherSession, inbox: w.agent.inbox })
+  assert.deepEqual(upgradeNotices(w.questions.list()).length, w.noticed ?? 0, note + ': another session attaches')
+  for (let i = 0; i < 2; i += 1) w.questions.prepare(w.agent)
+  if (expected > 0) await until(() => upgradeNotices(w.questions.list()).length > 0, WAIT.settleMs, WAIT.pollMs)
+  await sleep(WAIT.quietMs * 3)
+  const notices = upgradeNotices(w.questions.list())
+  assert.equal(notices.length, expected, note + ': ' + json(w.questions.list()))
+  w.noticed = expected
+  return notices
+}
 const SETTLED = Object.freeze({ cardId: 'fbtest-old-card', sessionId: FIXTURE.managerSession, settled: true, answeredIds: [OLD.id], skippedIds: [], withdrawnIds: [], approvedIds: [OLD.id], usedApprovalIds: [], approvedRequests: { [OLD.id]: { ...REQUEST } } })
 for (const [label, record] of [['an open approval', oldCard()], ['a settled card with an unused approval', SETTLED]]) row('AC-UPG-NOTICE', label, 'C4: a store of an earlier build with ' + label + ' → exactly one notice card of main, without options; not doubled by a restart; skipped → never again, though the old record stays', async (t) => {
   const w = await upgraded(t, record)
   for (const when of ['upgraded', 'restarted']) {
-    const [card, ...more] = upgradeNotices(w.questions.list())
-    assert.ok(card, when + ': ' + json(w.questions.list()))
-    assert.deepEqual([more, card.sessionId, card.questions.length, card.questions[0].options ?? [], card.approval], [[], FIXTURE.managerSession, 1, [], undefined], when)
+    const [card] = await attached(w, 1, when)
+    assert.deepEqual([card.sessionId, card.questions.length, card.questions[0].options ?? [], card.approval], [FIXTURE.managerSession, 1, [], undefined], when)
     await w.restart()
   }
-  const [card] = upgradeNotices(w.questions.list())
+  const [card] = await attached(w, 1, 'before the skip')
   await w.send([cardOf(card.cardId, wire(card.questions[0].id, []))])
+  w.noticed = 0
   for (const when of ['skipped', 'restarted', 'restarted again']) {
-    assert.deepEqual(upgradeNotices(w.questions.list()), [], when)
+    await attached(w, 0, when)
     await w.restart()
   }
 })
 row('AC-UPG-NOTICE', 'a fresh install', 'C4: a new store, empty, then with this build\'s own cards (ordinary, approval open, allowed, rejected) → no notice at any start', async (t) => {
   const w = await approvalWorld(t)
-  const none = async (when) => { for (const start of [when, when + ', restarted']) { assert.deepEqual(upgradeNotices(w.questions.list()), [], start); await w.restart() } }
+  const none = async (when) => { for (const start of [when, when + ', restarted']) { await attached(w, 0, start); await w.restart() } }
   await none('empty')
   await w.approved(REF.offer)
   await w.send([cardOf(await w.approve(REF.prompt), rejected(WHY))])
