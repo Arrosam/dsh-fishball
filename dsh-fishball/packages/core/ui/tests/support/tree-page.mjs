@@ -25,6 +25,8 @@
 import { until } from 'fishball-test-helpers/wait'
 import { createReact } from './deck-react.mjs'
 import { nativeDictionary } from './lite-env.mjs'
+import { iconProps } from 'fishball-test-helpers/dsh-primitives'
+import { cssModule } from '../package/frame-layout.mjs'
 import { liveFrame } from '../package/narrow-frame.mjs'
 import { FRAME_LAYOUT as L } from '../package/polish-constants.mjs'
 
@@ -61,7 +63,7 @@ export const TREE = Object.freeze({
   service: Object.freeze({ stream: 'fishballPageStream', topic: 'fishball-taskboard', view: 'fishballPageView', status: 'uiSession.sessionStatus' }),
   slots: Object.freeze({ workspaces: 'sidebar.workspaces', footer: 'sidebar.footer.action', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
   frame: Object.freeze({ sidebar: '[data-slot=sidebar]', collapsed: 'data-sidebar-collapsed', drawer: 'data-sidebar-drawer' }),
-  primitives: '@deepseek-ai/dsh-client-ui-primitives',
+  primitives: '@deepseek-ai/dsh-client-ui-primitives', primitivesPackage: 'dsh-client-ui-primitives', icons: Object.freeze(['IconRefreshOutlineRegular']),
   /** Trusted key presses (DevTools Input.dispatchKeyEvent); Enter and Space carry their character. */
   keys: Object.freeze({
     up: Object.freeze({ key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 }), down: Object.freeze({ key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 }),
@@ -144,6 +146,19 @@ function prepareTree(args, spec, createReact) {
   primitives.Button = ({ variant: _variant, size: _size, ...props }) => h('button', { type: 'button', ...props })
   primitives.Tooltip = ({ children }) => (Array.isArray(children) ? children[0] : children) ?? null
   primitives.StateDot = ({ state, className }) => h('span', { 'data-state': state, 'aria-hidden': 'true', className })
+  if (spec.dsh) {
+    // DSH's own Button, StateDot and Retry icon (ui-primitives Button.tsx, StateDot.tsx): their boxes and module sheets,
+    // the sheets in place before the page mounts its own, as in DSH.
+    const { button, dot, icons, sheets } = spec.dsh
+    const names = (...list) => list.filter(Boolean).join(' ')
+    for (const css of sheets) document.head.append(Object.assign(document.createElement('style'), { textContent: css }))
+    primitives.Button = ({ variant = 'ghost', size = 'md', className, ...props }) => h('button', { type: 'button', ...props, className: names(button.button, button[variant], button[size], className) })
+    primitives.StateDot = ({ state, size, className }) => {
+      const edge = size ?? (state === 'ongoing' ? 14 : 10)
+      return h('span', { 'data-state': state, 'aria-hidden': 'true', className: names(state === 'ongoing' ? dot.spinner : dot.dot, className), style: { width: edge, height: edge } })
+    }
+    for (const [name, natural] of Object.entries(icons)) primitives[name] = ({ size }) => h('svg', { width: size ?? natural.width, height: size ?? natural.height, 'aria-hidden': 'true' })
+  }
 
   const store = (initial) => {
     let value = initial
@@ -416,6 +431,11 @@ function prepareTree(args, spec, createReact) {
   }
 }
 
+/** DSH's Button and StateDot class names with their module sheets, and the natural size of the page's Retry icon. */
+function dshPrimitives() {
+  const [button, dot] = ['Button', 'StateDot'].map((name) => cssModule(TREE.primitivesPackage, name))
+  return { button: button.classes, dot: dot.classes, sheets: [button.css, dot.css], icons: Object.fromEntries(TREE.icons.map((name) => { const { width, height } = iconProps(name); return [name, { width, height }] })) }
+}
 /** LITE's prepareShell: the test React, then prepareTree with `spec`. */
 const shellFor = (spec) => '(() => { const createReact = ' + String(createReact) + '; return (args) => (' + String(prepareTree) + ')(args, ' + JSON.stringify(spec) + ', createReact) })()'
 /** LITE's native dictionaries: empty frame labels, and DSH's workspace words. */
@@ -425,13 +445,15 @@ const FRAMES = 'new Promise((resolve) => requestAnimationFrame(() => requestAnim
 /**
  * One live tree page, ready (main known). Options: `width` (viewport), `collapsed` (start in the rail; default as
  * DSH opens at that width), `lang` ('en' | 'zh'), `keepStorage` (a reload of the same origin: storage kept).
+ * `start`: more LITE start options (session, holdSession, commands, faults); `awaitMain` false: a page that need not come
+ * to know main; `dsh`: DSH's own Button, StateDot and Retry icon boxes with their sheets, for measured layout.
  * Null when no Chromium exists.
  */
-export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 'en', keepStorage = false } = {}) {
+export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 'en', keepStorage = false, start = {}, awaitMain = true, dsh = false } = {}) {
   const live = await liveFrame(t, {
     width, ...(collapsed === undefined ? {} : { collapsed }),
-    start: { locale: lang, dicts: DICTS, keepStorage, session: { sessionId: TREE.main } },
-    prepareShell: shellFor(TREE),
+    start: { locale: lang, dicts: DICTS, keepStorage, session: { sessionId: TREE.main }, ...start },
+    prepareShell: shellFor(dsh ? { ...TREE, dsh: dshPrimitives() } : TREE),
   })
   if (!live) return null
   const call = (name, ...args) => live.tab.evaluate('__tree.' + name + '(' + args.map((a) => JSON.stringify(a) ?? 'undefined').join(',') + ')')
@@ -467,7 +489,7 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async toggleSidebar() { await call('toggleSidebar'); await live.settle(); await handle.tick() },
     errors: () => live.tab.evaluate('__lite.log.errors'),
   }
-  const ready = await until(() => call('ready').catch(() => false), TREE.budgetMs)
+  const ready = !awaitMain || await until(() => call('ready').catch(() => false), TREE.budgetMs)
   if (!ready) throw new Error('the page never knew main: ' + JSON.stringify(await call('describe').catch((e) => String(e))))
   return handle
 }
