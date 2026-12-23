@@ -269,9 +269,17 @@ export const batchOf = (result) => jsonOf(result)?.answers
 
 const S = SURFACE.settings
 export const settingsValue = async (w) => (await w.settings())?.value ?? {}
+/** The limits each test already restores: node runs `after` hooks oldest first, so a second hook would put back a changed value. */
+const restored = new WeakMap()
+/** Sets a live limit for the test; at its end the value from before the test's first change comes back. */
 export async function setLimit(t, w, field, value) {
-  const was = (await settingsValue(w))[field]
-  t.after(() => w.call('settingsUpdate', { patch: { [field]: was } }))
+  const fields = restored.get(t) ?? new Set()
+  restored.set(t, fields)
+  if (!fields.has(field)) {
+    const was = (await settingsValue(w))[field]
+    fields.add(field)
+    t.after(() => w.call('settingsUpdate', { patch: { [field]: was } }))
+  }
   const r = await w.call('settingsUpdate', { patch: { [field]: value } })
   assert.equal(r.ok, true, `${field} = ${value}: ${JSON.stringify(r)}`)
 }
