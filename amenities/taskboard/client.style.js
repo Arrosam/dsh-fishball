@@ -38,10 +38,10 @@ window.__ModuleLoader__.load({
       const secondaryVar = cssVar(BOARD.token.secondary)
       const successVar = cssVar(BOARD.token.success)
       const errorVar = cssVar(BOARD.token.error)
-      /** Scheduled Watch chips/card tones: active business, paused warn, stopped success, legacy muted, starting warn, error error. */
+      /** Scheduled Watch chips/card tones: active business, paused warn, stopped success, legacy muted, starting and retired warn, error error. */
       const WATCH_TONE = Object.freeze({
         active: cssVar(BOARD.token.watching), paused: warnVar, stopped: successVar,
-        legacy: cssVar(BOARD.token.tertiary), starting: warnVar, error: errorVar,
+        legacy: cssVar(BOARD.token.tertiary), starting: warnVar, error: errorVar, retired: warnVar,
       })
       /** Each status's colour, for its chip's dot and tint, its counts and numerals and a condensed row's mark. */
       const TONE = Object.freeze({

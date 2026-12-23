@@ -30,9 +30,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
   Default-pinned own-Project entries (`taskboard_add`, `taskboard_update`, `taskboard_append`,
   `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`, `taskboard_task`). Main has no
-  `taskboard_write_watch_hook` and no owner-decision tool. A non-Default Project session gets the same
-  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus
-  refusal-only `taskboard_project`/`taskboard_write_watch_hook` entries (only main creates Projects:
+  owner-decision tool. A non-Default Project session gets the same
+  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus a
+  refusal-only `taskboard_project` entry (only main creates Projects:
   `project-create-main-only`, owner 2026-12-23; otherwise `project-not-allowed`) and
   core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
   files (`read`/`read_image`). Task sessions get only their own-card
@@ -127,6 +127,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   too. A watching task fires and stays `watching` (shown **Fired**) with one `watchNoticeCurrent`
   trigger fact for its task Session; the task's response and single re-arm (new arm id) replace that
   state, and old trigger notices stay obsolete. A dependency on a watching task resolves when it fires.
+  The board runs no scripts: a script watch from an older board is backed up and marked retired, never fired
+  ([Retired script watches](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#retired-script-watches>)).
 - **Caps** (row settings, default 500 each): `maxOpenTasks` open tasks (adding past it is refused
   `limit-reached`); `maxClosedTasks` done/dropped tasks, past which the oldest closed tasks nothing still
   references are removed; `maxWatchHooks` saved watch hooks, past which the oldest hooks no task's watch
@@ -195,7 +197,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/input.js` | the input boundary (refusals, key checks, bounded text, explicit instants, versioned records, action → keys dispatch) |
 | `src/projects.js`, `src/procedures.js` | Projects: names, paths, counts, the deletion scope and its fence; procedures: the library, a task's copy and its hold, the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
-| `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
+| `src/blocks.js`, `src/watches.js`, `src/watch/retirement.js` | block resolution; reusable watch definitions and arms; the upgrade of removed script watches |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
 | `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default on); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |

@@ -28,8 +28,22 @@ released, and update the links to this file.
 - **A command-prefix grant no longer covers a call that asks for `danger-full-access`.** Such a call is always offered
   again, even when its command matches the prefix. An exact grant is unchanged.
 
+- **The task board no longer runs saved Bash scripts to watch for something (script watches, `poll`).** The rest of a task
+  session's own command use is unchanged, and so are scheduled watches, timer, time and task-done triggers.
+  - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
+    (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
+    Use a scheduled watch on a connected source, or a plugin (below), or change those tasks and drop the card.
+  - **A copy of the board from before is kept** as `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak`. It and
+    the old `.fishball-taskboard-watches` folders may hold sensitive content; delete them by hand.
+  - **For plugin authors:** the refusal entry `taskboard_write_watch_hook` and `WATCH_TOOL.writeWatchHook`
+    (`fishball-taskboard/watch`) are gone, and so are the example script and `TASKBOARD_WATCH_STATE_DIR`. Keys starting with
+    `fishball-task-wake:` are now refused by `manager.enqueueWake` and `manager.notify`.
+
 ## Changes
 
+- **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
+  grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
+  never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the

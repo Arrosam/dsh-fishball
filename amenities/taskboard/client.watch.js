@@ -108,10 +108,11 @@ window.__ModuleLoader__.load({
         const model = raw.model === W.models.scheduled ? W.models.scheduled : W.models.legacy
         const instructions = normalizeInstructions(raw.instructions, task)
         if (model === W.models.legacy) {
+          const legacy = legacyOf(task, raw)
           return {
-            model, watchId: text(raw.watchId) || text(raw.id) || null, statusChip: STATUS.legacy, statusReason: null,
+            model, watchId: text(raw.watchId) || text(raw.id) || null, statusChip: legacy.state === HOOK_STATE.retired ? STATUS.retired : STATUS.legacy, statusReason: null,
             cadence: null, lastCheck: null, pending: null, instructions, stopRules: [],
-            sources: normalizeSources(raw.sources, instructions.lookIn.sources), recentChecks: [], legacy: legacyOf(task, raw),
+            sources: normalizeSources(raw.sources, instructions.lookIn.sources), recentChecks: [], legacy,
           }
         }
         const selectedIds = instructions.lookIn.sources
@@ -145,12 +146,14 @@ window.__ModuleLoader__.load({
       const legacyStateLabel = (t, legacy, clock) => {
         if (legacy.state === HOOK_STATE.fired) return t('watchHookState.fired', { time: clock(legacy.firedAt) ?? t('watchNone') })
         if (legacy.state === HOOK_STATE.armed) return t('watchHookState.armed')
+        if (legacy.state === HOOK_STATE.retired) return statusLabel(t, STATUS.retired)
         return t('watchHookState.none')
       }
       function watchLineText(t, watch, clock) {
         if (watch.model === W.models.legacy) {
           const legacy = watch.legacy ?? {}
           const state = legacyStateLabel(t, legacy, clock)
+          if (watch.statusChip === STATUS.retired) return joinText(state, legacy.hookTitle)
           if (!legacy.hookKind) return joinText(legacy.hookTitle ? t('watchOldTrigger') : null, legacy.hookTitle, legacy.hookTitle ? state : t('watchUnarmed'))
           return joinText(t('watchLegacyLine', { kind: hookKindLabel(t, legacy.hookKind), state }), legacy.hookTitle)
         }
@@ -173,6 +176,7 @@ window.__ModuleLoader__.load({
         return Object.values(OUTCOME).includes(check.outcome) ? check.outcome : OUTCOME.none
       }
       function lastCheckText(t, watch, clock) {
+        if (watch.statusChip === STATUS.retired) return t('watchRetiredSub')
         if (watch.model === W.models.legacy) return t('watchLegacyKeep')
         if (!watch.lastCheck) return t('watchNoChecksYet')
         const time = Number.isFinite(watch.lastCheck.at) ? (clock(watch.lastCheck.at) ?? t('watchNone')) : t('watchNone')
@@ -188,6 +192,7 @@ window.__ModuleLoader__.load({
         return lines.length > 0 ? h(React.Fragment, null, lines) : null
       }
       function detailSubtitle(t, watch) {
+        if (watch.statusChip === STATUS.retired) return t('watchRetiredSub')
         if (watch.model === W.models.legacy) return t('watchLegacySubtitle')
         if (watch.statusChip === STATUS.stopped) {
           if (watch.statusReason === W.reasons.dropped) return t('watchDetail.dropped')
@@ -331,7 +336,7 @@ window.__ModuleLoader__.load({
         const trigger = joinText(legacy.hookTitle, kind, legacyStateLabel(t, legacy, view.clock), due) || t('watchUnarmed')
         return h('section', { className: classes(S.watchPanel, S.enter), [HOOK.watchPanel]: task.id, 'aria-label': t('watchLegacyPanelAria') },
           h('div', { className: S.watchPanelTop },
-            h('div', { className: S.grow }, h('h3', { className: S.watchPanelTitle }, task.title), h('p', { className: S.watchPanelSub }, t('watchLegacySubtitle'))),
+            h('div', { className: S.grow }, h('h3', { className: S.watchPanelTitle }, task.title), h('p', { className: S.watchPanelSub }, detailSubtitle(t, watch))),
             h('div', { className: S.watchPanelActions },
               button(quotedLabel(t('watchConvert')), (event) => view.quote(task, event), { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.watchConvert }),
               !view.readOnly ? dropSlot : null)),

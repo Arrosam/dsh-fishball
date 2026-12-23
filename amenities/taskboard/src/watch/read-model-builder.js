@@ -7,6 +7,7 @@ import {
   WATCH_CHECK_OUTCOME, WATCH_READ_MODEL, WATCH_RECENT_CHECKS_LIMIT, WATCH_STATUS_CHIP,
 } from './read-model.js'
 import { WATCH_SCHEMA_VERSION } from './constants.js'
+import { WATCH_STATE } from '../constants/statuses.js'
 import { cadenceLabel } from './cadence.js'
 import { stopRulesView } from './stop.js'
 import { sourceHealthOf, sourceLabelOf } from './validation.js'
@@ -131,7 +132,7 @@ function legacyView(task) {
   return {
     hookTitle: typeof arm?.title === 'string' ? arm.title : '',
     hookKind: typeof arm?.kind === 'string' ? arm.kind : null,
-    state: arm?.state === 'armed' || arm?.state === 'fired' ? arm.state : 'none',
+    state: Object.hasOwn(WATCH_STATE, arm?.state ?? '') ? arm.state : 'none',
     dueAt: Number.isFinite(arm?.dueAt) ? arm.dueAt : null,
     firedAt: Number.isFinite(arm?.firedAt) ? arm.firedAt : null,
   }
@@ -143,16 +144,16 @@ function legacySummary(task) {
   // Legacy engine consumers/tests still read the old arm fields from TaskView; keep them beside the
   // read-model summary for stored schema-less arms only (new scheduled Watches never expose them).
   const armFields = arm === undefined ? {} : {
-    id: arm.id, hookId: arm.hookId, title: arm.title, kind: arm.kind, state: arm.state,
+    id: arm.id, ...(arm.hookId === undefined ? {} : { hookId: arm.hookId }), title: arm.title, kind: arm.kind, state: arm.state,
     ...(arm.dueAt === undefined ? {} : { dueAt: arm.dueAt }), ...(arm.firedAt === undefined ? {} : { firedAt: arm.firedAt }),
     ...(arm.armedAt === undefined ? {} : { armedAt: arm.armedAt }), ...(arm.taskId === undefined ? {} : { taskId: arm.taskId }),
-    ...(arm.evidence === undefined ? {} : { evidence: arm.evidence }),
+    ...(arm.evidence === undefined ? {} : { evidence: arm.evidence }), ...(arm.retiredAt === undefined ? {} : { retiredAt: arm.retiredAt }),
   }
   return {
     ...armFields,
     model: WATCH_READ_MODEL.models.legacy,
     watchId: task?.watch?.id ?? null,
-    statusChip: WATCH_STATUS_CHIP.legacy,
+    statusChip: arm?.state === WATCH_STATE.retired ? WATCH_STATUS_CHIP.retired : WATCH_STATUS_CHIP.legacy,
     statusReason: null,
     cadence: null,
     lastCheck: null,

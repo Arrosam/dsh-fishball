@@ -23,6 +23,7 @@ import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completio
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, reminderJudged, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
+import { retiredNoticeCurrent } from './watch/retirement.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -652,6 +653,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
     if (ref.exchangeId) return exchangeCurrent(task, ref.exchangeId, ref.projectId !== undefined) ? { ref, task, ready: open } : undefined
     // A fire addressed to the manager tells it to start the task's session: over once the task has one, which hears of the fire itself.
     if (ref.watchId && (!watchNoticeCurrent(ref, task) || (ref.projectId !== undefined && hasTaskSession(task)))) return undefined
+    if (ref.retiredArmId && !retiredNoticeCurrent(doc, task, ref)) return undefined
     if (!ref.units) return { ref, ready: open && !holds.has(ref.stepId) }
     const units = []
     let valid = false

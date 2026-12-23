@@ -6,7 +6,6 @@ export const TOOL = Object.freeze({
   read: 'taskboard_read',
   add: 'taskboard_add',
   update: 'taskboard_update',
-  writeWatchHook: 'taskboard_write_watch_hook',
   memo: 'taskboard_memo',
   project: 'taskboard_project',
   /** The manager's tool for one task's own Session (start, message, answer, escalate, stop, resume; project-entries.js). */

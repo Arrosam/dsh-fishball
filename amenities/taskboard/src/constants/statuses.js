@@ -41,8 +41,11 @@ export const isClosed = (task) => CLOSED_STATUSES.includes(task.status)
 /** An attached session's observed state (sessions.js); never a task status. */
 export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiting', idle: 'idle', unknown: 'unknown' })
 
-/** A watching task's arm: armed (quiet) or fired (wakes Fishball until it re-arms or drops the task). */
-export const WATCH_STATE = Object.freeze({ armed: 'armed', fired: 'fired' })
+/**
+ * A watching task's arm: armed (quiet), fired (wakes Fishball until it re-arms or drops the task), or retired: a script
+ * arm that had not matched when script watches were removed (watch/retirement.js). A retired one is only shown.
+ */
+export const WATCH_STATE = Object.freeze({ armed: 'armed', fired: 'fired', retired: 'retired' })
 
 export const TASK_DEFAULTS = Object.freeze({ note: '' })
 
