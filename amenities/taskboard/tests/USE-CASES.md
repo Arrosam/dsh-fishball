@@ -311,7 +311,7 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-ST-04, ST-09 | suggestions-state | ST | archiving the last open Project empties the board, by route or in DSH's list, read or unread; archived content is never sent; restoring aborts |
 | TBNS-EP-01 | suggestions-state | EP | the source is {kind, id, project} for a task and a Project, {kind, id} for a memo, from the record, never from the model; no `name` |
 | TBNS-G-EP-01, EP-02 | suggestions-guide | EP | main's guide has the quoted next step's bullet word for word, right before the unchanged quoted task's, task sessions on and off, empty and full board; Project and task sessions do not |
-| TBNS-G-UC-01 | suggestions-guide | UC | the JSON the bullet shows has the keys and order a press quotes for a task source |
+| TBNS-G-UC-01 | suggestions-guide | UC | en, zh: the source line the bullet shows, filled in, is what a press quotes for a task and a memo |
 | TBNS-G-ST-01 | suggestions-guide | ST | in a real DSH the guide and the start of main's request stay byte-identical after a suggestion and its quote |
 | TBNS-DT-03, ST-05 | suggestions-state | DT, ST | a source edited, deleted, renamed, dropped or archived after / before the answer lands is withdrawn; none left reads none |
 | TBNS-DT-04, EP-02 | suggestions-state | DT | not-manager (409) for any session but main; 503 without a core |
@@ -319,7 +319,8 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-RS-01..03 | suggestions-restart | ST | a waiting round asks once after a restart (DSH's default model while main has no Agent); one in flight reads failed; ready, failed and none are kept |
 | TBNS-ST-06, ST-07 | suggestions-restart | ST | a board saved without the record, empty and open; a failing write sends no request |
 | TBNS-DT-05 | suggestions-model | DT | no done task and no memo: none without a request; one memo is enough |
-| TBNS-ST-08 | suggestions-model | ST | the language: latest page, else DSH's setting, else English |
+| TBNS-ST-08 | suggestions-model | ST | each title in its own source's language, one language named only for a source without any: latest page, else DSH's setting, else English; a switch asks nothing and changes no title |
+| TBNS-EP-17 | suggestions-model | EP | en, zh page: a Chinese task, an English memo and a Chinese Project are sent in their own words; titles in both languages come back unchanged, one request |
 | TBNS-UC-02, EP-03 | suggestions-model | UC, EP | the request's shape, sources and order; hostile text stays data |
 | TBNS-BVA-02 | suggestions-model | BVA | exactly 4096 bytes / one more / one huge memo: whole sources only |
 | TBNS-DT-06, EP-04 | suggestions-model | DT, EP | main's current route; anthropic none, unlisted or unknown failed, without a request; an error and a rate limit failed after one |
@@ -327,8 +328,9 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-EP-05, EP-06 | suggestions-model | EP, BVA | items kept or dropped (1 / 120 / 121 code points, …); the JSON structure and its fence |
 | TBNS-V-EP-01, UC-01, UC-02 | suggestions-view | EP, UC | the section's texts and place, the suggestion buttons (en, zh), the read |
 | TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
-| TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once, for each kind of source (no `name`); not verified, refused or overtaken by work: nothing inserted |
+| TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once as two plain lines, for each kind of source; not verified, refused or overtaken by work: nothing inserted |
 | TBNS-V-EP-04 | suggestions-view | EP | C: the accessible name says the source and what a press does (en, zh); drawn stay source, title, icon |
+| TBNS-V-EP-05 | suggestions-view | EP, BVA | quotes, braces, HTML, Markdown, a forged source line, line breaks in a name, 120 code points: always two lines, the step's words exactly, the board's own id last |
 | TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
 | TBNS-EP-07, EP-10 | suggestions-answer | EP | R1: 128 KiB of blanks behind a fence, backticks or one character: failed, the thread held < 500 ms (in a worker the test can stop; one in a real DSH) |
 | TBNS-BVA-04 | suggestions-answer | BVA | R1: a valid answer of 16384 UTF-16 units is used, one of 16385 failed (blanks, a dropped item, three-byte characters) |

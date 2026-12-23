@@ -18,6 +18,8 @@ import {
 const world = sharedWorld('tb-suggest-model', SUG_WORLD)
 const { phase: PHASE, source: SOURCE } = SUG
 const ofType = (call, type) => sourcesOf(call).filter((s) => s.type === type)
+/** The rule a title's language follows (the owner, 2026-12-23). */
+const OWN_LANGUAGE = 'in the language of its own source\'s words (a task\'s title, a memo\'s text, a project\'s name), never translated'
 const only = (calls) => { assert.equal(calls.length, 1, 'exactly one request'); return calls[0] }
 
 suggestRow(world, 'TBNS-DT-05', 'evidence', 'SUG 7: an emptied board with neither a visible done task nor a memo (a dropped one and the Projects are no evidence) reads none without a request; one memo is enough for a request', async (tb) => {
@@ -28,12 +30,12 @@ suggestRow(world, 'TBNS-DT-05', 'evidence', 'SUG 7: an emptied board with neithe
   const { calls } = await round(tb, answerOf(), { status: STATUS.dropped })
   assert.deepEqual([ofType(only(calls), SOURCE.memo).map((s) => s.text), ofType(calls[0], SOURCE.task)], [[text], []])
 })
-suggestRow(world, 'TBNS-ST-08', 'language', 'the system text asks for the language of the latest page read, before any page for DSH\'s own language setting, and without one for English; a language switch asks nothing', async (tb) => {
+suggestRow(world, 'TBNS-ST-08', 'language', 'the system text asks for each title in the language of its own source, never translated, and names one language, for a source whose words show none: that of the latest page read, before any page DSH\'s own language setting, and without one English; a language switch asks nothing and leaves the suggestions as they are', async (tb) => {
   const asks = async (label, language) => {
     const { calls, from } = await round(tb, oneOf('fbtest language'), { label })
     const { system } = only(calls)
     const other = Object.values(SUG.language).find((l) => l !== language)
-    assert.deepEqual([system.includes(language), system.includes(other)], [true, false], label + ': ' + system)
+    assert.deepEqual([system.includes(OWN_LANGUAGE), system.includes('use ' + language + ' only when those words show no language'), system.includes(other)], [true, true, false], label + ': ' + system)
     return from
   }
   await asks('no page, no setting', SUG.language.en)
@@ -44,8 +46,26 @@ suggestRow(world, 'TBNS-ST-08', 'language', 'the system text asks for the langua
     const from = await asks('page en over setting zh', SUG.language.en)
     await shown(tb, { lang: 'zh' })
     await stillCalls(tb, from, 1, 'the switch asks nothing')
+    for (const lang of ['zh', 'en', 'zh']) assert.deepEqual(titlesOf(await shown(tb, { lang })), ['fbtest language'], 'page ' + lang)
+    await stillCalls(tb, from, 1, 'nor does reading them in either language')
     await asks('page zh', SUG.language.zh)
   } finally { await tb.call('dshLanguage', { preference: null }) }
+})
+suggestRow(world, 'TBNS-EP-17', 'mixed languages', 'a Chinese task, an English memo and a Chinese Project reach the model in their own words, whatever the page shows; titles in either language come back as the model wrote them, on a page of the other language too, from one request', async (tb) => {
+  const project = await createSettledProject(tb, FIXTURE.name('春季选题'))
+  const text = FIXTURE.title('ask the printer about paper')
+  await memo(tb, text)
+  for (const [page, other] of [['en', 'zh'], ['zh', 'en']]) {
+    await shown(tb, { lang: page })
+    const titles = ['为另外两个选题写大纲', 'Compare two paper samples']
+    const { calls, from, task } = await round(tb, (closed) => answerOf(pickOf(titles[0], taskSlot(closed)), pickOf(titles[1], slot(SOURCE.memo, text))), { label: '写好春日徒步的大纲 ' + page })
+    const call = only(calls)
+    assert.ok(task.title.includes('写好春日徒步的大纲') && call.user.includes(task.title), 'the task\'s own words: ' + call.user)
+    assert.deepEqual([ofType(call, SOURCE.memo)[0].text, ofType(call, SOURCE.project).some((s) => s.path === project.name)], [text, true])
+    for (const lang of [page, other, page]) assert.deepEqual(titlesOf(await shown(tb, { lang })), titles, 'page ' + lang)
+    await stillCalls(tb, from, 1, 'one request')
+  }
+  assert.equal((await archiveRoute(tb, { projectId: project.id })).status, 200)
 })
 suggestRow(world, 'TBNS-UC-02', 'the request', 'SUG 7: one session-less request with no tools, one user message of one JSON text {sources}: the ' + SUG.maxTasks + ' latest done tasks newest first {id, type, title, project}, the ' + SUG.maxMemos + ' latest memos {id, type, text}, the visible Projects {id, type, path}, ids unique, within ' + SUG.maxBytes + ' bytes; no older or dropped task, note, older memo or archived Project; the system text calls the data untrusted', async (tb) => {
   const parent = await createSettledProject(tb, FIXTURE.name('next root'))
