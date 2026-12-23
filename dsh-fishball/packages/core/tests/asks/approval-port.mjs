@@ -24,7 +24,13 @@ export const CARD = Object.freeze({
     used: 'user-approval-used', otherRequest: 'user-approval-other-request', project: 'user-approval-project-card', outdated: 'user-approval-outdated',
   }),
   grantNeedsLow: 'grant-needs-low-risk',
+  /** SPEC-3 C3, C4: a rejection the connector did not get, and the one upgrade notice in either language. */
+  undelivered: 'rejection-undelivered',
+  upgradeNotice: /旧批准与自动放行规则已停用|Previous approvals and automatic rules are disabled/,
 })
+/** The upgrade notices among listed `cards`, and the other cards. */
+export const upgradeNotices = (cards) => cards.filter(({ questions }) => questions.some(({ question, notice }) => notice === true && CARD.upgradeNotice.test(question)))
+export const besidesUpgrade = (cards) => { const notices = upgradeNotices(cards); return cards.filter((card) => !notices.includes(card)) }
 /** The options every approval card has, in order (B4). */
 export const OPTIONS = Object.freeze([Object.freeze({ label: CARD.allow, approve: true }), Object.freeze({ label: CARD.reject, needsNote: true })])
 

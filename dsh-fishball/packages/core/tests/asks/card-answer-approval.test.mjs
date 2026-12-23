@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto'
 import { WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { FIXTURE, ROUTE } from './constants.mjs'
 import { json, request, routesFor, row, sendAnswers } from './world.mjs'
-import { CARD, REF, approvalWorld, requestOf } from './approval-port.mjs'
+import { CARD, REF, approvalWorld, besidesUpgrade, requestOf } from './approval-port.mjs'
 import { cardOf, projectedCard, wire } from './composer.mjs'
 
 /** Test data and the requirements' words. */
@@ -207,9 +207,9 @@ for (const [shape, options, custom] of [
     const question = approval(options)
     const cardId = 'fbtest-click-old-card'
     await queuedByEarlierBuild(w, cardId, question, wire(question.id, [L.approve], custom))
-    assert.deepEqual(w.questions.list(), [])
+    assert.deepEqual(besidesUpgrade(w.questions.list()), [])
     await w.delivered()
-    assert.deepEqual(w.questions.list(), [])
+    assert.deepEqual(besidesUpgrade(w.questions.list()), [])
     await w.notApproved(cardId, shape)
   })
 }

@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { AGENT, FIXTURE } from './constants.mjs'
 import { FakeManager, json, row, worldFor } from './world.mjs'
+import { besidesUpgrade } from './approval-port.mjs'
 import { wire } from './composer.mjs'
 
 /** Test data, and that build's message (its source, its readable line and its envelope). */
@@ -61,7 +62,7 @@ async function reconciled(t, question, answer, form, { admitted = true } = {}) {
 /** Nothing of the card is shown, given back, still queued or approved. */
 async function assertNothing(x, note) {
   const after = x.record()
-  assert.deepEqual([after.outbox ?? [], after.approvedIds ?? [], x.w.questions.list()], [[], [], []], note + ': ' + json(after))
+  assert.deepEqual([after.outbox ?? [], after.approvedIds ?? [], besidesUpgrade(x.w.questions.list())], [[], [], []], note + ': ' + json(after))
   const used = await x.use()
   assert.equal(used.ok, false, note + ': ' + json(used))
 }

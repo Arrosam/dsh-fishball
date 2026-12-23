@@ -51,8 +51,8 @@ export async function notFiled(w, asker, { ref }, note) {
   assert.equal(out.threw, true, note + ': the call throws: ' + json(out))
   assert.deepEqual(await cards(), before, note + ': no card')
 }
-/** The owner's one answer to a card of `asker` through the real route; answers {status, json}. */
-export const post = (w, { sessionId }, cardId, answer) => answerRoute(w.h, { sessionId, cardId, answers: [answer], asSent: true })
+/** The owner's one answer to a card of `asker` through the real route; answers {status, json}. `more`: answerRoute's (close). */
+export const post = (w, { sessionId }, cardId, answer, more) => answerRoute(w.h, { sessionId, cardId, answers: [answer], asSent: true, ...more })
 /** post's body only. */
 export const send = async (w, asker, cardId, answer) => (await post(w, asker, cardId, answer)).json
 /** The owner allows the card and its issuer has taken the answer in; answers the proof. */
