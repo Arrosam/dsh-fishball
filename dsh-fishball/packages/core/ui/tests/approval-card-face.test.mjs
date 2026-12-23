@@ -5,7 +5,7 @@
  *    non-ASCII hosts named, credentials masked by the system alone.
  * C4 a request that cannot be allowed, and one that is over.
  * Techniques: DT (tool × title, risk × labels, mode × requested mode, blocked, unavailable), EP (hostile texts × field,
- * character classes, scripts, hosts), ST (a request that ends while Allow once is chosen). One page shows many cards in turn.
+ * character classes, scripts, hosts, the drawn order of right-to-left letters), ST (a request that ends while Allow once is chosen). One page shows many cards in turn.
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -226,6 +226,47 @@ deckCase('APPR-C2-EP-05', 'hosts', 'C2 EP: ' + HOSTS.map(([row]) => row).join(';
     const ascii = host && new URL('https://' + host).hostname
     rows.push([row, [host ? text.includes(ascii) : text.includes('xn--'), face.markup], [host !== null, []]])
   }
+  compare(rows)
+})
+
+/** Page-side: the characters of `text` (spaces left out) as they are drawn in the approval block, from left to right; null when it is not there. */
+const DRAWN = String(function drawn(text) {
+  const walk = document.createTreeWalker(document.querySelector('[data-fishball-deck-front] [data-fishball-deck-approval]') ?? document.createElement('i'), NodeFilter.SHOW_TEXT)
+  const all = []
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) for (let at = 0; at < node.length; at++) all.push([node, at])
+  const from = all.map(([node, at]) => node.nodeValue[at]).join('').indexOf(text)
+  if (from < 0) return null
+  const boxes = all.slice(from, from + text.length).map(([node, at]) => {
+    const range = document.createRange()
+    range.setStart(node, at)
+    range.setEnd(node, at + 1)
+    const { left, top, bottom } = range.getBoundingClientRect()
+    return { letter: node.nodeValue[at], left, middle: (top + bottom) / 2 }
+  }).filter(({ letter }) => letter.trim())
+  const oneLine = Math.max(...boxes.map(({ middle }) => middle)) - Math.min(...boxes.map(({ middle }) => middle)) < 8
+  return oneLine ? boxes.sort((a, b) => a.left - b.left).map(({ letter }) => letter).join('') : 'more than one line'
+})
+const [ALEF, BET, ARABIC] = ['\u05D0', '\u05D1', '\u062F \u0631']
+/** [row, the call, the texts whose letters must be drawn in the order they are written]. */
+const ORDERS = Object.freeze([
+  ['two arguments', { fields: [field('command', 'cp ' + ALEF + ' ' + BET)] }, ['cp ' + ALEF + ' ' + BET]],
+  ['Arabic arguments', { fields: [field('command', 'mv ' + ARABIC + ' end')] }, ['mv ' + ARABIC + ' end']],
+  ['one word', { fields: [field('command', 'cat ' + ALEF + BET)] }, ['cat ' + ALEF + BET]],
+  ['a command that starts with one', { fields: [field('command', ALEF + ' -rf 12 ' + BET + ' 34')] }, [ALEF + ' -rf 12 ' + BET + ' 34']],
+  ['a danger part that starts with one', { fields: [field('command', 'rm ', danger(ALEF + ' x ' + BET), ' y')] }, ['rm ' + ALEF + ' x ' + BET + ' y']],
+  ['a danger part between two', { fields: [field('command', ALEF + ' ', danger('-rf'), ' ' + BET)] }, [ALEF + ' -rf ' + BET]],
+  ['a path field and the directory', { workdir: '/d/' + BET + '/' + ALEF + '/e', fields: [field('file_path', '/a/' + ALEF + '/' + BET + '/c')] }, ['/a/' + ALEF + '/' + BET + '/c', '/d/' + BET + '/' + ALEF + '/e']],
+])
+deckCase('APPR-C2-EP-06', 'right-to-left letters', 'C2 EP: ' + ORDERS.map(([row]) => row).join('; ') + '; the session and request ids → every letter is drawn in the order it is written, left to right', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  const check = async (row, request, texts) => {
+    await showCard(d, approvalCard(request))
+    for (const text of texts) rows.push([row + ' ' + text, await d.run('(' + DRAWN + ')(' + show(text) + ')'), text.replaceAll(' ', '')])
+  }
+  for (const [row, assessment, texts] of ORDERS) await check(row, { assessment }, texts)
+  const [session, request] = ['s-' + ALEF + '-1-' + BET, ALEF + '-r-2-' + BET]
+  await check('ids', { sessionId: session, requestId: request }, [session, request])
   compare(rows)
 })
 
