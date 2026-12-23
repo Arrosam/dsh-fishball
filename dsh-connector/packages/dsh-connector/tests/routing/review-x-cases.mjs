@@ -59,7 +59,7 @@ export function moduleOf(sdk, entry, names = []) {
 // ------------------------------------------------------------------------------------------------
 // Seams
 
-const injected = () => Object.assign(new Error(RX.injected), { injected: true })
+export const injected = () => Object.assign(new Error(RX.injected), { injected: true })
 const TABLE_WRITES = Object.freeze(['put', 'delete', 'update', 'deleteMany'])
 
 /**
@@ -158,7 +158,8 @@ export async function domainWorld(t, sdk, { removed = RX.requestSettings, before
   const settlements = []
   const recording = (routing) => new Proxy(routing, {
     get(target, key) {
-      if (key === 'settle') return (offerId, settlement, options) => { settlements.push(settlement); return target.settle(offerId, settlement, options) }
+      // `switches.storing`, when a row sets it, runs while the answer is being stored; what it throws is the storage's error.
+      if (key === 'settle') return async (offerId, settlement, options) => { settlements.push(settlement); await switches.storing?.(); return target.settle(offerId, settlement, options) }
       const value = target[key]
       return typeof value === 'function' ? value.bind(target) : value
     },
@@ -197,7 +198,7 @@ export async function domainWorld(t, sdk, { removed = RX.requestSettings, before
     const outcome = w.ctx.waterfall(agent, D.approvalWaterfall, { agent, toolName: RX.shellTool, callId, reason: RX.dshReason, signal: control.signal }, stock)
     let done = false
     outcome.then(() => { done = true }, () => { done = true })
-    const c = { outcome, settled: () => done, stockShown: () => shown, control, command }
+    const c = { outcome, settled: () => done, stockShown: () => shown, control, command, session: agent.session }
     calls.push(c)
     return c
   }
@@ -253,7 +254,7 @@ export async function manage(x, sessionId, key) {
 export const listed = async (x) => (await x.d.interactions.listGrants()).map((g) => g.grantId)
 
 /** A promise's end as data: `{value}` or `{error}`. */
-const ended = (promise) => Promise.resolve(promise).then((value) => ({ value }), (error) => ({ error }))
+export const ended = (promise) => Promise.resolve(promise).then((value) => ({ value }), (error) => ({ error }))
 /** "The operation reports failure": it rejected, or answered `operation-failed`; never a success. */
 function assertFailed(end, what) {
   if (end.error !== undefined) return
@@ -348,7 +349,7 @@ function fakeTimers() {
  * leaves it pending: an answer whose settlement never stored). `restart()` is a connector restart:
  * the old instance stops, a new one over the same table runs `reconcile`.
  */
-async function grantsUnit(sdk, { activate = true } = {}) {
+export async function grantsUnit(sdk, { activate = true } = {}) {
   const mod = await moduleOf(sdk, RX.grantsEntry, [RX.grantsFactory])
   const table = new MapTable()
   const managers = new Map([[S.s, FIXTURE.principal(RX.ids.a)]])
@@ -366,10 +367,11 @@ async function grantsUnit(sdk, { activate = true } = {}) {
   u.setNow = (ms) => { now = ms }
   u.covers = () => u.grants.cover(S.s, RX.shellTool, args)
   u.listedIds = () => u.grants.list().map((g) => g.grantId)
-  u.restart = async () => {
+  /** `sweep: false`: the moment before the start's sweep. */
+  u.restart = async ({ sweep = true } = {}) => {
     u.grants.stop()
     u.grants = open()
-    await u.grants.reconcile()
+    if (sweep) await u.grants.reconcile()
   }
   return u
 }

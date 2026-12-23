@@ -22,11 +22,11 @@ export const inject = ['tools']
 
 export const store = (globalThis.__fbixFixtures ??= { calls: [], registerErrors: [], stock: [], cards: [], stockMode: IX.stock.hold })
 
-function fixture(ctx, toolName, asks) {
+export function fixture(ctx, toolName, asks, declares) {
   return {
     name: toolName,
     description: IX.fixture.description(toolName),
-    parameters: IX.fixture.parameters,
+    parameters: IX.fixture.parameters(declares),
     output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: String(v) }] },
     async execute(args, exec) {
       const text = String(args.command ?? args.text ?? args.file_path ?? '')
@@ -79,8 +79,8 @@ function questionCard(req) {
 export function apply(ctx) {
   ctx.effect(() => {
     const disposers = []
-    for (const [toolName, asks] of IX.fixture.tools) {
-      try { disposers.push(ctx.tools.register(fixture(ctx, toolName, asks))) } catch (e) { store.registerErrors.push({ name: toolName, error: String(e?.message ?? e) }) }
+    for (const [toolName, asks, declares] of IX.fixture.tools) {
+      try { disposers.push(ctx.tools.register(fixture(ctx, toolName, asks, declares))) } catch (e) { store.registerErrors.push({ name: toolName, error: String(e?.message ?? e) }) }
     }
     return () => { for (const dispose of disposers) dispose() }
   }, name)

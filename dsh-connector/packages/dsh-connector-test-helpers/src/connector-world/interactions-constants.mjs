@@ -75,6 +75,10 @@ export const DECISION_TEXT = Object.freeze({
   v1: '第三版其实就是第一版',
 })
 
+/** What DSH's one-shot shells declare, and the fixture arguments that are no strings. */
+const ONE_SHOT_SHELL = Object.freeze(['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', 'sandbox_permissions', 'justification'])
+const ARGUMENT_TYPES = Object.freeze({ timeoutMs: { type: 'number' }, offset: { type: 'number' }, limit: { type: 'number' }, run_in_background: { type: 'boolean' }, nocall: { type: 'boolean' }, fakecall: { type: 'boolean' } })
+
 /** DSH's own words (installed SDKs 0.2.1-rc.5 and 0.2.2-rc.1). */
 export const IX = Object.freeze({
   dsh: Object.freeze({
@@ -131,15 +135,17 @@ export const IX = Object.freeze({
     shellDescription: 'fbtest: run the fixture command',
     readTool: 'read',
     otherTool: 'fbtest_other_tool',
-    /** [name, asks] — the root fixture tools the extension registers. */
-    tools: Object.freeze([['bash', true], ['pwsh', true], ['terminal_send', true], ['terminal_open', true], ['read', true], ['fbtest_ask', true], ['fbtest_echo', false]]),
-    parameters: Object.freeze({
-      type: 'object',
-      properties: Object.freeze({
-        command: Object.freeze({ type: 'string' }), text: Object.freeze({ type: 'string' }), file_path: Object.freeze({ type: 'string' }), pad: Object.freeze({ type: 'string' }),
-        nocall: Object.freeze({ type: 'boolean' }), fakecall: Object.freeze({ type: 'boolean' }), as: Object.freeze({ type: 'string' }),
-      }),
-    }),
+    /**
+     * [name, asks, the arguments it declares beside the harness's own]: the root fixture tools the extension registers. The
+     * connector reads what a tool declares (SPEC-3 A6), so the shells declare what DSH's one-shot shells do, and `stateful`
+     * what DSH's shell that keeps its state does.
+     */
+    tools: Object.freeze([
+      ['bash', true, ONE_SHOT_SHELL], ['pwsh', true, ONE_SHOT_SHELL], ['terminal_send', true, ['sessionId', 'text']], ['terminal_open', true, ['text']], ['read', true, ['file_path', 'offset', 'limit']],
+      ['fbtest_ask', true, ['text']], ['fbtest_echo', false, ['text']],
+    ]),
+    stateful: Object.freeze(['command']),
+    parameters: (names) => ({ type: 'object', properties: Object.fromEntries([...names, 'pad', 'nocall', 'fakecall', 'as'].map((name) => [name, ARGUMENT_TYPES[name] ?? { type: 'string' }])) }),
     description: (name) => 'fbtest fixture ' + name + ': asks for approval in its body.',
     reason: (text) => 'fbtest asks for ' + text,
     outcomeText: (outcome) => 'outcome=' + outcome,
