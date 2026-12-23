@@ -21,13 +21,15 @@ export const ASSESS = Object.freeze({
   argument: Object.freeze({ mode: 'sandbox_permissions', workdir: 'workdir', description: 'description' }),
   /** Arguments of DSH's own tools that are not shown as facts: the model's prose, and what mode and workdir already say. */
   notShown: Object.freeze(['description', 'justification', 'sandbox_permissions', 'workdir']),
-  /** The one-shot bash tool, and its arguments. DSH's persistent shell has the same name but no description: its state is unknown. */
-  oneShot: Object.freeze({ name: 'bash', arguments: Object.freeze(['command', 'description', 'justification', 'timeoutMs', 'workdir', 'run_in_background', 'sandbox_permissions']) }),
+  /** The modes a call can be told to be low in. */
+  modes: Object.freeze(['read-only', 'workspace-write', 'danger-full-access']),
+  /** The one-shot bash tool, and the arguments it can be told to be low with. DSH's persistent shell has the same name but no description: its state is unknown. */
+  oneShot: Object.freeze({ name: 'bash', arguments: Object.freeze(['command', 'description', 'justification', 'timeoutMs', 'workdir', 'sandbox_permissions']) }),
   /** DSH's file tools: the path argument, and either the arguments of one that only reads or what one that writes does. */
   fileTool: Object.freeze({
     read: Object.freeze({ path: 'file_path', reads: Object.freeze(['file_path', 'offset', 'limit']) }),
     read_image: Object.freeze({ path: 'file_path', reads: Object.freeze(['file_path']) }),
-    glob: Object.freeze({ path: 'path', reads: Object.freeze(['path', 'pattern']) }),
+    glob: Object.freeze({ path: 'path', optional: true, reads: Object.freeze(['path', 'pattern']) }),
     write: Object.freeze({ path: 'file_path', label: LABEL.overwrite }),
     edit: Object.freeze({ path: 'file_path', label: LABEL.overwrite }),
   }),
@@ -74,6 +76,7 @@ export const ASSESS = Object.freeze({
   substitution: /`|\$\(/,
 })
 
+const isJson = (value) => { try { return JSON.stringify(value) !== undefined } catch { return false } }
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 // ---------------------------------------------------------------- what a program does
@@ -90,14 +93,14 @@ const has = (args, letters, long = [], takesValue = '') => args.some((arg) => {
 })
 const operands = (args) => args.filter((arg) => !arg.startsWith('-'))
 const oneOf = (...names) => (value) => names.includes(value)
-/** git's arguments without its global options that take a value, so the first one left is the subcommand. */
-const gitArgs = (args) => (['-C', '-c'].includes(args[0]) ? gitArgs(args.slice(2)) : args)
+/** git's arguments without its global options, so the first one left is the subcommand. */
+const gitArgs = (args) => (args[0]?.startsWith('-') ? gitArgs(args.slice(['-C', '-c'].includes(args[0]) ? 2 : 1)) : args)
 const gitDoes = (name, args, ...subcommands) => name === 'git' && subcommands.includes(gitArgs(args)[0])
 const CURL_VALUES = 'XHoAuebmwKEQrzCDPtxUhcy'
 function curlMethod(args) {
-  const at = args.findIndex((arg) => /^(?:-X|--request)/.test(arg))
-  if (at < 0) return undefined
-  return args[at].replace(/^(?:-X|--request=?)/, '') || args[at + 1]
+  const option = /^(?:-[sSfLkvigjnN]*X|--request=?)/
+  const at = args.findIndex((arg) => option.test(arg))
+  return at < 0 ? undefined : args[at].replace(option, '') || args[at + 1]
 }
 const isPackager = oneOf('npm', 'pnpm', 'yarn', 'bun')
 
@@ -123,6 +126,8 @@ const OPERATOR = /&>>?|<<-?(?!<)|<<<|>>|>\||>&|<&|<>|&&|\|\||\|&|[;&|<>()\n]/y
 const REDIRECT = Object.freeze({ overwrites: Object.freeze(['>', '>|', '&>', '>&']), all: /^(?:&>|[<>])/ })
 /** Separators whose sides are simply run one after another; any other makes the command more than a list of programs. */
 const JOINS = Object.freeze(['|', '&&', '||', ';', '\n'])
+/** Joins that need a program on both sides. */
+const PAIRS = Object.freeze(['|', '&&', '||'])
 const HEREDOC = /^<<-?$/
 // Bash splits words at these alone; any other white space is part of a word.
 const BLANK = /[ \t]/
@@ -167,6 +172,8 @@ function splitCommand(command) {
   const programs = [{ words: [], redirects: [] }]
   let simple = true
   let heredoc
+  let pending = false
+  const isEmpty = ({ words, redirects }) => words.length + redirects.length === 0
   let at = 0
   while (at < command.length) {
     const program = programs.at(-1)
@@ -192,7 +199,8 @@ function splitCommand(command) {
       program.redirects.push({ operator, target, start })
       if (HEREDOC.test(operator)) heredoc = target.text
     } else {
-      if (!JOINS.includes(operator)) simple = false
+      if (!JOINS.includes(operator) || (isEmpty(program) && (pending || PAIRS.includes(operator)))) simple = false
+      pending = PAIRS.includes(operator)
       programs.push({ words: [], redirects: [] })
       if (operator === '\n' && heredoc !== undefined) {
         // The body is data here: skipped, never read as commands.
@@ -203,7 +211,7 @@ function splitCommand(command) {
       }
     }
   }
-  return { programs: programs.filter(({ words, redirects }) => words.length + redirects.length > 0), simple }
+  return { programs: programs.filter((program) => !isEmpty(program)), simple: simple && !(pending && isEmpty(programs.at(-1))) }
 }
 
 // ---------------------------------------------------------------- judging
@@ -275,7 +283,8 @@ function judgeCall(toolName, args, place) {
   const command = Object.hasOwn(GRANT.commandArgument, toolName) ? GRANT.commandArgument[toolName] : undefined
   if (command !== undefined) {
     const { name, arguments: known } = ASSESS.oneShot
-    const oneShot = toolName === name && typeof args[ASSESS.argument.description] === 'string' && Object.keys(args).every((key) => known.includes(key))
+    const oneShot = toolName === name && typeof args[ASSESS.argument.description] === 'string' && ['undefined', 'string'].includes(typeof args[ASSESS.argument.workdir])
+      && Object.keys(args).every((key) => known.includes(key))
     return { field: command, ...judgeCommand(own(command), oneShot ? place : undefined) }
   }
   if (toolName === ASSESS.patch.tool) return { field: ASSESS.patch.argument, ...judgePatch(own(ASSESS.patch.argument)) }
@@ -283,7 +292,7 @@ function judgeCall(toolName, args, place) {
   if (file === undefined) return undefined
   const all = { start: 0, end: own(file.path).length }
   const found = [...(file.label === undefined ? [] : [[file.label, all]]), ...(ASSESS.sensitivePath.test(own(file.path)) ? [[LABEL.credential, all]] : [])]
-  const reads = file.reads !== undefined && place !== undefined && Object.entries(args).every(([key, value]) => (file.reads.includes(key) || ASSESS.notShown.includes(key))
+  const reads = file.reads !== undefined && place !== undefined && (file.optional === true || own(file.path) !== '') && Object.entries(args).every(([key, value]) => (file.reads.includes(key) || ASSESS.notShown.includes(key))
     && (typeof value === 'number' || ASSESS.notShown.includes(key) || isInside(place, value)))
   return { field: file.path, found, understood: file.label !== undefined || reads }
 }
@@ -330,17 +339,17 @@ function fitted(text, span, words) {
   const name = span.name === undefined ? undefined : text.slice(span.name, span.start).replace(/[\s:=>"'\\]+$/, '')
   const enclosed = ASSESS.quotes.includes(text[start - 1]) && text[end] === text[start - 1]
   const word = words?.find((candidate) => candidate.start <= start && end <= candidate.end)
-  const spaced = /\s/.test(value.replace(/^["']|["']$/g, ''))
+  const bare = value.replace(/^["']|["']$/g, '')
+  const spaced = /\s/.test(bare)
   const single = words === undefined ? enclosed || !spaced
-    : word !== undefined && !ASSESS.substitution.test(text.slice(start - 1, end)) && !value.startsWith('!') && (!spaced || ASSESS.header.test(name ?? ''))
+    : word !== undefined && !ASSESS.substitution.test(text.slice(start - 1, end + 1)) && !bare.startsWith('!') && (!spaced || ASSESS.header.test(name ?? ''))
   // A variable set here and used further on is whatever the command makes of it.
   const used = words !== undefined && name !== undefined && ASSESS.assignment.test(name + '=') && new RegExp('\\$\\{?' + name + '\\b').test(text)
-  const clear = name === undefined || ASSESS.clearName.test(name)
-  return [{ start, end, clear, wide: !single, opaque: !single || used || !clear }]
+  return [{ start, end, wide: !single, opaque: !single || used || (name !== undefined && !ASSESS.clearName.test(name)) }]
 }
 
 /**
- * Every credential of text: `masks`, merged, whether one is certainly a credential, and whether one is `wide`. A run inside the session's own directory is
+ * Every credential of text: `masks`, merged, whether one stands where a credential does, and whether one is `wide`. A run inside the session's own directory is
  * no secret: that directory is shown anyway.
  */
 function secretsOf(text, { isCommand, root }) {
@@ -355,7 +364,7 @@ function secretsOf(text, { isCommand, root }) {
   }))
   const words = isCommand ? splitCommand(text).programs.flatMap((program) => [...program.words, ...program.redirects.map(({ target }) => target)]) : undefined
   const named = [...runs.filter((span) => !span.opaque), ...more, ...(isCommand ? optionSecrets(text) : [])].flatMap((span) => fitted(text, span, words))
-  return { masks: mergeSpans([...shapes, ...named]), certain: named.some(({ clear }) => clear), wide: named.some(({ wide }) => wide) }
+  return { masks: mergeSpans([...shapes, ...named]), certain: named.length > 0, wide: named.some(({ wide }) => wide) }
 }
 
 /** text cut at every span's edge: a mask is one part without text, and a dangerous stretch between masks is marked. */
@@ -386,9 +395,9 @@ function shownFields(args, { isKnown, judged, isCommand, root }) {
   const read = Object.entries(args).filter(([name]) => !isKnown || !ASSESS.notShown.includes(name)).map(([name, value]) => {
     const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
     const judgedField = name === judged?.field
-    const whole = isCredentialName(name) && text !== ''
-    const clear = ASSESS.clearName.test(name)
-    const { masks, certain, wide } = whole ? { masks: [{ start: 0, end: text.length, opaque: !clear }], certain: clear, wide: false }
+    // Named as a credential, the argument is one; unless its name is unclear, or it holds more than one plain value.
+    const plain = !isObject(value) && !Array.isArray(value) && !/\s|^!/.test(text) && !ASSESS.substitution.test(text)
+    const { masks, certain, wide } = isCredentialName(name) && text !== '' ? { masks: [{ start: 0, end: text.length, opaque: !plain || !ASSESS.clearName.test(name) }], certain: true, wide: false }
       : secretsOf(text, { isCommand: isCommand && judgedField, root })
     const dangers = judgedField ? judged.found.map(([, at]) => at) : []
     credential ||= certain
@@ -422,7 +431,7 @@ function shownFields(args, { isKnown, judged, isCommand, root }) {
  */
 export function assessCall(call) {
   const { toolName, args, mode, root, host, reason } = call ?? {}
-  const complete = args?.status === ARGUMENTS_STATUS.complete && isObject(args.value)
+  const complete = args?.status === ARGUMENTS_STATUS.complete && isObject(args.value) && isJson(args.value)
   const value = complete ? args.value : {}
   const requestedMode = typeof value[ASSESS.argument.mode] === 'string' ? value[ASSESS.argument.mode] : undefined
   const isKnown = Object.hasOwn(GRANT.commandArgument, toolName) || Object.hasOwn(ASSESS.fileTool, toolName) || toolName === ASSESS.patch.tool
@@ -430,8 +439,8 @@ export function assessCall(call) {
   const hasRoot = typeof root === 'string' && path.isAbsolute(root)
   const workdir = host !== undefined ? `${host.id}:${path.posix.resolve(host.cwd, asked ?? '')}` : hasRoot ? path.resolve(root, asked ?? '') : asked !== undefined && path.isAbsolute(asked) ? asked : undefined
   const fullAccess = [mode, requestedMode].includes(GRANT.fullAccess.mode) || (typeof reason === 'string' && reason.startsWith(ASSESS.fullAccessReason))
-  // Without a known place nothing can be called harmless.
-  const place = !fullAccess && typeof mode === 'string' && hasRoot && isInside({ root, workdir }, workdir) ? { root, workdir } : undefined
+  // Without a known mode and place nothing can be called harmless.
+  const place = ASSESS.modes.includes(mode) && (requestedMode === undefined || ASSESS.modes.includes(requestedMode)) && hasRoot && isInside({ root, workdir }, workdir) ? { root, workdir } : undefined
   const judged = complete ? judgeCall(toolName, value, place) : undefined
   const { fields, credential, hidden } = shownFields(value, { isKnown, judged, isCommand: Object.hasOwn(GRANT.commandArgument, toolName), root: hasRoot ? root : undefined })
   const workdirMasked = asked !== undefined && secretsOf(workdir ?? asked, { isCommand: false, root }).masks.length > 0
