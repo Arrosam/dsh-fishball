@@ -750,7 +750,7 @@ Additive in shape, stricter in rule (the owner's approved plan, docs/design/appr
 - The `risk` of `approval_answer` and `prompt_answer` is still required for allow and grant, but only the assessment
   counts: a settlement and the high-risk log line record it, and a grant needs it `low` (`grant-needs-low-risk`).
 - A standing grant covers only a call with complete arguments that is assessed `low`. Grants stored by an earlier version
-  end at start.
+  end at start, whichever agent made them (the owner, 2026-12-24).
 - A waiting request whose session changes its sandbox mode or directory is withdrawn and offered again under a new
   `approvalId`.
 

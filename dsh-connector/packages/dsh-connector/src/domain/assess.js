@@ -4,8 +4,8 @@
  * what a session says about it, and the one place risk is told: grants, the settlement's record and the managing agent's
  * card all read this. Pure; it never throws.
  *
- * It is no shell interpreter. It recognises what it can split with certainty, and only a call understood in full is low:
- * anything else is unknown, which counts as high. A missed danger therefore costs a highlight, never an approval. A known
+ * It is no shell interpreter. It recognises what it can split with certainty, and only a call understood in full, or one of
+ * the owner's everyday commands (ASSESS.everyday), is low: anything else is unknown, which counts as high. A missed danger therefore costs a highlight, never an approval. A known
  * limit: a name is judged as written, so a symlink, or a program an earlier command replaced, is not seen through.
  */
 import path from 'node:path'
@@ -21,25 +21,28 @@ const { risk: RISK, label: LABEL, mark: MARK, blocked: BLOCKED } = ASSESSMENT
  */
 const M = '\u0001'
 const shape = (...parts) => new RegExp('^' + parts.join('').replaceAll('M', M) + '$')
-const FLAGS = '-[sSfLkigI]*'
+const FLAGS = '-[sSfLkigIGN]*'
 const CURL = shape('(?:(?:', [
-  FLAGS + '[sSfLkigI]', '--(?:silent|show-error|fail|fail-with-body|location|insecure|include|head|get|compressed|http1\\.1|http2)',
-  '(?:' + FLAGS + '[XoAemwTx] ?|--(?:request|output|user-agent|referer|max-time|connect-timeout|write-out|retry|upload-file|proxy|cacert)[ =])[^M ]+',
+  FLAGS + '[sSfLkigIGN]', '--(?:silent|show-error|fail|fail-with-body|location|insecure|include|head|get|compressed|http1\\.1|http2)',
+  '(?:' + FLAGS + '[XoAemTx] ?|--(?:request|output|user-agent|referer|max-time|connect-timeout|retry|upload-file|proxy|cacert)[ =])[^M ]+',
+  // Not with what it would print of the masked address.
+  '(?:' + FLAGS + 'w ?|--write-out[ =])(?![^ ]*%[{](?:url|json|referer))[^M @][^M ]*',
   '(?:' + FLAGS + 'H ?|--header[ =])[^M @][^M ]*M?', '(?:' + FLAGS + '[uUb] ?|--(?:user|proxy-user|cookie|oauth2-bearer)[ =])M',
-  '(?:' + FLAGS + '[dF] ?|--(?:data|data-raw|data-binary|data-urlencode|form|json)[ =])(?=[^ ])(?:[{[][^ ]*|[^ @<=]*(?:=(?![@<])[^ ]*|=@[^M ]+)?)',
-  '(?:' + FLAGS + 'x ?|--proxy[ =])https?://M@[^M ]+', '(?:--url[ =])?https?://(?:M@)?[^M ?]*(?:\\?[^ ]*)?', 'https://hooks\\.slack\\.com/services/M', '[^-M @{][^M ]*',
+  '(?:' + FLAGS + 'd ?|--(?:data|data-raw|data-binary|data-urlencode|json)[ =])(?:[{[][^ ]*|(?![{[ ])[^ @<=]*(?:=(?![@<])[^ ]*)?)',
+  '(?:' + FLAGS + 'F ?|--form[ =])(?![^ ]*;headers=)[^M @<={[]+=(?:(?![@<])[^ ]*|@[^M ]+)',
+  '(?:' + FLAGS + 'x ?|--proxy[ =])https?://M@[^M ]+', '(?:--url[ =])?https?://(?:M@)?[^M ?]*(?:\\?[^ ]*)?', 'https://hooks\\.slack\\.com/services/M', '(?!https?://)[^-M @{][^M ]*',
 ].join('|'), ')(?: |$))+')
 // The rest of a call as plain words, but none of the options (a pattern) with which the program runs another or writes what it holds.
 const words = (...refused) => '(?:(?:(?!' + refused.join('|') + ')[^M ]+)(?: |$))*'
-const POSTGRES = shape('(?:postgres(?:ql)?://M@[^M ]+(?: |$))?', words('-\\w*[oL]', '--output', '--log-file'))
-const MYSQL = shape('(?:-[uhP] ?[^M -][^M ]* )*(?:(?:-pM|--password=M)(?: |$))?', words('--pager', '--tee'))
-const LOGIN = shape('login (?:(?:-u|--username)[ =][^M -][^M ]* )?(?:-p |--password[ =])M(?: [^M -][^M ]*)?')
+const POSTGRES = shape('(?:postgres(?:ql)?://[^M @:]*:M@[^M @ ]+(?: |$))?', words('-\\w*[oL]', '--ou', '--lo'))
+const MYSQL = shape('(?:-[uhP] ?[^M -][^M ]* )*(?:(?:-pM|--password=M)(?: |$))?', words('--pa', '--te'))
+const LOGIN = shape('login (?:[^M -][^M ]* )?(?:(?:-u|--username)[ =][^M -][^M ]* )?(?:-p |--password[ =])M(?: [^M -][^M ]*)?')
 const NPM = shape('config set [^M -][^M ]*(?:[Tt]oken|[Pp]assword|[Aa]uth|[Kk]ey|[Ss]ecret)[ =]M')
 const SHAPES = Object.freeze({ __proto__: null, docker: LOGIN, podman: LOGIN, npm: NPM, pnpm: NPM, curl: CURL, psql: POSTGRES, pg_dump: POSTGRES, mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL,
-  git: shape('(?:clone|fetch|pull|push|ls-remote|remote (?:add|set-url) [^M -][^M ]*)(?: --(?:depth[ =]\\d+|quiet|tags|force|prune))* https?://M@[^M ]+(?: [^M -][^M ]*)*'),
+  git: shape('(?:-C [^M -][^M ]* )?(?:clone|fetch|pull|push|ls-remote|remote (?:add|set-url) [^M -][^M ]*)(?: (?:--(?:depth[ =]\\d+|quiet|tags|force|prune|single-branch)|-[qu]|(?:-b|--branch) [^M -][^M ]*))* https?://M@[^M ]+(?: [^M -][^M ]*)*'),
   sshpass: shape('-p ?M (?:ssh|scp|sftp|rsync) ', words('-\\w*[oeFS]', '--rs')),
-  aws: shape('configure set [^M -][^M ]*(?:token|password|key|key_id|secret) M'),
-  'redis-cli': shape('(?:-[hp] [^M -][^M ]* )*(?:-a M(?: |$))?', words('-a')), gh: shape('(?:api|auth|issue|pr|release|repo|run|workflow)(?: |$)', words('-\\w*[qt]', '--jq', '--template')) })
+  aws: shape('configure set [^M -][^M ]*(?:token|password|key|key_id|secret) M(?: --(?:profile|region) [^M -][^M ]*)*'),
+  'redis-cli': shape('(?:-[hp] [^M -][^M ]* )*(?:-a M(?: |$))?', words('-a')), gh: shape('(?:api|issue|pr|release|repo|run|workflow)(?: |$)', words('-\\w*[qt]', '--jq', '--template', '--(?: |$)')) })
 const ESCALATION_TAKES = Object.freeze(['sandbox_permissions', 'justification'])
 const SHELL_TAKES = Object.freeze(['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', ...ESCALATION_TAKES])
 export const ASSESS = Object.freeze({
@@ -77,6 +80,16 @@ export const ASSESS = Object.freeze({
   patch: Object.freeze({ tool: 'apply_patch', argument: 'input', header: /^\*\*\* (?:(Add|Delete|Update) File|Move to): (.*)$/gm, label: Object.freeze({ Delete: LABEL.delete, Update: LABEL.overwrite }) }),
   /** Programs that only print, and the short options that make one of them read more than its words name. */
   readOnly: Object.freeze({ cat: '', ls: '', head: '', tail: '', wc: '', stat: '', du: '', pwd: '', echo: '', grep: 'rRfd' }),
+  /**
+   * Tests, builds and local commits: low risk by the owner's choice (2026-12-24, question-32569257), although a script or a git
+   * hook may do more. The whole command, alone, exactly so: another option, variable, program or redirect makes it unknown.
+   * `paths` must lie in the session's directory. White space inside a word is ~ here.
+   */
+  everyday: Object.freeze([
+    /^(?:npm|pnpm|yarn|bun)(?: run)? (?:test|build|lint|check|typecheck)$/, /^node --test(?<paths>(?: [^ @-][^ ]*)*)$/, /^tsc(?: --noEmit)?(?: -p(?<paths> [^ @-][^ ]*))?$/,
+    /^(?:python3? -m )?pytest(?: -[qvx]+)*(?<paths>(?: [^ @-][^ ]*)*)$/, /^make(?: (?:all|build|test|check|lint))?$/, /^cargo (?:build|test|check|clippy)(?: --release)?$/, /^go (?:build|test|vet)(?: \.\/\.\.\.)?$/,
+    /^git add (?:-A|--all|-u|(?<paths>[^ :-][^ ]*(?: [^ :-][^ ]*)*))$/, /^git commit(?: -[aqs]+)*(?: (?:-a?m|--message) [^ ]+)+$/,
+  ]),
   /** Its words are printed, not opened. */
   prints: 'echo',
   /** Words before the program that matters; the first group changes who runs it. */
@@ -96,9 +109,9 @@ export const ASSESS = Object.freeze({
   /** Not the credential itself, so it stays visible: a scheme before it; a value that only names or computes it; docker's id=…,src=…; no value at all. */
   scheme: /(?:(?:bearer|basic|digest|token|negotiate|apikey|aws4-hmac-sha256)[ \t]+|pass:)(?=\S)/iy,
   names: /["']?\$(?:\w+|\{[^}]*\})["']?(?=[\s"'`;&|)]|$)/y, computes: /\$\(|`/y, plain: /^(?:id=|type=|(?:env|fd|file(?!:\/\/)):|(?:true|false|null|undefined)$)/,
-  /** Credentials told by their place, as the group secret: a bearer, a URL's user (for ssh only with a password), a Slack hook. */
-  forms: Object.freeze([/\bbearer[ \t]+(?=\S{0,80}\d|\S{20})(?<secret>[^\s"',;$]+)/dgi, /(?<![\w+.-])(?!(?:ssh|sftp|git\+ssh):)[a-z][a-z\d+.-]{0,20}:\/\/(?<secret>[^\s/"'?#]+)@/dgi,
-    /(?<![\w+.-])(?:ssh|sftp|git\+ssh):\/\/(?<secret>[^\s/"'?#:]*:[^\s/"'?#]+)@/dgi, /hooks\.slack\.com\/services\/(?<secret>[\w/]+)/dgi]),
+  /** Credentials told by their place, as the group secret: a bearer, a URL's user (ssh: only with a password; postgres: only the password), a Slack hook. */
+  forms: Object.freeze([/\bbearer[ \t]+(?=\S{0,80}\d|\S{20})(?<secret>[^\s"',;$]+)/dgi, /(?<![\w+.-])(?!(?:ssh|sftp|git\+ssh|postgres(?:ql)?):)[a-z][a-z\d+.-]{0,20}:\/\/(?<secret>[^\s/"'?#]+)@/dgi,
+    /postgres(?:ql)?:\/\/[^\s/"'?#:@]*:(?<secret>[^\s/"'?#@]+)@/dgi, /(?<![\w+.-])(?:ssh|sftp|git\+ssh):\/\/(?<secret>[^\s/"'?#:]*:[^\s/"'?#]+)@/dgi, /hooks\.slack\.com\/services\/(?<secret>[\w/]+)/dgi]),
   /** What only looks like one: known tokens, one long random word. Masked, but by itself it may as well be a file, a host or a table. */
   looks: Object.freeze([/(?<![A-Za-z\d])(?<secret>(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|(?:npm|hf)_(?=[A-Za-z\d]{20}))(?=[\w.-]{0,80}\d)[\w.-]{12,})/dg,
     /(?<![A-Za-z\d])(?=[a-z\d]{0,99}[A-Z])(?=[A-Z\d]{0,99}[a-z])(?=[A-Za-z]{0,99}\d)(?<secret>[A-Za-z\d]{32,})/dg]),
@@ -107,11 +120,15 @@ export const ASSESS = Object.freeze({
     [/^(?:un)?zip$|^sqlcmd$/, /^-P/], [/^7z/, /^-p(?=.)/], [/^ldapsearch$/, /^-w/], [/^security$/, /^-[wp]/], [/^openssl$/, /^pass:(?=.)/]]),
   cookieOption: /b$|cookie=?$/,
   /** The programs that read a credential from an assignment before them; `runs`: what makes their own text run a program. */
-  env: Object.freeze(['curl', 'psql', 'pg_dump', 'mysql', 'mysqldump', 'mysqladmin', 'mariadb', 'redis-cli', 'gh']), runs: /^(?:psql|mysql|mariadb)$/, escapes: /\\(?!\n)|\bsystem\b/i,
+  env: Object.freeze(['curl', 'psql', 'pg_dump', 'mysql', 'mysqldump', 'mysqladmin', 'mariadb', 'redis-cli', 'gh']), runs: /^(?:psql|mysql|mariadb)$/, escapes: /\\(?!\n)|\b(?:system|pager)\b/i,
   /** Programs that may stand beside such a one: they never run what they read, so nothing left behind can run. */
   besides: Object.freeze(['cd', 'mkdir', 'jq', 'tee', 'true', 'cat', 'ls', 'head', 'tail', 'wc', 'grep', 'echo', 'pwd', 'uniq', 'date', 'sleep']),
   /** What else may be set for it: anything more (PATH, BASH_ENV, PAGER) could change what runs. */
   setting: /^\w*(?:REGION|HOST|PORT|USER(?:NAME)?|DATABASE|PROFILE)=/,
+  /** What no masked value may hold, not even one with spaces: a line break, and what the shell or curl would run or multiply. */
+  expands: /[\r\n`{}[\]]|\$\(/,
+  /** What lets a data file use a masked value: a reference, or a value behind a space after = (a command, when the file is sourced). */
+  refers: /[$`]|%\(|\{\[|^\s*(?:export\s+)?\w+=[ \t]+\S/m,
   /** What the shell fills in or runs; beside a mask it could reach the masked value. */
   fillsIn: /[$`]/,
   /** A value that cannot be a path, a file reference, an address or a command line. */
@@ -269,8 +286,18 @@ function onlyReads(place, [program, ...args]) {
     ? !text.startsWith('--') && !text.includes('/') && !has([text], ASSESS.readOnly[program.text]) : isInside(place, text)))
 }
 
+/** Whether a command is exactly one of the everyday ones (ASSESS.everyday), on paths inside the session's directory. */
+function isEveryday(place, words) {
+  if (!words.every(({ plain }) => plain)) return false
+  const written = words.map(({ text }) => text.replace(/\s/g, '~') || '~').join(' ')
+  return ASSESS.everyday.some((pattern) => {
+    const match = pattern.exec(written)
+    return match !== null && (match.groups?.paths ?? '').split(' ').filter(Boolean).every((name) => isInside(place, name))
+  })
+}
+
 /** One program's findings: [label, span] each, and whether it was understood in full. */
-function judgeProgram({ words, redirects }, place) {
+function judgeProgram({ words, redirects }, place, alone) {
   const found = []
   const span = (from, to) => ({ start: from.start, end: to.end })
   let own = words
@@ -297,14 +324,14 @@ function judgeProgram({ words, redirects }, place) {
     const labels = RULES.filter(([, applies]) => applies(name, args)).map(([label]) => label)
     for (const label of labels) found.push([label, span(own[0], own.at(-1))])
     // A known danger whose words the shell still expands is known by kind, not by what it touches.
-    understood &&= labels.length > 0 ? own.every(({ plain }) => plain) : place !== undefined && own === words && onlyReads(place, own)
+    understood &&= labels.length > 0 ? own.every(({ plain }) => plain) : place !== undefined && own === words && (onlyReads(place, own) || (alone && redirects.length === 0 && isEveryday(place, own)))
   }
   return { found, understood }
 }
 
 /** The findings of a command (splitCommand's): judgeProgram's, over all of its programs. */
 function judgeCommand({ programs, simple }, place) {
-  const judged = programs.map((program) => judgeProgram(program, place))
+  const judged = programs.map((program) => judgeProgram(program, place, programs.length === 1))
   return { found: judged.flatMap(({ found }) => found), understood: simple && programs.length > 0 && judged.every(({ understood }) => understood) }
 }
 
@@ -400,7 +427,7 @@ function credentialsOf(text, kind, words = []) {
 /** The credentials a command's programs take by their own options (ASSESS.options). */
 const optionCredentials = ({ programs }) => programs.flatMap(({ words }) => {
   const option = ASSESS.options.find(([program]) => words.some(({ text }) => program.test(path.basename(text))))?.[1]
-  return option === undefined ? [] : words.flatMap((word, index) => {
+  const found = option === undefined ? [] : words.flatMap((word, index) => {
     const taken = option.exec(word.text)?.[0]
     if (taken === undefined) return []
     const value = taken.length < word.text.length ? { start: word.start + taken.length, end: word.end } : words[index + 1]
@@ -408,6 +435,8 @@ const optionCredentials = ({ programs }) => programs.flatMap(({ words }) => {
     // Without a = it names a cookie file.
     return value === undefined || (isCookie && !(value.text ?? word.text.slice(taken.length)).includes('=')) ? [] : [{ start: value.start, end: value.end, free: isCookie }]
   })
+  // Of any but curl the first alone: `sshpass -p X ssh -p 22`.
+  return words.some(({ text }) => path.basename(text) === 'curl') ? found : found.slice(0, 1)
 })
 
 /** `spans` in order, overlapping or touching ones as one. */
@@ -458,7 +487,7 @@ function areData(text, spans, { programs, simple }) {
   const fits = programs.every(({ words }) => {
     const main = words.findIndex((word) => !ASSESS.assignment.test(word.text))
     const name = words[main]?.text
-    if (ASSESS.besides.includes(name) && !words.some((word) => inside.has(word))) return true
+    if (main === 0 && ASSESS.besides.includes(name) && !words.some((word) => inside.has(word))) return true
     names.add(name)
     const written = words.map((word) => {
       const spansIn = merged(inside.get(word) ?? []).map(({ start, end }) => ({ start: start - word.start, end: end - word.start }))
@@ -494,11 +523,11 @@ function shownFields(args, { takes, judged, command, files, omit }) {
     const sure = merged(spans.filter(({ guess }) => !guess))
     const looksData = spans.every((span) => {
       const value = text.slice(span.start, span.end)
-      return span.guess ? holding(sure, span) !== undefined : span.free && kind === TEXT.command ? !/[\r\n]/.test(value) : ASSESS.value.test(value.replace(/["']/g, ''))
+      return span.guess ? holding(sure, span) !== undefined : span.free && kind === TEXT.command ? !ASSESS.expands.test(value.replace(/\$\{\w+\}/g, '')) : ASSESS.value.test(value.replace(/["']/g, ''))
     })
     const headers = judged?.headers ?? []
     const placed = spans.length === 0 || (own && command !== undefined ? command.oneShot && areData(text, spans, command)
-      : data && !ASSESS.fillsIn.test(partsOf(text, merged(spans), []).map((part) => part.text ?? '').join('')) && !(own && judged.headers === undefined) && !spans.some((span) => headers.some((line) => span.start < line.end && line.start < span.end)))
+      : data && !ASSESS.refers.test(partsOf(text, merged(spans), []).map((part) => part.text ?? M).join('')) && !(own && judged.headers === undefined) && !spans.some((span) => headers.some((line) => span.start < line.end && line.start < span.end)))
     return { name, text, spans, hidden: !placed || !looksData, dangers: own ? merged(judged.found.map(([, at]) => at)) : [] }
   })
   const values = new Map(read.flatMap(({ text, spans }) => spans.map(({ start, end }) => text.slice(start, end)).filter((value) => value.length >= ASSESS.repeatChars).map((value) => [value, 0])))
