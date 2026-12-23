@@ -192,9 +192,9 @@ window.__ModuleLoader__.load({
        * there is no Open of itself; in its place a non-root Project (`parent`, its parent_project_id's record) returns
        * to its direct parent's session, one level per press, never by history; `toMain` asks the page for main (the
        * session of a Default parent) and answers whether it could.
-       * `onLeave` calls back when the board's session goes off screen.
+       * `onOpen` takes what drops the Open or Back lookup starting here, for the board to call once the owner goes elsewhere.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, onLeave }) {
+      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, onOpen }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
@@ -231,12 +231,10 @@ window.__ModuleLoader__.load({
         // The session lookup under way, one at a time (a ref: a quick second press or a line's Retry holds an older draw's state).
         const lookup = React.useRef(undefined)
         const endLookup = () => { lookup.current = undefined; setOpening(false) }
-        // The owner left the session (DSH keeps this body mounted) or this place: a slow answer must not take them away
-        // from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
-        React.useEffect(() => {
-          const off = onLeave(() => { if (lookup.current) { endLookup(); write.clear() } })
-          return () => { off(); lookup.current = undefined }
-        }, [])
+        // The owner left the session (DSH keeps this body mounted), this place or this choice: a slow answer must not take them
+        // away from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
+        const dropLookup = () => { if (lookup.current) { endLookup(); write.clear() } }
+        React.useEffect(() => () => { lookup.current = undefined }, [])
         // Focus returns to the Project title action once the editor/dialog has closed (archive/unarchive/rename).
         React.useEffect(() => {
           if (editingName || archiveOpen || !pendingFocus.current) return
@@ -285,6 +283,7 @@ window.__ModuleLoader__.load({
         /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
         const openSession = async (target) => {
           if (lookup.current) return
+          onOpen(dropLookup)
           const mine = lookup.current = {}
           const current = () => lookup.current === mine
           setOpening(true)

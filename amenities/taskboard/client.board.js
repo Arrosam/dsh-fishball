@@ -284,10 +284,9 @@ window.__ModuleLoader__.load({
       function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
-        // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
-        // so a slow answer can never switch the page away from the owner's newest choice.
+        // One navigation at a time: a later one (a report, a tile, the header's Open or Back), a board move, leaving the session
+        // or unmount (`dropLookups`) makes an earlier async lookup stale, so a slow answer can never switch the page away from the owner's newest choice.
         const reportAttempt = React.useRef(0)
-        React.useEffect(() => () => { reportAttempt.current += 1 }, [])
         /** U13a: the viewed state the page keeps for the approved task target (open/closed, version, status). */
         const taskStateOf = (task) => ({ taskId: task.id, version: task.version, status: task.status, closed: !isOpen(task) })
         // U13a: keep the page's approved task target current (open/closed, version) when the live board moves it,
@@ -322,11 +321,19 @@ window.__ModuleLoader__.load({
         // supersede it, and its lookup is checked against it before the page is asked to switch, so a slow answer never
         // overrides the owner's later choice.
         const entryAttempt = React.useRef(0)
-        const dropEntry = () => { entryAttempt.current += 1; entering.current = false }
+        // What drops the Project header's own pending lookup (its Open or Back).
+        const dropHeaderLookup = React.useRef(undefined)
+        const dropLookups = () => { reportAttempt.current += 1; entryAttempt.current += 1; entering.current = false; dropHeaderLookup.current?.() }
         React.useEffect(() => {
           // The line of an abandoned entry goes with it, as it does when the entry itself is what leaves.
-          const off = onLeave(() => { if (entering.current) { dropEntry(); entry.clear() } })
-          return () => { off(); dropEntry() }
+          const off = onLeave(() => {
+            const abandoned = entering.current
+            dropLookups()
+            // A deletion preview asked for here is dropped as after a move (useProjectDelete): its modal must not open off screen.
+            places.moves.current += 1
+            if (abandoned) entry.clear()
+          })
+          return () => { off(); dropLookups() }
         }, [])
         const refuseEntry = useEntryRefusal(t, board, entry)
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
@@ -335,7 +342,7 @@ window.__ModuleLoader__.load({
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
-            dropEntry()
+            dropLookups()
             entry.clear()
             if (!keepOutcome) write.clear()
           },
@@ -412,7 +419,8 @@ window.__ModuleLoader__.load({
         // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
         const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
         const openReport = (task) => {
-          const attempt = ++reportAttempt.current
+          dropLookups()
+          const attempt = reportAttempt.current
           write.clear()
           const path = BOARD.route.taskSession + BOARD.taskSessionQuery + encodeURIComponent(task.id)
           void request(path).then(({ status, body }) => {
@@ -442,13 +450,14 @@ window.__ModuleLoader__.load({
         const enterProject = async (project) => {
           if (project.archived === true) return visit({ at: project.id })
           if (project.id === board.defaultProjectId) {
-            dropEntry()
+            dropLookups()
             entry.clear()
             return undefined
           }
           if (entering.current || entry.busy) return undefined
           if (!canOpenProjectSession(project, board.defaultProjectId)) return refuseEntry(project)
-          const attempt = ++entryAttempt.current
+          dropLookups()
+          const attempt = entryAttempt.current
           const current = () => entryAttempt.current === attempt
           entering.current = true
           try {
@@ -512,7 +521,8 @@ window.__ModuleLoader__.load({
           band: h(React.Fragment, null,
             h(ProjectHeader, {
               key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
-              own, parent: forest.byId.get(project.parent_project_id), toMain, onLeave,
+              own, parent: forest.byId.get(project.parent_project_id), toMain,
+              onOpen: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
             }),
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
