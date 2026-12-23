@@ -291,6 +291,8 @@ window.__ModuleLoader__.load({
          * `pageTheme`: Main's theme colour as fishball-page publishes it on <html> (its `--fishball-theme`, restated), which `theme` takes.
          */
         cssVar: Object.freeze({ pageTheme: '--fishball-theme', accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill', theme: '--fb-tb-theme', seatSurface: '--fb-tb-seat-surface', seatInk: '--fb-tb-seat-ink' }),
+        /** fishball-page's hooks on <html> (its PAGE.root and AVATAR.iconAttr, restated): the page is there, and it has published main's look. */
+        pageHook: Object.freeze({ root: 'data-fishball-page', look: 'data-fishball-main-icon' }),
         token: Object.freeze({
           secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
           warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary', error: '--dsw-alias-state-error-primary',

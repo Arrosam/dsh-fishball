@@ -34,6 +34,8 @@ const MT = Object.freeze({
   defaultDrawing: Object.freeze({ key: 'mint', seed: '#009579' }),
   drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, 24, 24]), shapes: Object.freeze([Object.freeze({ tag: 'circle', attrs: Object.freeze({ cx: '12', cy: '12', r: '8', fill: 'none', stroke: 'currentColor' }) })]) }),
   hoverState: 'hover',
+  /** fishball-page on <html> while DSH's settings have not answered: its root hook without the look's; the neutral it hovers with. */
+  wait: Object.freeze({ root: 'data-fishball-page', look: 'data-fishball-main-icon', selector: '[data-fishball-page]:not([data-fishball-main-icon])', neutral: '--dsw-alias-label-tertiary' }),
   /** Declarations a hover emphasis rule must not carry: no extra paint (pseudo content, border, outline, ring, shadow). */
   forbidden: /^(content|border|border-.*|outline|outline-.*|box-shadow)$/,
   /** Computed paint compared at rest (the theme only shows on hover). */
@@ -102,12 +104,12 @@ export function registerMainTheme() {
   after(stopBrowser)
 
   // ================================================================ the generated sheets
-  caseTest('MT-CSS-01', 'root binds the board theme to the page theme', 'The board root\'s own rule (selector .<root class>) declares --fb-tb-theme: var(--fishball-theme); it is the only declaration of --fb-tb-theme in the board\'s sheets (no rule derives the theme from a Project drawing or a theme attribute)', async (c) => {
+  caseTest('MT-CSS-01', 'root binds the board theme to the page theme', 'The board root\'s own rule (selector .<root class>) declares --fb-tb-theme: var(--fishball-theme); but for the waiting rule (MT-WAIT-ST-01) it is the only declaration of --fb-tb-theme in the board\'s sheets (no rule derives the theme from a Project drawing or a theme attribute)', async (c) => {
     const tab = await home(c)
     const [root] = rootsOf(tab)
     // The root's own rule: its class, or its public hook attribute.
     const rootSelectors = [...classesOf(root).map((cls) => '.' + cls), '[' + HOOK.root + ']']
-    const declaring = sheetRules(tab).filter((r) => r.decls[MAIN_THEME.boardVar] !== undefined)
+    const declaring = sheetRules(tab).filter((r) => r.decls[MAIN_THEME.boardVar] !== undefined && !r.selector.startsWith(MT.wait.selector))
     const onRoot = declaring.filter((r) => splitTop(r.selector, /,/).some((sel) => rootSelectors.includes(sel)))
     assert.ok(onRoot.some((r) => BINDING.test(r.decls[MAIN_THEME.boardVar])), 'the root rule declares ' + MAIN_THEME.boardVar + ': var(' + MAIN_THEME.pageVar + '): ' + show(declaring))
     assert.deepEqual(declaring.filter((r) => !BINDING.test(r.decls[MAIN_THEME.boardVar]) || !onRoot.includes(r)).map((r) => [r.selector, r.decls[MAIN_THEME.boardVar]]), [], 'no other rule declares ' + MAIN_THEME.boardVar)
@@ -195,6 +197,33 @@ export function registerMainTheme() {
         for (const [state, x] of [['rest', r], ['hover', h]]) if (x.image !== 'none') errors.push(label + ': background-image at ' + state + ': ' + x.image)
       })
       assert.deepEqual(errors, [], 'tile hover over the published theme')
+    })
+
+    // The page is there but has not published main's look yet: a delayed settings answer (2026-12-23).
+    tr('MT-WAIT-ST-01', theme.id, '(' + theme.id + ') ST on Home and a Project page, :hover forced: while <html> has data-fishball-page without data-fishball-main-icon the tile and both avatars mix 30% of DSH\'s neutral --dsw-alias-label-tertiary into their own background, never the default magenta; once the look is published they mix its colour', async (c) => {
+      const errors = []
+      const hexOf = '#3974ed'
+      const targets = [['tile', undefined, tileSelector(alpha.id)], ...AVATARS.map(([seat, project]) => [seat, project, '.' + MAIN_THEME.avatar.cls])]
+      for (const [label, project, selector] of targets) {
+        const tab = await home(c)
+        if (project) await tab.openProject(project.id)
+        const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
+          const read = () => page.evaluate(READ, { selector, vars: [MT.wait.neutral] })
+          await page.evaluate(SET_ATTR, { name: MT.wait.root, value: '' })
+          const rest = await read()
+          await page.forcePseudo(selector, [MT.hoverState])
+          const waiting = await read()
+          await publishTheme(page, hexOf)
+          await page.evaluate(SET_ATTR, { name: MT.wait.look, value: 'rocket' })
+          return { rest, waiting, known: await read() }
+        })
+        const mixed = (colour) => srgbMix(parseColour(colour), parseColour(reads.rest.background), MAIN_THEME.share)
+        const neutral = parseColour(reads.waiting.vars[MT.wait.neutral])
+        if (!near(parseColour(reads.waiting.background), srgbMix(neutral, parseColour(reads.rest.background), MAIN_THEME.share))) errors.push(label + ' while waiting: ' + show(reads))
+        if (near(parseColour(reads.waiting.background), mixed(MAIN_THEME.fallback))) errors.push(label + ': the default colour while waiting: ' + show(reads))
+        if (!near(parseColour(reads.known.background), mixed(hexOf))) errors.push(label + ' once published: ' + show(reads))
+      }
+      assert.deepEqual(errors, [])
     })
 
     for (const [seat, project] of AVATARS) {

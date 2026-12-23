@@ -308,9 +308,11 @@ function prepareTree(args, spec, createReact) {
   }
   ctx[spec.service.stream] = stream
   ctx.get = (name) => (name === spec.service.stream ? stream : name === spec.service.status ? sessionStatus : ctx[name])
-  const coreForm = store({ status: 'ready', writable: true, value: {}, base: {}, revision: 1 })
+  // `heldSettings`: DSH's one settings read is still unanswered (its forms loading) until answerSettings.
+  const coreForm = store({ status: spec.heldSettings ? 'loading' : 'ready', writable: true, value: {}, base: {}, revision: 1 })
+  const settingsRead = store(spec.heldSettings ? { view: undefined, error: null } : { view: {}, error: null })
   const nativeForms = ctx.configForms
-  ctx.configForms = { get: (ns) => (ns === spec.core.namespace ? coreForm : nativeForms.get(ns)) }
+  ctx.configForms = { get: (ns) => (ns === spec.core.namespace ? coreForm : nativeForms.get(ns)), describe: () => settingsRead }
   ctx.provide = (name, service) => { world.provided.set(name, service); return () => { if (world.provided.get(name) === service) world.provided.delete(name) } }
 
   // --- DSH's seats (owner props as DSH passes them; a collapse / drawer change remounts) ---------------
@@ -484,6 +486,7 @@ function prepareTree(args, spec, createReact) {
       statusStore.set(new Map(Object.entries(world.statuses).map(([id, p]) => [id, statusOf(id, p)])))
       return true
     },
+    answerSettings(value) { settingsRead.set({ view: {}, error: null }); coreForm.set({ ...coreForm.getSnapshot(), status: 'ready', value }); return true },
     /** Save the main session's appearance ({icon, color}, or null for none) in core's settings form. */
     setAppearance(value) { const was = coreForm.getSnapshot(); coreForm.set({ ...was, value: value === null ? {} : { [spec.core.field]: value }, revision: was.revision + 1 }); return true },
     current: () => current.getSnapshot().key,
@@ -660,13 +663,13 @@ const FRAMES = 'new Promise((resolve) => requestAnimationFrame(() => requestAnim
  * One live tree page, ready (main known). Options: `width` (viewport), `collapsed` (start in the rail; default as
  * DSH opens at that width), `lang` ('en' | 'zh'), `keepStorage` (a reload of the same origin: storage kept), `lookup`
  * (how the page's own lookup of main answers, TREE.lookup; other than ok, ready means its status is shown).
- * Null when no Chromium exists.
+ * `heldSettings`: DSH's settings read stays unanswered until `answerSettings`. Null when no Chromium exists.
  */
-export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 'en', keepStorage = false, lookup = TREE.lookup.ok } = {}) {
+export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 'en', keepStorage = false, lookup = TREE.lookup.ok, heldSettings = false } = {}) {
   const live = await liveFrame(t, {
     width, ...(collapsed === undefined ? {} : { collapsed }),
     start: { locale: lang, dicts: DICTS, keepStorage, session: { sessionId: TREE.main } },
-    prepareShell: shellFor({ ...TREE, stateDot: { prefix: STATE_DOT.prefix, css: STATE_DOT.css }, lookupAtStart: lookup }),
+    prepareShell: shellFor({ ...TREE, stateDot: { prefix: STATE_DOT.prefix, css: STATE_DOT.css }, lookupAtStart: lookup, heldSettings }),
   })
   if (!live) return null
   const call = (name, ...args) => live.tab.evaluate('__tree.' + name + '(' + args.map((a) => JSON.stringify(a) ?? 'undefined').join(',') + ')')
@@ -725,6 +728,8 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async running(map) { await call('setRunning', map); await handle.tick() },
     /** {sessionId: STATUS.* | null (no entry)}. */
     async status(map) { await call('setStatus', map); await handle.tick() },
+    /** DSH's settings read answers at last (openTree `heldSettings`), with `appearance` saved. */
+    async answerSettings(appearance) { await call('answerSettings', { [TREE.core.field]: appearance }); await handle.tick() },
     /** The owner saves the main session's appearance, or null for nothing saved. */
     async appearance(value) { await call('setAppearance', value); await handle.tick() },
     async click(key, part = 'name') { const done = await call('click', key, part); if (done !== true) throw new Error(String(done)); await handle.tick() },

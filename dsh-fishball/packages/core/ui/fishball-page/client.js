@@ -3619,8 +3619,10 @@ window.__ModuleLoader__.load({
         `${rail} .${C.list}{align-items:center}`,
         `.${C.row}{${V.rowBg}:transparent;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:${TREE.rowPx}px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:var(${V.rowBg});color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
         `${rail} .${C.row}{width:36px;height:36px;padding:0;justify-content:center}`,
-        // Hover: the row's own background with main's theme colour mixed in, never a second layer.
-        `@media (hover:hover){.${C.row}:hover:not(${disabled}){background:color-mix(in srgb,var(${V.theme}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}}`,
+        // Hover: the row's own background with main's theme colour mixed in, never a second layer. Before the look is
+        // published (syncAppearance) there is no theme colour: a row then takes DSH's hover fill, the current one keeps its own.
+        `@media (hover:hover){[${AVATAR.iconAttr}] .${C.row}:hover:not(${disabled}){background:color-mix(in srgb,var(${V.theme}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}`
+          + `:root:not([${AVATAR.iconAttr}]) .${C.row}:hover:not(${disabled}):not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}}`,
         `.${C.row}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}`,
         // The current row: its fill, bold name and accent, beside aria-current.
         `.${C.row}[aria-current="true"]{${V.rowBg}:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-weight:600}`,

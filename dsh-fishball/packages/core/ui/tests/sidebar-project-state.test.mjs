@@ -28,7 +28,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
 import { COLORS } from './main-appearance/constants.mjs'
 import { SEED } from './project-icon/constants.mjs'
-import { STATUS, TREE, ago, defaultProject, forest, node, pid, sameColour, sid, treePage } from './support/tree-page.mjs'
+import { STATUS, TREE, ago, defaultProject, forest, node, pid, channels, sameColour, sid, treePage } from './support/tree-page.mjs'
 
 after(stopFrameEnvironment)
 
@@ -257,6 +257,31 @@ for (const [label, saved] of [['default theme', { icon: 'fishball', color: 'mage
       const expected = await p.call('colour', 'color-mix(in srgb, ' + theme + ' 30%, ' + before + ')')
       assert.ok(sameColour(hovered, expected), key + ' hovered ' + hovered + ', expected ' + expected + ' (own ' + before + ', theme ' + theme + ')')
       assert.deepEqual(await p.call('layers', key), layers, key + ' gained a layer on hover')
+    }
+  })
+}
+
+/** DSH's own row fills; a missing token would make every comparison below pass on transparent. */
+const FILL = Object.freeze({ hover: 'var(--dsw-alias-interactive-bg-hover)', active: 'var(--dsw-alias-interactive-bg-active)' })
+for (const dark of [false, true]) {
+  caseTest('HOVER-ST-01', dark ? 'dark' : 'light', '(' + (dark ? 'dark' : 'light') + ') a delayed settings answer: until the saved look is known the hovered current row keeps DSH\u2019s active fill and a hovered ordinary row takes DSH\u2019s hover fill, with no theme colour; the answer then tints both with the saved colour, never the default one', async (c) => {
+    const p = await page(c, forest([node('a')]), { heldSettings: true })
+    if (!p) return
+    await p.call('darkTheme', dark)
+    const fills = { hover: await p.call('colour', FILL.hover), active: await p.call('colour', FILL.active) }
+    assert.ok(Object.values(fills).every((fill) => channels(fill)?.[3] > 0) && fills.hover !== fills.active, 'precondition: DSH\u2019s fills: ' + show(fills))
+    assert.equal((await p.describe()).theme, '', 'precondition: no theme colour yet')
+    const rows = [[TREE.kind.main, fills.active, fills.active], [pid('a'), 'rgba(0, 0, 0, 0)', fills.hover]]
+    for (const [key, rest, waiting] of rows) {
+      assert.equal(await p.call('background', key), rest, key + ' at rest')
+      await p.hover(key)
+      assert.equal(await p.call('background', key), waiting, key + ' hovered while waiting')
+    }
+    await p.answerSettings({ icon: 'rocket', color: 'violet' })
+    for (const [key, rest] of rows) {
+      await p.hover(key)
+      const want = await p.call('colour', 'color-mix(in srgb, ' + COLORS.violet + ' 30%, ' + rest + ')')
+      assert.ok(sameColour(await p.call('background', key), want), key + ' hovered once answered, want ' + want)
     }
   })
 }

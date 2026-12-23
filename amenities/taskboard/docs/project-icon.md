@@ -72,7 +72,8 @@ seat's ordinary label colour. Colour marks identity only (never text, selected r
 The theme colour is the owner's choice in core's settings (`appearance.color`: Magenta `#EC0A6E`, Coral, Amber, Leaf, Mint, Blue, Violet, Slate
 or a Custom hex), independent of the icon. Before the owner saves one it is the current look: the seed of main's drawing colour
 (`p_default.iconColor`) when there is one, else Fishball magenta (an owner of the retired DeepSeek logo keeps its blue `#4D6BFE` as a Custom colour). fishball-page publishes it on `<html>` as `--fishball-theme`; it is the
-hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow and the fish eye.
+hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow and the fish eye. While the page still waits for the saved look
+(`data-fishball-page` on `<html>` without `data-fishball-main-icon`) the tint is DSH's `--dsw-alias-label-tertiary`, so no default colour flashes.
 
 ## Clearing (versioned)
 - Picking a built-in icon over a drawing (or `set_project_icon` with `svg: null`) clears the drawing and its colour and advances `iconRevision` by one (every drawing and every

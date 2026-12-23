@@ -14,7 +14,8 @@ window.__ModuleLoader__.load({
       const accentTextVar = cssVar(BOARD.cssVar.accentText)
       const toneVar = cssVar(BOARD.cssVar.tone)
       // Main's theme colour: the root takes the one fishball-page publishes on <html> (the owner's choice in core's
-      // settings, docs/project-icon.md "Main theme colour"); Fishball magenta stands in wherever none is published.
+      // settings, docs/project-icon.md "Main theme colour"); Fishball magenta stands in where no page publishes one, and
+      // DSH's neutral label grey while the page still waits for the owner's saved look, so no default colour flashes.
       const themeVar = cssVar(BOARD.cssVar.theme, BOARD.accent.fishball)
       /**
        * The hover rule (docs/project-icon.md): a hovered button draws no new element, border, outline, ring, shadow or
@@ -109,6 +110,7 @@ window.__ModuleLoader__.load({
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
         `.${S.root}{${BOARD.cssVar.theme}:${cssVar(BOARD.cssVar.pageTheme)};${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+        `[${BOARD.pageHook.root}]:not([${BOARD.pageHook.look}]) .${S.root}{${BOARD.cssVar.theme}:${cssVar(BOARD.token.tertiary)}}`,
         ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries([...statuses, BOARD.fired].map((status) => [status, TONE[status]]))),
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),

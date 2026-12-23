@@ -147,3 +147,14 @@ test('HOST-PARITY-09 the sidebar\'s projection keys equal core\'s, and its cards
     { label: 'SIDEBAR.asks.topic', got: sidebar.asks.topic, expected: constantOf(read.seam(), 'SEAM_PAGE_STREAM').topic.asks },
   ])
 })
+
+test('HOST-PARITY-10 the Task board\'s pageHook and pageTheme equal fishball-page\'s PAGE.root, AVATAR.iconAttr and AVATAR.themeVar', () => {
+  const avatar = constantOf(read.page(), 'AVATAR')
+  const board = sourceOf('amenities/taskboard/client.resources.js')
+  const restated = (pattern) => pattern.exec(board)?.[1]
+  assertRows([
+    { label: 'root', got: restated(/\bpageHook: Object\.freeze\(\{ root: '([^']+)'/), expected: stringKeyOf(read.page(), 'PAGE', 'root') },
+    { label: 'look', got: restated(/\bpageHook: Object\.freeze\(\{ [^}]*look: '([^']+)'/), expected: avatar.iconAttr },
+    { label: 'theme', got: restated(/\bpageTheme: '([^']+)'/), expected: avatar.themeVar },
+  ])
+})
