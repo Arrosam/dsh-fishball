@@ -48,7 +48,7 @@ const holds = (record) => WORK_ANSWERS.held.includes(record.state) || (record.st
 /**
  * @param options.ledger - the acceptance ledger (ledger.js).
  * @param options.now - the clock, epoch milliseconds.
- * @returns {{ownerDecides: Function, uncertain: Function, routedTask: Function, seenBefore: Function, knownRoot: Function, offersNamed: Function, standing: Function, check: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
+ * @returns {{ownerDecides: Function, uncertain: Function, routedTask: Function, seenBefore: Function, knownRoot: Function, offersNamed: Function, standing: Function, check: Function, answeredOffer: Function, answered: Function, heldByMain: Function, handedOverSince: Function}}
  *   - `heldByMain({targetId, endpointEpoch, sessionId, requestId})`: whether the request's latest offer was routed to main
  *     (`WORK_ROUTE.field` null) and is still held for it. Synchronous, writes nothing.
  *   - `ownerDecides({targetId, endpointEpoch, sessionId, requestId})`: whether that question is a grant DSH itself asks the
@@ -65,9 +65,10 @@ const holds = (record) => WORK_ANSWERS.held.includes(record.state) || (record.st
  *   - `offersNamed(offerId)`: the permission requests offered under that id, one binding each (`{targetId, endpointEpoch,
  *     sessionId, requestId, offerId, bindingId?}`, `bindingId` of the task it was routed to). Synchronous, writes nothing.
  *   - `standing({targetId, endpointEpoch, sessionId, requestId, offerId})`: `APPROVAL_CARD.unavailable`'s `ended` when that offer was
- *     answered, settled or withdrawn, `changed` when it is not the request's latest one, else undefined. Synchronous, writes nothing.
+ *     answered, settled or withdrawn, `changed` when it is not the request's latest one, else undefined, also for a request the ledger does not know. Synchronous, writes nothing.
  *   - `check({taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId})`: `{ok: true, key}` (the offer's
  *     ledger key) or `{ok: false, code}` (`WORK_ANSWERS.refusal`). Synchronous, writes nothing.
+ *   - `answeredOffer({targetId, endpointEpoch, sessionId, requestId, offerId})`: `answered` of that offer, when the ledger holds it.
  *   - `answered(key)`: records that the answer to the offer `key` was accepted; resolves once written.
  */
 export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => targetId === other }) {
@@ -79,7 +80,7 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
       && event.sourceSessionId === offer.event.sourceSessionId)
       || (event.type === MCP.eventTypes.retirement && event.payload?.retiredEventId === offer.eventId))
   }
-  /** The offer the ids name, when it is its request's latest one (a copy Fishball holds before one it dropped), and whether that offer was answered or ended. */
+  /** The offer the ids name, when it is its request's latest one (a copy Fishball holds before one it dropped), whether that offer was answered or ended, and whether the ledger knows the request at all. */
   function offerOf({ targetId, endpointEpoch, sessionId, requestId, offerId }) {
     const onEpoch = ledger.records().filter(({ event }) => event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch)
     const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
@@ -89,6 +90,7 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
     // Every revision counts for the latest, held or not: an older offer never answers once a newer one arrived.
     const latest = Math.max(...revisions.map((record) => record.event.offer.revision))
     return {
+      known: revisions.length > 0,
       offer: offer?.event.offer.revision === latest ? offer : undefined,
       over: offer !== undefined && (offer[WORK_ANSWERS.answeredField] !== undefined || ended(onEpoch, offer, requestId)),
     }
@@ -127,9 +129,9 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
       }))
     },
     standing(request) {
-      const { offer, over } = offerOf(request)
+      const { offer, over, known } = offerOf(request)
       if (over) return APPROVAL_CARD.unavailable.ended
-      return offer === undefined ? APPROVAL_CARD.unavailable.changed : undefined
+      return known && offer === undefined ? APPROVAL_CARD.unavailable.changed : undefined
     },
     knownRoot({ targetId, endpointEpoch, sessionId }) {
       return ledger.records().some(({ event }) => ROOT_EVENTS.includes(event.type) && event.sourceSessionId === sessionId
@@ -151,6 +153,11 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
       if (asksHostApproval(offer.event.payload)) return refused(MCP.refusal.forbidden)
       if (over) return refused(WORK_ANSWERS.refusal.settled)
       return Object.freeze({ ok: true, key: offer.key })
+    },
+    /** An answer to the offer the ids name was accepted, whoever sent it. */
+    async answeredOffer(request) {
+      const { offer } = offerOf(request)
+      if (offer !== undefined) await this.answered(offer.key)
     },
     answered: (key) => ledger.move(key, (current) => current[WORK_ANSWERS.answeredField] === undefined, () => ({ [WORK_ANSWERS.answeredField]: now() })),
   })

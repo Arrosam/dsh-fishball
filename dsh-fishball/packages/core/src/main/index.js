@@ -940,8 +940,11 @@ export async function apply(ctx, config) {
   }
   // The live requests behind approval cards and the gate (asks/approval-requests.js); `events` and `targets` are bound below.
   const approvals = createApprovalRequests({
-    answers: { offersNamed: (offerId) => events.answers.offersNamed(offerId), standing: (request) => events.answers.standing(request) },
-    authorize: authorizeApproval, targets: () => targets?.service.list()?.targets ?? [], callTool: ports.callTool,
+    answers: {
+      offersNamed: (offerId) => events.answers.offersNamed(offerId), standing: (request) => events.answers.standing(request),
+      answeredOffer: (request) => events.answers.answeredOffer(request),
+    },
+    authorize: authorizeApproval, targets: () => targets?.service.list()?.targets ?? [], callTool: ports.callTool, changed: () => questions.bindingsChanged(), logger,
   })
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
@@ -964,6 +967,7 @@ export async function apply(ctx, config) {
       authorize: authorizeApproval,
       inspect: (request, caller) => approvals.inspect(request, caller),
       declined: (request, caller) => questions.declined(request, caller),
+      answered: (request, caller) => approvals.answered(request, caller),
     }),
     // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
     // on each start because the task board registers and withdraws at any time; while none is held it answers

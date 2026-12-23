@@ -9,13 +9,16 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { APPROVAL, MCP } from '../../contracts/constants.js'
-import { APPROVAL_CARD, QUESTION_CARD } from './constants.js'
+import { codeOf } from '../events/diagnostics.js'
+import { APPROVAL_CARD, ASK_LOG, QUESTION_CARD } from './constants.js'
 import { HIGH_RISK } from './high-risk.js'
+import { undecidedOn } from '../manager/pending-requests.js'
 import { isRecord, nonBlank } from './question-shape.js'
 
 const U = APPROVAL_CARD.unavailable
 const C = HIGH_RISK.caller
 const T = MCP.tools
+const EVERY_SESSION = Object.freeze({ reads: () => true })
 const no = (reason) => Object.freeze({ ok: false, reason })
 
 /** DSH's own marks of a call that runs with full access: its session's mode, the reason of an escalation (dsh-sandbox), the call's argument. */
@@ -55,13 +58,20 @@ const sourceOf = ({ targetId, endpointEpoch }) => ({ targetId, endpointEpoch })
 
 /**
  * @param {object} options
- * @param {{offersNamed: Function, standing: Function}} options.answers core's ledger of offers (events/answers.js)
+ * @param {{offersNamed: Function, standing: Function, answeredOffer: Function}} options.answers core's ledger of offers (events/answers.js)
  * @param {(request: object, caller: object) => {ok: boolean, code?: string}} options.authorize who may decide a request (main/index.js `authorizeApproval`)
  * @param {() => readonly object[]} options.targets the DSHs' views (`targetId`, `endpointEpoch`, `name`)
  * @param {(source: object, tool: string, args: object) => Promise<object>} options.callTool one connector call, past the model's gate
+ * @param {() => void} options.changed the listed cards may differ now (questions.js `bindingsChanged`)
+ * @param {{warn: Function}} [options.logger]
  * @returns the `approvals` port of questions.js, and `inspect`, the high-risk gate's (high-risk.js)
  */
-export function createApprovalRequests({ answers, authorize, targets, callTool }) {
+export function createApprovalRequests({ answers, authorize, targets, callTool, changed, logger }) {
+  const bindingOf = (request, caller) => ({ targetId: caller?.[C.targetId], endpointEpoch: caller?.[C.endpointEpoch], ...request })
+  async function answered(binding) {
+    try { await answers.answeredOffer(binding) } catch (error) { logger?.warn(ASK_LOG.answeredFailed, codeOf(error)) }
+    changed()
+  }
   const viewOf = (binding) => targets().find((view) => view.targetId === binding.targetId && view.endpointEpoch === binding.endpointEpoch)
 
   /** The rows of the connector's live list a request is in, or undefined when it cannot be read. */
@@ -101,13 +111,20 @@ export function createApprovalRequests({ answers, authorize, targets, callTool }
     return allowed.code === MCP.refusal.operationFailed ? U.unreadable : U.moved
   }
 
-  /** Every request `ref` names on the DSHs known now: an offer from the ledger, else a prompt DSH is showing. */
+  /**
+   * Every request `ref` names on the DSHs known now: an offer from the ledger; for main, which alone answers such a one,
+   * also a prompt DSH is showing, or an offer the ledger does not hold (taken in under an earlier address, or long ago).
+   */
   async function named(ref, issuer) {
     const offers = answers.offersNamed(ref).filter((binding) => viewOf(binding) !== undefined)
-    // Only main has the tool that answers a prompt.
-    if (offers.length > 0 || issuer.taskId !== undefined) return offers
-    const lists = await Promise.all(targets().map(async (view) => (await rowsOf(CHANNEL.prompt, view) ?? [])
-      .filter((row) => row.promptId === ref && nonBlank(row.sessionId)).map((row) => ({ ...sourceOf(view), sessionId: row.sessionId, requestId: ref }))))
+    if (offers.length > 0) return offers.map(({ bindingId, ...binding }) => (issuer.taskId === undefined ? binding : { ...binding, bindingId }))
+    if (issuer.taskId !== undefined) return offers
+    const lists = await Promise.all(targets().map(async (view) => {
+      const prompts = (await rowsOf(CHANNEL.prompt, view) ?? []).filter((row) => row.promptId === ref && nonBlank(row.sessionId))
+      const listed = prompts.length > 0 ? [] : (await undecidedOn(view, callTool, EVERY_SESSION, new Set())).filter(({ descriptor }) => descriptor?.offerId === ref)
+      return [...prompts.map((row) => ({ ...sourceOf(view), sessionId: row.sessionId, requestId: ref })),
+        ...listed.map(({ sessionId, descriptor }) => ({ ...sourceOf(view), sessionId, requestId: descriptor.approvalId, offerId: ref }))]
+    }))
     return lists.flat()
   }
 
@@ -145,7 +162,7 @@ export function createApprovalRequests({ answers, authorize, targets, callTool }
 
     /** The gate's reading of the request an answer names: `{ok: true, assessment}` or `{ok: false, reason}`. */
     async inspect(request, caller) {
-      const found = await read({ targetId: caller?.[C.targetId], endpointEpoch: caller?.[C.endpointEpoch], ...request })
+      const found = await read(bindingOf(request, caller))
       return found.ok && found.assessment.blocked === APPROVAL_CARD.incomplete ? no(U.incomplete) : found
     },
 
@@ -157,6 +174,10 @@ export function createApprovalRequests({ answers, authorize, targets, callTool }
       const reason = chars.length > max ? chars.slice(0, max - 1).join('') + QUESTION_CARD.ellipsis : text
       const result = await callTool(sourceOf(approval), channel.answer, channel.reject(approval, { decision: APPROVAL.decision.reject, reason }))
       if (result?.ok !== true) throw Object.assign(new Error(APPROVAL_CARD.rejectFailed), { code: result?.code })
+      await answered(approval)
     },
+
+    /** The connector accepted an answer to the request (high-risk.js): it sends no event for one, so core's own record ends the card. */
+    answered: (request, caller) => answered(bindingOf(request, caller)),
   })
 }

@@ -122,9 +122,10 @@ const notAccepted = (result) => result?.ok !== true && result?.message !== FACAD
  * @param {(request: object, caller: object | undefined) => Promise<{ok: true, assessment: {risk: string}} | {ok: false, reason: string}>} options.inspect
  *   the request as its connector lists it now (approval-requests.js)
  * @param {(request: object, caller: object | undefined) => boolean} options.declined whether the owner rejected it (questions.js)
+ * @param {(request: object, caller: object | undefined) => Promise<void>} [options.answered] told of an answer the connector accepted; never rejects
  * @returns the bridge's `guard` option
  */
-export function createHighRiskGate({ enabled, useApproval, authorize, inspect, declined }) {
+export function createHighRiskGate({ enabled, useApproval, authorize, inspect, declined, answered = async () => {} }) {
   /** `record` without the fields only core may write. */
   const dropOwn = ({ [HIGH_RISK.argument]: _ref, [HIGH_RISK.risk]: _risk, ...rest }) => rest
   /** `args` as the connector gets them: without those fields at either level, and with the assessed `risk` beside the decision. */
@@ -141,8 +142,13 @@ export function createHighRiskGate({ enabled, useApproval, authorize, inspect, d
     argument: HIGH_RISK.argument,
     schema: HIGH_RISK.schema,
     omit: HIGH_RISK.risk,
-    async guard(name, args, send, caller) {
+    async guard(name, args, sendCall, caller) {
       const { decision, request, nested } = HIGH_RISK.tools[name](args)
+      const send = async (sent) => {
+        const result = await sendCall(sent)
+        if (result?.ok === true) await answered(request, caller)
+        return result
+      }
       // C06: permission is a precondition for both tools and both kinds of decision, with the switch on or off.
       if (authorize !== undefined) {
         let allowed
@@ -160,7 +166,7 @@ export function createHighRiskGate({ enabled, useApproval, authorize, inspect, d
       if (declined(request, caller)) return refusal(HIGH_RISK.refusal.rejected)
       if (ref === undefined) return low || !enabled() ? allow() : refusal(HIGH_RISK.refusal.needed)
       if (!isText(ref?.cardId) || !isText(ref?.questionId)) return refusal(HIGH_RISK.refusal.invalid)
-      const used = await useApproval(ref, request, false, caller)
+      const used = await useApproval(ref, request, false, caller, found.assessment)
       if (used.ok !== true) return refusal(used.code)
       const result = await allow()
       // Spent unless the call surely did not land: a maybe-sent call could have used it already.

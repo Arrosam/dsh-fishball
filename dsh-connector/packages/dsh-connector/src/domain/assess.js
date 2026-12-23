@@ -44,23 +44,32 @@ export const ASSESS = Object.freeze({
   descriptor: /^(?:\d+|-)$/,
   /** Credential stores and files by name, wherever they are. */
   sensitivePath: /(?:^|[\\/=@:])(?:\.(?:ssh|aws|gnupg|kube|docker|dsh|netrc|npmrc|pypirc|git-credentials|env(?:\.[\w.-]+)?)|id_(?:rsa|dsa|ecdsa|ed25519)|credentials(?:\.\w+)?|Keychains|[\w.-]+\.(?:pem|key|p12|pfx|keychain(?:-db)?))(?=$|[\\/])/i,
-  /** Credentials the shared rules do not see, as the group secret. */
-  secrets: Object.freeze([/\b[a-z][a-z\d+.-]*:\/\/(?<secret>[^\s/@"'?#]+)@/dgi, /\bcookie:[ \t]*(?<secret>[^"'\r\n]+)/dgi]),
-  /** Options whose value is a credential although their name does not say so. apart: the value may be the next word. */
+  /** Credentials the shared rules do not see, as the group secret: a URL's user (for ssh only with a password) and a Cookie header. */
+  secrets: Object.freeze([/\b(?!(?:ssh|sftp|git\+ssh):)[a-z][a-z\d+.-]*:\/\/(?<secret>[^\s/"'?#]+)@/dgi, /\b(?:ssh|sftp|git\+ssh):\/\/(?<secret>[^\s/"'?#:]*:[^\s/"'?#]+)@/dgi,
+    /\bcookie:[ \t]*(?<secret>[^"'\r\n]+)/dgi]),
+  /** An option or variable that holds a credential although the shared rules do not split its name. */
+  secretName: /(?:password|passwd|passphrase|passwort|_pwd|secret|token|api_?key)$/i,
+  /** A name that is certainly the credential's own. Any other the shared rules take for one (key, secret-id, delete-secret-keys) may name what the call acts on. */
+  clearName: /(?:tokens?|secrets?|passwords?|passwd|passphrase|_pwd|credentials?|authorization|cookie|(?:api|access|private|secret|auth)[ _-]?key)$/i,
+  /** Headers whose value is one credential, spaces and all. */
+  header: /(?:authorization|cookie)$/i,
+  /** Options whose value is a credential although their name does not say so. apart: the value may be the next word; flags: short options clustered before it; only: with this word. */
   secretOptions: Object.freeze({
-    curl: Object.freeze({ names: Object.freeze(['-u', '--user', '-b', '--cookie']), apart: true }),
+    curl: Object.freeze({ names: Object.freeze(['-u', '--user', '-U', '--proxy-user', '-b', '--cookie']), apart: true, flags: /^-[sSfLkvigjnN]+(?=[uUb])/ }),
+    'redis-cli': Object.freeze({ names: Object.freeze(['-a']), apart: true }),
+    docker: Object.freeze({ names: Object.freeze(['-p']), apart: true, only: 'login' }),
     sshpass: Object.freeze({ names: Object.freeze(['-p']), apart: true }),
     mysql: Object.freeze({ names: Object.freeze(['-p']), apart: false }),
     mysqldump: Object.freeze({ names: Object.freeze(['-p']), apart: false }),
   }),
-  /** A long run of punctuation (a separator line) is no credential, whatever its length. */
-  alphanumeric: /[A-Za-z\d]/,
+  /** A long run that is no credential: a separator line, or words joined by - or _ without a digit (a file name). */
+  plainRun: /^(?:[^A-Za-z\d]+|(?=.*[-_])[^\d]+)$/,
+  /** A masked value at least this long is masked wherever else the call holds it. */
+  repeatChars: 8,
   /** Not the credential itself, so it stays visible: an Authorization scheme, and a variable the value is only named by. */
   authScheme: /^(?:bearer|basic|digest|token|negotiate|apikey|aws4-hmac-sha256)[ \t]+(?=\S)/i,
   variable: /^\$(?:\w+|\{\w+\})$/,
   quotes: '"\'',
-  /** An argument name that may be a credential or simply a key to press or look up. */
-  unclearName: /^keys?$/i,
   /** A value the shell runs: masking it would hide a command. */
   substitution: /`|\$\(/,
 })
@@ -118,6 +127,8 @@ const HEREDOC = /^<<-?$/
 // Bash splits words at these alone; any other white space is part of a word.
 const BLANK = /[ \t]/
 const WORD_END = /[ \t\n;&|<>()]/
+/** What a backslash escapes inside double quotes (a newline: both vanish); before anything else it stays. */
+const ESCAPED_IN_QUOTES = /[$`"\\\n]/
 /** Unquoted characters the shell expands. */
 const EXPANDS = /[$`*?[\]{}]/
 
@@ -134,8 +145,10 @@ function wordAt(command, start) {
     } else if (char === "'" || char === '"') {
       let end = at + 1
       while (end < command.length && command[end] !== char) {
-        if (char === '"' && command[end] === '\\') end++
-        else if (char === '"' && /[$`]/.test(command[end])) plain = false
+        if (char === '"' && command[end] === '\\' && ESCAPED_IN_QUOTES.test(command[end + 1] ?? '')) {
+          end++
+          if (command[end] === '\n') { end++; continue }
+        } else if (char === '"' && /[$`]/.test(command[end])) plain = false
         text += command[end++] ?? ''
       }
       if (end >= command.length) plain = false
@@ -277,24 +290,32 @@ function judgeCall(toolName, args, place) {
 
 // ---------------------------------------------------------------- masking
 
-/** The credentials given as options of a command: --token X, and secretOptions' own. */
+/** The credentials given as options or variables of a command: --token X, PGPASSWORD=X, and secretOptions' own. */
 function optionSecrets(command) {
   return splitCommand(command).programs.flatMap(({ words }) => words.flatMap((word, index) => {
     const program = words.slice(0, index).map(({ text }) => ASSESS.secretOptions[path.basename(text)]).find((options) => options !== undefined)
     const next = words[index + 1]
-    const apart = next === undefined ? [] : [{ start: next.start, end: next.end }]
-    if (word.text.startsWith('--') && !word.text.includes('=') && isCredentialName(word.text)) return apart
-    const name = program?.names.find((option) => word.text === option || word.text.startsWith(option.startsWith('--') ? option + '=' : option))
+    const apart = next === undefined ? [] : [{ start: next.start, end: next.end, name: word.start }]
+    const [named, value] = [word.text.split('=', 1)[0], word.text.indexOf('=')]
+    if (word.text.startsWith('--') || ASSESS.assignment.test(word.text)) {
+      if (value < 0 && (isCredentialName(named) || ASSESS.secretName.test(named))) return apart
+      if (value >= 0 && ASSESS.secretName.test(named)) return [{ start: word.start + value + 1, end: word.end, name: word.start }]
+    }
+    if (program === undefined || (program.only !== undefined && !words.some(({ text }) => text === program.only))) return []
+    const flags = program.flags?.exec(word.text)?.[0].length ?? 0
+    const option = flags === 0 ? word.text : '-' + word.text.slice(flags)
+    const name = program.names.find((candidate) => option === candidate || option.startsWith(candidate.startsWith('--') ? candidate + '=' : candidate))
     if (name === undefined) return []
-    if (word.text !== name) return [{ start: word.start + name.length + (name.startsWith('--') ? 1 : 0), end: word.end }]
-    return program.apart ? apart : []
+    if (option !== name) return [{ start: word.end - (option.length - name.length) + (name.startsWith('--') ? 1 : 0), end: word.end }]
+    return program.apart ? apart.map(({ start, end }) => ({ start, end })) : []
   }))
 }
 
 /**
- * A credential's span as the call shows it. The shared rules mask a header or an unclosed value to the end of its line,
- * which in a call could cover the host it goes to or a whole second command. So a span ends at the quote its name was
- * opened with, and one that still covers more than a single value is `opaque`: masked, and the call cannot be shown.
+ * A credential's span as the call shows it, or none. The shared rules mask a header or an unclosed value to the end of its
+ * line, which in a call could cover the host it goes to or a whole second command. So a span ends at the quote its name was
+ * opened with. `wide`: it still covers more than one value. `opaque`: it is that, or its name may as well say what the call
+ * acts on. Either is masked all the same, but then the call cannot be shown.
  */
 function fitted(text, span, words) {
   let { start, end } = span
@@ -305,26 +326,36 @@ function fitted(text, span, words) {
   }
   start += ASSESS.authScheme.exec(text.slice(start, end))?.[0].length ?? 0
   const value = text.slice(start, end)
-  if (ASSESS.variable.test(value)) return []
+  if (value === '' || ASSESS.variable.test(value)) return []
+  const name = span.name === undefined ? undefined : text.slice(span.name, span.start).replace(/[\s:=>"'\\]+$/, '')
   const enclosed = ASSESS.quotes.includes(text[start - 1]) && text[end] === text[start - 1]
-  const single = words === undefined ? enclosed || !/\s/.test(value) : words.some((word) => word.start <= start && end <= word.end) && !ASSESS.substitution.test(text.slice(start - 1, end))
-  return [{ start, end, opaque: !single }]
+  const word = words?.find((candidate) => candidate.start <= start && end <= candidate.end)
+  const spaced = /\s/.test(value.replace(/^["']|["']$/g, ''))
+  const single = words === undefined ? enclosed || !spaced
+    : word !== undefined && !ASSESS.substitution.test(text.slice(start - 1, end)) && !value.startsWith('!') && (!spaced || ASSESS.header.test(name ?? ''))
+  // A variable set here and used further on is whatever the command makes of it.
+  const used = words !== undefined && name !== undefined && ASSESS.assignment.test(name + '=') && new RegExp('\\$\\{?' + name + '\\b').test(text)
+  const clear = name === undefined || ASSESS.clearName.test(name)
+  return [{ start, end, clear, wide: !single, opaque: !single || used || !clear }]
 }
 
-/** Every credential of text, merged. A run inside the session's own directory is no secret: that directory is shown anyway. */
+/**
+ * Every credential of text: `masks`, merged, whether one is certainly a credential, and whether one is `wide`. A run inside the session's own directory is
+ * no secret: that directory is shown anyway.
+ */
 function secretsOf(text, { isCommand, root }) {
   const known = []
   for (let at = root ? text.indexOf(root) : -1; at >= 0; at = text.indexOf(root, at + root.length)) known.push({ start: at, end: at + root.length })
   const runs = privateSpans(text)
-  const opaque = runs.filter((span) => span.opaque && ASSESS.alphanumeric.test(text.slice(span.start, span.end))
+  const shapes = runs.filter((span) => span.opaque && !ASSESS.plainRun.test(text.slice(span.start, span.end))
     && !known.some(({ start, end }) => start <= span.start && span.end <= end))
   const more = ASSESS.secrets.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => {
     const [start, end] = match.indices.groups.secret
-    return { start, end, name: match.index }
+    return { start, end, ...(ASSESS.header.test(text.slice(match.index, start).replace(/[\s:]+$/, '')) ? { name: match.index } : {}) }
   }))
   const words = isCommand ? splitCommand(text).programs.flatMap((program) => [...program.words, ...program.redirects.map(({ target }) => target)]) : undefined
-  const named = [...runs.filter((span) => !span.opaque), ...more, ...(isCommand ? optionSecrets(text) : [])]
-  return mergeSpans([...opaque, ...named.flatMap((span) => fitted(text, span, words))])
+  const named = [...runs.filter((span) => !span.opaque), ...more, ...(isCommand ? optionSecrets(text) : [])].flatMap((span) => fitted(text, span, words))
+  return { masks: mergeSpans([...shapes, ...named]), certain: named.some(({ clear }) => clear), wide: named.some(({ wide }) => wide) }
 }
 
 /** text cut at every span's edge: a mask is one part without text, and a dangerous stretch between masks is marked. */
@@ -351,14 +382,30 @@ function partsOf(text, masks, dangers) {
 function shownFields(args, { isKnown, judged, isCommand, root }) {
   let credential = false
   let hidden = false
-  const fields = Object.entries(args).filter(([name]) => !isKnown || !ASSESS.notShown.includes(name)).map(([name, value]) => {
+  const values = new Set()
+  const read = Object.entries(args).filter(([name]) => !isKnown || !ASSESS.notShown.includes(name)).map(([name, value]) => {
     const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
     const judgedField = name === judged?.field
-    const masks = isCredentialName(name) && text !== '' ? [{ start: 0, end: text.length, opaque: ASSESS.unclearName.test(name) }] : secretsOf(text, { isCommand: isCommand && judgedField, root })
-    credential ||= masks.some(({ opaque }) => !opaque)
-    // What a file tool writes may hold any long run; only what the call acts on must stay readable.
-    hidden ||= (!isKnown || judgedField) && masks.some(({ opaque, start }) => opaque && (name !== ASSESS.patch.argument || judged.found.some(([, at]) => at.start <= start && start < at.end)))
-    return { name, parts: partsOf(text, masks, judgedField ? judged.found.map(([, at]) => at) : []) }
+    const whole = isCredentialName(name) && text !== ''
+    const clear = ASSESS.clearName.test(name)
+    const { masks, certain, wide } = whole ? { masks: [{ start: 0, end: text.length, opaque: !clear }], certain: clear, wide: false }
+      : secretsOf(text, { isCommand: isCommand && judgedField, root })
+    const dangers = judgedField ? judged.found.map(([, at]) => at) : []
+    credential ||= certain
+    // What a file tool writes may hold any name and any long run; what the call acts on must stay readable, and no mask may cover more than a value.
+    hidden ||= wide || ((!isKnown || judgedField) && masks.some((mask) => mask.opaque && (name !== ASSESS.patch.argument || dangers.some((at) => mask.start < at.end && at.start < mask.end))))
+    for (const mask of masks) if (mask.end - mask.start >= ASSESS.repeatChars) values.add(text.slice(mask.start, mask.end))
+    return { name, text, masks, dangers }
+  })
+  const fields = read.map(({ name, text, masks, dangers }) => {
+    // The same value elsewhere is masked too, but there it may be what the call acts on.
+    const repeats = [...values].flatMap((value) => {
+      const found = []
+      for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) if (!masks.some(({ start, end }) => start <= at && at + value.length <= end)) found.push({ start: at, end: at + value.length })
+      return found
+    })
+    hidden ||= repeats.length > 0
+    return { name, parts: partsOf(text, mergeSpans([...masks, ...repeats]), dangers) }
   })
   return { fields, credential, hidden }
 }
@@ -368,24 +415,26 @@ function shownFields(args, { isKnown, judged, isCommand, root }) {
  * @param {string} call.toolName
  * @param {{status: string, value: unknown}} call.args call-log.js argumentsOf
  * @param {string} [call.mode] the sandbox mode the asking session runs in
- * @param {string} [call.root] the asking session's directory
+ * @param {string} [call.root] the asking session's directory, when its calls run on this machine
+ * @param {{id: string, cwd: string}} [call.host] the other machine they run on, and the directory there; nothing on it can be told to be low
  * @param {string} [call.reason] the reason DSH states for the request
  * @returns the ASSESSMENT object of the request (mcp-schema shapes.js assessment)
  */
-export function assessCall({ toolName, args, mode, root, reason }) {
+export function assessCall(call) {
+  const { toolName, args, mode, root, host, reason } = call ?? {}
   const complete = args?.status === ARGUMENTS_STATUS.complete && isObject(args.value)
   const value = complete ? args.value : {}
   const requestedMode = typeof value[ASSESS.argument.mode] === 'string' ? value[ASSESS.argument.mode] : undefined
   const isKnown = Object.hasOwn(GRANT.commandArgument, toolName) || Object.hasOwn(ASSESS.fileTool, toolName) || toolName === ASSESS.patch.tool
   const asked = isKnown && typeof value[ASSESS.argument.workdir] === 'string' ? value[ASSESS.argument.workdir] : undefined
   const hasRoot = typeof root === 'string' && path.isAbsolute(root)
-  const workdir = hasRoot ? path.resolve(root, asked ?? '') : asked !== undefined && path.isAbsolute(asked) ? asked : undefined
+  const workdir = host !== undefined ? `${host.id}:${path.posix.resolve(host.cwd, asked ?? '')}` : hasRoot ? path.resolve(root, asked ?? '') : asked !== undefined && path.isAbsolute(asked) ? asked : undefined
   const fullAccess = [mode, requestedMode].includes(GRANT.fullAccess.mode) || (typeof reason === 'string' && reason.startsWith(ASSESS.fullAccessReason))
   // Without a known place nothing can be called harmless.
   const place = !fullAccess && typeof mode === 'string' && hasRoot && isInside({ root, workdir }, workdir) ? { root, workdir } : undefined
   const judged = complete ? judgeCall(toolName, value, place) : undefined
   const { fields, credential, hidden } = shownFields(value, { isKnown, judged, isCommand: Object.hasOwn(GRANT.commandArgument, toolName), root: hasRoot ? root : undefined })
-  const workdirMasked = asked !== undefined && secretsOf(workdir ?? asked, { isCommand: false, root }).length > 0
+  const workdirMasked = asked !== undefined && secretsOf(workdir ?? asked, { isCommand: false, root }).masks.length > 0
 
   const found = new Set((judged?.found ?? []).map(([label]) => label))
   if (fullAccess) found.add(LABEL.fullAccess)

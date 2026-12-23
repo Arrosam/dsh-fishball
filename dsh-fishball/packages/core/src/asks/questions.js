@@ -26,8 +26,10 @@ const NO_APPROVALS = Object.freeze({
   check: async () => APPROVAL_CARD.unavailable.unreadable, reject: async () => {},
 })
 /** Whether two bindings, or a binding and an answer's request, name the same request, and the same offer of it. */
-const sameRequest = (one, other) => ['targetId', 'endpointEpoch', 'sessionId', 'requestId'].every((field) => one?.[field] === other?.[field])
-const sameOffer = (one, other) => sameRequest(one, other) && one.offerId === other.offerId && one.bindingId === other.bindingId
+const sameFields = (one, other, fields) => fields.every((field) => one?.[field] === other?.[field])
+// Without the session: an answer may name a subagent's id for its root's request, and a request id is its connector's own.
+const sameRequest = (one, other) => sameFields(one, other, ['targetId', 'endpointEpoch', 'requestId'])
+const sameOffer = (one, other) => sameRequest(one, other) && sameFields(one, other, ['sessionId', 'offerId', 'bindingId'])
 /** The binding of an answer call's request: its ids and the caller context the bridge attached (high-risk.js `caller`). */
 const boundRequest = (request, caller) => ({ ...request, targetId: caller?.[HIGH_RISK.caller.targetId], endpointEpoch: caller?.[HIGH_RISK.caller.endpointEpoch],
   bindingId: caller?.[HIGH_RISK.caller.bindingId] })
@@ -533,7 +535,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const answeredIds = next.answeredIds ?? []
     if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
     // An approval or a rejection still in hand stays bound to its request after the card settles.
-    const { assessment: _shown, ...binding } = next.approval ?? {}
+    const { assessment: _assessment, ...binding } = next.approval ?? {}
     return { cardId, ...issuerOf(next), ...(record.source ? { source: record.source } : {}), settled: true, receipts: next.receipts, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, ...(next.approval === undefined ? {} : { approval: binding, declined: next.declined }) }
   }
 
@@ -562,6 +564,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   async function approvalHeld(members) {
     for (const { record, answer, [Q.clickedFlag]: allows } of members) {
       if (record.approval === undefined || isSkip(answer)) continue
+      // Its rejection stands; words DSH gave back may be sent again.
+      if (record.declined === true && !allows) continue
       const reason = unavailableOf(record) ?? (allows ? await approvals.check(record.approval, issuerOf(record)) : undefined)
       if (reason !== undefined && (allows || reason !== APPROVAL_CARD.unavailable.unreadable)) return reason
     }
@@ -1023,11 +1027,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
    * for a main card, or the task Session bound to the card's task and to this call's worker for a
    * task's card (the bridge admitted the work-session binding and pending work request before the
    * gate called this). Knowing a card or question id proves nothing. It is used up here, so one
-   * answer approves one request once; `give` returns it after a call that surely did not land.
+   * answer approves one request once; `give` returns it after a call that surely did not land. `assessment`: the request's
+   * as read for this call, which must be the one the card showed.
    * Serialized with every other card write.
    * @returns {Promise<{ok: true} | {ok: false, code: string}>}
    */
-  function useApproval({ cardId, questionId }, request, give = false, caller) {
+  function useApproval({ cardId, questionId }, request, give = false, caller, assessment) {
     return run(async () => {
       const record = table.get(cardId)
       // C06/PS1: a Project card (projectId, no taskId) — or a Project-scoped projected card — is never approval proof,
@@ -1052,7 +1057,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       }
       if (!(record.approvedIds ?? []).includes(questionId) || declined(record.approval)) return refusal(HIGH_RISK.refusal.notApproved)
       if (used.includes(questionId)) return refusal(HIGH_RISK.refusal.used)
-      if (!sameOffer(record.approval, boundRequest(request, caller))) return refusal(HIGH_RISK.refusal.otherRequest)
+      // A prompt keeps its id when its session's mode changes, so what the owner saw must also still be so.
+      if (!sameOffer(record.approval, boundRequest(request, caller)) || (assessment !== undefined && digest(assessment) !== record.approval.shown)) return refusal(HIGH_RISK.refusal.otherRequest)
       await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
       return ok
     })
@@ -1139,10 +1145,6 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     })
   }
 
-  /**
-   * ask_user for one kind of caller. `callerOf(input, exec)` names the issuer `{sessionId, taskId?}` the card is filed
-   * for (issuerOf), or undefined; the card is written only while that issuer is current (issuerCurrent).
-   */
   /** Files a new card of `issuer` with `fields`, and copies of its `pictures` (images.js); refused once the issuer is not current. */
   async function storeCard(issuer, fields, pictures = []) {
     if (issuer === undefined || !issuerCurrent(issuer)) return refusal(REFUSAL.expired)
@@ -1166,15 +1168,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const refuse = (reason) => { throw new Error(APPROVAL_CARD.refused[reason] ?? Q.fileUnavailable) }
     const found = await approvals.find(ask.requestRef, issuer)
     if (!found.ok) refuse(found.reason)
-    const approval = { ...found.approval, [APPROVAL_CARD.reason]: ask.reason }
+    const approval = { ...found.approval, shown: digest(found.approval.assessment), [APPROVAL_CARD.reason]: ask.reason }
     const result = await runWhileProvider(async () => {
-      // One request has one open question, and a rejected one none.
-      const asked = declined(approval) || records().some((record) => !record.settled && sameRequest(record.approval, approval) && record.approval.offerId === approval.offerId)
+      // One request has one open question, and a rejected one none. A card its issuer lost or the owner skipped asks no more.
+      const asked = declined(approval) || records().some((record) => record.approval !== undefined && sameOffer(record.approval, approval) && issuerCurrent(record)
+        && (openOf(record).length > 0 || (!record.settled && claimedAnswers(record).some((answer) => !isSkip(answer)))))
       return asked ? refusal(REFUSAL.alreadySettled, APPROVAL_CARD.unavailable.asked) : storeCard(issuer, { questions: [approvalQuestionOf(approval)], approval })
     })
     if (result.cardId === undefined) refuse(result.reason)
     return result
   }
+  /**
+   * ask_user for one kind of caller. `callerOf(input, exec)` names the issuer `{sessionId, taskId?}` the card is filed
+   * for (issuerOf), or undefined; the card is written only while that issuer is current (issuerCurrent).
+   */
   const fileTool = (callerOf, description = Q.description) => ({
     name: ASK_TOOL.fileCard,
     description,
@@ -1238,7 +1245,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
   function cardItem(record, pending) {
-    const { cardId, askedAt, sessionId, taskId, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    const { cardId, askedAt, sessionId, taskId, approval, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    const unavailable = approval === undefined || pending.length === 0 ? undefined : unavailableOf(record)
     const projectId = scopeProjectOf(record)
     const issuer = { sessionId, ...(taskId === undefined ? {} : { taskId }), ...(projectId === undefined ? {} : { projectId }) }
     // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
@@ -1249,7 +1257,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
       // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
       ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
-      ...(record.approval === undefined ? {} : { approval: { ...record.approval, ...(unavailableOf(record) === undefined ? {} : { unavailable: unavailableOf(record) }) } }),
+      ...(approval === undefined ? {} : { approval: { ...approval, ...(unavailable === undefined ? {} : { unavailable }) } }),
       ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
     }]
   }

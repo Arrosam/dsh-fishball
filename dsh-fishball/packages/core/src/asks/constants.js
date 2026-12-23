@@ -415,6 +415,7 @@ export const QUESTION_IMAGE = Object.freeze({
 
 /** Background log lines (printf format); never a question, reason or token. */
 export const ASK_LOG = Object.freeze({
+  answeredFailed: 'an answered permission request could not be recorded (%s)',
   commitFailed: 'ask card %s: the answer could not be sent (%s)',
   noticeFailed: 'Fishball notice for new asks failed (%s)',
   imageCleanupFailed: 'ask card images could not be removed (%s)',

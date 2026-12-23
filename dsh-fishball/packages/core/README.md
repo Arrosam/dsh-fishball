@@ -290,13 +290,13 @@ reply. A request stays open until someone answers. The session's own card or pro
 DSH is DSH's own UI: a question's card opens there as DSH always does, and the first answer wins;
 a permission prompt shows there only when the session leaves management or the connector stops.
 
-**High-risk approvals.** A request for `danger-full-access` is high risk whatever the session names it, and is never granted ahead (DESIGN §42.11). Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
-approvals need your answer" on core's settings page) refuses Fishball's `approval_answer` with
-`allow` and risk `high` unless it cites, as `userApproval: {cardId, questionId}`, a question of
-Fishball's own `ask_user` card that the user answered by picking the option marked `approve: true`,
-on a question naming that very request (`request: {sessionId, requestId}`). One such answer
-approves that one request, once; the card shows the approving option with a shield and a hint. Off: Fishball decides high-risk requests itself. The
-connector has no high-risk switch of its own; grants stay low risk only. A Project-issued card
+**High-risk approvals.** The connector judges each request (`assessment`: low, high or unknown, which counts as high); the
+session names no risk (DESIGN §42.11). Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
+approvals need your answer" on core's settings page) refuses an allow of anything not low unless it cites, as
+`userApproval: {cardId, questionId}`, an approval card on which the user chose "Allow once". Core writes that card from the
+live request (`ask_user {approval: {requestRef, reason}}`); it approves that one request, once, and only while the request is
+still the one shown. Off: Fishball decides high-risk requests itself. The
+connector has no high-risk switch of its own; a grant is made and used only for a call assessed low. A Project-issued card
 (`projectId` without `taskId`) is never proof: `useApproval` refuses it with
 `user-approval-project-card`. Requests with incomplete
 or truncated arguments never reach Fishball: the connector always rejects them.

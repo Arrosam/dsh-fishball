@@ -116,11 +116,12 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
   /** approvalId → the live request: its call and how to end it. Memory only (module comment). */
   const live = new Map()
 
-  /** Where the asking session's calls run now, by DSH's own policy: `{mode, root}`, empty where DSH cannot tell. */
+  /** Where the asking session's calls run now, by DSH's own policy: `{mode, root}`, or `{mode, host}` on another machine; empty where DSH cannot tell. */
   const placeOf = (session) => {
     try {
-      const { mode, workspaceRoot: root } = ctx.get(APPROVAL.sandboxPolicy)?.resolve({ session }) ?? {}
-      return { mode, root }
+      const { mode, workspaceRoot } = ctx.get(APPROVAL.sandboxPolicy)?.resolve({ session }) ?? {}
+      const host = ctx.get(APPROVAL.workingDirectory)?.host?.(session)
+      return { mode, ...(host === undefined ? { root: workspaceRoot } : { host }) }
     } catch { return {} }
   }
   const assessed = (call, session, reason) => assessCall({ ...call, ...placeOf(session), reason })
@@ -276,6 +277,11 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
         // lost; it covers only once the settlement is stored (`activate`, review F04).
         const grantId = await grants.create({ sessionId: request.sessionId, principalKey, toolName: request.toolName, args: request.args.value, spec })
         if (grantId === undefined) return refused(REFUSAL.expired)
+        // Offered anew while the grant was written: this answer is to the call as it was.
+        if (live.get(approvalId) !== request) {
+          await grants.discard(grantId)
+          return refused(REFUSAL.expired)
+        }
         grant = { grantId, expiresAt: spec.expiresAt }
       }
       // A grant whose answer did not settle never took effect: discarded on a refusal and on a

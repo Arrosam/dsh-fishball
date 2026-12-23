@@ -416,8 +416,7 @@ export const questionSchema = Object.freeze({
       || !optional(value[APPROVAL_CARD.field], isApproval)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
-      if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)
-        || !optional(value.approvedRequests, (requests) => isRecord(requests) && Object.values(requests).every(isRequest))) throw new TypeError(QUESTION_CARD.malformed)
+      if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)) throw new TypeError(QUESTION_CARD.malformed)
       return value
     }
     if (!Number.isSafeInteger(value.askedAt) || questionsOf(value.questions) === undefined

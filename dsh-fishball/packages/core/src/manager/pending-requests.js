@@ -225,7 +225,7 @@ const requestKey = ({ view, sessionId, descriptor }) => JSON.stringify([view.tar
  * Each read fails on its own (logged, read as none): a session released between the two reads must
  * not hide the others. `unknown` collects the codes of owner reads that could not tell.
  */
-async function undecidedOn(view, callTool, scope, unknown, logger) {
+export async function undecidedOn(view, callTool, scope, unknown, logger) {
   const source = { targetId: view.targetId, endpointEpoch: view.endpointEpoch }
   /** One successful call's result, or `fallback` after logging a refusal or failure. */
   const read = (name, args, fallback) => callTool(source, name, args).then((result) => {
