@@ -290,3 +290,64 @@ Rendered rows publish the theme inline on `<html>` in Chromium ([view/theme-read
 | TBUI-ICON-THEME-DT-01 (rewritten) | tbui-project-icon | DT, ST | was the Default colour seed on the root; now no root theme attribute or inline property for any Default colour, live frames included |
 | TBUI-ICON-HOVER-CSS-01 / -04 (rewritten, D3) | tbui-project-icon | EP | the generated sheets: `.fb-tb-project-avatar` :hover rules carry no background-image or gradient; the plain avatar mixes `color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its resting background>)`, the coloured seat (`[data-fishball-icon-color]`) mixes into `var(--fb-tb-seat-surface)`; rendered (coloured and plain seat, a published custom theme while Default is drawn mint): only the avatar's background-color changes, to that mix |
 | PTE-EP-06 (updated) | project-tile-entry | EP | partitions are now published on `<html>` / unpublished (was set on / removed from the root), with a violet Default drawing as a distractor |
+
+## Empty-board next steps (the lead's requirements of 2026-12-22, SUG n; design docs/design/empty-board-suggestions)
+
+Oracle values: [suggestions/names.mjs](<suggestions/names.mjs>). The world ([suggestions/world.mjs](<suggestions/world.mjs>)) counts
+every session-less model request; a scripted answer cites a source by `{{type:title}}`, filled with the id the request gave it.
+[suggestions/ext.mjs](<suggestions/ext.mjs>) tells of an archive change with DSH's own workspace events, which the fake core lacks.
+TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words are gone.
+
+| id | file | technique | case |
+|---|---|---|---|
+| TBNS-ST-01 | suggestions-state | ST | a fresh empty board: none, no request |
+| TBNS-DT-01 | suggestions-state | DT | each open status alone keeps the board non-empty; closing it: epoch + 1, loading |
+| TBNS-DT-02 | suggestions-state | DT, ST | done, dropped, a memo and an unassigned session do not count; zero → zero starts nothing |
+| TBNS-BVA-01 | suggestions-state | BVA | the one request comes 3000 ms after the board emptied; reads in both languages never ask |
+| TBNS-ST-02, ST-03 | suggestions-state | ST | 1 → 0 → 1 → 0 asks once, for the last round; new work ends the round, aborts the request and drops its late answer |
+| TBNS-ST-04, ST-09 | suggestions-state | ST | archiving the last open Project empties the board, by route or in DSH's list, read or unread; archived content is never sent; restoring aborts |
+| TBNS-EP-01 | suggestions-state | EP | the source is {kind, id, project} for a task and a Project, {kind, id} for a memo, from the record, never from the model; no `name` |
+| TBNS-G-EP-01, EP-02 | suggestions-guide | EP | main's guide has the quoted next step's bullet word for word, right before the unchanged quoted task's, task sessions on and off, empty and full board; Project and task sessions do not |
+| TBNS-G-UC-01 | suggestions-guide | UC | the JSON the bullet shows has the keys and order a press quotes for a task source |
+| TBNS-G-ST-01 | suggestions-guide | ST | in a real DSH the guide and the start of main's request stay byte-identical after a suggestion and its quote |
+| TBNS-DT-03, ST-05 | suggestions-state | DT, ST | a source edited, deleted, renamed, dropped or archived after / before the answer lands is withdrawn; none left reads none |
+| TBNS-DT-04, EP-02 | suggestions-state | DT | not-manager (409) for any session but main; 503 without a core |
+| TBNS-UC-01 | suggestions-state | UC | revision, tasks, sessions, main's log, prompt and notices untouched; the record in no other view |
+| TBNS-RS-01..03 | suggestions-restart | ST | a waiting round asks once after a restart (DSH's default model while main has no Agent); one in flight reads failed; ready, failed and none are kept |
+| TBNS-ST-06, ST-07 | suggestions-restart | ST | a board saved without the record, empty and open; a failing write sends no request |
+| TBNS-DT-05 | suggestions-model | DT | no done task and no memo: none without a request; one memo is enough |
+| TBNS-ST-08 | suggestions-model | ST | the language: latest page, else DSH's setting, else English |
+| TBNS-UC-02, EP-03 | suggestions-model | UC, EP | the request's shape, sources and order; hostile text stays data |
+| TBNS-BVA-02 | suggestions-model | BVA | exactly 4096 bytes / one more / one huge memo: whole sources only |
+| TBNS-DT-06, EP-04 | suggestions-model | DT, EP | main's current route; anthropic none, unlisted or unknown failed, without a request; an error and a rate limit failed after one |
+| TBNS-BVA-03 | suggestions-model | BVA | the request's own 120 s deadline (the step judge keeps 30 s): waited for past 30 s and at 118 s, an answer then is shown; at 120 s failed, aborted, never asked again, a late answer dropped (two boards wait side by side in real time) |
+| TBNS-EP-05, EP-06 | suggestions-model | EP, BVA | items kept or dropped (1 / 120 / 121 code points, …); the JSON structure and its fence |
+| TBNS-V-EP-01, UC-01, UC-02 | suggestions-view | EP, UC | the section's texts and place, the suggestion buttons (en, zh), the read |
+| TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
+| TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once, for each kind of source (no `name`); not verified, refused or overtaken by work: nothing inserted |
+| TBNS-V-EP-04 | suggestions-view | EP | C: the accessible name says the source and what a press does (en, zh); drawn stay source, title, icon |
+| TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
+| TBNS-EP-07, EP-10 | suggestions-answer | EP | R1: 128 KiB of blanks behind a fence, backticks or one character: failed, the thread held < 500 ms (in a worker the test can stop; one in a real DSH) |
+| TBNS-BVA-04 | suggestions-answer | BVA | R1: a valid answer of 16384 UTF-16 units is used, one of 16385 failed (blanks, a dropped item, three-byte characters) |
+| TBNS-EP-08, EP-09 | suggestions-answer | EP | R1: the same picks bare and in every fence and blank; half fences, text outside, another tag, two blocks: failed |
+| TBNS-ST-10, ST-11 | suggestions-model-read | ST | R2: main's model throwing: failed, never asked; the next round is normal (mocked clock, real DSH) |
+| TBNS-ST-12..14, EP-14 | suggestions-archive | ST, EP | R3: the archive unreadable: pending, hidden, no polling; Cordis' registry event continues it with one request, however many events (updated, B: each starts the wait again); no matter without a Project session |
+| TBNS-DT-07 | suggestions-archive | DT | R3 (updated, B: Default no longer waits for the archive): work opened meanwhile in Default / a visible Project has ended the round once the archive is readable, in an archived Project it does not |
+| TBNS-DT-08 | suggestions-archive | DT | B: archive unreadable, a round waiting / in flight / answered × work in Default / a Project without a session / its child: ended at once, aborted; closed: the next epoch, held, then one request and only the new answer |
+| TBNS-DT-09 | suggestions-archive | DT | B: the same rounds × work in or under a Project with a session × it turns out shown / archived: nothing decided until the archive is readable |
+| TBNS-DT-10 | suggestions-archive | DT | B: no open task anywhere empties the board without the archive; several emptyings ask once, for the last |
+| TBNS-BVA-05 | suggestions-archive | BVA | B: the registry announced during a wait starts it again (at 2000 / 2999 ms, unreadable for a part); another service does not |
+| TBNS-ST-15, ST-16 | suggestions-archive | ST | D: the round gone when its running record is durable (unloaded during that write; open work turned visible during the wait): nothing sent; unloading aborts a request in flight |
+| TBNS-RS-04, RS-05 | suggestions-archive | ST | R3: a restart with a pending round and an unreadable archive (mocked clock, real DSH) |
+| TBNS-EP-11, EP-12 | suggestions-title | EP | R4: invisible-only titles and any bidi control are dropped alone |
+| TBNS-EP-13 | suggestions-title | EP | A, R4: flags, joined and toned emoji, keycaps, Persian, Indic scripts with joiners, Thai, Arabic, Hebrew, CJK are kept as written |
+| TBNS-EP-15 | suggestions-title | EP | A: tag characters, invisible characters, misplaced selectors and joiners, private-use characters and lone surrogates inside a readable title drop it |
+| TBNS-EP-16 | suggestions-title | EP | A: any run of spaces is stored as one ordinary space |
+
+The R rows are the independent review's findings (the lead, 2026-12-22), A to D the next round's (2026-12-23). TBNS-V-DT-02's
+"another round" now has an item at the pressed index, so only the epoch tells it apart. [suggestions/unit.mjs](<suggestions/unit.mjs>) runs the
+real store and createSuggestions on a mocked clock, below the host.
+
+Not covered: a main session and DSH both without any model choice (DSH always has a default), an archive that
+turns readable without Cordis telling, an archive change during the disk write of the running record itself (the contract looks at the
+durable record; the round then ends at the next reconcile and its answer is dropped), and native Enter / Space activation (the scripted page has none; the button is native).

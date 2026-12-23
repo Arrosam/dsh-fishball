@@ -55,7 +55,8 @@ export const Q = Object.freeze({
   action: Object.freeze({ drop: 'drop', confirmDrop: 'confirm-drop', cancel: 'cancel', reopen: 'reopen', confirmReopen: 'confirm-reopen' }),
   role: Object.freeze({ status: 'status', alert: 'alert' }),
   copy: Object.freeze({
-    clean: 'Well done, board clean',
+    // The removed celebration of an empty board (next steps, 2026-12-22): its hook above and these words must not appear.
+    clean: Object.freeze(['Well done, board clean', '干得好，任务板清空了']),
     quoted: (title) => 'Quoted task: ' + title,
     quoteRefused: "Can't add a quote to this composer right now.",
     taskLabel: Object.freeze({ en: 'Task', zh: '任务' }),

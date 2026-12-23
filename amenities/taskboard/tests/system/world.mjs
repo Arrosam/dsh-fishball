@@ -20,12 +20,13 @@ export const isWake = (n) => n.wake === true
 const LOG = Object.freeze({ info: 'info', tail: 8, chars: 400 })
 const opt = (key, value) => (value === undefined ? {} : { [key]: value })
 
-export function worldOptions({ core = true, packages = [SUBJECT.dir], env = {}, taskSessions = true } = {}) {
+export function worldOptions({ core = true, packages = [SUBJECT.dir], env = {}, taskSessions = true, extension = path.join(import.meta.dirname, 'ext.mjs'), rows = [] } = {}) {
   const overlay = core ? [{ insert: [{ id: FAKE_CORE.row, name: path.join(import.meta.dirname, 'fake-core.mjs') }] }] : []
   // Existing rows cover the old automatic task-session split, which is off by default: opt them in explicitly.
   // A row exercising the production default passes taskSessions: null, leaving the row's config unset.
   if (taskSessions !== null) overlay.push({ id: SUBJECT.name, config: { taskSessions } })
-  return { packages, extension: path.join(import.meta.dirname, 'ext.mjs'), env, overlay }
+  // `extension`: a feature's own world ops over ext.mjs; `rows`: its own overlay entries.
+  return { packages, extension, env, overlay: [...overlay, ...rows] }
 }
 export function sharedWorld(label, options = {}) {
   let world

@@ -122,22 +122,28 @@ window.__ModuleLoader__.load({
           const timer = setTimeout(() => setAt(leave ? { ...at, leaving: true } : undefined), at.leaving ? BOARD.motion.exit.ms : BOARD.quoteTip.ms)
           return () => clearTimeout(timer)
         }, [at])
-        /** One quote of `{ id, title }`; `kind` is the chip's label, if any. */
-        const insert = (subject, kind, event) => {
-          const text = quoteTextOf(subject)
+        const refuse = () => write.say({ text: t('quoteRefused'), error: true })
+        /** One quote of `text`; `chip` is what the composer shows of it: its title, detail, label if any, and body (`text` unless given). */
+        const insert = (text, chip, event) => {
           let accepted = false
-          try { accepted = inputActions?.insertQuote?.(text, { ...kind, title: subject.title, detail: subject.id, body: text }) === true } catch { accepted = false }
+          try { accepted = inputActions?.insertQuote?.(text, { body: text, ...chip }) === true } catch { accepted = false }
           // An accepted quote says so beside the pointer (the owner, 2026-12-05: the outcome line was easy to miss); a refusal stays an outcome line.
-          if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
+          if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else refuse()
         }
-        const quote = (task, event) => insert(task, { label: t('quoteLabel') }, event)
+        const subjectChip = ({ id, title }) => ({ title, detail: id })
+        const quote = (task, event) => insert(quoteTextOf(task), { label: t('quoteLabel'), ...subjectChip(task) }, event)
         // A Project's quote carries no label: its p_… id tells Fishball what it is (the owner, 2026-12-06: no new copy).
-        const quoteProject = (project, event) => insert({ id: project.id, title: project.name }, {}, event)
+        const quoteProject = (project, event) => {
+          const subject = { id: project.id, title: project.name }
+          insert(quoteTextOf(subject), subjectChip(subject), event)
+        }
+        /** A next step with the record it rests on: its own shape, so Fishball never reads the source's id as a task quoted by name; the composer shows its title. */
+        const quoteSuggestion = ({ title, source }, detail, event) => insert(JSON.stringify({ suggestion: title, source }), { label: t('nextSteps'), title, detail, body: title }, event)
         // Keyed by its place, so a new quote's tip enters afresh.
         const tip = at ? h('div', {
           key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.below && S.tipBelow, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
         }, t('quotedTip')) : null
-        return { quote, quoteProject, tip }
+        return { quote, quoteProject, quoteSuggestion, refuseQuote: refuse, tip }
       }
 
       /** Reopen's glyph, the approved "Reverse loop" (docs/proposals/reopen-icon/, B): DSH's own Refresh artwork mirrored, keeping DSH's size and stroke. */

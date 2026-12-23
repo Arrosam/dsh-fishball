@@ -79,6 +79,16 @@ export function projection(doc) {
   })
 }
 
+/** The Projects Home shows: neither archived themselves nor under an archived one (`view`: their projection; `archived`: the test of one). */
+export function visibleProjectIds(view, archived = projectSessionArchived) {
+  const shown = new Set()
+  // Preorder: a parent is decided before its children.
+  for (const project of view.order) {
+    if ((project.parent_project_id === null || shown.has(project.parent_project_id)) && !archived(project)) shown.add(project.id)
+  }
+  return shown
+}
+
 /**
  * Structural integrity at every write: Default at Home, unique IDs, existing parents, no cycle (unreachable),
  * every task in a live Project, and valid optional PS1 Project fields (legacy records without them stay valid).

@@ -97,6 +97,10 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
       { path: ROUTE.board, methods: [ROUTE.get], fetch: route(async (_request, current) => current.view()) },
       { path: ROUTE.events, methods: [ROUTE.get], fetch: events },
       ...Object.entries(OWNER_WRITES).map(([route, method]) => ({ path: ROUTE[route], methods: [ROUTE.post], fetch: post(method) })),
+      { path: ROUTE.suggestions, methods: [ROUTE.get], fetch: route(async (request, current) => {
+        const query = new URL(request.url).searchParams
+        return current.suggestions({ sessionId: query.get(ROUTE.sessionIdParam), language: query.get(ROUTE.languageParam) })
+      }) },
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
       { path: ROUTE.taskSession, methods: [ROUTE.get], fetch: route(async (request, current) => current.taskSession({ taskId: new URL(request.url).searchParams.get(ROUTE.taskIdParam) })) },
       { path: ROUTE.projectSession, methods: [ROUTE.get], fetch: route(async (request, current) => current.projectSession({ projectId: new URL(request.url).searchParams.get(ROUTE.projectIdParam) })) },

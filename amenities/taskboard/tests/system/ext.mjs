@@ -3,7 +3,8 @@
  * judge: a step-judge request (C §7: a session-less call offering the one step_transition tool, not DSH's compaction or
  * title call) is recorded with its tool schemas, output cap and reasoning effort, and answered with the next scripted
  * answer (default plain text, an invalid output): text, or `{script, tail, finish, hold}` — fake-llm steps (a redoStepId
- * {target: name} becomes that target's request key), raw chunks put before the usage chunk (their `index` the next
+ * {target: name} becomes that target's request key; a text's {{type:needle}} the id of that source of an empty-board
+ * suggestions request), raw chunks put before the usage chunk (their `index` the next
  * block's), a finish kind replacing the script's, held until judgeRelease or the call's abort.
  */
 import { randomUUID } from 'node:crypto'
@@ -12,6 +13,7 @@ import path from 'node:path'
 import { FakeAdapter, chunksFor } from 'fishball-test-helpers/fake-llm'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
+import { CALL_ORIGIN, asForced, tracePoll } from './call-origin.mjs'
 import { DSH, FAKE_CORE, STORE, WAIT } from './constants.mjs'
 import { seedArm, seedLegacyWatching } from '../watch-seed.mjs'
 
@@ -41,6 +43,14 @@ function resolveTargets(steps, user) {
     return { ...s, args: { ...s.args, redoStepId: targets.find((t) => t.name === want)?.id ?? null } }
   })
 }
+const SOURCE_SLOT = /\{\{(\w+):([^}]+)\}\}/g
+/** Fills each {{type:needle}} of a scripted text with the id of the request's source of that type and title, text or path. */
+function withSources(answer, user) {
+  const sources = () => { try { return JSON.parse(user).sources ?? [] } catch { return [] } }
+  const fill = (text) => text.replace(SOURCE_SLOT, (slot, type, needle) => sources().find((s) => s.type === type && [s.title, s.text, s.path].includes(needle))?.id ?? slot)
+  if (typeof answer === 'string') return fill(answer)
+  return { ...answer, script: (answer.script ?? []).map((s) => (typeof s.text === 'string' ? { ...s, text: fill(s.text) } : s)) }
+}
 /** A scripted judge answer's chunks: its tail before the usage chunk, its finish (a kind or a whole reason) replacing the script's. */
 function scripted(answer, user) {
   if (typeof answer === 'string') return chunksFor([{ text: answer }])
@@ -66,6 +76,8 @@ async function offer(s, event) {
   return { to: winner.pluginId, accepted }
 }
 
+export function prepare() { if (process.env[CALL_ORIGIN.env]) tracePoll() }
+
 export const ops = ({ ctx, model, world }) => {
   model.judge ??= { answers: [], calls: [], releases: [] }
   let watchOutput
@@ -87,18 +99,20 @@ export const ops = ({ ctx, model, world }) => {
       if (dsh || !(noSession || judged)) { yield* stream.call(this, options); return }
       const users = (options.messages ?? []).filter((m) => m.role === EXT.userRole)
       const content = users.at(-1)?.content
-      model.judge.calls.push({
-        at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, model: options.model ?? null,
+      const call = {
+        at: Date.now(), sessionId: options.sessionId ?? null, purpose: options.purpose ?? null, provider: options.provider ?? null, model: options.model ?? null, aborted: false,
         tools: (options.tools ?? []).map(({ name, description, parameters }) => ({ name, description: description ?? null, parameters: parameters ?? null })),
         maxTokens: options.maxTokens ?? null, reasoningEffort: options.reasoningEffort ?? null,
         user: textOf(content).slice(0, EXT.rawChars), userBlocks: Array.isArray(content) ? content.map((b) => b?.type ?? null) : null,
         system: String(options.system ?? '').slice(0, EXT.rawChars), roles: (options.messages ?? []).map((m) => m.role),
-      })
+      }
+      model.judge.calls.push(call)
+      options.signal?.addEventListener?.('abort', () => { call.aborted = true }, { once: true })
       const answer = model.judge.answers.shift() ?? EXT.defaultAnswer
       if (typeof answer === 'object' && answer.hold) {
         await new Promise((resolve) => { model.judge.releases.push(resolve); options.signal?.addEventListener?.('abort', resolve, { once: true }) })
       }
-      for (const chunk of scripted(answer, textOf(content))) yield chunk
+      for (const chunk of scripted(withSources(answer, textOf(content)), textOf(content))) yield chunk
     }
   }
   let callSeq = 0
@@ -379,7 +393,8 @@ export const ops = ({ ctx, model, world }) => {
       const definition = ctx.tools.get(name, agent)
       if (!definition) return { missing: true }
       const caller = asSessionId === undefined ? agent : await world.agentOf(asSessionId)
-      try { return { value: await definition.execute(args, { callId, rootCallId, name, arguments: args, agent: caller, signal: new AbortController().signal }) } } catch (error) { return { threw: world.errorInfo(error) } }
+      const execute = () => definition.execute(args, { callId, rootCallId, name, arguments: args, agent: caller, signal: new AbortController().signal })
+      try { return { value: await (asSessionId === undefined ? execute() : asForced(execute)) } } catch (error) { return { threw: world.errorInfo(error) } }
     },
     async toolDescription({ sessionId, name }) { const d = ctx.tools.get(name, await world.agentOf(sessionId)); return d ? String(d.description ?? '') : null },
     async toolParameters({ sessionId, name }) { return ctx.tools.get(name, await world.agentOf(sessionId))?.parameters ?? null },

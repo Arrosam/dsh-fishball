@@ -56,9 +56,10 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
  * `taskSessions()`: whether the old automatic split (one task Session per new card) is on now;
  * false by default, read at each add/recovery so the owner's setting applies without remounting.
+ * `suggestions`: the emptied board's next steps (suggestions.js); the owner's page reads them on their own route only.
  * `notify()`: publishes a fresh board frame (the row's one change fan-out to SSE and page topics).
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, notify, logger }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, notify, logger, suggestions }) {
   let self
   const watchNow = () => watchRuntimeOf(self)
   const board = boardStore({ store, scheduler, now })
@@ -790,6 +791,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   })
   const api = Object.freeze({
     view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
+    suggestions: suggestions?.read,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs, projectMessage,
     update: updateTaskTool,

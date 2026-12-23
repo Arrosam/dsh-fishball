@@ -23,6 +23,7 @@ window.__ModuleLoader__.load({
           // Samples of the ask deck surface spring (ζ = 0.9, 3.2 Hz), settled at the last frame.
           surface: Object.freeze({ ms: 420, easing: 'linear(0,.1017,.2989,.4984,.6637,.7867,.8718,.9272,.9614,.9815,.9925,.998,1.0005,1.0014,1.0015,1.0013,1)' }),
           change: Object.freeze({ ms: 120 }),
+          spin: Object.freeze({ ms: 1000, easing: 'linear' }),
           entryPx: 6,
           fromY: '--fb-tb-from-y', fromTone: '--fb-tb-from-tone',
         }),
@@ -36,11 +37,18 @@ window.__ModuleLoader__.load({
           projectSession: 'api/fishball-taskboard/project-session', projectStart: 'api/fishball-taskboard/project/start',
           procedure: 'api/fishball-taskboard/procedure',
           taskSession: 'api/fishball-taskboard/task-session',
+          suggestions: 'api/fishball-taskboard/suggestions',
           watchPause: 'api/fishball-taskboard/watch/pause', watchResume: 'api/fishball-taskboard/watch/resume',
         }),
         /** The report and Project-session lookups' query keys (the host's ROUTE.*Param) and the page view service's client name. */
         taskSessionQuery: '?taskId=',
         projectSessionQuery: '?projectId=',
+        /** The emptied board's next steps: its query (main's session, the language shown), how far its round got and the source without a Project. */
+        suggestions: Object.freeze({
+          query: ({ sessionId, language }) => '?' + new URLSearchParams({ sessionId, lang: language }),
+          phase: Object.freeze({ loading: 'loading', ready: 'ready', none: 'none', failed: 'failed' }),
+          memo: 'memo',
+        }),
         pageView: Object.freeze({ client: 'fishballPageView' }),
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
         home: null,
@@ -104,7 +112,7 @@ window.__ModuleLoader__.load({
         /** Home's cockpit (docs/design/taskboard-home): the light ink on accent fills and a pressed numeral's tone share. */
         cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
         /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
-        zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', clean: 'clean' }),
+        zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', next: 'next' }),
         /**
          * The top numeral a row zone presses (the owner, 2026-12-09): a zone has no click of its own and calls its numeral's,
          * so the numeral is highlighted and its status listed. The pairs are the zones' own statuses (Needs you is what awaits
@@ -156,7 +164,6 @@ window.__ModuleLoader__.load({
         projectNamePx: 160,
         /** The owner's Drop / Reopen slot (CSS px): the action and the Cancel replacing it share it, so the way back covers the pressed control. */
         slotPx: 28,
-        fishPx: 44,
         /** A note longer than this many code points, or with a line break, is clamped behind "Show more". */
         note: Object.freeze({ clampChars: 120, lineBreak: '\n' }),
         /**
@@ -297,12 +304,12 @@ window.__ModuleLoader__.load({
         // avatar's; no overlay element or image layer is stacked on either (the hover rule).
         mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', themeHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
-        vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
+        vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.', next: 'next.' }),
         /** The public hooks of the tab's markup (what tests and other parts may read). */
         hook: Object.freeze({
           root: 'data-fishball-taskboard', task: 'data-fishball-task', status: 'data-status', condensed: 'data-condensed', chip: 'data-fishball-status',
           title: 'data-fishball-title', summary: 'data-fishball-taskboard-summary', count: 'data-fishball-count',
-          clean: 'data-fishball-board-clean', fish: 'data-fishball-fish', quote: 'data-fishball-quote', running: 'data-fishball-running',
+          suggestion: 'data-fishball-suggestion', fish: 'data-fishball-fish', quote: 'data-fishball-quote', running: 'data-fishball-running',
           confirm: 'data-fishball-confirm', reopenInput: 'data-fishball-reopen-input',
           section: 'data-fishball-status-section', sectionToggle: 'data-fishball-section-toggle', note: 'data-fishball-note', details: 'data-fishball-task-details', memo: 'data-fishball-memo', empty: 'data-fishball-empty',
           report: 'data-fishball-report', reportTask: 'data-fishball-report-task',
@@ -372,7 +379,7 @@ window.__ModuleLoader__.load({
           more: 'fb-tb-more', ancestors: 'fb-tb-ancestors', ancestor: 'fb-tb-ancestor', headingIcon: 'fb-tb-heading-icon',
           folders: 'fb-tb-folders', sectionBar: 'fb-tb-section-bar', reveal: 'fb-tb-reveal', folder: 'fb-tb-folder', folderIcon: 'fb-tb-folder-icon', grow: 'fb-tb-grow', ahead: 'fb-tb-ahead',
           dialog: 'fb-tb-dialog', dialogHead: 'fb-tb-dialog-head', dialogActions: 'fb-tb-dialog-actions', danger: 'fb-tb-danger',
-          clean: 'fb-tb-clean', fish: 'fb-tb-fish',
+          suggestion: 'fb-tb-suggestion', source: 'fb-tb-source', nextStatus: 'fb-tb-next-status', spin: 'fb-tb-spin', failedMark: 'fb-tb-failed-mark',
           quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', running: 'fb-tb-running', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
           toggle: 'fb-tb-toggle', chevron: 'fb-tb-chevron', mirror: 'fb-tb-mirror', condensed: 'fb-tb-condensed', line: 'fb-tb-line', mark: 'fb-tb-mark', details: 'fb-tb-details',
           group: 'fb-tb-group', groupToggle: 'fb-tb-group-toggle', memo: 'fb-tb-memo', section: 'fb-tb-section', subheading: 'fb-tb-subheading',
@@ -473,7 +480,9 @@ window.__ModuleLoader__.load({
         startNotDone: 'Not done: the Project session could not start ({code}). Try again.',
         refused: 'Refused ({code}). {hint}', failed: 'Not done: the board could not be written. Try again.',
         // The summary.
-        openByStatus: 'Open tasks by status', clean: 'Well done, board clean',
+        openByStatus: 'Open tasks by status',
+        // The emptied board's next steps.
+        nextSteps: 'Next steps', 'next.loading': 'Generating suggestions…', 'next.none': 'No suggestions', 'next.failed': 'Couldn’t generate suggestions', memoSource: 'Memo',
         // A card.
         quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quotedTip: 'Quoted',
         quoteRefused: "Can't add a quote to this composer right now.",
@@ -566,7 +575,8 @@ window.__ModuleLoader__.load({
         staleCleanup: '任务的关联会话已解除关联；部分会话可能仍在运行。',
         startNotDone: '未完成：项目会话无法启动（{code}），请重试。',
         refused: '被拒绝（{code}）。{hint}', failed: '未完成：无法写入任务板，请重试。',
-        openByStatus: '按状态统计的未结束任务', clean: '干得好，任务板清空了',
+        openByStatus: '按状态统计的未结束任务',
+        nextSteps: '下一步', 'next.loading': '正在生成建议…', 'next.none': '暂无建议', 'next.failed': '建议生成失败', memoSource: '备忘',
         quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quotedTip: '已引用',
         quoteRefused: '现在无法向此输入框添加引用。',
         openTaskUnavailable: '未完成：该任务会话当前不可用。',

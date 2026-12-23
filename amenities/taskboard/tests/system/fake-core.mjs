@@ -9,6 +9,7 @@ import { importRuntime } from 'fishball-test-helpers/runtime'
 import { FISHBALL_HOST } from 'fishball-shared/instance-follower'
 import { decodeWakeSource, turnOutcomeOf, WAKE_ORIGIN, wakeClassOf, wakeSource } from 'fishball-shared/wake-source'
 import { DSH, FAKE_CORE, PROJECT, SUMMARY } from './constants.mjs'
+import { callOrigin } from './call-origin.mjs'
 import { guardTaskTool } from './task-tools.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 
@@ -417,7 +418,7 @@ export function apply(ctx) {
     return Object.freeze({
       supports: (op) => operations.includes(op) && find() !== undefined,
       async call(op, args) {
-        state.bridgeCalls.push({ pluginId, op, target: target ? { targetId: target.targetId, endpointEpoch: target.endpointEpoch } : null, args: args === undefined ? null : JSON.parse(JSON.stringify(args)), at: Date.now() })
+        state.bridgeCalls.push({ pluginId, op, target: target ? { targetId: target.targetId, endpointEpoch: target.endpointEpoch } : null, args: args === undefined ? null : JSON.parse(JSON.stringify(args)), at: Date.now(), ...(callOrigin() ? { origin: { ...callOrigin() } } : {}) })
         const t = find()
         if (!t) return { ok: false, code: FAKE_CORE.unknownTarget }
         if (t.state !== FAKE_CORE.targetState.connected) return { ok: false, code: FAKE_CORE.disconnected }
