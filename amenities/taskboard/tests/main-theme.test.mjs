@@ -16,7 +16,8 @@ import { TBUI } from './view/tbui-constants.mjs'
 import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { show } from './view/tbui-readers.mjs'
 import { tilesOf, tr } from './view/board-readers.mjs'
-import { MAIN_THEME, OVERLAY, esc, near, publishTheme, sheetRules, splitTop, srgbMix, subjectOf } from './view/theme-readers.mjs'
+import { splitTop } from './view/css-cascade.mjs'
+import { MAIN_THEME, OVERLAY, esc, near, publishTheme, sheetRules, srgbMix, subjectOf } from './view/theme-readers.mjs'
 
 // ------------------------------------------------------------------------------- contract data (test data only)
 const MT = Object.freeze({

@@ -2,6 +2,7 @@
 // accent on <html> as --fishball-theme (fishball-page); the board root binds --fb-tb-theme to it and its hover rules
 // overlay 30% of it (falling back to Fishball magenta when nothing is published). Test data and pure readers only.
 import { parseColour } from 'fishball-test-helpers/wcag'
+import { cssRules, declsOf, splitTop } from './css-cascade.mjs'
 
 /** The requirement's contract for the theme binding (test data, not read from the client). */
 export const MAIN_THEME = Object.freeze({
@@ -59,40 +60,7 @@ export const near = (x, y, tolerance = MAIN_THEME.tolerance) => ['r', 'g', 'b', 
 export const gradientStops = (image) => (String(image).match(/(rgba?\([^)]*\)|color\([^)]*\))/g) ?? []).map(parseColour)
 
 // ---- Stylesheet readers (the generated board sheets) ----
-/** Flat list of {selector, decls} from CSS text, descending into at-rule blocks. */
-export function cssRules(text) {
-  const out = []
-  let depth = 0; let start = 0; let prelude = ''
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (ch === '{') { if (depth === 0) { prelude = text.slice(start, i).trim(); start = i + 1 } depth++ }
-    else if (ch === '}') {
-      depth--
-      if (depth === 0) {
-        const body = text.slice(start, i)
-        if (prelude.startsWith('@')) out.push(...cssRules(body))
-        else out.push({ selector: prelude, decls: body })
-        start = i + 1
-      }
-    }
-  }
-  return out
-}
-/** Split a selector list / a selector at top level (outside parentheses). */
-export function splitTop(text, sep) {
-  const parts = []; let depth = 0; let cur = ''
-  for (const ch of text) {
-    if (ch === '(') depth++
-    if (ch === ')') depth--
-    if (depth === 0 && sep.test(ch)) { parts.push(cur); cur = ''; continue }
-    cur += ch
-  }
-  parts.push(cur)
-  return parts.map((p) => p.trim()).filter(Boolean)
-}
 /** The last compound of a selector (its subject). */
 export const subjectOf = (selector) => splitTop(selector, /[\s>+~]/).at(-1) ?? ''
-/** Declarations of a rule body as {property: value} (properties lower-cased; custom properties keep their name). */
-export const declsOf = (decls) => Object.fromEntries(splitTop(decls, /;/).map((d) => d.trim()).filter(Boolean).map((d) => { const at = d.indexOf(':'); return [d.slice(0, at).trim().toLowerCase(), d.slice(at + 1).trim()] }))
-/** Every rule of the board's sheets, flattened, with its parsed declarations. */
-export const sheetRules = (tab) => tab.sheets().flatMap(cssRules).map((r) => ({ selector: r.selector, decls: declsOf(r.decls) }))
+/** Every rule of the board's sheets (cssRules takes at-rule preludes second, so flatMap's index must not reach it), flattened, with its parsed declarations. */
+export const sheetRules = (tab) => tab.sheets().flatMap((sheet) => cssRules(sheet)).map((r) => ({ selector: r.selector, decls: declsOf(r.decls) }))

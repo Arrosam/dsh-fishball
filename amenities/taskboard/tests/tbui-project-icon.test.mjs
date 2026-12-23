@@ -20,7 +20,8 @@ import { callShape, callsTo, installPageView, okJson, tbuiFrame, tbuiProject } f
 import { activate, ensurePicker, headerIconTrigger, iconOptions, optionForIcon, parentMap, show, truthy, visibleIn } from './view/tbui-readers.mjs'
 import { tilesOf, tr } from './view/board-readers.mjs'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { MAIN_THEME, near, overlayOver, publishTheme, sameCss, sheetRules, splitTop, srgbMix, subjectOf } from './view/theme-readers.mjs'
+import { splitTop } from './view/css-cascade.mjs'
+import { MAIN_THEME, near, overlayOver, publishTheme, sameCss, sheetRules, srgbMix, subjectOf } from './view/theme-readers.mjs'
 
 // Contract data (docs/project-icon.md and the lead's requirements); test data only.
 const ICON = Object.freeze({
