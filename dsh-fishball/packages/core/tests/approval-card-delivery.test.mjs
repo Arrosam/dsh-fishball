@@ -45,9 +45,9 @@ async function raisedFor(asker, options) {
   return { ...await raise(w, worker.sessionId, asker.taskId ? w.on.task(asker.sessionId) : w.on.main, options), worker }
 }
 const promptOf = async (options) => prompt(w, (await w.worker(null)).sessionId, options)
-/** An ordinary question of main. */
-async function ordinary() {
-  const out = await fileRaw(w, main, { questions: [ORDINARY] })
+/** An ordinary question of `asker`. */
+async function ordinary(asker = main) {
+  const out = await fileRaw(w, asker, { questions: [ORDINARY] })
   assert.equal(typeof out.value?.cardId, 'string', 'harness: ' + json(out))
   return out.value.cardId
 }
@@ -223,6 +223,30 @@ test('AC-UNTOLD-ST a rejection still held in an open round, and refused by the D
   w.fake.live.rows.set(request.requestId, { ...row, sessionId })
   await staysRejected(main, { ...request, sessionId }, 'another session id')
   await send(w, main, question, left)
+})
+
+for (const [who, asker] of [['main', () => main], ['a task', () => A]]) test('AC-UNTOLD-ROUND ' + who + ': the DSH refuses the rejection of A, its undelivered card holds the round, B is answered in it → nothing is sent until core learns A\'s request is over and that card goes; then both answers go to the issuer once, with no send of the owner\'s', TIMED, async () => {
+  const me = asker()
+  const question = await ordinary(me)
+  const request = await raisedFor(me)
+  const cardId = await file(w, me, request)
+  FAILS.refused()
+  assert.equal((await post(w, me, cardId, rejected(WHY), HELD)).json.ok, true)
+  await untoldCard(request, 'refused')
+  const { json: out } = await post(w, me, question, left, HELD)
+  assert.deepEqual([out.ok, out.closed], [true, false], 'held by the undelivered card: ' + json(out))
+  await sleep(HARNESS.budget.settleMs)
+  const before = await inputText(w.h, me.sessionId)
+  assert.deepEqual([before.includes(cardId), before.includes(question)], [false, false], 'nothing is sent yet')
+  w.fake.enqueue(settlementEvent(w.fake, { worker: request.sessionId, approvalId: request.requestId }))
+  await gone(request, 'over')
+  for (const id of [cardId, question]) await waitAdmitted(w.h, me.sessionId, id, 'the round')
+  await waitIdle(w.h, me.sessionId, 'the round')
+  await sleep(HARNESS.budget.settleMs)
+  const inputs = (await w.h.call('logEvents', { sessionId: me.sessionId })).filter(({ type }) => type === 'user/message').map(json)
+  for (const id of [cardId, question]) assert.equal(inputs.filter((text) => text.includes(id)).length, 1, 'sent once')
+  assert.ok(inputs.some((text) => text.includes(WHY)), 'with the rejection\'s text')
+  assert.equal(w.fake.callsOf(K1.TOOL.approvalAnswer).filter(({ args }) => args.approvalId === request.requestId).length, 1, 'the DSH was told once')
 })
 
 // Last: it restarts core.

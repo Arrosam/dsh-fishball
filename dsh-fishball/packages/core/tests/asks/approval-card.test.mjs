@@ -537,8 +537,8 @@ row('AC-USE-DT', 'before the issuer has it', 'B11: an allow held unsent, and one
 const OLD = Object.freeze({ id: 'fbtest-old-approve', question: 'FBTEST-OLD Allow the wipe?', choiceRequired: true, request: REQUEST, options: [{ label: 'Approve', approve: true }, { label: 'Decline' }] })
 const oldCard = (more = {}) => ({ cardId: 'fbtest-old-card', sessionId: FIXTURE.managerSession, askedAt: 1_700_000_000_000, questions: [structuredClone(OLD)], ...more })
 /** A store as an earlier build left it, holding `record` and nothing of this build, and core started again over it. */
-async function upgraded(t, record) {
-  const w = await approvalWorld(t)
+async function upgraded(t, record, options) {
+  const w = await approvalWorld(t, options)
   for (const [key] of [...w.table().entries()]) await w.table().delete(key)
   await w.table().put(record.cardId, record)
   await w.restart()
@@ -603,6 +603,35 @@ for (const [label, record] of [['an open approval', oldCard()], ['a settled card
   for (const when of ['skipped', 'restarted', 'restarted again']) {
     await attached(w, 0, when)
     await w.restart()
+  }
+})
+for (const skippedBy of ['the first main', 'the first main, not delivered yet', 'the new main']) row('AC-UPG-NOTICE', 'main cleared, skipped by ' + skippedBy, 'C4: main is cleared ' + (skippedBy !== 'the new main' ? 'after the notice was skipped → the new main never shows it' : 'before the notice was skipped → the new main shows it once, also after a restart; skipped there → never again'), async (t) => {
+  let main = FIXTURE.managerSession
+  const w = await upgraded(t, oldCard(), { cards: { managerSessionId: () => main, ownsSession: (id) => id === main } })
+  /** The main session `id` attaches; answers the notices its deck then shows. */
+  const shown = async (id, expected, note) => {
+    main = id
+    for (let i = 0; i < 2; i += 1) w.questions.prepare({ ...w.agent, id, inbox: w.agent.inbox })
+    if (expected > 0) await until(() => upgradeNotices(w.questions.list()).length > 0, WAIT.settleMs, WAIT.pollMs)
+    await sleep(WAIT.quietMs * 3)
+    const notices = upgradeNotices(w.questions.list())
+    assert.deepEqual(notices.map(({ sessionId }) => sessionId), Array(expected).fill(id), note)
+    return notices[0]
+  }
+  const skip = async (card) => { const out = await w.submit([cardOf(card.cardId, wire(card.questions[0].id, []))]); assert.equal(out.ok, true, json(out)) }
+  const first = await shown(main, 1, 'the first main')
+  // A skip counts once the owner's send was taken, even if main is cleared before it reads it.
+  if (skippedBy === 'the first main, not delivered yet') await skip(first)
+  else if (skippedBy === 'the first main') await w.send([cardOf(first.cardId, wire(first.questions[0].id, []))])
+  else {
+    await shown(FIXTURE.otherSession, 1, 'the new main')
+    await w.restart()
+    await skip(await shown(FIXTURE.otherSession, 1, 'the new main, restarted'))
+  }
+  for (const id of [FIXTURE.otherSession, ...(skippedBy === 'the new main' ? [] : ['fbtest-third-main'])]) {
+    await shown(id, 0, 'skipped, ' + id)
+    await w.restart()
+    await shown(id, 0, 'skipped, restarted, ' + id)
   }
 })
 row('AC-UPG-NOTICE', 'a fresh install', 'C4: a new store, empty, then with this build\'s own cards (ordinary, approval open, allowed, rejected) → no notice at any start', async (t) => {
