@@ -609,12 +609,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     // Not taken, yet over: answered or withdrawn elsewhere, so there is nothing to tell.
     const isOver = async () => [APPROVAL_CARD.unavailable.ended, APPROVAL_CARD.unavailable.changed].includes(await approvals.check(approval, issuerOf(record), false))
     void approvals.reject(approval, text).then(() => true, (error) => { warnFailed(error); return isOver().catch(() => false) }).then((over) => run(async () => {
-      const card = told?.cardId === undefined ? undefined : table.get(told.cardId)
-      const { next } = over && card !== undefined && !card.settled ? withdrawalFrom(card) : {}
-      if (next !== undefined) await save(card, next)
+      if (over && told?.cardId !== undefined) await withdrawTold(table.get(told.cardId))
       rejecting.delete(key)
       publish()
     }))
+  }
+  /** Withdraws a card that a rejection did not arrive, once there is nothing to tell; the round it held up may then be complete. */
+  async function withdrawTold(card) {
+    const { next } = card.settled ? {} : withdrawalFrom(card)
+    if (next === undefined) return
+    await save(card, next)
+    publish()
+    await finishIfComplete(card.sessionId)
   }
 
   const missingProviders = new Set()
@@ -1015,8 +1021,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   /** One notice in main's deck that the upgrade ended earlier approvals and rules. On a fresh install its settled record is stored at once, so it never shows. */
   async function noticeUpgrade(sessionId) {
     const { cardId, question } = APPROVAL_CARD.upgrade
-    if (table.get(cardId) !== undefined) return
-    await table.put(cardId, isUpgrade ? { cardId, sessionId, questions: [{ id: cardId, question, [Q.notice.flag]: true }], askedAt: Date.now() } : { cardId, sessionId, settled: true })
+    const kept = table.get(cardId)
+    // Unread when main was cleared: it goes to the new main.
+    if (kept !== undefined && (kept.settled || kept.sessionId === sessionId)) return
+    await table.put(cardId, kept !== undefined || isUpgrade ? { cardId, sessionId, questions: [{ id: cardId, question, [Q.notice.flag]: true }], askedAt: Date.now() } : { cardId, sessionId, settled: true })
     publish()
   }
 
@@ -1379,6 +1387,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     bindingsChanged() {
       publish()
       if (upgraded.size > 0) void run(finishUpgraded)
+      const over = records().filter((record) => record.undelivered === true && !record.settled && !rejecting.has(requestKey(record.approval)) && isTold(record))
+      if (over.length > 0) void run(async () => { for (const { cardId } of over) await withdrawTold(table.get(cardId)) })
     },
     replayAnswers, taskQuestionOpen,
     answer, closeDeck, deck, wakeSources, prepare, recover,

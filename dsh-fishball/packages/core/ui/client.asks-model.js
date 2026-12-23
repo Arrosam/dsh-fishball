@@ -712,13 +712,13 @@ window.__ModuleLoader__.load({
       }
       /**
        * Untrusted `text` as pieces `{text}` and `{code}`: a character that hides or reorders is replaced by its code point; a
-       * look-alike letter in a Latin word, or in one that only looks Latin, is followed by its own, and a host name with such letters by its ASCII form.
+       * look-alike letter in a Latin word, or (not in `prose`, where it is an ordinary word) in one that only looks Latin, is followed by its own, and a host name with such letters by its ASCII form.
        */
-      function piecesOf(text) {
+      function piecesOf(text, prose = false) {
         const notes = [...text.matchAll(UNSEEN)].map((match) => ({ start: match.index, end: match.index + match[0].length, code: codePoint(match[0]) }))
         const after = (end, code) => notes.push({ start: end, end, code })
         for (const word of text.matchAll(WORD)) {
-          if (LATIN.test(word[0]) || DISGUISED.test(word[0])) for (const match of word[0].matchAll(LOOKALIKE)) after(word.index + match.index + match[0].length, codePoint(match[0]))
+          if (LATIN.test(word[0]) || (!prose && DISGUISED.test(word[0]))) for (const match of word[0].matchAll(LOOKALIKE)) after(word.index + match.index + match[0].length, codePoint(match[0]))
         }
         for (const match of text.matchAll(HOST)) {
           const ascii = asciiHost(match[1])

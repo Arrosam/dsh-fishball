@@ -88,7 +88,7 @@ window.__ModuleLoader__.load({
       /** The word of `map` for `key`, else `key` itself: a name this build does not know is shown as it came. */
       const wordOf = (map, key) => (Object.hasOwn(map, key) ? map[key] : key)
       /** Untrusted text, as text only, in its own direction: what hides or imitates is written out (piecesOf). */
-      const Plain = ({ text }) => h('bdi', null, piecesOf(String(text)).map((piece, index) => (piece.code === undefined ? piece.text
+      const Plain = ({ text, prose }) => h('bdi', null, piecesOf(String(text), prose).map((piece, index) => (piece.code === undefined ? piece.text
         : h('span', { key: index, className: C.code, [HOOK.code]: true }, piece.code))))
       const Parts = ({ parts, copy }) => parts.map((part, index) => (part.mark === AP.masked
         ? h('mark', { key: index, className: C.masked, [HOOK.masked]: true }, copy.approval.masked)
@@ -135,7 +135,7 @@ window.__ModuleLoader__.load({
               long && open ? h('label', { className: C.confirm },
                 h('input', { type: 'checkbox', checked: review.reviewed, onChange: (event) => review.onReviewed(event.target.checked), [HOOK.reviewed]: true }), words.reviewed) : null),
             state ? h('p', { className: C.warn, role: 'status', [HOOK.approvalState]: true }, state) : null,
-            ended ? null : h('aside', { className: C.reason }, words.reason, h('div', { [HOOK.reason]: true }, h(Plain, { text: approval.reason })))))
+            ended ? null : h('aside', { className: C.reason }, words.reason, h('div', { [HOOK.reason]: true }, h(Plain, { text: approval.reason, prose: true })))))
       }
 
       function Message({ entry, copy, lang, labels, onZoom, projects, review, children }) {
