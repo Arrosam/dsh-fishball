@@ -112,9 +112,10 @@ window.__ModuleLoader__.load({
     const SETTINGS_VIEW = 'settings'
     const CONTINUATION = Object.freeze({
       view: Object.freeze({ name: 'view', settings: SETTINGS_VIEW, values: Object.freeze([SETTINGS_VIEW]) }),
-      lang: Object.freeze({ name: 'lang', values: Object.freeze(['zh', 'en']), settingsNamespace: 'locale', settled: Symbol.for('fishball:admission-language-settled') }),
+      lang: Object.freeze({ name: 'lang', values: Object.freeze(['zh', 'en']), settingsNamespace: 'locale' }),
       query: '?',
       separator: '&',
+      changed: 'hashchange',
     })
     /**
      * LITE shortcut policy (v2-final-scope §4.3, the user's rule "全部设置到一个非常复杂的键位作为临时解决方案").
@@ -1927,25 +1928,35 @@ window.__ModuleLoader__.load({
       window.history.replaceState(window.history.state, '', url)
     }
 
-    /** Apply this admission once, not as a permanent override of the child's Settings. */
-    function applyLanguage(ctx, lang, own) {
-      if (lang === null || document[CONTINUATION.lang.settled]) return
-      const apply = () => {
-        const snapshot = ctx.locale.getLocale()
-        if (snapshot.active !== lang && snapshot.locales.some(locale => locale.id === lang)) ctx.locale.setLocale(lang)
-      }
-      const settle = () => {
-        apply()
-        // Only completion belongs to the document: a replacement mount must take over a pending read.
-        document[CONTINUATION.lang.settled] = true
-        forgetLinkLanguage()
-      }
+    /**
+     * Apply a link's language once, not as a permanent override of the child's Settings. The address itself says whether
+     * a link is still to be applied: `lang` leaves it only once that is done, so a replacement mount takes over a pending
+     * read. A link opened again in this tab changes the fragment alone, which loads no new document.
+     */
+    function applyLanguage(ctx, own) {
       // DSH starts with the browser language, then adopts the saved child preference from this
       // form. A match before that first read (e.g. browser en, saved zh) is only provisional.
       const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
-      if (formRead(form)) return settle()
-      own(onFirstRead(form, settle))
-      apply()
+      const follow = () => {
+        const { lang } = readContinuation()
+        if (lang === null) return
+        const snapshot = ctx.locale.getLocale()
+        if (snapshot.active !== lang && snapshot.locales.some(locale => locale.id === lang)) ctx.locale.setLocale(lang)
+        if (formRead(form)) forgetLinkLanguage()
+      }
+      if (!formRead(form)) own(onFirstRead(form, follow))
+      follow()
+      window.addEventListener(CONTINUATION.changed, follow)
+      own(() => window.removeEventListener(CONTINUATION.changed, follow))
+      // Before that read, a change to another language than the link's is the owner's pick, newer than the link, unless
+      // the list of languages changed with it: a language plugin can move the page to the browser's own first language.
+      let last = ctx.locale.getLocale()
+      own(ctx.locale.subscribe(() => {
+        const before = last
+        last = ctx.locale.getLocale()
+        const picked = last.active !== before.active && last.locales === before.locales
+        if (picked && !formRead(form) && ![null, last.active].includes(readContinuation().lang)) forgetLinkLanguage()
+      }))
     }
 
     /**
@@ -2991,7 +3002,7 @@ window.__ModuleLoader__.load({
         copy = next
         if (!restoring) swaps.set(swaps.get() + LANGUAGE_SWAPS.step)
       })
-      // DSH's adoption and applyLanguage's settle publish synchronously inside the form's first
+      // DSH's adoption and applyLanguage's follow publish synchronously inside the form's first
       // notification with a value, in subscription order; ending restoration a microtask later
       // covers both whichever of the form's listeners runs first.
       const stopForm = restoring ? onFirstRead(form, () => queueMicrotask(() => { restoring = false })) : null
@@ -3481,8 +3492,7 @@ window.__ModuleLoader__.load({
         // also not while the styles or the rest of the page mount or unwind (PLAN-MULTI §6.1).
         const occupy = (name, Component) => ctx.slots.inject(name, () => ctx.slots.register({ name, priority: PAGE.priority }, Component))
         for (const name of SHADOWED_SLOTS) own(occupy(name, Empty))
-        const continuation = readContinuation()
-        applyLanguage(ctx, continuation.lang, own)
+        applyLanguage(ctx, own)
         const language = mountLanguageSwaps(ctx)
         own(language.dispose)
         own(mountStyles())
