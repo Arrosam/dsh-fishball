@@ -62,6 +62,11 @@ export const tellWaitingStarts = (doc) => [...new Set(Object.values(doc.facts ??
 /** The notice `key` left the queue unread (main was stopped first): told again, a bounded number of times. */
 export function startUnread(doc, projectId, key) {
   const project = projectIn(doc, projectId)
+  // Withdrawn since the Project was archived meanwhile: nobody was told, so whatever waits once it is back tells it.
+  if (project?.startNotice?.noticeId === key && projectSessionArchived(project)) {
+    const { startNotice: _untold, startTold = 1, ...rest } = project
+    return withProject(doc, project, { ...rest, startTold: startTold - 1 })
+  }
   const again = (project?.startNotice?.again ?? 0) + 1
   return needsStart(doc, project) && project.startNotice?.noticeId === key && again <= EXCHANGE_LIMIT.redeliveries ? told(doc, project, again) : doc
 }
