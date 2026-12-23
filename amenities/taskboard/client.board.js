@@ -585,7 +585,8 @@ window.__ModuleLoader__.load({
         let served
         // A session whose next entry opens its board whatever its root (Back's target).
         let expected
-        // The on-screen session still awaiting the board's data, and whether its column was expanded when it came up.
+        // The on-screen session still awaiting the board's data, whether its column was expanded when it came up, and whether
+        // its board was closed since (`closed`).
         let awaiting
         // The sessions whose board is displayed, as last seen while each was on screen.
         const displayed = new Set()
@@ -615,7 +616,10 @@ window.__ModuleLoader__.load({
             else displayed.delete(sessionId)
           },
           /** A board tab of `sessionId` is gone, on screen or off. */
-          closed: (sessionId) => { displayed.delete(sessionId) },
+          closed: (sessionId) => {
+            displayed.delete(sessionId)
+            if (awaiting && awaiting.sessionId === sessionId) awaiting.closed = true
+          },
           /**
            * Session `sessionId` is drawn, its board rooted at `root` (undefined until the board's data is here, or on a
            * session without one): serve its entry once while it is on screen.
@@ -629,10 +633,10 @@ window.__ModuleLoader__.load({
             if (root !== BOARD.home || asked) {
               counts.set(sessionId, countOf(sessionId) + 1)
               for (const listener of listeners) listener()
-              // The owner collapsed the column while the data was on its way: that is their word on this entry.
-              const collapsed = awaiting?.expanded === true && !isExpanded()
+              // The owner closed the board or collapsed the column while the data was on its way: that is their word on this entry.
+              const dismissed = awaiting?.closed === true || (awaiting?.expanded === true && !isExpanded())
               awaiting = undefined
-              if (collapsed || displayed.has(sessionId)) return
+              if (dismissed || displayed.has(sessionId)) return
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
               // rather than taking the header (and its checklist) down from inside an effect.
               try { showBoard() } catch (error) { ctx.logger?.warn?.(BOARD.log.entryOpen, error) }
