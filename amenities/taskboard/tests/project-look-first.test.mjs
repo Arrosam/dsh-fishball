@@ -1,0 +1,63 @@
+// Duplicate Projects (the owner, 2026-12-23): what main and a Project session see and are told before they may create one, and
+// how a new Project's brief marks the owner's words. On dev-1 a new Project's session took the whole request in its brief as its
+// own order and made a second copy of a Project main had just made. Black-box over the reads, prompts, tool texts and the brief
+// the row hands core (./tb2a/world.mjs). It pins the instructions, not obedience: only a real model shows that. EP over the two
+// roles and over what each can see (another parent, archived, its own subtree, a sibling).
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { TB2A, guideText, indexWorld, json, makeDoc, pid, projectRecord } from './tb2a/world.mjs'
+
+const { project: CREATE, read: READ } = TB2A.tool
+const [ROOT, OWN, SIBLING, CHILD] = [1, 2, 3, 4].map(pid)
+const BRIEF = Object.freeze({ goal: 'fbtest look goal', criteria: 'fbtest look criteria', background: 'fbtest look background' })
+const REQUEST = Object.freeze([{ type: 'text', text: 'Create two Projects, Alpha and Beta, with one small task in each.' }])
+const world = (t) => indexWorld(t, { doc: makeDoc({ projects: [
+  projectRecord({ id: ROOT, name: 'fbtest root' }), projectRecord({ id: OWN, name: 'fbtest own', parent: ROOT }),
+  projectRecord({ id: SIBLING, name: 'fbtest sibling', parent: ROOT }), projectRecord({ id: CHILD, name: 'fbtest child', parent: OWN }),
+] }) })
+const bulletOf = (guide, start) => { const found = guide.split('\n').filter((line) => line.startsWith('- ' + start)); assert.equal(found.length, 1, start + ': ' + found.length); return found[0] }
+/** Each needle of `needles` ([what it settles, pattern]) is in `text`. */
+const says = (text, needles) => assert.deepEqual(needles.filter(([, pattern]) => !pattern.test(text)).map(([what]) => what), [], text)
+
+test('LOOK-FIRST-EP-01 sight: main\'s board read names every Project with its parent, path and whether it is archived; a Project session\'s names its own subtree and no other Project', async (t) => {
+  const w = await world(t)
+  const seen = (await w.callMain(READ, {})).projects
+  assert.deepEqual([ROOT, OWN, SIBLING, CHILD].filter((id) => !seen.some((p) => p.id === id && Object.hasOwn(p, 'parent_project_id') && p.project_path && typeof p.archived === 'boolean')), [], json(seen))
+  const own = await w.callProject(await w.projectInfo(OWN), READ, {})
+  assert.deepEqual(own.projects.map((p) => p.id).sort(), [OWN, CHILD])
+  assert.equal(json(own).includes(SIBLING), false, 'the sibling is not visible: ' + json(own))
+})
+
+test('LOOK-FIRST-EP-02 main: the guide has one rule and the create tool the same in short: look first, any parent, archived ones too; use what fits; an archived match goes to the owner; create only when none fits or the owner clearly wants a separate one', async (t) => {
+  const main = await (await world(t)).mainInfo()
+  const both = [['reads the board first', new RegExp('before.*' + READ, 'i')], ['by purpose', /same or a clearly matching purpose/], ['any parent', /under (every|any) parent/],
+    ['archived: ask the owner', /ask the owner[^.;]*(archived|first)|archived[^.;]*ask the owner/], ['only when none fits', /create only when none fits/], ['a separate one wins', /owner clearly wants a separate one/]]
+  const rule = bulletOf(guideText(main), 'Before you create a Project')
+  says(rule, [...both, ['among archived ones', /among archived ones/], ['use it', /If one fits, use it/], ['"create X" is not "separate"', /"create X" while X exists, use X/]])
+  says(main.tools.get(CREATE).description, both)
+  assert.ok(rule.length < 620, 'short: ' + rule.length)
+})
+
+test('LOOK-FIRST-EP-03 Project session: only its own part; the owner\'s words in the brief are background, those in its conversation are not; a child only for its own work, under itself, after its subtree; never one main was asked to create', async (t) => {
+  const own = await (await world(t)).projectInfo(OWN)
+  const guide = guideText(own)
+  says(bulletOf(guide, 'Do only this Project’s part'), [['background', /words in your brief are background/], ['acted on', /already acted on/], ['others are not yours', /other Projects is not yours/], ['live words count', /what the owner tells you in this conversation/]])
+  const limits = [['own work', /part of your own Project[’']s work/], ['looks at its subtree', new RegExp('after ' + READ + ' shows no child that fits')], ['cannot see', /cannot see/], ['not main\'s', /main was asked to create/]]
+  says(bulletOf(guide, 'Create a child Project'), [...limits, ['under itself', /under your own Project \(/], ['tells the owner', /missing, tell the owner/]])
+  says(own.tools.get(CREATE).description, limits)
+  assert.equal(guide.includes('Before you create a Project'), false, 'main\'s rule is main\'s alone')
+})
+
+test('LOOK-FIRST-EP-04 brief: the owner\'s words follow, unchanged, a line saying they are background, already acted on, that only this Project\'s goal is its work and that they create no Project; without words there is no such line', async (t) => {
+  const w = await world(t)
+  for (const [label, words] of [['words', REQUEST], ['none', []]]) {
+    const out = await w.callMain(CREATE, { action: 'create', name: 'fbtest ' + label, ...BRIEF }, { callId: 'call-look-' + label, turn: 1, ownerWords: words })
+    assert.equal(out.ok, true, json(out))
+    const blocks = w.projectCalls.ensure.at(-1).request.brief
+    const at = blocks.findIndex((block) => /background, for reference only/.test(block.text))
+    if (words.length === 0) { assert.equal(at, -1, json(blocks)); continue }
+    says(blocks[at].text, [['whose', /^Owner's words this Project was created from/], ['acted on', /already acted on/], ['own goal only', /do only this Project's own goal above/], ['others', /other Projects is not yours/], ['creates none', /do not create this or another Project/]])
+    assert.deepEqual(blocks.slice(at + 1), words, 'the words themselves')
+    assert.ok(blocks.slice(0, at).some((block) => block.text.includes(BRIEF.goal)), 'after the goal')
+  }
+})

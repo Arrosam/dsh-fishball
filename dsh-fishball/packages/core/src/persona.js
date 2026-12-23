@@ -40,7 +40,7 @@ const HOLD_OFF = `- When the owner says to wait or hold off on a task you manage
  * It names no board tool, as HOLD_OFF, because main's persona is also composed when the board plugin is absent; the
  * tools that create and move are named by the board's own guide and tool descriptions (and the Project persona).
  */
-const WORK_PLACEMENT = `- Where work belongs is your judgement, not a host rule: a one-task chore stays a task on the current node; a themed or long-running piece of work gets a new child Project, created with a complete brief, and its tasks are moved there. The new Project may hang under the current node or under root (${PROJECT_SESSION.defaultProjectId}).`
+const WORK_PLACEMENT = `- Where work belongs is your judgement, not a host rule: a one-task chore stays a task on the current node; a themed or long-running piece of work belongs in a child Project: use one that exists and fits, create a new one with a complete brief only when none does, and move its tasks there. A new Project may hang under the current node or under root (${PROJECT_SESSION.defaultProjectId}).`
 
 /** The shared permission-risk rubric both roles judge their own requests by. */
 const RISK_LOW = '- Low risk: read, search, list; reversible or regenerable work inside the session’s own workspace (build, test, format, install declared dependencies, edit, commit locally); workspace-write for that work.'

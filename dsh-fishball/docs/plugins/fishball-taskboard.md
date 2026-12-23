@@ -535,6 +535,10 @@ are owner routes). A Project session gets a refusal-only `taskboard_project` ent
   session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; the same host tool call
   id replays the committed Project and retries only its handoff (never a second Project, session id or
   brief).
+- **Look first (owner, 2026-12-23).** Main's guide and this tool's text say: before `create`, read the board and use a Project
+  with the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create only when none
+  fits or the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
+  part of the owner's request and to children for its own work. This is wording only: the host refuses just a same-named sibling.
 - `start {id, icon?, goal?, criteria?, background?}` retries an existing non-Default Project's handoff
   under its stored reserved id and stored brief; for a legacy non-Default Project with no session group
   it is an explicit migration and requires all three brief fields (`invalid-input` naming the field),
@@ -611,7 +615,7 @@ creating a replacement. A fresh reserved/failed-before-bind record with no store
 blank ordinary Session under the reserved id in the Project folder, binds it (`bindProjectSession`)
 before handing over the brief once as its first ordinary user message via role setup + `followup`
 (no main history; the brief is `Fishball project <id>` with Goal, Acceptance criteria, Background and,
-only when owner words exist, `Owner's words:` + the admitted blocks); returns once queued, not waiting
+only when owner words exist, a line marking them as background main already acted on + the admitted blocks); returns once queued, not waiting
 for the turn. A stored log with the brief already admitted binds idempotently and reports
 `projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
 reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation

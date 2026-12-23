@@ -356,3 +356,15 @@ real store and createSuggestions on a mocked clock, below the host.
 Not covered: a main session and DSH both without any model choice (DSH always has a default), an archive that
 turns readable without Cordis telling, an archive change during the disk write of the running record itself (the contract looks at the
 durable record; the round then ends at the next reconcile and its answer is dropped), and native Enter / Space activation (the scripted page has none; the button is native).
+
+## Look before creating a Project (the owner, 2026-12-23)
+
+On dev-1 a new Project's session took the owner's whole request in its brief as its own order and copied a Project main had just made.
+These rows pin what each role sees and is told; whether a model obeys only a real model shows.
+
+| id | file | technique | case |
+|---|---|---|---|
+| LOOK-FIRST-EP-01 | project-look-first | EP | main reads every Project with parent, path and archived; a Project session only its own subtree |
+| LOOK-FIRST-EP-02 | project-look-first | EP | main's guide and create tool: look first under any parent and among archived ones, use what fits, an archived match goes to the owner, a separate one only when clearly wanted |
+| LOOK-FIRST-EP-03 | project-look-first | EP | a Project session: only its own part, the brief's owner words are background, children only for its own work after its subtree |
+| LOOK-FIRST-EP-04 | project-look-first | EP | the brief marks the owner's words as background already acted on, the words unchanged after it; no words, no line |
