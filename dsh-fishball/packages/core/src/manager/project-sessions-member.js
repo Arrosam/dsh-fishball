@@ -8,7 +8,8 @@
  * handoff; standing/archived read the committed 1:1 binding and DSH's archivedSessionIds;
  * archive/unarchive act only on verified bound non-Default Project sessions through DSH's native
  * registry calls, including one whose start failed after binding (it need not run a brief first);
- * message delegates to project-message.js's guarded queue write.
+ * message delegates to project-message.js's guarded queue write; conversation reads the visible
+ * conversation from the Session's log (direct-reply.js visibleMessages).
  */
 import { randomUUID } from 'node:crypto'
 import { WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
@@ -16,6 +17,7 @@ import { PROJECT_REFUSAL, PROJECT_SESSION, PROJECT_SESSIONS } from '../../contra
 import { boardCallerOf } from '../wake-queue/board.js'
 import { NOTICES, observeProducers } from '../wake-queue/notices.js'
 import { digest, projectTarget, wakeRefusal } from '../wake-queue/store.js'
+import { visibleMessages } from './direct-reply.js'
 import { PROJECT_RECORD, createProjectMessage, projectRecordOf, projectSessionAvailable, projectStartFailed, projectStartFailedBound } from './project-message.js'
 
 export const PROJECT_SESSIONS_MEMBER = Object.freeze({
@@ -352,6 +354,12 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
       boardCallerOf(ctx, member, this, PROJECT_SESSIONS.message)
       if (typeof messageApi?.message !== 'function') return Object.freeze({ ok: false, code: PROJECT_REFUSAL.projectSessionUnavailable })
       return messageApi.message(request)
+    },
+    /** The visible conversation of a Project's session, or of main for Default; none for a Project without a session. */
+    async conversation(projectId) {
+      boardCallerOf(ctx, member, this, PROJECT_SESSIONS.conversation)
+      const sessionId = projectId === DEFAULT_PROJECT ? getterOf(mainSessionId)() : projectRecordOf(heldPort(), projectId).record?.sessionId
+      return text(sessionId) ? visibleMessages(await handoff.readLog(sessionId)) : []
     },
   })
   return member

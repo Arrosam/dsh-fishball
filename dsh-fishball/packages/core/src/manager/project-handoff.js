@@ -549,5 +549,11 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
     return { ok: true, projectId, sessionId }
   }
 
-  return Object.freeze({ reserve, ensure, resumeForProject, checkReopen, resumeReopen })
+  /** The Session's events, from its live Agent or else its stored log: reading starts, resumes and unarchives nothing. */
+  async function readLog(sessionId) {
+    const live = liveOf(sessionId)
+    return live === undefined ? (await storedEvidence(sessionId)).events ?? [] : eventsOf(live)
+  }
+
+  return Object.freeze({ reserve, ensure, resumeForProject, checkReopen, resumeReopen, readLog })
 }

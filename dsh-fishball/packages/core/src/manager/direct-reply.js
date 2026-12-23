@@ -13,7 +13,7 @@ const DIRECT = Object.freeze({
   cutover: 'plugin:fishball/direct-reply-cutover',
   reply: 'plugin:fishball/direct-reply',
   stepStart: 'step/start', stepEnd: 'step/end', assistant: 'assistant/message', attempt: 'assistant/attempt',
-  text: 'text', tool: 'tool-call', completed: 'completed', retry: 'retry',
+  text: 'text', paragraph: '\n\n', tool: 'tool-call', completed: 'completed', retry: 'retry',
   sessions: 'sessions',
   invalidLog: 'Fishball direct replies require a compatible session log and a quiescent restart.',
   flushFailed: 'Fishball could not checkpoint its direct reply boundary.',
@@ -80,6 +80,33 @@ function deliveredMessage(event, turn) {
   if (typeof text !== 'string' || text.trim() === '') return false
   return (type === MESSAGE_TOOL.event.native && isAppendSurfaceEvent(event) && data.turn === turn && data.message?.isError !== true)
     || (type === MESSAGE_TOOL.event.program && data.name === MESSAGE_TOOL.send && data.isError === false)
+}
+
+/** Who said a visible message (contracts `VisibleMessage`). */
+export const VISIBLE_SPEAKER = Object.freeze({ owner: 'owner', project: 'project' })
+
+const textOf = (content) => (Array.isArray(content) ? content : []).filter((block) => block.type === DIRECT.text).map((block) => block.text).join(DIRECT.paragraph)
+
+/**
+ * The conversation the owner sees in a Fishball session's log (contracts `VisibleMessage`): the owner's own messages and
+ * the bubbles, which are sent messages and marked final replies. Thinking, tool output, attachments, wakes and card
+ * answers are no text of either, so they are never in it.
+ */
+export function visibleMessages(events) {
+  const messages = []
+  const drafts = new Map()
+  const add = ({ seq, time }, speaker, text) => { if (text.trim() !== '') messages.push(Object.freeze({ seq, at: time, speaker, text })) }
+  for (const event of events) {
+    const { type, data } = event
+    if (type === HOST.userMessage && isAppendSurfaceEvent(event) && isOwnerSource(data)) add(event, VISIBLE_SPEAKER.owner, textOf(data.content))
+    else if (deliveredMessage(event, data?.turn)) add(event, VISIBLE_SPEAKER.project, data.meta[MESSAGE_TOOL.meta])
+    else if (type === DIRECT.assistant) drafts.set(event.seq, event)
+    else if (type === DIRECT.reply) {
+      const reply = drafts.get(pluginRecordOf(event)?.data.assistantSeq)
+      if (reply !== undefined) add(reply, VISIBLE_SPEAKER.project, textOf(reply.data.message.content))
+    }
+  }
+  return messages
 }
 
 /** The same reducer gates live selection, cold reconciliation and welcome completion. */

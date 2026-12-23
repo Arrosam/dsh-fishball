@@ -573,7 +573,7 @@ export const PROJECT_SESSIONS = Object.freeze({
   member: 'projectSessions',
   reserve: 'projectSessions.reserve', ensure: 'projectSessions.ensure', archive: 'projectSessions.archive',
   unarchive: 'projectSessions.unarchive', standing: 'projectSessions.standing', archived: 'projectSessions.archived',
-  message: 'projectSessions.message',
+  message: 'projectSessions.message', conversation: 'projectSessions.conversation',
 })
 
 /**

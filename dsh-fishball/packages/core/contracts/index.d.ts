@@ -713,6 +713,18 @@ export interface FishballProjectSessions {
   standing(projectId: string): ProjectStanding | null
   archived(projectId: string): boolean
   message(request: { readonly projectId: string; readonly text: string }): Promise<ProjectMessageResult>
+  /** What the owner and this Project (`p_default`: main) said to each other, oldest first. Read from the log alone, archived or not. */
+  conversation(projectId: string): Promise<readonly VisibleMessage[]>
+}
+
+/** One text the owner's conversation page shows as a bubble: the owner's own words or the session's reply. */
+export interface VisibleMessage {
+  /** The log's sequence number of the event that carries the text. */
+  readonly seq: number
+  /** Epoch milliseconds. */
+  readonly at: number
+  readonly speaker: 'owner' | 'project'
+  readonly text: string
 }
 
 /**
