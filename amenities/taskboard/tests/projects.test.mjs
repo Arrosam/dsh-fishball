@@ -41,7 +41,9 @@ row(world, 'TBP-BVA-01', 'Default and a deep chain', 'the list starts with the r
   const order = [...list.keys()]
   const board = await tb.board()
   chain.forEach((p, i) => {
-    const e = list.get(p.id)
+    // Main's read alone also has the goal (2026-12-24, project-look-first INDEX-GOAL-BVA-01); the page's view is the entry without it.
+    const { goal, ...e } = list.get(p.id)
+    assert.ok(goal && !Object.hasOwn(board.projects.find((x) => x.id === p.id), 'goal'), 'the goal is in main\'s read only')
     assert.deepEqual([e.subtree, e.direct, board.projects.find((x) => x.id === p.id)], [counts({ in_progress: 1 }), i === chain.length - 1 ? counts({ in_progress: 1 }) : counts(), e], p.project_path)
     if (i) assert.ok(order.indexOf(p.id) > order.indexOf(chain[i - 1].id), 'preorder')
   })
