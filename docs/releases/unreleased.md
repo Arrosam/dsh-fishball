@@ -25,8 +25,14 @@ released, and update the links to this file.
   - **Unchanged:** `dshConnectorTools` (a plugin's own `<namespace>.<name>` tools and events),
     `dshConnectorHandover`, `dshConnectorTokens` and `dshConnectorUi`.
 
-- **A command-prefix grant no longer covers a call that asks for `danger-full-access`.** Such a call is always offered
-  again, even when its command matches the prefix. An exact grant is unchanged.
+- **All automatic grants made before this version stop, whoever made them.** The upgrade deletes every stored standing
+  grant (`approval_answer` with `grant`), those of other managing agents and software included, because a stored grant
+  does not say what made it (the owner, 2026-12-24). Affected sessions ask again; make new grants where you still want them.
+- **The connector judges the risk of a permission request itself.** Offers and prompts carry `assessment`. A grant can be made
+  and used only for a call it assesses as low, whatever `risk` the answer names. A request whose arguments are incomplete,
+  or in which a masked credential may be what runs or is acted on, is refused to every agent (`arguments-incomplete`).
+- **`ask_user` takes no `approve` option and no `request` any more.** To ask about a permission request a session gives only
+  `approval: {requestRef, reason}`. Approvals given or asked before the upgrade no longer count.
 
 ## Changes
 
@@ -34,6 +40,10 @@ released, and update the links to this file.
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
   main chat for a Default task) is told once and decides whether to start it again or ask you.
+- **New approval cards.** The system writes the card from the real request: what runs, where, with which access, and why it is
+  risky; the session adds only its reason. "Allow once" stands above "Reject", and text without a choice is a rejection.
+- **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git commit -m …` and a few more, alone and
+  in the session's own folder, count as low risk. A script or git hook they run can still do more.
 - **Task sessions lead the work and approve it.** They allow low-risk, reversible requests that serve the task's goal on
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.
