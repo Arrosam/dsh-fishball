@@ -461,9 +461,10 @@ for (const lang of LANGS) {
       await d.deliver(deckFrame([unavailableCard(card, UNDELIVERED)]))
       const face = await untilFace(d, (f) => f.key === entryKey(card) && f.options.length === 0)
       // The block up to the session's reason: identity, access, directory and arguments.
-      const [call] = squash(open.approval).split(words.reason)
-      rows.push([row, [squash(face.approval).startsWith(call.trim()), face.risk, face.fields, await names(), squash(face.state), face.reason, face.text.includes('FBTEST-REASON') || face.text.includes(words.reason), face.reviewed, face.options, face.markup, face.places.includes('skip')],
-        [true, open.risk, open.fields, before, words.undelivered, null, false, null, [], [], true]])
+      // The state line, wherever it stands, is each card's own.
+      const callOf = (f) => squash(squash(f.approval).replace(squash(f.state), ' ').split(words.reason)[0])
+      rows.push([row, [callOf(face), face.risk, face.fields, await names(), squash(face.state), face.reason, face.text.includes('FBTEST-REASON') || face.text.includes(words.reason), face.reviewed, face.options, face.markup, face.places.includes('skip')],
+        [callOf(open), open.risk, open.fields, before, words.undelivered, null, false, null, [], [], true]])
       assert.equal(open.fields.length, assessment.fields.length, row + ': precondition: the open card shows the call')
     }
     compare(rows)
