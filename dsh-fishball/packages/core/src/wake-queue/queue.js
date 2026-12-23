@@ -20,6 +20,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
+import { isTaskWake } from './notices.js'
 import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, projectMessageIdOf, validDelivery, validRequest, wakeRefusal, wakeTarget } from './store.js'
 export { projectMessageIdOf }
 
@@ -44,7 +45,10 @@ function jsonSnapshot(value) {
 // Bind each compact receipt to its exact member without retaining the payload itself.
 const bindingOf = ({ target, seq, origin, class: kind, source, key }, ref) =>
   digest(JSON.stringify([target.sessionId, seq, origin, kind, source, key, jsonSnapshot(ref ?? null)]))
-const identityOf = (record) => JSON.stringify([record.target.sessionId, record.source, record.key])
+// A plugin's task wake is one occurrence wherever it is addressed: its task may get a Session of its own between two tries.
+const identityOf = (record) => JSON.stringify([isTaskWake(record) ? null : record.target.sessionId, record.source, record.key])
+/** Whether `source` already has an unsettled wake for the task `input` names: a plugin gathers its changes rather than pile them up. */
+const wakesTask = (pending, input) => pending.some((record) => isTaskWake(record) && record.source === input.source && record.payloadRef.taskId === input.payloadRef.taskId)
 const seqSet = (records) => new Set(records.map((record) => record.seq))
 /** One settled entry's identity: its message and member seqs (a member settles once, so no two entries share one). */
 const entryKeyOf = (entry) => JSON.stringify([entry.messageId, entry.members.map((member) => member.seq)])
@@ -132,6 +136,7 @@ export function appendTo(state, inputs, { timeMs, dueAtMs }) {
       continue
     }
     if (print !== undefined) throw wakeRefusal(WAKE_REFUSAL.conflict)
+    if (isTaskWake(input) && wakesTask(state.pending, input)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     known.set(identityOf(input), input.print)
     added.push(Object.freeze({ seq: seq++, ...input, timeMs, ...(input.class === WAKE_CLASS.ordinary ? { dueAtMs } : {}) }))
   }

@@ -209,6 +209,24 @@ conflicting reuse rejects with `wake-conflict`. Invalid, closed and unavailable 
 `wake-invalid`, `wake-closed` and `wake-unavailable` respectively. `manager.onTurnEnd(listener)` returns
 an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `duplicate`) are not delivery receipts.
 
+**Waking one task.** `manager.enqueueWake({taskId, key})` tells one task that something changed outside. It carries nothing else:
+the notice says which plugin reports and that it is not the user's instruction or approval, and the task checks for itself.
+`key` is your stable id of the change (1–128 of `A-Z a-z 0-9 . _ : -`); retry with the same one. It goes to the task's own
+Session, or to its Project's while it has none (main for Default Project). Nothing is granted by default: the operator lists each
+plugin, Project and task in core's row config, exactly (no wildcards):
+
+```yaml
+pluginWakes:
+  - { package: mail-check, projectId: p_default, taskId: t_1234 }
+```
+
+A resolved call means recorded, or already known: stop retrying. `wake-invalid` (malformed or not granted), `not-found` and
+`TASK_CLOSED` are final; `wake-conflict` means the key was used while the task was in another Project. `wake-unavailable` (stopped,
+paused, closing, archived, not started, or your previous notice for this task still waits) and `wake-closed` may be retried later with the same key.
+One notice per plugin and task waits at a time. A notice whose grant, Project or recipient changed before it was handed over is
+withdrawn and not sent again, so keep your own record of what you still have to report. An older core refuses this form
+`wake-invalid`; do not fall back to waking main. Keys starting with `fishball-task-wake:` are reserved.
+
 `manager.onSessionChange(listener)` calls `listener` with main's session id once main is attached, and with
 `undefined` when a clear replaces it; it returns an unsubscribe function. `manager.sessionId()` names main only
 after every `registerSetup` callback has run, so a view that shows the id must follow this member instead of

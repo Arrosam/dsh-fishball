@@ -485,6 +485,11 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    */
   taskTitle?(taskId: string): string | null
   /**
+   * Whether a plugin's news must wait although the task's standing is open: the owner's Stop of main pauses the board, or a
+   * deletion of its Project claimed the task. Reads only. Optional: without it no plugin can wake a task.
+   */
+  taskHeld?(taskId: string): boolean
+  /**
    * S04a: core verified that the task's first brief was admitted into its bound Session history (same message
    * id, source and content as the journaled credential). The board settles that handoff item as admitted; a
    * repeat or another pair writes nothing. Optional: without it the board settles on its next recovery check.
@@ -754,6 +759,8 @@ export type WakeOrigin = 'connector' | 'board' | 'pending-request' | 'schedule' 
 export type TurnOutcome = 'completed' | 'stopped' | 'teardown' | 'interrupted'
 /** `WAKE_REFUSAL`: the `code` of an `enqueueWake` rejection. */
 export type WakeRefusal = 'wake-invalid' | 'wake-conflict' | 'wake-closed' | 'wake-unavailable'
+/** The further codes of `enqueueWake({taskId, key})`: a granted task that does not exist, or is done or dropped. */
+export type TaskWakeRefusal = WakeRefusal | 'not-found' | 'TASK_CLOSED'
 
 type WakeJson = null | boolean | number | string | readonly WakeJson[] | { readonly [key: string]: WakeJson }
 /** Durable detail a source needs to render and settle its item; resolvable until settlement. */
@@ -777,6 +784,18 @@ export interface WakeEventInput {
   readonly wake: boolean
   readonly summary: string
   readonly payloadRef?: WakePayloadRef
+}
+
+/**
+ * A plugin's news for one task: something changed, and the task should look. It carries no words, answers nothing, approves
+ * nothing and meets no condition. `taskId`: the card's id, given to the plugin by the operator; `key`: the plugin's stable id
+ * of that change, 1-128 characters of A-Z a-z 0-9 . _ : -, the same on every retry and holding no secret. It goes to the
+ * task's own Session, or to its Project's (main for Default) while it has none. The operator must have listed the calling
+ * package with that Project and task in core's `pluginWakes` setting.
+ */
+export interface TaskWakeInput {
+  readonly taskId: string
+  readonly key: string
 }
 
 /** What core's own producers and trusted adapters enqueue through the injected port: the origin is theirs to state. */
@@ -832,7 +851,15 @@ export interface ManagerTurnEnd {
  * - `enqueueWake`: resolves once every given occurrence is durably recorded (an idempotent replay
  *   included), never "activated", "delivered" or "seen". An array is recorded in one storage update,
  *   all or none, in its order. Rejects with a `WakeRefusal` `code`; after an uncertain failure,
- *   retry the same keys.
+ *   retry the same keys. A key starting with `fishball-task-wake:` is core's own and refused.
+ * - `enqueueWake({taskId, key})` (additive in v2; an older core refuses it `wake-invalid`): one `TaskWakeInput`, never in an array.
+ *   Resolves once recorded, or when the same change is recorded or remembered as finished: stop retrying. Rejections:
+ *   `wake-invalid` (malformed, or not granted for that task in its present Project: do not retry), `not-found` and
+ *   `TASK_CLOSED` (stop), `wake-conflict` (the key named the task in another Project: check the event), `wake-closed`, and
+ *   `wake-unavailable` (the task, its Project or the board is stopped, paused, closing, archived, not started or not
+ *   readable, or an earlier notice of this plugin for the task is still waiting: retry later with the same key, gathering
+ *   changes meanwhile). A notice whose grant, Project or recipient changed before the hand-over is withdrawn and not sent
+ *   again, and finished keys are not remembered for ever, so a plugin keeps its own progress.
  * - `onTurnEnd`: calls `listener` off the event-publication stack for every turn end of the current
  *   manager session, while subscribed. Facts are not replayed across a restart; a listener must be
  *   idempotent by `(sessionId, seq)`. Returns the unsubscribe.
@@ -844,6 +871,7 @@ export interface ManagerTurnEnd {
  */
 export interface FishballWakeManager {
   enqueueWake(events: WakeEventInput | readonly WakeEventInput[]): Promise<void>
+  enqueueWake(event: TaskWakeInput): Promise<void>
   onTurnEnd(listener: (fact: ManagerTurnEnd) => void): () => void
   onSessionChange?(listener: (sessionId: string | undefined) => void): () => void
 }
