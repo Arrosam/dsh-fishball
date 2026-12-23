@@ -204,13 +204,13 @@ async function sendHeld(tab, send) {
 
 export function registerProjectStartFailureLine() {
   // ================================================================ R1 + R2: the line, its place and its copy
+  // English is PSF-ST-11's first step.
+  const lang = 'zh'
   for (const place of PLACES) {
-    for (const lang of LANGS) {
-      caseTest('PSF-DT-01', place.name + ' ' + lang, 'R1/R2 DT (' + place.name + ', ' + lang + '): a 200 answer with handoff {ok:false, code:' + PSF.code.os + '} shows one error line reading "' + PSF.copy[lang].failed(PSF.code.osShown) + '" with its retry button, in the usual place', async (c) => {
-        const tab = await sent(c, place, handoffFailed(place.project), { lang })
-        assertStartFailure(tab, place, PSF.code.osShown, { lang })
-      })
-    }
+    caseTest('PSF-DT-01', place.name + ' ' + lang, 'R1/R2 DT (' + place.name + ', ' + lang + '): a 200 answer with handoff {ok:false, code:' + PSF.code.os + '} shows one error line reading "' + PSF.copy[lang].failed(PSF.code.osShown) + '" with its retry button, in the usual place', async (c) => {
+      const tab = await sent(c, place, handoffFailed(place.project), { lang })
+      assertStartFailure(tab, place, PSF.code.osShown, { lang })
+    })
   }
 
   // ================================================================ R1: frames around the answer
@@ -220,11 +220,6 @@ export function registerProjectStartFailureLine() {
       const held = await sendHeld(tab, place.send)
       for (const status of [PSF.status.starting, PSF.status.startFailed]) await tab.deliver(startedFrame(tab, place.project, status))
       await held.answer(handoffFailed(place.project))
-      assertStartFailure(tab, place)
-    })
-    caseTest('PSF-ST-02', place.name + ', frame after', 'R1 ST (' + place.name + '): the failed handoff is answered, then a frame shows the Project start-failed: the line stays', async (c) => {
-      const tab = await sent(c, place, handoffFailed(place.project))
-      await tab.deliver(startedFrame(tab, place.project, PSF.status.startFailed))
       assertStartFailure(tab, place)
     })
   }
@@ -484,13 +479,12 @@ export function registerProjectStartFailureLine() {
   }
 
   // ================================================================ R8: unchanged
-  for (const place of [HEADER, TILE]) {
-    for (const lang of LANGS) {
-      caseTest('PSF-CHAR-02', place.name + ' ' + lang, 'R8 characterisation (' + place.name + ', ' + lang + '): a 409 refusal of Retry start keeps its refusal copy and retry button', async (c) => {
-        const tab = await sent(c, place, refusal(), { lang })
-        assertLine(tab, place, PSF.copy[lang].refused(TBUI.code.deleting, PSF.hint), { lang })
-      })
-    }
+  // The Home tile's is PSF-NAME-DT-01, refusal with a hint.
+  for (const lang of LANGS) {
+    caseTest('PSF-CHAR-02', HEADER.name + ' ' + lang, 'R8 characterisation (' + HEADER.name + ', ' + lang + '): a 409 refusal of Retry start keeps its refusal copy and retry button', async (c) => {
+      const tab = await sent(c, HEADER, refusal(), { lang })
+      assertLine(tab, HEADER, PSF.copy[lang].refused(TBUI.code.deleting, PSF.hint), { lang })
+    })
   }
   for (const place of PLACES) {
     for (const [label, answer] of [['no handoff field', (p) => okJson({ project: { id: p.id } })], ['handoff.ok true', handoffOk]]) {

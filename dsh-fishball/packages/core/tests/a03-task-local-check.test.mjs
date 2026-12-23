@@ -45,33 +45,19 @@ import path from 'node:path'
 import { after, before, test } from 'node:test'
 import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { bootCore } from './support/core-world.mjs'
-import { composedWith, corePatchRows, findRows, resolvedWith } from './support/core-static.mjs'
+import { composedWith, corePatchRows, findRows } from './support/core-static.mjs'
 import { A03 } from './a03/names.mjs'
 import { ValueEndpoint } from './a03/endpoint.mjs'
 
 const F = Object.freeze({
   extension: path.join(import.meta.dirname, 'a03', 'world.mjs'),
-  row: Object.freeze({ task: 'preset-fishball-task', main: 'preset-fishball', policy: 'sandbox-policy' }),
-  preset: Object.freeze({ module: '@deepseek-ai/dsh-agent-preset', task: 'fishball-task', main: 'fishball' }),
-  fs: '@deepseek-ai/dsh-tool-fs', bash: '@deepseek-ai/dsh-tool-bash', pwsh: '@deepseek-ai/dsh-tool-pwsh',
-  taskRoot: 'fishball-core/task-tool-registry', group: 'cordis:group', askUser: '@deepseek-ai/dsh-tool-ask-user',
+  row: Object.freeze({ policy: 'sandbox-policy' }),
   board: 'ok', tempPrefix: 'fbtest-a03-', probeBatch: 4, external: 'fbtest_a03_external_tool', encoding: 'utf8',
   value: /VALUE=([0-9a-f-]{36})/, newline: String.fromCharCode(10),
   jobPrefix: 'job_', background: 'run_in_background', probeFile: 'fbtest-a03-boundary-',
   /** dsh-sandbox sandboxDenialMarker: '[sandbox: file access denied under <mode> mode]'. */
   denial: /\[sandbox: file access denied under [a-z-]+ mode\]/,
 })
-/** Main's preset rows before A03 (as T06 left them): root, read-only file tools, DSH's ask tool, compaction. Unchanged. */
-const COMPACTION = Object.freeze({
-  id: 'compaction', name: F.group, group: true, isolate: { compaction: true },
-  config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' }, { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' }],
-})
-const MAIN_PLUGINS = Object.freeze([
-  { id: 'tool-registry-native', name: 'fishball-core/tool-registry' },
-  { id: 'tool-fs', name: F.fs, config: { read: true, readImage: true, write: false, edit: false } },
-  { id: 'tool-ask-user', name: F.askUser },
-  COMPACTION,
-])
 const T = A03.tools
 /** R2: the names main denies (exact). */
 const MAIN_DENIED = Object.freeze([T.write, T.edit, T.applyPatch, T.strReplace, T.bash, T.pwsh, ...A03.terminal])
@@ -102,47 +88,6 @@ const QUERY_COMMAND = shWord(process.execPath) + ' ./' + A03.script.name
 const shellArgs = (description) => ({ description, command: QUERY_COMMAND })
 
 // =================================================================================== static (patch as DSH parses it)
-const insertedTop = async () => (await corePatchRows()).flatMap((p) => p?.insert ?? [])
-function onlyRow(rows, id) {
-  const found = rows.filter((r) => r?.id === id)
-  assert.equal(found.length, 1, 'one ' + id + ' row: ' + json(found))
-  return JSON.parse(json(found[0]))
-}
-/** Whether a preset plugin row runs on this platform (its `disabled` resolved by DSH's own loader). */
-const enabledHere = async (row) => !(await resolvedWith(row.disabled ?? false, null))
-
-test('A03-STATIC-EP task preset: dsh-tool-fs with write on and edit off (read, readImage kept), this platform shell tool row on and foreground only (enableRunInBackground false), the task root and the compaction of main, nothing else', async () => {
-  const task = onlyRow(await insertedTop(), F.row.task)
-  assert.equal(task.name, F.preset.module)
-  assert.equal(task.config.id, F.preset.task)
-  const plugins = task.config.plugins
-  const fsRows = plugins.filter((r) => r.name === F.fs)
-  assert.equal(fsRows.length, 1, 'one dsh-tool-fs row: ' + json(plugins))
-  const fsConfig = fsRows[0].config ?? {}
-  assert.equal(fsConfig.write, true, 'task file tools: write on: ' + json(fsConfig))
-  assert.equal(fsConfig.edit, false, 'task file tools: edit off (no edit, no apply_patch): ' + json(fsConfig))
-  assert.equal(fsConfig.read, true, 'task file tools: read kept (T06)')
-  assert.equal(fsConfig.readImage, true, 'task file tools: readImage kept (T06)')
-  // Decision table, shell rows x platform: the platform's own shell tool runs, the other (when present) does not.
-  const [own, other] = process.platform === 'win32' ? [F.pwsh, F.bash] : [F.bash, F.pwsh]
-  const ownRows = plugins.filter((r) => r.name === own)
-  assert.equal(ownRows.length, 1, 'one ' + own + ' row: ' + json(plugins))
-  assert.equal(await enabledHere(ownRows[0]), true, own + ' runs on ' + process.platform)
-  for (const row of plugins.filter((r) => r.name === other)) assert.equal(await enabledHere(row), false, other + ' must not run on ' + process.platform)
-  // The task's shell runs in the foreground only: every shell row it lists turns DSH's background jobs off.
-  for (const row of plugins.filter((r) => r.name === own || r.name === other)) assert.equal(row.config?.enableRunInBackground, false, row.name + ': enableRunInBackground must be false: ' + json(row))
-  assert.equal(plugins.filter((r) => r.name === F.taskRoot).length, 1, 'the task tool root')
-  assert.deepEqual(plugins.filter((r) => r.name === F.group), [COMPACTION], 'the compaction group of main, unchanged')
-  const allowed = new Set([F.fs, F.bash, F.pwsh, F.taskRoot, F.group])
-  assert.deepEqual(plugins.map((r) => r.name).filter((n) => !allowed.has(n)), [], 'no other row (no edit-capable, terminal, ask or PTC plugin): ' + json(plugins))
-})
-
-test('A03-STATIC-EP main preset unchanged: root, read/read_image-only dsh-tool-fs, ask-user, compaction; no shell row', async () => {
-  const main = onlyRow(await insertedTop(), F.row.main)
-  assert.equal(main.config.id, F.preset.main)
-  assert.deepEqual(main.config.plugins, MAIN_PLUGINS)
-})
-
 test('A03-STATIC-EP the deployment sandbox default stays read-only (sandbox-policy composed over the shipped DSH bundles)', async () => {
   const rows = findRows(await composedWith(await corePatchRows()), F.row.policy)
   assert.equal(rows.length, 1, 'one sandbox-policy row: ' + json(rows))

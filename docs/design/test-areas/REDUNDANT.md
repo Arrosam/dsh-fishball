@@ -1,6 +1,6 @@
-# Removal ballot — not authorised
+# Removal ballot — the ten rows approved and removed
 
-Base: local staging `2c325cb16`. **Keep everything until the owner approves individual rows.** Names below are unique test-title prefixes (omit SDK and requirement prose); each row is one generated or literal case. This is a verified shortlist, not a claim that all ~7,000 cases are distinct.
+Base: local staging `2c325cb16`. The owner approved exactly the ten rows below; they were still duplicates on the merged tests and are gone (2026-12-24). **Everything else stays.** Names below are unique test-title prefixes (omit SDK and requirement prose); each row is one generated or literal case. This is a verified shortlist, not a claim that all ~7,000 cases are distinct.
 
 ## fishball-taskboard / project — 8
 

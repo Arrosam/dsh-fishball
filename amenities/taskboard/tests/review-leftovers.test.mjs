@@ -11,7 +11,7 @@
  * no board its owner has left.
  * Techniques: ST (leave / move / return, close / re-enter, failure after failure), DT (board × way out × answer), EP (the
  * kinds of failed answer, of line). Controls (behaviour that must stay) are marked "control". Already covered elsewhere and
- * not repeated: a column collapsed or untouched while loading (TES-06 / TES-07), the own start's nameless line (PSF-DT-01).
+ * not repeated: a column collapsed or untouched while loading (TES-06 / TES-07), the own start's nameless line (PSF-DT-01, PSF-ST-11).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
