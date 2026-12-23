@@ -78,6 +78,8 @@ export const WAKE_TEXT = Object.freeze({
    * numbering), and how long it has stood unprocessed since its first wake of that run was queued.
    */
   tally: ({ count, since }, now) => (count >= GROUP.countFrom ? `; woken ${count}×` : '') + '; unprocessed for ' + ageText(now - since),
+  /** After a restart: how a session's silence is to be read. Whether its turn was running then, nothing here tells. */
+  cutByRestart: '; Fishball restarted since: a turn that was running then was interrupted and did not finish, so read the session (session_read) before you wait for it',
   session: (session, now) => `  · session ${session.sessionId} on ${session.targetId}: ${session.state}`
     + (session.lastReport ? '; last report' + (now === undefined ? '' : ` (${session.lastReport.outcome},${ago(session.lastReport.at, now)})`) + ' ' + JSON.stringify(session.lastReport.text) : ''),
   why: 'Why: ',
@@ -332,7 +334,7 @@ const offeredTexts = (items, context) => items.filter((item) => offered(item, co
  * wakes.stall) adds the strengthened line once it has STALL.promptAfter ineffective answers. `kind`: the entry's kind when
  * its unit's status alone does not tell it (procedureStallEntry), else kindOf decides.
  */
-export function wakeEntry({ task, sessions, step = null, instruction: context, now, tally, role = HOST.role.main, stall, kind: given }) {
+export function wakeEntry({ task, sessions, step = null, instruction: context, now, tally, role = HOST.role.main, stall, kind: given, restarted = false }) {
   const unit = step ?? task
   const own = unitSessions(task, unit, sessions)
   const steps = step ? [step] : task.procedure ? currentSteps(task.procedure) : []
@@ -343,7 +345,7 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
   return [
     // A task never moved since it was created (v4 creates in_progress or blocked directly) has been in its status since then.
     WAKE_TEXT.entry(task, { since: task.statusAt ?? task.createdAt, now, tally }),
-    ...own.map((session) => WAKE_TEXT.session(session, now)),
+    ...own.map((session) => WAKE_TEXT.session(session, now) + (restarted && session.state === SESSION_STATE.idle ? WAKE_TEXT.cutByRestart : '')),
     ...steps.map((item) => WAKE_TEXT.step(item, unitSessions(task, item, sessions))),
     INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)),
     ...(kind && strengthened(stall) ? [INDENT + WAKE_TEXT.stalled(stall.count, blockable(task, unit, own))] : []),

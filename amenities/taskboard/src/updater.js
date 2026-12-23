@@ -27,6 +27,8 @@ const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([ev
 const TO_TASK = ':task'
 const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
+  /** A turn its DSH cut by stopping or restarting. */
+  cutByHost: Object.freeze({ before: 'the turn was cancelled (disposed)', text: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish' }),
   report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(BOARD_TEXT.listSeparator)}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
 })
 
@@ -56,7 +58,9 @@ function reportAddress(doc, bindings) {
 
 function reportOf(event) {
   const payload = event.payload ?? {}
-  const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof payload.stop?.message === 'string' ? payload.stop.message : ''
+  // A connector from before this wording names only DSH's cancel cause.
+  const stop = payload.stop?.message === TEXT.cutByHost.before ? TEXT.cutByHost.text : payload.stop?.message
+  const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof stop === 'string' ? stop : ''
   return { outcome: payload.outcome, text, truncated: payload.finalMessage?.truncated === true }
 }
 /** The judge reads only this normally completed turn's own message (`turnFinal`); `finalMessage` may be an older turn's. */
