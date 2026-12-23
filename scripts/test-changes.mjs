@@ -47,6 +47,8 @@ export function changedPackages(root, catalog, base, report = console.error) {
       if (pkg.integration) report(file + ': release-only (' + pkg.name + ')')
       else {
         selected.add(pkg)
+        // A package that uses one nested in its folder holds tests of it.
+        for (const host of catalog) if (host !== rootPackage && host.uses.has(pkg.name) && host.excludes.includes(pkg.abs)) selected.add(host)
         if (pkg.helper) {
           // test:changed selects the areas of the mapped ones (test-areas.mjs, selectAreas).
           const dependents = consumers(catalog, pkg).filter((name) => !Object.hasOwn(TEST_AREAS, name))
