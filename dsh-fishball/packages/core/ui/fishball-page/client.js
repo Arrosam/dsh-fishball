@@ -3682,10 +3682,10 @@ window.__ModuleLoader__.load({
         }
         /** A state word in place of the time (starting, start failed, unavailable). */
         const stateWord = (text, state) => h('span', { className: SIDEBAR.css.meta }, text.state[state])
-        /** A row's time (a `time` element), dimmed when it is a visible descendant's message, or null. */
-        function timeOf(text, at, now, inherited) {
+        /** A row's time (a `time` element drawing `label`), dimmed when it is a visible descendant's message, or null. */
+        function timeOf(at, label, inherited) {
           if (at === null) return null
-          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: inherited ? SIDEBAR.inherited : '' }, activityLabel(at, now, text))
+          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: inherited ? SIDEBAR.inherited : '' }, label)
         }
         /** A folded row's red and yellow lights for the sessions it hides (`below`: childLights), or nothing. */
         function HeldLights({ below }) {
@@ -3710,11 +3710,12 @@ window.__ModuleLoader__.load({
         /** A Project's full path, else its name. */
         const pathOf = record => (filled(record.project_path) ? record.project_path : nameOf(record))
         /**
-         * A row's accessible name and tooltip: its full path, its state word, every true fact of its own session
+         * A row's accessible name and tooltip: its full path, its state word or else the time it shows (`time`,
+         * also where a narrow list hides it), every true fact of its own session
          * (those its one light hides too), and what it hides: the lights of child Projects with their names
          * (`below`: childLights), and a folded row's count and spinner (`hidden`).
          */
-        const labelOf = (text, path, { state, facts = NO_FACTS, below = [], hidden = null } = {}) => [path, text.state[state], ...facts.lights.map(light => text.lights[light]),
+        const labelOf = (text, path, { state, time, facts = NO_FACTS, below = [], hidden = null } = {}) => [path, text.state[state] ?? time, ...facts.lights.map(light => text.lights[light]),
           ...below.map(({ light, names }) => text.children(names.slice(0, TREE.light.namesMax), Math.max(0, names.length - TREE.light.namesMax), text.lights[light])),
           hidden?.asks > 0 ? text.inside(hidden.asks) : null, hidden?.running > 0 ? text.insideRunning : null].filter(Boolean).join(SIDEBAR.nameJoin)
         /** A session's light (TREE.light) by its signal: DSH's loader while running, else its own shape. */
@@ -3801,13 +3802,14 @@ window.__ModuleLoader__.load({
             live: settled,
           })
           const [seat, glyph] = wide ? [TREE.seatPx, TREE.glyphPx] : [TREE.railSeatPx, TREE.railGlyphPx]
+          const time = wide && status === null && facts.at !== null ? activityLabel(facts.at, now, text) : undefined
           return h('div', { ref: box, className: SIDEBAR.css.main },
             h(SessionRow, {
-              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, label: labelOf(text, text.main, { facts }), current, navKind: NAV.fishball,
+              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, label: labelOf(text, text.main, { time, facts }), current, navKind: NAV.fishball,
               // Main's self-drawn icon (FishballIcon) over the logo theme's mark; the row's hook names its colour key or `glyph`.
               navDrawn: main === null ? undefined : (main.color ?? DRAWN.mode.glyph),
               icon: h('span', { className: SIDEBAR.css.face }, h(FishballIcon, { size: main?.color ? seat : glyph })),
-              meta: status === null ? h(Activity, { hidden: null, time: timeOf(text, facts.at, now, false) }) : null,
+              meta: status === null ? h(Activity, { hidden: null, time: timeOf(facts.at, time, false) }) : null,
               light: lightOf(facts), unread: facts.unread,
               onClick: () => session.back(),
             }),
@@ -3844,9 +3846,10 @@ window.__ModuleLoader__.load({
           const hidden = folded ? tree.below(row.id) : null
           const below = folded ? childLights(tree, row.id).filter(({ light }) => TREE.light.held.includes(light)) : []
           const at = row.has ? tree.branch(row.id).latest : facts.at
+          const time = at === null ? undefined : activityLabel(at, now, text)
           const toggle = () => onToggle(row.id, row.open)
           const light = lightOf(facts)
-          const label = labelOf(text, pathOf(record), disabled ? { state, below } : { state, facts, below, hidden })
+          const label = labelOf(text, pathOf(record), disabled ? { state, below } : { state, time, facts, below, hidden })
           return h(Tooltip, { ...PAGE.tooltip.rail, label }, h('li', {
             ref, role: TREE.role.item, className: css.row + ' ' + css.treeRow, tabIndex: tabbable ? TREE.tabbable : TREE.untabbable,
             'aria-label': label,
@@ -3866,7 +3869,7 @@ window.__ModuleLoader__.load({
           // Chromium drops the ellipsis of a name that shrinks in place, so a changed right edge remounts it.
           h('span', { key: [...below.map(({ light }) => light), hidden?.running > 0, hidden?.asks].join(), className: css.name }, nameOf(record)),
           state !== undefined ? h('span', { className: css.activity }, h(HeldLights, { below }), stateWord(text, state))
-            : h(Activity, { hidden, below, time: timeOf(text, at, now, row.open && at !== facts.at) })))
+            : h(Activity, { hidden, below, time: timeOf(at, time, row.open && at !== facts.at) })))
         }
         /** Open a Project's session; a refused or failed open marks the row (`unopened`), a success clears it. */
         function openProject(record) {

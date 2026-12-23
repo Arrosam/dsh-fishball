@@ -17,6 +17,8 @@
  * reply and a hidden waiting question left of its unchanged spinner and count, a rail icon without an own light shows its
  * descendants' highest, and both name the child Projects concerned. The slot stays the session's own.
  *
+ * The code review's changes (2026-12-23): the name and tooltip also say the time the row shows (SSL-TIME-*).
+ *
  * Techniques:
  * - decision tables: a rail icon's own facts x its descendants' (against staging's roll-up too); who counts as a child;
  *   the page's lookup of main x the session the asks frame names; all 16 combinations of the four facts (wide en / zh, main, rail); completionFailed x the failed
@@ -126,6 +128,8 @@ const REPEATED = Object.freeze(['failed', 'answer'])
 const childName = (key) => 'Project ' + key
 /** `facts` {row key: facts} of child Projects in board order -> {fact: [their names]}. */
 const kidsOf = (facts, wanted = FACTS) => Object.fromEntries(wanted.map((f) => [f, Object.keys(facts).filter((k) => facts[k].includes(f)).map(childName)]))
+/** The time a row shows (also when a narrow list hides it), or null; its text is SSL-TIME's and the time cases' own. */
+const timeIn = (row) => row?.time?.text ?? null
 /**
  * Each row of rowFacts (row key -> facts; an own path in paths) shows exactly its facts; `kids` {row key: {hidden
  * child's key: facts}} what a folded row hides, `held` {row key: {count, running}} its trailing summary.
@@ -134,7 +138,7 @@ async function assertRows(p, rowFacts, what, { lang = 'en', paths = {}, held = {
   const rows = await visible(p)
   const keys = Object.keys(rowFacts)
   const hidden = (k) => kidsOf(kids[k] ?? {}, REPEATED)
-  const label = (k) => rowLabel(paths[k] ?? pathOf(k, lang), { facts: rowFacts[k], kids: hidden(k), held: held[k] }, lang)
+  const label = (k) => rowLabel(paths[k] ?? pathOf(k, lang), { time: timeIn(rows[rowKey(k)]), facts: rowFacts[k], kids: hidden(k), held: held[k] }, lang)
   assert.deepEqual(keys.map((k) => [k, seenRow(rows[rowKey(k)])]), keys.map((k) => [k, expectedRow(rowFacts[k], label(k), REPEATED.filter((f) => hidden(k)[f].length).map((f) => LIGHT[f]))]), what)
   return rows
 }
@@ -744,7 +748,7 @@ for (const lang of LANGS) {
     const g = await p.call('geometry', Object.keys(states).map(pid))
     for (const [k, [, word]] of Object.entries(states)) {
       const row = rows[pid(k)]
-      const label = rowLabel('Project ' + k, { state: word, kids: { failed: [childName(k + 'f')], answer: [childName(k + 'w')] } }, lang)
+      const label = rowLabel('Project ' + k, { state: word, time: timeIn(row), kids: { failed: [childName(k + 'f')], answer: [childName(k + 'w')] } }, lang)
       assert.deepEqual({ lights: row.heldLights.map((l) => [l.light, l.dot]), held: row.held, label: row.label, tip: row.tip }, { lights: [[S.error, S.error], [S.warning, S.warning]], held: null, label, tip: label }, k)
       const [red, yellow] = g[pid(k)].heldLights
       assert.ok(red.right <= yellow.x + PX.epsilon, k + ': red before yellow')
@@ -1040,7 +1044,7 @@ const MAIN_ROWS = Object.freeze([
 async function assertMain(p, facts, what) {
   const row = await p.row(MAIN)
   if ((await p.describe()).view === TREE.view.rail) return assert.deepEqual(seenIcon(row), expectedIcon(facts, rowLabel(TREE.copy.en.main, { facts })), what)
-  return assert.deepEqual(seenRow(row), expectedRow(facts, rowLabel(TREE.copy.en.main, { facts })), what)
+  return assert.deepEqual(seenRow(row), expectedRow(facts, rowLabel(TREE.copy.en.main, { time: timeIn(row), facts })), what)
 }
 /** A page (row a is as old as main) whose lookup of main answers `lookup` from its start, with both sessions' facts known. */
 async function mainPage(c, lookup, options = {}) {
@@ -1196,7 +1200,7 @@ caseTest('SSL-MAIN-ST-06', 'only the lookup knows', 'while no frame ever named m
 // ------------------------------------------------------------------------------------------------ 12. name and tooltip
 for (const lang of LANGS) {
   for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
-    caseTest('SSL-NAME-DT-01', lang + ' ' + label, '(' + lang + ', ' + label + ') the name and tooltip start with project_path, or the name without one; then the state word (Starting, Start failed, Unavailable), then the facts', async (c) => {
+    caseTest('SSL-NAME-DT-01', lang + ' ' + label, '(' + lang + ', ' + label + ') the name and tooltip start with project_path, or the name without one; then the state word (Starting, Start failed, Unavailable; else the time, SSL-TIME-DT-01), then the facts', async (c) => {
       const words = TREE.copy[lang]
       const unavailable = { en: 'Unavailable', zh: '不可用' }[lang]
       const ps = forest([
@@ -1218,6 +1222,43 @@ for (const lang of LANGS) {
       await noErrors(p)
     })
   }
+}
+
+/** Which rows of the time tree show whose time: own, the branch's (inherited while unfolded), or none. */
+for (const lang of LANGS) {
+  caseTest('SSL-TIME-DT-01', lang, '(' + lang + ') the name and tooltip say the time the row shows right after the path, once: a row\u2019s own, the newest below it on an unfolded parent (inherited) and on a folded one, main\u2019s; none without a time; the state word alone on a row that has one; it stays when a narrow list hides the time and follows a new message; a rail icon, which shows none, says none', async (c) => {
+    const S_ = TREE.projectStatus
+    const ps = forest([node('own'), node('none'), node('open', {}, [node('openk')]), node('shut', {}, [node('shutk')]), node('start', { projectSessionStatus: S_.starting }), node('fail', { projectSessionStatus: S_.failed })])
+    const DAY = 24
+    const p = await page(c, ps, { lang, activity: { [TREE.main]: ago(3 * DAY), [sid('own')]: ago(DAY), [sid('open')]: ago(5 * DAY), [sid('openk')]: ago(0.01), [sid('shut')]: ago(5 * DAY), [sid('shutk')]: ago(4 * DAY), [sid('start')]: ago(DAY), [sid('fail')]: ago(DAY) } })
+    if (!p) return
+    const paths = { openk: 'Project open/Project openk' }
+    await feeder(p).set({ [MAIN]: ['unread'], own: ['failed', 'unread'], none: ['unread'], open: ['failed'] })
+    const yesterday = { en: 'Yesterday', zh: '昨天' }[lang]
+    const states = { start: TREE.copy[lang].starting, fail: TREE.copy[lang].failed }
+    const facts = { [MAIN]: ['unread'], own: ['failed', 'unread'], none: ['unread'], open: ['failed'], openk: [], shut: [] }
+    const says = async (what) => {
+      const rows = await assertRows(p, facts, what, { lang, paths })
+      for (const [k, state] of Object.entries(states)) assert.deepEqual([rows[pid(k)].label, rows[pid(k)].tip, rows[pid(k)].time], [rowLabel(pathOf(k), { state }, lang), rowLabel(pathOf(k), { state }, lang), null], what + ': ' + k)
+      return rows
+    }
+    const rows = await says('wide')
+    const time = Object.fromEntries(Object.keys(facts).map((k) => [k, timeIn(rows[rowKey(k)])]))
+    assert.deepEqual([time.none, time.own], [null, yesterday], 'none, and yesterday\u2019s word')
+    assert.deepEqual([rows[pid('open')].expanded, rows[pid('open')].time.kind, time.open], ['true', TREE.inherited, time.openk], 'the unfolded parent\u2019s is inherited')
+    assert.deepEqual([rows[pid('shut')].expanded, typeof time.shut, typeof time[MAIN]], ['false', 'string', 'string'], 'the folded parent\u2019s and main\u2019s')
+    await p.call('setTreeWidth', 200)
+    await says('narrow')
+    const g = (await p.call('geometry', [pid('own')]))[pid('own')]
+    assert.equal(g.time?.w ?? 0, 0, 'precondition: the narrow list hides the time')
+    await p.activity({ [sid('none')]: ago(DAY) })
+    assert.equal(timeIn(await p.row(pid('none'))), yesterday, 'precondition: a first message')
+    await says('a new message')
+    await p.toggleSidebar()
+    const icons = await visible(p)
+    for (const k of [MAIN, 'own', 'none', 'open']) assert.deepEqual([icons[rowKey(k)].label, icons[rowKey(k)].tip], Array(2).fill(rowLabel(pathOf(k, lang), { facts: facts[k] }, lang)), 'rail: ' + k)
+    await noErrors(p)
+  })
 }
 
 caseTest('SSL-NAME-EP-01', 'nothing else is said', 'with every light on, the list\u2019s visible text is its title, main\u2019s label, names and times only: no legend, no status word', async (c) => {

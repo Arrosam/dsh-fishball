@@ -23,14 +23,11 @@
  * - DSH's slots are mounted into the frame's seats with DSH's owner props (`sidebar.footer.action` {wide});
  *   a collapse / drawer change of the frame remounts them (DSH draws the rail and the column as different trees);
  * - primitives: Button the one <button type=button>; Tooltip its anchor child, cloned as DSH's does, carrying the label
- *   it would show in data-fbtest-tooltip and its hover and focus delays (none given: no attribute); StateDot an aria-hidden span carrying
- *   data-state (and the className it is given), while ongoing DSH's own loader: its parts, inline sizes and stylesheet
- *   (dsh-client-ui-primitives StateDot.tsx and .module.css of the current DSH).
+ *   it would show in data-fbtest-tooltip; StateDot an aria-hidden span carrying
+ *   data-state (and the className it is given).
  * Pointer 'inside' is a native pointerenter / pointerleave dispatched on ul[role=tree] (the requirement's own
  * definition); keys are trusted DevTools key presses on the focused element; hover is a trusted mouse move.
  */
-import { readFileSync } from 'node:fs'
-import { runtimeFile } from 'fishball-test-helpers/runtime'
 import { until } from 'fishball-test-helpers/wait'
 import { createReact } from './deck-react.mjs'
 import { nativeDictionary } from './lite-env.mjs'
@@ -47,7 +44,7 @@ export const TREE = Object.freeze({
     heldLight: 'data-fishball-held-light', heldRunning: 'data-fishball-held-running', heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside',
     lines: 'data-fishball-tree-lines', line: 'data-fishball-tree-line', hook: 'data-fishball-tree-hook', step: 'data-fishball-tree-step',
     icon: 'data-fishball-session-icon', preset: 'data-fishball-preset', tile: 'data-fishball-drawn-tile', badge: 'data-fishball-session-badge',
-    nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', tipDelay: 'data-fbtest-tooltip-delay', tipFocusDelay: 'data-fbtest-tooltip-focus-delay', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
+    nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
   }),
   view: Object.freeze({ list: 'list', rail: 'rail' }),
   kind: Object.freeze({ main: 'main', project: 'project', group: 'group' }),
@@ -103,20 +100,12 @@ export const FACT_WORDS = Object.freeze({
   en: Object.freeze({ running: 'Replying', failed: 'Reply failed', answer: 'Needs an answer', unread: 'Unread' }),
   zh: Object.freeze({ running: '回复中', failed: '回复失败', answer: '待答复', unread: '未读' }),
 })
-/**
- * A Project's name in an accessible name or tooltip: between FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE, so its
- * direction never turns the words around it; the isolate characters it holds itself are dropped, all others stay.
- */
-const ISOLATE = Object.freeze({ first: '\u2068', pop: '\u2069', all: /[\u2066-\u2069]/g })
-const isolated = (name) => ISOLATE.first + name.replace(ISOLATE.all, '') + ISOLATE.pop
-/** The path of a row's own Project, each name isolated; main's label is Fishball's own word. */
-const isolatedPath = (path, lang) => (path === TREE.copy[lang].main ? path : path.split('/').map(isolated).join('/'))
 /** The sentence naming the child Projects in one state, by how many there are: up to `listed` names, then how many more. */
 const CHILD_NAMES = Object.freeze({ listed: 3 })
-export const childSentence = Object.freeze({
-  en: (names, word) => (names.length === 1 ? 'Child Project “' + isolated(names[0]) + '”'
-    : 'Child Projects ' + names.slice(0, CHILD_NAMES.listed).map((name) => '“' + isolated(name) + '”').join(', ') + (names.length > CHILD_NAMES.listed ? ' and ' + (names.length - CHILD_NAMES.listed) + ' more' : '')) + ': ' + word,
-  zh: (names, word) => '子项目' + names.slice(0, CHILD_NAMES.listed).map((name) => '「' + isolated(name) + '」').join('、') + (names.length > CHILD_NAMES.listed ? '等 ' + names.length + ' 个' : '') + '：' + word,
+const CHILD_SENTENCE = Object.freeze({
+  en: (names, word) => (names.length === 1 ? 'Child Project ' + names[0]
+    : 'Child Projects ' + names.slice(0, CHILD_NAMES.listed).join(', ') + (names.length > CHILD_NAMES.listed ? ' and ' + (names.length - CHILD_NAMES.listed) + ' more' : '')) + ': ' + word,
+  zh: (names, word) => '子项目' + names.slice(0, CHILD_NAMES.listed).map((name) => '「' + name + '」').join('、') + (names.length > CHILD_NAMES.listed ? '等 ' + names.length + ' 个' : '') + '：' + word,
 })
 /** The sentences a folded parent's name already had for its hidden sessions. */
 const HELD_WORDS = Object.freeze({
@@ -124,14 +113,14 @@ const HELD_WORDS = Object.freeze({
   zh: Object.freeze({ count: (n) => '折叠的子项目中 ' + n + ' 个待查看', running: '折叠的子项目中有进行中的会话' }),
 })
 /**
- * A row's accessible name (and its tooltip): the full path (each name isolated), the state word or else the time the row shows (`time`, null
+ * A row's accessible name (and its tooltip): the full path, the state word or else the time the row shows (`time`, null
  * for none; the code review, 2026-12-23), every true fact of its own session
  * in priority order, then one sentence per state it repeats for child Projects (`kids` {fact: [names]}, status lights
  * R16), then a folded parent's hidden-session sentences, joined by ' · '.
  */
 export const rowLabel = (path, { state, time, facts = [], kids = {}, held = {} } = {}, lang = 'en') => [
-  isolatedPath(path, lang), state ?? time, ...FACTS.filter((f) => facts.includes(f)).map((f) => FACT_WORDS[lang][f]),
-  ...FACTS.filter((f) => kids[f]?.length).map((f) => childSentence[lang](kids[f], FACT_WORDS[lang][f])),
+  path, state ?? time, ...FACTS.filter((f) => facts.includes(f)).map((f) => FACT_WORDS[lang][f]),
+  ...FACTS.filter((f) => kids[f]?.length).map((f) => CHILD_SENTENCE[lang](kids[f], FACT_WORDS[lang][f])),
   held.count ? HELD_WORDS[lang].count(held.count) : null, held.running ? HELD_WORDS[lang].running : null,
 ].filter(Boolean).join(' · ')
 
@@ -196,22 +185,12 @@ function prepareTree(args, spec, createReact) {
   const primitives = platform(spec.primitives)
   primitives.Button = ({ variant: _variant, size: _size, ...props }) => h('button', { type: 'button', ...props })
   // DSH's Tooltip clones its one anchor element: an anchor that drops the injected props shows no tooltip in DSH either.
-  primitives.Tooltip = ({ label, disabled, delayMs, focusDelayMs, children }) => {
+  primitives.Tooltip = ({ label, disabled, children }) => {
     const anchor = Array.isArray(children) ? children[0] : children
     if (!R.React.isValidElement(anchor)) return anchor ?? null
-    return R.React.cloneElement(anchor, { [spec.hooks.tip]: disabled ? undefined : typeof label === 'function' ? label() : label, [spec.hooks.tipDelay]: delayMs, [spec.hooks.tipFocusDelay]: focusDelayMs })
+    return R.React.cloneElement(anchor, { [spec.hooks.tip]: disabled ? undefined : typeof label === 'function' ? label() : label })
   }
-  const dsh = (name) => spec.stateDot.prefix + name
-  const loader = new CSSStyleSheet()
-  loader.replaceSync(spec.stateDot.css)
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, loader]
-  primitives.StateDot = ({ state, className, size }) => {
-    if (state !== spec.signal.ongoing) return h('span', { 'data-state': state, 'aria-hidden': 'true', className })
-    const edge = size ?? 14
-    const half = (side) => h('span', { className: dsh('spinnerClip'), 'data-side': side }, h('span', { className: dsh('spinnerArc') }))
-    return h('span', { 'data-state': state, 'aria-hidden': 'true', className: [dsh('spinner'), className].filter(Boolean).join(' '), style: { width: edge, height: edge, '--dsh-state-dot-stroke': edge / 12 + 'px', '--dsh-state-dot-inset': edge / 16 + 'px' } },
-      h('span', { className: dsh('spinnerTrack') }), h('span', { className: dsh('spinnerRotor') }, half('left'), half('right')))
-  }
+  primitives.StateDot = ({ state, className }) => h('span', { 'data-state': state, 'aria-hidden': 'true', className })
 
   const store = (initial) => {
     let value = initial
@@ -382,8 +361,8 @@ function prepareTree(args, spec, createReact) {
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim() && !n.parentElement.closest('[aria-hidden=true]')) out.push({ text: n.data.trim(), el: n.parentElement })
     return out
   }
-  /** What the DSH Tooltip around a row says (`name`: its label, a delay): its anchor is the row, or a wrapper holding this row alone. */
-  const tipOf = (row, name = H.tip) => attr(row, name) ?? (row.parentElement.querySelectorAll('[' + H.kind + ']').length === 1 ? attr(row.parentElement, name) : null)
+  /** The label of the DSH Tooltip around a row: its anchor is the row, or a wrapper holding this row alone. */
+  const tipOf = (row) => attr(row, H.tip) ?? (row.parentElement.querySelectorAll('[' + H.kind + ']').length === 1 ? attr(row.parentElement, H.tip) : null)
   const info = (row) => {
     const lane = one(row, '[' + H.lane + ']')
     const time = one(row, '[' + H.time + ']')
@@ -405,7 +384,7 @@ function prepareTree(args, spec, createReact) {
       text: row.textContent.trim(),
       twistie: attr(one(row, '[' + H.twistie + ']'), H.twistie),
       lane: lane ? { dot: attr(lane.querySelector('[data-state]'), 'data-state'), marks: lane.querySelectorAll('[data-state]').length, svg: Boolean(lane.querySelector('[data-state] svg')), hidden: attr(lane, 'aria-hidden') } : null,
-      tip: tipOf(row), tipDelays: [tipOf(row, H.tipDelay), tipOf(row, H.tipFocusDelay)], doubled: readableTexts(row).filter((t) => t.el.checkVisibility() && unseen(t.el) && t.el !== name).map((t) => t.text),
+      tip: tipOf(row), doubled: readableTexts(row).filter((t) => t.el.checkVisibility() && unseen(t.el) && t.el !== name).map((t) => t.text),
       time: time ? { text: time.textContent.trim(), kind: attr(time, H.time) } : null,
       waiting: waiting ? { kind: attr(waiting, H.waiting), text: waiting.textContent.trim() } : null,
       held: held ? {
@@ -553,14 +532,13 @@ function prepareTree(args, spec, createReact) {
       ul.style.width = 2 * px - inner() + 'px'
       return inner()
     },
-    /** Show only one mark of a row (null: all again), its lane's, the one it repeats for `light` or a rail icon's ('badge'), and answer its box. */
+    /** Show only one mark of a row (null: all again), its lane's or the one it repeats for `light`, and answer its box. */
     isolate(key, light) {
       for (const el of document.querySelectorAll('[data-fbtest-isolated]')) { el.style.visibility = ''; el.removeAttribute('data-fbtest-isolated') }
       if (key === null) return null
       const row = rowOf(key)
-      const lane = one(row, light === 'badge' ? '[' + H.badge + ']' : light ? '[' + H.heldLight + '="' + light + '"]' : '[' + H.lane + ']')
+      const lane = one(row, light ? '[' + H.heldLight + '="' + light + '"]' : '[' + H.lane + ']')
       if (!lane) return null
-      row.scrollIntoView({ block: 'center' })
       const set = (el, value) => { el.style.visibility = value; el.setAttribute('data-fbtest-isolated', '') }
       set(row, 'hidden')
       for (const el of row.querySelectorAll('*')) if (el.style.visibility !== '' || getComputedStyle(el).visibility === 'visible') set(el, 'hidden')
@@ -601,11 +579,6 @@ function prepareTree(args, spec, createReact) {
   }
 }
 
-/** DSH's StateDot stylesheet with its module class names under one prefix, as a bundler would rename them. */
-const STATE_DOT = Object.freeze({
-  prefix: 'fbtest-dsh-',
-  get css() { return readFileSync(runtimeFile('dsh-client-ui-primitives', 'src/client/StateDot.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\.(?=[a-z][A-Za-z]*[\s,:.)[{])/g, '.' + this.prefix) },
-})
 /** LITE's prepareShell: the test React, then prepareTree with `spec`. */
 const shellFor = (spec) => '(() => { const createReact = ' + String(createReact) + '; return (args) => (' + String(prepareTree) + ')(args, ' + JSON.stringify(spec) + ', createReact) })()'
 /** LITE's native dictionaries: empty frame labels, and DSH's workspace words. */
@@ -658,7 +631,7 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
   const live = await liveFrame(t, {
     width, ...(collapsed === undefined ? {} : { collapsed }),
     start: { locale: lang, dicts: DICTS, keepStorage, session: { sessionId: TREE.main } },
-    prepareShell: shellFor({ ...TREE, stateDot: { prefix: STATE_DOT.prefix, css: STATE_DOT.css }, lookupAtStart: lookup }),
+    prepareShell: shellFor({ ...TREE, lookupAtStart: lookup }),
   })
   if (!live) return null
   const call = (name, ...args) => live.tab.evaluate('__tree.' + name + '(' + args.map((a) => JSON.stringify(a) ?? 'undefined').join(',') + ')')
@@ -701,9 +674,7 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async projections(map) { await call('setProjections', map); await handle.tick() },
     refreshes: () => call('refreshes'),
     topics: () => call('topics'),
-    /** The system's own colours (a high-contrast palette) in force or not. */
-    async forcedColors(on) { await live.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: on ? 'active' : 'none' }] }); await handle.tick() },
-    /** A picture of a row's lane mark alone, of the one it repeats for `light` or of a rail icon's ('badge'), read back as MARK_PROBE answers it. */
+    /** A picture of a row's lane mark alone, or of the one it repeats for `light`, read back as MARK_PROBE answers it. */
     async mark(key, light) {
       const lane = await call('isolate', key, light)
       if (lane === null) return null
