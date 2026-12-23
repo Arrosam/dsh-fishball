@@ -231,14 +231,11 @@ export function registerPersonaCases() {
     assert.equal(/hand work to task sessions/i.test(text), false, 'main persona no longer claims work is handed to task sessions by default')
     assert.equal(/Every task gets its own task session/i.test(text), false, 'main persona no longer promises a task session for every task by default')
   })
-  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches the actual tool surface and Project wake rules: no available taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
+  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches the actual tool surface and Project wake rules: no taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
     const text = await persona()
     assert.match(text, /taskSessions/i, 'the taskSessions setting is named')
     assert.equal(/Each task gets its own Fishball task session/i.test(text), false, 'stale per-task-session-by-default claim is gone')
-    for (const line of personaLines(text).filter((l) => l.includes('taskboard_write_watch_hook'))) {
-      assert.match(line, /\b(?:no|not|never|cannot|can.t|without|refus\w*)\b/i, 'main persona may mention taskboard_write_watch_hook only as unavailable: ' + line)
-    }
-    assert.match(text, /no watch-hook tool|no taskboard_write_watch_hook tool|You have no[^\n]*watch[^\n]*tool/i, 'main persona says it has no write-watch-hook tool')
+    assert.doesNotMatch(text, /taskboard_write_watch_hook/, 'the removed tool is not named')
     const watchLine = personaLines(text).find((line) => /arm[^\n]*\bwatch\b|\bwatch\b[^\n]*\barm/i.test(line) && /task session|Session/i.test(line))
     assert.ok(watchLine, 'main persona states who may arm a watch')
     assert.match(watchLine, /bound task session|bound Session/i, 'only a task with a bound task session may arm its watch')
