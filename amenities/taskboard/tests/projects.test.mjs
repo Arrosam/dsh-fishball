@@ -139,7 +139,7 @@ row(world, 'TBP-DT-02', 'removed keys', 'taskboard_add (top and tasks[1]), taskb
   await nothingChanged(tb, before, 'removed keys')
 })
 
-/** v4: a watching task in `project`, created by taskboard_write_watch_hook armed with a taskDone hook on an open source task. */
+/** v4: a watching task in `project`, seeded armed with a taskDone hook on an open source task. */
 async function watchingTask(tb, project) {
   const source = await inProgressUnattached(tb, 'move watch source')
   const { id } = await tb.watchTask({ title: FIXTURE.title('move watching'), project }, { output: WATCH.doneOutput('fbtest move watch'), sourceTaskId: source })

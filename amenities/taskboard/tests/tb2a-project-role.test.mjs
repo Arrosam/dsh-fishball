@@ -69,24 +69,20 @@ function fixtureDoc({ withTasks = true } = {}) {
   })
 }
 
-// taskboard_project is mounted for a Project only as a refusal entry (owner, 2026-12-23: only main creates Projects), like
-// taskboard_write_watch_hook.
+// taskboard_project is mounted for a Project only as a refusal entry (owner, 2026-12-23: only main creates Projects).
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
   T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project, T.task,
 ].sort())
-const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.writeWatchHook])
 
-test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetup mounts the Project role tools (taskboard_project included) and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; an optional write_watch_hook refusal and every non-create taskboard_project action answer project-not-allowed, its create project-create-main-only; no memo/project_message tool', async (t) => {
+test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetup mounts the Project role tools (taskboard_project included) and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; every non-create taskboard_project action answers project-not-allowed, its create project-create-main-only; no memo/project_message tool', async (t) => {
   const w = await indexWorld(t, { doc: fixtureDoc() })
   assert.ok(w.state.projectSetups.length >= 1, 'index registers manager.registerProjectSetup')
   const info = await w.projectInfo(OWN)
   assert.equal(info.error, undefined, 'project setup completes: ' + info.error?.stack)
   const names = [...info.tools.keys()].sort()
-  for (const required of REQUIRED_PROJECT_TOOLS) assert.ok(names.includes(required), 'project tool mounted: ' + required + ' in ' + json(names))
+  assert.deepEqual(names, REQUIRED_PROJECT_TOOLS, 'the Project tools')
   assert.equal(names.includes(T.memo), false, 'Project has no taskboard_memo')
   assert.equal(names.includes(T.projectMessage), false, 'taskboard_project_message is main-only')
-  const extras = names.filter((name) => !REQUIRED_PROJECT_TOOLS.includes(name))
-  for (const extra of extras) assert.ok(OPTIONAL_PROJECT_REFUSALS.includes(extra), 'unexpected Project tool ' + extra)
   assert.ok(info.sections.length > 0, 'Project guide section registered')
   assert.ok(info.contexts.length > 0, 'Project dynamic context registered')
 
@@ -115,11 +111,6 @@ test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetu
     unchanged(w, before, 'wrong caller ' + name)
   }
 
-  // If write_watch_hook is exposed as a refusal entry, it answers project-not-allowed.
-  for (const name of OPTIONAL_PROJECT_REFUSALS) {
-    if (!info.tools.has(name)) continue
-    refusal(await w.callProject(info, name, { instruction: 'fbtest' }, { callId: 'call-project-refuse-' + name }), C.projectNotAllowed)
-  }
   // taskboard_project refuses every action (the forced creates are tb2a-project-create.test.mjs).
   for (const [action, code] of [...['start', 'rename', 'list', 'delete'].map((other) => [other, C.projectNotAllowed]), ['create', C.projectCreateMainOnly]]) {
     const before = snapshot(w)

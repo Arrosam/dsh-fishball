@@ -16,10 +16,10 @@ const legacyItem = (label) => ({ ...WORK_BRIEF, title: FIXTURE.title('legacy ' +
 const legacyArm = (label) => ({ ...legacyItem(label), watch: { id: 'wa_legacy', hookId: 'wh_legacy', title: 'Legacy timer', kind: 'timer', state: 'armed' } })
 const snapshot = async (tb) => {
   const board = await tb.read()
-  return { revision: board.revision, tasks: board.tasks.map((task) => [task.id, task.version, task.kind, task.status]), hooks: board.watchHooks.map((hook) => hook.id), children: (await tb.call('fakeWatchCalls')).length }
+  return { revision: board.revision, tasks: board.tasks.map((task) => [task.id, task.version, task.kind, task.status]), hooks: board.watchHooks.map((hook) => hook.id) }
 }
 
-row(world, 'A01-LEGACY-REFUSED', 'legacy watching add refused', 'taskboard_add refuses a watching item without a complete schema:2 watch and one carrying a legacy arm (invalid-input on tasks[0].watch); nothing is written, no task Session or brief is created and no subagent starts', async (tb) => {
+row(world, 'A01-LEGACY-REFUSED', 'legacy watching add refused', 'taskboard_add refuses a watching item without a complete schema:2 watch and one carrying a legacy arm (invalid-input on tasks[0].watch); nothing is written, no task Session or brief is created', async (tb) => {
   for (const [label, task] of [['missing watch', legacyItem('missing')], ['legacy arm', legacyArm('arm')]]) {
     const before = await snapshot(tb)
     const out = await tb.tool(TOOL.add, { tasks: [task] })
@@ -28,7 +28,7 @@ row(world, 'A01-LEGACY-REFUSED', 'legacy watching add refused', 'taskboard_add r
     if (label === 'missing watch') assert.equal(out.field, 'tasks[0].watch', label + ': ' + json(out))
     else assert.ok(String(out.field).startsWith('tasks[0].watch'), label + ': ' + json(out))
     assert.ok(String(out.hint ?? out.details?.hint ?? '').length > 0, label + ': actionable hint')
-    assert.deepEqual(await snapshot(tb), before, label + ': nothing written, no session, no subagent')
+    assert.deepEqual(await snapshot(tb), before, label + ': nothing written, no session')
   }
 })
 

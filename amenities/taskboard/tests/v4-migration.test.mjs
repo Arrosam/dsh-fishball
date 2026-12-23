@@ -225,6 +225,7 @@ caseTest('TB4-MG-SYS-01', 'hosted upgrade', 'first start of a v3.2 board: the bo
   assert.ok(readOrNull(f.home, backups[0]).equals(Buffer.from(HOSTED)), 'byte-identical backup')
   assert.ok(f.v32After.equals(Buffer.from(HOSTED)), 'the v3.2 file is untouched')
   assert.ok(!f.files.includes(FILE.retired + FILE.ext), 'the retired v3_1 domain is deleted')
+  assert.deepEqual([f.stored.watchHooks.map((hook) => hook.kind), f.stored.tasks.find((x) => x.id === ID.watchFree).watch.state], [['timer'], 'retired'], 'its script watch is retired in the same start (script-watch-retired.test.mjs)')
   assert.deepEqual(f.again.migration, f.stored.migration, 'no second migration')
   assert.deepEqual(f.filesAgain.filter((x) => FILE.backup.test(x)), backups, 'no second backup')
 })

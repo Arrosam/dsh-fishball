@@ -1,10 +1,8 @@
 // Watching tasks (Task Board v4 §1.2, §2, "Owner's final answers" and "Decisions taken in the build", 2026-12-09) through the
-// native structured child and the public manager tools. Updated, A01 (2026-12-19): taskboard_add creates the watching
-// card unarmed and one taskboard_write_watch_hook {instruction, taskId} call writes the hook and arms it (the tool no
-// longer creates tasks); an armed watch is quiet; the fire keeps the status watching (state fired), unlocks the work
+// public manager tools: an armed watch is quiet; the fire keeps the status watching (state fired), unlocks the work
 // that depends on it in the same commit and wakes Fishball with what it watched for and the reaction until Fishball
 // re-arms or drops it. Not scheduler internals. Updated, A02 (2026-12-19): only a watching task's own Session arms its
-// watch, so main's write_watch_hook {taskId} and its re-arm by update are refused task-not-owned; these rows seed the arms
+// watch, so main's re-arm by update is refused task-not-owned; these rows seed the arms
 // they need in the stored board (system/world.mjs watchTask, rearmByHook). Updated, A04 (2026-12-19): a watch's fire
 // notice goes only to the card's own task Session (boardQueue.enqueueForTask by card id), never to main; main is not
 // woken by a fire; the task receives the fire notice (evidence + reaction note) and responds/re-arms. These rows bind
@@ -16,9 +14,8 @@ import { json, sharedWorld } from './system/world.mjs'
 import { WORK_BRIEF } from './work-brief.mjs'
 
 const world = sharedWorld('tb-pick-watching', { env: { [FAKE_CORE.taskRolesEnv]: '1' } })
-const DATA = Object.freeze({ instruction: 'Create a hook which fires after another task is done', hook: 'On fixture completion',
+const DATA = Object.freeze({ hook: 'On fixture completion',
   note: 'Then follow up with the fixture report.', unknown: 'fbtest-nonexistent-hook' })
-const subagentCalls = async (tb) => (await tb.call('fakeWatchCalls')).length
 const dependsOn = (taskId) => ({ reason: 'fbtest waits for the watch', hook: { kind: 'dependency', taskId } })
 const entryOf = (notice, id) => WAKE_ENTRY.ofTask(notice?.text ?? '', id)[0] ?? []
 /** A04: bind the watching card to a fresh ordinary Session through the board's port; answers its Session id. */
@@ -33,23 +30,13 @@ const freshLane = async (tb, taskId, before) => (await tb.call('coreTaskLane', {
 /** Main wakes that carry the watching task's own entry (a dependent's entry merely naming it is not one). */
 const mainWatchEntries = async (tb, id, from) => (await tb.wakesOf(id, from)).filter((n) => WAKE_ENTRY.ofTask(n.text, id).length > 0)
 
-row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, A04) taskboard_add creates the watching card bound to its own task Session; main\'s write_watch_hook {instruction, taskId, sourceTaskId} is refused task-not-owned with no child call; a seeded arm saves the hook (wh_…) and arms the watching task in one revision (kind watching, status watching, watch wa_… armed, taskId the source); armed it is quiet and its dependent stays pending; the source\'s Done fires it: still watching, state fired with firedAt and the evidence, the dependent unlocked in the same commit (resolution dependency, fired true); the fire notice goes ONLY to the card\'s own task Session (a new trigger record on its lane carrying the evidence and the reaction note), main is never woken for the watching task, the dependent wakes main in its own entry; the fired task gets no extra generic follow-up beside the fire notice; blocking on it while fired is refused block.hook.taskId; main\'s re-arm (watching + watch {hookId, taskId}) and write_watch_hook {taskId} are refused task-not-owned; a re-arm makes the old fire notice obsolete and the task quiet, and the next Done fires it again to the SAME Session', async (tb) => {
+row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, A04) the watching card is bound to its own task Session; a seeded arm saves the hook (wh_…) and arms the watching task in one revision (kind watching, status watching, watch wa_… armed, taskId the source); armed it is quiet and its dependent stays pending; the source\'s Done fires it: still watching, state fired with firedAt and the evidence, the dependent unlocked in the same commit (resolution dependency, fired true); the fire notice goes ONLY to the card\'s own task Session (a new trigger record on its lane carrying the evidence and the reaction note), main is never woken for the watching task, the dependent wakes main in its own entry; the fired task gets no extra generic follow-up beside the fire notice; blocking on it while fired is refused block.hook.taskId; main\'s re-arm (watching + watch {hookId, taskId}) is refused task-not-owned; a re-arm makes the old fire notice obsolete and the task quiet, and the next Done fires it again to the SAME Session', async (tb) => {
   const [source, nextSource] = [await inProgressUnattached(tb, 'first watch source'), await inProgressUnattached(tb, 'second watch source')]
-  const outsider = await tb.session()
-  assert.equal((await tb.call('visibleTools', { sessionId: outsider, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'manager-only authoring')
-  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'TB2a: main has no write_watch_hook')
-  const [revision, calls] = [(await tb.read()).revision, await subagentCalls(tb)]
   const title = FIXTURE.title('watched fixture')
-  // Updated, TB2a: main has no write_watch_hook; the taskDone arm is seeded in the stored board (a precondition; A02
-  // has no own tool for taskDone watches).
-  const card = await tb.seedLegacyWatching({ ...WORK_BRIEF, title: FIXTURE.title('refused arm') })
-  const refusedRevision = (await tb.read()).revision
-  assert.deepEqual([await subagentCalls(tb), refusedRevision, (await tb.task(card)).watch?.state ?? null, (await tb.task(card)).watch?.model], [calls, refusedRevision, null, 'legacy'], 'no child call, nothing saved, the card unarmed')
-  await tb.ok(TOOL.update, { id: card, status: STATUS.dropped })
+  // The taskDone arm is seeded in the stored board (a precondition; A02 has no own tool for taskDone watches).
   const start = (await tb.read()).revision
   const made = await tb.watchTask({ title, note: DATA.note }, { output: WATCH.doneOutput(DATA.hook), sourceTaskId: source })
   assert.equal(made.revision, start + 1, 'one fixture revision creates the legacy card, saves the hook and arms it')
-  assert.ok(revision < start, 'precondition: the refused card was written before')
   assert.ok(made.hook.id.startsWith(WATCH.hookPrefix) && made.hook.title === DATA.hook && made.hook.kind === 'taskDone', json(made.hook))
   const { id } = made
   const taskSession = await bindTask(tb, id)
@@ -126,11 +113,6 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
       assert.deepEqual(await laneKeys(tb, id), restLane, 're-armed, no new lane record')
     }
   }
-  // Updated, TB2a: main has no write_watch_hook and cannot replace the arm; the arm stays unchanged and no child runs.
-  const last = await tb.task(id)
-  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
-  const now = await tb.task(id)
-  assert.deepEqual([await subagentCalls(tb), now.version, now.watch?.id, now.watch?.hookId], [calls, last.version, last.watch?.id, hookId], 'no child call, the arm unchanged: ' + json(now.watch))
 })
 
 row(world, 'TBPICK-WATCH-NOTE', 'timer, no reaction note', '(updated, A04) a watching task bound to its own task Session, armed with a 1 s timer, is armed with dueAt = armedAt + 1 s, then fires at its deadline (still watching, evidence "' + WATCH.evidence.timer + '"); the fire notice goes ONLY to that task Session\'s lane and carries "React as its title says."; main is not woken; dropped by main, the old fire notice is stale and it is quiet', async (tb) => {
@@ -162,23 +144,9 @@ row(world, 'TBPICK-WATCH-NOTE', 'timer, no reaction note', '(updated, A04) a wat
   assert.deepEqual(await tb.wakesOf(made.id, after), [], 'dropped, it is quiet')
 })
 
-/** v4 §2.2: arguments checked before the child starts; a refusal saves neither the hook nor the task. */
-const BAD_ARGS = Object.freeze([
-  ['task and taskId together', (task, id) => ({ instruction: DATA.instruction, task, taskId: id })],
-  ['taskId of a work task', (task, id, work) => ({ instruction: DATA.instruction, taskId: work })],
-  ['taskId unknown', () => ({ instruction: DATA.instruction, taskId: FIXTURE.oldId(404) })],
-  ['task without a title', () => ({ instruction: DATA.instruction, task: { note: DATA.note } })],
-  // Updated, A01: the tool no longer creates tasks; any task argument is refused before the child starts.
-  ['task with a title', (task) => ({ instruction: DATA.instruction, task })],
-])
-row(world, 'TBPICK-WATCH-EP', 'refusals', 'v4: write_watch_hook with ' + BAD_ARGS.map(([label]) => label).join(' / ') + ' is refused before the child starts (no child call, no revision); a child output the host refuses (a timer of 0 ms) saves nothing (updated, A01: a definition-only write, as no write creates a task any more); a watch payload on a work task and an unknown hookId on a watching task are refused', async (tb) => {
+row(world, 'TBPICK-WATCH-EP', 'refusals', 'a watch payload on a work task and an unknown hookId on a watching task are refused', async (tb) => {
   const made = await tb.watchTask({ title: FIXTURE.title('refusal subject') })
   const work = await inProgressUnattached(tb, 'refusal work')
-  // TB2a: main has no taskboard_write_watch_hook at all (its argument/bad-output refusals are superseded); a Project
-  // role only gets a project-not-allowed refusal. The remaining watch-payload refusals stay.
-  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
-  const callsBefore = await subagentCalls(tb)
-  const before = await tb.read()
   assert.equal((await tb.tool(TOOL.update, { id: work, status: STATUS.inProgress, watch: { hookId: made.hook.id } }))?.ok, false, 'a watch on a work task')
   assert.equal((await tb.tool(TOOL.update, { id: made.id, status: STATUS.watching, watch: { hookId: DATA.unknown } }))?.ok, false, 'an unknown hook')
   assert.equal((await tb.task(made.id)).watch?.hookId, made.hook.id, 'the arm is unchanged')
