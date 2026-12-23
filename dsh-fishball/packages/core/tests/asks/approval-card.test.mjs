@@ -10,13 +10,13 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { until } from 'fishball-test-helpers/wait'
+import { sleep, until } from 'fishball-test-helpers/wait'
 import { FIXTURE, WAIT } from './constants.mjs'
 import { SOURCE } from '../support/targets-oracle.mjs'
 import { ASSESSED } from '../support/live-requests.mjs'
 import { cardOf, projectedCard, wire } from './composer.mjs'
 import { json, row } from './world.mjs'
-import { CARD, GOOD_REASON, OPTIONS, REF, allowed, approvalPort, approvalWorld, form, picked, rejected, requestOf } from './approval-port.mjs'
+import { CARD, GOOD_REASON, OPTIONS, REF, allowed, approvalPort, approvalWorld, besidesUpgrade, form, picked, rejected, requestOf, upgradeNotices } from './approval-port.mjs'
 
 const NOTE = 'FBTEST only this once'
 const WHY = 'FBTEST use the staging host instead'
@@ -326,6 +326,83 @@ row('AC-LIVE-DT', 'one of two cards', 'B7 (all or nothing): two cards allowed in
   assert.deepEqual(w.queue.pending(), [])
 })
 
+// ============================================================================ SPEC-3 C2 the live read is outside the shared queue (ST)
+/** `w` with one approval card whose live read waits: `sending(answer)` posts it and resolves once the read runs; `release()` ends it. */
+async function reading(t, options) {
+  const gate = Promise.withResolvers()
+  // Before the world's own teardown, which waits for the card queue.
+  t.after(gate.resolve)
+  const w = await approvalWorld(t, options)
+  const cardId = await w.approve()
+  const { check } = w.port.approvals
+  w.port.approvals.check = async (...args) => { const found = await check(...args); await gate.promise; return found }
+  return Object.assign(w, {
+    cardId, release: gate.resolve,
+    async sending(answer) {
+      const read = w.port.checks.length
+      const sent = w.submit([cardOf(cardId, answer)])
+      assert.ok(await until(() => w.port.checks.length > read, WAIT.settleMs, WAIT.pollMs), 'harness: the request is being read')
+      return { sent }
+    },
+  })
+}
+/** `work` ends while the live read still waits. */
+const unhindered = async (work, note) => {
+  const waited = Symbol(note)
+  const out = await Promise.race([work, sleep(WAIT.frameMs).then(() => waited)])
+  assert.notEqual(out, waited, note + ': held up by the live read')
+  return out
+}
+row('AC-READ-ST', 'others go on', 'C2: while the live read of one approval waits, another card is filed, answered and withdrawn and another approval is filed; the read then ends and the allow is taken', async (t) => {
+  const w = await reading(t)
+  const other = await w.ask(PLAIN)
+  const { sent } = await w.sending(allowed())
+  const filed = await unhindered(w.ask({ ...PLAIN, id: 'fbtest-filed' }), 'filing')
+  assert.equal((await unhindered(w.submit([cardOf(other, wire(PLAIN.id, ['Left']))]), 'answering')).ok, true)
+  assert.equal((await unhindered(w.withdraw(filed), 'withdrawing')).ok, true)
+  await unhindered(w.approve(REF.other), 'filing an approval')
+  w.release()
+  assert.equal((await sent).ok, true)
+})
+row('AC-READ-ST', 'sent twice', 'C2: two sends of the same card read at the same time → exactly one is taken', async (t) => {
+  const w = await reading(t)
+  const { sent: first } = await w.sending(allowed())
+  const second = w.submit([cardOf(w.cardId, rejected(WHY))])
+  await sleep(WAIT.quietMs)
+  w.release()
+  const out = await Promise.all([first, second])
+  assert.equal(out.filter(({ ok }) => ok).length, 1, json(out))
+  assert.equal(w.port.rejects.length, out[1].ok ? 1 : 0, 'the refused one does nothing')
+})
+for (const [decision, answer] of [['allow', allowed()], ['reject', rejected(WHY)]]) {
+  for (const reason of [CARD.gone.ended, CARD.gone.changed, CARD.gone.moved]) row('AC-READ-ST', decision + ', ' + reason + ' meanwhile', 'C2/C5: the read found the request live, core learns ' + reason + ' before the send is written → refused with it, nothing queued or sent', async (t) => {
+    const w = await reading(t)
+    const { sent } = await w.sending(answer)
+    w.port.gone(REF.offer, reason)
+    w.release()
+    const out = await sent
+    assert.deepEqual([out.ok, out.code, out.reason], [false, CARD.refusal.expired, reason], json(out))
+    assert.deepEqual([w.queue.pending(), w.port.rejects], [[], []])
+  })
+  row('AC-READ-ST', decision + ', withdrawn meanwhile', 'C2: the card is withdrawn while its request is read → the send is refused, nothing queued or sent', async (t) => {
+    const w = await reading(t)
+    const { sent } = await w.sending(answer)
+    await unhindered(w.withdraw(w.cardId), 'withdrawing')
+    w.release()
+    assert.equal((await sent).ok, false)
+    assert.deepEqual([w.queue.pending(), w.port.rejects], [[], []])
+  })
+  row('AC-READ-ST', decision + ', main cleared meanwhile', 'C2/C5: the issuer is replaced while the request is read → the send is refused, nothing queued or sent', async (t) => {
+    let main = FIXTURE.managerSession
+    const w = await reading(t, { cards: { managerSessionId: () => main, ownsSession: (id) => id === main } })
+    const { sent } = await w.sending(answer)
+    main = FIXTURE.otherSession
+    w.release()
+    assert.equal((await sent).ok, false)
+    assert.deepEqual([w.queue.pending(), w.port.rejects], [[], []])
+  })
+}
+
 // ============================================================================ B8 a reject (ST)
 row('AC-REJECT-ST', 'final at once', 'B8: a reject taken while the round is still open → sent for that very request with the text before the answer reaches the issuer, once; the issuer then reads the text; nothing is approved', async (t) => {
   const w = await approvalWorld(t)
@@ -368,6 +445,49 @@ for (const reason of [undefined, CARD.gone.ended]) row('AC-REJECT-ST', 'given ba
   assert.ok(json(again.content).includes(NOTE))
   assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false)
   await w.refusedFile(form(), 'still rejected')
+})
+
+// ============================================================================ SPEC-3 C3 a rejection the connector did not get (ST)
+const undelivered = (w) => w.questions.list().filter(({ approval }) => approval?.unavailable === CARD.undelivered)
+/** A world where the reject of the one card could not be sent; `meanwhile(port)` runs as it fails. */
+async function untold(t, ref = REF.offer, meanwhile = () => {}) {
+  const w = await approvalWorld(t)
+  w.port.rejecting = async () => { meanwhile(w.port); throw new Error('fbtest: not sent') }
+  const message = await w.send([cardOf(await w.approve(ref), rejected(WHY))])
+  assert.ok(json(message.content).includes(WHY), 'the issuer reads the text')
+  return w
+}
+for (const [label, ref] of [['an offer', REF.offer], ['a prompt', REF.prompt]]) row('AC-UNTOLD-ST', label, 'C3: the rejection of ' + label + ' could not be sent → one card with the same approval, unavailable ' + CARD.undelivered + '; allow, reject and text are refused; the request stays rejected; still there after a restart; skipped → gone for good', async (t) => {
+  const w = await untold(t, ref)
+  assert.ok(await until(() => undelivered(w).length > 0, WAIT.settleMs, WAIT.pollMs), 'listed again: ' + json(w.questions.list()))
+  await w.restart()
+  const [card, ...more] = undelivered(w)
+  assert.deepEqual([more, card.sessionId, card.approval], [[], FIXTURE.managerSession, { ...requestOf(ref), reason: GOOD_REASON, unavailable: CARD.undelivered }])
+  const sent = w.port.rejects.length
+  for (const answer of [allowed(), allowed(NOTE), rejected(WHY), picked([], WHY), picked([], WHY, true)]) await w.refusedSend(card.cardId, answer, {}, json(answer))
+  assert.equal(w.port.rejects.length, sent, 'nothing sent')
+  assert.equal((await w.use({ cardId: card.cardId, questionId: CARD.questionId }, requestOf(ref))).ok, false)
+  await w.refusedFile(form(ref), 'still rejected')
+  await w.send([cardOf(card.cardId, picked([]))])
+  for (const when of ['skipped', 'restarted']) {
+    assert.deepEqual(w.questions.list(), [], when)
+    await w.refusedFile(form(ref), when)
+    await w.restart()
+  }
+})
+for (const [reason, appears] of [[CARD.gone.ended, false], [CARD.gone.unreadable, true]]) row('AC-UNTOLD-ST', reason + ' as it fails', 'C3: the send fails and the request is then found ' + reason + ' → ' + (appears ? 'the card appears, as ' + CARD.undelivered : 'no card, also after a restart'), async (t) => {
+  const w = await untold(t, REF.offer, (port) => port.gone(REF.offer, reason))
+  await until(() => undelivered(w).length > 0, appears ? WAIT.settleMs : WAIT.quietMs * 10, WAIT.pollMs)
+  await w.restart()
+  assert.equal(undelivered(w).length, appears ? 1 : 0, json(w.questions.list()))
+})
+row('AC-UNTOLD-ST', 'sent', 'C3: a rejection the connector took → no such card, also after a restart', async (t) => {
+  const w = await approvalWorld(t)
+  await w.send([cardOf(await w.approve(), rejected(WHY))])
+  await sleep(WAIT.quietMs * 10)
+  assert.deepEqual(w.questions.list(), [])
+  await w.restart()
+  assert.deepEqual(w.questions.list(), [])
 })
 
 // ============================================================================ B11 exactly that allow, once (DT)
@@ -414,9 +534,10 @@ row('AC-USE-DT', 'before the issuer has it', 'B11: an allow held unsent, and one
 // ============================================================================ B12 the upgrade (ST)
 const OLD = Object.freeze({ id: 'fbtest-old-approve', question: 'FBTEST-OLD Allow the wipe?', choiceRequired: true, request: REQUEST, options: [{ label: 'Approve', approve: true }, { label: 'Decline' }] })
 const oldCard = (more = {}) => ({ cardId: 'fbtest-old-card', sessionId: FIXTURE.managerSession, askedAt: 1_700_000_000_000, questions: [structuredClone(OLD)], ...more })
-/** Puts `record` in the store as an earlier build left it, and starts core again over it. */
+/** A store as an earlier build left it, holding `record` and nothing of this build, and core started again over it. */
 async function upgraded(t, record) {
   const w = await approvalWorld(t)
+  for (const [key] of [...w.table().entries()]) await w.table().delete(key)
   await w.table().put(record.cardId, record)
   await w.restart()
   return w
@@ -425,7 +546,7 @@ const oldProof = (cardId) => ({ cardId, questionId: OLD.id })
 row('AC-UPG-ST', 'open', 'B12: an open approval card of an earlier build → not listed after the start, not answerable, and withdrawn', async (t) => {
   const card = oldCard()
   const w = await upgraded(t, card)
-  assert.deepEqual(w.questions.list(), [])
+  assert.deepEqual(besidesUpgrade(w.questions.list()), [])
   const out = await w.submit([cardOf(card.cardId, { ...wire(OLD.id, ['Approve']), clicked: true })])
   assert.equal(out.ok, false, json(out))
   const report = await w.withdraw(card.cardId)
@@ -438,7 +559,7 @@ row('AC-UPG-ST', 'mixed', 'B12: an earlier card with an approval and another que
   assert.deepEqual(w.card(card.cardId)?.questions.map(({ id }) => id), [PLAIN.id])
   assert.equal((await w.submit([cardOf(card.cardId, { ...wire(OLD.id, ['Approve']), clicked: true })])).ok, false)
   await w.send([cardOf(card.cardId, wire(PLAIN.id, ['Left']))])
-  assert.deepEqual(w.questions.list(), [])
+  assert.deepEqual(besidesUpgrade(w.questions.list()), [])
 })
 for (const [label, record] of [
   ['given on an open card', oldCard({ questions: [structuredClone(OLD), structuredClone(PLAIN)], answeredIds: [OLD.id], approvedIds: [OLD.id] })],
@@ -450,5 +571,34 @@ for (const [label, record] of [
 })
 row('AC-UPG-ST', 'returned', 'B12: an earlier approval answer DSH gave back → not listed again', async (t) => {
   const w = await upgraded(t, oldCard({ returnedAnswers: [{ id: OLD.id, selected: ['Approve'], returnedAt: 1_700_000_000_001 }] }))
-  assert.deepEqual(w.questions.list(), [])
+  assert.deepEqual(besidesUpgrade(w.questions.list()), [])
+})
+
+// ============================================================================ SPEC-3 C4 the upgrade notice (ST)
+const SETTLED = Object.freeze({ cardId: 'fbtest-old-card', sessionId: FIXTURE.managerSession, settled: true, answeredIds: [OLD.id], skippedIds: [], withdrawnIds: [], approvedIds: [OLD.id], usedApprovalIds: [], approvedRequests: { [OLD.id]: { ...REQUEST } } })
+for (const [label, record] of [['an open approval', oldCard()], ['a settled card with an unused approval', SETTLED]]) row('AC-UPG-NOTICE', label, 'C4: a store of an earlier build with ' + label + ' → exactly one notice card of main, without options; not doubled by a restart; skipped → never again, though the old record stays', async (t) => {
+  const w = await upgraded(t, record)
+  for (const when of ['upgraded', 'restarted']) {
+    const [card, ...more] = upgradeNotices(w.questions.list())
+    assert.ok(card, when + ': ' + json(w.questions.list()))
+    assert.deepEqual([more, card.sessionId, card.questions.length, card.questions[0].options ?? [], card.approval], [[], FIXTURE.managerSession, 1, [], undefined], when)
+    await w.restart()
+  }
+  const [card] = upgradeNotices(w.questions.list())
+  await w.send([cardOf(card.cardId, wire(card.questions[0].id, []))])
+  for (const when of ['skipped', 'restarted', 'restarted again']) {
+    assert.deepEqual(upgradeNotices(w.questions.list()), [], when)
+    await w.restart()
+  }
+})
+row('AC-UPG-NOTICE', 'a fresh install', 'C4: a new store, empty, then with this build\'s own cards (ordinary, approval open, allowed, rejected) → no notice at any start', async (t) => {
+  const w = await approvalWorld(t)
+  const none = async (when) => { for (const start of [when, when + ', restarted']) { assert.deepEqual(upgradeNotices(w.questions.list()), [], start); await w.restart() } }
+  await none('empty')
+  await w.approved(REF.offer)
+  await w.send([cardOf(await w.approve(REF.prompt), rejected(WHY))])
+  await none('settled cards')
+  await w.ask(PLAIN)
+  await w.approve(REF.other)
+  await none('open cards')
 })
