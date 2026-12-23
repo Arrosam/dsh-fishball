@@ -108,6 +108,7 @@ export function ops(input) {
       return {
         started: events.filter((e) => e.type === 'turn/start').length, ended: events.filter((e) => e.type === 'turn/end').length,
         live: ctx.agents.get(sessionId)?.status ?? null,
+        ends: events.filter((e) => e.type === 'turn/end').map((e) => ({ kind: e.data?.reason?.kind ?? null, code: e.data?.reason?.error?.code ?? null })),
         messages: events.filter((e) => e.type === 'user/message').map((e) => ({ text: textOf(e.data?.content), wakes: decodeWakeSource(e.data).map((item) => item.class) })),
       }
     },
