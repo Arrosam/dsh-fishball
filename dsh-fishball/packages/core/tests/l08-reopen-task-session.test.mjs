@@ -675,3 +675,18 @@ test('RV6-F1-EP a live Session under the card\'s id that is not the task\'s own 
   assert.match(String((out.value ?? out.error)?.code), /^task-reopen-/)
   assert.equal(await call('l08Live', { sessionId }), true, 'still open')
 })
+
+test('RV7-ROW6 the reopen waits for the turn of the Session DSH opened; meanwhile that copy is closed and another one opened under the same id: refused, and the live one is left alone', OPTIONS, async () => {
+  const task = await newTask('ownerswaps')
+  await openedByOwner(task, marker('owner-swap'))
+  const reopening = call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first })
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  // A closed task's Session cannot be opened; it is open for the moment another copy comes up.
+  await call('l08SetStanding', { taskId: task.taskId, open: true })
+  assert.equal(await call('l08ReplaceLive', { sessionId: task.sessionId, text: marker('owner-again') }), true, 'harness: another copy is live')
+  await call('l08SetStanding', { taskId: task.taskId, open: false })
+  const out = await reopening
+  assert.equal(out.value?.ok ?? false, false, json(out))
+  assert.equal((out.value ?? out.error)?.code, 'task-reopen-resume-failed', json(out))
+  assert.equal(await call('l08Live', { sessionId: task.sessionId }), true, 'still open')
+})

@@ -214,3 +214,28 @@ test('RV5-B-ST a turn cut by the host\'s end (a teardown, then a restart) is nev
     assert.deepEqual(facts.filter((fact) => 'error' in fact || 'errorCode' in fact), [], json(facts))
   }
 })
+
+// ------------------------------------------------------------------------------------------------- RV7-T4
+
+test('RV7-T4-ST a start-failed Project told once, then archived: events and board changes tell nothing meanwhile; unarchived, the next event tells the board again, once, whatever changes after it', OPTIONS, async () => {
+  const projectId = 'proj_ps1w_un_' + ++unique
+  const sessionId = await createProject(w.h, projectId)
+  assert.equal(await w.h.call('ps1wProject', { projectId, status: 'start-failed', handoff: { requestId: 'fbtest-ps1w-req-' + projectId, state: 'failed', lastError: 'QUOTA' } }), true)
+  const worker = (await w.worker(await w.card('un' + unique, projectId))).sessionId
+  const noise = async () => { for (let i = 0; i < 3; i += 1) await w.h.call('ps1wChanged') }
+  const events = []
+  const comes = () => { const event = request(worker); events.push(event); w.fake.enqueue(event) }
+  comes()
+  await toldTimes(projectId, 1, 'failed')
+  assert.equal(await w.h.call('ps1wNativeArchive', { sessionId, archived: true }), true, 'harness: archived')
+  comes()
+  await noise()
+  await toldTimes(projectId, 1, 'archived')
+  assert.equal(await w.h.call('ps1wNativeArchive', { sessionId, archived: false }), false, 'harness: unarchived')
+  comes()
+  await toldTimes(projectId, 2, 'unarchived')
+  comes()
+  await noise()
+  await toldTimes(projectId, 2, 'still waiting')
+  await w.never(events.map((event) => event.eventId), 'main')
+})

@@ -43,9 +43,9 @@ export async function quiet(...sessionIds) {
   await when(async () => { for (const id of sessionIds) await idle(id); const first = await turns(); await sleep(2_500); return await turns() === first }, 'quiet')
 }
 
-/** Boots the one world of this test file (config: the board row's settings); answers its handle and main's session id. */
-export async function boot(config) {
-  booting = { packages: [BOARD], extension: EXTENSION, profileConfig: HARNESS.profileConfig, overlay: config === undefined ? [] : [{ id: BOARD.name, config }] }
+/** Boots the one world of this test file (config: the board row's settings; `quietWindowSeconds`: core's, 1 unless given); answers its handle and main's session id. */
+export async function boot(config, { quietWindowSeconds } = {}) {
+  booting = { packages: [BOARD], extension: EXTENSION, profileConfig: quietWindowSeconds === undefined ? HARNESS.profileConfig : { ...HARNESS.profileConfig, wake: { quietWindowSeconds } }, overlay: config === undefined ? [] : [{ id: BOARD.name, config }] }
   h = await bootCore(undefined, booting)
   main = (await h.call('ensure')).id
   return { h, main }
@@ -68,9 +68,9 @@ export async function createProject() {
   await idle(project.projectSessionId)
   return { id: project.id, session: project.projectSessionId }
 }
-/** A work task of the manager, led by its own session; with step, one running a procedure. */
-export async function createTask(manager, step = false) {
-  const procedure = { name: 'fbtest inline', stages: [{ steps: [{ name: 'One' }] }, { steps: [{ name: 'Two' }] }] }
+/** A work task of the manager, led by its own session; with step, one running a procedure (`parallel`: both its steps open at once). */
+export async function createTask(manager, step = false, { parallel = false } = {}) {
+  const procedure = { name: 'fbtest inline', stages: parallel ? [{ steps: [{ name: 'One' }, { name: 'Two' }] }] : [{ steps: [{ name: 'One' }] }, { steps: [{ name: 'Two' }] }] }
   const out = await call(manager, 'taskboard_add', { tasks: [{ title: next('task'), ...BRIEF, status: 'in_progress', ...(step ? { procedure } : {}) }] })
   const task = await taskOf(out.created[0].id)
   assert.ok(task.taskSessionId, 'harness: led: ' + json(out.created))

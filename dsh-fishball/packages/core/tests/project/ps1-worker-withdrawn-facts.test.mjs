@@ -79,3 +79,20 @@ for (const [name, answer] of [
   assert.deepEqual(state.heard, [], 'taken in: not again')
   assert.deepEqual(w.main.sent ?? [], [], 'never delivered')
 })
+
+/** The ids of the messages in the Session's inbox. */
+const inbox = (agent) => [...agent.inbox.nextTurn, ...agent.inbox.nextStep].map(({ id }) => id)
+
+for (const running of [true, false]) test('RV7-ROW5 a board fact handed to main, not taken in yet, turns obsolete while main ' + (running ? 'runs: its inbox is left alone' : 'is idle (control): its copy is withdrawn'), async (t) => {
+  const { w, state } = await world(t)
+  await w.queue.enqueue([{ origin: WAKE_ORIGIN.board, source: BOARD, key: KEY, wake: true, summary: 'fbtest fact', payloadRef: {}, target: MAIN_TARGET }])
+  await w.clock.advance(20_000)
+  await stored(async () => { await w.clock.flush(); return inbox(w.main).length === 1 }, 'harness: handed over')
+  const before = inbox(w.main)
+  if (running) await w.main.setBusy()
+  state.obsolete = true
+  await state.view()
+  if (!running) await stored(() => inbox(w.main).length === 0, 'withdrawn')
+  await calm()
+  assert.deepEqual(inbox(w.main), running ? before : [])
+})

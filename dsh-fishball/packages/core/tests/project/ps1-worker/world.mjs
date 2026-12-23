@@ -309,6 +309,12 @@ export function ops(input) {
       const request = { projectId, projectSessionIds: [sessionOfProject(projectId)] }
       try { return clone(await (archived ? ps.archive(request) : ps.unarchive(request))) } catch (error) { return { ok: false, error: failureOf(error) } }
     },
+    /** DSH's own archive of a session, as the owner's page does it. */
+    async ps1wNativeArchive({ sessionId, archived }) {
+      if (archived) await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true })
+      else await ctx.workspaceRegistry.unarchiveSession(sessionId)
+      return ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)
+    },
     /** The traced board row opens its queue capability (fishballInstance.boardQueue.open()): a live board from now on. */
     async ps1wBoardOpen() {
       try { await (await board()).instance.boardQueue.open(); return { ok: true } } catch (error) { return { ok: false, error: failureOf(error) } }

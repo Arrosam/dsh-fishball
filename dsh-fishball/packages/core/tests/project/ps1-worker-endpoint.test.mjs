@@ -353,3 +353,27 @@ test('RV6-S3-ST a session the owner handed over to Fishball (once a Project task
     assert.deepEqual([value.ok, sent], [true, [args]], raw + ': ' + json(value))
   }
 })
+
+test('RV7-T3-ST a Project task\'s worker handed over to Fishball, then its DSH gets a new address: still main\'s, who answers and messages it; another one, not handed over, is the Project\'s and main is refused', OPTIONS, async () => {
+  const [mine, theirs] = [await w.worker(await w.card('t3a')), await w.worker(await w.card('t3b'))]
+  for (const one of [mine, theirs]) await w.detach(one)
+  const handover = handoverEvent(w.fake, mine.sessionId)
+  w.fake.enqueue(handover)
+  await recordedWhere(w.h, handover.eventId, w.on.main, 'handed over')
+  await w.repoint()
+  const [request, other] = [requestId('t3'), requestId('t3')]
+  const [here, there] = [permission(w.fake, mine.sessionId, request), permission(w.fake, theirs.sessionId, other)]
+  w.fake.enqueue(here, there)
+  await recordedWhere(w.h, here.eventId, w.on.main, 'handed over, new address')
+  await recordedWhere(w.h, there.eventId, w.on.P, 'not handed over, new address')
+  await w.settle()
+  await w.onlyOn(here.eventId, w.on.main, 'handed over')
+  await w.never([there.eventId], 'main')
+  for (const raw of [RAW.approvalAnswer, RAW.sessionMessage]) {
+    const args = argsFor(raw, mine.sessionId, request)
+    const own = await mainCall(raw, args)
+    assert.deepEqual([own.value.ok, own.sent], [true, [args]], raw + ': ' + json(own.value))
+    const refused = await mainCall(raw, argsFor(raw, theirs.sessionId, other))
+    assert.deepEqual([refused.value.code, refused.sent], [FORBIDDEN, []], raw + ': ' + json(refused.value))
+  }
+})
