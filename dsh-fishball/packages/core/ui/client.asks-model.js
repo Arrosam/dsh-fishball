@@ -326,7 +326,7 @@ window.__ModuleLoader__.load({
         /** A pick lapses once the draft no longer spells its label text (edited text is read on its own). */
         lapsed: (chosen, text) => Boolean(chosen) && !holdsChoice(chosen, text),
         /** A returned answer's draft, `{text, picks}`: its label text, editable, or its typed note; the picks only without a note. */
-        returned: (indexes, selected, custom) => ({ text: [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR), picks: custom ? null : indexes }),
+        returned: (question, indexes, selected, custom) => ({ text: [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR), picks: custom ? null : indexes }),
       })
       /**
        * The mark pick rule (the owner, 2026-12-15, review-card-reply v2 and its second ruling, correcting an earlier reading):
@@ -357,10 +357,13 @@ window.__ModuleLoader__.load({
          */
         lapsed: () => false,
         /**
-         * A returned answer with an option is that option, held by the selection mark, with its note as the text; the mark
-         * goes after the text, where a pick puts it when DSH takes no insertion (insertMark). Without an option, as LABEL_PICK.
+         * A returned answer with an option is that option with its note as the text, written as a pick of it writes it: an
+         * accepting one held by the selection mark, a rejecting one (rejects) by having none. The mark goes after the text,
+         * where a pick puts it when DSH takes no insertion (insertMark). Without an option, as LABEL_PICK.
          */
-        returned: (indexes, selected, custom) => (indexes.length > 0 ? { text: (custom ?? '') + MARK, picks: indexes } : LABEL_PICK.returned(indexes, selected, custom)),
+        returned: (question, indexes, selected, custom) => (indexes.length > 0
+          ? { text: (custom ?? '') + (rejects(question, indexes[0]) ? '' : MARK), picks: indexes }
+          : LABEL_PICK.returned(question, indexes, selected, custom)),
       })
       /** An approval's or a review's pick rule: the mark for a single-choice question, else the base's (a multi-choice pick writes labels). */
       const markRuleOf = (question) => (isSingle(question) ? MARK_PICK : LABEL_PICK)
@@ -476,7 +479,7 @@ window.__ModuleLoader__.load({
           if (indexes.some((index) => index < 0)) return null
           // An earlier build could make this very answer from typed text alone (rejects), so its pick is not taken as a click.
           if (indexes.some((index) => options[index][ASKS_UI.approveFlag] === true && needsNote(this.question, index))) return null
-          const { text, picks } = this.rule.returned(indexes, selected, custom)
+          const { text, picks } = this.rule.returned(this.question, indexes, selected, custom)
           if (!text) return null
           const recovered = this.wireAnswerOf(text, { text, picks })
           return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
