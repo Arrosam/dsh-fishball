@@ -9,6 +9,11 @@ import { decodeWakeSource } from 'fishball-shared/wake-source'
 import { importRuntime } from 'fishball-test-helpers/runtime'
 import { ops as w03Ops } from '../../w03/world.mjs'
 
+/** This process's clock, loaded before DSH and core: `oaClock` moves what they read as now ahead; timers are untouched. */
+const clock = { aheadMs: 0 }
+const realNow = Date.now.bind(Date)
+Date.now = () => realNow() + clock.aheadMs
+
 export { prepare, ready } from '../../w03/world.mjs'
 
 const PROJECT_PREFIX = 'session-fishball-project-'
@@ -42,7 +47,17 @@ export function ops(input) {
     way.at = ((way.at ?? -1) + 1) % (way.reads.length + 1)
     return way.at < way.reads.length ? [way.reads[way.at]] : [{ text: 'fbtest looked again' }]
   }
-  model.respond = (options) => (projectFailure !== null && String(options.sessionId).startsWith(failingPrefix) ? [{ fail: projectFailure }] : idle(options) ?? respond(options))
+  /** Sessions, by an id prefix, whose answers take a while: the last text of each turn comes after the next of `ms` (in turn, over and over). */
+  const slow = new Map()
+  function slowed(options, script) {
+    const at = [...slow.keys()].filter((prefix) => String(options.sessionId).startsWith(prefix)).toSorted((a, b) => b.length - a.length)[0]
+    if (at === undefined || script.at(-1)?.text === undefined) return script
+    const { ms, turns } = slow.get(at)
+    const turn = turns.get(options.sessionId) ?? 0
+    turns.set(options.sessionId, turn + 1)
+    return script.with(-1, { ...script.at(-1), delayMs: ms[turn % ms.length] })
+  }
+  model.respond = (options) => slowed(options, projectFailure !== null && String(options.sessionId).startsWith(failingPrefix) ? [{ fail: projectFailure }] : idle(options) ?? respond(options))
   /**
    * DSH's making and opening of sessions, watched: `opened` lists each one that came up. `rule` {prefix, times, how} meets the next
    * creations of a session with that id prefix: `create` fails before DSH makes anything, `brief` fails when the brief is handed
@@ -114,6 +129,8 @@ export function ops(input) {
     },
     /** `sessionId` idles from now on; `reads` [{tool, args}]: only those calls each turn, else different words each turn. */
     oaIdles({ sessionId, reads }) { idling.set(sessionId, { reads }); return true },
+    /** The turns of each session whose id starts with `prefix` take `ms` from now on ([] ends it). */
+    oaSlow({ prefix, ms }) { if (ms.length === 0) slow.delete(prefix); else slow.set(prefix, { ms, turns: new Map() }); return true },
     oaFailProjects({ code, prefix = PROJECT_PREFIX }) { projectFailure = code; failingPrefix = prefix; return true },
     /** The owner's own words in a session, as DSH's page sends them: DSH opens a session that is not live. `hold`: its next request waits. */
     async oaOwnerSays({ sessionId, text, hold = false }) {
@@ -127,6 +144,7 @@ export function ops(input) {
     oaSelectModel({ sessionId, ...selection }) { ctx.agents.get(sessionId).model.select(selection); return true },
     /** The queue keys of the board facts a session took in, one per telling. */
     async oaTaken({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === 'user/message').flatMap((e) => decodeWakeSource(e.data).map((item) => item.key)) },
+    oaClock({ aheadMs }) { clock.aheadMs = aheadMs; return true },
     oaHeld: ({ sessionId }) => typeof model.holds?.get(sessionId) === 'function',
     oaRelease({ sessionId }) { const resolve = model.holds?.get(sessionId); model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
   }
