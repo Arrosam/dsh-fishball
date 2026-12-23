@@ -315,6 +315,8 @@ window.__ModuleLoader__.load({
        * call here that no press here asked for would take the keyboard from there.
        */
       const pageFocused = (doc) => doc?.hasFocus?.() !== false
+      /** Focus `node` unless the page has no keyboard to move (pageFocused): for a move that may follow an answer, not only a press. */
+      const focusIfHere = (node) => { if (pageFocused(node?.ownerDocument)) node?.focus?.({ preventScroll: true }) }
       /**
        * Shared modal dialog shell: showModal where offered, focus its first action, and return focus to the
        * trigger on unmount when that trigger is still on the page (a completed delete may have removed it).
@@ -327,7 +329,14 @@ window.__ModuleLoader__.load({
           // Modal where the browser offers it (focus stays inside, the board stays put underneath).
           if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
           dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
-          return () => { const previous = previousFocus.current; if (previous?.isConnected && pageFocused(previous.ownerDocument)) previous.focus?.({ preventScroll: true }) }
+          return () => {
+            const previous = previousFocus.current
+            if (!previous?.isConnected || !pageFocused(previous.ownerDocument)) return
+            // React removes the dialog only after this, and an open modal keeps the rest of the page from taking focus.
+            // Not closed above without the page's focus: close() itself focuses the trigger.
+            dialog?.close?.()
+            previous.focus?.({ preventScroll: true })
+          }
         }, [ref])
       }
 
@@ -441,7 +450,7 @@ window.__ModuleLoader__.load({
         projectIconKey, projectIconLabel, seatAttrs, ProjectSeat,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
-        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, useDialogFocus, marked, attr, Root,
+        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, focusIfHere, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,
       }
     }

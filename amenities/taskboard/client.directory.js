@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, focusIfHere, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
       /** The screen header's corner controls, icon-only and quiet until hovered, at the top right of every screen. */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
         const own = React.useRef(null)
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
-        React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
+        React.useEffect(() => { if (focus) focusIfHere(heading.current) }, [])
         const top = h('div', { className: S.top }, ...(back
           ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, quote, headingRef: heading })]
           : [h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
@@ -345,7 +345,7 @@ window.__ModuleLoader__.load({
         React.useLayoutEffect(() => {
           if (!navigated.current) return
           navigated.current = false
-          heading.current?.focus({ preventScroll: true })
+          focusIfHere(heading.current)
         }, [screen, here])
         const placeOf = (name, at) => (name === BOARD.screen.board ? JSON.stringify([name, at]) : name)
         /** Every move between places (a screen, or a board location `at`): a move `back` returns to the target's own offset, any other opens at the top. */

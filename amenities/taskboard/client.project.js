@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.project.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, useDialogFocus,
+      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, focusIfHere, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine, list,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
@@ -288,7 +288,7 @@ window.__ModuleLoader__.load({
             const trigger = archived
               ? rootRef?.current?.querySelector?.(`[${HOOK.action}="${BOARD.action.deleteProject}"]`)
               : menuRef.current?.querySelector?.('button')
-            trigger?.focus?.({ preventScroll: true })
+            focusIfHere(trigger)
           }
           hadPreview.current = open
         }, [deletion?.preview, archived, rootRef])
