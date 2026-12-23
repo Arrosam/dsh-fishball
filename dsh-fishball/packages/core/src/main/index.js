@@ -407,6 +407,7 @@ export async function apply(ctx, config) {
     warn: (error) => logger.warn(MAIN.text.failed, MAIN.text.startStore, codeOf(error)),
     settled: () => { void events.republish() },
     sameDsh: (...ids) => ports.sameDsh(...ids),
+    addedAt: (targetId) => targets?.addedAt(targetId),
     async titles(source) {
       const listed = await targets.callTool(source, MCP.tools.sessionsList, { limit: TARGET_SESSIONS.listLimit })
       return new Map(listed.sessions.map(({ sessionId, title }) => [sessionId, title]))

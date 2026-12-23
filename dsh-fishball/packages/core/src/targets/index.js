@@ -240,7 +240,7 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
 
   const nextOrder = () => [...records.values()].reduce((highest, record) => Math.max(highest, record.order + 1), 0)
   // The parent is always first (order 0); an added target follows every other.
-  const newRecord = (kind, url, id) => ({ id, kind, url, endpointEpoch: generateToken(TARGETS.epoch), order: kind === KIND.parent ? 0 : Math.max(nextOrder(), 1), serverName: null, duplicateSuffix: null })
+  const newRecord = (kind, url, id) => ({ id, kind, url, endpointEpoch: generateToken(TARGETS.epoch), order: kind === KIND.parent ? 0 : Math.max(nextOrder(), 1), serverName: null, duplicateSuffix: null, addedAt: Date.now() })
 
   async function startCurrent(record, { preserveParentMaterial = false } = {}) {
     if (closed) return
@@ -513,6 +513,8 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
     settingsChanged,
     offerChanged,
     live: (source) => runtimeOf(source) !== undefined,
+    /** When that target was added (epoch ms); undefined for one from before this was kept. */
+    addedAt: (targetId) => records.get(targetId)?.addedAt,
     /** Whether that epoch is over for good: its target has another epoch now, or is gone. */
     retired: (source) => records.get(source?.targetId)?.endpointEpoch !== source?.endpointEpoch,
     callTool,

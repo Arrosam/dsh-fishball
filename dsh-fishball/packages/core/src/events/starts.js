@@ -34,11 +34,12 @@ const NO_STORE = Object.freeze({ all: () => [], record: async () => {}, forget: 
  * @param {() => void} options.settled - called when what waited may be routed: a start ended, or a session's title was read.
  * @param {(targetId: string, other: string) => boolean} [options.sameDsh] - whether what is known under `other` is about the DSH
  *   `targetId` names: the same target, or one that is gone (targets/keys.js `sameDshIn`).
+ * @param {(targetId: string) => number|undefined} [options.addedAt] - when that target was added to Fishball's list.
  * @param {(target: object) => Promise<Map<string, string>>} options.titles - the titles of the sessions managed there, by id.
  * @param {object} options.store - starts-store.js `openStarts`; default: none is kept over a restart.
  * @param {(error: unknown) => void} [options.warn] - a failed store write; the start itself goes on.
  */
-export function createStarts({ settled, titles, sameDsh = (targetId, other) => targetId === other, store = NO_STORE, warn = () => {}, now = Date.now }) {
+export function createStarts({ settled, titles, sameDsh = (targetId, other) => targetId === other, addedAt = () => undefined, store = NO_STORE, warn = () => {}, now = Date.now }) {
   /** Starts in flight, counted by target epoch. */
   const running = new Map()
   /** The tasks (`{targetId, taskId, endedAt}`, newest first) of each started session that was undone or taken for a lost start, by session. */
@@ -68,8 +69,12 @@ export function createStarts({ settled, titles, sameDsh = (targetId, other) => t
     read.set(key, undefined)
     void Promise.resolve().then(() => titles(source)).then((listed) => listed.get(sessionId) ?? null, () => null).then((title) => { read.set(key, title); settled() })
   }
-  /** The unmatched lost starts that may have made a session of `targetId`. */
-  const openOn = (targetId) => [...lost].filter(([id]) => sameDsh(targetId, id)).flatMap(([, starts]) => starts)
+  /**
+   * The unmatched lost starts that may have made a session of `targetId`: its own, and those of a DSH that is gone, when this one
+   * was added after them. One known all along is another DSH, whatever its sessions are called.
+   */
+  const openOn = (targetId) => [...lost].filter(([id]) => sameDsh(targetId, id))
+    .flatMap(([id, starts]) => (id === targetId ? starts : starts.filter(({ startedAt }) => addedAt(targetId) > startedAt)))
   return Object.freeze({
     /**
      * A guarded start of `taskId` begins on `target`; call the returned function once: with `undoneSessionId` when the

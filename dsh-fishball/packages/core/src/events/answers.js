@@ -106,8 +106,9 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
       return workerRecords(targetId, sessionId).some(({ event, receivedAt }) => event.type === MCP.eventTypes.handover || (receivedAt ?? event.at) < at)
     },
     handedOverSince({ targetId, endpointEpoch, sessionId, since }) {
+      // Given over before that DSH was removed and added again counts too, as what is known of its tasks does.
       return ledger.records().some(({ event, receivedAt }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
-        && event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch && (receivedAt ?? event.at) > since)
+        && (event.source.targetId === targetId ? event.source.endpointEpoch === endpointEpoch : sameDsh(targetId, event.source.targetId)) && (receivedAt ?? event.at) > since)
     },
     needsOwner({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
