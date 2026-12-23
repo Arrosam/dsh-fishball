@@ -27,6 +27,7 @@ test('NAME-UNSEEN-EP-01 create: ' + HIDES.map(([label]) => label).join(', ') + '
       const before = json(w.doc())
       const out = await create({ action: 'create', name, ...BRIEF })
       assert.deepEqual([out.ok, out.code, out.field], [false, 'invalid-input', 'name'], who + ', ' + label + ': ' + json(out))
+      assert.match(out.hint, /invisible or text-direction characters/, who + ', ' + label + ': the cause')
       assert.equal(json(w.doc()), before, who + ', ' + label + ': written')
     }
     for (const [label, name] of BELONGS) { const out = await create({ action: 'create', name, ...BRIEF }); assert.equal(out.project?.name, name.normalize('NFC'), who + ', ' + label + ': ' + json(out)) }
@@ -37,6 +38,30 @@ test('NAME-UNSEEN-EP-02 rename: refused the same way; to a readable name it work
   for (const [label, name] of HIDES.slice(1)) assert.throws(() => rename(doc, name), (error) => error.code === 'invalid-input' && error.field === 'name', label)
   for (const [label, name] of BELONGS) assert.equal(rename(doc, name).doc.projects.find((p) => p.id === OLD).name, name.normalize('NFC'), label)
   assert.equal(rename(doc, OLD_NAME).doc, doc, 'its own name')
+})
+/** Names that show nothing: [label, name]. */
+const BLANK = Object.freeze([['a Hangul filler', '\u3164'], ['two of them', '\u3164\u3164'], ['a half-width filler', '\uFFA0'], ['a braille blank', '\u2800'], ['a soft hyphen', '\u00AD'], ['a zero-width space', '\u200B'], ['a combining mark alone', '\u0301']])
+test('NAME-UNSEEN-EP-03 a name that shows nothing (' + BLANK.map(([label]) => label).join(', ') + ') is refused on create and rename with that cause, nothing written', async (t) => {
+  const w = await world(t)
+  for (const [n, [label, name]] of BLANK.entries()) {
+    const before = json(w.doc())
+    const out = await w.callMain(CREATE, { action: 'create', name, ...BRIEF }, { callId: 'call-blank-' + n, turn: 1 })
+    assert.deepEqual([out.ok, out.code, out.field, out.hint], [false, 'invalid-input', 'name', 'The name shows nothing.'], label + ': ' + json(out))
+    assert.equal(json(w.doc()), before, label)
+    assert.throws(() => rename(w.doc(), name), (error) => error.details?.hint === 'The name shows nothing.', label)
+  }
+})
+test('NAME-UNSEEN-DT-01 names are compared as they look: beside a Project whose stored name holds an unseen character, the same name without it is taken, on create and rename; one that looks different is not', async (t) => {
+  const [A, B] = [pid(1), pid(2)]
+  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: A, name: 'Al\u2060pha' }), projectRecord({ id: B, name: 'Beta\u3164' })] }) })
+  let n = 0
+  for (const [name, taken] of [['Alpha', true], ['Beta', true], ['Al pha', false], ['Alphas', false]]) {
+    const doc = w.doc()
+    const out = await w.callMain(CREATE, { action: 'create', name, ...BRIEF }, { callId: 'call-look-' + ++n, turn: 1 })
+    assert.deepEqual([out.ok, out.code], taken ? [false, 'project-name-taken'] : [true, undefined], name + ': ' + json(out))
+    const other = name === 'Beta' ? A : B
+    if (taken) assert.throws(() => renameProject(doc, { id: other, name }), (error) => error.code === 'project-name-taken', name)
+  }
 })
 test('NAME-UNSEEN-UC-01 an existing Project with such a name still loads, is read by its name, takes tasks and a child Project', async (t) => {
   const w = await world(t)

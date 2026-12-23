@@ -85,6 +85,13 @@ export const PROJECT = Object.freeze({
   icons: PROJECT_ICONS,
   defaultIcon: 'folder',
   separator: '/',
+  /** Why a new name is refused when its reader cannot see it. */
+  nameHint: Object.freeze({
+    blank: 'The name shows nothing.',
+    unseen: 'The name has invisible or text-direction characters; give it without them.',
+  }),
+  /** How much of a Project's goal a board read shows (code points), so that its purpose can be told from the index. */
+  goalChars: 120,
   dotSegments: Object.freeze(['.', '..']),
   normalForm: 'NFC',
   idSpelling: /^p_(?:default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
@@ -119,7 +126,9 @@ export const PROJECT = Object.freeze({
      * The request a Project came from often names other Projects too. Its session cannot see those and once took the words
      * as its own order and made a second copy (2026-12-23), so they are marked as the background they are.
      */
-    ownerWords: "Owner's words this Project was created from (background, for reference only). Main already acted on them: do only this Project's own goal above. What they ask for other Projects is not yours, and do not create this or another Project because of them:",
+    ownerWords: "Owner's words this Project was created from (background, for reference only). They were already acted on: do only this Project's own goal above. What they ask for other Projects is not yours, and do not create this or another Project because of them:",
+    /** The line of a brief stored before each kept its own (2026-12-24): it may be in its session's history already, and must be sent again as it was. */
+    ownerWordsBefore: "Owner's words:",
     textBlock: 'text',
   }),
   run: Object.freeze({

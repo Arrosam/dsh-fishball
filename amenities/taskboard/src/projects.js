@@ -11,7 +11,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
-import { withoutUnseen } from './constants/unseen.js'
+import { VISIBLE, looksLike, withoutUnseen } from './constants/unseen.js'
 import { activeBindings, sessionKey } from './tasks.js'
 import { actionArgs, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
 import {
@@ -133,8 +133,12 @@ export function projectName(value, field) {
   return name
 }
 
-/** A name being given now, unlike one a Project already has: nothing in it that nobody sees (bidi, zero-width, tags) and that does not belong. */
-const newName = (name) => (withoutUnseen(name) === name ? name : invalid('name'))
+/** A name being given now, unlike one a Project already has: it shows something, and holds nothing that nobody sees (bidi, zero-width, tags) and that does not belong. A refusal says which. */
+function newName(name) {
+  const hint = !VISIBLE.test(name) ? PROJECT.nameHint.blank : withoutUnseen(name) !== name ? PROJECT.nameHint.unseen : undefined
+  if (hint !== undefined) throw refusal(CODE.invalidInput, 'name', undefined, { hint })
+  return name
+}
 
 const notFound = (field, details) => refusal(CODE.projectNotFound, field, undefined, details)
 export function projectById(doc, id, field) {
@@ -159,7 +163,7 @@ export function resolveProject(doc, value, field, view = projection(doc)) {
   return view.byId.get(parent)
 }
 
-const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && project.name === name && project.id !== except)
+const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && looksLike(project.name) === looksLike(name) && project.id !== except)
 const ARGS = Object.freeze({
   [PROJECT.action.create]: Object.freeze(['action', 'name', 'parent_project_id', 'icon', 'goal', 'criteria', 'background']),
   [PROJECT.action.start]: Object.freeze(['action', 'id', 'icon', 'goal', 'criteria', 'background']),

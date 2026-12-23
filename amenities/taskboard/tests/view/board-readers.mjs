@@ -109,10 +109,10 @@ export const tally = (list) => V3.copy.tally(list.length, list.filter((t) => !V3
 // Test data: a pointer click's event members (the tip anchors at its point).
 export const POINTER = Object.freeze({ detail: 1, clientX: 150, clientY: 220 })
 // The composer's quote of a task or Project: two plain lines, `title` (its line breaks as spaces) and "— <kind> · <id>", and its
-// summary (a task's carries the kind as its label, a Project's none: `labelled` false).
-export function composerQuote(qid, title, kind, labelled = true) {
+// summary, labelled with the kind: DSH drops a whole draft on a reload when a quote in it has no label (2026-12-24).
+export function composerQuote(qid, title, kind) {
   const text = title.replace(/\s*[\r\n\u2028\u2029]+/g, ' ') + '\n— ' + kind + ' · ' + qid
-  return { text, summary: { ...(labelled ? { label: kind } : {}), title, detail: qid, body: title } }
+  return { text, summary: { label: kind, title, detail: qid, body: title } }
 }
 export const tips = (tab) => tab.byAttr(TIP.hook)
 export const tipTexts = (tab) => tips(tab).map((n) => norm(textOf(n)))

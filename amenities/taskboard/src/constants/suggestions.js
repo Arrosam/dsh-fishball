@@ -1,6 +1,6 @@
 /** Next-step suggestions for an emptied board (docs/design/empty-board-suggestions): their stored phases, bounds and model request. */
 import { REVIEW_CARD } from './presentation.js'
-import { JOINS } from './unseen.js'
+import { JOINS, VISIBLE } from './unseen.js'
 
 /** One emptying of the board: `active` while a task is open, then pending → running → one of the three ends. */
 const PHASE = Object.freeze({ active: 'active', pending: 'pending', running: 'running', ready: 'ready', none: 'none', failed: 'failed' })
@@ -29,8 +29,7 @@ export const SUGGESTION = Object.freeze({
   titleJoins: new RegExp(JOINS, 'gu'),
   titleUnseen: /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u,
   titleSpaces: /\p{Zs}+/gu,
-  /** A title shows something: one character that is no space, mark, format or ignorable one, nor one of the two blank symbols. */
-  titleVisible: /[^\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u,
+  titleVisible: VISIBLE,
   recent: Object.freeze({ tasks: 5, memos: 3 }),
   /** The request's own deadline (the owner, 2026-12-22): closing the last task also wakes main, which may hold a local model first. */
   timeoutMs: 120000,

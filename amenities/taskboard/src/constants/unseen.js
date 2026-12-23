@@ -23,5 +23,11 @@ export const JOINS = [
  * character that does not. The page's quotes restate it (client.resources.js BOARD.quote.unseen; tests/project-name-unseen ties them).
  */
 export const UNSEEN = new RegExp(`(${JOINS})|[\\u061C\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF\\u{E0000}-\\u{E007F}]`, 'gu')
+/** A text that shows something: one character that is no space, mark, format or ignorable one, nor one of the two blank symbols. */
+export const VISIBLE = /[^\p{C}\p{Z}\p{M}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u
+/** Ignorable characters UNSEEN leaves (fillers, soft hyphens), but no joiner, presentation mark or tag: a kept one changes what is seen. */
+const FILLERS = /(?![\u200C\u200D\uFE0E\uFE0F\u{E0000}-\u{E007F}])\p{Default_Ignorable_Code_Point}/gu
 /** `text` without the unseen characters that do not belong. */
 export const withoutUnseen = (text) => text.replace(UNSEEN, (_match, belongs) => belongs ?? '')
+/** What `text` looks like, for telling two names apart. */
+export const looksLike = (text) => withoutUnseen(text).replace(FILLERS, '').trim()

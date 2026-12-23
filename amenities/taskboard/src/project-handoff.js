@@ -138,6 +138,8 @@ export function buildProjectBrief(args, { projectId, at, ownerWords = [], attach
     messageId: SESSION.briefPrefix + projectId,
     createdAt: at,
   }
+  // Kept with the words: a start resumed by a later version must send, and find in the session's history, this very text.
+  if (ownerWords.length > 0) brief.ownerWordsLine = BRIEF.ownerWords
   if (attachments !== undefined && attachments.length > 0) brief.attachments = structuredClone(attachments)
   return brief
 }
@@ -147,6 +149,7 @@ export function validProjectBrief(project, brief) {
   if (!isRecord(brief)) return false
   if (!BRIEF.fields.every((field) => nonblank(brief[field]))) return false
   if (!Array.isArray(brief.ownerWords) || !brief.ownerWords.every(isRecord)) return false
+  if (brief.ownerWordsLine !== undefined && !nonblank(brief.ownerWordsLine)) return false
   if (brief.attachments !== undefined && !Array.isArray(brief.attachments)) return false
   if (brief.messageId !== SESSION.briefPrefix + project.id) return false
   return Number.isSafeInteger(brief.createdAt) && brief.createdAt >= 0
@@ -170,7 +173,7 @@ export function projectBriefBlocks(brief, projectId) {
   const sections = BRIEF.sections.map(([heading, field]) => BRIEF.section(heading, brief[field]))
   const blocks = [{ type: BRIEF.textBlock, text: [BRIEF.head(projectId), ...sections].join(BRIEF.separator) }]
   const ownerWords = Array.isArray(brief.ownerWords) ? brief.ownerWords : []
-  if (ownerWords.length > 0) blocks.push({ type: BRIEF.textBlock, text: BRIEF.ownerWords }, ...structuredClone(ownerWords))
+  if (ownerWords.length > 0) blocks.push({ type: BRIEF.textBlock, text: brief.ownerWordsLine ?? BRIEF.ownerWordsBefore }, ...structuredClone(ownerWords))
   return blocks
 }
 

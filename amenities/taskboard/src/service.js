@@ -99,6 +99,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
   const projects = createProjectService({ board, closes, scheduler, instance, notify, archivedOf: projectArchived })
 
+  /** A whole-board read with each Project's goal, shortened: the page's own board view goes without. */
+  function withGoals(doc, board) {
+    const goals = new Map(doc.projects.map((item) => [item.id, [...(item.brief?.goal ?? '')]]))
+    const short = (goal) => (goal.length > PROJECT.goalChars ? goal.slice(0, PROJECT.goalChars).join('') + '…' : goal.join(''))
+    return { ...board, projects: board.projects.map((item) => (goals.get(item.id)?.length ? { ...item, goal: short(goals.get(item.id)) } : item)) }
+  }
+
   /**
    * taskboard_read. Main reads the all-Project index (`scope` absent). A Project role reads only its own
    * direct tasks plus a read-only subtree summary and available procedures, with no memos, unassigned
@@ -110,7 +117,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (taskIds !== undefined && !(Array.isArray(taskIds) && taskIds.every((id) => typeof id === 'string'))) invalid('taskIds')
     const doc = store.read()
     if (scope === undefined) {
-      return view({ taskIds, project: project === undefined ? undefined : resolveProject(doc, project, 'project') })
+      return withGoals(doc, view({ taskIds, project: project === undefined ? undefined : resolveProject(doc, project, 'project') }))
     }
     const projects = projection(doc)
     const own = projectForScope(doc, project, 'project', projects, scope)

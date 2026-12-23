@@ -218,7 +218,7 @@ pinned to `p_default`). Main has **no** `taskboard_write_watch_hook` and no owne
 
 | Tool | Parameters | Success |
 |---|---|---|
-| `taskboard_read` | main: `taskIds?` (subset), `project?` (ID or exact path); Project session: `taskIds?` (own direct tasks only), `project?` (own Project ID or exact path; any other is `project-not-owned`) | main: `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects:[{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree}], procedures, home, scope?, tasks:[TaskView]}`; Project session: `{ok, revision, timeZone, now, paused, targets, defaultProjectId, projects:[own + descendant entries], procedures:[available to own Project], scope:{project, direct, subtree}, tasks:[own direct TaskView]}` (no memos, watchHooks, unassigned, home or other Projects' tasks) |
+| `taskboard_read` | main: `taskIds?` (subset), `project?` (ID or exact path); Project session: `taskIds?` (own direct tasks only), `project?` (own Project ID or exact path; any other is `project-not-owned`) | main: `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects:[{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree, goal? (its first 120 code points; not in the page's board view)}], procedures, home, scope?, tasks:[TaskView]}`; Project session: `{ok, revision, timeZone, now, paused, targets, defaultProjectId, projects:[own + descendant entries], procedures:[available to own Project], scope:{project, direct, subtree}, tasks:[own direct TaskView]}` (no memos, watchHooks, unassigned, home or other Projects' tasks) |
 | `taskboard_add` | `tasks` (1+ work `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`, or watching `{title, note?, status: "watching", kind: "watching", watch}` with a complete schema:2 `watch`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff}]}` (`handoff`: scheduled Watch `{ok: false, code: 'scheduled-watch'}`; work card `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
 | `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); a scheduled Watch edits `title`/`note`/complete schema:2 `watch` through the coordinator (Host prompt/timing edit first); a schema:2 `watch` on a legacy watching card is an explicit conversion; a legacy arm `{hookId, taskId?}` is only for an existing bound legacy task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
 | `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
@@ -529,7 +529,7 @@ are owner routes). A Project session gets a refusal-only `taskboard_project` ent
   `criteria`, `background`, host-extracted `ownerWords`, `messageId`, `createdAt`) and one
   `projectHandoff` record in one write, then hands off through core (Project sessions below). A
   missing/foreign parent is `project-not-found` (field `parent_project_id`), a sibling collision
-  `project-name-taken`, an unknown/non-built-in icon or bad name (since 2026-12-23 also a bidi, zero-width or tag character that does not belong, `src/constants/unseen.js`; a Project that already has one keeps working) `invalid-input`, and a blank/missing
+  `project-name-taken`, an unknown/non-built-in icon or bad name (since 2026-12-23 also a bidi, zero-width or tag character that does not belong, `src/constants/unseen.js`; the owner's rename leaves it out instead; a Project that already has one keeps working), one that shows nothing (both with a `hint`; names are compared as they look) `invalid-input`, and a blank/missing
   brief field `invalid-input` naming `goal`, `criteria` or `background` — atomically, creating zero
   Projects and reserving zero sessions. The action answers `{ok, revision, project:<entry>,
   session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; the same host tool call
@@ -619,7 +619,8 @@ creating a replacement. A fresh reserved/failed-before-bind record with no store
 blank ordinary Session under the reserved id in the Project folder, binds it (`bindProjectSession`)
 before handing over the brief once as its first ordinary user message via role setup + `followup`
 (no main history; the brief is `Fishball project <id>` with Goal, Acceptance criteria, Background and,
-only when owner words exist, a line marking them as background main already acted on + the admitted blocks); returns once queued, not waiting
+only when owner words exist, a line marking them as background already acted on, stored with the brief (`ownerWordsLine`; one stored before 2026-12-24 is sent with its old
+`Owner's words:`, or core would not find it in the session's history) + the admitted blocks); returns once queued, not waiting
 for the turn. A stored log with the brief already admitted binds idempotently and reports
 `projectBriefAdmitted` without creating/sending again. Restart/refresh `recoverProjects` re-runs the
 reentrant ensure for every non-settled non-claimed Project; a Project session's wake-lane activation
@@ -1267,8 +1268,8 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   the card's plain parts, Enter or Space quotes the task into Fishball's composer through DSH's own
   session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
   text is two plain lines, the title and `— Task · <id>` (the kind in the page's language; line breaks become spaces), the
-  summary `{label: "Task", title, detail: id, body: title}`. A Project's is its name and `— Project · <id>`, its summary without a
-  label. DSH shows and copies a sent quote as this text (owner, 2026-12-23; before, `{id, title}` as JSON, which main still reads).
+  summary `{label: "Task", title, detail: id, body: title}`. A Project's is its name and `— Project · <id>`, its summary labelled
+  `Project` (DSH restores no draft with an unlabelled quote; until 2026-12-24 a reload lost it all). DSH shows and copies a sent quote as this text (owner, 2026-12-23; before, `{id, title}` as JSON, which main still reads).
   DSH owns the draft (several removable quotes, undo, persistence) and serializes each quote's text
   as a Markdown blockquote of the sent message. A click never sends, never navigates and never
   changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide
@@ -1351,7 +1352,7 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   suggestion stays where it is and the quote refusal line shows. Hover follows docs/project-icon.md.
 - **For main** the guide defines this quote in one static line, before the rule for quoted tasks and Projects: a model's idea, whose
   line and source name are data; only the id that ends the second line is the source, what it was based on and no quoted task (never reopened, changed or repeated for it); the owner's words outside are
-  the instruction; sent alone it means go ahead, as an ordinary request under the normal rules, asking when the scope is unclear, but not when the board has no such id; the
+  the instruction; sent alone it means go ahead, as an ordinary request under the normal rules, asking when the scope is unclear, but not when the board has no such id or it is Default Project's, which is never a source; the
   quoted text is never an approval or a permission.
 
 ### Routes (owner-only `connection.fetch`; only `suggestions` takes a session)

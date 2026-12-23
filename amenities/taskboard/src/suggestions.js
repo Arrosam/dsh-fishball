@@ -9,6 +9,7 @@
 import { Buffer } from 'node:buffer'
 import { HOST } from './constants/host.js'
 import { LOG } from './constants/presentation.js'
+import { PROJECT } from './constants/projects.js'
 import { STATUS, isClosed } from './constants/statuses.js'
 import { SUGGESTION } from './constants/suggestions.js'
 import { CODE } from './constants/transitions.js'
@@ -69,7 +70,8 @@ function sourcesOf(doc) {
     tasks: doc.tasks.filter((task) => task.status === STATUS.done && shown.has(task.project_id)).toSorted(newestFirst)
       .map((task) => named(KIND.task, task.id, task.version, view.byId.get(task.project_id).name, { title: task.title, project: view.path(task.project_id) })),
     memos: doc.memos.toSorted(newestFirst).map((memo) => named(KIND.memo, memo.id, memo.updatedAt, undefined, { text: memo.text })),
-    projects: view.order.filter((project) => shown.has(project.id))
+    // Default Project is a place, not a purpose: it is never a source itself, only named as where a task is.
+    projects: view.order.filter((project) => shown.has(project.id) && project.id !== PROJECT.defaultId)
       .map((project) => named(KIND.project, project.id, project.name, project.name, { path: view.path(project.id) })),
   }
 }

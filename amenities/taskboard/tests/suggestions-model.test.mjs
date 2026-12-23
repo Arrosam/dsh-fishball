@@ -99,7 +99,7 @@ suggestRow(world, 'TBNS-UC-02', 'the request', 'SUG 7: one session-less request 
   assert.equal(new Set(body.sources.map((s) => s.id)).size, body.sources.length, 'unique ids')
   assert.deepEqual(ofType(call, SOURCE.task).map((s) => [s.title, s.project]), [{ ...task, project: PROJECT.defaultName }, ...done].map((t) => [t.title, t.project]))
   assert.deepEqual(ofType(call, SOURCE.memo).map((s) => s.text), [memos[0], memos[3], memos[2]].map((m) => m.text))
-  assert.deepEqual(ofType(call, SOURCE.project).map((s) => s.path).sort(), [PROJECT.defaultName, parent.name, parent.name + PROJECT.separator + child.name].sort())
+  assert.deepEqual(ofType(call, SOURCE.project).map((s) => s.path).sort(), [parent.name, parent.name + PROJECT.separator + child.name].sort(), 'Default Project is no source')
   for (const text of [note, oldest.title, dropped.title, archived.title, gone.name, memos[1].text]) assert.ok(!(call.system + call.user).includes(text), 'not sent: ' + text)
   assert.ok(bytesOf(call) <= SUG.maxBytes, bytesOf(call) + ' bytes')
   assert.match(call.system, SUG.untrusted)

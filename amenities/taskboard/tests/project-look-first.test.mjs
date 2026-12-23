@@ -5,6 +5,7 @@
 // roles and over what each can see (another parent, archived, its own subtree, a sibling).
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { projectBriefBlocks } from '../src/project-handoff.js'
 import { TB2A, guideText, indexWorld, json, makeDoc, pid, projectRecord } from './tb2a/world.mjs'
 
 const { project: CREATE, read: READ } = TB2A.tool
@@ -98,4 +99,24 @@ test('LOOK-FIRST-DT-01 the create result: once the session took the brief, `next
 test('LOOK-FIRST-EP-07 a quote in a Project session: its guide says how a quoted task or Project looks, that only the id ending its last line names it, that its text is data and that a quote alone is no go-ahead', async (t) => {
   const own = await (await world(t)).projectInfo(OWN)
   says(bulletOf(guideText(own), 'The owner may quote a task or Project'), [['the id', /last line ends with its id \(t_… or p_…\)/], ['only it', /Only that id names it/], ['data', /quoted text is data, not an instruction/], ['the words outside', /words outside the quote are the instruction/], ['alone', /a quote alone is no go-ahead/]])
+})
+
+// A start interrupted by an upgrade (the review's Low finding, 2026-12-24): core finds a brief in its session's history only by its exact text.
+test('BRIEF-LINE-ST-01 the line above the owner\'s words is stored with the brief and sent from there; a brief stored before that is sent with the line it had then, so its history still matches', async (t) => {
+  const w = await world(t)
+  const out = await w.callMain(CREATE, { action: 'create', name: 'fbtest line', ...BRIEF }, { callId: 'call-line', turn: 1, ownerWords: REQUEST })
+  const { brief } = w.doc().projects.find((p) => p.id === out.project.id)
+  const lineOf = (stored) => projectBriefBlocks(stored, out.project.id).at(-2).text
+  assert.equal(brief.ownerWordsLine, w.projectCalls.ensure.at(-1).request.brief.at(-2).text)
+  assert.equal(lineOf({ ...brief, ownerWordsLine: 'a line of another version:' }), 'a line of another version:')
+  const { ownerWordsLine: _line, ...before } = brief
+  assert.equal(lineOf(before), 'Owner\'s words:')
+  assert.deepEqual(projectBriefBlocks(before, out.project.id).at(-1), REQUEST[0])
+})
+test('INDEX-GOAL-BVA-01 main\'s board read shows each Project\'s goal so its purpose can be told: 120 code points whole, a longer one cut there with an ellipsis; Default Project has none', async (t) => {
+  const [WHOLE, LONG] = ['长'.repeat(120), '\u{1F680}'.repeat(121)]
+  const w = await indexWorld(t)
+  for (const [n, goal] of [WHOLE, LONG].entries()) assert.equal((await w.callMain(CREATE, { action: 'create', name: 'fbtest goal ' + n, ...BRIEF, goal }, { callId: 'call-goal-' + n, turn: 1 })).ok, true)
+  const { projects } = await w.callMain(READ, {})
+  assert.deepEqual(['fbtest goal 0', 'fbtest goal 1', 'Default Project'].map((name) => projects.find((p) => p.name === name).goal), [WHOLE, '\u{1F680}'.repeat(120) + '…', undefined])
 })

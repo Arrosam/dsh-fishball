@@ -129,6 +129,16 @@ row(world, 'PS1-ICON-DT-01', 'project-icon refusals and accepted states', 'POST 
   assert.deepEqual([storedArchivedAfter.icon, storedArchivedAfter.projectSessionId, storedArchivedAfter.projectSessionStatus, storedArchivedAfter.brief, storedArchivedAfter.projectHandoff], ['book', storedArchivedBefore.projectSessionId, storedArchivedBefore.projectSessionStatus, storedArchivedBefore.brief, storedArchivedBefore.projectHandoff])
 })
 
+row(world, 'PS1-RENAME-EP-01', 'the owner\'s unseen characters', 'project/rename leaves bidi, zero-width and break marks out of the owner\'s name instead of refusing it, so Khmer, Thai and Burmese names work and a joined emoji stays whole; a name with nothing left to see is refused with that cause', async (tb) => {
+  const p = await tb.createProject(FIXTURE.name('ps1 unseen'))
+  for (const [label, given, stored] of [['Khmer', '\u1797\u17B6\u179F\u17B6\u200B\u1781\u17D2\u1798\u17C2\u179A', '\u1797\u17B6\u179F\u17B6\u1781\u17D2\u1798\u17C2\u179A'], ['Thai', '\u0E07\u0E32\u0E19\u200B\u0E1A\u0E49\u0E32\u0E19', '\u0E07\u0E32\u0E19\u0E1A\u0E49\u0E32\u0E19'],
+    ['Burmese', '\u1019\u103C\u1014\u103A\u200B\u1019\u102C', '\u1019\u103C\u1014\u103A\u1019\u102C'], ['an override', 'fbtest a\u202Eb', 'fbtest ab'], ['an emoji', 'fbtest \u{1F469}\u200D\u{1F680}', 'fbtest \u{1F469}\u200D\u{1F680}']]) {
+    const r = await renameRoute(tb, { projectId: p.id, name: given })
+    assert.deepEqual([r.status, r.json?.project?.name], [200, stored.normalize('NFC')], label + ': ' + r.text)
+  }
+  const blank = await renameRoute(tb, { projectId: p.id, name: '\u3164' })
+  assert.deepEqual([blank.json?.ok, blank.json?.code, blank.json?.field, blank.json?.hint], [false, 'invalid-input', 'name', 'The name shows nothing.'], blank.text)
+})
 row(world, 'PS1-RENAME-DT-01', 'project/rename owner route', 'POST project/rename accepts {projectId,name} and legacy {id,name}, answers {ok,revision,project}, renames Default and nested Projects without touching the session/brief/status, treats the same name as a no-op, refuses bad/missing name invalid-input field name, missing/blank/nonstring projectId invalid-input field projectId (legacy id field id), unknown project-not-found field projectId/id and a sibling name project-name-taken field name', async (tb) => {
   const p = await tb.createProject(FIXTURE.name('ps1 rename'))
   const sibling = await tb.createProject(FIXTURE.name('ps1 rename sibling'))

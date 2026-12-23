@@ -35,6 +35,7 @@ import {
 import { serialQueue } from './store.js'
 import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
+import { withoutUnseen } from './constants/unseen.js'
 
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
 const DEFAULT_PROJECT = PROJECT.defaultId
@@ -474,7 +475,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const { id, field } = projectTarget(body, ['name'])
     await board.write((doc) => {
       if (claimOf(doc)?.projects.has(id)) throw refusal(CODE.projectDeleting)
-      const result = renameProject(doc, { id, name: body.name }, field)
+      // The owner may type or paste a name with break marks (Khmer, Thai, Burmese) or others nobody sees: they are left out, not refused.
+      const name = typeof body.name === 'string' ? withoutUnseen(body.name) : body.name
+      const result = renameProject(doc, { id, name }, field)
       return result.doc === doc ? {} : { doc: result.doc }
     })
     const nextDoc = board.read()

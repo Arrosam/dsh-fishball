@@ -140,8 +140,11 @@ window.__ModuleLoader__.load({
           const label = t('quoteLabel')
           insert(quoteTextOf(title, label, id), { label, title, detail: id }, event)
         }
-        // The composer shows a Project's quote without a label (the owner, 2026-12-06).
-        const quoteProject = ({ id, name }, event) => insert(quoteTextOf(name, t('quoteProjectLabel'), id), { title: name, detail: id }, event)
+        // Labelled like a task's: DSH refuses to restore a draft whose quote has no label, and lost all of it on a reload.
+        const quoteProject = ({ id, name }, event) => {
+          const label = t('quoteProjectLabel')
+          insert(quoteTextOf(name, label, id), { label, title: name, detail: id }, event)
+        }
         /** A next step; `detail` names its source: a Project's name, or Memo. */
         const quoteSuggestion = ({ title, source }, detail, event) => {
           const label = t('nextSteps')
