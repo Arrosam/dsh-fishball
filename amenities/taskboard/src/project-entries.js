@@ -5,6 +5,7 @@
  * the board writers, which re-check membership against the committed doc inside each write before side effects.
  */
 import { HOST, TOOL } from './constants/host.js'
+import { EXCHANGE, EXCHANGE_TOOLS } from './constants/project-exchange.js'
 import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, refusal } from './input.js'
@@ -42,6 +43,15 @@ const FIELD_TEXT = Object.freeze({
     block: OWN_PROJECT_TEXT.block, note: OWN_PROJECT_TEXT.stepNote,
   }),
 })
+
+/** Between related Projects (project-exchange.js); the asking conversation's row is drawn from the ask's own result. */
+const EXCHANGE_OPERATIONS = Object.freeze([
+  Object.freeze({
+    tool: TOOL.projectExchange, ...EXCHANGE_TOOLS.exchange, run: (service, args, scope) => service.projectExchange(args, scope),
+    meta: (_args, { state, exchangeId, from, to }) => (state === EXCHANGE.state.waiting ? { [EXCHANGE.meta]: { id: exchangeId, from, to } } : {}),
+  }),
+  Object.freeze({ tool: TOOL.projectSearch, ...EXCHANGE_TOOLS.search, run: (service, args, scope) => service.projectSearch(args, scope) }),
+])
 
 const OTHER_PROJECT_ACTIONS = Object.freeze(Object.values(PROJECT.action).filter((action) => action !== PROJECT.action.create))
 
@@ -105,6 +115,12 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
     if (exec?.agent !== agent) throw refusal(CODE.iconForbidden)
     return service.setDrawnProjectIcon(args, scope, agent.session?.id)
   }))
+  for (const { tool, description, fields, run, meta } of EXCHANGE_OPERATIONS) {
+    tools.push(boardTool(tool, description, fieldsOf(fields), async (args, exec) => {
+      if (exec?.agent !== agent) throw refusal(callerRefusal)
+      return run(service, args, scope)
+    }, meta))
+  }
   const watchManagerTools = watchTools({ service, agent, identity, scope })
   if (scope.role !== HOST.role.project) return [...tools, ...watchManagerTools]
   // Of the Project lifecycle a Project session may only reclaim its own children; the rest, and watch hooks, are explicit refusals.

@@ -57,6 +57,15 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   with its short final status (goal, task counts, done tasks with their latest reports). While the Project has
   unarchived sub-Projects, open tasks or a running session it is refused `project-open-work` {reason, count}
   and nothing changes. Unarchive (owner only) restores that one Project. Default refuses `default-project`.
+  **Between Projects** (`src/project-exchange.js`): main and every Project session have
+  `taskboard_project_exchange` (`ask` a related Project, `answer` a received question once) and
+  `taskboard_project_search` (`q`, `projectId`, `scope`). Related means an ancestor up to main or a descendant;
+  itself, a sibling or another branch is refused `project-not-related`. Question and answer are kept in the board's
+  `projectExchanges` list and wake the other session as board facts, marked as that Project's words, never the owner's;
+  no task changes. The search reads task and Project briefs, additions, latest reports and the visible conversation
+  (core `projectSessions.conversation`, from the log alone) and returns the newest five excerpts with their source;
+  texts that look like they hold a secret are left out. Archived descendants only with `scope: "archived-descendants"`;
+  asking one is refused `project-archived`. Both conversations show one collapsed row, "A asked B".
   After the core archive/unarchive call the route publishes a fresh board frame (even on core failure/refusal), so
   an open Project page updates Archived/active without reload; archive state is still read live from
   DSH. Unarchive on a real archived → unarchived transition queues one durable record on the Project

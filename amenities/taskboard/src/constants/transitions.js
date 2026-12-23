@@ -103,6 +103,8 @@ export const CODE = Object.freeze({
   projectCreateMainOnly: 'project-create-main-only',
   /** A Project deeper than PROJECT.maxDepth. */
   projectDepthLimit: 'project-depth-limit',
+  /** A question to, or a search of, a Project that is neither an ancestor nor a descendant of the caller's (project-exchange.js). */
+  projectNotRelated: 'project-not-related',
   /** A reclaim of a Project that still has open work (`reason`, `count`; project-reclaim.js). */
   projectOpenWork: 'project-open-work',
   notManager: 'not-manager',

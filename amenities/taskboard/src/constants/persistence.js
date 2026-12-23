@@ -40,6 +40,8 @@ export const ID = Object.freeze({
   addition: 'ad_',
   /** One manager ↔ Task exchange entry (exchanges.js); also its queue identity. */
   exchange: 'ex_',
+  /** One question between two Projects (project-exchange.js); also its queue identity. */
+  projectExchange: 'px_',
   /** Scheduled Watch identities (slice A): Watch, run ledger entry and durable manager report. */
   watch: 'w_',
   watchRun: 'wr_',

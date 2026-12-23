@@ -104,6 +104,7 @@ export function registerRoutes(ctx, { service, models, onBoard }) {
       { path: ROUTE.models, methods: [ROUTE.get], fetch: route(async () => ({ ok: true, models: await models() })) },
       { path: ROUTE.taskSession, methods: [ROUTE.get], fetch: route(async (request, current) => current.taskSession({ taskId: new URL(request.url).searchParams.get(ROUTE.taskIdParam) })) },
       { path: ROUTE.projectSession, methods: [ROUTE.get], fetch: route(async (request, current) => current.projectSession({ projectId: new URL(request.url).searchParams.get(ROUTE.projectIdParam) })) },
+      { path: ROUTE.projectExchange, methods: [ROUTE.get], fetch: route(async (request, current) => current.readExchange(new URL(request.url).searchParams.get(ROUTE.exchangeIdParam))) },
     ]) disposers.push(ctx.connection.fetch.register({ ...entry, requestBody: ROUTE.requestBody }))
   } catch (error) {
     // A path another row claimed: withdraw what was registered, so no half-registered set remains.

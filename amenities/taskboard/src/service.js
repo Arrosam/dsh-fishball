@@ -37,6 +37,7 @@ import { giveUp, handled } from './failures.js'
 import { answeredBlock, checkNotOwnerStopped } from './exchanges.js'
 import { TASK_SESSIONS_SETTING } from './config.js'
 import { createProcedureService } from './procedure-service.js'
+import { createProjectExchange } from './project-exchange.js'
 import { createProjectService } from './project-service.js'
 import {
   HANDOFF, createHandoffRunner, disabledHandoff, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
@@ -103,6 +104,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut, instance, onTaskChange })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
   const projects = createProjectService({ board, closes, scheduler, instance, notify, archivedOf: projectArchived })
+  const exchanges = createProjectExchange({ board, instance, archived: projectArchived })
 
   /** A whole-board read with each Project's goal, shortened: the page's own board view goes without. */
   function withGoals(doc, board) {
@@ -890,7 +892,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     [WATCH_SERVICE_SURFACE.owner.pause]: (body, scope) => requireWatch().pause(body, { scope }),
     [WATCH_SERVICE_SURFACE.owner.resume]: (body, scope) => requireWatch().resume(body, { scope }),
     [WATCH_SERVICE_SURFACE.owner.convert]: (body, scope) => requireWatch().convert(body, { scope }),
-    ...reviews, ...procedures, ...projects,
+    ...reviews, ...procedures, ...projects, ...exchanges,
     recoverClose: closes.recover,
   })
   self = api

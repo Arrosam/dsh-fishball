@@ -60,9 +60,12 @@ function decodedArgs(args) {
   return out
 }
 
-/** One board tool: `execute` gets the decoded arguments, and any refusal it throws is answered as the returned value. */
-export const boardTool = (name, description, parameters, execute) => defineTool({
-  name, description, parameters, output: { schema: JSON_OUTPUT, render },
+/**
+ * One board tool: `execute` gets the decoded arguments, and any refusal it throws is answered as the returned value.
+ * `presentationMeta(args, value)`: fields for the owner's page alone, kept beside the result.
+ */
+export const boardTool = (name, description, parameters, execute, presentationMeta) => defineTool({
+  name, description, parameters, output: { schema: JSON_OUTPUT, render, ...(presentationMeta === undefined ? {} : { presentationMeta }) },
   execute: async (args, exec) => {
     try { return await execute(decodedArgs(args ?? {}), exec) } catch (error) { return refusalValue(error) }
   },

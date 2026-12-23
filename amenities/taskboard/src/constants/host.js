@@ -35,6 +35,9 @@ export const TOOL = Object.freeze({
   giveUpOwn: 'taskboard_give_up_own',
   /** Main's and a Project session's self-drawn icon for its own Project (docs/project-icon.md); the owner-approved name. */
   setProjectIcon: 'set_project_icon',
+  /** Main's and a Project session's question to a related Project, and the search of those (project-exchange.js). */
+  projectExchange: 'taskboard_project_exchange',
+  projectSearch: 'taskboard_project_search',
 })
 
 /** The guide's prompt section, right after the persona prefix (past core's private-skills section). */
@@ -66,6 +69,9 @@ export const ROUTE = Object.freeze({
   taskSession: '/api/fishball-taskboard/task-session',
   /** The emptied board's next steps, for main's own page only (its session id and the language it shows). */
   suggestions: '/api/fishball-taskboard/suggestions',
+  /** One question between two Projects with its answer, for its row in both conversations. */
+  projectExchange: '/api/fishball-taskboard/project-exchange',
+  exchangeIdParam: 'id',
   sessionIdParam: 'sessionId',
   languageParam: 'lang',
   taskIdParam: 'taskId',
