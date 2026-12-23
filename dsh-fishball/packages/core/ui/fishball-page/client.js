@@ -300,7 +300,7 @@ window.__ModuleLoader__.load({
       padPx: 4, lanePx: 12, twistiePx: 10, twistieGapPx: 2, triPx: 14, triEdgePx: 3, dropInsetPx: 3,
       rowPx: 36, gapPx: 2, elbowRadiusPx: 6, elbowEndGapPx: 2, hookShortPx: 1,
       /** Icon seat: a palette tile, or a bare glyph centred in it; the rail's are larger, as its other icons. */
-      seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18,
+      seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, seatGapPx: 8,
       /** The spinner a folded row shows for a hidden running session. */
       heldSpinPx: 12,
       /** A session counts as active for this long after its last message (owner, 2026-12-21). */
@@ -3318,8 +3318,13 @@ window.__ModuleLoader__.load({
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
-        `.${C.main}{display:flex;align-items:center;gap:2px;flex:none;min-width:0}`,
+        `.${C.main}{display:flex;flex-wrap:wrap;align-items:center;gap:2px;flex:none;min-width:0}`,
         `${rail} .${C.main}{flex-direction:column}`,
+        // Wide: the row, its status and Retry need more than the column's usual width together. The row and Retry share the first
+        // line, Retry at its end; a status with a Retry (every one but `starting`) takes the next, under the name.
+        `.${C.main}>.${C.treeRow}{flex:1 1 auto;width:auto}`,
+        `.${C.main}>.${PAGE.css.row}{width:auto;margin-inline-start:auto}`,
+        `.${C.main}>.${C.treeRow}~.${PAGE.css.status}:not([${PAGE.statusKind}="${NAV_STATUS.starting.kind}"]){order:1;flex-basis:100%;box-sizing:border-box;padding:0 4px 6px ${startOf(0, TREE.stepMaxPx) + TREE.twistiePx + TREE.twistieGapPx + TREE.seatPx + TREE.seatGapPx}px}`,
         `.${C.list}{display:flex;flex-direction:column;gap:${TREE.gapPx}px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:2px 0 0;padding:0 0 8px;list-style:none}`,
         `${rail} .${C.list}{align-items:center}`,
         `.${C.row}{${V.rowBg}:transparent;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:${TREE.rowPx}px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:var(${V.rowBg});color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
@@ -3360,7 +3365,7 @@ window.__ModuleLoader__.load({
         `@media (hover:hover){.${C.twistie}:not([${H.twistie}="${SIDEBAR.twistie.none}"]):hover{color:var(--dsw-alias-label-primary)}}`,
         `.${C.row}[${H.currentInside}] .${C.twistie}{color:var(--dsw-alias-state-business-primary)}`,
         // The icon seat: the palette tile or a bare glyph centred in it, so every name starts at one place.
-        `.${C.seat}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:8px}`,
+        `.${C.seat}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:${TREE.seatGapPx}px}`,
         `${rail} .${C.seat}{margin:0}`,
         `.${C.face}{display:inline-flex;align-items:center;justify-content:center;line-height:0}`,
         // Unread: the name in bold (the lane holds the dot), and the time when it is the row's own.
