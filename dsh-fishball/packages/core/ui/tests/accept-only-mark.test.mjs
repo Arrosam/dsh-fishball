@@ -1,8 +1,8 @@
 /**
  * Only accepting carries the mark (the owner's second ruling on the review and approval cards, 2026-12-15), black box in
  * the live deck page (./support/deck-live.mjs), from the requirements alone, for BOTH card kinds through one table:
- * A1 the accepting option (a review's 接受, an approval's 批准) puts the invisible mark (U+2060) in DSH's draft, which is
- *    what makes DSH's Send take a bare choice; the rejecting option (退回, 拒绝: needsNote, as core reads an approval)
+ * A1 the accepting option (a review's 接受, an approval's Allow once) puts the invisible mark (U+2060) in DSH's draft, which is
+ *    what makes DSH's Send take a bare choice; the rejecting option (退回, an approval's Reject: needsNote)
  *    puts NOTHING there: it shows selected, the draft stays as typed (empty: DSH's Send stays off) and a send posts nothing.
  * A2 any send whose draft lacks the mark is the rejection: typed text with nothing selected shows the rejecting option
  *    selected and posts {selected: [rejection], custom: the text}.
@@ -12,8 +12,8 @@
  * A6 Skip over the mark alone still skips at once (no confirmation).
  * A7 a pick of an option that needs a note keeps its identity across a card switch, on a question WITHOUT
  *    choiceRequired too (it carries no mark, so the mark cannot be what keeps it). Only an approval or a review carries
- *    the mark (the owner's ruling, 2026-12-15, correcting the reading that marked every question), so A7's card is an
- *    approval without choiceRequired; a plain question writes the label instead (ask-text-pick.test.mjs).
+ *    the mark (the owner's ruling, 2026-12-15, correcting the reading that marked every question), so A7's card is a
+ *    review without choiceRequired; a plain question writes the label instead (ask-text-pick.test.mjs).
  * A8 a paste whose HTML flavour alone holds the mark is taken over too: the text arrives without it (no acceptance by
  *    paste).
  * Techniques: EP (card kind), ST (type/pick/delete/send sequences), BVA (empty, whitespace, the mark alone), DT (draft ×
@@ -21,9 +21,10 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { ASKED, approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
-import { HOOK, REVIEW, WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, SEND_WAYS, UNDO, assertNoPost, gestureOn, switchTo, assertPosts, bodiesOf, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, until } from './support/deck-steps.mjs'
+import { HOOK, REVIEW, REVIEW_SOURCE, WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { QUIET_MS, SEND_WAYS, UNDO, assertNoPost, gestureOn, switchTo, assertPosts, bodiesOf, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, transferTo, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -34,12 +35,11 @@ const MARK = WORDS.mark
 const NOTE = 'FBTEST 版本号用 3.2.0'
 const visible = (draft) => draft.split(MARK).join('')
 const marks = (draft) => draft.split(MARK).length - 1
-/** An approval question as core serves it (question-shape.js reads its rejecting option as needsNote). */
-const approvalCard = () => qCard([single('q', 'FBTEST-AM deploy?', [{ label: '批准', approve: true }, { label: '拒绝', needsNote: true }], { choiceRequired: true })])
+const APPROVAL = 'approval'
 /** [row, the card, its accepting label, its rejecting label]. */
 const KINDS = Object.freeze([
   ['review', () => reviewCard('fbtest-am-review', 'FBTEST-AM review'), REVIEW.option.final, REVIEW.option.sendBack],
-  ['approval', approvalCard, '批准', '拒绝'],
+  [APPROVAL, () => approvalCard(), ASKED.allow, ASKED.reject],
 ])
 const nextCard = () => qCard([free('q', 'FBTEST-AM next?')])
 async function openCard(t, make) {
@@ -60,7 +60,8 @@ for (const [kind, make, ACCEPT, REJECT] of KINDS) {
   deckCase('AM-ST-01', kind + ': rejection alone', 'A1: a ' + kind + ' card; ' + REJECT + ' clicked on an empty draft → selected, NO mark (the draft stays empty, so DSH\'s Send has nothing to take), the "needs text" line; Enter → nothing posted', async (t) => {
     const { d } = await openCard(t, make)
     const s = await select(d, REJECT)
-    assert.deepEqual([s.draft, pickedLabels(s), s.deck.front.noteNeeded], ['', [REJECT], [WORDS.noteNeeded.zh(REJECT)]])
+    assert.deepEqual([s.draft, pickedLabels(s), s.deck.front.noteNeeded.length], ['', [REJECT], 1])
+    if (kind !== APPROVAL) assert.deepEqual(s.deck.front.noteNeeded, [WORDS.noteNeeded.zh(REJECT)])
     await d.enter()
     await assertNoPost(d, REJECT + ' alone')
   })
@@ -117,7 +118,8 @@ for (const [kind, make, ACCEPT, REJECT] of KINDS) {
     await assertPosts(d, [answerBody(card, q, [REJECT], NOTE)], 'now a rejection')
   })
 
-  deckCase('AM-ST-07', kind + ': the mark undone', 'A4: a ' + kind + ' card (history kept); ' + ACCEPT + ' clicked (one mark), then undo → the mark gone, nothing selected, Enter posts nothing', async (t) => {
+  // An approval's mark goes in with the whole draft, not as an undo step of its own; its undo rows: APPR-C6-ST-03 / -04.
+  if (kind !== APPROVAL) deckCase('AM-ST-07', kind + ': the mark undone', 'A4: a ' + kind + ' card (history kept); ' + ACCEPT + ' clicked (one mark), then undo → the mark gone, nothing selected, Enter posts nothing', async (t) => {
     const card = make()
     const d = await opened(t, deckFrame([card, nextCard()]), { lang: 'zh', history: true })
     const s0 = await select(d, ACCEPT)
@@ -144,7 +146,7 @@ for (const [kind, make, ACCEPT, REJECT] of KINDS) {
 
   deckCase('AM-EP-01', kind + ': paste holding the mark', 'A5: a ' + kind + ' card, nothing selected, the draft empty; a text holding the mark pasted → it arrives without the mark, ' + REJECT + ' shows selected (no acceptance by paste); Enter → {selected: [' + REJECT + '], custom: the pasted text}', async (t) => {
     const { card, d, q } = await openCard(t, make)
-    const taken = await d.run('(' + PASTE + ')(' + JSON.stringify(MARK + 'FBTEST pasted' + MARK) + ')')
+    const taken = await transferTo(d, 'paste', { 'text/plain': MARK + 'FBTEST pasted' + MARK })
     assert.equal(taken, true, 'the marked paste was taken over')
     const s = await until(d, (x) => x.draft === 'FBTEST pasted' && pickedLabels(x).length === 1)
     assert.deepEqual([marks(s.draft), pickedLabels(s)], [0, [REJECT]])
@@ -176,8 +178,8 @@ for (const [kind, make, ACCEPT, REJECT] of KINDS) {
   })
 }
 
-deckCase('AM-ST-08', 'a needs-note pick survives a card switch', 'A7: an approval single-choice card without choiceRequired, options FBTEST Yes (approve) and FBTEST No (needsNote); FBTEST No clicked and "VFY why" typed; another card brought to the front and this one back → FBTEST No still selected, the text back; Enter → ONE POST {selected: [FBTEST No], custom: "VFY why"}, never the note alone', async (t) => {
-  const card = qCard([single('q', 'FBTEST-AM ship it?', [{ label: 'FBTEST Yes', approve: true }, { label: 'FBTEST No', needsNote: true }])])
+deckCase('AM-ST-08', 'a needs-note pick survives a card switch', 'A7: a review\'s single-choice card without choiceRequired, options FBTEST Yes and FBTEST No (needsNote); FBTEST No clicked and "VFY why" typed; another card brought to the front and this one back → FBTEST No still selected, the text back; Enter → ONE POST {selected: [FBTEST No], custom: "VFY why"}, never the note alone', async (t) => {
+  const card = projectedCard([single('q', 'FBTEST-AM ship it?', ['FBTEST Yes', { label: 'FBTEST No', needsNote: true }])], REVIEW_SOURCE)
   const other = nextCard()
   const d = await opened(t, deckFrame([card, other]))
   const s0 = await select(d, 'FBTEST No')
@@ -196,7 +198,7 @@ for (const [kind, make, , REJECT] of KINDS) {
   for (const [row, flavours] of [['HTML only', { 'text/html': '<p>' + MARK + 'FBTEST html</p>' }], ['plain clean, HTML marked', { 'text/plain': 'FBTEST html', 'text/html': '<b>FBTEST' + MARK + ' html</b>' }]]) {
     deckCase('AM-EP-03', kind + ': paste, ' + row, 'A8: a ' + kind + ' card, nothing selected, the draft empty; a paste whose ' + row + ' flavour holds the mark → taken over: "FBTEST html" arrives without the mark, ' + REJECT + ' shows selected; Enter → {selected: [' + REJECT + '], custom: "FBTEST html"}', async (t) => {
       const { card, d, q } = await openCard(t, make)
-      assert.equal(await d.run('(' + PASTE_FLAVOURS + ')(' + JSON.stringify(flavours) + ')'), true, 'the marked paste was taken over')
+      assert.equal(await transferTo(d, 'paste', flavours), true, 'the marked paste was taken over')
       const s = await until(d, (x) => x.draft === 'FBTEST html' && pickedLabels(x).length === 1)
       assert.deepEqual([s.draft, marks(s.draft), pickedLabels(s)], ['FBTEST html', 0, [REJECT]])
       await confirmBy(d, () => d.enter())
@@ -205,23 +207,3 @@ for (const [kind, make, , REJECT] of KINDS) {
     })
   }
 }
-
-/** Page-side: dispatch a paste carrying 'flavours' ({type: data}) on DSH's editor; answers whether it was default-prevented. */
-const PASTE_FLAVOURS = String(function pasteFlavours(flavours) {
-  const editor = document.querySelector('[data-composer-input]')
-  const data = new DataTransfer()
-  for (const [type, value] of Object.entries(flavours)) data.setData(type, value)
-  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
-  editor.dispatchEvent(event)
-  return event.defaultPrevented
-})
-
-/** Page-side: dispatch a paste of 'text' (text/plain) on DSH's editor; answers whether it was default-prevented. */
-const PASTE = String(function paste(text) {
-  const editor = document.querySelector('[data-composer-input]')
-  const data = new DataTransfer()
-  data.setData('text/plain', text)
-  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
-  editor.dispatchEvent(event)
-  return event.defaultPrevented
-})

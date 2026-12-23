@@ -18,8 +18,6 @@ export const WORDS = Object.freeze({
   openLabel: Object.freeze({ en: 'Open the questions', zh: '打开问题' }),
   tag: Object.freeze({ question: 'Question', approval: 'Approval', review: 'Review' }),
   reviewTag: Object.freeze({ en: 'Review', zh: '复核' }),
-  highRisk: 'High risk',
-  approves: 'Approves the high-risk action',
   /** "Sent N answers · waiting for Fishball" (a prefix: the count's noun may be singular for 1). */
   sent: (n) => 'Sent ' + n + ' answer',
   sentTail: 'waiting for Fishball',

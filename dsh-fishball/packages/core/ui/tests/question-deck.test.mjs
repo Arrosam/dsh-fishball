@@ -36,6 +36,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { FACE_WORDS, approvalCard } from './support/approval-card.mjs'
 import { removedPermissionCard } from './support/ask-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, LIST_SEPARATOR, MANAGER, MAX_SHEET_PX, OLD_MAX_SHEET_PX, OTHER, REVIEW, STORE, WORDS, answerBody, contributedRow, deckFrame, entryKey, free, freeCards, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
@@ -193,19 +194,18 @@ deckCase('DECK-ENTRY-ST-01', 'arrival order', 'R2/R8: entries follow askedAt (wh
 })
 
 /**
- * R8 kinds (DT): source × an approve:true option → tag, the High risk chip, the Task review chip. A review is
- * a card of source 'fishball-taskboard:review'; any other projected or own card is Approval with an
- * approve:true option, else Question.
+ * R8 kinds (DT): source × core's approval request → tag, the "Approval needed" chip, the Task review chip. A review is a
+ * card of source 'fishball-taskboard:review'; a card with core's `approval` is Approval (approval-card-face.test.mjs has its
+ * face); any other projected or own card is a Question.
  */
 const KINDS = Object.freeze([
-  ['own, approve option', () => qCard([single('q', 'FBTEST-K deploy to prod?', ['Hold', { label: 'Deploy', approve: true }])]), 'approval'],
+  ['core\'s approval', () => approvalCard(), 'approval'],
   ['own, options without approve', () => qCard([single('q', 'FBTEST-K which mirror?', ['North', 'South'])]), 'question'],
   ['own, free text', () => qCard([free('q', 'FBTEST-K any notes?')]), 'question'],
   ['review source', () => reviewCard('fbtest-kind-review', 'FBTEST-K review'), 'review'],
-  ['other projected source, approve option', () => projectedCard([single('q', 'FBTEST-K projected approve?', ['No', { label: 'Yes', approve: true }])], 'fishball-taskboard:feedback'), 'approval'],
   ['other projected source, no approve', () => projectedCard([single('q', 'FBTEST-K projected plain?', ['Fine', 'Not fine'])], 'fishball-taskboard:feedback'), 'question'],
 ])
-deckCase('DECK-ENTRY-DT-01', 'kinds', 'R8: ' + KINDS.map(([row, , kind]) => row + ' → ' + kind).join('; ') + '; Approval shows the High risk chip and "Approves the high-risk action" on the approve option only; only a review shows the Task review chip', async (t) => {
+deckCase('DECK-ENTRY-DT-01', 'kinds', 'R8: ' + KINDS.map(([row, , kind]) => row + ' → ' + kind).join('; ') + '; only an approval shows the "Approval needed" chip; only a review shows the Task review chip', async (t) => {
   const cards = KINDS.map(([, make]) => make())
   const d = await opened(t, deckFrame(cards))
   for (const [i, [row, , kind]] of KINDS.entries()) {
@@ -213,8 +213,7 @@ deckCase('DECK-ENTRY-DT-01', 'kinds', 'R8: ' + KINDS.map(([row, , kind]) => row 
     const tag = { approval: WORDS.tag.approval, question: WORDS.tag.question, review: WORDS.tag.review }[kind]
     assert.equal(front.tag, tag, row)
     assert.equal(front.text.includes(WORDS.taskReview.en), kind === 'review', row + ': the Task review chip: ' + front.text)
-    assert.equal(front.text.includes(WORDS.highRisk), kind === 'approval', row + ': the High risk chip: ' + front.text)
-    if (kind === 'approval') assert.deepEqual(front.options.map((o) => o.text.includes(WORDS.approves)), cards[i].questions[0].options.map((o) => o.approve === true), row)
+    assert.equal(front.text.includes(FACE_WORDS.en.chip), kind === 'approval', row + ': the Approval needed chip: ' + front.text)
   }
 })
 
@@ -1409,22 +1408,22 @@ deckCase('DECK-HIT-ST-03', 'tab to body keeps the lift', 'R6: from a back card\'
 
 
 // ============================================================================ R1 no answer field on the card
-/** EP of the card kinds: [row, make, whether Skip shows (only on a card that does not require an answer)]. */
+/** EP of the card kinds: [row, make, whether Skip shows (only on a card that does not require an answer), whether the question's sentence shows (not on an approval: the system names it)]. */
 const FIELDLESS = Object.freeze([
   ['a free-text question', () => qCard([free('q', 'FBTEST-R1 notes?')]), true],
   ['a single-choice question', () => qCard([single('q', 'FBTEST-R1 which?', ['North', 'South'])]), true],
   ['a multi-choice question', () => qCard([multi('q', 'FBTEST-R1 checks?', ['Lint', 'Docs'])]), true],
-  ['an approval card', () => qCard([single('q', 'FBTEST-R1 deploy?', ['Hold', { label: 'Deploy', approve: true }])]), true],
+  ['an approval card', () => approvalCard(), true, false],
   ['a task review (requiresAnswer)', () => reviewCard('fbtest-r1-review', 'FBTEST-R1 review'), false],
 ])
 for (const lang of ['en', 'zh']) {
-  for (const [row, make, skip] of FIELDLESS) {
-    deckCase('DECK-FIELD-EP-01', row + ' ' + lang, 'R1 (' + lang + '): ' + row + ' in front → the card shows its question and options' + (skip ? ' and Skip' : ', no Skip') + ', and no text field, no send arrow, no second input; the hooks data-fishball-deck-composer / -send appear nowhere in the deck; DSH\'s composer stays editable, its send button enabled', async (t) => {
+  for (const [row, make, skip, asks = true] of FIELDLESS) {
+    deckCase('DECK-FIELD-EP-01', row + ' ' + lang, 'R1 (' + lang + '): ' + row + ' in front → the card shows its ' + (asks ? 'question and ' : '') + 'options' + (skip ? ' and Skip' : ', no Skip') + ', and no text field, no send arrow, no second input; the hooks data-fishball-deck-composer / -send appear nowhere in the deck; DSH\'s composer stays editable, its send button enabled', async (t) => {
       const card = make()
       const d = await opened(t, deckFrame([card, qCard([free('q', 'FBTEST-R1 other?')])]), { lang })
       const s = await d.state()
       assert.equal(s.deck.front.key, entryKey(card), 'precondition: the card in front')
-      assert.equal(s.deck.front.question, card.questions[0].question)
+      assert.equal(s.deck.front.text.includes(card.questions[0].question), asks, 'the question\'s sentence: ' + s.deck.front.text)
       assert.deepEqual(s.deck.front.options.map((o) => o.label), (card.questions[0].options ?? []).map((o) => o.label))
       assert.equal(s.deck.front.skip !== null, skip, 'Skip ' + (skip ? 'shows' : 'is absent') + ': ' + show(s.deck.front.skip))
       assert.equal(s.deck.front.fields, 0, 'no text field on the card')

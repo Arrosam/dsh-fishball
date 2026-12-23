@@ -28,6 +28,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, entryKey, free, qCard, wireAnswer } from './support/deck-cards.mjs'
 import { QUIET_MS, confirmBy, deckCase, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
@@ -290,12 +291,12 @@ deckCase('PS1-CHIP-LANG-ST-01', 'en → zh → en', 'PS1-WORKER U2/U3: a named P
 // Project's own session does; its task chip reads only "Task", and no id shows anywhere on it.
 const DEFAULT = entry('p_default', null, { name: 'Default Project', icon: 'book', status: null })
 const TASK_WORD = Object.freeze({ en: 'Task', zh: '任务' })
-const taskCard = (key, project, question = free('q1', 'FBTEST-PS1CHIP ' + key + ' task question?')) =>
-  qCard([question], { cardId: 'fbtest-ps1chip-task-' + key, askedAt: AT + 900 * 60_000, sessionId: 'fbtest-ps1chip-task-session-' + key, taskId: 'T-PS1CHIP-' + key, projectId: project.id })
+const issuedBy = (key, project) => ({ cardId: 'fbtest-ps1chip-task-' + key, askedAt: AT + 900 * 60_000, sessionId: 'fbtest-ps1chip-task-session-' + key, taskId: 'T-PS1CHIP-' + key, projectId: project.id })
+const taskCard = (key, project) => qCard([free('q1', 'FBTEST-PS1CHIP ' + key + ' task question?')], issuedBy(key, project))
 const TASKS = Object.freeze({
   kid: taskCard('kid', ENTRY.kid), parent: taskCard('parent', ENTRY.parent), archived: taskCard('archived', ENTRY.archived), pending: taskCard('pending', ENTRY.pending),
   live: taskCard('live', ENTRY.live), ofDefault: taskCard('default', DEFAULT),
-  risk: taskCard('risk', ENTRY.kid, { id: 'q1', question: 'FBTEST-PS1CHIP allow it?', options: [{ label: 'Approve', approve: true }, { label: 'Decline' }], choiceRequired: true, request: { sessionId: 'fbtest-ps1chip-worker', requestId: 'apr_fbtest_chip' } }),
+  risk: approvalCard({ sessionId: 'fbtest-ps1chip-worker', assessment: { risk: 'high', labels: ['delete'] } }, issuedBy('risk', ENTRY.kid)),
 })
 const WITH_DEFAULT = [...Object.values(ENTRY), DEFAULT]
 /** Every word the front card shows or names itself by (text, title, aria-label). */

@@ -46,6 +46,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard, changedCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, OTHER, WORDS, answerBody, deckFrame, entryKey, freeCards, qCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertDraft, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, frontKey, openedWith, show, skipWithText, sleep, until, untilValue } from './support/deck-steps.mjs'
@@ -527,21 +528,17 @@ deckCase('SEND-GUARD-STALE-ST-01', 'stale → fresh', 'R3-H2 (ST): the stream st
  * serialization held; a live frame refreshes A with the same card and question ids; then the serialization resolves.
  */
 const M1 = Object.freeze({
-  request: Object.freeze({ sessionId: 'fbtest-m1-session', requestId: 'apr_' + '1'.repeat(32) }),
-  other: Object.freeze({ sessionId: 'fbtest-m1-session', requestId: 'apr_' + '2'.repeat(32) }),
   /** A legacy field a provider might still send: card answers have no length cap, so it is display-only. */
   maxLength: 100,
 })
 const opt = (label, extra = {}) => ({ label, ...extra })
-/** A's question 'q' and card fields as filed, then refreshed: [row, the question as filed, the refresh (card → card)]. */
+/** A's question 'q' and card fields as filed, then refreshed: [row, A when it is not the plain card, the refresh (card → card)]. */
 const withQ = (card, change) => ({ ...card, questions: [change(card.questions[0])] })
 const RELEVANT = Object.freeze([
-  ['an option relabelled', {}, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT), opt(DOCS + ' v2')] }))],
-  ['an option added', {}, (A) => withQ(A, (q) => ({ ...q, options: [...q.options, opt('FBTEST-M1 Extra')] }))],
-  ['the approve flag set on the picked option', { request: M1.request }, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT, { approve: true }), opt(DOCS)] }))],
-  ['the approve flag moved to the other option', { approveOn: LINT, request: M1.request }, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT), opt(DOCS, { approve: true })] }))],
-  ['multi_select turned on', {}, (A) => withQ(A, (q) => ({ ...q, multi_select: true }))],
-  ['the approve request changed', { approveOn: LINT, request: M1.request }, (A) => withQ(A, (q) => ({ ...q, request: M1.other }))],
+  ['an option relabelled', undefined, (A) => withQ(A, (q) => ({ ...q, options: [opt(LINT), opt(DOCS + ' v2')] }))],
+  ['an option added', undefined, (A) => withQ(A, (q) => ({ ...q, options: [...q.options, opt('FBTEST-M1 Extra')] }))],
+  ['multi_select turned on', undefined, (A) => withQ(A, (q) => ({ ...q, multi_select: true }))],
+  ['an approval\'s call changed', approvalCard, (A) => changedCard(A, { workdir: '/fbtest/m1' })],
 ])
 const LEAVES = Object.freeze([
   ['the card\'s session changed', (A) => ({ ...A, sessionId: OTHER })],
@@ -555,10 +552,10 @@ const DISPLAY = Object.freeze([
   ['the card\'s context', (A) => ({ ...A, context: 'FBTEST-M1 context' })],
   ['a legacy maxLength field set (answers have no length cap)', (A) => withQ(A, (q) => ({ ...q, maxLength: M1.maxLength }))],
 ])
-/** A filed with 'extra' ({approveOn, request}); answered by Enter with "Lint" and the image, serialization held. */
-async function serializingA(t, { approveOn, request } = {}) {
-  const options = NM1.labels.map((l) => opt(l, l === approveOn ? { approve: true } : {}))
-  const A = qCard([single('q', 'FBTEST-M1 which?', options, { ...(request ? { request } : {}) })])
+const plainA = () => qCard([single('q', 'FBTEST-M1 which?', NM1.labels.map((l) => opt(l)))])
+/** A made by `make`; answered by Enter with "Lint" (on an approval: its rejection) and the image, serialization held. */
+async function serializingA(t, make = plainA) {
+  const A = make()
   const [B] = freeCards(1, 'FBTEST-M1 next')
   const d = await opened(t, deckFrame([A, B]))
   await d.setAttachmentParts({ [NM1.att.id]: NM1.att.part })
@@ -576,9 +573,9 @@ async function refreshedWhileSerializing(d, A, B, change) {
   await d.settleSerialize(true)
   await sleep(QUIET_MS)
 }
-for (const [row, extra, change] of RELEVANT) {
+for (const [row, make, change] of RELEVANT) {
   deckCase('SEND-GUARD-M1-DT-01', row, 'R3-M1: A answered by Enter with "Lint" and an image, serialization held; a frame refreshes A (same ids) with ' + row + '; serialized → nothing posted, A stays in front, the draft and the image kept', async (t) => {
-    const { d, A, B } = await serializingA(t, extra)
+    const { d, A, B } = await serializingA(t, make)
     await refreshedWhileSerializing(d, A, B, change)
     assert.deepEqual(await bodiesOf(d), [], row + ': nothing posted')
     assert.equal(await frontKey(d), entryKey(A), row + ': A stays in front')

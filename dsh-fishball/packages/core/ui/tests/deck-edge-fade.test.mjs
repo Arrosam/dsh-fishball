@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard, field } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { deckFrame, entryKey, projectedCard, qCard, REVIEW_SOURCE, single } from './support/deck-cards.mjs'
 import { deckCase, frontKey, openedWith, show, sleep, switchTo } from './support/deck-steps.mjs'
@@ -27,7 +28,8 @@ const KINDS = Object.freeze([
   ['question', () => qCard([long('ask', 'FBTEST-FADE question?', ['Yes', 'No'])], { context: longWords('ask') })],
   ['notice', () => qCard([long('notice', 'FBTEST-FADE notice.', [], { notice: true })], { context: longWords('notice') })],
   ['review', () => projectedCard([long('review', 'FBTEST-FADE review?', ['Approve', 'Changes'])], REVIEW_SOURCE, { context: longWords('review') })],
-  ['approval', () => qCard([long('approval', 'FBTEST-FADE approve?', [{ label: 'Allow', approve: true }, 'Deny'])], { context: longWords('approval') })],
+  // Many short fields: an approval has no context or detail, and one long field would show collapsed.
+  ['approval', () => approvalCard({ assessment: { fields: Array.from({ length: 40 }, (_x, i) => field('fbtest-' + i, 'FBTEST-FADE value ' + i)) } })],
 ])
 
 /** Page-side: scroll the front card's area to 'to' (a number, or 'end'), then nothing; answers the area's numbers. */
