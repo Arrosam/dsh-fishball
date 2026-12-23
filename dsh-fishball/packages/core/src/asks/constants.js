@@ -64,7 +64,7 @@ export const APPROVAL_CARD = Object.freeze({
     [UNAVAILABLE.unsupported]: 'That DSH\'s connector cannot say what the request does (it needs an update). Reject it, or release the session so its own DSH asks the owner.',
     [UNAVAILABLE.asked]: 'This request already has an open card, or the owner rejected it.',
   }),
-  /** Shown once in main's deck where cards of an earlier build are stored (docs/design/approval-card, 6). */
+  /** Shown once in main's deck where cards of an earlier build are stored (DESIGN §42.11). */
   upgrade: Object.freeze({ cardId: 'question-approvals-upgrade', question: '旧批准与自动放行规则已停用\nPrevious approvals and automatic rules are disabled' }),
 })
 

@@ -12,7 +12,7 @@ import { CLOSED_STATUSES, isClosed, STATUS, TASK_KIND } from './constants/status
 import { CODE, canonicalProjectCode } from './constants/transitions.js'
 import { checkOwnWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, projectForScope, readArgs, reportTask, taskInScope, updateTask } from './board.js'
-import { isManagerStopped, isStopped } from './wake.js'
+import { isStopped } from './wake.js'
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'

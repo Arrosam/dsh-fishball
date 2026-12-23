@@ -286,8 +286,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   const agentTargets = new WeakMap()
   /** member seq → the REASON its claim ended with, read by its source view's settle. */
   const reasons = new Map()
-  /** The members among them whose turn ended in an error: their source must not send them again. */
-  const failed = new Set()
   /** origin → registered view (`present`, `restored`). */
   const views = new Map()
   const followed = new WeakSet()
@@ -415,9 +413,9 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   /** Settles members of `messageId` unadmitted (`outcome`, default dismissed), each source view told `reason`. */
   function dismiss(lane, messageId, seqs, reason, outcome = OUTCOME.dismissed, ordinary = [], turnFailed = false) {
-    for (const seq of seqs) { reasons.set(seq, reason); if (turnFailed) failed.add(seq) }
-    const forget = () => { for (const seq of seqs) { reasons.delete(seq); failed.delete(seq) } }
-    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary)).then(forget, forget)
+    for (const seq of seqs) reasons.set(seq, reason)
+    const forget = () => { for (const seq of seqs) reasons.delete(seq) }
+    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary, undefined, turnFailed)).then(forget, forget)
     postLane(lane)
   }
 
@@ -1289,7 +1287,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const unregister = queue.registerSource({
         origin: view.origin,
         isCurrent: view.isCurrent,
-        settle: (record, outcome) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq), failed.has(record.seq))),
+        settle: (record, outcome, failed) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq) ?? (failed ? REASON.claimTurnEnded : undefined), failed)),
       })
       views.set(view.origin, view)
       return () => { unregister(); if (views.get(view.origin) === view) views.delete(view.origin) }

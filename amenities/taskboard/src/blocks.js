@@ -1,9 +1,8 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
-import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
-import { revisedUnit, unitOf, unitsOf, withActivity, withTask } from './tasks.js'
+import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
 import { SCRIPT_WATCH } from './constants/script-watch.js'
 import { firedWatch, isScheduledWatch, retiredWatch, watchReplied } from './watches.js'
 

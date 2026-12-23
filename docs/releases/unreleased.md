@@ -39,8 +39,10 @@ released, and update the links to this file.
   - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
     (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
     Use a scheduled watch on a connected source, or a plugin (below), or change those tasks and drop the card.
-  - **A copy of the board from before is kept** as `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak`. It and
-    the old `.fishball-taskboard-watches` folders may hold sensitive content; delete them by hand.
+  - **Copies of the board from before are kept**, with the scripts in them:
+    `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak` and, after an upgrade from 1.3.1, also
+    `storages/fishball_task_scopes_v4.pre-watch-v2-<time>.json.bak`. They and the old `.fishball-taskboard-watches` folders may
+    hold sensitive content; delete them by hand.
   - **For plugin authors:** the refusal entry `taskboard_write_watch_hook` and `WATCH_TOOL.writeWatchHook`
     (`fishball-taskboard/watch`) are gone, and so are the example script and `TASKBOARD_WATCH_STATE_DIR`. Keys starting with
     `fishball-task-wake:` are now refused by `manager.enqueueWake` and `manager.notify`.
@@ -84,8 +86,10 @@ released, and update the links to this file.
 - **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
   formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
-- Update the connector in each linked DSH too. An older one does not tell Fishball that a session runs with full access, so
-  such a session's requests are judged by their call alone.
+- **Update the connector in each linked DSH too.** Until then Fishball can only reject or release that DSH's permission
+  requests, because an older connector does not say what a request does.
+- **Before you upgrade a development or staging build, answer or skip every open approval card.** The upgrade ends such cards,
+  and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
 - A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and

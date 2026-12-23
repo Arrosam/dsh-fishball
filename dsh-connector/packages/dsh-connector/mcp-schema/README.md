@@ -743,7 +743,7 @@ connector may still send them, so a client ignores a field or a `by` it does not
 
 ## APPROVAL-CARD amendment (2026-12-23): the connector's own assessment
 
-Additive in shape, stricter in rule (the owner's approved plan, docs/design/approval-card).
+Additive in shape, stricter in rule (the owner, 2026-12-23).
 
 - **`assessment`** (`ASSESSMENT`) on a permission descriptor (event payload and `approvals_list` row) and on a
   `prompts_list` row: `{risk, labels, mode?, requestedMode?, workdir?, fields, blocked?}`. `risk` is `low`, `high` or

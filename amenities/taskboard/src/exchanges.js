@@ -134,7 +134,7 @@ export function escalateRequest(doc, task, { requestId, reason, ownerQuestion },
   if (unit.status !== STATUS.inProgress && unit.status !== STATUS.blocked) throw refusal(CODE.notAllowed, 'taskId')
   checkNoOwnerQuestion(unit)
   const block = { ...normalizeBlock(doc, task, { reason, hook: { kind: HOOK.feedback, question: ownerQuestion } }, at, newId), escalates: item.id }
-  const marked = withExchange(doc, task.id, item.id, { state: EXCHANGE_STATE.escalated, escalatedAt: at, blockId: block.id })
+  const marked = withExchange(doc, task.id, item.id, { state: EXCHANGE_STATE.escalated, blockId: block.id })
   const current = marked.tasks.find((candidate) => candidate.id === task.id)
   const target = unitOf(current, unit.id)
   const written = withTask(marked, current, revisedUnit(current, target, { status: STATUS.blocked, block }, at, unit.status !== STATUS.blocked))

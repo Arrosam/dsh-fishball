@@ -1803,6 +1803,74 @@ for (const [what, open, assertShown, sessionId] of [
   assert.deepEqual(tp.state.opens, opens, 'main is not opened')
 })
 
+// ============================================================================ a DSH page the owner opened stays (joint review, B5)
+const PANEL = 'fbtest-plugins'
+/** The owner opens a DSH page beside the conversation (Plugins), or closes it (null). */
+const ownerPanel = async (tp, id) => { tp.state.ctx.layout.selectPanel(id); await tp.ui.settle() }
+const panelOf = (tp) => tp.state.ctx.layout.panelInfo.getSnapshot().activePanelId
+/** The page keeps the owner's panel and opens nothing; once it is closed main is shown, opened once. */
+async function mainAfterPanel(tp, opens) {
+  assert.equal(panelOf(tp), PANEL, 'the panel stays open')
+  assert.deepEqual(tp.state.opens, opens, 'main is not opened behind it')
+  await ownerPanel(tp, null)
+  assertMain(tp, 'the panel was closed')
+  await ownerPanel(tp, PANEL)
+  await ownerPanel(tp, null)
+  assertMain(tp, 'another panel later')
+  assert.deepEqual(tp.state.opens, [...opens, MAIN], 'main opened once')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+}
+for (const [why, block] of Object.entries(BLOCKS)) caseTest('CUI2-SYNC-PANEL-01', why, 'the shown Project is deleted while ' + why + ' and the owner opens a DSH page: when main can be selected again the page stays and main is not opened; once the owner closes it main is shown, opened once', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  block(tp, true)
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  await ownerPanel(tp, PANEL)
+  block(tp, false)
+  await tp.ui.settle()
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  await mainAfterPanel(tp, opens)
+})
+for (const [how, records] of Object.entries(LEAVES)) caseTest('CUI2-SYNC-PANEL-02', how, 'a DSH page is open when the shown Project is ' + how + ', main selectable all the time: the page stays and main is not opened; once the owner closes it main is shown, opened once', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  await ownerPanel(tp, PANEL)
+  await tp.syncProjects(records)
+  await tp.ui.settle()
+  assert.equal(tp.target(), null, 'no Project target')
+  await mainAfterPanel(tp, opens)
+})
+caseTest('CUI2-SYNC-PANEL-03', 'the owner opens a Project instead', 'the shown Project is deleted behind an open DSH page and the owner opens another Project: that one is shown and the DSH page closed; main is not opened, nor when a DSH page is opened and closed later', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  await ownerPanel(tp, PANEL)
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  assert.equal(await tp.openProject({ projectId: GONE.beta.id, sessionId: PROJECT.b }), true, 'B opens')
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'chosen')
+  assert.equal(panelOf(tp), null, 'the DSH page is closed')
+  await ownerPanel(tp, PANEL)
+  await ownerPanel(tp, null)
+  assertProjectShown(tp, PROJECT.b, 'after another DSH page')
+  assert.deepEqual(tp.state.opens, [...opens, PROJECT.b], 'main is not opened')
+})
+caseTest('CUI2-SYNC-PANEL-04', 'an ordinary DSH page', 'a DSH page opened and closed over a shown Project, then over main: the same conversation is there again and nothing is opened', async (c) => {
+  const tp = await pageShowingA(c)
+  for (const [label, assertShown] of [['a shown Project', () => assertProjectShown(tp, PROJECT.a, 'a shown Project')], ['main', () => assertMain(tp, 'main')]]) {
+    if (label === 'main') { await tp.returnToMain(); await tp.ui.settle() }
+    assertShown()
+    const opens = [...tp.state.opens]
+    await ownerPanel(tp, PANEL)
+    assert.equal(panelOf(tp), PANEL, label + ': it stays open')
+    await ownerPanel(tp, null)
+    assertShown()
+    assert.deepEqual(tp.state.opens, opens, label + ': nothing is opened')
+  }
+})
+
 // ============================================================================ an archived Project cannot be opened (W3)
 /** What an open would change: the shown session, the panel, the approval, DSH's opens. */
 const standing = (tp, panels) => ({ current: tp.current(), ready: tp.ready(), mainView: tp.mainView(), target: tp.target(), opens: [...tp.state.opens], panels: [...panels] })

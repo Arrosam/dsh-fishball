@@ -2462,7 +2462,8 @@ window.__ModuleLoader__.load({
       /** The first selection of a newly known manager; select() itself waits for protection. */
       function selectOnce() {
         const target = manager.get()
-        if (target !== null && target !== selectedFor) select()
+        // A DSH page the owner opened meanwhile stays; main is selected once it closes.
+        if (target !== null && target !== selectedFor && !ctx.layout.panelInfo?.getSnapshot?.()?.activePanelId) select()
       }
       function watchHistory(target) {
         const next = target === null ? undefined : ctx.sessions.binding?.(target)?.eventSource
@@ -2543,7 +2544,7 @@ window.__ModuleLoader__.load({
         if (opening !== null && opening.projectId === current.projectId) opening = null
         // Main may not be selectable just now (shortcut check running, not listed): the next mark then selects it (selectOnce).
         selectedFor = null
-        select()
+        mark()
         return true
       }
       function markReady() {
@@ -2629,7 +2630,7 @@ window.__ModuleLoader__.load({
         return lookup
       }
       // A list change can be the one that first carries the manager, so it also re-marks.
-      const offPanel = ctx.layout.panelInfo?.subscribe?.(syncViewVisibility)
+      const offPanel = ctx.layout.panelInfo?.subscribe?.(() => { selectOnce(); syncViewVisibility() })
       const unsubscribers = [source.subscribe(mark), gate.subscribe(mark), mainIcon.subscribe(syncPresentation),
         ctx.sessions.list.subscribe(() => { mark(); void refresh() }), ...(typeof offPanel === 'function' ? [offPanel] : [])]
       // A listener wrapper: addEventListener would otherwise pass the Event as ensure.

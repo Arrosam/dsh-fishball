@@ -22,6 +22,9 @@
  * - Q05-4: if the original Session history contains only a same-text message from another task generation (or
  *   another target Session), no admitted settlement receipt may be generated from it and no continuation may be
  *   sent to a wrong target. The real pending record/generation alignment stays correct under Q04 rules.
+ * - Q05-5 (joint review of 2026-12-24, B3): a turn ends before it read its wake and the queue has stored that outcome, but the
+ *   source could not take it. The restart tells the source again, and as before whether the turn ended in an error (such a wake
+ *   is never sent again) or was stopped by the owner. Once the source took it, no restart tells it again.
  * - Boundaries: message id / prefix mismatch, member seq mismatch, edited content block, session header creation
  *   identity mismatch, restored pending inbox copy versus formal user/message history, and queue source
  *   projection replay.
@@ -372,8 +375,8 @@ async function openWorld(t) {
       origin: WAKE_ORIGIN.plugin,
       isCurrent: (record) => w.isCurrent ? w.isCurrent(record) : true,
       present: (record, siblings) => w.present?.(record, siblings),
-      settle: (record, outcome, reason) => {
-        const entry = { key: record.key, sessionId: record.target.sessionId ?? null, outcome, reason: reason ?? null, life: lifeId }
+      settle: (record, outcome, reason, failed) => {
+        const entry = { key: record.key, sessionId: record.target.sessionId ?? null, outcome, reason: reason ?? null, failed, life: lifeId }
         w.settleAttempts.push(entry)
         const result = w.settleBehavior?.(record, outcome, entry)
         w.settles.push(entry)
@@ -1312,4 +1315,51 @@ caseTest(ID, 'Q05-3b interrupted repair', 'resume input admitted in an open turn
   assert.deepEqual(A4.followups, [], 'later restart adds no input')
   assert.deepEqual(A4.modelRequests, [], 'later restart adds no request')
   assert.equal(countIn(historyText(A4), key), 1, 'marker stays once')
+})
+
+// ---------------------------------------------------------------------------------------------------------------
+// Q05-5: the outcome of a turn that ended before it read its wake, stored but not taken by the source
+
+const CLAIM_TURN_ENDED = 'claim-turn-ended'
+const UNREAD_END = Object.freeze({
+  error: Object.freeze({ kind: 'error', error: Object.freeze({ code: 'UNKNOWN_MODEL' }) }),
+  stop: Object.freeze({ kind: 'aborted', reason: Object.freeze({ kind: 'user' }) }),
+})
+/** The stored outcomes as a build before B3 wrote them: without the mark of a failed turn. */
+const asEarlierBuild = (w) => w.store.commit((state) => ({ state: { ...state, settled: state.settled.map(({ failed: _failed, ...entry }) => entry) }, value: undefined }))
+for (const [label, end, { taken = false, earlier = false, first, replayed }] of [
+  ['error, not taken', UNREAD_END.error, { first: true, replayed: { failed: true, reason: CLAIM_TURN_ENDED } }],
+  ['error, taken at once', UNREAD_END.error, { taken: true, first: true }],
+  ['owner\'s Stop, not taken', UNREAD_END.stop, { first: false, replayed: { failed: false } }],
+  ['error, stored by an earlier build', UNREAD_END.error, { earlier: true, first: true, replayed: { failed: false } }],
+]) caseTest(ID, 'Q05-5 ' + label, 'a turn ended (' + label + ') before it read its wake: ' + (replayed ? 'the restart tells the source once more, failed ' + replayed.failed : 'no restart tells the source again') + '; a later restart adds nothing', async (t) => {
+  const w = await openWorld(t)
+  const key = marker('q05-5')
+  if (!taken) w.settleBehavior = () => { throw new Error('fbtest: the source cannot write') }
+  const A = w.task(SESSION.a)
+  await w.recipients.enqueueForTask(TASK.a, wakeInput(key))
+  await w.clock.advanceTo(dueAfter(w))
+  await waitFor(() => A.followups.length === 1, 'precondition: wake handed')
+  const { turn } = await A.claimAndCrash(A.followups[0])
+  await A.sessionEvent(DSH.turnEnd, { turn, reason: end })
+  await A.setIdle()
+  await waitFor(() => w.settleAttempts.length === 1, 'the source is told')
+  await quiet(w)
+  assert.deepEqual(w.settleAttempts.map(({ outcome, failed }) => [outcome, failed]), [[OUTCOME.dismissed, first]], 'told at the turn end')
+  assert.equal(w.store.read().settled.length, taken ? 0 : 1, 'precondition: ' + (taken ? 'taken' : 'stored, not taken'))
+  if (earlier) await asEarlierBuild(w)
+
+  w.settleBehavior = undefined
+  await w.restart((next) => { next.task(SESSION.a, stateAfter(A)) })
+  await quiet(w)
+  const told = w.settleAttempts.slice(1)
+  assert.equal(told.length, replayed ? 1 : 0, 'told again after the restart: ' + JSON.stringify(told))
+  if (replayed) {
+    assert.deepEqual([told[0].key, told[0].outcome, told[0].failed], [key, OUTCOME.dismissed, replayed.failed])
+    if (replayed.reason) assert.equal(told[0].reason, replayed.reason)
+  }
+  assert.deepEqual(w.store.read().settled, [], 'the source has taken it')
+  await w.restart((next) => { next.task(SESSION.a, stateAfter(A)) })
+  await quiet(w)
+  assert.equal(w.settleAttempts.length, 1 + told.length, 'a later restart tells nothing')
 })

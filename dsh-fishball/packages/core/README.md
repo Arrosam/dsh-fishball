@@ -301,13 +301,12 @@ viewing deck. Nothing goes directly to a connector.
 ### Managed sessions' questions, plan reviews and permission requests
 
 They stay with Fishball (the user, 2026-11-30: only Fishball asks the user). Nothing of them is
-shown to the user here: no panel row, no Allow once / Reject card, no notice, and no hand-off at
-turn end. The connector events that carry them (and every other connector event) reach Fishball's
+shown to the user by itself: no panel row, no notice, and no hand-off at turn end. The connector events that carry them (and every other connector event) reach Fishball's
 context only; fishball-page hides their rows from the chat. Fishball answers a question with
 `question_answer` and a permission request with `approval_answer` (`allow`, `grant` or
 `reject`; there is no `escalate`) when the user's own words cover it; otherwise it asks the user
-with its own `ask_user` card, in the user's language and its own words, and answers from the
-reply. A request stays open until someone answers. The session's own card or prompt in the main
+with `ask_user` and answers from the reply: a question in the user's language and its own words, a
+permission request with the approval card core writes (next paragraph). A request stays open until someone answers. The session's own card or prompt in the main
 DSH is DSH's own UI: a question's card opens there as DSH always does, and the first answer wins;
 a permission prompt shows there only when the session leaves management or the connector stops.
 

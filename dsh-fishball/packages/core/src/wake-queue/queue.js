@@ -295,7 +295,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       // Start every member's projection synchronously: a view reads per-member context (the driver's dismissal reason)
       // during its call, and that context is dropped once `settle` resolves, before these projections finish.
       try {
-        projected.push(Promise.resolve(view.settle(member, outcomeOf(member, entry.outcome))).catch((error) => { complete = false; warn(error) }))
+        projected.push(Promise.resolve(view.settle(member, outcomeOf(member, entry.outcome), entry.failed === true)).catch((error) => { complete = false; warn(error) }))
       } catch (error) { complete = false; warn(error) }
     }
     await Promise.all(projected)
@@ -531,8 +531,9 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
        * @param {string} outcome - a `WAKE_STORE.outcome` value.
        * @param {object} [request] - admitted step `{messageId, sessionId, createdAt?}` until dispatch.
        * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
+       * @param {boolean} failed - their turn ended in an error; stored, so that a replay still tells their source not to send them again.
        */
-      async settle(messageId, outcome, seqs, dismissed = [], request) {
+      async settle(messageId, outcome, seqs, dismissed = [], request, failed = false) {
         if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
         if (!matchesTarget(target, messageId)) return null
         const continuation = request && Object.freeze({ ...request })
@@ -547,7 +548,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
           const members = state.pending.filter(owns).map((record) => returned.has(record.seq)
             ? Object.freeze({ ...record, dismissed: true }) : record)
           if (members.length === 0) return { state, value: null }
-          const settled = Object.freeze({ target, messageId, outcome, members: Object.freeze(members) })
+          const settled = Object.freeze({ target, messageId, outcome, members: Object.freeze(members), ...(failed ? { failed } : {}) })
           const next = closeOut(state, members, outcome, messageId, settled)
           // Replace only this destination’s step, on the same writer as settlement.
           if (continuation) next.awaitingRequests = [...otherRequests(state), { target, request: continuation }]
