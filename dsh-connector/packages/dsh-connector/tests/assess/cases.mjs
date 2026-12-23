@@ -113,7 +113,7 @@ export function registerAssessCases(sdk) {
   })
 
   // ---------------------------------------------------------------- A7
-  for (const [rows, blocked, title] of [[MASKED, undefined, 'not blocked'], [MASKED_ELSEWHERE, BLOCKED.hidden, 'blocked: its program is not known to take one'], [MASKED_ONLY, null, 'blocked or not is not asked']]) {
+  for (const [rows, blocked, title] of [[MASKED, undefined, 'not blocked'], [MASKED_ELSEWHERE, BLOCKED.hidden, 'blocked: no known place of a credential'], [MASKED_ONLY, null, 'blocked or not is not asked']]) {
     for (const [part, command, visible, secrets, parts] of rows) row('ASSESS-A7-MASK', part, 'the credential is masked, the rest readable; high with the credential label; ' + title, (assessCall) => {
       const a = check(assessCall, bash(command))
       assertAbsent(a, secrets)
