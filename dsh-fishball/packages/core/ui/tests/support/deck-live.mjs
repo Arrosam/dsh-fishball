@@ -506,6 +506,13 @@ async function loadDeck() {
         spec.slotBusy ? h('button', { type: 'button', 'data-fbtest-slot-busy': '', 'aria-busy': 'false', onClick: () => probe.slotClicks.push(own) }, 'fbtest slot') : null,
         h('button', { type: 'button', 'aria-label': 'fbtest send', 'aria-busy': String(shownState().phase === spec.phase.sending), 'data-sending': shownState().phase === spec.phase.sending ? '' : undefined, disabled: own && probe.sendDisabled, onClick: (e) => record.push(gestureOf('click', e)) }, '↑'))))
   probe.dockShown = () => !probe.dockHidden
+  // Which card is in front and since when (performance.now()): noted in the very task that drew it.
+  probe.front = { key: null, at: 0 }
+  const noteFront = () => {
+    const key = document.querySelector('[data-fishball-deck-front]')?.getAttribute('data-fishball-deck-card') ?? null
+    if (key !== probe.front.key) probe.front = { key, at: performance.now() }
+  }
+  new MutationObserver(noteFront).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-fishball-deck-front', 'data-fishball-deck-card'] })
   let composerRoot = null
   const dockRoot = R.createRootOf(dockSeat, renderDock)
   composerRoot = R.createRootOf(composerSeat, renderComposer)
@@ -847,6 +854,10 @@ export function deckLive() {
           if (!at) throw new Error('fbtest: nothing to click at ' + selector + ': ' + JSON.stringify(await handle.state()))
           await handle.click(at.x, at.y)
         },
+        /** How long the card in front has been there (ms). */
+        frontAge: () => run('performance.now() - deckProbe.front.at'),
+        /** Wait until the card in front has been there for `ms`. */
+        frontAged: (ms) => run('new Promise((done) => { const tick = () => (performance.now() - deckProbe.front.at >= ' + Number(ms) + ' ? done(true) : setTimeout(tick, 4)); tick() })'),
         /** Focus DSH's composer editor (this conversation's, or the other one's with `other`). */
         focusEditor: (other = false) => run('(() => { const root = ' + (other ? 'document.getElementById(' + JSON.stringify(DECK_LIVE.ids.other) + ')' : 'document.getElementById(' + JSON.stringify(DECK_LIVE.ids.composer) + ')') + '; const e = root?.querySelector(' + JSON.stringify(DECK_LIVE.composer.input) + '); e?.focus(); return !!e })()'),
         /** A trusted Enter in DSH's composer editor with `modifiers` (alt, control, meta, shift). */
