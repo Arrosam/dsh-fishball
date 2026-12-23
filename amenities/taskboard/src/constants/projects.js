@@ -89,6 +89,10 @@ export const PROJECT = Object.freeze({
   icons: PROJECT_ICONS,
   defaultIcon: 'folder',
   separator: '/',
+  /** How deep Projects nest (owner, 2026-12-24): Default Project is level `rootDepth`, and Home's Projects are its children. */
+  rootDepth: 1,
+  maxDepth: 4,
+  depthHint: 'Projects nest at most 4 levels deep, Default Project included. Choose a higher parent.',
   /** Why a new name is refused when its reader cannot see it. */
   nameHint: Object.freeze({
     blank: 'The name shows nothing.',

@@ -179,6 +179,13 @@ export const CREATE_ARGS = ARGS[PROJECT.action.create]
 /** The refusal of a create by anyone but main, with what the session does instead. */
 export const createMainOnly = () => refusal(CODE.projectCreateMainOnly, undefined, undefined, { hint: PROJECT.createHint })
 
+/** Refuses a new Project under `parent` (null: Home) deeper than PROJECT.maxDepth. Archived ancestors count: they are still there. */
+function checkDepth(doc, parent) {
+  let attemptedDepth = PROJECT.rootDepth + 1
+  for (let id = parent; id !== null && id !== PROJECT.defaultId; id = projectById(doc, id, PROJECT.parentField).parent_project_id) attemptedDepth += 1
+  if (attemptedDepth > PROJECT.maxDepth) throw refusal(CODE.projectDepthLimit, PROJECT.parentField, undefined, { maxDepth: PROJECT.maxDepth, attemptedDepth, hint: PROJECT.depthHint })
+}
+
 /**
  * Create one Project record atomically with its reserved Project Session id, immutable brief and single
  * handoff record. `options.reserve` is core's pure reserve called only after forest/icon/brief validation
@@ -188,7 +195,8 @@ export function createProject(doc, args, newId, options = {}) {
   const { at = Date.now(), ownerWords = [], attachments, requestId: givenRequestId, reserve, sessionId: givenSessionId } = options
   const name = newName(projectName(args.name, 'name'))
   const parent = args.parent_project_id ?? null
-  if (parent !== null) projectById(doc, parent, 'parent_project_id')
+  if (parent !== null) projectById(doc, parent, PROJECT.parentField)
+  checkDepth(doc, parent)
   if (takenUnder(doc, parent, name)) throw refusal(CODE.projectNameTaken, 'name')
   const icon = args.icon === undefined ? PROJECT.defaultIcon : projectIconId(args.icon, 'icon')
   const id = newId(ID.project)
