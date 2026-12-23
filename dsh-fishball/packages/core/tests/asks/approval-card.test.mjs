@@ -104,7 +104,7 @@ const BAD_REASONS = Object.freeze([
   ['over as given, ' + (max / 2 + 1) + ' after NFC', SHRINKS.repeat(max / 2 + 1)], ['over only after NFC', GROWS.repeat(max / 2 + 1)],
   ...['\ud83d', '\ude00', '\ude00\ud83d', 'a\ud800'].map((text) => ['lone surrogate ' + json(text), 'ok' + text]),
   ...[0x00, 0x08, 0x0b, 0x0c, 0x0e, 0x1b, 0x1f, 0x7f, 0x80, 0x85, 0x9f].map((code) => ['control ' + hex(code), 'a' + chr(code) + 'b']),
-  ...[0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff].map((code) => ['format ' + hex(code), 'a' + chr(code) + 'b']),
+  ...[0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2060, 0x2061, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff, 0x061c].map((code) => ['format ' + hex(code), 'a' + chr(code) + 'b']),
   ['only a word joiner', MARK], ['a byte order mark in front', '\ufeffok'], ['a zero-width space at the end', 'ok\u200b'],
 ])
 row('AC-REASON-BVA', 'refused', 'B2: ' + BAD_REASONS.map(([label]) => label).join('; ') + ' → each throws, no card, no request read, the text not repeated; the same world then files a good reason', async (t) => {
@@ -194,6 +194,20 @@ row('AC-DUP-DT', 'rejected', 'B5/B8: a card for a request the owner rejected →
   await w.refusedFile(form(), 'rejected, restarted')
   assert.ok(await w.approve(REF.other))
 })
+row('AC-DUP-DT', 'offered anew', 'B5/B6: the old card is request-changed → a card for the newer offer files beside it, once', async (t) => {
+  const w = await approvalWorld(t)
+  const old = await w.approve()
+  w.port.gone(REF.offer, CARD.gone.changed)
+  // The stand-in keys its reasons by request; the newer offer is live, so only the old card's own offer is changed.
+  const { stateOf, check } = w.port.approvals
+  const newer = REF.offer.replace(/1$/, '2')
+  Object.assign(w.port.approvals, { stateOf: (approval) => (approval.offerId === newer ? undefined : stateOf(approval)), check: async (approval, issuer) => (approval.offerId === newer ? undefined : check(approval, issuer)) })
+  w.port.requests.set(newer, requestOf(newer))
+  const next = await w.approve(newer)
+  assert.deepEqual([w.card(old).approval.unavailable, Object.hasOwn(w.card(next).approval, 'unavailable')], [CARD.gone.changed, false])
+  await w.refusedFile(form(newer), 'the newer offer again')
+  assert.deepEqual(await w.submit([cardOf(next, allowed())]).then(({ ok }) => ok), true)
+})
 row('AC-DUP-DT', 'skipped', 'B5: a card the owner skipped does not block a new one, held or delivered', async (t) => {
   const w = await approvalWorld(t)
   await w.send([cardOf(await w.approve(), picked([]))])
@@ -228,12 +242,14 @@ row('AC-STATE-EP', 'each reason', 'B6: a live request\'s card has no `unavailabl
 })
 
 // ============================================================================ B7 what an answer is (DT)
+/** Texts of nothing but invisible characters: alone, several, and among spaces. */
+const INVISIBLE = Object.freeze(['\u200b', '\u200c\u200d', '\ufeff', '\u202e', '\u2066\u2069', '\u061c', '\u00ad', ' \u200b\n' + MARK + '\u200e '])
 /** [row, answer, code]: every answer that must neither allow nor reject. */
 const NO_ANSWER = Object.freeze([
   ...[undefined, false, 1, 'true', {}].map((clicked) => ['Allow once with clicked ' + json(clicked ?? null), picked([CARD.allow], undefined, clicked)]),
   ['Allow once unclicked with a mark', picked([CARD.allow], MARK)], ['Allow once unclicked with text', picked([CARD.allow], NOTE)],
   ...['Allow once', 'allow', MARK + 'Allow once', 'Allow' + MARK + ' once', '\u200bAllow once', NOTE].flatMap((text) => [['text ' + json(text), picked([], text)], ['clicked text ' + json(text), picked([], text, true)]]),
-  ['Reject without text', rejected()], ...['', '  \n', MARK, ' ' + MARK + ' '].map((text) => ['Reject with ' + json(text), rejected(text)]),
+  ['Reject without text', rejected()], ...['', '  \n', MARK, ' ' + MARK + ' ', ...INVISIBLE].map((text) => ['Reject with ' + json(text), rejected(text)]),
   ['both options', picked([CARD.allow, CARD.reject], NOTE, true)], ['the option twice', picked([CARD.allow, CARD.allow], undefined, true)],
   ...['allow once', 'Allow once ', MARK + 'Allow once', 'Approve', 'Allow'].map((label) => ['the label ' + json(label), picked([label], undefined, true)]),
 ])
@@ -244,6 +260,12 @@ row('AC-ANSWER-DT', 'refused', 'B7: ' + NO_ANSWER.length + ' answers that are ne
   assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false)
   assert.deepEqual(w.port.rejects, [])
   assert.deepEqual(await w.submit([cardOf(cardId, allowed())]), CARD.accepted)
+})
+row('AC-ANSWER-DT', 'reject, a visible character among invisible ones', 'B7: "Reject" with one visible character beside invisible ones → taken and sent', async (t) => {
+  const w = await approvalWorld(t)
+  const cardId = await w.approve()
+  assert.deepEqual(await w.submit([cardOf(cardId, rejected('\u200bx' + MARK))]), CARD.accepted)
+  assert.equal(w.port.rejects.length, 1)
 })
 row('AC-ANSWER-DT', 'another version', 'B7: a clicked allow at a version that is not the listed one → expired, no approval', async (t) => {
   const w = await approvalWorld(t)
@@ -333,13 +355,14 @@ for (const [label, rejecting] of [['answers a refusal', async () => ({ ok: false
     await w.restart()
   }
 })
-for (const reason of [undefined, CARD.gone.ended]) row('AC-REJECT-ST', 'given back undelivered, the request ' + (reason ?? 'live'), 'B8: DSH gives the reject back undelivered → the card is shown again and takes a reject, never an allow; the reject then reaches the issuer', async (t) => {
+for (const reason of [undefined, CARD.gone.ended]) row('AC-REJECT-ST', 'given back undelivered, the request ' + (reason ?? 'live'), 'B8: DSH gives the reject back undelivered → the card is shown again without `unavailable` and takes a reject, never an allow; the reject then reaches the issuer', async (t) => {
   const w = await approvalWorld(t)
   const cardId = await w.approve()
   const message = await w.send([cardOf(cardId, rejected(WHY))], { admit: false })
   if (reason) w.port.gone(REF.offer, reason)
   await w.agent.discard(message)
   assert.ok(await until(() => w.card(cardId), WAIT.settleMs, WAIT.pollMs), 'shown again')
+  assert.equal(Object.hasOwn(w.card(cardId).approval, 'unavailable'), false, json(w.card(cardId).approval))
   await w.refusedSend(cardId, allowed(), {}, 'an allow after a reject')
   const again = await w.send([cardOf(cardId, rejected(NOTE))])
   assert.ok(json(again.content).includes(NOTE))

@@ -189,8 +189,9 @@ test('AC-SYS-GONE-ST the worker moves to another task → request-moved, neither
 const AT_SEND = Object.freeze([
   ['ended without an event', ASSESSED.high, (r) => w.fake.live.end(r.requestId), [CARD.gone.ended], false],
   ['offered anew without an event', ASSESSED.high, (r) => { w.fake.live.rows.get(r.requestId).row.offerId = r.requestId + '.r2' }, [CARD.gone.changed], false],
-  ['assessed differently', ASSESSED.low, (r) => { w.fake.live.rows.get(r.requestId).row.assessment = structuredClone(ASSESSED.high) }, KNOWN, undefined],
-  ['the same risk, another command', ASSESSED.high, (r) => { w.fake.live.rows.get(r.requestId).row.assessment.fields[0].parts[0].text = 'rm -rf /' }, KNOWN, undefined],
+  ['assessed differently', ASSESSED.low, (r) => { w.fake.live.rows.get(r.requestId).row.assessment = structuredClone(ASSESSED.high) }, KNOWN, true],
+  ['the same risk, another command', ASSESSED.high, (r) => { w.fake.live.rows.get(r.requestId).row.assessment.fields[0].parts[0].text = 'rm -rf /' }, KNOWN, true],
+  ['its content blocked since', ASSESSED.high, (r) => { w.fake.live.rows.get(r.requestId).row.assessment = structuredClone(ASSESSED.hidden) }, KNOWN, true],
   ['the list cannot be read', ASSESSED.high, () => { w.fake.live.broken = true }, [CARD.gone.unreadable], undefined],
   ['its content hidden', ASSESSED.hidden, () => {}, [CARD.blocked.hidden], true], ['its content incomplete', ASSESSED.incomplete, () => {}, [CARD.blocked.incomplete], true],
 ])
@@ -207,18 +208,30 @@ for (const [label, assessment, happen, reasons, rejectTaken] of AT_SEND) test('A
   if (rejectTaken === true) assert.equal((await reject(w, main, cardId, WHY)).length, 1)
   if (rejectTaken === false) assert.equal((await send(w, main, cardId, rejected(WHY)))?.ok, false)
 })
+test('AC-SYS-SEND-DT a prompt whose assessment changed (its session\'s mode) or is blocked since: an allow is refused expired; a reject is taken and reaches the connector once', TIMED, async () => {
+  for (const assessment of [{ ...ASSESSED.high, mode: 'danger-full-access' }, ASSESSED.hidden, ASSESSED.incomplete]) {
+    const request = prompt(w, (await w.worker(null)).sessionId)
+    const cardId = await file(w, main, request)
+    w.fake.live.prompts.get(request.requestId).assessment = structuredClone(assessment)
+    const out = await send(w, main, cardId, allowed())
+    assert.deepEqual([out?.ok, out?.code], [false, CARD.refusal.expired], json(out))
+    assert.deepEqual(await reject(w, main, cardId, WHY), [{ name: K1.TOOL.promptAnswer, args: argsOf(request, D.reject, undefined, WHY) }])
+    await waitAdmitted(w.h, w.main, cardId, 'the reject')
+    await waitIdle(w.h, w.main, 'the reject')
+  }
+})
 test('AC-SYS-SEND-DT the list cannot be read: a reject is taken', TIMED, async () => {
   const cardId = await file(w, main, await raisedFor(main))
   w.fake.live.broken = true
   try { assert.equal((await send(w, main, cardId, rejected(WHY)))?.ok, true) } finally { w.fake.live.broken = false }
 })
-for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-SEND-DT ' + who + ', through the route: "Allow once" unclicked, "Reject" without text (none, blank, the mark alone) and text alone, "Allow once" included → each 400 with nothing sent and the card open; "Reject" with text → 200', TIMED, async () => {
+for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-SEND-DT ' + who + ', through the route: "Allow once" unclicked, "Reject" without text (none, blank, the mark or other invisible characters alone) and text alone, "Allow once" included → each 400 with nothing sent and the card open; "Reject" with text → 200', TIMED, async () => {
   const me = asker()
   const cardId = await file(w, me, await raisedFor(me))
   const before = json(await listed(w, cardId))
   for (const [answer, body] of [
     [picked([CARD.allow]), { ok: false, code: 'invalid-arguments', reason: CARD.notClicked }], [picked([CARD.allow], '\u2060'), { ok: false, code: 'invalid-arguments', reason: CARD.notClicked }],
-    ...[undefined, '  ', '\u2060'].map((text) => [rejected(text), { ok: false, code: 'invalid-arguments' }]),
+    ...[undefined, '  ', '\u2060', '\u200b', ' \ufeff\u200e '].map((text) => [rejected(text), { ok: false, code: 'invalid-arguments' }]),
     [picked([], WHY, true), { ok: false, code: 'invalid-arguments' }], [picked([], CARD.allow, true), { ok: false, code: 'invalid-arguments' }],
   ]) {
     const out = await post(w, me, cardId, answer)
