@@ -223,7 +223,8 @@ pluginWakes:
 A resolved call means recorded, or already known: stop retrying. `wake-invalid` (malformed or not granted), `not-found` and
 `TASK_CLOSED` are final; `wake-conflict` means the key was used while the task was in another Project. `wake-unavailable` (stopped,
 paused, closing, archived, not started, or your previous notice for this task still waits) and `wake-closed` may be retried later with the same key.
-One notice per plugin and task waits at a time. It waits while the task is stopped, paused or closing, or its session is just starting.
+One notice per plugin and task waits at a time. It waits while the task is stopped, paused or closing, or its session is just starting; a call made
+while that session has not taken in its brief yet gets `wake-unavailable`.
 It is lost, though the call had resolved, when the grant is removed, the task moves to another Project or is closed, or the
 turn that took it is stopped or ends in an error before reading it. The same key then still resolves without sending anything, so
 keep your own record of what you have to report, and use a new event's own key for a new change. An older core refuses this form
