@@ -23,7 +23,7 @@
  * - DSH's slots are mounted into the frame's seats with DSH's owner props (`sidebar.footer.action` {wide});
  *   a collapse / drawer change of the frame remounts them (DSH draws the rail and the column as different trees);
  * - primitives: Button the one <button type=button>; Tooltip its anchor child, cloned as DSH's does, carrying the label
- *   it would show in data-fbtest-tooltip; StateDot an aria-hidden span carrying
+ *   it would show in data-fbtest-tooltip and its hover and focus delays (none given: no attribute); StateDot an aria-hidden span carrying
  *   data-state (and the className it is given).
  * Pointer 'inside' is a native pointerenter / pointerleave dispatched on ul[role=tree] (the requirement's own
  * definition); keys are trusted DevTools key presses on the focused element; hover is a trusted mouse move.
@@ -44,7 +44,7 @@ export const TREE = Object.freeze({
     heldLight: 'data-fishball-held-light', heldRunning: 'data-fishball-held-running', heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside',
     lines: 'data-fishball-tree-lines', line: 'data-fishball-tree-line', hook: 'data-fishball-tree-hook', step: 'data-fishball-tree-step',
     icon: 'data-fishball-session-icon', preset: 'data-fishball-preset', tile: 'data-fishball-drawn-tile', badge: 'data-fishball-session-badge',
-    nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
+    nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', tipDelay: 'data-fbtest-tooltip-delay', tipFocusDelay: 'data-fbtest-tooltip-focus-delay', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
   }),
   view: Object.freeze({ list: 'list', rail: 'rail' }),
   kind: Object.freeze({ main: 'main', project: 'project', group: 'group' }),
@@ -185,10 +185,10 @@ function prepareTree(args, spec, createReact) {
   const primitives = platform(spec.primitives)
   primitives.Button = ({ variant: _variant, size: _size, ...props }) => h('button', { type: 'button', ...props })
   // DSH's Tooltip clones its one anchor element: an anchor that drops the injected props shows no tooltip in DSH either.
-  primitives.Tooltip = ({ label, disabled, children }) => {
+  primitives.Tooltip = ({ label, disabled, delayMs, focusDelayMs, children }) => {
     const anchor = Array.isArray(children) ? children[0] : children
     if (!R.React.isValidElement(anchor)) return anchor ?? null
-    return R.React.cloneElement(anchor, { [spec.hooks.tip]: disabled ? undefined : typeof label === 'function' ? label() : label })
+    return R.React.cloneElement(anchor, { [spec.hooks.tip]: disabled ? undefined : typeof label === 'function' ? label() : label, [spec.hooks.tipDelay]: delayMs, [spec.hooks.tipFocusDelay]: focusDelayMs })
   }
   primitives.StateDot = ({ state, className }) => h('span', { 'data-state': state, 'aria-hidden': 'true', className })
 
@@ -361,8 +361,8 @@ function prepareTree(args, spec, createReact) {
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim() && !n.parentElement.closest('[aria-hidden=true]')) out.push({ text: n.data.trim(), el: n.parentElement })
     return out
   }
-  /** The label of the DSH Tooltip around a row: its anchor is the row, or a wrapper holding this row alone. */
-  const tipOf = (row) => attr(row, H.tip) ?? (row.parentElement.querySelectorAll('[' + H.kind + ']').length === 1 ? attr(row.parentElement, H.tip) : null)
+  /** What the DSH Tooltip around a row says (`name`: its label, a delay): its anchor is the row, or a wrapper holding this row alone. */
+  const tipOf = (row, name = H.tip) => attr(row, name) ?? (row.parentElement.querySelectorAll('[' + H.kind + ']').length === 1 ? attr(row.parentElement, name) : null)
   const info = (row) => {
     const lane = one(row, '[' + H.lane + ']')
     const time = one(row, '[' + H.time + ']')
@@ -384,7 +384,7 @@ function prepareTree(args, spec, createReact) {
       text: row.textContent.trim(),
       twistie: attr(one(row, '[' + H.twistie + ']'), H.twistie),
       lane: lane ? { dot: attr(lane.querySelector('[data-state]'), 'data-state'), marks: lane.querySelectorAll('[data-state]').length, svg: Boolean(lane.querySelector('[data-state] svg')), hidden: attr(lane, 'aria-hidden') } : null,
-      tip: tipOf(row), doubled: readableTexts(row).filter((t) => t.el.checkVisibility() && unseen(t.el) && t.el !== name).map((t) => t.text),
+      tip: tipOf(row), tipDelays: [tipOf(row, H.tipDelay), tipOf(row, H.tipFocusDelay)], doubled: readableTexts(row).filter((t) => t.el.checkVisibility() && unseen(t.el) && t.el !== name).map((t) => t.text),
       time: time ? { text: time.textContent.trim(), kind: attr(time, H.time) } : null,
       waiting: waiting ? { kind: attr(waiting, H.waiting), text: waiting.textContent.trim() } : null,
       held: held ? {

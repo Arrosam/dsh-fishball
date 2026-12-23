@@ -1224,6 +1224,22 @@ for (const lang of LANGS) {
   }
 }
 
+caseTest('SSL-TIP-DT-01', 'delays', 'DSH\u2019s Tooltip of every row of the wide list (main, a Project, one inside another, a grouping row, a starting and a failed one) waits 500 ms for the pointer and for keyboard focus; a rail icon\u2019s has no delay, also after the list was wide, and the list\u2019s has it again after the rail', async (c) => {
+  const ps = forest([node('a', {}, [node('a1')]), node('g', { projectSessionId: null }, [node('g1')]), node('start', { projectSessionStatus: TREE.projectStatus.starting }), node('fail', { projectSessionStatus: TREE.projectStatus.failed })])
+  const p = await page(c, ps, { activity: { ...quiet(ps), [sid('a1')]: ago(1), [sid('g1')]: ago(1) } })
+  if (!p) return
+  const delays = async (keys, value, what) => {
+    const rows = await visible(p)
+    assert.deepEqual(keys.map((k) => [k, rows[rowKey(k)]?.tip !== null, rows[rowKey(k)]?.tipDelays]), keys.map((k) => [k, true, [value, value]]), what)
+  }
+  const [wide, rail] = [[MAIN, 'a', 'a1', 'g', 'g1', 'start', 'fail'], [MAIN, 'a', 'g', 'start', 'fail']]
+  await delays(wide, '500', 'wide')
+  await p.toggleSidebar()
+  await delays(rail, null, 'rail')
+  await p.toggleSidebar()
+  await delays(wide, '500', 'wide again')
+})
+
 /** Which rows of the time tree show whose time: own, the branch's (inherited while unfolded), or none. */
 for (const lang of LANGS) {
   caseTest('SSL-TIME-DT-01', lang, '(' + lang + ') the name and tooltip say the time the row shows right after the path, once: a row\u2019s own, the newest below it on an unfolded parent (inherited) and on a folded one, main\u2019s; none without a time; the state word alone on a row that has one; it stays when a narrow list hides the time and follows a new message; a rail icon, which shows none, says none', async (c) => {

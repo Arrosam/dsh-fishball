@@ -45,7 +45,8 @@ window.__ModuleLoader__.load({
        */
       icon: Object.freeze({ wide: 16, rail: 18 }),
       // The rail's tooltips open to its right, as DSH's own rail rows do; in the bottom bar, above it.
-      tooltip: Object.freeze({ rail: Object.freeze({ side: 'right', portal: true }), bar: Object.freeze({ side: 'top', portal: true }) }),
+      // A wide session row already shows its name, so its tooltip waits (`row`) and does not flash along a moving pointer or arrow key.
+      tooltip: Object.freeze({ rail: Object.freeze({ side: 'right', portal: true }), bar: Object.freeze({ side: 'top', portal: true }), row: Object.freeze({ delayMs: 500, focusDelayMs: 500 }) }),
       navKind: 'data-fishball-nav', statusKind: 'data-fishball-nav-status',
       /**
        * Narrow windows (PLAN-MULTI §6.4, the user: the bottom row "实际上就是侧边栏，只是被重度修改了
@@ -3678,7 +3679,7 @@ window.__ModuleLoader__.load({
           h(Seat, { size: wide ? TREE.seatPx : TREE.railSeatPx, badge: wide ? undefined : light ?? childLight }, icon),
           wide ? h('span', { className: css.name }, name) : null,
           wide ? meta : null)
-          return railTooltip(narrow, wide, label, row, { disabled: false })
+          return railTooltip(narrow, wide, label, row, { disabled: false, ...(wide ? PAGE.tooltip.row : {}) })
         }
         /** A state word in place of the time (starting, start failed, unavailable). */
         const stateWord = (text, state) => h('span', { className: SIDEBAR.css.meta }, text.state[state])
@@ -3850,7 +3851,7 @@ window.__ModuleLoader__.load({
           const toggle = () => onToggle(row.id, row.open)
           const light = lightOf(facts)
           const label = labelOf(text, pathOf(record), disabled ? { state, below } : { state, time, facts, below, hidden })
-          return h(Tooltip, { ...PAGE.tooltip.rail, label }, h('li', {
+          return h(Tooltip, { ...PAGE.tooltip.rail, ...PAGE.tooltip.row, label }, h('li', {
             ref, role: TREE.role.item, className: css.row + ' ' + css.treeRow, tabIndex: tabbable ? TREE.tabbable : TREE.untabbable,
             'aria-label': label,
             'aria-level': row.level + 1, 'aria-expanded': row.has ? String(row.open) : undefined,
