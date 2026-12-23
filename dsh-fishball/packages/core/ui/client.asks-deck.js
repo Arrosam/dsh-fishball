@@ -1512,6 +1512,9 @@ window.__ModuleLoader__.load({
             },
           }), [])
 
+          /** Core's refusal of the last send: about an approval's request in the card's own words, else as everywhere on the page. */
+          const refusedWords = (reply) => (front.card.approval && Object.hasOwn(copy.approval.refused, reply.body?.reason ?? '')
+            ? copy.approval.refused[reply.body.reason] : kit.refusalText(reply, lang))
           const backs = shown.filter((entry) => entry !== front).slice(0, geometry.max)
           const renderRow = (row) => renderSlot?.(ASKS_UI.rowSlot, { row, stale, expanded: true, refresh: deck.stream.refresh }, { only: row.source })
           const under = front ? size.under : null
@@ -1545,7 +1548,7 @@ window.__ModuleLoader__.load({
                 front ? h(FrontCard, {
                   key: front.key, entry: front, copy, lang, labels, status, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
                   tip: state.pickWarning?.key === front.key ? state.pickWarning : null,
-                  refused: state.refused[front.key] ? copy.approval.refused[state.refused[front.key].body?.reason] ?? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
+                  refused: state.refused[front.key] ? refusedWords(state.refused[front.key]) : undefined, scroll: refs.scroll, onScroll: markMore,
                   reviewed: state.reviewed, onReviewed: deck.review,
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).
                   // After any option click the keyboard is in DSH's composer (focusComposer), whether the pick was
