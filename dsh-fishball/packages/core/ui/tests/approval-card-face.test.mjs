@@ -3,8 +3,8 @@
  * C1 the titles by tool, the chips, the risk banner, the identity rows, the fields, the session's reason, the two options.
  * C2 whatever the request or the session wrote is text: no markup, hidden characters as code points, mixed scripts and
  *    non-ASCII hosts named, credentials masked by the system alone.
- * C4 a request that cannot be allowed, and one that is over; D3, D4 (2026-12-24) a rejection that was not delivered, a masked
- *    part that may be what runs.
+ * C4 a request that cannot be allowed, and one that is over; D3, D4 (2026-12-24) a rejection that was not delivered (it
+ *    alone still shows its call), a masked part that may be what runs.
  * D1 whose word an argument's name is; D5 words of look-alike letters alone.
  * Techniques: DT (tool × title, risk × labels, mode × requested mode, blocked, unavailable), EP (hostile texts × field,
  * character classes, scripts, hosts, the drawn order of right-to-left letters), ST (a request that ends while Allow once is chosen). One page shows many cards in turn.
@@ -14,7 +14,7 @@ import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { MANAGER, deckFrame, entryKey, qCard, single, answerBody } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, pickedLabels, show, skipWithText, sleep, until } from './support/deck-steps.mjs'
-import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, extraField, faceOf, field, fieldOf, nextCard, openApproval, optionOf, pressOn, rejectBody, showCard, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
+import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, extraField, faceOf, field, fieldOf, glyphs, nextCard, openApproval, optionOf, pressOn, rejectBody, reviewAll, showCard, shownOf, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -382,16 +382,18 @@ deckCase('APPR-C4-ST-01', 'blocked and long', 'C4 × C3: a blocked request with 
 })
 
 // ============================================================================ C4 / D3 over
-/** Core's `unavailable` → the card's words. */
-const UNAVAILABLE = Object.freeze({ 'request-ended': 'expired', 'request-changed': 'expired', 'request-moved': 'expired', 'request-unreadable': 'expired', 'rejection-undelivered': 'undelivered' })
+/** Core's `unavailable` → the card's words; the call shows on UNDELIVERED alone (the joint review, 2026-12-24). */
+const UNDELIVERED = 'rejection-undelivered'
+const UNAVAILABLE = Object.freeze({ 'request-ended': 'expired', 'request-changed': 'expired', 'request-moved': 'expired', 'request-unreadable': 'unreadable', [UNDELIVERED]: 'undelivered' })
 for (const lang of LANGS) {
-  deckCase('APPR-C4-DT-02', 'unavailable ' + lang, 'C4/D3 DT (' + lang + '): approval.unavailable ' + Object.entries(UNAVAILABLE).map(([reason, word]) => reason + ' → ' + FACE_WORDS[lang][word]).join('; ') + '; the identity rows stay, the fields, the reason and both options are gone, Skip stays; a typed text or mark is posted nowhere, by Enter or the Send button', async (t) => {
+  deckCase('APPR-C4-DT-02', 'unavailable ' + lang, 'C4/D3 DT (' + lang + '): approval.unavailable ' + Object.entries(UNAVAILABLE).map(([reason, word]) => reason + ' → ' + FACE_WORDS[lang][word]).join('; ') + '; the identity rows stay, the reason and both options are gone, the call too except on ' + UNDELIVERED + ', Skip stays; a typed text or mark is posted nowhere, by Enter or the Send button', async (t) => {
     const d = await pageOf(t, lang)
     const rows = []
     for (const [reason, word] of Object.entries(UNAVAILABLE)) {
       const face = await showCard(d, unavailableCard(approvalCard({ assessment: { risk: 'high', labels: ['delete'] } }), reason))
       const line = squash(face.approval)
-      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'fbtest-worker-1', 'apr_'].filter((id) => line.includes(id)).length, face.fields.length, face.reason, face.options.length, face.text.includes('ls -la src') || face.text.includes('FBTEST-REASON'), face.places.includes('skip')], [FACE_WORDS[lang][word], 3, 0, null, 0, false, true]])
+      const call = reason === UNDELIVERED
+      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'fbtest-worker-1', 'apr_'].filter((id) => line.includes(id)).length, face.fields.length, face.text.includes('ls -la src'), line.includes('/fbtest/work'), face.reason, face.text.includes('FBTEST-REASON'), face.options.length, face.places.includes('skip')], [FACE_WORDS[lang][word], 3, call ? 1 : 0, call, call, null, false, 0, true]])
     }
     compare(rows)
     await d.setDraft(MARK + NOTE)
@@ -403,12 +405,12 @@ for (const lang of LANGS) {
     assert.equal((await d.input()).draft, NOTE, 'the text stays')
   })
 }
-for (const text of ['', NOTE]) {
-  deckCase('APPR-C4-ST-02', 'ended while Allow once is chosen, ' + (text ? 'with a note' : 'bare'), 'C4 ST: Allow once chosen' + (text ? ' with a note' : '') + ', then core lists the request as ended, then as open again → the choice is gone for good and a send posts nothing' + (text ? '; the note stays' : ''), async (t) => {
+for (const [reason, text] of [['request-ended', ''], ['request-ended', NOTE], ['request-unreadable', NOTE]]) {
+  deckCase('APPR-C4-ST-02', reason + ' while Allow once is chosen, ' + (text ? 'with a note' : 'bare'), 'C4 ST: Allow once chosen' + (text ? ' with a note' : '') + ', then core lists the card as ' + reason + ', then as open again → the choice is gone for good and a send posts nothing' + (text ? '; the note stays' : ''), async (t) => {
     const { d, card, next } = await openApproval(live, t)
     if (text) await d.setDraft(text)
     await allow(d)
-    await d.deliver(deckFrame([unavailableCard(card, 'request-ended'), next]))
+    await d.deliver(deckFrame([unavailableCard(card, reason), next]))
     await untilFace(d, (face) => face.state !== null)
     await d.enter()
     await assertNoPost(d, 'while it is over')
@@ -417,7 +419,7 @@ for (const text of ['', NOTE]) {
     await assertNothingChosen(d, text, 'open again')
   })
 }
-for (const reason of ['request-ended', 'rejection-undelivered']) {
+for (const reason of ['request-ended', UNDELIVERED]) {
   deckCase('APPR-C4-ST-03', 'Skip over ' + reason, 'C4/D3: Skip on a card that is over (' + reason + ') posts the skip', async (t) => {
     const card = unavailableCard(approvalCard(), reason)
     const { d } = await openApproval(live, t, card)
@@ -430,7 +432,7 @@ deckCase('APPR-D3-ST-01', 'the rejection comes back', 'D3 ST: a rejection sent a
   await d.setDraft(NOTE)
   await confirmBy(d, () => d.enter())
   await d.deliver(deckFrame([next]))
-  const back = unavailableCard({ ...card, cardId: card.cardId + '-again', version: card.version + '-again' }, 'rejection-undelivered')
+  const back = unavailableCard({ ...card, cardId: card.cardId + '-again', version: card.version + '-again' }, UNDELIVERED)
   await d.deliver(deckFrame([back]))
   const face = await untilFace(d, (f) => f.key === entryKey(back))
   assert.deepEqual([squash(face.state), face.options.length], [FACE_WORDS.en.undelivered, 0])
@@ -438,6 +440,65 @@ deckCase('APPR-D3-ST-01', 'the rejection comes back', 'D3 ST: a rejection sent a
   for (const [, send] of SEND_WAYS) await send(d)
   await sleep(QUIET_MS)
   await assertPosts(d, [rejectBody(card, NOTE)], 'the one rejection')
+})
+
+/** Calls whose rejection was not delivered: [row, the assessment]. Every one shows as it did on the open card. */
+const REJECTED = Object.freeze([
+  ['masks, danger marks and added names', { risk: 'high', labels: ['delete', 'credential'], mode: 'read-only', requestedMode: 'danger-full-access', workdir: '/fbtest/else', fields: [field('command', 'curl -H "', MASKED, '" x && ', danger('rm -rf'), ' build'), field('url', '<b>FBTEST-URL</b>\u202E'), extraField('path', 'FBTEST-ADDED')] }],
+  ['a blocked call', { risk: 'high', labels: ['credential'], blocked: 'hidden', fields: [field('command', 'sh ', MASKED)] }],
+  ['nothing known of it', { risk: 'unknown', labels: ['unknown'], blocked: 'incomplete', mode: undefined, workdir: undefined, fields: [] }],
+])
+for (const lang of LANGS) {
+  deckCase('APPR-D3-DT-01', 'the rejected call ' + lang, 'D3 DT (' + lang + '): ' + REJECTED.map(([row]) => row).join('; ') + ' → on an undelivered rejection the banner, access, directory and every argument read as on the open card, names included; its own state line, no session reason, no option, no checkbox, Skip', async (t) => {
+    const d = await pageOf(t, lang)
+    const words = FACE_WORDS[lang]
+    const rows = []
+    for (const [row, assessment] of REJECTED) {
+      const card = approvalCard({ assessment })
+      const open = await showCard(d, card)
+      const names = async () => Object.fromEntries(await Promise.all(open.fields.map(async ({ name }) => [name, await namedAs(d, name)])))
+      const before = await names()
+      await d.deliver(deckFrame([unavailableCard(card, UNDELIVERED)]))
+      const face = await untilFace(d, (f) => f.key === entryKey(card) && f.options.length === 0)
+      // The block up to the session's reason: identity, access, directory and arguments.
+      const [call] = squash(open.approval).split(words.reason)
+      rows.push([row, [squash(face.approval).startsWith(call.trim()), face.risk, face.fields, await names(), squash(face.state), face.reason, face.text.includes('FBTEST-REASON') || face.text.includes(words.reason), face.reviewed, face.options, face.markup, face.places.includes('skip')],
+        [true, open.risk, open.fields, before, words.undelivered, null, false, null, [], [], true]])
+      assert.equal(open.fields.length, assessment.fields.length, row + ': precondition: the open card shows the call')
+    }
+    compare(rows)
+  })
+}
+deckCase('APPR-D3-ST-02', 'a long rejected call', 'D3 × C3 ST: an undelivered rejection of a call with two long arguments → cut and counted as on an open card; Show all shows both whole, Collapse cuts them again; at no point a checkbox or an option', async (t) => {
+  const d = await pageOf(t)
+  const [command, input] = [glyphs(300), Array.from({ length: 9 }, (_x, i) => glyphs(5, 400 + 5 * i)).join('\n')]
+  const card = approvalCard({ assessment: { fields: [field('command', command), field('input', input)] } })
+  const seen = (face) => ['command', 'input'].map((name, i) => shownOf(fieldOf(face, name)?.text, [command, input][i]))
+  const cut = seen(await showCard(d, card))
+  assert.deepEqual(cut.map((text) => text.length), [180, 15], 'precondition: cut on the open card')
+  await d.deliver(deckFrame([unavailableCard(card, UNDELIVERED)]))
+  await untilFace(d, (face) => face.options.length === 0)
+  const whole = [command, input.replaceAll('\n', '')]
+  for (const [label, expanded, shown] of [['Show all', 'false', cut], ['Collapse', 'true', whole], ['Show all', 'false', cut]]) {
+    const face = await untilFace(d, (f) => f.expand?.expanded === expanded)
+    assert.deepEqual([squash(face.expand?.text), seen(face), face.reviewed, face.options], [label, shown, null, []])
+    const line = squash(face.approval)
+    if (expanded === 'false') assert.ok(line.includes(FACE_WORDS.en.characters(180, 300)) && line.includes(FACE_WORDS.en.lines(3, 9)), line)
+    await pressOn(d, PRESS.expand)
+  }
+})
+deckCase('APPR-D3-ST-03', 'read, then undelivered', 'D3 ST: a long card shown whole, ticked and Allow once chosen, then the same card as an undelivered rejection → no checkbox, no option, a send posts nothing; listed as open again → not reviewed, nothing chosen', async (t) => {
+  const { d, card, next } = await openApproval(live, t, commandCard(glyphs(300)))
+  await reviewAll(d)
+  await allow(d)
+  await d.deliver(deckFrame([unavailableCard(card, UNDELIVERED), next]))
+  const face = await untilFace(d, (f) => f.options.length === 0)
+  assert.deepEqual([squash(face.state), face.reviewed, face.options], [FACE_WORDS.en.undelivered, null, []])
+  for (const [way, send] of SEND_WAYS) { await send(d); await assertNoPost(d, way) }
+  await d.deliver(deckFrame([card, next]))
+  const open = await untilFace(d, (f) => f.options.length === 2)
+  assert.deepEqual([open.reviewed?.checked ?? false, optionOf(open, ASKED.allow).disabled], [false, true])
+  await assertNothingChosen(d, '', 'open again')
 })
 
 // ============================================================================ every other card
