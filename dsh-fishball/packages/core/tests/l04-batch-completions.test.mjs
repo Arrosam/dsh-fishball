@@ -29,7 +29,7 @@ const countOf = (text, needle) => String(text).split(needle).length - 1
 const contentText = (message) => message.content.map(({ text }) => text).join('\n')
 const FOLLOW_UP = Object.freeze([
   'Why now:', 'Clears when:', 'If nothing applies yet:', 'ending the turn',
-  'taskboard_read', 'taskboard_attach', 'taskboard_write_watch_hook', 'taskboard_step', 'session_start', 'session_message',
+  'taskboard_read', 'taskboard_attach', 'taskboard_step', 'session_start', 'session_message',
 ])
 
 /** One board completion fact: source key owner:<reviewId>, wake addressed to main, naming its task. */

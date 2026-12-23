@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { TB2A, pid, projectRecord, taskRecord, tid } from '../tb2a/world.mjs'
+import { TB2A, evaluateContexts, pid, projectRecord, taskRecord, tid } from '../tb2a/world.mjs'
 import { P, T1, W1, accepted, fixture, json, next, until, world } from './world.mjs'
 import { seedArm, seedLegacyWatching } from '../watch-seed.mjs'
 import { HOOK_DEF } from '../v4-support.mjs'
@@ -62,6 +62,11 @@ export const led = (t, options = {}) => world(t, { doc: fixture({ led: [T1.own, 
 export const failFirst = async (w, id, more = ERROR) => { await w.projectTurn(id, O.interrupted, more); await w.settle(12) }
 export const standing = (w, id) => [project(w, id).projectSessionStatus, project(w, id).projectHandoff.lastError]
 export const ensures = (w, id) => w.projectCalls.ensure.filter((c) => c.request.projectId === id)
+/** The Projects main's live board lists as waiting for a start. */
+export async function toStart(w) {
+  const found = evaluateContexts(await w.infoOf(P.default)).map((c) => c.text).join('\n').match(/\{"watching".*\}/)
+  return (found ? JSON.parse(found[0]).projectsToStart : undefined) ?? []
+}
 export const pageEntry = async (w, id) => (await (await w.state.routes.get('GET /api/fishball-taskboard/board')(new Request('http://localhost/api/fishball-taskboard/board'))).json()).projects.find((p) => p.id === id)
 
 export const WATCH_TITLE = 'fbtest old timer'

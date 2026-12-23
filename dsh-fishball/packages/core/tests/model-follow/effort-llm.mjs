@@ -7,6 +7,8 @@
  * An unknown model id is not routed (lookups and calls reject), as a real provider would answer.
  * `model.s07.slowMs` (world op s07Slow) delays exact lookups of `slow` models and the next model listing: an older
  * routability check of the setting can then be overtaken by a newer one.
+ * With the environment's S07_LLM.firstAnswer the provider starts cold: lookups and listings wait for its first answer, which
+ * comes that long after the first of them, or when world op s07Answer lets it.
  */
 import { FakeAdapter, model } from 'fishball-test-helpers/fake-llm'
 import { sleep } from 'fishball-test-helpers/wait'
@@ -28,14 +30,25 @@ function infoOf(id) {
   }
 }
 
+const firstAnswer = process.env[L.firstAnswer.env]
+function warm() {
+  if (!firstAnswer) return undefined
+  return (state.warm ??= new Promise((resolve) => {
+    state.answer = resolve
+    if (firstAnswer !== L.firstAnswer.never) setTimeout(resolve, Number(firstAnswer))
+  }))
+}
+
 class EffortAdapter extends FakeAdapter {
   providerInfo(provider) { return { id: provider, name: L.providerName } }
   async listModels() {
+    await warm()
     if (state.listDelayArmed) { state.listDelayArmed = false; await sleep(state.slowMs) }
     return Object.keys(L.catalog).map(infoOf)
   }
   async resolveModel(_provider, id) {
     routed(id)
+    await warm()
     if (state.slowMs > 0 && L.catalog[id].slow) await sleep(state.slowMs)
     return infoOf(id)
   }

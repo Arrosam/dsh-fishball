@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
         // An approval's option says at its end edge what it still needs.
         `.${C.optBody}:has(>.${C.optHint}){display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}`,
         `.${C.optHint}{margin-inline-start:auto;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}`,
-        // An approval card (docs/design/approval-card): the warning, the request's facts, one argument, the session's reason.
+        // An approval card: the warning, the request's facts, one argument, the session's reason.
         `.${C.risk}{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--fb-kind) 55%,var(--fb-edge-base));border-inline-start-width:4px;border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--fb-kind) 9%,var(--fb-surf));color:var(--fb-kind);font:var(--dsw-font-s-strong-14);overflow-wrap:anywhere}`,
         `.${C.risk} svg{flex:none}`,
         `.${C.risk} b{padding-inline-end:8px;border-inline-end:1px solid color-mix(in srgb,var(--fb-kind) 45%,transparent)}`,

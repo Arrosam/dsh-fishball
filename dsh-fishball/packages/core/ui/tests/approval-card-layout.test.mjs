@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { answerBody, entryKey } from './support/deck-cards.mjs'
-import { assertPosts, confirmBy, deckCase, frontKey, pickedLabels, show, until } from './support/deck-steps.mjs'
+import { allowReady, assertPosts, confirmBy, deckCase, frontKey, pickedLabels, show, until } from './support/deck-steps.mjs'
 import { ASKED, MASKED, NOTE, PRESS, allowBody, approvalCard, danger, faceOf, field, openApproval, pressOn, rejectBody, showCard, unavailableCard, untilFace } from './support/approval-card.mjs'
 
 const live = deckLive()
@@ -98,6 +98,7 @@ deckCase('APPR-C8-ST-01', 'to Allow once', 'C8 ST: a long card by keyboard alone
   await press(d, 'Space')
   assert.equal((await untilFace(d, (face) => face.reviewed?.checked)).reviewed.checked, true)
   await tabTo(d, PRESS.allow)
+  await allowReady(d)
   await press(d, 'Space')
   await until(d, (s) => pickedLabels(s).length > 0)
   assert.deepEqual((await faceOf(d)).options.map(({ role, checked }) => [role, checked]), [['radio', 'true'], ['radio', 'false']])

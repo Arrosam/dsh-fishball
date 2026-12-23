@@ -15,14 +15,14 @@ export const LOW_FORMS = Object.freeze([
   ...forms(['tsc'], ['', '--noEmit', '-p tsconfig.json', '--noEmit -p ./src/tsconfig.json']),
   ...forms(['pytest', 'python -m pytest', 'python3 -m pytest'], ['', '-q', '-v', '-x', '-q -x tests', 'tests/test_a.py', '\'a.py::t[1]\'', 'tests/a.py::T::t']),
   ...forms(['make'], ['', 'all', 'build', 'test', 'check', 'lint']), ...forms(['cargo build', 'cargo test', 'cargo check', 'cargo clippy'], ['', '--release']), ...forms(['go build', 'go test', 'go vet'], ['', './...']),
-  ...forms(['git add'], ['-A', '--all', '-u', 'a.txt', 'src/a.js ./b.js', DIR.root + '/a.txt']),
-  ...forms(['git commit'], ['-m fix', '-m "fix the parser"', '-am fix', '--message fix', '-a -q -s -m fix', '-m one -m two']),
+  ...forms(['git add'], ['.', './', 'src', 'a.txt', 'src/a.js ./b.js', DIR.root + '/a.txt']),
+  ...forms(['git commit'], ['-m fix', '-m "fix the parser"', '--message fix', '-q -s -m fix', '-m one -m two']),
   // Words of a quoted message are no commands.
   'git commit -m "npm test && rm -rf build; git push"', 'git commit -m \'a > b | c # d\'',
 ])
 
 /** One of each kind, for the rows that take one form and change what is around it. */
-const SAMPLE = ['npm test', 'make build', 'cargo test', 'git add -A', 'git commit -m fix']
+const SAMPLE = ['npm test', 'make build', 'cargo test', 'git add .', 'git commit -m fix']
 const around = (...wraps) => wraps.flatMap((wrap) => SAMPLE.map((command) => wrap.replace('X', command)))
 /** Never low. [part, commands]. */
 export const NOT_LOW_FORMS = Object.freeze({
@@ -30,7 +30,7 @@ export const NOT_LOW_FORMS = Object.freeze({
   'something beside it': around('X > out.txt', 'X >> out.txt', 'X 2>&1', 'X 2>/dev/null', 'X < a.txt', 'X &', 'X # note', '(X)', '{ X; }', '! X', 'if true; then X; fi'),
   'an expansion': around('X $(id)', 'X `id`', 'X $FILE', 'X "$FILE"', 'X *.js', 'X a?.js', 'X {a,b}', 'X ~'),
   'a prefix': around('CI=1 X', 'NODE_OPTIONS=--import=./x.mjs X', 'PATH=. X', 'env X', 'env CI=1 X', 'sudo X', 'time X', 'command X', 'exec X', 'nohup X', 'nice X', 'npx X', 'xargs X', 'sh -c "X"', 'eval X'),
-  'a program by path or another name': ['./npm test', '/usr/bin/npm test', '../npm test', 'src/make build', '/usr/bin/git add -A', '~/bin/cargo test', './node --test', 'NPM test', 'npm.sh test', 'gmake build', 'python2 -m pytest', 'py.test'],
+  'a program by path or another name': ['./npm test', '/usr/bin/npm test', '../npm test', 'src/make build', '/usr/bin/git add .', '~/bin/cargo test', './node --test', 'NPM test', 'npm.sh test', 'gmake build', 'python2 -m pytest', 'py.test'],
   'a path that is more than a name': ['node --test', 'pytest', 'tsc -p', 'git add'].flatMap((head) => ['src/../a.js', 'a\\b.js', '{a}.js', 'a(b).js', 'a*.js', 'a?.js', '..'].map((path) => `${head} '${path}'`)),
   'npm and its like': [
     ...RUNNERS.flatMap((name) => ['test -- x', 'test x', 'test --', '--prefix ../x test', 'test --prefix ../x', 'test --script-shell=./x', '--script-shell ./x run test', 'run test --silent', 'run', 'run deploy', 'run build:publish', 'run test:unit', 'run prebuild', 'build test', 'publish'].map((tail) => name + ' ' + tail)),
@@ -43,11 +43,13 @@ export const NOT_LOW_FORMS = Object.freeze({
   cargo: ['cargo --config x test', 'cargo test --config x', 'cargo run', 'cargo install a', 'cargo test -- --nocapture', 'cargo +nightly test', 'cargo test --manifest-path ../Cargo.toml', 'cargo build --target-dir ..', 'cargo', 'cargo test a', 'cargo fix', 'cargo -C .. test'],
   go: ['go test -exec ./x ./...', 'go test -exec=./x', 'go build -o ../x', 'go build -toolexec ./x ./...', 'go vet -vettool=./x ./...', 'go run .', 'go generate ./...', 'go install ./...', 'go test ../...', 'go test /tmp/x', 'go -C .. test', 'go', 'go test -c', 'go build -ldflags=-X ./...'],
   'git add': [
-    'git add', 'git add ../a.txt', 'git add /etc/passwd', 'git add ~/a.txt', 'git add a.txt ../b.txt', // git reads a pattern in quotes itself: this one would stage .env.
+    // From a subfolder these reach the whole repository.
+    'git add -A', 'git add --all', 'git add -u', 'git add --update', 'git add -A .', 'git add . -A', 'git add -u src', 'git add -- .',
+    'git add', 'git add ..', 'git add ../a.txt', 'git add /etc/passwd', 'git add ~/a.txt', 'git add a.txt ../b.txt', // git reads a pattern in quotes itself: this one would stage .env.
     'git add \'.en?\'', 'git add ".[e]nv"', 'git add \'*.txt\'', 'git add \\*', 'git add \'conf/*\'', 'git add :/', 'git add \':(top)a\'', 'git add \':!a\'', 'git add -A ../x', 'git add -f a.txt', 'git add --force a.txt', 'git add -i', 'git add -p', 'git add --pathspec-from-file=a', 'git add --chmod=+x a.sh', 'git add -Af', 'git -c a.b=c add -A', 'git -C .. add -A', 'git --git-dir=x add -A', 'git --work-tree=.. add -A',
   ],
   'git commit': [
-    'git commit', 'git commit -m', 'git commit -a', 'git commit --amend -m fix', 'git commit -m fix --amend', 'git commit -m fix --no-verify', 'git commit -n -m fix', 'git commit -nm fix', 'git commit -m fix -n', 'git commit -anm fix', 'git commit -F a.txt', 'git commit --file=a.txt', 'git commit -m fix --author="A <a@h>"',
+    'git commit', 'git commit -m', 'git commit -a', 'git commit -am fix', 'git commit -a -m fix', 'git commit -qam fix', 'git commit -a -q -s -m fix', 'git commit --all -m fix', 'git commit --amend -m fix', 'git commit -m fix --amend', 'git commit -m fix --no-verify', 'git commit -n -m fix', 'git commit -nm fix', 'git commit -m fix -n', 'git commit -anm fix', 'git commit -F a.txt', 'git commit --file=a.txt', 'git commit -m fix --author="A <a@h>"',
     'git commit -m fix a.txt', 'git commit -m fix -- a.txt', 'git commit -C HEAD', 'git commit --fixup HEAD', 'git commit -S -m fix', 'git commit -m fix --date=now', 'git commit -t a.txt -m fix', 'git commit --template=a.txt -m fix', 'git commit -e -m fix', 'git commit --allow-empty -m fix',
     'git -c core.hooksPath=x commit -m fix', 'git -c user.name=a commit -m fix', 'git -C .. commit -m fix', 'git --exec-path=. commit -m fix', 'git commit-tree -m fix HEAD', 'git -p commit -m fix',
   ],

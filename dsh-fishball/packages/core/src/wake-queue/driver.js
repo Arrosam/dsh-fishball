@@ -28,9 +28,9 @@
  *   member stripped or changed goes back to pending. A claim the user removed or Stopped, or whose
  *   turn ended in error, is dismissed; one torn down with its owner goes back to pending with its
  *   stored deadline (handover.js `claimVerdict`). A member a direct step drained was never claimed
- *   on its own: it is dismissed only by an explicit dismissal (`WAKE_DRIVER.directDismissals`);
- *   any other unadmitted end of that step gives it back with its stored deadline (ARCH "Direct-
- *   message drain" 4). DSH's checkpoint before a model request (`session/flush`) waits for those
+ *   on its own: it is dismissed only by an explicit dismissal (`WAKE_DRIVER.directDismissals`) or a turn
+ *   that ended in an error, which drops all it had taken (owner, 2026-12-24); any other unadmitted end of
+ *   that step gives it back with its stored deadline (ARCH "Direct-message drain" 4). DSH's checkpoint before a model request (`session/flush`) waits for those
  *   settlement writes.
  * - Reconciliation (Q05): DSH's session log and the queue can commit in either order. Before a binding
  *   delivers, its persisted `user/message` history and restored inbox are aligned with the queue by target
@@ -82,7 +82,7 @@ export const WAKE_DRIVER = Object.freeze({
   resumeBlock: Object.freeze({ type: 'text', text: 'Continue the interrupted wake in the preceding context.' }),
   /**
    * The claim-end REASONs that also dismiss members a direct step drained: only the user's own Stop
-   * (S2-Q3 A). A blocked step, a hook's or a parent's stop, or an error ends the direct input's
+   * (S2-Q3 A). A blocked step or a hook's or a parent's stop ends the direct input's
    * step, not the drained work, which goes back to pending (ARCH "Direct-message drain" 4: a
    * rejected step removes its trigger, never the other work).
    */
@@ -141,16 +141,19 @@ const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
 /**
  * One record's verdict under its lane standing: `true` deliver, `false` withdraw as stale, `undefined`
  * hold (a Project-lane task stamp whose board read is transiently unavailable). A standing without an
- * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity).
+ * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity). `vet`, when given, is
+ * the record's own rule (task-wakes.js) and comes first: it may keep a record waiting that the lane alone would withdraw.
  */
 function recordVerdict(standing, record) {
-  if (typeof standing.accepts === 'function') {
-    try {
-      const verdict = standing.accepts(record)
-      return verdict === true ? true : verdict === false ? false : undefined
-    } catch { return undefined }
-  }
-  return sameDelivery(record.delivery, standing.identity)
+  const own = typeof standing.vet === 'function' ? answerOf((entry) => standing.vet(entry, standing.opened), record) : true
+  if (own !== true) return own
+  return typeof standing.accepts === 'function' ? answerOf(standing.accepts, record) : sameDelivery(record.delivery, standing.identity)
+}
+function answerOf(judge, record) {
+  try {
+    const verdict = judge(record)
+    return typeof verdict === 'boolean' ? verdict : undefined
+  } catch { return undefined }
 }
 const deliverable = (standing) => (record) => recordVerdict(standing, record) === true
 /** A continuation credential still names the lane's current identity (Q04). */
@@ -404,14 +407,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   function standingOf(lane) {
     let value
     try { value = readStanding(lane.target) } catch { return HELD }
-    return STANDINGS.has(value?.state) ? value : HELD
+    // `opened`: whether what this lane's Session already took in was compared with the queue; undefined while it has no live Session.
+    return STANDINGS.has(value?.state) ? { ...value, opened: lane.bound && lane.reconciledFor === lane.bound.agent } : HELD
   }
 
   /** Settles members of `messageId` unadmitted (`outcome`, default dismissed), each source view told `reason`. */
-  function dismiss(lane, messageId, seqs, reason, outcome = OUTCOME.dismissed, ordinary = []) {
+  function dismiss(lane, messageId, seqs, reason, outcome = OUTCOME.dismissed, ordinary = [], turnFailed = false) {
     for (const seq of seqs) reasons.set(seq, reason)
     const forget = () => { for (const seq of seqs) reasons.delete(seq) }
-    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary)).then(forget, forget)
+    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary, undefined, turnFailed)).then(forget, forget)
     postLane(lane)
   }
 
@@ -545,7 +549,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       await track(lane, lane.queue.finishRequest(request.messageId))
       if (!stillCurrent(lane, standing, agent)) return
     }
-    const pending = lane.queue.pending().filter(deliverable(standing))
+    // By the lane alone: a record's own rule (`vet`) may say wait or no by now, but what was admitted stays admitted.
+    const pending = lane.queue.pending().filter(deliverable({ ...standing, vet: undefined }))
     if (pending.length > 0) {
       const bySeq = new Map(pending.map((record) => [record.seq, record]))
       for (const event of events) {
@@ -1031,12 +1036,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   /**
    * A claim ended unadmitted with `reason`: its automatically claimed members are dismissed; the
-   * ones a direct step drained go back to pending unless `reason` is a direct dismissal (header).
+   * ones a direct step drained go back to pending unless `reason` is a direct dismissal (header) or the turn `turnFailed`:
+   * what was part of a turn that ended in an error is dropped (owner, 2026-12-24).
    */
-  function dropped(messageId, reason, droppedAgent) {
+  function dropped(messageId, reason, droppedAgent, turnFailed = false) {
     const lane = laneOf(droppedAgent)
     if (!lane) return
-    const direct = WAKE_DRIVER.directDismissals.includes(reason) ? new Set() : lane.drained.get(messageId) ?? new Set()
+    const direct = turnFailed || WAKE_DRIVER.directDismissals.includes(reason) ? new Set() : lane.drained.get(messageId) ?? new Set()
     const records = lane.queue.members(messageId)
     const members = records.map((record) => record.seq)
     const returned = members.filter((seq) => direct.has(seq))
@@ -1048,7 +1054,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     // commit as the ordinary dismissals so restart cannot turn Stop into a return.
     const stopped = reason === REASON.userStopped && records.some(isDeck)
     const ordinary = stopped ? records.filter((record) => !isDeck(record)).map(({ seq }) => seq) : []
-    dismiss(lane, messageId, seqs, reason, stopped ? OUTCOME.discarded : OUTCOME.dismissed, ordinary)
+    dismiss(lane, messageId, seqs, reason, stopped ? OUTCOME.discarded : OUTCOME.dismissed, ordinary, turnFailed)
   }
 
   const handover = createHandover({
@@ -1179,8 +1185,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         && lane.recovery === undefined && lane.withheldRequest === undefined && lane.writes.size === 0
     },
     /**
-     * Withdraws records (`match`) of a lane whose copy waits in an idle Session's inbox: handed over, never admitted (the turn
-     * failed first), and no longer wanted by their source. Left there, each would cost the Session a turn of its own later. A
+     * Withdraws records (`match`) of a lane whose copy waits in an idle Session's inbox, behind other input whose turn failed,
+     * and is no longer wanted by their source. Left there, each would cost the Session a turn of its own later. A
      * running Session is left alone: its step is checked as ever, and the next change asks again.
      */
     async withdrawIdle(rawTarget, match) {
@@ -1196,15 +1202,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         await track(lane, lane.queue.settle(messageId, OUTCOME.discarded, gone))
         if (kept.length > 0) giveBack(lane, messageId, kept)
         forgetMessage(lane, messageId)
-      }
-      // DSH gives a failed turn's claim back to the inbox after its records were settled here. An item its source no longer wants,
-      // or an answer already given back to its card, is nobody's any more. Any other (a worker's event, the manager's words, a
-      // requirement) exists only in that copy now, so a copy that holds one stays and is read by the next turn.
-      const pending = new Set(lane.queue.pending().map(({ seq }) => seq))
-      const over = (item) => !pending.has(item.seq) && (isDeck(item) || match({ ...item, payloadRef: item.ref, target: lane.target }))
-      for (const message of restoredMessages(agent)) {
-        if (!isWakeMessageId(message.id) || lane.frozen.has(message.id)) continue
-        if (ownedItems(lane, message)?.every(over)) handover.removeCopy(agent, message.id)
       }
       postLane(lane)
     },
@@ -1290,7 +1287,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const unregister = queue.registerSource({
         origin: view.origin,
         isCurrent: view.isCurrent,
-        settle: (record, outcome) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq))),
+        settle: (record, outcome, failed) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq) ?? (failed ? REASON.claimTurnEnded : undefined), failed)),
       })
       views.set(view.origin, view)
       return () => { unregister(); if (views.get(view.origin) === view) views.delete(view.origin) }

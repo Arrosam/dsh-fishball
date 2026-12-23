@@ -39,7 +39,7 @@ import {
 const P01 = Object.freeze({
   extension: path.join(import.meta.dirname, 'p01', 'world.mjs'),
   overlay: Object.freeze([Object.freeze({ id: 'fishball-taskboard', disabled: true })]),
-  mainOnlyTools: ['taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_project', 'taskboard_procedure', 'taskboard_memo', 'taskboard_attach', 'taskboard_detach', 'taskboard_write_watch_hook', 'taskboard_append'],
+  mainOnlyTools: ['taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_project', 'taskboard_procedure', 'taskboard_memo', 'taskboard_attach', 'taskboard_detach', 'taskboard_append'],
   noLocalTools: ['write', 'edit', 'apply_patch', 'str_replace_editor', 'bash', 'pwsh', 'run_code'],
   privateWrites: ['private_skill_create', 'private_skill_update', 'private_skill_remove', 'private_skill_reload'],
   taskCallable: ['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_step'],
@@ -101,7 +101,6 @@ test('P01-1 main request: hands off via taskboard_add (goal, criteria, backgroun
   assert.match(system, /\bstart no work sessions\b/i, 'main system says main starts no work sessions')
   assert.doesNotMatch(system, /Each task gets its own Fishball task session/i, 'main system no longer promises a task session for every task by default')
   assert.doesNotMatch(system, /Every task gets its own task session/i, 'main system never offers automatic task sessions by default')
-  assertOnlyNegatedMention(system, 'taskboard_write_watch_hook', 'main system')
   assert.match(system, /wake its owning Project session/i, 'main system states manager-level facts wake the owning Project session')
   assert.match(system, /never you/i, 'main system states non-Default Project facts never wake main')
   assert.ok(Object.hasOwn(tools, P01.nativeAsk), 'main declares native ask_user_question: ' + Object.keys(tools))

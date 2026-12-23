@@ -3,7 +3,9 @@
  * C1 the titles by tool, the chips, the risk banner, the identity rows, the fields, the session's reason, the two options.
  * C2 whatever the request or the session wrote is text: no markup, hidden characters as code points, mixed scripts and
  *    non-ASCII hosts named, credentials masked by the system alone.
- * C4 a request that cannot be allowed, and one that is over.
+ * C4 a request that cannot be allowed, and one that is over; D3, D4 (2026-12-24) a rejection that was not delivered, a masked
+ *    part that may be what runs.
+ * D1 whose word an argument's name is; D5 words of look-alike letters alone.
  * Techniques: DT (tool × title, risk × labels, mode × requested mode, blocked, unavailable), EP (hostile texts × field,
  * character classes, scripts, hosts, the drawn order of right-to-left letters), ST (a request that ends while Allow once is chosen). One page shows many cards in turn.
  */
@@ -12,7 +14,7 @@ import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { MANAGER, deckFrame, entryKey, qCard, single, answerBody } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, pickedLabels, show, skipWithText, sleep, until } from './support/deck-steps.mjs'
-import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, faceOf, field, fieldOf, nextCard, openApproval, optionOf, pressOn, rejectBody, showCard, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
+import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, extraField, faceOf, field, fieldOf, nextCard, openApproval, optionOf, pressOn, rejectBody, showCard, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -110,6 +112,55 @@ deckCase('APPR-C1-ST-01', 'the banner never collapses', 'C1.3/C1.4: on a high-ri
   }
 })
 
+// ============================================================================ D1 whose word an argument's name is
+/** Page-side: whether `name` stands in the approval block in quotes, and drawn as code (its own monospaced element). */
+const NAMED = String(function named(name) {
+  const block = document.querySelector('[data-fishball-deck-front] [data-fishball-deck-approval]')
+  const bare = (text) => text.trim().replace(/^["“「\u2018'`]|["”」\u2019'`]$/g, '')
+  const spots = [...block.querySelectorAll('*')].filter((el) => bare(el.textContent) === name && ![...el.children].some((child) => bare(child.textContent) === name))
+  const text = block.textContent
+  const quoted = [...'"“「\u2018\'`'].some((open, i) => text.includes(open + name + '"”」\u2019\'`'[i]))
+  return { quoted, code: spots.some((el) => el.tagName === 'CODE' || /mono|menlo|consolas|courier/i.test(getComputedStyle(el).fontFamily)) }
+})
+const namedAs = (d, name) => d.run('(' + NAMED + ')(' + show(name) + ')')
+/** Names a session may give an argument: words of the card itself, of a declared argument, of the prototype, of praise. */
+const ADDED = Object.freeze(['command', 'path', 'file_path', 'content', 'input', '工作目录', 'Directory', 'DSH', '系统核实', 'System check', '命令', 'Command', 'constructor', '__proto__', 'fbtest option'])
+/** Declared names: the card's own label in each language, or null: the card has none. */
+const DECLARED = Object.freeze({ command: { en: 'Command', zh: '命令' }, file_path: { en: 'Path', zh: '路径' }, path: { en: 'Path', zh: '路径' }, content: { en: 'Content', zh: '内容' }, input: { en: 'Changes', zh: '改动' }, fbtest_option: null, toString: null, url: null })
+for (const lang of LANGS) {
+  const { extra: heading } = FACE_WORDS[lang]
+  deckCase('APPR-D1-DT-01', 'added arguments ' + lang, 'D1 DT (' + lang + '): an argument the tool does not declare, named ' + ADDED.join(' / ') + ' → its name in quotes and drawn as code, after "' + heading + '", which follows the declared argument; never the card\'s own label; its value is shown', async (t) => {
+    const d = await pageOf(t, lang)
+    const rows = []
+    for (const name of ADDED) {
+      const face = await showCard(d, approvalCard({ assessment: { risk: 'high', labels: ['unknown'], fields: [field('url', 'FBTEST-URL'), extraField(name, 'FBTEST-ADDED')] } }))
+      const line = squash(face.approval)
+      const order = [line.indexOf('FBTEST-URL'), line.indexOf(heading), line.lastIndexOf(name), line.indexOf('FBTEST-ADDED')]
+      const label = Object.hasOwn(DECLARED, name) && DECLARED[name] ? line.includes(DECLARED[name][lang]) : false
+      rows.push([name, [await namedAs(d, name), order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), label], [{ quoted: true, code: true }, true, false]])
+    }
+    compare(rows)
+  })
+  deckCase('APPR-D1-DT-02', 'declared arguments ' + lang, 'D1 DT (' + lang + '): a declared argument → the card\'s label without quotes, or, where the card has none (' + Object.keys(DECLARED).filter((name) => DECLARED[name] === null).join(', ') + '), its name in quotes as code; never under "' + heading + '"', async (t) => {
+    const d = await pageOf(t, lang)
+    const rows = []
+    for (const [name, label] of Object.entries(DECLARED)) {
+      const line = squash((await showCard(d, approvalCard({ assessment: { fields: [field(name, 'FBTEST-VALUE')] } }))).approval)
+      const { quoted, code } = await namedAs(d, name)
+      rows.push([name, [label ? line.includes(label[lang]) : code, quoted, line.includes(heading)], [true, label === null, false]])
+    }
+    compare(rows)
+  })
+}
+deckCase('APPR-D1-EP-01', 'a hostile name', 'D1 × C2 EP: added arguments whose names hold markup, the heading itself or a hidden character → text in quotes, no element, the character as its code point', async (t) => {
+  const d = await pageOf(t)
+  const names = ['<img src=x onerror="window.__fbtestPwned=1">', '**Command** [x](https://evil.test)', FACE_WORDS.en.extra]
+  const face = await showCard(d, approvalCard({ assessment: { fields: [...names.map((name) => extraField(name, 'v')), extraField('pa\u202Eth', 'v')] } }))
+  const line = squash(face.approval)
+  assert.deepEqual([names.filter((name) => !line.includes(name)), face.markup, face.scripts, face.approval.includes('\u202E'), face.codes.some((code) => code.includes('U+202E'))], [[], [], null, false, true], line)
+  for (const name of names) assert.equal((await namedAs(d, name)).quoted, true, name)
+})
+
 // ============================================================================ C1 identity, access, directory, options
 for (const lang of LANGS) {
   const words = FACE_WORDS[lang]
@@ -200,15 +251,51 @@ deckCase('APPR-C2-EP-03', 'a hidden character in every place', 'C2 EP: U+202E in
 const SCRIPTS = Object.freeze([
   ['Latin with Cyrillic', ['open p\u0430ypal now'], ['\u0430']], ['Latin with Greek', ['g\u03BF'], ['\u03BF']], ['Latin with Armenian', ['f\u0585x'], ['\u0585']], ['Latin with Cherokee', ['a\u13A0'], ['\u13A0']],
   ['two foreign letters', ['\u0440\u0430ypal'], ['\u0440', '\u0430']], ['a word split by a danger part', ['payp', danger('\u0430l')], ['\u0430']],
-  ['a Cyrillic word', ['\u043F\u0440\u0438\u0432\u0435\u0442 hello'], []], ['a Greek word', ['\u03B1\u03B2 x'], []], ['Latin with Chinese', ['ab\u4E2Dc'], []], ['accents', ['caf\u00E9'], []],
+  ['a Cyrillic word', ['\u043F\u0440\u0438\u0432\u0435\u0442 hello'], []], ['a Greek word', ['\u03BB\u03CC\u03B3\u03BF\u03C2 x'], []], ['Latin with Chinese', ['ab\u4E2Dc'], []], ['accents', ['caf\u00E9'], []],
 ])
 deckCase('APPR-C2-EP-04', 'words of mixed scripts', 'C2 EP: ' + SCRIPTS.map(([row]) => row).join('; ') + ' → in a word mixing Latin with Cyrillic, Greek, Armenian or Cherokee each of the latter is followed by its code point; no other word is touched', async (t) => {
   const d = await pageOf(t)
+  compare(await namedRows(d, SCRIPTS))
+})
+/** Which letters of each row's command are followed by their code point, and how many code points it shows. */
+async function namedRows(d, table) {
   const rows = []
-  for (const [row, parts, letters] of SCRIPTS) {
+  for (const [row, parts, letters] of table) {
     const { text } = fieldOf(await showCard(d, commandCard(...parts)))
     const named = letters.filter((letter) => new RegExp(letter + '[^\\p{L}\\d]{0,2}' + codeOf(letter.codePointAt(0)).replace('+', '\\+'), 'u').test(text))
     rows.push([row, [named, (text.match(/U\+[0-9A-F]{4}/g) ?? []).length], [letters, letters.length]])
+  }
+  return rows
+}
+/** Words of Cyrillic (C) or Greek (G) letters that all look Latin, and words that have one letter that does not. */
+const [C_COCO, C_CAP, G_CAP, MIXED] = ['\u0441\u043E\u0441\u043E', '\u0420\u0410\u0422\u041D', '\u039C\u0391\u039D\u039F', '\u0441\u03BF\u0441\u03BF']
+/** [row, the command's parts, the letters that must be followed by their code point]. */
+const LOOKALIKES = Object.freeze([
+  ['Cyrillic', ['cd ' + C_COCO], [...C_COCO]], ['Cyrillic capitals', ['ls ' + C_CAP], [...C_CAP]], ['Greek capitals', ['ls ' + G_CAP], [...G_CAP]], ['both scripts', [MIXED], [...MIXED]],
+  ['a part of a path', ['cat ./src/' + C_COCO + '/1'], [...C_COCO]], ['with a hyphen', ['\u0441\u043E-\u0441\u043E'], [...C_COCO]], ['with an extension', [C_COCO + '.sh'], [...C_COCO]], ['cut by a danger part', ['rm ', danger('\u0441\u043E'), '\u0441\u043E'], [...C_COCO]],
+  ['one letter that looks like none', ['\u0441\u043E\u043B\u043E'], []], ['Russian words', ['\u043F\u0440\u0438\u0432\u0435\u0442 \u0444\u0430\u0439\u043B \u041C\u043E\u0441\u043A\u0432\u0430 \u0443\u0434\u0430\u043B\u0438\u0442\u044C'], []], ['Greek words', ['\u03BB\u03CC\u03B3\u03BF\u03C2 \u0395\u03BB\u03BB\u03AC\u03B4\u03B1'], []], ['the same word in Latin', ['cd coco PATH'], []],
+])
+deckCase('APPR-D5-EP-01', 'words of look-alikes alone', 'D5 EP: ' + LOOKALIKES.map(([row]) => row).join('; ') + ' → each letter of a word made only of Cyrillic or Greek letters that all look Latin is followed by its code point; an ordinary word has none', async (t) => {
+  compare(await namedRows(await pageOf(t), LOOKALIKES))
+})
+deckCase('APPR-D5-EP-02', 'in every place', 'D5 EP: such a word as the DSH name, session id, tool, directory, a path, an added argument\'s name and value, and in the reason → its four letters are named in each but the reason, where it is an ordinary word', async (t) => {
+  const d = await pageOf(t)
+  const face = await showCard(d, approvalCard({ target: C_COCO, sessionId: C_COCO, toolName: C_COCO, reason: C_COCO, assessment: { workdir: '/' + C_COCO, fields: [field('path', '/' + C_COCO), extraField(C_COCO, C_COCO)] } }))
+  const named = (text) => (text.match(/U\+04(41|3E)/g) ?? []).length
+  assert.deepEqual([named(face.approval), named(face.reason)], [7 * C_COCO.length, 0], squash(face.approval))
+})
+/** [row, the session's reason, the letters that must be followed by their code point there]. */
+const REASONS = Object.freeze([
+  ['Russian look-alike words', '\u0441 \u0432\u0441\u0435 \u041D\u0415\u0422 ' + C_COCO, []], ['a Greek look-alike word', '\u03BA\u03B1\u03B9 ' + G_CAP, []],
+  ['a word mixing Latin with Cyrillic', '\u0432\u0441\u0435 p\u0430ypal', ['\u0430']], ['a word mixing Latin with Greek', '\u03BA\u03B1\u03B9 g\u03BFogle', ['\u03BF']],
+])
+deckCase('APPR-D5-EP-03', 'the reason', 'D5 EP: ' + REASONS.map(([row]) => row).join('; ') + ' in the session\'s reason → only a word that mixes scripts is named there; the look-alike words \u0441 and \u041D\u0415\u0422 in the command beside it are', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (const [row, reason, letters] of REASONS) {
+    const face = await showCard(d, approvalCard({ reason, assessment: { fields: [field('command', 'echo \u0441 \u041D\u0415\u0422')] } }))
+    const codes = (text) => text.match(/U\+[0-9A-F]{4}/g) ?? []
+    rows.push([row, [codes(face.reason), codes(fieldOf(face).text)], [letters.map((letter) => codeOf(letter.codePointAt(0))), ['U+0441', 'U+041D', 'U+0415', 'U+0422']]])
   }
   compare(rows)
 })
@@ -294,18 +381,22 @@ deckCase('APPR-C4-ST-01', 'blocked and long', 'C4 × C3: a blocked request with 
   await assertNothingChosen(d, '', 'blocked')
 })
 
-// ============================================================================ C4 over
-const UNAVAILABLE = Object.freeze(['request-ended', 'request-changed', 'request-moved', 'request-unreadable'])
+// ============================================================================ C4 / D3 over
+/** Core's `unavailable` → the card's words. */
+const UNAVAILABLE = Object.freeze({ 'request-ended': 'expired', 'request-changed': 'expired', 'request-moved': 'expired', 'request-unreadable': 'expired', 'rejection-undelivered': 'undelivered' })
 for (const lang of LANGS) {
-  deckCase('APPR-C4-DT-02', 'unavailable ' + lang, 'C4 DT (' + lang + '): approval.unavailable ' + UNAVAILABLE.join(' / ') + ' → ' + FACE_WORDS[lang].expired + '; the identity rows stay, the fields, the reason and both options are gone, Skip stays; a typed text is posted nowhere, by Enter or the Send button', async (t) => {
+  deckCase('APPR-C4-DT-02', 'unavailable ' + lang, 'C4/D3 DT (' + lang + '): approval.unavailable ' + Object.entries(UNAVAILABLE).map(([reason, word]) => reason + ' → ' + FACE_WORDS[lang][word]).join('; ') + '; the identity rows stay, the fields, the reason and both options are gone, Skip stays; a typed text or mark is posted nowhere, by Enter or the Send button', async (t) => {
     const d = await pageOf(t, lang)
     const rows = []
-    for (const reason of UNAVAILABLE) {
+    for (const [reason, word] of Object.entries(UNAVAILABLE)) {
       const face = await showCard(d, unavailableCard(approvalCard({ assessment: { risk: 'high', labels: ['delete'] } }), reason))
       const line = squash(face.approval)
-      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'fbtest-worker-1', 'apr_'].filter((id) => line.includes(id)).length, face.fields.length, face.reason, face.options.length, face.text.includes('ls -la src') || face.text.includes('FBTEST-REASON'), face.places.includes('skip')], [FACE_WORDS[lang].expired, 3, 0, null, 0, false, true]])
+      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'fbtest-worker-1', 'apr_'].filter((id) => line.includes(id)).length, face.fields.length, face.reason, face.options.length, face.text.includes('ls -la src') || face.text.includes('FBTEST-REASON'), face.places.includes('skip')], [FACE_WORDS[lang][word], 3, 0, null, 0, false, true]])
     }
     compare(rows)
+    await d.setDraft(MARK + NOTE)
+    await d.enter()
+    await assertNoPost(d, 'a mark')
     await d.setDraft(NOTE)
     for (const [way, send] of SEND_WAYS) { await send(d); await assertNoPost(d, way) }
     assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'nor sent as a chat message')
@@ -326,11 +417,27 @@ for (const text of ['', NOTE]) {
     await assertNothingChosen(d, text, 'open again')
   })
 }
-deckCase('APPR-C4-ST-03', 'Skip over an ended request', 'C4: Skip on an ended request posts the skip', async (t) => {
-  const card = unavailableCard(approvalCard(), 'request-ended')
-  const { d } = await openApproval(live, t, card)
-  await confirmBy(d, () => pressOn(d, PRESS.skip))
-  await assertPosts(d, [answerBody(card, card.questions[0], [])], 'skipped')
+for (const reason of ['request-ended', 'rejection-undelivered']) {
+  deckCase('APPR-C4-ST-03', 'Skip over ' + reason, 'C4/D3: Skip on a card that is over (' + reason + ') posts the skip', async (t) => {
+    const card = unavailableCard(approvalCard(), reason)
+    const { d } = await openApproval(live, t, card)
+    await confirmBy(d, () => pressOn(d, PRESS.skip))
+    await assertPosts(d, [answerBody(card, card.questions[0], [])], 'skipped')
+  })
+}
+deckCase('APPR-D3-ST-01', 'the rejection comes back', 'D3 ST: a rejection sent and taken, then core lists the card again as rejection-undelivered → no option, no text of the rejection is posted again by Enter or Send', async (t) => {
+  const { d, card, next } = await openApproval(live, t)
+  await d.setDraft(NOTE)
+  await confirmBy(d, () => d.enter())
+  await d.deliver(deckFrame([next]))
+  const back = unavailableCard({ ...card, cardId: card.cardId + '-again', version: card.version + '-again' }, 'rejection-undelivered')
+  await d.deliver(deckFrame([back]))
+  const face = await untilFace(d, (f) => f.key === entryKey(back))
+  assert.deepEqual([squash(face.state), face.options.length], [FACE_WORDS.en.undelivered, 0])
+  await d.setDraft(NOTE)
+  for (const [, send] of SEND_WAYS) await send(d)
+  await sleep(QUIET_MS)
+  await assertPosts(d, [rejectBody(card, NOTE)], 'the one rejection')
 })
 
 // ============================================================================ every other card

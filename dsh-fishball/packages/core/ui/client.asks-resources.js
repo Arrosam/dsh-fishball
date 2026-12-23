@@ -91,6 +91,9 @@ window.__ModuleLoader__.load({
         approval: Object.freeze({
           masked: 'masked', danger: 'danger', low: 'low', high: 'high',
           preview: Object.freeze({ lines: 3, headLines: 2, chars: 180, headChars: 120, tailChars: 60, unit: Object.freeze({ lines: 'lines', chars: 'chars' }) }),
+          undelivered: 'rejection-undelivered',
+          // How long a card is in front before Allow can be chosen, in ms.
+          settleMs: 500,
           held: Object.freeze({ ended: 'ended', incomplete: 'incomplete', hidden: 'hidden', review: 'review' }),
         }),
         // Core's published answer route (ASK_ROUTE.answer, page-relative) and its body field: one POST per
@@ -297,8 +300,8 @@ window.__ModuleLoader__.load({
       const TOOL_TITLES = Object.freeze({ __proto__: null, bash: RUN, pwsh: RUN, terminal_send: RUN, write: CHANGE, edit: CHANGE, apply_patch: CHANGE, read: READ, read_image: READ, glob: READ })
       /** An approval's words, with those for a refused send (core's `reason`): the card's own words wherever it says the same. */
       const approvalWords = ({ unreadable, unsupported, ...words }) => {
-        const { ended, incomplete, hidden } = words.held
-        return Object.freeze({ ...words, refused: { 'request-ended': ended, 'request-changed': ended, 'request-moved': ended,
+        const { ended, incomplete, hidden, undelivered } = words.held
+        return Object.freeze({ ...words, refused: { [ASKS_UI.approval.undelivered]: undelivered, 'request-ended': ended, 'request-changed': ended, 'request-moved': ended,
           'request-incomplete': incomplete, 'request-hidden': hidden, 'request-unreadable': unreadable, 'request-unsupported': unsupported } })
       }
       const en = {
@@ -313,11 +316,12 @@ window.__ModuleLoader__.load({
         approval: approvalWords({
           needed: 'Approval needed', highRisk: 'High risk', dsh: 'DSH', session: 'Session', request: 'Request', access: 'Access', directory: 'Directory', unknown: 'Unknown',
           title: (tool) => TOOL_TITLES[tool]?.en ?? 'Use a tool', fields: { command: 'Command', input: 'Changes', file_path: 'Path', path: 'Path', content: 'Content' },
-          options: { 'Allow once': 'Allow once', Reject: 'Reject' }, reasonRequired: 'Reason required', reviewRequired: 'Review required',
+          extra: 'Argument named by session', options: { 'Allow once': 'Allow once', Reject: 'Reject' }, reasonRequired: 'Reason required', reviewRequired: 'Review required',
           reason: 'Reason · Written by session, unverified', masked: '⟦credential masked⟧', sendRejection: 'Send rejection',
           shown: (shown, total, unit) => shown + ' / ' + total + ' ' + { lines: 'lines', chars: 'characters' }[unit],
           expand: 'Show all', collapse: 'Collapse', reviewed: 'I reviewed all details',
-          held: { ended: 'Expired · New request needed', incomplete: 'Incomplete arguments · Ask session to resubmit', hidden: 'Target unavailable · Split request' },
+          held: { ended: 'Expired · New request needed', incomplete: 'Incomplete arguments · Ask session to resubmit', hidden: 'The masked part may be what runs · Ask session to pass the credential another way',
+            undelivered: 'Rejection not delivered · The request may still be waiting' },
           labels: { 'full-access': 'Full access', 'recursive-delete': 'Recursive deletion', delete: 'Deletion', overwrite: 'Overwrite', publish: 'Publish', upload: 'Upload', system: 'System change', credential: 'Credential use', unknown: 'Risk unknown' },
           unreadable: 'Request unreadable now · Try again later', unsupported: 'That DSH needs an update',
         }),
@@ -346,11 +350,12 @@ window.__ModuleLoader__.load({
         approval: approvalWords({
           needed: '待批准', highRisk: '高危', dsh: 'DSH', session: '目标会话', request: '请求', access: '权限', directory: '工作目录', unknown: '未知',
           title: (tool) => TOOL_TITLES[tool]?.zh ?? '使用工具', fields: { command: '命令', input: '改动', file_path: '路径', path: '路径', content: '内容' },
-          options: { 'Allow once': '允许一次', Reject: '拒绝' }, reasonRequired: '需填写原因', reviewRequired: '待核对全文',
+          extra: '会话给出的参数', options: { 'Allow once': '允许一次', Reject: '拒绝' }, reasonRequired: '需填写原因', reviewRequired: '待核对全文',
           reason: '申请理由 · 会话写的，未经核实', masked: '⟦凭据已遮盖⟧', sendRejection: '发送拒绝',
           shown: (shown, total, unit) => shown + ' / ' + total + ' ' + { lines: '行', chars: '字符' }[unit],
           expand: '展开全部', collapse: '收起', reviewed: '已核对全部内容',
-          held: { ended: '已失效 · 需要重新申请', incomplete: '参数不完整 · 请会话重新申请', hidden: '目标不可核实 · 拆分请求' },
+          held: { ended: '已失效 · 需要重新申请', incomplete: '参数不完整 · 请会话重新申请', hidden: '遮盖处可能是要执行的内容 · 请会话换方式传凭据',
+            undelivered: '拒绝未送达 · 请求可能仍在等待' },
           labels: { 'full-access': '完全访问权限', 'recursive-delete': '递归删除', delete: '删除', overwrite: '覆盖', publish: '发布', upload: '上传', system: '改系统', credential: '使用凭据', unknown: '风险未明' },
           unreadable: '暂时读不到请求 · 稍后再试', unsupported: '该 DSH 需要更新',
         }),

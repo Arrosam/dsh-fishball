@@ -68,19 +68,10 @@ async function offer(s, event) {
 
 export const ops = ({ ctx, model, world }) => {
   model.judge ??= { answers: [], calls: [], releases: [] }
-  let watchOutput
-  const watchCalls = []
   if (!model.judgeWrapped) {
     model.judgeWrapped = true
     const stream = FakeAdapter.prototype.stream
     FakeAdapter.prototype.stream = async function* (options) {
-      const outputTool = (options.tools ?? []).find(({ name }) => name === 'structured_output')
-      if (watchOutput && outputTool) {
-        watchCalls.push({ sessionId: options.sessionId, name: outputTool.name })
-        const args = watchOutput
-        watchOutput = undefined
-        return yield* chunksFor([{ tool: outputTool.name, args }])
-      }
       const dsh = EXT.dshPurposes.includes(options.purpose)
       const noSession = options.sessionId === undefined || options.sessionId === null
       const judged = (options.tools ?? []).some(({ name }) => name === EXT.judgeTool)
@@ -116,8 +107,6 @@ export const ops = ({ ctx, model, world }) => {
     return { ok: true, revision, ...seeded.result }
   }
   return {
-    fakeWatchOutput({ output }) { watchOutput = output; return true },
-    fakeWatchCalls: () => watchCalls,
     /**
      * A02 seeded precondition (../watch-seed.mjs): the stored board's watching card `taskId` armed with a new definition
      * from `output` or the saved `hookId` (`sourceTaskId`: a taskDone source), written straight to the board's open
@@ -264,6 +253,14 @@ export const ops = ({ ctx, model, world }) => {
       await domain.global.set({ ...doc, revision, projects: [...doc.projects, JSON.parse(JSON.stringify(project))] })
       core().api.targetsChanged()
       return { ok: true, revision }
+    },
+    /** These Projects' records as a completed first turn leaves them: no firstTurn. */
+    async boardFirstTurnsDone({ ids }) {
+      const domain = ctx.storage.domain.get(STORE.domain)
+      const doc = domain.global.get()
+      const done = ({ firstTurn: _done, ...project }) => project
+      await domain.global.set({ ...doc, revision: doc.revision + 1, projects: doc.projects.map((project) => (ids.includes(project.id) ? done(project) : project)) })
+      return { ok: true }
     },
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
     coreNoticeCount: () => core().notices.length,

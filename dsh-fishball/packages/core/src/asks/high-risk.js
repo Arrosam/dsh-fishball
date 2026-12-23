@@ -87,11 +87,6 @@ export const HIGH_RISK = Object.freeze({
     'user-approval-outdated': 'That approval was given before the last upgrade and no longer counts. Ask the user again about this request.',
     'user-approval-rejected': 'The owner rejected this request, so it can never be allowed. Reject it if it is still open.',
     'grant-needs-low-risk': 'Only a request the system assesses as low risk can be granted ahead. Nothing was sent.',
-    [APPROVAL_CARD.unavailable.ended]: 'That request is no longer open. Nothing was sent.',
-    [APPROVAL_CARD.unavailable.changed]: 'That request was offered again under another offerId. Nothing was sent. Read the live requests again.',
-    [APPROVAL_CARD.unavailable.unreadable]: 'The request cannot be read from its DSH now, so it cannot be allowed. Nothing was sent. Try again later.',
-    [APPROVAL_CARD.unavailable.incomplete]: 'The request\'s arguments are incomplete, so it cannot be allowed. Reject it and have the session send shorter calls.',
-    [APPROVAL_CARD.unavailable.unsupported]: 'That DSH\'s connector cannot say what the request does (it needs an update), so it cannot be allowed here. Reject it, or release the session so its own DSH asks the owner.',
     unchecked: 'The approval could not be checked; nothing was sent. Try again.',
   }),
   /** The JSON schema of the argument, added to the gated tools' own (façade tool definitions). */
@@ -156,12 +151,13 @@ export function createHighRiskGate({ enabled, useApproval, authorize, inspect, d
         if (allowed?.ok !== true) return refusal(allowed?.code ?? MCP.refusal.operationFailed)
       }
       if (decision !== APPROVAL.decision.allow && decision !== APPROVAL.decision.grant) return send(sentArgs(args, nested))
-      const refused = (code, reason) => refusal(code, HIGH_RISK.text[reason], { reason })
+      const refused = (code, reason) => refusal(code, reason === undefined ? undefined : APPROVAL_CARD.why[reason] + APPROVAL_CARD.notSent, { reason })
       let found
       try { found = await inspect(request, caller) } catch { found = undefined }
       if (found?.ok !== true) return refused(found?.code ?? MCP.refusal.operationFailed, found?.reason)
       if (!isRecord(found.assessment)) return refused(MCP.refusal.unsupportedOperation, APPROVAL_CARD.unavailable.unsupported)
-      if (found.assessment.blocked === APPROVAL_CARD.incomplete) return refused(MCP.refusal.expired, APPROVAL_CARD.unavailable.incomplete)
+      // Whatever the switch says: what cannot be shown is allowed by nobody (the owner, 2026-12-24).
+      if (found.assessment.blocked !== undefined) return refused(MCP.refusal.expired, APPROVAL_CARD.blocked[found.assessment.blocked] ?? APPROVAL_CARD.unavailable.incomplete)
       const low = found.assessment.risk === APPROVAL.risk.low
       const allow = () => send(sentArgs(args, nested, low ? APPROVAL.risk.low : APPROVAL.risk.high))
       if (decision === APPROVAL.decision.grant && !low) return refusal(HIGH_RISK.refusal.grantNeedsLowRisk)

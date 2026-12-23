@@ -122,7 +122,7 @@ function createSerial() {
  *   factory's (task-session.js, task role); bind takes the manager session (src/manager/session.js)
  *   before anything activates it.
  */
-export function createManagerService(ctx, { journal = () => undefined, queue, turns, channels, migration } = {}) {
+export function createManagerService(ctx, { journal = () => undefined, queue, turns, channels, migration, taskWakes } = {}) {
   observeProducers(ctx)
   const { state: STATE, receipt: RECEIPT, code: CODE, member: MEMBER } = MANAGER_SERVICE
   const filename = path.join(ctx.get(MANAGER_SERVICE.services.profileContext).home, MANAGER_SERVICE.file)
@@ -784,10 +784,11 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
    * this boundary before any await (notices.js wakeInputOf: shape, derived origin, an identified
    * Cordis caller that is the producer it names, RULING b; an untraced or detached call is refused
    * `wake-invalid`), then recorded by the queue port. Resolves once durably recorded; rejects with a
-   * WAKE_REFUSAL `code`.
+   * WAKE_REFUSAL `code`. An input naming a `taskId` is a plugin's news for that task (wake-queue/task-wakes.js), never one of an array.
    */
   async function enqueueWake(raw) {
     const options = callerOf(ctx, manager, this, MEMBER.enqueue)
+    if (!Array.isArray(raw) && raw?.taskId !== undefined) return taskWakes.enqueue(raw, { ...options, closed: () => closed })
     const inputs = Array.isArray(raw) ? mapInputs(raw, MEMBER.enqueue, (event) => wakeInputOf(event, options)) : wakeInputOf(raw, options)
     options.assertLive()
     return enqueue(inputs, MEMBER.enqueue)

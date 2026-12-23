@@ -13,6 +13,7 @@ import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview, reviewOf } from './reviews.js'
 import { armWatch, checkWatchAuthor, firedWatch } from './watches.js'
+import { checkNoRetiredWaiters } from './watch/retirement.js'
 import { claimOf, projectById, projection, resolveProject } from './projects.js'
 import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
 import { rearmed, snapshotOf } from './procedures.js'
@@ -28,8 +29,6 @@ const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
   addItem: Object.freeze(['title', ...BRIEF_FIELDS, 'note', 'status', 'block', 'procedure', 'kind', 'watch']),
-  /** taskboard_write_watch_hook saves a hook and, with taskId, re-arms that watching task; it creates none (A01). */
-  watchHookArgs: Object.freeze(['instruction', 'taskId', 'sourceTaskId']),
   addArgs: Object.freeze(['project', 'tasks']),
   update: Object.freeze(['title', 'note', 'status', 'procedure']),
   updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']),
@@ -302,6 +301,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback,
     // A re-arm (only a watching task reaches here): its reaction procedure, if finished, waits for the next fire.
     // Every arm passes here, so this is the one in-write check of its author against the card's latest binding.
     checkWatchAuthor(previous, author)
+    checkNoRetiredWaiters(doc, previous)
     changes.watch = armWatch(doc, previous, args.watch, { at, newId })
     const procedure = rearmed(Object.hasOwn(changes, 'procedure') ? changes.procedure : previous.procedure)
     if (procedure !== previous.procedure) changes.procedure = procedure
@@ -321,37 +321,12 @@ export function checkUpdateArm(doc, args, author) {
 }
 
 /**
- * taskboard_write_watch_hook's arguments, checked before its subagent starts: `taskId` re-arms, which only that
- * watching card's own task Session (`author`) may (A02); without it the hook is only saved.
+ * The arm of a task's own definition in the commit that saved it as `hook` (service.js watchOwn), by `author` (the calling
+ * Session's id; updateTask refuses any but the card's own task Session, A02). @returns the next document
  */
-export function watchHookArgs(doc, args, author) {
-  checkFields(args, FIELD.watchHookArgs)
-  if (args.taskId !== undefined) checkWatchAuthor(watchingTaskIn(doc, args.taskId), author)
-  if (args.sourceTaskId !== undefined && (typeof args.sourceTaskId !== 'string' || args.taskId === undefined)) invalid('sourceTaskId')
-  return args
-}
-
-/** The open watching task `taskId` names (a re-arm by taskboard_write_watch_hook). */
-function watchingTaskIn(doc, taskId) {
-  if (typeof taskId !== 'string') invalid('taskId')
-  const task = doc.tasks.find((item) => item.id === taskId)
-  if (!task) throw refusal(CODE.notFound, 'taskId')
-  if (!isWatching(task)) throw refusal(CODE.taskKindWatching, 'taskId', undefined, { hint: TRANSITION_HINT[TRANSITION_CODE.taskKindWatching] })
-  return task
-}
-
-/**
- * The second half of taskboard_write_watch_hook, in the commit that saved `hook` (the owner, 2026-12-09: one step):
- * the watching task `args.taskId` armed with it by `author` (the calling Session's id; updateTask refuses any but the
- * card's own task Session, A02). Creating a watching task is taskboard_add's (split task A01), so the arm never makes
- * a card. Also the arm of a task's own definition (service.js watchOwn). @returns {{doc, task?}}
- */
-export function armWatchingTask(doc, args, hook, at, newId, author) {
-  if (args.taskId === undefined) return { doc }
-  const arm = { hookId: hook.id, ...(args.sourceTaskId === undefined ? {} : { taskId: args.sourceTaskId }) }
-  watchingTaskIn(doc, args.taskId)
-  const next = updateTask(doc, { id: args.taskId, status: STATUS.watching, watch: arm }, at, () => [], { newId, author })
-  return { doc: next.doc, task: next.task }
+export function armWatchingTask(doc, taskId, hook, at, newId, author) {
+  if (!isWatching(doc.tasks.find((item) => item.id === taskId))) throw refusal(CODE.taskKindWatching, 'taskId', undefined, { hint: TRANSITION_HINT[TRANSITION_CODE.taskKindWatching] })
+  return updateTask(doc, { id: taskId, status: STATUS.watching, watch: { hookId: hook.id } }, at, () => [], { newId, author }).doc
 }
 
 export const readArgs = (args) => { checkFields(args, FIELD.readArgs); return args }

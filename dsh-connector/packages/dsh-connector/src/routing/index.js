@@ -126,7 +126,7 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     const entry = pair === undefined ? undefined : tokens.get?.(pair.entryKey)
     return entry?.enabled === true ? entry.generation : undefined
   }
-  managed = createManagedState({ table: tables.managed, logger, leave, authorityEpochOf })
+  managed = createManagedState({ table: tables.managed, logger, leave, authorityEpochOf, runningTurnOf: sessions.runningTurnOf })
   const disposeAssignmentSource = sessions.setWorkAssignmentSource?.(managed.workAssignmentOf)
   if (disposeAssignmentSource !== undefined) disposers.push(disposeAssignmentSource)
 
@@ -152,12 +152,33 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
   // Watch = manage (R-WATCH-01/02): produced for managed sessions only; the router drops the rest.
   // WAKE-REDUCE (the user, 2026-11-21): no `state` event any more. "Running" is the session tools'
   // own `running` result, "idle" is this `turn-finished`, and a pending interaction is its offer.
+  const turnFinished = (sessionId, payload) => produce({ type: EVENT_TYPE.turnFinished, sessionId }, { sourceSessionId: sessionId, correlationId: null, payload })
+  if (sessions.onTurn !== undefined) disposers.push(sessions.onTurn((sessionId, turn, over) => {
+    managed[over ? 'turnOver' : 'turnStarted'](sessionId, turn).catch(warn(LOG.turnFailed))
+  }))
   disposers.push(sessions.onTurnFinished((sessionId, { assignment: observed, ...facts }) => {
     // Keep the existing recipient and report semantics even when the assignment cannot be proved.
     const assignment = managed.workAssignmentOf(sessionId)
     const payload = { sessionId, ...facts, ...(assignment !== undefined && observed?.id === assignment.id ? { assignment } : {}) }
-    produce({ type: EVENT_TYPE.turnFinished, sessionId }, { sourceSessionId: sessionId, correlationId: null, payload }).catch(warn(LOG.watchFailed))
+    // A turn cut while this DSH goes on (its session alone was closed) is reported here, so the next start need not.
+    const turn = managed.turnOf(sessionId)
+    turnFinished(sessionId, payload).then(() => (turn === undefined ? undefined : managed.turnOver(sessionId, turn))).catch(warn(LOG.watchFailed))
   }))
+  /**
+   * The turns this DSH's last stop cut, reported once each: the connector is gone before DSH ends them, and a kill logs no
+   * end at all. The mark goes after the event is stored, so a stop in between repeats it rather than losing it.
+   */
+  async function reportCutTurns() {
+    for (const { sessionId, turn } of managed.inheritedTurns()) {
+      try {
+        const facts = await sessions.cutTurnOf(sessionId, turn)
+        if (facts === null) continue
+        const told = facts === undefined || managed.state.managerOf(sessionId) === undefined ? undefined : await turnFinished(sessionId, { sessionId, ...facts })
+        if (told?.ok !== false) await managed.turnOver(sessionId, turn)
+      } catch (error) { warn(LOG.watchFailed)(error) }
+    }
+  }
+  const cutTurns = sessions.cutTurnOf === undefined ? Promise.resolve() : reportCutTurns()
 
   /** An answerable draft's fields for `descriptor` (its offer id is the offer and the correlation id). */
   function answerable(type, sessionId, descriptor) {
@@ -470,6 +491,7 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
 
     async close() {
       for (const dispose of disposers.splice(0)) dispose?.()
+      await cutTurns
       await managed.drain()
       await closeTables()
     },

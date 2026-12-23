@@ -49,8 +49,15 @@ export const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
 export const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
 /** The front's options whose aria-checked is "true", in option order. */
 export const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+/** Allow once takes no press for this long after its card came to the front (ms); a step waits a little longer. */
+export const ALLOW_GUARD_MS = 500
+const GUARD_MARGIN_MS = 100
+/** On an approval card: wait until Allow once takes a press. Any other card answers at once. */
+export async function allowReady(d) {
+  if (await d.run('document.querySelector(' + show(HOOK.front + ' [data-fishball-deck-approval]') + ') !== null')) await d.frontAged(ALLOW_GUARD_MS + GUARD_MARGIN_MS)
+}
 /** Click each option label in turn on the front card. */
-export async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
+export async function pick(d, clicks) { for (const label of clicks) { await allowReady(d); await d.clickOn(HOOK.option(label)) } }
 /**
  * Skip over typed text (the owner's confirmed decision, 2026-12-13): the first click only asks. Asserted before the
  * second click: exactly the Skip confirmation tooltip shows, the same card is still in front and nothing more was posted

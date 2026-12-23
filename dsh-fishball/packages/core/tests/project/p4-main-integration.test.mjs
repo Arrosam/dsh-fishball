@@ -19,7 +19,8 @@ import { HIGH_RISK } from '../../src/asks/high-risk.js'
 import { PROJECT_BRIEF, PROJECT_MESSAGE, PROJECT_REFUSAL, PROJECT_SESSION, PROJECT_SESSIONS } from '../../contracts/constants.js'
 import {
   P4, P4World, briefBlocks, briefCount, briefEvents, callTool, createBoard, eventsOfType, expectedProjectMessageId,
-  findPaths, json, logDirOf, pageFrame, projectMessageEvents, readLog, userEvents, waitFor, waitIdle, withP4,
+  createTask, ensureProject, findPaths, json, logDirOf, pageFrame, postMain, projectMessageEvents, readLog, textBlock,
+  turnsEnded, userEvents, waitFor, waitIdle, wakeEvents, withP4,
 } from './p4-world.mjs'
 import { worldFor } from '../asks/world.mjs'
 
@@ -34,7 +35,6 @@ const DIRECT_REPLY = 'plugin:fishball/direct-reply'
 const COPY_RECORD = 'plugin:fishball/task-answer-copy'
 const COPY_SOURCE = 'fishball-task-answer-copy'
 const PNG = Object.freeze({ type: 'image', mediaType: 'image/png', name: 'p4.png', data: 'iVBORw0KGgo=' })
-const textBlock = (text) => ({ type: P4.textBlock, text })
 const textOfEvent = (event) => (event?.data?.content ?? []).filter((block) => block?.type === P4.textBlock).map((block) => block.text).join('\n')
 /** Exact text of each rendered wake item (message.source.items[].blocks), or each text block for a raw message. */
 const wakeItemTexts = (event) => {
@@ -45,42 +45,8 @@ const wakeItemTexts = (event) => {
   }
   return content.filter((block) => block?.type === P4.textBlock).map((block) => block.text)
 }
-const turnsEnded = (agent) => agent.session.snapshotEvents().filter((event) => event.type === 'turn/end').length
 const requestsOf = (w, sessionId) => w.requests.filter((request) => request.sessionId === sessionId)
-const wakeEvents = (events) => events.filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'fishball-wake')
 const userSourceEvents = (events) => events.filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'user')
-
-async function postMain(w) {
-  const response = await w.http('POST', P4.route)
-  assert.equal(response.status, 200, 'POST /api/fishball/session: ' + response.text)
-  assert.equal(typeof response.json?.sessionId, 'string', 'POST answers the manager session: ' + response.text)
-  return response.json
-}
-
-async function ensureProject(w, board, projectId, { requestId = 'req-' + projectId, position = 0, brief = briefBlocks(projectId), wait = true } = {}) {
-  const row = board.state.projects.get(projectId)
-  assert.ok(row, 'harness: seeded project ' + projectId)
-  const ps = w.boardCaller.instance.projectSessions
-  const result = await ps.ensure({ projectId, sessionId: row.sessionId, requestId, position, brief })
-  const sessionId = row.sessionId
-  if (wait) {
-    const agent = await waitFor(() => w.ctx.agents.get(sessionId), { label: 'live Project agent ' + projectId })
-    const before = turnsEnded(agent)
-    await waitFor(() => briefEvents(agent.session.snapshotEvents()).some((event) => event.data?.id === P4.briefPrefix + projectId), { label: 'brief admitted ' + projectId })
-    await waitFor(() => turnsEnded(agent) > before, { label: 'brief turn end ' + projectId })
-    await waitIdle(agent, 'brief turn idle ' + projectId)
-    await waitFor(() => board.state.projects.get(projectId)?.handoff?.state === 'admitted', { label: 'projectBriefAdmitted ' + projectId })
-  }
-  return { sessionId, result }
-}
-
-async function createTask(w, taskId, text = 'P4 task brief ' + taskId) {
-  const out = await w.boardCaller.instance.taskSessions.create({ taskId, brief: [textBlock(text)] })
-  const agent = await waitFor(() => w.ctx.agents.get(out.sessionId), { label: 'live task agent ' + taskId })
-  await waitFor(() => agent.session.snapshotEvents().some((event) => event.type === 'turn/end'), { label: 'task brief turn end ' + taskId })
-  await waitIdle(agent, 'task brief idle ' + taskId)
-  return { sessionId: out.sessionId, agent }
-}
 
 async function runTurn(w, agent, text) {
   await waitIdle(agent, 'idle before turn')

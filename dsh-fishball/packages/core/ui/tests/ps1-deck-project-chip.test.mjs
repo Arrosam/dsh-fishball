@@ -22,6 +22,9 @@
  *   deck-close, no other fetch, no navigation, the card stays in front, DSH's composer untouched); a rejecting or throwing
  *   openProjectSession leaves the deck working (the card still answers at its issuer round).
  *
+ * - W3 (the live run of 24d678ca3) an open card follows the board's records with no new asks frame: the page view service's
+ *   onProjects(listener) tells of each new list, projectRecord then answers {name, icon, archived}; an archived Project's chip is plain.
+ *
  * Techniques: DT (viewer × entry fields × service → button / span; name and icon source), EP (status values, archived
  * true / false / absent, service present / without openProjectSession / absent), BVA ('active' vs 'ACTIVE' / 'pending' /
  * null; blank name → generic), ST (frame updates span ↔ button; en ↔ zh; open fails → deck still answers).
@@ -31,7 +34,7 @@ import { after } from 'node:test'
 import { approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, entryKey, free, qCard, wireAnswer } from './support/deck-cards.mjs'
-import { QUIET_MS, confirmBy, deckCase, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, closeDeck, confirmBy, deckCase, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -123,6 +126,11 @@ function installPageView(cfg) {
     return createElement('svg', { viewBox: '0 0 24 24', width: sizes.glyph, height: sizes.glyph, 'aria-hidden': 'true' },
       createElement('path', { d: cfg.drawn[project.id] ?? cfg.paths[project.icon] ?? cfg.paths.folder, fill: 'currentColor' }))
   }
+  // The board's records changed: `probe.sync(records)` gives the new ones and tells whoever listens, as the page's syncProjects does.
+  const listeners = new Set()
+  probe.listeners = 0
+  if (cfg.follow) view.onProjects = (listener) => { listeners.add(listener); probe.listeners = listeners.size; return () => { listeners.delete(listener); probe.listeners = listeners.size } }
+  probe.sync = (records) => { Object.assign(cfg.records, records); for (const listener of [...listeners]) listener() }
   if (cfg.open) {
     view.openProjectSession = (target) => {
       probe.opens.push(JSON.parse(JSON.stringify(target ?? null)))
@@ -133,9 +141,9 @@ function installPageView(cfg) {
   }
   window.deckProbe.seams.ctx[cfg.name] = view
 }
-/** `service`: false (no fishballPageView), or true with `open`: 'ok' | 'reject' | 'throw' | false (no openProjectSession). */
-const beforeLoad = ({ service = true, open = 'ok', records = RECORDS, drawn = {} } = {}) =>
-  'function () { (' + installPageView + ')(' + JSON.stringify({ service, open, records, drawn, paths: ICON_PATH, failure: OPEN_FAILURE, name: SERVICE }) + ') }'
+/** `service`: false (no fishballPageView), or true with `open`: 'ok' | 'reject' | 'throw' | false (no openProjectSession) and `follow`: false (an older page without onProjects). */
+const beforeLoad = ({ service = true, open = 'ok', follow = true, records = RECORDS, drawn = {} } = {}) =>
+  'function () { (' + installPageView + ')(' + JSON.stringify({ service, open, follow, records, drawn, paths: ICON_PATH, failure: OPEN_FAILURE, name: SERVICE }) + ') }'
 
 async function pageWith(t, frame, { session = MANAGER, view, lang } = {}) {
   const d = await live.open(t, { session, beforeLoad: beforeLoad(view), ...(lang ? { lang } : {}) })
@@ -361,6 +369,95 @@ deckCase('PS1-CHIP-FRAME-ST-01', 'pending → active → archived → unarchived
     assertChip(chips, { projectId: P.kid, text: NAME.kid, button, icon: 'rocket' }, label)
   }
   assert.deepEqual((await probeOf(d)).opens, [], 'frame updates open nothing')
+})
+
+// ============================================================================ W3 the board's records change under an open card
+const syncRecords = (d, records) => d.run('window.__ps1chip.sync(' + JSON.stringify(records) + ')')
+const listenersOf = async (d) => (await probeOf(d)).listeners
+for (const [issuer, card] of [['Project-issued', CARD.kid], ['a task\'s', TASKS.kid]]) deckCase('W3-CHIP-ST-01', issuer + ' card, records only', 'an open card, no further asks frame: its Project is archived in the board\'s records → the chip is plain, name and icon kept; unarchived → a button again; renamed, then given another icon → each shows at once, the button named accordingly; a click opens it with the new name and icon', async (t) => {
+  const d = await pageWith(t, frameOf([card], WITH_DEFAULT))
+  const steps = [
+    ['archived', { name: NAME.kid, icon: 'rocket', archived: true }, false],
+    ['unarchived', { name: NAME.kid, icon: 'rocket', archived: false }, true],
+    ['renamed', { name: 'Newest Garden', icon: 'rocket', archived: false }, true],
+    ['another icon', { name: 'Newest Garden', icon: 'flask', archived: false }, true],
+    ['archived again', { name: 'Newest Garden', icon: 'flask', archived: true }, false],
+    ['unarchived again', { name: 'Newest Garden', icon: 'flask', archived: false }, true],
+  ]
+  assertChip(await chipsOf(d), { projectId: P.kid, text: NAME.kid, button: true, icon: 'rocket' }, 'before')
+  for (const [label, record, button] of steps) {
+    await syncRecords(d, { [P.kid]: record })
+    const chips = await untilValue(() => chipsOf(d), ([chip]) => chip.open === button && chip.text === record.name && chip.svg.paths.includes(ICON_PATH[record.icon]))
+    assertChip(chips, { projectId: P.kid, text: record.name, button, icon: record.icon }, label)
+  }
+  const click = await clickOpen(d, card)
+  assert.deepEqual(click.opens, [{ projectId: P.kid, sessionId: S.kid, name: 'Newest Garden', icon: 'flask' }], show(click.opens))
+})
+deckCase('W3-CHIP-ST-02', 'listeners', 'an open card listens to the records; once the deck is closed, or the card is gone from the frame, nobody does; opened again it follows again', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  assert.ok(await untilValue(() => listenersOf(d), (n) => n > 0) > 0, 'an open card listens')
+  await closeDeck(d)
+  assert.equal(await untilValue(() => listenersOf(d), (n) => n === 0), 0, 'closed: no listener left')
+  await syncRecords(d, { [P.kid]: { name: 'While Closed', icon: 'book', archived: true } })
+  await d.openDeck()
+  assertChip(await chipsOf(d), { projectId: P.kid, text: 'While Closed', button: false, icon: 'book' }, 'opened again')
+  await syncRecords(d, { [P.kid]: { name: 'While Closed', icon: 'book', archived: false } })
+  assertChip(await untilValue(() => chipsOf(d), ([chip]) => chip.open), { projectId: P.kid, text: 'While Closed', button: true, icon: 'book' }, 'follows again')
+  await d.deliver(frameOf([]))
+  assert.equal(await untilValue(() => listenersOf(d), (n) => n === 0), 0, 'the card is gone: no listener left')
+})
+for (const [label, view, icon, button] of [['no page view service', { service: false }, null, false], ['an older service without onProjects', { follow: false }, 'rocket', true]]) deckCase('W3-CHIP-EP-01', label, label + ' → the chip is drawn from the frame as before and nothing fails; a later asks frame still changes it', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]), { view })
+  assertChip(await chipsOf(d), { projectId: P.kid, text: NAME.kid, button, icon }, label)
+  await d.deliver(frameOf([CARD.kid], [{ ...ENTRY.kid, name: 'Framed Garden' }]))
+  assertChip(await untilValue(() => chipsOf(d), ([chip]) => chip.text === 'Framed Garden'), { projectId: P.kid, text: 'Framed Garden', button, icon }, label + ', a later frame')
+  assert.deepEqual((await d.errors()).filter((line) => /onProjects|is not a function/.test(line)), [], 'no failure')
+})
+
+// ============================================================================ the keyboard focus when the chip changes (final review, 16)
+/** The page has the keyboard or not, whatever window the test browser has in front. */
+const keyboard = (d, has) => d.run('(() => { Object.defineProperty(document, "hasFocus", { configurable: true, value: () => ' + has + ' }); return true })()')
+const focusOn = (d, selector) => d.run('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); el?.focus(); return !!el && document.activeElement === el })()')
+/** Where the focus is: 'button' or 'plain' chip, 'body', else 'elsewhere'. */
+const focusAt = (d) => d.run('(() => { const el = document.activeElement; if (!el || el === document.body) return "body"; if (!el.hasAttribute(' + JSON.stringify(CHIP.hook) + ')) return "elsewhere"; return el.hasAttribute(' + JSON.stringify(CHIP.open) + ') ? "button" : "plain" })()')
+/** The records archive or unarchive the card's Project; done when its chip shows it. */
+async function setArchived(d, archived) {
+  await syncRecords(d, { [P.kid]: { name: NAME.kid, icon: 'rocket', archived } })
+  const [chip] = await untilValue(() => chipsOf(d), ([one]) => one.open === !archived)
+  assert.equal(chip.open, !archived, 'harness: the chip changed')
+}
+const PROJECT_BUTTON = HOOK.front + ' [' + CHIP.open + ']'
+deckCase('W3-CHIP-FOCUS-ST-01', 'focus on the Project button', 'the keyboard focus is on a card\'s Project button and its Project is archived in the records: the focus is on the chip, now plain; unarchived: on the button again', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  await keyboard(d, true)
+  assert.equal(await focusOn(d, PROJECT_BUTTON), true, 'harness: focused')
+  await setArchived(d, true)
+  assert.equal(await focusAt(d), 'plain', 'archived')
+  await setArchived(d, false)
+  assert.equal(await focusAt(d), 'button', 'unarchived')
+})
+for (const [where, focus] of [
+  ['DSH\'s composer', (d) => d.focusEditor()],
+  ['another control of the card', (d) => focusOn(d, HOOK.front + ' button:not([' + CHIP.open + '])')],
+]) deckCase('W3-CHIP-FOCUS-EP-01', 'focus in ' + where, 'the focus is in ' + where + ' when the card\'s Project is archived, then unarchived: it stays there', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  await keyboard(d, true)
+  await focus(d)
+  assert.equal(await focusAt(d), 'elsewhere', 'harness: focused')
+  await d.run('(() => { window.__fbtestFocused = document.activeElement; return true })()')
+  for (const archived of [true, false]) {
+    await setArchived(d, archived)
+    assert.equal(await d.run('document.activeElement === window.__fbtestFocused'), true, 'archived: ' + archived)
+  }
+})
+deckCase('W3-CHIP-FOCUS-EP-02', 'the page does not have the keyboard', 'the Project button was the focused element, but the page does not have the keyboard (document.hasFocus() is false): when the chip changes, the page focuses nothing', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  assert.equal(await focusOn(d, PROJECT_BUTTON), true, 'harness: focused')
+  await keyboard(d, false)
+  for (const archived of [true, false]) {
+    await setArchived(d, archived)
+    assert.equal(await focusAt(d), 'body', 'archived: ' + archived)
+  }
 })
 
 // ============================================================================ U4 click

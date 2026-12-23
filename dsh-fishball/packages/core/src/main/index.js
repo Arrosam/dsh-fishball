@@ -114,6 +114,7 @@ import { createMigration } from '../wake-queue/migration.js'
 import { NOTICES, observeProducers, NO_LEGACY_EVIDENCE, noticeRecord } from '../wake-queue/notices.js'
 import { createWakeQueue } from '../wake-queue/queue.js'
 import { createWakeRecipients } from '../wake-queue/recipients.js'
+import { createTaskWakes } from '../wake-queue/task-wakes.js'
 import { MAIN_TARGET, openWakeStore, projectTarget, taskTarget, WAKE_STORE, wakeRefusal } from '../wake-queue/store.js'
 import { createTaskAdmission } from '../task-admission.js'
 import { installTaskDeliveryGate } from '../task-delivery-gate.js'
@@ -397,7 +398,7 @@ export async function apply(ctx, config) {
   // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
   const driver = createWakeDriver({
     queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
-    standing: (target) => recipients.standing(target),
+    standing: (target) => taskWakes.guard(recipients.standing(target)),
   })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
@@ -425,10 +426,11 @@ export async function apply(ctx, config) {
       seenBefore: (worker, at) => events.answers.seenBefore(worker, at),
     },
   })
+  const taskWakes = createTaskWakes({ port: taskPorts.port, recipients, queue, grants: () => setting('pluginWakes') })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
   const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })
-  const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal })
+  const service = createManagerService(ctx, { queue, turns: driver, channels, migration, journal, taskWakes })
   // C05a: one gate serializes main's Clear switch (the recorded main-id rename) with a task round's formal send
   // (storing its copies and committing its close), so the main a copy pins has a decidable order against the switch.
   const commitGate = createCommitGate()

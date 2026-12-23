@@ -702,6 +702,8 @@ window.__ModuleLoader__.load({
       const WORD = /[\p{L}\p{M}\p{N}_]+/gu
       const LATIN = /\p{Script=Latin}/u
       const LOOKALIKE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}]/gu
+      // A word of nothing but Cyrillic or Greek letters drawn as Latin ones.
+      const DISGUISED = /^(?=.*\p{L})[аеорсухіјѕһӏԁԛԝАВЕКМНОРСТУХІЈЅαικνορυΑΒΕΖΗΙΚΜΝΟΡΤΥΧ\p{N}_]+$/u
       // After a scheme (and a user name), or where a part starts behind a masked one.
       const HOST = /(?:[a-z]:\/\/(?:[^\s/@]*@)?|^@)([^\s/@:?#'"\\]*[^\x00-\x7F][^\s/@:?#'"\\]*)/giu
       const codePoint = (char) => 'U+' + char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
@@ -710,13 +712,13 @@ window.__ModuleLoader__.load({
       }
       /**
        * Untrusted `text` as pieces `{text}` and `{code}`: a character that hides or reorders is replaced by its code point; a
-       * look-alike letter inside a Latin word is followed by its own, and a host name with such letters by its ASCII form.
+       * look-alike letter in a Latin word, or (not in `prose`, where it is an ordinary word) in one that only looks Latin, is followed by its own, and a host name with such letters by its ASCII form.
        */
-      function piecesOf(text) {
+      function piecesOf(text, prose = false) {
         const notes = [...text.matchAll(UNSEEN)].map((match) => ({ start: match.index, end: match.index + match[0].length, code: codePoint(match[0]) }))
         const after = (end, code) => notes.push({ start: end, end, code })
         for (const word of text.matchAll(WORD)) {
-          if (LATIN.test(word[0])) for (const match of word[0].matchAll(LOOKALIKE)) after(word.index + match.index + match[0].length, codePoint(match[0]))
+          if (LATIN.test(word[0]) || (!prose && DISGUISED.test(word[0]))) for (const match of word[0].matchAll(LOOKALIKE)) after(word.index + match.index + match[0].length, codePoint(match[0]))
         }
         for (const match of text.matchAll(HOST)) {
           const ascii = asciiHost(match[1])
@@ -879,7 +881,6 @@ window.__ModuleLoader__.load({
         const pending = readJson(S.pendingOf(scope), null)
         if (!isRecord(pending) || !isId(pending.sessionId) || !isId(pending.deckId)) return null
         const { sessionId, deckId, body, key, draft } = pending
-        if (allowsIn(body)) return null
         if (!body) return pending.close === true ? { sessionId, deckId, close: true } : null
         const card = body.cards?.[0]
         if (body.sessionId !== sessionId || body.deckId !== deckId || typeof body.submissionId !== 'string'
@@ -1005,7 +1006,6 @@ window.__ModuleLoader__.load({
             const reshaped = (key) => shapes[key] !== state.shapes[key]
             if (JSON.stringify(shapes) !== JSON.stringify(state.shapes)) patch.shapes = Object.freeze(shapes)
             if (reshaped(state.chosen?.key)) patch.chosen = null
-            if (reshaped(state.reviewed)) patch.reviewed = null
             const unpicked = Object.entries(state.drafts).filter(([key, draft]) => draft.picks && reshaped(key)).map(([key, draft]) => [key, draftOf({ ...draft, picks: null })])
             const goneDrafts = Object.keys(state.drafts).filter((key) => !live.has(key))
             // Read before `set` replaces the state that still holds them.

@@ -20,6 +20,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
+import { isTaskWake } from './notices.js'
 import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, projectMessageIdOf, validDelivery, validRequest, wakeRefusal, wakeTarget } from './store.js'
 export { projectMessageIdOf }
 
@@ -44,7 +45,10 @@ function jsonSnapshot(value) {
 // Bind each compact receipt to its exact member without retaining the payload itself.
 const bindingOf = ({ target, seq, origin, class: kind, source, key }, ref) =>
   digest(JSON.stringify([target.sessionId, seq, origin, kind, source, key, jsonSnapshot(ref ?? null)]))
-const identityOf = (record) => JSON.stringify([record.target.sessionId, record.source, record.key])
+// A plugin's task wake is one occurrence wherever it is addressed: its task may get a Session of its own between two tries.
+const identityOf = (record) => JSON.stringify([isTaskWake(record) ? null : record.target.sessionId, record.source, record.key])
+/** Whether `source` already has an unsettled wake for the task `input` names: a plugin gathers its changes rather than pile them up. */
+const wakesTask = (pending, input) => pending.some((record) => isTaskWake(record) && record.source === input.source && record.payloadRef.taskId === input.payloadRef.taskId)
 const seqSet = (records) => new Set(records.map((record) => record.seq))
 /** One settled entry's identity: its message and member seqs (a member settles once, so no two entries share one). */
 const entryKeyOf = (entry) => JSON.stringify([entry.messageId, entry.members.map((member) => member.seq)])
@@ -132,6 +136,7 @@ export function appendTo(state, inputs, { timeMs, dueAtMs }) {
       continue
     }
     if (print !== undefined) throw wakeRefusal(WAKE_REFUSAL.conflict)
+    if (isTaskWake(input) && wakesTask(state.pending, input)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     known.set(identityOf(input), input.print)
     added.push(Object.freeze({ seq: seq++, ...input, timeMs, ...(input.class === WAKE_CLASS.ordinary ? { dueAtMs } : {}) }))
   }
@@ -290,7 +295,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
       // Start every member's projection synchronously: a view reads per-member context (the driver's dismissal reason)
       // during its call, and that context is dropped once `settle` resolves, before these projections finish.
       try {
-        projected.push(Promise.resolve(view.settle(member, outcomeOf(member, entry.outcome))).catch((error) => { complete = false; warn(error) }))
+        projected.push(Promise.resolve(view.settle(member, outcomeOf(member, entry.outcome), entry.failed === true)).catch((error) => { complete = false; warn(error) }))
       } catch (error) { complete = false; warn(error) }
     }
     await Promise.all(projected)
@@ -332,6 +337,13 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
         return { ...result, targets: distinctTargets(result.value.map((record) => record.target)) }
       })
     },
+    /** Moves a pending, unhanded plugin wake to the destination its task has by now; its identity is the same on every lane. */
+    readdress: ({ seq }, target, delivery) => update((state) => {
+      const record = state.pending.find((entry) => entry.seq === seq)
+      if (record === undefined || handed.has(seq) || record.target.sessionId === target.sessionId) return { state }
+      const pending = state.pending.with(state.pending.indexOf(record), Object.freeze({ ...record, target, delivery }))
+      return { state: { ...state, pending }, targets: distinctTargets([record.target, target]) }
+    }),
     /**
      * Withdraws pending, unhanded records by identity (`{target, source, key}`), recording them as terminal
      * `discarded` (a later replay of the same key stays a duplicate); a handed record is never
@@ -519,8 +531,9 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
        * @param {string} outcome - a `WAKE_STORE.outcome` value.
        * @param {object} [request] - admitted step `{messageId, sessionId, createdAt?}` until dispatch.
        * @param {readonly number[]} dismissed - subset of seqs to return for correction on admission.
+       * @param {boolean} failed - their turn ended in an error; stored, so that a replay still tells their source not to send them again.
        */
-      async settle(messageId, outcome, seqs, dismissed = [], request) {
+      async settle(messageId, outcome, seqs, dismissed = [], request, failed = false) {
         if (!text(messageId) || !Object.values(WAKE_STORE.outcome).includes(outcome)) invalid()
         if (!matchesTarget(target, messageId)) return null
         const continuation = request && Object.freeze({ ...request })
@@ -535,7 +548,7 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
           const members = state.pending.filter(owns).map((record) => returned.has(record.seq)
             ? Object.freeze({ ...record, dismissed: true }) : record)
           if (members.length === 0) return { state, value: null }
-          const settled = Object.freeze({ target, messageId, outcome, members: Object.freeze(members) })
+          const settled = Object.freeze({ target, messageId, outcome, members: Object.freeze(members), ...(failed ? { failed } : {}) })
           const next = closeOut(state, members, outcome, messageId, settled)
           // Replace only this destination’s step, on the same writer as settlement.
           if (continuation) next.awaitingRequests = [...otherRequests(state), { target, request: continuation }]

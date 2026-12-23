@@ -47,10 +47,12 @@ export const promptRow = (sessionId, promptId, assessed = ASSESSED.high, more = 
  * - `rows` (approvalId → {sessionId, row, eventId}) and `prompts` (promptId → row), which a case may edit directly;
  * - `end(id)`: the request or prompt is over at the connector, with no event;
  * - `broken`: true fails both lists;
- * - `refuse`: a K1 refusal code the next answer of a permission or prompt gets, once; the request stays live.
+ * - `refuse`: a K1 refusal code the next answer of a permission or prompt gets, once; the request stays live;
+ * - `listGate`: a promise each list waits for after it has read its rows, so it answers what was live before (`listing` counts them);
+ * - `onAnswer(args)`: runs on each answer of a permission or prompt before the fake answers it; it may throw, wait or end the request.
  */
 export function listLiveRequests(fake) {
-  const live = { rows: new Map(), prompts: new Map(), broken: false, refuse: null, end: (id) => { live.rows.delete(id); live.prompts.delete(id) } }
+  const live = { rows: new Map(), prompts: new Map(), broken: false, refuse: null, listGate: null, listing: 0, onAnswer: null, end: (id) => { live.rows.delete(id); live.prompts.delete(id) } }
   fake.setTools(fake.state.tools.map(withAssessment))
   const { onTool } = fake
   const enqueue = fake.enqueue.bind(fake)
@@ -65,15 +67,20 @@ export function listLiveRequests(fake) {
     }
     return enqueue(...events)
   }
+  async function listed(rows) {
+    if (live.broken) throw new Error('fbtest: the live requests cannot be read')
+    live.listing += 1
+    await live.listGate
+    return rows
+  }
   fake.onTool = async (name, args, call) => {
+    if (name === K1.TOOL.approvalAnswer || name === K1.TOOL.promptAnswer) await live.onAnswer?.(args)
     const answered = await onTool?.(name, args, call)
-    const lists = name === K1.TOOL.approvalsList || name === K1.TOOL.promptsList
-    if (lists && live.broken) throw new Error('fbtest: the live requests cannot be read')
-    if (name === K1.TOOL.promptsList) return { prompts: structuredClone([...live.prompts.values()]) }
+    if (name === K1.TOOL.promptsList) return listed({ prompts: structuredClone([...live.prompts.values()]) })
     if (name === K1.TOOL.approvalsList) {
       const given = answered?.approvals ?? []
       const ids = new Set(given.map(({ approvalId }) => approvalId))
-      return { approvals: [...given, ...rowsOf(args?.sessionId).filter(({ approvalId }) => !ids.has(approvalId))] }
+      return listed({ approvals: [...given, ...rowsOf(args?.sessionId).filter(({ approvalId }) => !ids.has(approvalId))] })
     }
     if (name === K1.TOOL.promptAnswer && answered === undefined) return { promptId: args?.promptId, decision: args?.decision, managed: true }
     return answered

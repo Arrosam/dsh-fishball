@@ -136,20 +136,6 @@ const requestOf = (value) => Object.fromEntries(Object.values(QUESTION_CARD.requ
  */
 export const aboutOf = (question) => [question?.[QUESTION_CARD.aboutField], question?.[QUESTION_CARD.requestField]].filter(isRequest)
 
-/**
- * An approve-marked option must be the one approving choice of a single-choice question, and such
- * a question must name the one request it approves (and only such a question names one).
- */
-function approveProblems(path, { options, multi_select, [QUESTION_CARD.requestField]: approves }) {
-  const field = `${path}.${QUESTION_CARD.requestField}`
-  const marked = Array.isArray(options) ? options.filter((item) => isRecord(item) && item[QUESTION_CARD.approveFlag] === true).length : 0
-  if (marked > 1) return [at(`${path}.options`, RULE.oneApprove)]
-  if (approves !== undefined && !isRequest(approves)) return [at(field, RULE.request)]
-  if (marked === 0) return approves === undefined ? [] : [at(`${path}.options`, RULE.approveNeeded)]
-  if (multi_select === true) return [at(`${path}.multi_select`, RULE.approveSingle)]
-  return approves === undefined ? [at(field, RULE.requestNeeded)] : []
-}
-
 const CHOICE = QUESTION_CARD.choiceRequiredFlag
 const NEEDS_NOTE = QUESTION_CARD.needsNoteFlag
 const approves = ({ options }) => Array.isArray(options) && options.some((item) => isRecord(item) && item[QUESTION_CARD.approveFlag] === true)
@@ -222,7 +208,6 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
       ...(item.options === undefined ? [] : optionProblems(`${here}.options`, item.options)),
       ...flagProblems(here, item, ['multi_select', CHOICE]),
       ...Object.entries(QUESTION_CARD.invalid.misnamed).filter(([wrong]) => Object.hasOwn(item, wrong)).map(([wrong, right]) => at(`${here}.${wrong}`, RULE.misnamed(right))),
-      ...approveProblems(here, item),
       ...choiceProblems(here, item),
       ...noticeProblems(here, item),
       ...(optional(item[QUESTION_CARD.aboutField], isRequest) ? [] : [at(`${here}.${QUESTION_CARD.aboutField}`, RULE.about)]),

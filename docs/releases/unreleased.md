@@ -25,15 +25,43 @@ released, and update the links to this file.
   - **Unchanged:** `dshConnectorTools` (a plugin's own `<namespace>.<name>` tools and events),
     `dshConnectorHandover`, `dshConnectorTokens` and `dshConnectorUi`.
 
-- **A command-prefix grant no longer covers a call that asks for `danger-full-access`.** Such a call is always offered
-  again, even when its command matches the prefix. An exact grant is unchanged.
+- **All automatic grants made before this version stop, whoever made them.** The upgrade deletes every stored standing
+  grant (`approval_answer` with `grant`), those of other managing agents and software included, because a stored grant
+  does not say what made it (the owner, 2026-12-24). Affected sessions ask again; make new grants where you still want them.
+- **The connector judges the risk of a permission request itself.** Offers and prompts carry `assessment`. A grant can be made
+  and used only for a call it assesses as low, whatever `risk` the answer names. A request whose arguments are incomplete,
+  or in which a masked credential may be what runs or is acted on, is refused to every agent (`arguments-incomplete`).
+- **`ask_user` takes no `approve` option and no `request` any more.** To ask about a permission request a session gives only
+  `approval: {requestRef, reason}`. Approvals given or asked before the upgrade no longer count.
+
+- **The task board no longer runs saved Bash scripts to watch for something (script watches, `poll`).** The rest of a task
+  session's own command use is unchanged, and so are scheduled watches, timer, time and task-done triggers.
+  - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
+    (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
+    Use a scheduled watch on a connected source, or a plugin (below), or change those tasks and drop the card.
+  - **Copies of the board from before are kept**, with the scripts in them:
+    `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak` and, after an upgrade from 1.3.1, also
+    `storages/fishball_task_scopes_v4.pre-watch-v2-<time>.json.bak`. They and the old `.fishball-taskboard-watches` folders may
+    hold sensitive content; delete them by hand.
+  - **For plugin authors:** the refusal entry `taskboard_write_watch_hook` and `WATCH_TOOL.writeWatchHook`
+    (`fishball-taskboard/watch`) are gone, and so are the example script and `TASKBOARD_WATCH_STATE_DIR`. Keys starting with
+    `fishball-task-wake:` are now refused by `manager.enqueueWake` and `manager.notify`.
 
 ## Changes
 
+- **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
+  grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
+  never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
   main chat for a Default task) is told once and decides whether to start it again or ask you.
+- **New approval cards.** The system writes the card from the real request: what runs, where, with which access, and why it is
+  risky; the session adds only its reason. "Allow once" stands above "Reject", and text without a choice is a rejection.
+- **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git add` with
+  paths inside the session's own folder, `git commit -m …` and a few more count as low risk when they run alone in that
+  folder. `git add -A`, `--all` or `-u` and `git commit -a` still ask: they reach the whole repository. A script or git
+  hook can still do more.
 - **Task sessions lead the work and approve it.** They allow low-risk, reversible requests that serve the task's goal on
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.
@@ -42,15 +70,26 @@ released, and update the links to this file.
 
 ## Upgrade notes
 
+- **After an upgrade from 1.3.1, a model you chose only in Fishball's own setting is no longer used.** Fishball follows the
+  default model of the DSH it runs in, which is `deepseek-flash` unless you changed it. To keep your earlier model, open
+  Fishball, go to **Settings → Fishball → General** and choose it once under **DSH default model → Model** (in Chinese:
+  **设置 → Fishball → 常规**, **DSH 默认模型 → 模型**). Until you choose a model, a Fishball without a DeepSeek key cannot
+  run any turn, and the error asks for a DeepSeek key.
+
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
   when it fires.
+- **Do not open an upgraded task board with an older version that still accepts it** (a development build from before script watches were
+  removed). It takes a retired script watch for a card that only needs a new trigger, and that trigger would release the tasks that
+  wait for it, though nothing showed the condition was met. To go back, stop Fishball and restore the backup of the board first.
 - **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
   formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
-- Update the connector in each linked DSH too. An older one does not tell Fishball that a session runs with full access, so
-  such a session's requests are judged by their call alone.
+- **Update the connector in each linked DSH too.** Until then Fishball can only reject or release that DSH's permission
+  requests, because an older connector does not say what a request does.
+- **Before you upgrade a development or staging build, answer or skip every open approval card.** The upgrade ends such cards,
+  and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
 - A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and

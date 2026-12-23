@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { CODE, FAKE_CORE, FIXTURE, PROJECT, ROUTE } from './system/constants.mjs'
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { BOUND_STATES, BRIEF, EXPLICIT_STARTS, archiveFacts, archiveRoute, createBody, createSettledProject, entryOf, iconRoute, ps1Calls, ps1Wait, refusedRoute, renameRoute, resetPs1, seedFailedStart, sessionCalls, sessionRoute, setPs1, sorted, startRoute, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
+import { BOUND_STATES, BRIEF, EXPLICIT_STARTS, archiveFacts, archiveRoute, createBody, createSettledProject, entryOf, firstTurnsDone, iconRoute, ps1Calls, ps1Wait, refusedRoute, renameRoute, resetPs1, seedFailedStart, sessionCalls, sessionRoute, setPs1, sorted, startRoute, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
 
 const world = sharedWorld('tb-ps1-owner-routes')
 const { code, field } = PROJECT
@@ -197,6 +197,7 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     assert.equal(failed.projectSessionStatus, PROJECT.status.startFailed)
     const legacyId = 'p_fbtest_ps1_arch_legacy'
     await tb.call('boardSeedProject', { project: { id: legacyId, name: FIXTURE.name('ps1 arch legacy'), parent_project_id: root.id } })
+    await firstTurnsDone(tb, [root, child, grand])
     const expected = sorted([root, child, grand].map((project) => project.projectSessionId))
     const task = await tb.addOne(FIXTURE.title('ps1 archive task'), {}, child.id)
     await tb.quiet()

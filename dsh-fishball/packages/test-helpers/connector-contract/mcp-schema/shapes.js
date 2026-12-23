@@ -35,12 +35,13 @@ export const questionAnswerItem = () => object({ id: string(), selected: array(s
 /**
  * What a permission request does, as the connector judges and shows it (ASSESSMENT; APPROVAL-CARD). `fields` are the
  * call's arguments cut into parts: joined, their `text` is the argument as sent, except that a masked credential is a part
- * with no text at all, so no text in a call can imitate a mask.
+ * with no text at all, so no text in a call can imitate a mask. `extra`: the tool is not
+ * known to declare that argument, so its name is the session's own word.
  */
 const assessment = () => object(
   {
     risk: oneOfStrings(Object.values(ASSESSMENT.risk)), labels: array(oneOfStrings(Object.values(ASSESSMENT.label))),
-    fields: array(object({ name: string(), parts: array(object({}, { text: string(), mark: oneOfStrings(Object.values(ASSESSMENT.mark)) })) })),
+    fields: array(object({ name: string(), parts: array(object({}, { text: string(), mark: oneOfStrings(Object.values(ASSESSMENT.mark)) })) }, { extra: boolean() })),
   },
   { mode: string(), requestedMode: string(), workdir: string(), blocked: oneOfStrings(Object.values(ASSESSMENT.blocked)) },
 )

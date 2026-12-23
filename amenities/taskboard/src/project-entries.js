@@ -107,12 +107,11 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
   }))
   const watchManagerTools = watchTools({ service, agent, identity, scope })
   if (scope.role !== HOST.role.project) return [...tools, ...watchManagerTools]
-  // Forbidden tools stay visible only as explicit refusals: the Project role has no Project lifecycle or watch-hook authority.
+  // Forbidden tools stay visible only as explicit refusals: the Project role has no Project lifecycle authority.
   // They call no service, so a create is refused here before its arguments are read (project-service.js refuses it too).
   return [...tools, ...watchManagerTools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (args, exec) => {
     if (exec?.agent !== agent) throw refusal(callerRefusal)
     // Anything but another known action is an attempt to create, however it is spelt, and gets the same explanation.
-    const creates = tool.name === TOOL.project && !OTHER_PROJECT_ACTIONS.includes(args.action)
-    throw creates ? createMainOnly() : refusal(CODE.projectNotAllowed)
+    throw !OTHER_PROJECT_ACTIONS.includes(args.action) ? createMainOnly() : refusal(CODE.projectNotAllowed)
   }))]
 }

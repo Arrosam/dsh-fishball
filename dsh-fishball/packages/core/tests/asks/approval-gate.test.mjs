@@ -142,9 +142,18 @@ for (const [label, inspect] of UNREADABLE) row('GATE-READ-EP', label, 'B9: the l
 row('GATE-READ-EP', 'a risk word the SPEC does not have', 'B9/B10 (fails closed): assessed "LOW", "safe", "", true or nothing → never let through as low while the switch is on', async () => {
   for (const risk of ['LOW', 'safe', '', true, undefined]) for (const decision of [D.allow, D.grant]) await refused(gateOf({ inspect: found({ ...ASSESSED.low, risk }) }), OFFER, argsOf(OFFER, decision, RISK.low), undefined, json([risk, decision]))
 })
-row('GATE-READ-EP', 'hidden, switch off', 'B9: blocked "hidden" stops the card, not a call with the switch off → on: ' + CARD.proof.required + '; off: sent as high', async () => {
-  await refused(gateOf({ inspect: found(ASSESSED.hidden) }), OFFER, argsOf(OFFER, D.allow), CARD.proof.required, 'on')
-  await sentAs(gateOf({ on: false, inspect: found(ASSESSED.hidden) }), OFFER, argsOf(OFFER, D.allow), argsOf(OFFER, D.allow, RISK.high), 'off')
+for (const blocked of ['hidden', 'incomplete']) row('GATE-READ-EP', 'blocked ' + blocked, 'SPEC-3 C1: a request whose content is ' + blocked + ', assessed low, high or unknown → allow and grant ' + CARD.refusal.expired + ' (' + CARD.blocked[blocked] + '), on and off, with and without a valid proof; nothing sent, no card asked; a reject goes', async () => {
+  for (const tool of [OFFER, PROMPT]) for (const assessment of Object.values(JUDGED)) for (const on of [true, false]) {
+    const inspect = found({ ...assessment, blocked })
+    for (const [decision, proof] of [[D.allow, false], [D.allow, true], ...(tool === OFFER ? [[D.grant, false]] : [])]) {
+      const g = gateOf({ on, inspect })
+      const note = json([tool, assessment.risk, on, decision, proof])
+      const out = await g.call(tool, proof ? withProof(argsOf(tool, decision)) : argsOf(tool, decision))
+      assert.deepEqual([out?.ok, out?.code, out?.reason], [false, CARD.refusal.expired, CARD.blocked[blocked]], note)
+      assert.deepEqual([g.sent, g.uses], [[], []], note)
+    }
+    await sentAs(gateOf({ on, inspect }), tool, argsOf(tool, D.reject), argsOf(tool, D.reject), 'reject')
+  }
 })
 
 // ============================================================================ a risk sent anyway (B10)

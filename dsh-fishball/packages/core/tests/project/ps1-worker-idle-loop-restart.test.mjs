@@ -1,7 +1,7 @@
 /**
  * LOOP (./owner-answer/loop.mjs has the rule) across a cold restart: after 1, 2 and 3 reminders in vain and after the manager was
  * told. A restart starts no new count: the session is reminded only as often as was left (3 - n), its manager is told once in all,
- * and then nobody runs for a minute. Technique: BVA over the restart point, for a Project's task and a Default one.
+ * and then nobody runs. Technique: BVA over the restart point, for a Project's task and a Default one.
  */
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
@@ -32,7 +32,7 @@ for (const point of [1, 2, 3, 'told']) test('LOOP-RESTART-BVA ' + (point === 'to
   const managersBefore = point === 'told' ? await Promise.all([main, project.session].map(async (id) => (await history(id)).started)) : undefined
   ;({ h } = await restart())
   await runsOut(rows, 'after the restart')
-  await standsStill(rows, 'after the restart')
+  await standsStill(rows, 'after the restart', { windowSeconds: QUIET_SECONDS })
   for (const [i, { name, manager, task }] of rows.entries()) {
     const counts = await countsOf(task)
     const heard = await heardBy(manager, task)

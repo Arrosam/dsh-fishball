@@ -1,12 +1,12 @@
 /**
- * The approval card's one fixture, words and page reads (the approval cards' UI contract C1–C8, 2026-12-23), shared by
+ * The approval card's one fixture, words and page reads (the approval cards' UI contract C1–C8, 2026-12-23, and D1–D5, 2026-12-24), shared by
  * approval-card-*.test.mjs and by every older row that needs an approval card. A card is an open question card whose frame
  * entry has `approval` (core/contracts/ask-card.d.ts ApprovalCardRequest), with core's one question. Every value is test data
  * in the contract's shape or a word of the contract; nothing comes from the asks chunks.
  */
 import assert from 'node:assert/strict'
 import { HOOK, WORDS, answerBody, deckFrame, entryKey, free, qCard, single } from './deck-cards.mjs'
-import { QUIET_MS, bodiesOf, openedWith, pickedLabels, show, sleep, until, untilValue } from './deck-steps.mjs'
+import { QUIET_MS, allowReady, bodiesOf, openedWith, pickedLabels, show, sleep, until, untilValue } from './deck-steps.mjs'
 
 /** Core's question on every approval card: its id and its two options, Allow once first. */
 export const ASKED = Object.freeze({
@@ -24,7 +24,8 @@ export const FACE_WORDS = Object.freeze({
     allow: 'Allow once', reject: 'Reject', needsReason: 'Reason required', chip: 'Approval needed', high: 'High risk', unknown: 'Risk unknown', nowhere: 'Unknown',
     reason: 'Reason · Written by session, unverified', masked: '⟦credential masked⟧', lines: (m, n) => m + ' / ' + n + ' lines', characters: (m, n) => m + ' / ' + n + ' characters',
     expand: 'Show all', collapse: 'Collapse', reviewed: 'I reviewed all details', review: 'Review required', rejects: 'Send rejection',
-    incomplete: 'Incomplete arguments · Ask session to resubmit', hidden: 'Target unavailable · Split request', expired: 'Expired · New request needed',
+    incomplete: 'Incomplete arguments · Ask session to resubmit', hidden: 'The masked part may be what runs · Ask session to pass the credential another way',
+    undelivered: 'Rejection not delivered · The request may still be waiting', extra: 'Argument named by session', expired: 'Expired · New request needed',
     unreadable: 'Request unreadable now · Try again later', update: 'That DSH needs an update',
     run: 'Run command', change: 'Change files', read: 'Read files', use: 'Use a tool',
     labels: Object.freeze({ 'full-access': 'Full access', 'recursive-delete': 'Recursive deletion', delete: 'Deletion', overwrite: 'Overwrite', publish: 'Publish', upload: 'Upload', system: 'System change', credential: 'Credential use', unknown: 'Risk unknown' }),
@@ -33,7 +34,8 @@ export const FACE_WORDS = Object.freeze({
     allow: '允许一次', reject: '拒绝', needsReason: '需填写原因', chip: '待批准', high: '高危', unknown: '风险未明', nowhere: '未知',
     reason: '申请理由 · 会话写的，未经核实', masked: '⟦凭据已遮盖⟧', lines: (m, n) => m + ' / ' + n + ' 行', characters: (m, n) => m + ' / ' + n + ' 字符',
     expand: '展开全部', collapse: '收起', reviewed: '已核对全部内容', review: '待核对全文', rejects: '发送拒绝',
-    incomplete: '参数不完整 · 请会话重新申请', hidden: '目标不可核实 · 拆分请求', expired: '已失效 · 需要重新申请',
+    incomplete: '参数不完整 · 请会话重新申请', hidden: '遮盖处可能是要执行的内容 · 请会话换方式传凭据',
+    undelivered: '拒绝未送达 · 请求可能仍在等待', extra: '会话给出的参数', expired: '已失效 · 需要重新申请',
     unreadable: '暂时读不到请求 · 稍后再试', update: '该 DSH 需要更新',
     run: '执行命令', change: '修改文件', read: '读取文件', use: '使用工具',
     labels: Object.freeze({ 'full-access': '完全访问权限', 'recursive-delete': '递归删除', delete: '删除', overwrite: '覆盖', publish: '发布', upload: '上传', system: '改系统', credential: '使用凭据', unknown: '风险未明' }),
@@ -45,6 +47,8 @@ export const TAG = Object.freeze({ en: 'Approval', zh: '审批' })
 const asPart = (part) => (typeof part === 'string' ? { text: part } : part)
 /** One argument of the call: `field('command', 'curl ', danger('-T x'), MASKED)`. */
 export const field = (name, ...parts) => ({ name, parts: parts.map(asPart) })
+/** An argument the session added, which the tool does not declare. */
+export const extraField = (name, ...parts) => ({ ...field(name, ...parts), extra: true })
 export const danger = (text) => ({ text, mark: 'danger' })
 export const MASKED = Object.freeze({ mark: 'masked' })
 const LOW = Object.freeze({ risk: 'low', labels: Object.freeze([]), mode: 'workspace-write', workdir: '/fbtest/work', fields: Object.freeze([field('command', 'ls -la src')]) })
@@ -142,10 +146,11 @@ const REVEAL = String(function reveal(selector) {
   }
   return el !== null
 })
-/** Scroll `selector` into the card's view and click it (trusted). A missing one is the case's failure, by name. */
+/** Scroll `selector` into the card's view and click it (trusted), Allow once when it takes a press. A missing one is the case's failure, by name. */
 export async function pressOn(d, selector) {
   const there = await untilValue(() => d.run('(' + REVEAL + ')(' + show(selector) + ')'), Boolean)
   assert.equal(there, true, 'the card has ' + selector)
+  if (selector === PRESS.allow) await allowReady(d)
   await d.settle()
   await d.clickOn(selector)
 }

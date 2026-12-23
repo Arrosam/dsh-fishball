@@ -70,16 +70,30 @@ window.__ModuleLoader__.load({
        * PS1-WORKER (owner, 2026-12-20): a card of a Project's session or of one of its tasks names its Project by its live name and icon, never its id.
        * From another conversation than that Project's own (main, or a parent Project) the chip is a button that asks the
        * page to open that Project's session (`projects`, the deck's projectPort); in the Project's own conversation, or
-       * while its session cannot be opened, it is the plain chip.
+       * while its session cannot be opened (archived meanwhile), it is the plain chip. It follows the records, which change with no new card.
        */
       function ProjectChip({ project, copy, projects }) {
+        const [, redraw] = React.useReducer((count) => count + 1, 0)
+        React.useEffect(() => projects?.follow?.(redraw), [projects])
+        // An archive or unarchive swaps the element. If it had the keyboard focus, the new one takes it; no other focus is touched.
+        const shown = React.useRef({ node: null, focused: false })
+        const place = React.useCallback((node) => {
+          const last = shown.current
+          if (node === null) last.focused = document.hasFocus() && document.activeElement === last.node
+          else if (last.focused) {
+            last.focused = false
+            if (node.tabIndex < 0) node.tabIndex = -1
+            node.focus({ preventScroll: true })
+          }
+          last.node = node
+        }, [])
         const live = projects?.record(project.id)
         const name = live?.name || project.name || copy.projectUnnamed
         const iconId = live?.icon || project.icon
         const icon = iconId ? projects?.icon({ id: project.id, icon: iconId }) : null
         const face = [h(React.Fragment, { key: 'icon' }, icon), h('span', { key: 'name' }, name)]
-        const chip = { className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
-        if (!project.openable || projects?.canOpen() !== true) return h('span', chip, face)
+        const chip = { ref: place, className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
+        if (!project.openable || live?.archived === true || projects?.canOpen() !== true) return h('span', chip, face)
         const label = copy.openProject(name)
         return h('button', { ...chip, type: 'button', [HOOK.projectOpen]: true, 'aria-label': label, title: label, onClick: () => projects.open(project, live?.name || project.name, iconId) }, face)
       }
@@ -88,7 +102,7 @@ window.__ModuleLoader__.load({
       /** The word of `map` for `key`, else `key` itself: a name this build does not know is shown as it came. */
       const wordOf = (map, key) => (Object.hasOwn(map, key) ? map[key] : key)
       /** Untrusted text, as text only, in its own direction: what hides or imitates is written out (piecesOf). */
-      const Plain = ({ text }) => h('bdi', null, piecesOf(String(text)).map((piece, index) => (piece.code === undefined ? piece.text
+      const Plain = ({ text, prose }) => h('bdi', null, piecesOf(String(text), prose).map((piece, index) => (piece.code === undefined ? piece.text
         : h('span', { key: index, className: C.code, [HOOK.code]: true }, piece.code))))
       const Parts = ({ parts, copy }) => parts.map((part, index) => (part.mark === AP.masked
         ? h('mark', { key: index, className: C.masked, [HOOK.masked]: true }, copy.approval.masked)
@@ -99,7 +113,8 @@ window.__ModuleLoader__.load({
       function Field({ field, open, copy }) {
         const cut = previewOf(field.parts)
         return h('div', { [HOOK.field]: field.name },
-          h('div', { className: C.fact }, h('span', null, h(Plain, { text: wordOf(copy.approval.fields, field.name) })),
+          h('div', { className: C.fact }, h('span', null, field.extra ? copy.approval.extra + ' ' : null,
+            !field.extra && Object.hasOwn(copy.approval.fields, field.name) ? copy.approval.fields[field.name] : h('code', { className: C.code }, h(Plain, { text: '"' + field.name + '"' }))),
             cut ? h('small', null, copy.approval.shown(open ? cut.total : cut.shown, cut.total, cut.unit)) : null),
           h('pre', { className: C.call }, cut && !open
             ? [h(Parts, { key: 'head', parts: cut.head, copy }), '\n…\n', h(Parts, { key: 'tail', parts: cut.tail, copy })]
@@ -116,9 +131,11 @@ window.__ModuleLoader__.load({
         const words = copy.approval
         const { risk, labels, mode, requestedMode, workdir, fields } = approval.assessment
         const ended = review.held === AP.held.ended
-        const long = !ended && fields.some(({ parts }) => previewOf(parts) !== null)
+        // Over, except that a rejection which did not arrive still has to say what was rejected.
+        const shown = !ended || approval.unavailable === AP.undelivered
+        const long = shown && fields.some(({ parts }) => previewOf(parts) !== null)
         const toggle = () => { if (open) review.onReviewed(false); setOpen(!open) }
-        const state = words.held[review.held]
+        const state = words.refused[approval.unavailable] ?? words.held[review.held]
         return h(React.Fragment, null,
           risk === AP.low ? null : h('div', { className: C.risk, [HOOK.risk]: risk },
             h('svg', { width: ASKS_UI.icon.size, height: ASKS_UI.icon.size, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: ALERT, fill: 'none', stroke: 'currentColor', strokeWidth: ASKS_UI.icon.stroke, strokeLinejoin: 'round' })),
@@ -126,15 +143,15 @@ window.__ModuleLoader__.load({
           h('div', { className: C.facts, [HOOK.approval]: true },
             h('div', { className: C.ids }, [[words.dsh, approval.target ?? approval.targetId], [words.session, approval.sessionId], [words.request, approval.requestId]]
               .map(([name, value]) => h('span', { key: name }, name, h('b', null, h(Plain, { text: value }))))),
-            ended ? null : h(React.Fragment, null,
+            !shown ? null : h(React.Fragment, null,
               h(Fact, { name: words.access }, h(Plain, { text: approval.toolName + ' · ' + (mode ?? words.unknown) + (requestedMode === undefined || requestedMode === mode ? '' : ' → ' + requestedMode) })),
               h(Fact, { name: words.directory }, h(Plain, { text: workdir ?? words.unknown })),
               fields.map((field, index) => h(Field, { key: index, field, open, copy })),
               long ? h('button', { type: 'button', className: C.link, 'aria-expanded': open, onClick: toggle, [HOOK.expand]: true }, open ? words.collapse : words.expand) : null,
-              long && open ? h('label', { className: C.confirm },
+              long && open && !ended ? h('label', { className: C.confirm },
                 h('input', { type: 'checkbox', checked: review.reviewed, onChange: (event) => review.onReviewed(event.target.checked), [HOOK.reviewed]: true }), words.reviewed) : null),
             state ? h('p', { className: C.warn, role: 'status', [HOOK.approvalState]: true }, state) : null,
-            ended ? null : h('aside', { className: C.reason }, words.reason, h('div', { [HOOK.reason]: true }, h(Plain, { text: approval.reason })))))
+            ended ? null : h('aside', { className: C.reason }, words.reason, h('div', { [HOOK.reason]: true }, h(Plain, { text: approval.reason, prose: true })))))
       }
 
       function Message({ entry, copy, lang, labels, onZoom, projects, review, children }) {

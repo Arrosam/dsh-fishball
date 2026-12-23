@@ -143,15 +143,8 @@ function valueSpan(text, from, components, escaped, unclosedUntil) {
   return run ? span(from, from + run[0].length) : null
 }
 
-/** Whether a field or option name (whatever its case style) names a credential. */
-export const isCredentialName = (name) => nameComponents(name).some((c) => REDACTION.sensitiveComponent.test(c))
-
-/**
- * Every private span `{start, end}` of `text`, all found on the original text, so no mask can hide or create syntax.
- * `name`: where the credential name it is assigned to starts.
- * `opaque: true` marks one found only by its length and shape: nothing around it says it is a credential.
- */
-export function privateSpans(text) {
+/** Every private span of `text`, all found on the original text, so no mask can hide or create syntax. */
+function privateSpans(text) {
   const assignments = []
   // Resume after each masked value: a name inside it is masked already, and rescanning every
   // nested `password=[` of an unbalanced value to the text's end would be quadratic.
@@ -163,10 +156,10 @@ export function privateSpans(text) {
   for (let match = assignment.exec(text); match; match = assignment.exec(text)) {
     const name = match.groups.name ?? match.groups.bare
     const components = nameComponents(name)
-    if (!isCredentialName(name)) continue
+    if (!components.some((c) => REDACTION.sensitiveComponent.test(c))) continue
     const span = valueSpan(text, match.index + match[0].length, components, name.startsWith(REDACTION.escape), unclosedUntil)
     if (span) {
-      assignments.push({ ...span, name: match.index })
+      assignments.push(span)
       assignment.lastIndex = span.end
     }
   }
@@ -174,26 +167,18 @@ export function privateSpans(text) {
     const [start, end] = match.indices.groups.credential
     return { start, end }
   })
-  const runs = [...text.matchAll(REDACTION.opaqueRun)].map((match) => ({ start: match.index, end: match.index + match[0].length, opaque: true }))
-  return [...assignments, ...bearers, ...runs]
-}
-
-/** `spans` in order, overlapping or touching ones as one; a merged span is `opaque` only when all of its parts are. */
-export function mergeSpans(spans) {
-  const merged = []
-  for (const span of [...spans].sort((a, b) => a.start - b.start || b.end - a.end)) {
-    const previous = merged.at(-1)
-    if (previous && span.start <= previous.end) {
-      previous.end = Math.max(previous.end, span.end)
-      previous.opaque &&= span.opaque
-    } else merged.push({ ...span })
-  }
-  return merged
+  const runs = [...text.matchAll(REDACTION.opaqueRun)].map((match) => ({ start: match.index, end: match.index + match[0].length }))
+  return [...assignments, ...bearers, ...runs].sort((a, b) => a.start - b.start || b.end - a.end)
 }
 
 /** `text` with each span replaced by the mask; overlapping or touching spans become one mask. */
 function maskSpans(text, spans) {
-  const merged = mergeSpans(spans)
+  const merged = []
+  for (const span of spans) {
+    const previous = merged.at(-1)
+    if (previous && span.start <= previous.end) previous.end = Math.max(previous.end, span.end)
+    else merged.push({ ...span })
+  }
   let cursor = 0
   const parts = []
   for (const { start, end } of merged) {

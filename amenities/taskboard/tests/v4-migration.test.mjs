@@ -71,7 +71,7 @@ function v32Board() {
 const byId = (doc, id) => doc.tasks.find((t) => t.id === id)
 const lines = (doc, id) => (doc.activity[id] ?? []).map((a) => a.text)
 
-test('TB4-MG-DT-01: migrateV32 maps every v3.2 row (README §6): todo → in_progress (migratedFrom todo, bindings and the owner wake kept), todo steps → in_progress (run, note, workers kept), watching without a live session → a watching task with the same arm (attemptId cleared), watching with one → split, a fired watch removed, the rest unchanged as kind work', () => {
+test('TB4-MG-DT-01: migrateV32 maps every v3.2 row (README §6): todo → in_progress (migratedFrom todo, bindings and the owner wake kept), todo steps → in_progress (run, note, workers kept), watching without a live session → a watching task with the same arm, watching with one → split, a fired watch removed, the rest unchanged as kind work', () => {
   const old = v32Board()
   const { doc, report } = migrateV32(structuredClone(old), AT, ids())
   for (const id of [ID.todo, ID.todoOwner, ID.todoProc]) assert.deepEqual([byId(doc, id).kind, byId(doc, id).status, byId(doc, id).migratedFrom], [KIND.work, STATUS.inProgress, 'todo'], id)
@@ -80,8 +80,10 @@ test('TB4-MG-DT-01: migrateV32 maps every v3.2 row (README §6): todo → in_pro
   assert.deepEqual([e.status, e.run, e.note, e.workers], [STATUS.inProgress, 2, 'fbtest fix it', ['session-fbtest-m-old']], json(e))
   assert.equal(byId(doc, ID.stepTodo).status, STATUS.inProgress)
   const free = byId(doc, ID.watchFree)
-  const { attemptId: _attempt, ...sameArm } = old.tasks.find((t) => t.id === ID.watchFree).watch
-  assert.deepEqual([free.kind, free.status, free.title, free.note, free.watch], [KIND.watching, STATUS.watching, 'fbtest ' + ID.watchFree, 'fbtest note ' + ID.watchFree, sameArm], json(free))
+  // Its check in flight is cleared by the retirement of script watches in the same start (TB4-MG-SYS-01), not here.
+  const armed = ({ attemptId: _attempt, ...arm }) => arm
+  const sameArm = armed(old.tasks.find((t) => t.id === ID.watchFree).watch)
+  assert.deepEqual([free.kind, free.status, free.title, free.note, armed(free.watch)], [KIND.watching, STATUS.watching, 'fbtest ' + ID.watchFree, 'fbtest note ' + ID.watchFree, sameArm], json(free))
   const live = byId(doc, ID.watchLive)
   const watcher = doc.tasks.find((t) => t.id === live.block?.hook?.taskId)
   assert.deepEqual([live.kind, live.status, live.block.reason, live.block.hook.kind, live.watch], [KIND.work, STATUS.blocked, MIGRATION.splitReason(HOOKS.timer.title), 'dependency', undefined], json(live))
@@ -225,6 +227,8 @@ caseTest('TB4-MG-SYS-01', 'hosted upgrade', 'first start of a v3.2 board: the bo
   assert.ok(readOrNull(f.home, backups[0]).equals(Buffer.from(HOSTED)), 'byte-identical backup')
   assert.ok(f.v32After.equals(Buffer.from(HOSTED)), 'the v3.2 file is untouched')
   assert.ok(!f.files.includes(FILE.retired + FILE.ext), 'the retired v3_1 domain is deleted')
+  const { watch: retired } = f.stored.tasks.find((x) => x.id === ID.watchFree)
+  assert.deepEqual([f.stored.watchHooks.map((hook) => hook.kind), retired.state, Object.hasOwn(retired, 'attemptId')], [['timer'], 'retired', false], 'its script watch is retired in the same start (script-watch-retired.test.mjs)')
   assert.deepEqual(f.again.migration, f.stored.migration, 'no second migration')
   assert.deepEqual(f.filesAgain.filter((x) => FILE.backup.test(x)), backups, 'no second backup')
 })

@@ -6,9 +6,9 @@
 // Techniques: BVA (3 notices), state transition, decision table (who starts x what fails), EP (how a worker's turn ended).
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { TB2A, evaluateContexts, projectRecord } from './tb2a/world.mjs'
-import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, heldDeletion, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, unstarted } from './ps1-worker/unstarted.mjs'
-import { P, T1, TARGET, W1, accepted, clone, fixture, json, next, until, world } from './ps1-worker/world.mjs'
+import { TB2A, projectRecord } from './tb2a/world.mjs'
+import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, heldDeletion, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, toStart, unstarted } from './ps1-worker/unstarted.mjs'
+import { P, T1, W1, accepted, clone, fixture, json, next, until, workerReturns, world } from './ps1-worker/world.mjs'
 
 const A = W1.action
 const S = TB2A.status
@@ -142,8 +142,6 @@ test('S5 of several "go on" notices only the newest is current; the Project read
 
 // ------------------------------------------------------------------------------------- S6: the Projects to start
 
-const toStart = async (w) => { const text = evaluateContexts(await w.infoOf(P.default)).map((c) => c.text).join('\n'); const found = text.match(/\{"watching".*\}/); return found ? JSON.parse(found[0]).projectsToStart : undefined }
-
 test('S6 main\'s live board lists a Project that failed to start, with its code, and a never started one once main was told of it; it wakes nobody, and they are gone when started, archived or deleted', async (t) => {
   let archivedNow = false
   const w = await world(t, { doc: unstarted(PS.startFailed, { waiting: false }), member: (core) => ({ ...core, projectSessions: { ...core.projectSessions, archived: (id) => archivedNow && id === X } }) })
@@ -151,20 +149,20 @@ test('S6 main\'s live board lists a Project that failed to start, with its code,
   assert.deepEqual(await toStart(w), [{ projectId: X, name: X_NAME, code: SEEDED }])
   assert.equal(toMain(w).length, 0, 'no wake')
   archivedNow = true
-  assert.deepEqual((await toStart(w)) ?? [], [], 'archived')
+  assert.deepEqual(await toStart(w), [], 'archived')
   archivedNow = false
   accepted(await start(w))
-  assert.deepEqual((await toStart(w)) ?? [], [], 'started')
+  assert.deepEqual(await toStart(w), [], 'started')
   const never = await world(t, { doc: unstarted('legacy', { waiting: false }) })
   await stir(never)
-  assert.deepEqual((await toStart(never)) ?? [], [], 'never started, main not told')
+  assert.deepEqual(await toStart(never), [], 'never started, main not told')
   await never.port().projectWaiting({ projectId: X })
   await stir(never)
   await never.projectTurn(P.default)
   assert.deepEqual(await toStart(never), [{ projectId: X, name: X_NAME }], 'told, and read')
   const preview = accepted(await never.ownerPost(ROUTE.remove, { id: X }))
   accepted(await never.ownerPost(ROUTE.remove, { id: X, confirm_token: preview.preview.confirm_token }))
-  assert.deepEqual((await toStart(never)) ?? [], [], 'deleted')
+  assert.deepEqual(await toStart(never), [], 'deleted')
 })
 
 for (const read of [false, true]) {
@@ -237,18 +235,12 @@ test('S10c the rest of the write such a turn end makes is not lost: what another
 /** The connector's own words for each end (dsh-connector wire/constants.js STOP_TEXT), the first as a connector before 2026-12-23 said it. */
 const ENDS = Object.freeze([
   ['cut by a restart, told by an older connector', { outcome: 'stopped', stop: { kind: 'aborted', message: 'the turn was cancelled (disposed)' } }, true],
-  ['cut by a restart or a crash', { outcome: 'stopped', stop: { kind: 'interrupted', message: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish' } }, true],
+  ['cut by a restart or a crash', { outcome: 'stopped', stop: { kind: 'interrupted', message: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish; any request it was waiting on is closed' } }, true],
   ['stopped by the owner', { outcome: 'stopped', stop: { kind: 'aborted', message: 'the turn was cancelled (user)' } }, false, 'the turn was cancelled (user)'],
   ['failed', { outcome: 'stopped', stop: { kind: 'error', message: 'QUOTA: fbtest used up' } }, false, 'QUOTA: fbtest used up'],
   ['completed', { outcome: 'completed', finalMessage: { text: 'fbtest all done', truncated: false } }, false, 'fbtest all done'],
 ])
-async function returns(w, payload) {
-  const source = { targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, serverName: TARGET.serverName, name: TARGET.name }
-  const event = { source, eventId: next('event'), mailboxGeneration: 'fbtest-mailbox', sequence: 1, type: 'turn-finished', at: Date.now(), sourceSessionId: WORKER, correlationId: null, payload: { sessionId: WORKER, ...payload }, payloadDigest: 'fbtest-digest' }
-  const { handler } = w.state.intercepts.filter(({ registration }) => registration.types.includes(event.type) && (registration.filter?.(event) ?? true))[0]
-  await handler(event, { accept: async () => true, commit: async (send) => send(), release: async () => true })
-  await w.settle(12)
-}
+const returns = (w, payload) => workerReturns(w, WORKER, payload)
 for (const [label, payload, cut, words] of ENDS) for (const own of [true, false]) {
   test('F2 a worker\'s turn ' + label + ': what ' + (own ? 'its task session\'s follow-up' : 'the manager\'s notice') + ' says of it ' + (cut ? 'is that the last turn was interrupted and did not finish' : 'keeps its words and claims no interruption'), async (t) => {
     const w = own ? await led(t) : await world(t)
@@ -272,7 +264,7 @@ for (const [label, payload, cut, words] of ENDS) for (const own of [true, false]
 test('F2b after Fishball restarted, the follow-up that recovers a task session says at each idle work session that a turn running then was interrupted and did not finish; not at a running one, nor in the follow-ups of its later turns', async (t) => {
   const first = await led(t)
   await first.worker(T1.own, WORKER, 'idle')
-  // The first reminder is the one the restart cuts, so that two of the three are left.
+  // The restart cuts the turn that read this one, so it does not count: all three are left.
   const [record] = first.deliverable(first.io.task, (r) => r.delivery.taskId === T1.own && r.wake)
   record.handed = 'admitted'
   await first.io.view().settle(record, 'admitted')

@@ -25,6 +25,8 @@ export const ASK_TOOL = Object.freeze({ fileCard: 'ask_user', withdrawQuestions:
 const UNAVAILABLE = Object.freeze({
   ended: 'request-ended', changed: 'request-changed', moved: 'request-moved', unreadable: 'request-unreadable',
   incomplete: 'request-incomplete', hidden: 'request-hidden', unsupported: 'request-unsupported', asked: 'request-asked',
+  /** On a card of its own: the owner's rejection did not reach the request's DSH, which may still be waiting. */
+  undelivered: 'rejection-undelivered',
 })
 export const APPROVAL_CARD = Object.freeze({
   /** ask_user's argument and its two fields; the record and list field has the same name. */
@@ -35,10 +37,11 @@ export const APPROVAL_CARD = Object.freeze({
   reject: 'Reject',
   unavailable: UNAVAILABLE,
   /** The reasons that also end a rejection: the request is not there, or not the card's issuer's, any more. */
-  over: Object.freeze([UNAVAILABLE.ended, UNAVAILABLE.changed, UNAVAILABLE.moved]),
+  over: Object.freeze([UNAVAILABLE.ended, UNAVAILABLE.changed, UNAVAILABLE.moved, UNAVAILABLE.undelivered]),
+  /** How long core waits for a DSH's live list before an answer to a card, in ms: then the request counts as unreadable. */
+  readMs: 8_000,
   /** An assessment's `blocked` words as reasons, and its risks and mask mark (the connector's mcp-schema ASSESSMENT, restated). */
   blocked: Object.freeze({ incomplete: UNAVAILABLE.incomplete, hidden: UNAVAILABLE.hidden }),
-  incomplete: 'incomplete',
   risks: Object.freeze(['low', 'high', 'unknown']),
   masked: 'masked',
   /** The session's reason, in code points; the characters that could hide or reorder text are refused, not removed. */
@@ -48,14 +51,21 @@ export const APPROVAL_CARD = Object.freeze({
   rejectChars: 500,
   rejectFailed: 'the rejection could not be sent',
   invalid: 'ask_user: for a permission request give only {"approval": {"requestRef": "<its offerId, or a prompt\'s promptId>", "reason": "<why it is needed, one line, at most 160 characters>"}}. The system writes the rest of the card, so no other field is taken, and plain text without control or invisible characters only.',
-  refused: Object.freeze({
-    [UNAVAILABLE.ended]: 'No card was filed: no open request of yours has that reference. Read the live requests again.',
-    [UNAVAILABLE.changed]: 'No card was filed: that request was offered again. Use its current offerId.',
-    [UNAVAILABLE.moved]: 'No card was filed: that request is not yours to decide. A task session decides its own workers\' requests, main those no task owns; a Project session decides none.',
-    [UNAVAILABLE.unreadable]: 'No card was filed: the request cannot be read from its DSH now. Try again later.',
-    [UNAVAILABLE.unsupported]: 'No card was filed: that DSH\'s connector cannot describe the request safely (it needs an update). Reject it, or release the session so its own DSH asks the owner.',
-    [UNAVAILABLE.asked]: 'No card was filed: this request already has an open card, or the owner rejected it.',
+  notFiled: 'No card was filed. ',
+  notSent: ' Nothing was sent.',
+  /** Why, for the session: when a card is refused and when an answer is (high-risk.js). */
+  why: Object.freeze({
+    [UNAVAILABLE.ended]: 'No open request of yours has that reference. Read the live requests again.',
+    [UNAVAILABLE.changed]: 'That request was offered again. Use its current offerId.',
+    [UNAVAILABLE.moved]: 'That request is not yours to decide. A task session decides its own workers\' requests, main those no task owns; a Project session decides none.',
+    [UNAVAILABLE.unreadable]: 'The request cannot be read from its DSH now. Try again later.',
+    [UNAVAILABLE.incomplete]: 'The request\'s arguments are incomplete, so nobody can allow it. Reject it and have the session send shorter calls.',
+    [UNAVAILABLE.hidden]: 'A credential in the request may be what it runs or acts on, so nobody can allow it. Reject it and have the session pass the credential another way, such as a variable or a file it names.',
+    [UNAVAILABLE.unsupported]: 'That DSH\'s connector cannot say what the request does (it needs an update). Reject it, or release the session so its own DSH asks the owner.',
+    [UNAVAILABLE.asked]: 'This request already has an open card, or the owner rejected it.',
   }),
+  /** Shown once in main's deck where cards of an earlier build are stored (DESIGN §42.11). */
+  upgrade: Object.freeze({ cardId: 'question-approvals-upgrade', question: '旧批准与自动放行规则已停用\nPrevious approvals and automatic rules are disabled' }),
 })
 
 /**
@@ -254,12 +264,7 @@ export const QUESTION_CARD = Object.freeze({
       composerCharacter: 'must not contain U+FFFC or U+E100-U+E11D (characters DSH\'s composer removes from text it is given)',
       flag: 'must be true or false when given',
       misnamed: (field) => `not a field; use ${field}`,
-      oneApprove: 'at most one option may have approve: true',
-      approveSingle: 'must not be true on a question with an approve option',
-      request: 'must be {sessionId, requestId}, both non-empty strings',
       about: 'must be {sessionId, requestId}, both non-empty strings',
-      requestNeeded: 'required on a question with an approve option: {sessionId, requestId} of the request it approves',
-      approveNeeded: 'needs exactly one option with approve: true',
       approvalOnly: 'not taken on a question: to ask about a permission request call ask_user with only approval {requestRef, reason}',
       choiceOptions: 'needs options to choose from',
       noticeOptions: 'must be omitted on a notice: a notice has no options; its card shows only Skip',

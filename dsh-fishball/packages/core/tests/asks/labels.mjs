@@ -25,6 +25,7 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { FIXTURE, SUBJECT } from './constants.mjs'
 import { json, row, turns } from './world.mjs'
+import { besidesUpgrade } from './approval-port.mjs'
 import { answerWorld, cardOf, wire } from './composer.mjs'
 
 /** The requirements' words. */
@@ -112,7 +113,7 @@ export function registerLabelCases() {
     row('LABEL-DT-01', label, 'Issue 1b/1d, SPEC B12: an approval card stored by an earlier build with options "Proceed" and " Proceed " (' + label + ') loads after a restart but is not listed; either label (clicked) and custom "Proceed" are refused; no approval is saved and useApproval refuses, also after another restart', async (t) => {
       const w = await storedAmbiguous(t, approver, place)
       const nothing = async (note) => {
-        assert.deepEqual(w.questions.list(), [], note)
+        assert.deepEqual(besidesUpgrade(w.questions.list()), [], note)
         for (const answer of [...w.labels.map((selected) => ({ ...wire(w.q.id, [selected], 'FBTEST a note'), clicked: true })), wire(w.q.id, [], TEXT.plain)]) {
           const out = await w.submit([cardOf(w.cardId, answer)])
           assert.equal(out.ok, false, note + ' ' + json(answer) + ': ' + json(out))
