@@ -41,6 +41,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { AGENT, ANSWER_PROSE as DESCRIPTION, FIXTURE, SUBJECT } from './constants.mjs'
+import { CARD, REF, allowed, approvalWorld, requestOf } from './approval-port.mjs'
 import { AdmittingManager, json, row, sendAnswers, turns, worldFor } from './world.mjs'
 
 /** The requirements' words (R7) and the removed approach D literals. */
@@ -62,6 +63,7 @@ export const Q = Object.freeze({
   multi: Object.freeze({ id: 'fbtest-cmp-checks', question: 'FBTEST Which checks?', multi_select: true, options: Object.freeze([{ label: 'Lint' }, { label: 'Unit' }, { label: 'Docs' }]) }),
   free: Object.freeze({ id: 'fbtest-cmp-notes', question: 'FBTEST Any notes?' }),
   extra: Object.freeze({ id: 'fbtest-cmp-extra', question: 'FBTEST Anything else?' }),
+  /** An approval as the model wrote it until the approval cards; ask_user refuses it now. */
   approve: Object.freeze({ id: 'fbtest-cmp-approve', question: 'FBTEST Allow the deploy?', choiceRequired: true, request: Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '7'.repeat(32) }),
     options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) }),
 })
@@ -182,11 +184,11 @@ export async function answerWorld(t, { wrapTable, cards = {} } = {}) {
 
 /**
  * Every kind of pending card at once: own card a (free; extra already skipped through the route), own card b (single,
- * multi), own approve card c, and a projected card; then the owner's message 'content' (or content(cards)) with 'options'.
+ * multi), own approval card c (./approval-port.mjs), and a projected card; then the owner's message 'content' (or content(cards)) with 'options'.
  */
 async function saidToEveryCard(t, content, options) {
-  const w = await answerWorld(t)
-  const cards = { a: await w.ask(Q.free, Q.extra), b: await w.ask(Q.single, Q.multi), c: await w.ask(Q.approve) }
+  const w = await approvalWorld(t)
+  const cards = { a: await w.ask(Q.free, Q.extra), b: await w.ask(Q.single, Q.multi), c: await w.approve() }
   await w.send([cardOf(cards.a, wire(Q.extra.id, []))])
   const { source } = w.project([projectedCard(P.card, Q.single)])
   await w.say(typeof content === 'function' ? content(cards) : content, options)
@@ -196,23 +198,24 @@ async function saidToEveryCard(t, content, options) {
 async function assertNothingSettled({ w, source, cards }, note) {
   assert.deepEqual(w.pending(cards.a), [Q.free.id], note)
   assert.deepEqual(w.pending(cards.b), [Q.single.id, Q.multi.id], note)
-  assert.deepEqual(w.pending(cards.c), [Q.approve.id], note)
+  assert.deepEqual(w.pending(cards.c), [CARD.questionId], note)
   assert.deepEqual(w.pending(P.card), [Q.single.id], note)
   assert.deepEqual(source.calls, [], note + ': a projected question was answered')
   assert.deepEqual(w.returned(P.card), [], note + ': something was given back')
-  assert.equal((await w.questions.useApproval({ cardId: cards.c, questionId: Q.approve.id }, Q.approve.request)).ok, false, note + ': an approval was recorded')
+  assert.equal((await w.use({ cardId: cards.c, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false, note + ': an approval was recorded')
   assert.deepEqual(await w.settled(cards.a, [Q.free.id, Q.extra.id]), { answered: [], skipped: [Q.extra.id] }, note)
   assert.deepEqual(await w.settled(cards.b, [Q.single.id, Q.multi.id]), { answered: [], skipped: [] }, note)
-  assert.deepEqual(await w.settled(cards.c, [Q.approve.id]), { answered: [], skipped: [] }, note)
+  assert.deepEqual(w.port.rejects, [], note + ': the request was rejected')
+  assert.deepEqual(await w.settled(cards.c, [CARD.questionId]), { answered: [], skipped: [] }, note)
 }
 
 export function registerComposerAnswerCases() {
   // ============================================================== R7.1: [ask:] header messages settle nothing (DT)
   // Approach D's message forms, each naming pending cards: what used to answer them now answers nothing.
   const HEADER_FORMS = Object.freeze([
-    ['a closed block answering every card', ({ a, b, c }) => block([[a, Q.free.id, 'FBTEST notes'], [b, Q.single.id, 'Stable'], [b, Q.multi.id, 'Lint, Unit'], [c, Q.approve.id, 'Approve'], [P.card, Q.single.id, 'Preview']])],
+    ['a closed block answering every card', ({ a, b, c }) => block([[a, Q.free.id, 'FBTEST notes'], [b, Q.single.id, 'Stable'], [b, Q.multi.id, 'Lint, Unit'], [c, CARD.questionId, CARD.allow], [P.card, Q.single.id, 'Preview']])],
     ['a block of [skip] sections', ({ a, b }) => block([[a, Q.free.id, ANSWERS.removed.skip], [b, Q.single.id, ANSWERS.removed.skip], [b, Q.multi.id, ANSWERS.removed.skip]])],
-    ['the approve label under the approve card\'s header', ({ c }) => block([[c, Q.approve.id, 'Approve']])],
+    ['the approve label under the approve card\'s header', ({ c }) => block([[c, CARD.questionId, CARD.allow]])],
     ['an open header (no [/ask]) with a label under it', ({ b }) => header(b, Q.single.id, Q.single.question) + ANSWERS.lineJoin + 'Stable'],
     ['an open header with free text under it', ({ a }) => header(a, Q.free.id, Q.free.question) + '\nFBTEST line one\nFBTEST line two'],
     ['a projected card\'s header with its label', () => header(P.card, Q.single.id, Q.single.question) + ANSWERS.lineJoin + 'Stable'],
@@ -238,7 +241,7 @@ export function registerComposerAnswerCases() {
     ['several lines', 'FBTEST line one\nFBTEST line two'],
     ['a single-choice option label', 'Stable'],
     ['labels of the multi-choice question', 'Lint, Unit'],
-    ['the approve option\'s label', 'Approve'],
+    ['the approve option\'s label', CARD.allow],
     ['the old skip word', ANSWERS.removed.skip],
     ['the old end line, then text', ANSWERS.removed.end + ANSWERS.lineJoin + 'FBTEST own words'],
     ['text beside an image', [IMAGE, { type: 'text', text: 'FBTEST see the picture' }]],
@@ -289,17 +292,17 @@ export function registerComposerAnswerCases() {
     assert.deepEqual(w.questions.list(), [])
     assert.deepEqual(await w.settled(cardId, [Q.single.id, Q.multi.id, Q.free.id]), { answered: sorted([Q.single.id, Q.free.id]), skipped: [Q.multi.id] })
   })
-  row('CARD-COMPOSER-ST-02', 'approval only through the route', 'R7.1/R7.2: an approve question: an [ask:] block naming the approve label records no approval; the route\'s {selected: [Approve]} does (useApproval ok, then refused as used)', async (t) => {
-    const w = await answerWorld(t)
-    const cardId = await w.ask(Q.approve)
-    const ref = { cardId, questionId: Q.approve.id }
-    await w.say(block([[cardId, Q.approve.id, 'Approve']]))
-    assert.equal((await w.questions.useApproval(ref, Q.approve.request)).ok, false, 'an [ask:] block approved')
-    await w.send([cardOf(cardId, { ...wire(Q.approve.id, ['Approve']), clicked: true })])
+  row('CARD-COMPOSER-ST-02', 'approval only through the route', 'R7.1/R7.2: an approve question: an [ask:] block naming the approve label records no approval; the route\'s clicked {selected: [Allow once]} does (useApproval ok, then refused as used)', async (t) => {
+    const w = await approvalWorld(t)
+    const cardId = await w.approve()
+    const ref = { cardId, questionId: CARD.questionId }
+    await w.say(block([[cardId, CARD.questionId, CARD.allow]]))
+    assert.equal((await w.use(ref, requestOf(REF.offer))).ok, false, 'an [ask:] block approved')
+    await w.send([cardOf(cardId, allowed())])
     assert.deepEqual(w.pending(cardId), [])
-    const first = await w.questions.useApproval(ref, Q.approve.request)
+    const first = await w.use(ref, requestOf(REF.offer))
     assert.equal(first.ok, true, json(first))
-    assert.equal((await w.questions.useApproval(ref, Q.approve.request)).ok, false, 'one approval approves once')
+    assert.equal((await w.use(ref, requestOf(REF.offer))).ok, false, 'one approval approves once')
   })
 
   // ============================================================== R7.3: a provider refuses at admission (EP, BVA)

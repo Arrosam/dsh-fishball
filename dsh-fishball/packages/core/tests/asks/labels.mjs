@@ -9,17 +9,16 @@
  *    questions[i].options[j].label; labels distinct after trimming stay valid; exact duplicates keep the existing
  *    "must be distinct" refusal.
  * b) A record filed earlier (before the rule) with such colliding labels still loads and is listed: no malformed error.
- * d) Answering that stored card: selected [the NON-approving label] admitted → no approval in the saved record
- *    (approvedIds / approvedRequests) and useApproval refuses; selected [the approving label] → approved.
+ * d) Such a stored card that asks for an approval is one of an earlier build: since the approval cards (SPEC B12,
+ *    2026-12-23) it is not listed, takes no answer and approves nothing, whichever label approves or is selected.
  *
  * Techniques: EP LABEL-EP-01 (label pairs: colliding after trim × distinct after trim; BVA of the outer whitespace:
  * one leading space / trailing spaces / a tab / a newline), EP LABEL-EP-02 (the stored record's schema), DT LABEL-DT-01
- * (which colliding label approves × its place × which label is selected → approved?), with the ST filed earlier →
- * restart → listed → answered → saved record → restart → useApproval.
+ * (which colliding label approves × its place → nothing listed, taken or approved), with the ST filed earlier → restart →
+ * refused → restart → refused.
  *
- * "Filed earlier" is built through the store's own table: the case files a card whose other label is a marker, and a
- * stand-in table (world.mjs wrapTable) writes it with the colliding label instead, as an older build would have stored
- * it; a restart then loads it from the table's files.
+ * "Filed earlier" is built through the store's own table: the case writes the record as an older build
+ * stored it; a restart then loads it from the table's files.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -33,11 +32,10 @@ const LABELS = Object.freeze({
   lead: 'ask_user: invalid arguments.',
   distinct: 'must be distinct',
   pathOf: (i, j) => 'questions[' + i + '].options[' + j + '].label',
-  notGiven: 'user-approval-not-given',
   shape: path.join(SUBJECT.packageDir, 'src', 'asks', 'question-shape.js'),
 })
-/** Test data: the label the user reads, its spaced twin, and the marker an older build's write replaces. */
-const TEXT = Object.freeze({ plain: 'Proceed', spaced: ' Proceed ', marker: 'FBTEST-COLLIDE-MARKER' })
+/** Test data: the label the user reads and its spaced twin. */
+const TEXT = Object.freeze({ plain: 'Proceed', spaced: ' Proceed ' })
 const REQUEST = Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '9'.repeat(32) })
 const OTHER_Q = Object.freeze({ id: 'fbtest-lbl-other', question: 'FBTEST Anything else?' })
 const optionsOf = (labels) => labels.map((label) => (typeof label === 'string' ? { label } : label))
@@ -61,15 +59,12 @@ export function registerLabelCases() {
     ['a tab', [TEXT.plain, '\t' + TEXT.plain]],
     ['a newline', [TEXT.plain, TEXT.plain + '\n']],
     ['both spaced differently', [' ' + TEXT.plain, TEXT.plain + ' ']],
-    ['approving plain, spaced twin', [{ label: TEXT.plain, approve: true }, TEXT.spaced]],
-    ['spaced twin first, approving plain', [TEXT.spaced, { label: TEXT.plain, approve: true }]],
   ])
   for (const [label, labels] of COLLIDING) {
-    const approving = labels.some((item) => item.approve === true)
     row('LABEL-EP-01', 'refused: ' + label, 'Issue 1a: ask_user with options ' + json(labels) + ' (equal after trimming) on the second question, at options[1] and options[2] → refused naming questions[1].options[1|2].label (not the distinct options[0], not questions[0]); nothing filed', async (t) => {
       const w = await answerWorld(t)
       // The colliding pair sits at options[1] and options[2] of questions[1], after a distinct first option.
-      const q = question('fbtest-lbl-q', ['FBTEST first', ...labels], approving ? { request: REQUEST, choiceRequired: true } : {})
+      const q = question('fbtest-lbl-q', ['FBTEST first', ...labels])
       const message = await refusedWith(w, { questions: [OTHER_Q, q] })
       assert.ok(message.startsWith(LABELS.lead), 'message: ' + message)
       assert.ok(message.includes(LABELS.pathOf(1, 1)) || message.includes(LABELS.pathOf(1, 2)), 'the problem names questions[1].options[1|2].label: ' + message)
@@ -111,79 +106,44 @@ export function registerLabelCases() {
     assert.doesNotThrow(() => questionSchema.parse(record([TEXT.spaced, TEXT.plain])))
   })
 
-  // ============================================================== d) what a stored ambiguous card's answer approves (DT, ST)
-  // [row, which colliding label approves, its place, the label the answer selects, approved?]
-  const DECISIONS = Object.freeze([
-    ['"Proceed" approves (first), " Proceed " selected', 'plain', 'first', TEXT.spaced, false],
-    ['"Proceed" approves (first), "Proceed" selected', 'plain', 'first', TEXT.plain, true],
-    ['"Proceed" approves (second), " Proceed " selected', 'plain', 'second', TEXT.spaced, false],
-    ['"Proceed" approves (second), "Proceed" selected', 'plain', 'second', TEXT.plain, true],
-    ['" Proceed " approves, "Proceed" selected', 'spaced', 'first', TEXT.plain, false],
-    ['" Proceed " approves, " Proceed " selected', 'spaced', 'first', TEXT.spaced, true],
-  ])
-  for (const [label, approver, place, selected, approved] of DECISIONS) {
-    row('LABEL-DT-01', label, 'Issue 1b/1d: a card stored by an earlier build with options "Proceed" and " Proceed " (' + label + ') loads after a restart and is listed with both labels as given; answered with selected ' + json([selected]) + ' and admitted → ' + (approved ? 'the saved record lists the question in approvedIds (its request in approvedRequests) and useApproval is ok' : 'the saved record has NO approval for the question (approvedIds, approvedRequests) and useApproval refuses ' + LABELS.notGiven) + '; the same after another restart', async (t) => {
+  // ============================================================== d) what a stored ambiguous approval still does (DT, ST)
+  // [row, which colliding label approves, its place]
+  for (const [label, approver, place] of [['"Proceed" approves (first)', 'plain', 'first'], ['"Proceed" approves (second)', 'plain', 'second'], ['" Proceed " approves', 'spaced', 'first']]) {
+    row('LABEL-DT-01', label, 'Issue 1b/1d, SPEC B12: an approval card stored by an earlier build with options "Proceed" and " Proceed " (' + label + ') loads after a restart but is not listed; either label (clicked) and custom "Proceed" are refused; no approval is saved and useApproval refuses, also after another restart', async (t) => {
       const w = await storedAmbiguous(t, approver, place)
-      const qid = w.q.id
-      const listed = w.questions.list().find((c) => c.cardId === w.cardId)
-      assert.ok(listed, 'the stored card is listed after a restart: ' + json(w.questions.list()))
-      assert.deepEqual(listed.questions[0].options.map((o) => o.label), w.labels, 'listed with the labels as stored')
-      // The non-approving option carries text: a rejection needs it (the owner's second ruling, 2026-12-15).
-      await w.send([cardOf(w.cardId, approved ? { ...wire(qid, [selected]), clicked: true } : wire(qid, [selected], 'FBTEST not this one'))])
-      assert.deepEqual(w.pending(w.cardId), [], 'the answered question left the pile')
-      const assertApproval = (note) => {
-        const record = w.table().get(w.cardId)
-        assert.ok(record, note + ': the saved record exists')
-        assert.equal((record.approvedIds ?? []).includes(qid), approved, note + ': approvedIds ' + json(record.approvedIds))
-        if (approved) assert.deepEqual(record.approvedRequests?.[qid] ?? record.questions?.find((x) => x.id === qid)?.request, REQUEST, note + ': the approved request')
-        else assert.equal(record.approvedRequests?.[qid], undefined, note + ': approvedRequests ' + json(record.approvedRequests))
+      const nothing = async (note) => {
+        assert.deepEqual(w.questions.list(), [], note)
+        for (const answer of [...w.labels.map((selected) => ({ ...wire(w.q.id, [selected], 'FBTEST a note'), clicked: true })), wire(w.q.id, [], TEXT.plain)]) {
+          const out = await w.submit([cardOf(w.cardId, answer)])
+          assert.equal(out.ok, false, note + ' ' + json(answer) + ': ' + json(out))
+        }
+        assert.deepEqual(w.table().get(w.cardId)?.approvedIds ?? [], [], note)
+        assert.equal((await w.questions.useApproval({ cardId: w.cardId, questionId: w.q.id }, REQUEST)).ok, false, note)
       }
-      assertApproval('saved')
+      await nothing('after the upgrade')
       await w.restart()
       await turns()
-      assertApproval('after a restart')
-      const result = await w.questions.useApproval({ cardId: w.cardId, questionId: qid }, REQUEST)
-      if (approved) assert.equal(result.ok, true, json(result))
-      else assert.deepEqual({ ok: result.ok, code: result.code }, { ok: false, code: LABELS.notGiven })
+      await nothing('after another restart')
     })
   }
-  row('LABEL-DT-01', 'custom "Proceed"', 'Issue 1c/1d: the stored ambiguous card answered with custom text "Proceed" (selected [], as the deck sends hand-typed ambiguous text) → refused invalid-arguments (a stored approval reads as choiceRequired, upgrade defect 1), the question still pending; no approval saved; useApproval refuses ' + LABELS.notGiven, async (t) => {
-    const w = await storedAmbiguous(t, 'plain', 'first')
-    assert.deepEqual(await w.submit([cardOf(w.cardId, wire(w.q.id, [], TEXT.plain))]), { ok: false, code: 'invalid-arguments' })
-    assert.deepEqual(w.pending(w.cardId), [w.q.id], 'the question stays pending')
-    assert.equal((w.table().get(w.cardId)?.approvedIds ?? []).includes(w.q.id), false)
-    const result = await w.questions.useApproval({ cardId: w.cardId, questionId: w.q.id }, REQUEST)
-    assert.deepEqual({ ok: result.ok, code: result.code }, { ok: false, code: LABELS.notGiven })
-  })
 }
 
 /**
- * An answerWorld holding one approve question filed "earlier" with colliding labels: 'approver' ('plain' | 'spaced') is
- * the label that approves, 'place' ('first' | 'second') where it sits. Answers the world with cardId, q (as stored),
- * labels (as stored) and table() (the store's current table), after a restart that loaded it from the table's files.
+ * An answerWorld over the record of one approve question an earlier build stored with colliding labels: 'approver'
+ * ('plain' | 'spaced') is the label that approves, 'place' ('first' | 'second') where it sits. Answers the world with
+ * cardId, q and labels (as stored) and table() (the store's current table), after a restart that loaded the record.
  */
 async function storedAmbiguous(t, approver, place) {
   let current
-  // The older build's write: the marker label is stored as the twin of the approving label.
-  const twin = approver === 'plain' ? TEXT.spaced : TEXT.plain
-  // An older build also kept no choiceRequired (the flag is new, 2026-12-15); this build reads such a stored approval as
-  // choiceRequired (question-shape.js storedQuestions), so custom text alone is refused as on a new approval card.
-  const rewrite = (record) => JSON.parse(JSON.stringify(record).replaceAll(JSON.stringify(TEXT.marker), JSON.stringify(twin)).replaceAll(',"choiceRequired":true', ''))
-  const wrapTable = (table) => {
-    current = table
-    return new Proxy(table, { get(target, name) {
-      const value = Reflect.get(target, name)
-      if (name === 'put') return (key, record) => value.call(target, key, rewrite(record))
-      return typeof value === 'function' ? value.bind(target) : value
-    } })
-  }
-  const w = await answerWorld(t, { wrapTable })
+  const w = await answerWorld(t, { wrapTable: (table) => (current = table) })
   const approving = { label: approver === 'plain' ? TEXT.plain : TEXT.spaced, approve: true }
-  const filed = place === 'first' ? [approving, { label: TEXT.marker }] : [{ label: TEXT.marker }, approving]
-  const q = question('fbtest-lbl-stored', filed, { request: REQUEST, choiceRequired: true })
-  const cardId = await w.ask(q)
+  const twin = { label: approver === 'plain' ? TEXT.spaced : TEXT.plain }
+  const options = place === 'first' ? [approving, twin] : [twin, approving]
+  // An older build also kept no choiceRequired (the flag is new, 2026-12-15).
+  const q = question('fbtest-lbl-stored', options, { request: REQUEST })
+  const cardId = 'fbtest-lbl-old-card'
+  await current.put(cardId, { cardId, sessionId: FIXTURE.managerSession, askedAt: 1, questions: [q] })
   await w.restart()
   await turns()
-  const asStored = (o) => (o.label === TEXT.marker ? { label: twin } : o)
-  return Object.assign(w, { cardId, q: { ...q, options: q.options.map(asStored) }, labels: filed.map((o) => asStored(o).label), table: () => current })
+  return Object.assign(w, { cardId, q, labels: options.map(({ label }) => label), table: () => current })
 }

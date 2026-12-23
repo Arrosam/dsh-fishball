@@ -630,7 +630,8 @@ test('P4-11 C06: a Project-issued card is refused as high-risk approval proof (p
     projectOf: (sessionId) => sessionId === 'session-p4-project' ? 'proj-A' : null,
     projectSessionOf: (projectId) => projectId === 'proj-A' ? 'session-p4-project' : null,
   } })
-  const approve = { id: 'p4-hr-q', question: 'P4 allow high risk?', choiceRequired: true, request: { sessionId: 'p4-worker', requestId: 'p4-req-1' }, options: [{ label: 'Approve', approve: true }, { label: 'Decline' }] }
+  // A Project can file no approval card (SPEC B5); what it still files is an ordinary question, however it reads.
+  const approve = { id: 'p4-hr-q', question: 'P4 allow high risk?', about: { sessionId: 'p4-worker', requestId: 'p4-req-1' }, options: [{ label: 'Allow once' }, { label: 'Reject' }] }
   const tool = w.questions.projectToolFor({ sessionId: 'session-p4-project', projectId: 'proj-A' })
   const out = await tool.execute({ questions: [approve] }, { signal: new AbortController().signal })
   assert.equal(typeof out?.cardId, 'string', 'Project card filed: ' + json(out))

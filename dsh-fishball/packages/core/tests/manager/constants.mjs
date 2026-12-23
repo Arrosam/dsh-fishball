@@ -89,8 +89,6 @@ export const PERSONA_FIX = Object.freeze({
   decisions: Object.freeze(['allow', 'grant', 'reject']),
   askTool: 'ask_user',
   exactPermission: Object.freeze([/\b(?:exact|specific|precise)\b/i, /\b(?:action|request|operation|command|call)\b/i, /\b(?:allowance|authoriz\w*)\b/i]),
-  lowRisk: Object.freeze([/\bread\b/i, /\bsearch\b/i, /\blist\b/i, /\breversible\b/i, /\bworkspace\b/i, /\bbuild\w*/i, /\btest\w*/i, /\bformat\w*/i, /\bdeclared (?:dep\w*|packages)\b/i, /\bedit\w*/i, /\b(?:local commits?|commit(?:ting|s)? locally)\b/i, /\bworkspace-write\b/i]),
-  highRisk: Object.freeze([/\bdelet\w*/i, /\boverwrit\w*/i, /\b(?:outside|external)\b/i, /\b(?:existing|pre-existing|preexisting|not created)\b/i, /\bcredentials?\b/i, /\b(?:outbound|external sends?|push|publish)\b/i, /\bsystem\b/i, /\baccounts?\b/i, /\bdanger-full-access\b/i, /\birreversible\b/i, /\bopaque\b/i, /\buser[ -]reserved\b|\breserved\b[^.]*\buser\b/i]),
   /**
    * NO-DIRECT-TO-USER (the user, 2026-11-30, R6): the Questions and plan reviews line. `present`: Fishball
    * asks the user itself with ask_user, in the user's language and its own words (never the session's
@@ -116,7 +114,7 @@ export const PERSONA_FIX = Object.freeze({
    * opening identity line is unchanged (as committed before this change).
    */
   noDirect: Object.freeze({
-    absent: Object.freeze([/\bescalat\w*/i, /\bautoEscalatePermissions\b/, /\bask_user\b[^.\n]*\boffer_id\b/, /\boffer_id\b/, /\bAllow once\b/i, /\bpermission card\w*\b/i]),
+    absent: Object.freeze([/\bescalat\w*/i, /\bautoEscalatePermissions\b/, /\bask_user\b[^.\n]*\boffer_id\b/, /\boffer_id\b/, /\bpermission card\w*\b/i]),
     onlyYou: /\bonly (?:you|Fishball)\b[^.\n]*\bask\w*\b[^.\n]*\buser\b|\bonly (?:you|Fishball) ask(?:s)? the user\b/i,
     unprefixed: /\bunprefixed\b/i,
     language: /\b(?:the user['’]s|their) (?:own )?language\b/i,
@@ -124,12 +122,15 @@ export const PERSONA_FIX = Object.freeze({
     reminder: /\breminder\b/i,
   }),
   /**
-   * H3 (the user, 2026-11-30, final): one line tells Fishball, for a high-risk allow, to ask the user first with its
-   * own ask_user card in their language (an approve: true option), then allow citing userApproval; no escalate.
+   * H3 (the user, 2026-11-30, final), as the approval cards changed it (SPEC B1–B10, 2026-12-23): one line tells Fishball, for a
+   * high-risk allow, to ask the user first with ask_user's approval form (requestRef and a reason), then allow citing
+   * userApproval; no escalate. `old`: what no guidance or tool text says any more, since the model neither writes an approval
+   * question nor names a risk.
    */
   highRiskAsk: Object.freeze({
-    line: /\bhigh[ -]risk\b/i,
-    words: Object.freeze([/\bask_user\b/, /\b(?:their|the user['’]s) language\b/i, /\bapprove: true\b/, /\buserApproval\b/, /\bfirst\b|\bbefore\b/i]),
+    line: /\bhigh\b|\bassessed\b|\bany other\b/i,
+    words: Object.freeze([/\bask_user\b/, /\bapproval\b/, /\brequestRef\b/, /\breason\b/i, /\buserApproval\b/, /\b(?:first|before|then|once|after)\b/i]),
+    old: Object.freeze([/\bapprove: ?true\b/, /\bapproving option\b/i, /\brequest \{sessionId, requestId\}/, /\brisk "(?:low|high)"/, /\bwith risk (?:low|high)\b/i, /\{decision, risk\b/, /\breason and (?:a )?risk\b/i]),
   }),
 })
 

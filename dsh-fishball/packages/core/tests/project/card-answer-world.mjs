@@ -17,8 +17,6 @@ export const ANSWER = Object.freeze({
   envelope: 'Fishball question card answer: ',
   upload: Object.freeze({ store: 'dsh-attachment-local', service: 'dsh-client-file-upload', budgetMs: 5_000, encoding: 'base64' }),
   block: Object.freeze({ text: 'text', file: 'file', image: 'image' }),
-  /** The approval reader's own image directory (approvalReader): never core's. */
-  readerImages: 'fbtest-approval-reader',
 })
 
 /** Every function and getter of `target` (its prototype chain included) answered by `source`, over what `target` has. */
@@ -132,29 +130,9 @@ export function withAnswerWorld(t, scenario) {
         const { receiptId, file } = await raw.ctx.fileUploads.upload(agentOf(sessionId), { name, data: Buffer.from(text).toString(ANSWER.upload.encoding) }, AbortSignal.timeout(ANSWER.upload.budgetMs))
         return { part: { type: ANSWER.block.file, receiptId }, block: { type: ANSWER.block.file, attachment: file } }
       },
-      approvals: await approvalReader(w, cardTable),
     })
     try { return await scenario(world) } finally { await closeUploads() }
   })
 }
 
-/**
- * The cards' own useApproval over the records the running core stored: a second reader of the same open table with the
- * same bindings (the main row does not expose its own; the bridge that calls it needs a connected DSH target).
- * `(issuer, cardId, questionId, request)` asks as the issuer's own caller would.
- */
-async function approvalReader(w, cardTable) {
-  const { createQuestionCards } = await import('../../src/asks/questions.js')
-  const { raw } = w
-  return async (issuer, cardId, questionId, request) => {
-    const reader = createQuestionCards({
-      table: cardTable(), ownsSession: (id) => id === w.mainId, managerSessionId: () => w.mainId, resolveAgent: async () => undefined,
-      taskOf: (id) => (id === issuer.sessionId ? issuer.taskId ?? null : null), imageDirectory: path.join(raw.home, ANSWER.readerImages),
-    })
-    try {
-      return await reader.useApproval({ cardId, questionId }, request, false, issuer.taskId === undefined ? undefined
-        : { task: { taskId: issuer.taskId }, taskSessionId: issuer.sessionId, workerSessionId: request.sessionId })
-    } finally { await reader.close() }
-  }
-}
 export { json }

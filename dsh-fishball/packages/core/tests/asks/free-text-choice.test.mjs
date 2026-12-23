@@ -16,6 +16,7 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { FIXTURE, SUBJECT } from './constants.mjs'
 import { json, row } from './world.mjs'
+import { CARD, REF, approvalWorld, picked, requestOf } from './approval-port.mjs'
 import { answerWorld, cardOf, wire } from './composer.mjs'
 
 const MODULE = Object.freeze({
@@ -62,15 +63,15 @@ row('FREE-DT-01', 'plain choiceRequired: note alone taken (F1)', 'answersOf([pla
   assert.deepEqual(answersOf([question], [noteAlone(question)]), [noteAlone(question)])
 })
 
-row('FREE-DT-01', 'approval record: note alone refused (F2)', 'a stored approval record read by questionSchema.parse: answersOf refuses the note alone (undefined); filed through ask_user and answered through answer() with it → invalid-arguments, still pending, nothing approved', async (t) => {
+row('FREE-DT-01', 'approval record: note alone refused (F2)', 'a stored approval record read by questionSchema.parse: answersOf refuses the note alone (undefined); an approval card answered through answer() with it → invalid-arguments, still pending, nothing approved', async (t) => {
   const { answersOf, questionSchema } = await shape()
   const read = recordOf(questionSchema, [approval()])
   assert.equal(answersOf(read.questions, [noteAlone(approval())]), undefined)
-  const w = await answerWorld(t)
-  const cardId = await w.ask(approval())
-  assert.deepEqual(await w.submit([cardOf(cardId, wire(approval().id, [], NOTE))]), REFUSED)
-  assert.deepEqual(w.pending(cardId), [approval().id])
-  assert.equal((await w.questions.useApproval({ cardId, questionId: approval().id }, REQUEST)).ok, false)
+  const w = await approvalWorld(t)
+  const cardId = await w.approve()
+  assert.deepEqual(await w.submit([cardOf(cardId, picked([], NOTE))]), REFUSED)
+  assert.deepEqual(w.pending(cardId), [CARD.questionId])
+  assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false)
 })
 
 row('FREE-DT-01', 'review record: note alone refused (F2)', 'a Task Board review projected under ' + REVIEW.source + ', answered through answer() with the note alone → invalid-arguments, still pending, the provider gets no onAnswer', async (t) => {
