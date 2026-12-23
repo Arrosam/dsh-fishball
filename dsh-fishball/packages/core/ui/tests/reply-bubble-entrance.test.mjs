@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { createBrowserSandbox } from 'fishball-test-helpers/browser-sandbox'
 import { chromeBinary, sharedBrowser, stopBrowser } from 'fishball-test-helpers/browser'
 import { createReactShim, fakePrimitives, findAll, textOf } from 'fishball-test-helpers/react-shim'
+import { NS, stored } from './main-appearance/constants.mjs'
 import { PAGE_CLIENT } from './support/page-client.mjs'
 import { realUserText } from './support/user-text-sdk.mjs'
 
@@ -33,7 +34,7 @@ const CASE = Object.freeze({
   boundaryVersion: 1,
   toolName: 'message_user',
   deliveryMeta: 'fishballMessage',
-  /** DSH answers a ConfigForm for every namespace; only the locale form (its saved preference) is loaded. */
+  /** DSH answers a ConfigForm for every namespace; only the locale form (its saved preference) and, in the scripted page, core's (main's saved look) are loaded. */
   configForms: Object.freeze({ locale: 'locale', ready: 'ready', loading: 'loading' }),
   events: Object.freeze({
     turnStart: 'turn/start',
@@ -299,8 +300,11 @@ async function createEntranceHarness(t, {
       getLocale: () => localeStore.getSnapshot(),
       setLocale(lang) { localeStore.set({ active: lang, revision: localeStore.getSnapshot().revision + 1 }) },
     },
-    configForms: { get: (namespace) => observableStore(namespace === CASE.configForms.locale
-      ? { status: CASE.configForms.ready, value: { preference: localeStore.getSnapshot().active } } : { status: CASE.configForms.loading }) },
+    // Main's look is saved, so the page never waits for the strip's drawing (a 2 s timer): any timer is the entrance's.
+    configForms: { get: (namespace) => {
+      const loaded = { [CASE.configForms.locale]: { preference: localeStore.getSnapshot().active }, [NS]: stored('fishball', 'magenta') }
+      return observableStore(Object.hasOwn(loaded, namespace) ? { status: CASE.configForms.ready, value: loaded[namespace] } : { status: CASE.configForms.loading })
+    } },
     shortcuts: {
       catalog: observableStore({ entries: [] }),
       config: observableStore({ status: 'ready', value: { revision: 1, overrides: {} } }),
