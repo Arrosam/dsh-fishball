@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.project.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
+      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine, list,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
@@ -21,8 +21,9 @@ window.__ModuleLoader__.load({
         Object.freeze({ key: 'background', label: 'briefBackground', area: true }),
       ])
       const EMPTY_BRIEF = Object.freeze({ goal: '', criteria: '', background: '' })
-      /** The controls that start a Project here and go once it has started. */
-      const STARTERS = `${marked(HOOK.startBrief)},[${HOOK.action}="${BOARD.action.retryStart}"]`
+      /** The header's controls that go once their write is done: the brief form, Retry start, Archive and the unarchive form. */
+      const GOING = [marked(HOOK.startBrief), marked(HOOK.unarchiveInput),
+        ...[BOARD.action.retryStart, BOARD.action.archiveProject, BOARD.action.unarchiveProject].map((action) => `[${HOOK.action}="${action}"]`)].join()
 
       /** A failed handoff's code as shown: a plain code token only, so an error message or path in its place is never rendered. */
       const handoffCodeOf = (code) => {
@@ -79,12 +80,11 @@ window.__ModuleLoader__.load({
 
       /**
        * Whether the page's keyboard focus has no place of its own: on nothing, on the board's heading (BoardPane's fallback) or on a
-       * control that is about to go (`going`, a selector). Never while the page has no focus at all: it may be a frame of the main
-       * DSH, whose owner is typing outside it, and a focus call here would take the keyboard from there.
+       * control that is about to go (`going`, a selector). Never while the page has no focus at all (pageFocused).
        */
       const focusLost = (doc, going) => {
         const focused = doc?.activeElement
-        return doc?.hasFocus?.() !== false && (!focused || focused === doc.body || focused.classList?.contains(S.heading) === true || Boolean(going && focused.closest?.(going)))
+        return pageFocused(doc) && (!focused || focused === doc.body || focused.classList?.contains(S.heading) === true || Boolean(going && focused.closest?.(going)))
       }
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
       const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
@@ -256,11 +256,13 @@ window.__ModuleLoader__.load({
         // away from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
         const dropLookup = () => { if (lookup.current) { endLookup(); write.clear() } }
         React.useEffect(() => () => { lookup.current = undefined }, [])
-        // Focus returns to the Project title action once the editor/dialog has closed (archive/unarchive/rename).
+        /** A finished write takes its control away: the focus lost with it goes to the Project title, any other stays. */
+        const focusTitleIfLost = () => { if (focusLost(titleRef.current?.ownerDocument, GOING)) titleRef.current?.focus?.({ preventScroll: true }) }
+        // A lost focus returns to the Project title action once the editor/dialog has closed (archive/rename).
         React.useEffect(() => {
           if (editingName || archiveOpen || !pendingFocus.current) return
           pendingFocus.current = false
-          titleRef.current?.focus?.({ preventScroll: true })
+          focusTitleIfLost()
         }, [editingName, archiveOpen, project.archived, project.name, project.icon])
         React.useEffect(() => {
           if (!editingName) return
@@ -330,8 +332,6 @@ window.__ModuleLoader__.load({
           if (!canOpenProjectSession(backTo, defaultId)) { refuseEntry(backTo); return }
           void openSession(backTo)
         }
-        /** A finished start takes its control away (the brief form, a Retry start): the focus lost with it goes to the title. */
-        const focusTitleIfLost = () => { if (focusLost(titleRef.current?.ownerDocument, STARTERS)) titleRef.current?.focus?.({ preventScroll: true }) }
         const retryStart = async () => {
           await write.send(projectStartRequest(project.id, { retried: true, after: focusTitleIfLost }))
         }
@@ -360,7 +360,7 @@ window.__ModuleLoader__.load({
           const payload = { projectId: project.id, ...(trimmed === '' ? {} : { instruction }) }
           await write.send({
             path: BOARD.route.projectUnarchive, payload,
-            after: () => { pendingFocus.current = true; setInstruction(''); titleRef.current?.focus?.({ preventScroll: true }) },
+            after: () => { setInstruction(''); focusTitleIfLost() },
           })
         }
         const askDelete = () => { setMenuOpen(false); supersede(dropLookup); write.clear(); void deletion?.ask?.() }
