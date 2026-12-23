@@ -355,8 +355,11 @@ window.__ModuleLoader__.load({
       var: Object.freeze({ theme: '--fishball-theme', rowBg: '--fishball-row-bg', start: '--fishball-tree-start', line: '--fishball-tree-line' }),
       /** The rail badge's centre on the 24px seat, where the face is cut around the light's slot. */
       badgeCut: 'circle at 23px 2px,transparent 7.5px,#000 8px',
-      /** Narrow lists give up the time before the name (the 240px drawer), first on a folded row that shows what it hides. */
-      narrow: Object.freeze({ heldPx: 230, allPx: 200 }),
+      /**
+       * Narrow lists give up the time before the name (the 240px drawer): first on a folded row with the red or
+       * yellow light of what it hides (also in the default 280px sidebar), then on any that shows what it hides.
+       */
+      narrow: Object.freeze({ lightsPx: 260, heldPx: 230, allPx: 200 }),
     })
     /** The count of live page-copy substitutions (see mountLanguageSwaps). */
     const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
@@ -3470,6 +3473,7 @@ window.__ModuleLoader__.load({
         `${rail} .${C.face}{width:${TREE.railSeatPx}px;height:${TREE.railSeatPx}px}`,
         `.${C.seat}[${H.seatBadge}] .${C.face}{-webkit-mask:radial-gradient(${TREE.badgeCut});mask:radial-gradient(${TREE.badgeCut})}`,
         `${rail} .${C.row}[${H.currentInside}]:not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}`,
+        `@container (max-width:${TREE.narrow.lightsPx}px){.${C.heldLights}~[${H.time}]{display:none}}`,
         `@container (max-width:${TREE.narrow.heldPx}px){[${H.held}]~[${H.time}]{display:none}}`,
         `@container (max-width:${TREE.narrow.allPx}px){.${C.treeRow} [${H.time}]{display:none}}`,
         `@media ${SURFACE.reducedQuery}{.${C.twistie} svg{transition:none}}`,

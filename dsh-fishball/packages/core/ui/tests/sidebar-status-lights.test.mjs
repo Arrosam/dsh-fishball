@@ -806,11 +806,12 @@ caseTest('SSL-HIDE-DT-03', 'one session per card', 'a card lights one session\u2
 const LONG = 'A Project name long enough to be cut in every sidebar width there is'
 /** One folded parent per trailing part the marks may stand beside, with its hidden sessions' statuses. */
 const PLACE_ROWS = Object.freeze([['time', {}], ['spin', { k1: STATUS.running }], ['count', { k1: STATUS.unread }], ['both', { k1: STATUS.running, k2: STATUS.unread }]])
-async function placePage(c) {
-  const ps = forest(PLACE_ROWS.map(([k]) => node(k, { name: LONG }, [node(k + 'k1'), node(k + 'k2')])))
+async function placePage(c, width) {
+  const ps = forest([...PLACE_ROWS.map(([k]) => node(k, { name: LONG }, [node(k + 'k1'), node(k + 'k2')])), node('leaf', { name: LONG })])
   const p = await page(c, ps, { activity: quiet(ps), status: Object.fromEntries(PLACE_ROWS.flatMap(([k, st]) => Object.entries(st).map(([kid, one]) => [sid(k + kid), one]))) })
   if (!p) return null
   await fold(p, ...PLACE_ROWS.map(([k]) => k))
+  assert.ok(Math.abs(await p.call('setTreeWidth', width) - width) < 0.01, 'precondition: the list\u2019s width')
   return p
 }
 const placed = async (p) => { await p.tick(); return p.call('geometry', PLACE_ROWS.map(([k]) => pid(k))) }
@@ -823,8 +824,10 @@ const repeat = async (p, facts) => {
 const TRAILING = Object.freeze(['time', 'held', 'heldRun', 'heldCount'])
 const sameBox = (x, y) => (x === null || y === null ? x === y : ['x', 'y', 'w', 'h'].every((side) => Math.abs(x[side] - y[side]) <= PX.epsilon))
 
-caseTest('SSL-PLACE-ST-01', 'nothing moves', 'showing red, yellow or both on a folded row (beside the time alone, a spinner, a count, both) moves and resizes none of the time, the spinner and the count, whose markup stays the same; the marks stand left of all of them in one line, red first, inside the row; only the name gives up the room; without them everything is as it was', async (c) => {
-  const p = await placePage(c)
+/** A list wide enough for the marks and the time side by side (above 260px). */
+const ROOMY = 280
+caseTest('SSL-PLACE-ST-01', 'nothing moves', 'in a list with room for the time beside them (above 260px), showing red, yellow or both on a folded row (beside the time alone, a spinner, a count, both) moves and resizes none of the time, the spinner and the count, whose markup stays the same; the marks stand left of all of them in one line, red first, inside the row; only the name gives up the room; without them everything is as it was', async (c) => {
+  const p = await placePage(c, ROOMY)
   if (!p) return
   const before = await placed(p)
   const markup = async () => { const rows = await visible(p); return PLACE_ROWS.map(([k]) => [k, rows[pid(k)].held?.markup ?? null, rows[pid(k)].time]) }
@@ -853,31 +856,42 @@ caseTest('SSL-PLACE-ST-01', 'nothing moves', 'showing red, yellow or both on a f
   await noErrors(p)
 })
 
-/** Container width -> which rows still show their time, by the existing rule (230: not beside a spinner or count; 200: none). */
-const WIDTHS = Object.freeze([[231, (_held) => true], [230, (held) => !held], [201, (held) => !held], [200, (_held) => false]])
+/**
+ * List width -> whether a row still shows its time, by what stands beside it: a spinner or count (`held`), repeated
+ * marks (`marks`). At 260px it goes beside marks (the code review, 2026-12-23), at 230px beside a spinner or count, at
+ * 200px on every row (the existing rules).
+ */
+const WIDTHS = Object.freeze([
+  [261, () => true], [260, ({ marks }) => !marks], [231, ({ marks }) => !marks], [230, ({ held, marks }) => !held && !marks], [201, ({ held, marks }) => !held && !marks], [200, () => false],
+])
 for (const [width, shows] of WIDTHS) {
-  caseTest('SSL-PLACE-BVA-01', width + 'px', 'a list ' + width + 'px wide gives up times by the existing rule alone (at 230px on a row with a spinner or count, at 200px on every row), the same with the marks and without; the marks stay whole inside the row, overlapping nothing', async (c) => {
-    const p = await placePage(c)
+  caseTest('SSL-PLACE-BVA-01', width + 'px', 'a list ' + width + 'px wide: a row that repeats hidden lights gives up its time from 260px down (changed 2026-12-23, the code review: only beside a spinner or count, or at 200px); every other row by the existing rules, from 230px with a spinner or count, from 200px always, an own light changing nothing; the time stays in the name; the marks stay whole inside the row, overlapping nothing, and move nothing while the time stays', async (c) => {
+    const p = await placePage(c, width)
     if (!p) return
-    assert.ok(Math.abs(await p.call('setTreeWidth', width) - width) < 0.01, 'precondition: the width')
+    const held = (k) => k !== 'time'
     const times = (g) => PLACE_ROWS.map(([k]) => [k, (g[pid(k)].time?.w ?? 0) > 0])
-    const expected = PLACE_ROWS.map(([k]) => [k, shows(k !== 'time')])
     const before = await placed(p)
-    assert.deepEqual(times(before), expected, 'without marks')
+    assert.deepEqual(times(before), PLACE_ROWS.map(([k]) => [k, shows({ held: held(k), marks: false })]), 'without marks')
+    await p.failed({ [sid('leaf')]: true })
     for (const [what, facts] of REPEATS) {
       await repeat(p, facts)
       const now = await placed(p)
-      assert.deepEqual(times(now), expected, what)
+      assert.deepEqual(times(now), PLACE_ROWS.map(([k]) => [k, shows({ held: held(k), marks: true })]), what)
+      const leaf = (await p.call('geometry', [pid('leaf')]))[pid('leaf')]
+      assert.equal((leaf.time?.w ?? 0) > 0, shows({ held: false, marks: false }), what + ': a row with an own light only')
+      const rows = await visible(p)
       for (const [k] of PLACE_ROWS) {
-        const g = now[pid(k)]
+        const [was, g] = [before[pid(k)], now[pid(k)]]
         assert.equal(g.heldLights.length, facts.length, what + ', ' + k + ': marks')
-        for (const t of TRAILING) if ((before[pid(k)][t]?.w ?? 0) > 0) assert.ok(sameBox(before[pid(k)][t], g[t]), what + ', ' + k + ': the ' + t + ' moved')
+        assert.ok(timeIn(rows[pid(k)]) !== null && rows[pid(k)].label.startsWith(rowLabel(LONG, { time: timeIn(rows[pid(k)]) })), what + ', ' + k + ': the name says the time: ' + rows[pid(k)].label)
+        if ((was.time?.w ?? 0) > 0 === (g.time?.w ?? 0) > 0) for (const t of TRAILING) assert.ok((was[t]?.w ?? 0) === 0 ? (g[t]?.w ?? 0) === 0 : sameBox(was[t], g[t]), what + ', ' + k + ': the ' + t + ' moved')
         const line = [g.icon, ...g.heldLights, ...[g.heldRun, g.heldCount, g.time].filter((r) => (r?.w ?? 0) > 0)]
         for (let i = 1; i < line.length; i += 1) assert.ok(line[i - 1].right <= line[i].x + PX.epsilon, what + ', ' + k + ': part ' + i + ' overlaps the one before: ' + show(line))
         assert.ok(line.at(-1).right <= g.row.right + PX.epsilon, what + ', ' + k + ': inside the row')
         for (const m of g.heldLights) assert.ok(m.w >= PX.mark && m.h >= PX.mark, what + ', ' + k + ': the mark is whole: ' + show(m))
       }
     }
+    await noErrors(p)
   })
 }
 
