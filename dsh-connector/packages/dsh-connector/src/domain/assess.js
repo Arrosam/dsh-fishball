@@ -26,18 +26,20 @@ const CURL = shape('(?:(?:', [
   FLAGS + '[sSfLkigI]', '--(?:silent|show-error|fail|fail-with-body|location|insecure|include|head|get|compressed|http1\\.1|http2)',
   '(?:' + FLAGS + '[XoAemwTx] ?|--(?:request|output|user-agent|referer|max-time|connect-timeout|write-out|retry|upload-file|proxy|cacert)[ =])[^M ]+',
   '(?:' + FLAGS + 'H ?|--header[ =])[^M @][^M ]*M?', '(?:' + FLAGS + '[uUb] ?|--(?:user|proxy-user|cookie|oauth2-bearer)[ =])M',
-  '(?:' + FLAGS + '[dF] ?|--(?:data|data-raw|data-binary|data-urlencode|form|json)[ =])(?:[{[][^ ]*|[^ @<=]*(?:=(?![@<])[^ ]*)?)',
+  '(?:' + FLAGS + '[dF] ?|--(?:data|data-raw|data-binary|data-urlencode|form|json)[ =])(?=[^ ])(?:[{[][^ ]*|[^ @<=]*(?:=(?![@<])[^ ]*|=@[^M ]+)?)',
   '(?:' + FLAGS + 'x ?|--proxy[ =])https?://M@[^M ]+', '(?:--url[ =])?https?://(?:M@)?[^M ?]*(?:\\?[^ ]*)?', 'https://hooks\\.slack\\.com/services/M', '[^-M @{][^M ]*',
 ].join('|'), ')(?: |$))+')
-const POSTGRES = shape('(?:postgres(?:ql)?://M@)?[^M]*')
-const MYSQL = shape('(?:-[uhP] ?[^M -][^M ]* )*(?:(?:-pM|--password=M)(?: [^M]*)?|[^M]*)')
+// The rest of a call as plain words, but none of the options (a pattern) with which the program runs another or writes what it holds.
+const words = (...refused) => '(?:(?:(?!' + refused.join('|') + ')[^M ]+)(?: |$))*'
+const POSTGRES = shape('(?:postgres(?:ql)?://M@[^M ]+(?: |$))?', words('-\\w*[oL]', '--output', '--log-file'))
+const MYSQL = shape('(?:-[uhP] ?[^M -][^M ]* )*(?:(?:-pM|--password=M)(?: |$))?', words('--pager', '--tee'))
 const LOGIN = shape('login (?:(?:-u|--username)[ =][^M -][^M ]* )?(?:-p |--password[ =])M(?: [^M -][^M ]*)?')
 const NPM = shape('config set [^M -][^M ]*(?:[Tt]oken|[Pp]assword|[Aa]uth|[Kk]ey|[Ss]ecret)[ =]M')
 const SHAPES = Object.freeze({ __proto__: null, docker: LOGIN, podman: LOGIN, npm: NPM, pnpm: NPM, curl: CURL, psql: POSTGRES, pg_dump: POSTGRES, mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL,
   git: shape('(?:clone|fetch|pull|push|ls-remote|remote (?:add|set-url) [^M -][^M ]*)(?: --(?:depth[ =]\\d+|quiet|tags|force|prune))* https?://M@[^M ]+(?: [^M -][^M ]*)*'),
-  sshpass: shape('-p ?M (?:ssh|scp|sftp|rsync) [^M]+'),
+  sshpass: shape('-p ?M (?:ssh|scp|sftp|rsync) ', words('-\\w*[oeFS]', '--rs')),
   aws: shape('configure set [^M -][^M ]*(?:token|password|key|key_id|secret) M'),
-  'redis-cli': shape('(?:-[hp] [^M -][^M ]* )*(?:-a M(?: [^M]*)?|[^M]*)'), gh: shape('(?:api|auth|issue|pr|release|repo|run|workflow)(?: [^M]*)?') })
+  'redis-cli': shape('(?:-[hp] [^M -][^M ]* )*(?:-a M(?: |$))?', words('-a')), gh: shape('(?:api|auth|issue|pr|release|repo|run|workflow)(?: |$)', words('-\\w*[qt]', '--jq', '--template')) })
 const ESCALATION_TAKES = Object.freeze(['sandbox_permissions', 'justification'])
 const SHELL_TAKES = Object.freeze(['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', ...ESCALATION_TAKES])
 export const ASSESS = Object.freeze({
@@ -101,11 +103,11 @@ export const ASSESS = Object.freeze({
   looks: Object.freeze([/(?<![A-Za-z\d])(?<secret>(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|(?:npm|hf)_(?=[A-Za-z\d]{20}))(?=[\w.-]{0,80}\d)[\w.-]{12,})/dg,
     /(?<![A-Za-z\d])(?=[a-z\d]{0,99}[A-Z])(?=[A-Z\d]{0,99}[a-z])(?=[A-Za-z]{0,99}\d)(?<secret>[A-Za-z\d]{32,})/dg]),
   /** Options that take a credential although their name does not say so, by program (any with the word login: -p). A look-ahead: only written together. */
-  options: Object.freeze([[/^curl$/, /^(?:-[sSfLkvigjnN]*[uUb]|--(?:user|proxy-user|cookie)=?)/], [/^(?:mysql|mariadb)/, /^-p(?=.)/], [/^redis-cli$/, /^-a/], [/^(?:sshpass|mongo\w+|twine|login)$/, /^-p/],
+  options: Object.freeze([[/^curl$/, /^(?:-[sSfLkvigjnN]*[uUb]|--(?:user|proxy-user|cookie)(?:=|$))/], [/^(?:mysql|mariadb)/, /^-p(?=.)/], [/^redis-cli$/, /^-a/], [/^(?:sshpass|mongo\w+|twine|login)$/, /^-p/],
     [/^(?:un)?zip$|^sqlcmd$/, /^-P/], [/^7z/, /^-p(?=.)/], [/^ldapsearch$/, /^-w/], [/^security$/, /^-[wp]/], [/^openssl$/, /^pass:(?=.)/]]),
   cookieOption: /b$|cookie=?$/,
   /** The programs that read a credential from an assignment before them; `runs`: what makes their own text run a program. */
-  env: Object.freeze(['curl', 'psql', 'pg_dump', 'mysql', 'mysqldump', 'mysqladmin', 'mariadb', 'redis-cli', 'gh']), runs: /^(?:psql|mysql|mariadb)$/, escapes: /\\(?!\n)|\bsystem\b/,
+  env: Object.freeze(['curl', 'psql', 'pg_dump', 'mysql', 'mysqldump', 'mysqladmin', 'mariadb', 'redis-cli', 'gh']), runs: /^(?:psql|mysql|mariadb)$/, escapes: /\\(?!\n)|\bsystem\b/i,
   /** Programs that may stand beside such a one: they never run what they read, so nothing left behind can run. */
   besides: Object.freeze(['cd', 'mkdir', 'jq', 'tee', 'true', 'cat', 'ls', 'head', 'tail', 'wc', 'grep', 'echo', 'pwd', 'uniq', 'date', 'sleep']),
   /** What else may be set for it: anything more (PATH, BASH_ENV, PAGER) could change what runs. */
@@ -349,7 +351,7 @@ const CLOSES = Object.freeze({ '"': /(?<=(?:^|[^\\])(?:\\\\){0,50})"/g, "'": /'/
 const inHeader = (text, index) => /(?:-[a-zA-Z]*H|--header)[ =]?$/.test(text.slice(Math.max(0, index - 12), index))
 /** Whether a name joined so to a value names a credential in `kind` of text, rather than being prose, an expression or a type. */
 function joins(text, { index, groups: { open = '', name, close, sep, quote } }, kind) {
-  if (!/[:=]/.test(sep)) return quote === undefined && text[index + open.length + name.length + sep.length] === '-' ? false : name.startsWith('-') || /\bconfig(?:ure)?(?:[ \t]+(?:set|--\w+))*[ \t]+\S*$/.test(text.slice(Math.max(0, index - 80), index))
+  if (!/[:=]/.test(sep)) return quote === undefined && text[index + open.length + name.length + sep.length] === '-' ? false : name.startsWith('-') || /\bconfig(?:ure)?(?:[ \t]+(?:set|--\w+(?:[ =]\w+)?))*[ \t]+\S*$/.test(text.slice(Math.max(0, index - 80), index))
   if (kind === TEXT.program) return quote !== undefined
   if (!sep.includes(':')) return kind === TEXT.data || sep === '='
   if (close !== undefined) return true
@@ -389,7 +391,7 @@ function credentialsOf(text, kind, words = []) {
     let end = quote !== undefined ? next(CLOSES[quote], text, start) : text[start] === '[' ? next(/\]/g, text, start) : around === text.length ? next(VALUE_END[kind], text, start) : inHeader(text, match.index) ? around : Math.min(around, next(FORM_END, text, start))
     // The shell joins what stands together: a value goes on behind a quote or a backslash, to the end of its word.
     if (kind === TEXT.command && close === undefined && (text[end - 1] === '\\' || /^["'][^\s;&|<>(),]/.test(text.slice(end, end + 2)))) end = holding(words, { start, end: start })?.end ?? end
-    spans.push({ start, end, free: /^(?:authorization|cookie)$/i.test(name) })
+    spans.push({ start, end, free: /^(?:authorization|cookie)$/i.test(name) && inHeader(text, match.index) })
     named.lastIndex = Math.max(end, after)
   }
   return spans
