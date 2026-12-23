@@ -23,7 +23,7 @@ import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completio
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, reminderJudged, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
-import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
+import { retiredNoticeCurrent, retiredNoticeText, tellRetirementAgain } from './watch/retirement.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -780,8 +780,7 @@ function settleFact(doc, record, outcome, at) {
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
     if (outcome !== FACT.admitted && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
-    // Nobody read it (a stopped or failed turn, a move, a close that began): told again unless it is over by now.
-    if (ref.retiredArmId !== undefined && outcome !== FACT.admitted && retiredNoticeCurrent(next, ref)) next = redeliver(next, record)
+    if (ref.retiredArmId !== undefined && outcome !== FACT.admitted) next = tellRetirementAgain(next, record)
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, outcome === FACT.admitted)
@@ -907,9 +906,9 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       }
       // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
       // after a later move/deletion sink: it follows the task to its current owning Project (Default resolves to
-      // main at call time).
+      // main at call time). So does a retirement notice whose move was committed just before a restart.
       let effective = item
-      if (item.recipient === FACT_RECIPIENT.project && terminalProjectFact(item) && item.taskIds?.length) {
+      if (item.recipient === FACT_RECIPIENT.project && (terminalProjectFact(item) || item.retiredArmId !== undefined) && item.taskIds?.length) {
         const task = doc.tasks.find((candidate) => candidate.id === item.taskIds[0])
         if (task !== undefined && task.project_id !== item.projectId) effective = { ...item, projectId: task.project_id }
       }

@@ -15,6 +15,8 @@ function waiting(card, waiters) {
 
 export const SCRIPT_WATCH = Object.freeze({
   kind: 'poll',
+  /** The telling of the owner's words on reopening such a card (retirement.js tellingOf). */
+  reopened: 'reopened',
   notice: (taskId, key) => ['watch-retired', taskId, key].join(':'),
   backup: (at) => `${STORE.domain}.pre-script-watch-${new Date(at).toISOString().replace(/[-:.]/g, '')}.json.bak`,
   activity: (count, backup) => `script watches were removed (${count} saved definition${count === 1 ? '' : 's'}); the board before that is kept in ${backup}, scripts included: delete it by hand once it is not needed`,
