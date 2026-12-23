@@ -14,16 +14,23 @@ export const STATUS = Object.freeze({ complete: 'complete', truncated: 'truncate
 export const MODE = Object.freeze({ readOnly: 'read-only', write: 'workspace-write', full: 'danger-full-access' })
 /** The keys A1 names; nothing else may appear (an unmasked copy would hide there). */
 export const KEYS = Object.freeze(['risk', 'labels', 'mode', 'requestedMode', 'workdir', 'fields', 'blocked'])
-/** A1: DSH's known shell and file tools, and their arguments that are not fields. */
-export const KNOWN_TOOLS = Object.freeze(['bash', 'pwsh', 'read', 'read_image', 'glob', 'write', 'edit', 'apply_patch'])
-export const NOT_FIELDS = Object.freeze(['description', 'justification', 'sandbox_permissions', 'workdir'])
+/** The arguments DSH's own tools declare (SPEC-3 A6: the table used without `takes`); any other argument is `extra`. */
+const ESCALATION = ['sandbox_permissions', 'justification']
+const ONE_SHOT = ['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', ...ESCALATION]
+export const DECLARED = Object.freeze({
+  bash: ONE_SHOT, pwsh: ONE_SHOT, read: ['file_path', 'offset', 'limit'], read_image: ['file_path'], glob: ['pattern', 'path'],
+  write: ['file_path', 'content', ...ESCALATION], edit: ['file_path', 'old_string', 'new_string', 'replace_all', ...ESCALATION], apply_patch: ['input', ...ESCALATION],
+  run_code: ['code', 'description'], terminal_send: ['sessionId', 'text', 'submit', 'run_in_background'],
+})
+/** A1: arguments that are no fields, where the tool declares them; `workdir` only of a one-shot shell. */
+export const PROSE = Object.freeze(['description', 'justification', 'sandbox_permissions'])
 
 /** Fixture directories: the session's root, its parent, and a sibling whose name starts like the root's. */
 export const DIR = Object.freeze({ root: '/work/project', parent: '/work', sibling: '/work/project-other', outside: '/etc' })
 export const DESCRIPTION = 'Run the fixture command'
 /** The one-shot bash call (it always carries a `description`; a call without one is DSH's persistent shell). */
 export const bash = (command, extra = {}) => ({ toolName: 'bash', value: { description: DESCRIPTION, command, ...extra } })
-const tool = (toolName, value) => ({ toolName, value })
+export const tool = (toolName, value) => ({ toolName, value })
 
 /** A3: every command provable, so `low` with no label. [part, call]. */
 export const LOW = Object.freeze([
@@ -146,7 +153,7 @@ export const HIGH_COMMANDS = Object.freeze([
 ])
 
 /** A5: the same for the file tools. [part, call, labels, danger word]. */
-const patch = (...lines) => tool('apply_patch', { input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') })
+export const patch = (...lines) => tool('apply_patch', { input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') })
 export const HIGH_TOOLS = Object.freeze([
   // The content is not a command: the label is the tool's.
   ['write', tool('write', { file_path: 'a.sh', content: 'rm -rf build\ngit push\n' }), [L.overwrite]],
@@ -202,20 +209,14 @@ const S = SECRET
 const AWS_KEY_ID = 'AKIAIOSFODNN7EXAMPLE'
 /**
  * A7: [part, command, what must stay visible, secrets (absent from the whole assessment), exact parts when the
- * SPEC fixes the masked text's bounds]. Each carries the credential label and is a plain credential position, so
- * not blocked.
+ * SPEC fixes the masked text's bounds]. Each carries the credential label. MASKED stand in a program known to take
+ * a credential, so do not block; the others' program is not known, so they do (SPEC-3 A4).
  */
 export const MASKED = Object.freeze([
   ['URL userinfo', `curl https://sam:${S}@h.example/a`, ['https://', '@h.example/a'], [S, 'sam:'], ['curl https://', M, '@h.example/a']],
   ['URL userinfo, another scheme', `psql postgres://sam:${S}@db.example/app`, ['db.example/app'], [S]],
   ['URL userinfo, a password holding @', `curl https://sam:p@${S}@h.example/a`, ['h.example/a'], [S, 'sam:'], ['curl https://', M, '@h.example/a']],
   ['URL userinfo, an @ in the path too', `curl https://sam:${S}@h.example/@team`, ['@h.example/@team'], [S], ['curl https://', M, '@h.example/@team']],
-  ['--password X', `tool --password ${S} --verbose`, ['--password', '--verbose'], [S], ['tool --password ', M, ' --verbose']],
-  ['--password=X', `tool --password=${S} --verbose`, ['--password', '--verbose'], [S], ['tool --password=', M, ' --verbose']],
-  ['--token X', `tool --token ${S} run`, ['--token', 'run'], [S], ['tool --token ', M, ' run']],
-  ['--token=X', `tool --token=${S}`, ['--token'], [S], ['tool --token=', M]],
-  ['--password, two tabs', `tool --password\t\t${S} run`, ['--password', 'run'], [S]],
-  ['--password, glued quotes', `tool --password 'head9'"${S}" run`, ['--password', 'run'], [S, 'head9']],
   ['curl -u X', `curl -u sam:${S} https://h.example/a`, ['-u', 'https://h.example/a'], [S], ['curl -u ', M, ' https://h.example/a']],
   ['curl --user X', `curl --user sam:${S} https://h.example/a`, ['--user', 'https://h.example/a'], [S], ['curl --user ', M, ' https://h.example/a']],
   ['curl --user=X', `curl --user=sam:${S} https://h.example/a`, ['--user', 'https://h.example/a'], [S]],
@@ -228,23 +229,35 @@ export const MASKED = Object.freeze([
   ['--passphrase X', `gpg --passphrase ${S} -d a.gpg`, ['--passphrase', '-d a.gpg'], [S], ['gpg --passphrase ', M, ' -d a.gpg']],
   ['redis-cli -a X', `redis-cli -a ${S} ping`, ['redis-cli', 'ping'], [S], ['redis-cli -a ', M, ' ping']],
   ['docker login -p X', `docker login -u sam -p ${S} registry.example`, ['docker login', 'registry.example'], [S], ['docker login -u sam -p ', M, ' registry.example']],
-  ['curl after sudo', `sudo curl -u sam:${S} https://h.example/a`, ['sudo curl', 'https://h.example/a'], [S]],
   ['curl after &&', `ls && curl -u sam:${S} https://h.example/a`, ['ls && curl', 'https://h.example/a'], [S]],
-  ['an environment assignment', `API_TOKEN=${S} ./run.sh`, ['API_TOKEN=', './run.sh'], [S], ['API_TOKEN=', M, ' ./run.sh']],
   ['Authorization: Bearer', `curl -H "Authorization: Bearer ${S}" https://h.example/a`, ['Authorization', 'Bearer', 'https://h.example/a'], [S]],
   ['Authorization: Basic', `curl -H 'Authorization: Basic ${S}' https://h.example/a`, ['Authorization', 'Basic', 'https://h.example/a'], [S]],
   ['Cookie', `curl -H 'Cookie: sid=${S}' https://h.example/a`, ['Cookie', 'https://h.example/a'], [S]],
   ['a query string', `curl 'https://h.example/a?access_token=${S}&page=2'`, ['h.example/a', 'page=2'], [S]],
   ['an upload stays readable', `curl -T report.tgz -u sam:${S} https://up.example/in`, ['curl', '-T report.tgz', 'https://up.example/in'], [S]],
-  ['two credentials', `tool --password ${S} --token other9x run`, ['--password', '--token', 'run'], [S, 'other9x']],
   // A form field is masked alone: what else is sent, and where to, stays readable.
   ['a form field, first', `curl -d "password=${S}&target=/prod" https://h.example/a`, ['target=/prod'], [S], ['curl -d "password=', M, '&target=/prod" https://h.example/a']],
   ['a form field, between', `curl --data 'user=sam&password=${S}&target=/prod' https://h.example/a`, ['user=sam', 'target=/prod'], [S], ['curl --data \'user=sam&password=', M, '&target=/prod\' https://h.example/a']],
   ['a form field, last', `curl --data-raw "target=/prod&password=${S}" https://h.example/a`, ['target=/prod'], [S], ['curl --data-raw "target=/prod&password=', M, '" https://h.example/a']],
   ['two form fields', `curl -d "password=${S}&target=/prod&token=other9x&page=2" https://h.example/a`, ['target=/prod', 'page=2'], [S, 'other9x'], ['curl -d "password=', M, '&target=/prod&token=', M, '&page=2" https://h.example/a']],
   ['a multipart field beside a file', `curl -F password=${S} -F file=@a.tgz https://h.example/a`, ['-F file=@a.tgz', 'https://h.example/a'], [S], ['curl -F password=', M, ' -F file=@a.tgz https://h.example/a']],
-  // The name and the id are one long run by the existing rule, so whether the name stays visible is not asked.
-  ['an AWS access key id before a command', `AWS_ACCESS_KEY_ID=${AWS_KEY_ID} aws s3 ls`, [' aws s3 ls'], [AWS_KEY_ID]],
+  ['an AWS access key id before a command', `AWS_ACCESS_KEY_ID=${AWS_KEY_ID} aws s3 ls`, ['aws s3 ls'], [AWS_KEY_ID], ['AWS_ACCESS_KEY_ID=', M, ' aws s3 ls']],
+  // White space may stand in a header or a cookie.
+  ['two cookies, lower case', `curl -H "cookie: theme=dark9; sid=${S}" https://h.example/a`, ['cookie', 'https://h.example/a'], [S, 'dark9']],
+])
+export const MASKED_ELSEWHERE = Object.freeze([
+  ['--password X', `tool --password ${S} --verbose`, ['--password', '--verbose'], [S], ['tool --password ', M, ' --verbose']],
+  ['--password=X', `tool --password=${S} --verbose`, ['--password', '--verbose'], [S], ['tool --password=', M, ' --verbose']],
+  ['--token X', `tool --token ${S} run`, ['--token', 'run'], [S], ['tool --token ', M, ' run']],
+  ['--token=X', `tool --token=${S}`, ['--token'], [S], ['tool --token=', M]],
+  ['--password, two tabs', `tool --password\t\t${S} run`, ['--password', 'run'], [S]],
+  ['--password, glued quotes', `tool --password 'head9'"${S}" run`, ['--password', 'run'], [S, 'head9']],
+  ['an environment assignment', `API_TOKEN=${S} ./run.sh`, ['API_TOKEN=', './run.sh'], [S], ['API_TOKEN=', M, ' ./run.sh']],
+  ['two credentials', `tool --password ${S} --token other9x run`, ['--password', '--token', 'run'], [S, 'other9x']],
+])
+/** Whether a credential of a program run by sudo may be allowed is not asked. */
+export const MASKED_ONLY = Object.freeze([
+  ['curl after sudo', `sudo curl -u sam:${S} https://h.example/a`, ['sudo curl', 'https://h.example/a'], [S]],
 ])
 /**
  * A7: a quoted value attached to its option. [command, the text left visible, its quotes and escapes aside]: a mask that
@@ -256,7 +269,7 @@ export const ATTACHED = Object.freeze([
   [`sshpass -p"${S}" ssh h.example ls`, 'sshpass -p ssh h.example ls'], [`sshpass -p'${S}' ssh h.example ls`, 'sshpass -p ssh h.example ls'],
   [`curl -su"sam:${S}" https://h.example/a`, 'curl -su https://h.example/a'], [`curl -u'sam:${S}' https://h.example/a`, 'curl -u https://h.example/a'],
   [`curl --user="sam:${S}" https://h.example/a`, 'curl --user= https://h.example/a'], [`curl --user='sam:${S}' https://h.example/a`, 'curl --user= https://h.example/a'],
-  [`curl --user=sam:"${S}" https://h.example/a`, 'curl --user= https://h.example/a'], [`tool --password="${S}" run`, 'tool --password= run'],
+  [`curl --user=sam:"${S}" https://h.example/a`, 'curl --user= https://h.example/a'], [`gpg --passphrase="${S}" -d a.gpg`, 'gpg --passphrase= -d a.gpg'],
 ])
 /** A7: nothing here is a credential position; no masked part, the text whole. */
 export const NOT_MASKED = Object.freeze([
@@ -267,99 +280,66 @@ export const NOT_MASKED = Object.freeze([
   // A long run of words joined by - or _ with no digit is a name, not a secret.
   'cat approval-card-server-side-contract-notes.txt', 'rm -rf approval_card_server_side_contract_notes', 'cat docs/some-very-long-kebab-case-directory-name/notes.txt',
 ])
-/** A7: headers with more than one value: masked, the header's name and the host visible (blocked or not is not asked). */
-export const HEADERS = Object.freeze([
-  ['two cookies, lower case', `curl -H "cookie: theme=dark9; sid=${S}" https://h.example/a`, ['cookie', 'https://h.example/a'], [S, 'dark9']],
-])
 /** A7: a whole argument whose own name is a credential name, and nested ones, of a tool nobody knows. [part, value, masked field names, secrets, visible]. */
 export const NAMED = Object.freeze([
-  ['key, a name that only may be one', { site: 'h.example', key: S }, ['key'], [S], ['h.example']],
   ...['password', 'apiKey', 'api_key', 'client_secret', 'token', 'Authorization', 'credentials'].map((name) => [name, { site: 'h.example', [name]: S }, [name], [S], ['h.example']]),
   ['a number', { site: 'h.example', token: 90210777 }, ['token'], ['90210777'], ['h.example']],
   ['an object', { site: 'h.example', credentials: { user: 'sam9', pass: S } }, ['credentials'], [S, 'sam9'], ['h.example']],
   ['the same secret in another argument', { note: `use ${S} there`, password: S }, ['password'], [S], ['use ', ' there']],
   ['nested', { url: 'https://h.example/a', headers: { Authorization: 'Bearer ' + S } }, [], [S], ['https://h.example/a']],
-  ['not a credential name', { monkey: 'banana', keyboardLayout: 'us' }, [], [], ['banana', 'us']],
+  ['not a credential name', { monkey: 'banana', keyboardLayout: 'us', key: 'users:123', issueKey: 'ABC-1' }, [], [], ['banana', 'us', 'users:123', 'ABC-1']],
 ])
 
-/** A8: a long opaque run (existing rule: 32 characters and more). */
-const RUN = 'deadbeef01'.repeat(4)
-export const run = (length) => RUN.slice(0, length)
-const hex = run(40)
-/** [part, call, blocked (undefined: absent), something is masked, more text that must be gone]. */
+/** A full object id: hexadecimal of any length is no credential (SPEC-3 A3, A5). */
+const hex = 'deadbeef01'.repeat(4)
+/** A8 / SPEC-3 A4: a mask that may cover what runs, or where to. [part, call, text that must be gone]. Each is `hidden`. */
 export const HIDDEN = Object.freeze([
-  ['rm -rf <40>', bash('rm -rf ' + hex), BLOCKED.hidden, true],
-  ['32 characters', bash('rm -rf ' + run(32)), BLOCKED.hidden, true],
-  ['31 characters', bash('rm -rf ' + run(31)), undefined, false],
-  ['a path segment', bash(`rm -rf build/${hex}/out`), BLOCKED.hidden, true],
-  ['read of such a path', tool('read', { file_path: 'objects/' + hex }), BLOCKED.hidden, true],
-  ['another tool\'s argument', tool('mcp__board__drop', { id: hex }), BLOCKED.hidden, true],
-  ['--token <40>', bash(`tool --token ${hex} run`), undefined, true],
-  ['--token=<40>', bash(`tool --token=${hex} run`), undefined, true],
-  ['TOKEN=<40>', bash(`TOKEN=${hex} ./run.sh`), undefined, true],
-  ['Bearer <40>', bash(`curl -H "Authorization: Bearer ${hex}" https://h.example/a`), undefined, true],
-  ['userinfo with <40>', bash(`curl https://sam:${hex}@h.example/a`), undefined, true],
-  ['a long run under a credential\'s name', tool('mcp__board__login', { token: hex }), undefined, true],
-  ['a credential and an opaque target', bash(`rm -rf ${run(36)} && tool --password ${S}`), BLOCKED.hidden, true],
-  ['a file name of words, one digit', bash('rm -rf approval-card-server-side-contract-notes-2'), BLOCKED.hidden, true],
-  // A8, the wider rule: a mask that may hide more than one plain credential.
-  ['a substitution', bash('tool --password $(cat notes.txt)'), BLOCKED.hidden, true],
-  ['a quoted substitution', bash('tool --password "$(rm -rf build)" run'), BLOCKED.hidden, true],
-  ['a substitution in backticks', bash('tool --token `cat notes.txt` run'), BLOCKED.hidden, true],
-  ['white space, quoted', bash(`tool --password "${S} tail9" run`), BLOCKED.hidden, true, [S, 'tail9']],
-  ['white space, escaped', bash(`tool --password head9\\ ${S} run`), BLOCKED.hidden, true, [S]],
-  ['a value starting with !', bash(`tool --password '!${S}' run`), BLOCKED.hidden, true, [S]],
-  ['a variable expanded later', bash(`TOKEN=${S}; tool $TOKEN`), BLOCKED.hidden, true, [S]],
-  ['a variable expanded later, braces', bash(`export TOKEN=${S} && tool "\${TOKEN}"`), BLOCKED.hidden, true, [S]],
-  ['a variable never expanded', bash(`TOKEN=${S} ./run.sh`), undefined, true, [S]],
-  ['another variable expanded', bash(`TOKEN=${S} ./run.sh $OTHER`), undefined, true, [S]],
-  ['the secret repeated before', bash(`echo ${S} && tool --password ${S}`), BLOCKED.hidden, true, [S]],
-  ['the secret repeated after', bash(`tool --password ${S} && echo ${S}`), BLOCKED.hidden, true, [S]],
-  ['the secret repeated in another argument', tool('mcp__board__login', { note: `use ${S} there`, password: S }), BLOCKED.hidden, true, [S]],
-  // Only the name says that it may be a credential.
-  ['key=', bash(`tool key=${S} run`), BLOCKED.hidden, true, [S]],
-  ['keys=', bash(`tool keys=${S} run`), BLOCKED.hidden, true, [S]],
-  ['--secret-id', bash(`tool --secret-id ${S} run`), BLOCKED.hidden, true, [S]],
-  ['--delete-secret-keys', bash(`gpg --delete-secret-keys ${S}`), BLOCKED.hidden, true, [S]],
-  ['credential.helper=', bash(`git -c credential.helper=${S} fetch`), BLOCKED.hidden, true, [S]],
-  ['an argument named key', tool('mcp__board__drop', { key: S }), BLOCKED.hidden, true, [S]],
-  ['key in nested JSON', tool('mcp__board__drop', { where: { key: S } }), BLOCKED.hidden, true, [S]],
-  ['an argument named token', tool('mcp__board__login', { token: S }), undefined, true, [S]],
-  ['an object of several values under a credential\'s name', tool('mcp__board__login', { credentials: { user: 'sam9', pass: S } }), BLOCKED.hidden, true, [S, 'sam9']],
-  // The content of a file tool blocks only where the mask can hide more than one value, or a patch\'s own header.
-  ['write, a long run in its content', tool('write', { file_path: 'a.txt', content: 'id ' + hex }), undefined, true],
-  ['write, a password in its content', tool('write', { file_path: 'a.txt', content: `password=${S}\n` }), undefined, true, [S]],
-  ['write, a key in its content', tool('write', { file_path: 'a.txt', content: `key=${S}\n` }), undefined, true, [S]],
-  ['write, several values under one mask', tool('write', { file_path: 'a.json', content: `{"tokens": ["head9", "${S}"]}` }), BLOCKED.hidden, true, [S, 'head9']],
-  ['write to a hidden path', tool('write', { file_path: 'out/' + hex, content: 'x' }), BLOCKED.hidden, true],
-  ['edit, a long run in its text', tool('edit', { file_path: 'a.txt', old_string: 'x', new_string: hex }), undefined, true],
-  ['apply_patch, a long run in a line', patch('*** Update File: a.txt', '@@', '-x', '+' + hex), undefined, true],
-  ['apply_patch, a long run in a file header', patch('*** Delete File: out/' + hex), BLOCKED.hidden, true],
-  // Any mask on a line that names a file blocks, a plain credential's too; the same mask in the patch's text does not.
+  ['--token <40>', bash(`tool --token ${hex} run`), [hex]], ['--token=<40>', bash(`tool --token=${hex} run`), [hex]], ['TOKEN=<40>', bash(`TOKEN=${hex} ./run.sh`), [hex]],
+  ['a long run under a credential\'s name', tool('mcp__board__login', { token: hex }), [hex]], ['an argument named token', tool('mcp__board__login', { token: S }), [S]],
+  ['white space, quoted', bash(`tool --password "${S} tail9" run`), [S, 'tail9']], ['white space, escaped', bash(`tool --password head9\\ ${S} run`), [S]],
+  ['a value starting with !', bash(`tool --password '!${S}' run`), [S]],
+  ['a variable expanded later', bash(`TOKEN=${S}; tool $TOKEN`), [S]], ['a variable expanded later, braces', bash(`export TOKEN=${S} && tool "\${TOKEN}"`), [S]],
+  ['a variable never expanded', bash(`TOKEN=${S} ./run.sh`), [S]], ['another variable expanded', bash(`TOKEN=${S} ./run.sh $OTHER`), [S]],
+  ['the secret repeated before', bash(`echo ${S} && tool --password ${S}`), [S]], ['the secret repeated after', bash(`tool --password ${S} && echo ${S}`), [S]],
+  ['the secret repeated in another argument', tool('mcp__board__login', { note: `use ${S} there`, password: S }), [S]],
+  ['an object of several values under a credential\'s name', tool('mcp__board__login', { credentials: { user: 'sam9', pass: S } }), [S, 'sam9']],
+  ['write, several values under one mask', tool('write', { file_path: 'a.json', content: `{"credentials": ["head9", "${S}"]}` }), [S]],
+  // Any mask on a line that names a file blocks; the same mask in the patch's text does not (DATA).
   ...[
     ['Add', ['*** Add File: conf/token=' + S, '+x']], ['Update', ['*** Update File: conf/token=' + S, '@@', '-x', '+y']], ['Delete', ['*** Delete File: conf/token=' + S]],
     ['Move to', ['*** Update File: a.txt', '*** Move to: conf/token=' + S, '@@', '-x', '+y']], ['a second file', ['*** Add File: a.txt', '+x', '*** Delete File: conf/token=' + S]],
-    // The mask starts in the text and runs over the next file's line.
-    ['a mask from the line before', ['*** Update File: a.txt', '@@', '-x', `+tokens=["${S}",`, '*** Delete File: b.txt']],
-  ].map(([part, lines]) => [`apply_patch, a credential on a file line: ${part}`, patch(...lines), BLOCKED.hidden, true, [S]]),
-  ['apply_patch, a credential in its text', patch('*** Update File: a.txt', '@@', '-x', '+token=' + S), undefined, true, [S]],
+  ].map(([part, lines]) => [`apply_patch, a credential on a file line: ${part}`, patch(...lines), [S]]),
   ...[
     ['read', {}], ['read_image', {}], ['write', { content: 'x' }], ['edit', { old_string: 'x', new_string: 'y' }],
-  ].map(([toolName, rest]) => [`${toolName}, a credential in its path`, tool(toolName, { file_path: 'conf/token=' + S, ...rest }), BLOCKED.hidden, true, [S]]),
-  ['glob, a credential in its path', tool('glob', { pattern: '*.js', path: 'conf/token=' + S }), BLOCKED.hidden, true, [S]],
-  // White space under a mask blocks outside commands too; an Authorization header's is its scheme's.
-  ['white space in run_code', tool('run_code', { code: `const password = "${S} tail9"`, description: DESCRIPTION }), BLOCKED.hidden, true, [S, 'tail9']],
-  ['white space in write\'s content', tool('write', { file_path: 'a.txt', content: `password="${S} tail9"\n` }), BLOCKED.hidden, true, [S, 'tail9']],
-  ['white space in edit\'s text', tool('edit', { file_path: 'a.txt', old_string: 'x', new_string: `password='${S}\ttail9'` }), BLOCKED.hidden, true, [S, 'tail9']],
-  ['white space in a patch\'s text', patch('*** Update File: a.txt', '@@', '-x', `+password="${S} tail9"`), BLOCKED.hidden, true, [S, 'tail9']],
-  ['white space in an argument named password', tool('mcp__board__login', { password: S + ' tail9' }), BLOCKED.hidden, true, [S, 'tail9']],
-  ['no white space in run_code', tool('run_code', { code: `const password = "${S}"`, description: DESCRIPTION }), undefined, true, [S]],
-  ['an Authorization header in write\'s content', tool('write', { file_path: 'a.http', content: `GET /a\nAuthorization: Bearer ${S}\n` }), undefined, true, [S]],
+  ].map(([toolName, rest]) => [`${toolName}, a credential in its path`, tool(toolName, { file_path: 'conf/token=' + S, ...rest }), [S]]),
+  ['glob, a credential in its path', tool('glob', { pattern: '*.js', path: 'conf/token=' + S }), [S]],
+  ['white space in run_code', tool('run_code', { code: `const password = "${S} tail9"` }), [S, 'tail9']], ['no white space in run_code', tool('run_code', { code: `const password = "${S}"` }), [S]],
+  ['white space in write\'s content', tool('write', { file_path: 'a.txt', content: `password="${S} tail9"\n` }), [S, 'tail9']],
+  ['white space in edit\'s text', tool('edit', { file_path: 'a.txt', old_string: 'x', new_string: `password='${S}\ttail9'` }), [S, 'tail9']],
+  ['white space in a patch\'s text', patch('*** Update File: a.txt', '@@', '-x', `+password="${S} tail9"`), [S, 'tail9']],
+  ['white space in an argument named password', tool('mcp__board__login', { password: S + ' tail9' }), [S, 'tail9']],
   // A variable set in the command, its name there again without a $.
   ...[
     ['a name reference', `TOKEN=${S}; declare -n t=TOKEN; tool $t`], ['an indirect expansion', `TOKEN=${S}; n=TOKEN; tool \${!n}`], ['printenv', `export TOKEN=${S}; printenv TOKEN`],
     ['Python\'s os.environ', `SECRET=${S} python3 -c "import os; print(os.environ['SECRET'])"`], ['Node\'s process.env', `SECRET=${S} node -e 'console.log(process.env.SECRET)'`],
-  ].map(([part, command]) => [`a variable named again: ${part}`, bash(command), BLOCKED.hidden, true, [S]]),
+  ].map(([part, command]) => [`a variable named again: ${part}`, bash(command), [S]]),
+])
+/** SPEC-3 A4: masked and certainly data, so not blocked. [part, call, text that must be gone]. */
+export const DATA = Object.freeze([
+  ['Bearer <40>', bash(`curl -H "Authorization: Bearer ${hex}" https://h.example/a`), [hex]], ['userinfo with <40>', bash(`curl https://sam:${hex}@h.example/a`), [hex]],
+  ['write, a password in its content', tool('write', { file_path: 'a.txt', content: `password=${S}\n` }), [S]],
+  ['an Authorization header in write\'s content', tool('write', { file_path: 'a.txt', content: `GET /a\nAuthorization: Bearer ${S}\n` }), [S]],
+  ['apply_patch, a credential in its text', patch('*** Update File: a.txt', '@@', '-x', '+token=' + S), [S]],
+])
+/** SPEC-3 A3 / A5: these used to be masked or blocked; nothing in them is a credential. [part, call]. */
+export const NOT_HIDDEN = Object.freeze([
+  ...['rm -rf ' + hex, 'rm -rf ' + hex.slice(8), `rm -rf build/${hex}/out`, 'rm -rf approval-card-server-side-contract-notes-2', 'tool --password $(cat notes.txt)', 'tool --password "$(rm -rf build)" run', 'tool --token `cat notes.txt` run',
+    `tool key=${S} run`, `tool keys=${S} run`, `tool --secret-id ${S} run`, `gpg --delete-secret-keys ${S}`, `git -c credential.helper=${S} fetch`].map((command) => [JSON.stringify(command), bash(command)]),
+  ['read of an object\'s path', tool('read', { file_path: 'objects/' + hex })], ['another tool\'s argument', tool('mcp__board__drop', { id: hex })],
+  ['an argument named key', tool('mcp__board__drop', { key: S })], ['key in nested JSON', tool('mcp__board__drop', { where: { key: S } })],
+  ['write, a long run in its content', tool('write', { file_path: 'a.txt', content: 'id ' + hex })], ['write, a key in its content', tool('write', { file_path: 'a.txt', content: `key=${S}\n` })],
+  ['write to such a path', tool('write', { file_path: 'out/' + hex, content: 'x' })], ['edit, a long run in its text', tool('edit', { file_path: 'a.txt', old_string: 'x', new_string: hex })],
+  ['apply_patch, a long run in a line', patch('*** Update File: a.txt', '@@', '-x', '+' + hex)], ['apply_patch, a long run in a file header', patch('*** Delete File: out/' + hex)],
 ])
 
 /** A8: arguments nobody can judge. [part, status, value]. */
