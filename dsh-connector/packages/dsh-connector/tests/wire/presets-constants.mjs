@@ -17,7 +17,6 @@ export const PRESETS_SYS = Object.freeze({
     /** A module no SDK ships: a preset naming only it cannot be composed (DSH reports it broken). */
     missingPackage: 'fbtest-presets-no-such-plugin',
     registry: 'agentPresets',
-    connectorSessions: 'dshConnectorSessions',
   }),
   rowPrefix: 'fbpre-',
   order: 95,

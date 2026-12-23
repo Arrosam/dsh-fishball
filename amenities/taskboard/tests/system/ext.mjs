@@ -279,6 +279,14 @@ export const ops = ({ ctx, model, world }) => {
       core().api.targetsChanged()
       return { ok: true, revision }
     },
+    /** These Projects' records as a completed first turn leaves them: no firstTurn. */
+    async boardFirstTurnsDone({ ids }) {
+      const domain = ctx.storage.domain.get(STORE.domain)
+      const doc = domain.global.get()
+      const done = ({ firstTurn: _done, ...project }) => project
+      await domain.global.set({ ...doc, revision: doc.revision + 1, projects: doc.projects.map((project) => (ids.includes(project.id) ? done(project) : project)) })
+      return { ok: true }
+    },
     coreNotices: ({ from = 0 } = {}) => core().notices.slice(from),
     coreNoticeCount: () => core().notices.length,
     coreBridgeCalls: ({ from = 0 } = {}) => core().bridgeCalls.slice(from),

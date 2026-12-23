@@ -459,4 +459,27 @@ export function registerTbuiArchiveLegacy() {
   })
 }
 
+/** Round 5 (2026-12-23): why a start or the first turn failed is on the Project page, beside Retry start. */
+const START_ERROR = 'data-fishball-project-start-error'
+const REASON = Object.freeze({ en: (code) => 'Reason: ' + code, zh: (code) => '原因：' + code })
+for (const lang of ['en', 'zh']) {
+  caseTest('TBUI-START-ERROR', lang, '(' + lang + ') a start-failed Project page says "' + REASON[lang]('<code>') + '" beside Retry start; without a code, and on an active Project whatever it carries, it shows none', async (c) => {
+    const pageOf = async (options) => {
+      const project = tbuiProject('p_reason', 'Reason bay', { icon: 'wrench', ...options })
+      const tab = await boardTab(c, { open: null, lang })
+      installPageView(tab)
+      await tab.deliver(frameOf([DEFAULT, project], []))
+      await tab.openProject(project.id)
+      return tab
+    }
+    const code = 'project-first-turn-failed'
+    const tab = await pageOf({ status: 'start-failed', startError: code })
+    const lines = tab.byAttr(START_ERROR)
+    assert.deepEqual(lines.map((n) => n.props[START_ERROR]), [code])
+    assert.ok(norm(textOf(lines[0])).startsWith(REASON[lang](code)), textOf(lines[0]))
+    assert.equal(tab.byAttr('data-fishball-action').filter((n) => /retry-start|start/.test(n.props['data-fishball-action']) && !isDisabled(n)).length > 0, true, 'Retry start beside it')
+    for (const options of [{ status: 'start-failed' }, { status: 'active', startError: code }]) assert.deepEqual((await pageOf(options)).byAttr(START_ERROR), [], show(options))
+  })
+}
+
 registerTbuiArchiveLegacy()

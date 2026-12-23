@@ -7,7 +7,7 @@ were deleted in 6b7c53bf, so none of these rows ran in the 0377153f baseline. Th
 for this repository (the DSH-side packages left in 6b7c53bf).
 
 Integrates (manifest `dependencies`, each found by name through `fishball-test-helpers/packages`):
-fishball-shared, fishball-core, fishball-ui, fishball-heartbeat, fishball-taskboard, fishball-consultant.
+fishball-shared, fishball-core, fishball-ui, fishball-heartbeat, fishball-taskboard.
 fishball-board was deleted (the user, 2026-11-30); the fishball-amenities umbrella was
 deleted on 2026-12-05 (fishball-core depends on and bundles the amenities).
 
@@ -35,9 +35,9 @@ failing row names each failing partition (`support/report.mjs` `everyPartition`)
 |---|---|---|---|
 | `observation.test.mjs` | the oracles themselves (no release needed) | REL-ORACLE, PLAT-EP-07 6 rule, SHELVE-EP-01 rule, REL-TESTS rule/controlled, REL-DT-01 range | runTool (exit vs no own exit), the tar reader (every entry kind; damaged metadata throws), the INSTALL.md add-command parser, parseFiles/observePackages (unparsable shipped JS rejects); junk, SHA256SUMS, publish-line, board-mention, tests-folder and library-users rules on their samples; engines.dsh BVA |
 | `boundaries.test.mjs` | [library](<tests/boundaries/library.mjs>) | PLAT-EP-07 4, 5, 6, HOST-EP-03 | fishball-shared is no bundle (no dsh field; DSH's own inspection refuses it), every importer (or its carrier) depends on and bundles it, every module used by ≥ 2 packages, no live copy elsewhere; skills-store.js and core take nothing REMOVE-V2b moved |
-| | [dependencies](<tests/boundaries/dependencies.mjs>) | PLAT-EP-07 1, 2, 3/7b, 7c, SHELVE-EP-01 | one row per package from `BOUNDARY_POLICY` (core ↔ ui; no amenity — heartbeat, taskboard, consultant — reaches core, ui or another amenity; only core names amenities; the library reaches nothing); published exports only; `dsh.client` exactly where a client entry ships; core and ui name the board nowhere |
+| | [dependencies](<tests/boundaries/dependencies.mjs>) | PLAT-EP-07 1, 2, 3/7b, 7c, SHELVE-EP-01 | one row per package from `BOUNDARY_POLICY` (core ↔ ui; no amenity — heartbeat, taskboard — reaches core, ui or another amenity; only core names amenities; the library reaches nothing); published exports only; `dsh.client` exactly where a client entry ships; core and ui name the board nowhere |
 | | [shipping](<tests/boundaries/shipping.mjs>) | REL-TESTS, REL-HELPERS | no package's `npm pack` listing holds a tests/ folder; fishball-test-helpers and dsh-test-support are private and reached by no shipped file or runtime field |
-| `release.test.mjs` | [artifact](<tests/release/artifact.mjs>) | REL-CONSULTANT, REL-ORACLE tar, REL-EP-01…05, 06, 08, 09, 14, REL-DT-01…03 | layout, SHA256SUMS, PUBLISH.md, every tarball manifest, no links, no junk or tests/, dry-run listing equals the tarball, byte-identical library copies, core's closure and MCP client |
+| `release.test.mjs` | [artifact](<tests/release/artifact.mjs>) | REL-CATALOG, REL-ORACLE tar, REL-EP-01…05, 06, 08, 09, 14, REL-DT-01…03 | layout, SHA256SUMS, PUBLISH.md, every tarball manifest, no links, no junk or tests/, dry-run listing equals the tarball, byte-identical library copies, core's closure and MCP client |
 | | [check](<tests/release/check.mjs>) | REL-ST-01 | `--check`: absent folder fails; a copy: valid → each damage (byte flipped first/middle/last, tarball removed, stray tarball reported unexpected, each document removed) fails → undone passes |
 | | [install](<tests/release/install.mjs>) | REL-SYS-02, 03, REL-DT-04 | each distinct ordered set (every tarball alone, every INSTALL.md set) installed once offline with the current DSH's CLI; core with an empty store |
 | | [docs](<tests/release/docs.mjs>) | REL-EP-10, REL-ST-02 | INSTALL.md: per set the online add before its one `--offline` block, only released operands; each offline block run as written, twice, then a later `--offline` add from elsewhere, no network request (counting proxy) |

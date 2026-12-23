@@ -5,7 +5,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { ENV } from '../constants.mjs'
-import { amenityDir, packageDir } from '../repo.mjs'
+import { packageDir } from '../repo.mjs'
 
 const pkg = (name, dir) => Object.freeze({ name, dir })
 
@@ -14,7 +14,6 @@ export const PRODUCT = Object.freeze({
   connector: pkg('dsh-agent-connector', packageDir('dsh-connector')),
   ui: pkg('dsh-connector-ui', packageDir('dsh-connector', 'ui')),
   adapter: pkg('dsh-connector-adapter', packageDir('dsh-connector-adapter')),
-  watchdog: pkg('dsh-connector-watchdog', amenityDir('watchdog')),
   shared: pkg('dsh-connector-shared', packageDir('dsh-connector-shared')),
 })
 export const PRODUCT_NAMES = Object.freeze(Object.values(PRODUCT).map((p) => p.name))

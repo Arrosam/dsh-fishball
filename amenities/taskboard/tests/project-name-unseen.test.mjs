@@ -17,11 +17,10 @@ const BRIEF = Object.freeze({ goal: 'fbtest name goal', criteria: 'fbtest name c
 const world = (t) => indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OLD, name: OLD_NAME })] }) })
 const rename = (doc, name) => renameProject(doc, { id: OLD, name })
 
-test('NAME-UNSEEN-EP-01 create: ' + HIDES.map(([label]) => label).join(', ') + ' are refused invalid-input on name by main\'s and a Project session\'s tool, nothing written; ' + BELONGS.map(([label]) => label).join(', ') + ' are kept whole', async (t) => {
+test('NAME-UNSEEN-EP-01 create: ' + HIDES.map(([label]) => label).join(', ') + ' are refused invalid-input on name by main\'s tool, nothing written; ' + BELONGS.map(([label]) => label).join(', ') + ' are kept whole', async (t) => {
   const w = await world(t)
-  const own = await w.projectInfo(OLD)
   let n = 0
-  const callers = [['main', (args) => w.callMain(CREATE, args, { callId: 'call-name-' + ++n, turn: 1 })], ['Project', (args) => w.callProject(own, CREATE, { ...args, parent_project_id: OLD }, { callId: 'call-name-' + ++n, turn: 1 })]]
+  const callers = [['main', (args) => w.callMain(CREATE, args, { callId: 'call-name-' + ++n, turn: 1 })]]
   for (const [who, create] of callers) {
     for (const [label, name] of HIDES) {
       const before = json(w.doc())
@@ -72,7 +71,7 @@ test('NAME-UNSEEN-UC-01 an existing Project with such a name still loads, is rea
   assert.equal(seen?.name, OLD_NAME)
   const own = await w.projectInfo(OLD)
   const task = await w.callProject(own, ADD, { tasks: [{ title: 'fbtest name task', status: 'in_progress', ...BRIEF }] }, { callId: 'call-name-task', turn: 1 })
-  const child = await w.callProject(own, CREATE, { action: 'create', name: 'fbtest name child', parent_project_id: OLD, ...BRIEF }, { callId: 'call-name-child', turn: 1 })
+  const child = await w.callMain(CREATE, { action: 'create', name: 'fbtest name child', parent_project_id: OLD, ...BRIEF }, { callId: 'call-name-child', turn: 1 })
   assert.deepEqual([task.ok, child.ok, child.project?.project_path], [true, true, OLD_NAME + '/fbtest name child'], json([task, child]))
 })
 test('NAME-UNSEEN-PARITY the page\'s quotes restate the rule: client.resources.js BOARD.quote.unseen is src/constants/unseen.js UNSEEN (a browser chunk can import no module)', () => {

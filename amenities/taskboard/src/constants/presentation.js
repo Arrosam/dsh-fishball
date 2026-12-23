@@ -14,7 +14,7 @@ export const TEXT = Object.freeze({
 })
 
 /** `review`: a review filed, closed or decided. `owner`: the owner's Drop, Approve or Reopen. `project`: a Project deletion's close. */
-export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner', project: 'project', step: 'step' })
+export const ACTIVITY = Object.freeze({ wake: 'wake', return: 'return', update: 'update', status: 'status', attach: 'attach', detach: 'detach', skip: 'skip', review: 'review', owner: 'owner', project: 'project', step: 'step', exchange: 'exchange' })
 
 /** The one-shot memo context after a compaction; its budget includes the framing and omission line. */
 export const MEMO_CONTEXT = Object.freeze({

@@ -5,7 +5,7 @@
  *   node scripts/publish-release.mjs verify  --dir <tarballs> --version <v>
  *   node scripts/publish-release.mjs publish --dir <tarballs> --version <v> [--registry <url>] [--npm <cmd>]
  *
- * verify (offline): the folder holds exactly the 11 release tarballs, each named, versioned and
+ * verify (offline): the folder holds exactly the 9 release tarballs, each named, versioned and
  * linked to this repository as a provenance statement requires.
  * publish: verify, then publish in dependency order with npm trusted publishing (OIDC). npm is
  * never given a token; in GitHub Actions it exchanges the job's OIDC identity itself.
@@ -32,8 +32,8 @@ export const RELEASE = Object.freeze({
    */
   order: Object.freeze([
     'dsh-connector-shared', 'fishball-shared',
-    'dsh-connector-adapter', 'dsh-connector-watchdog', 'dsh-agent-connector',
-    'fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant', 'fishball-core',
+    'dsh-connector-adapter', 'dsh-agent-connector',
+    'fishball-heartbeat', 'fishball-taskboard', 'fishball-core',
     'dsh-instance', 'dsh-fishball-bundle',
   ]),
   registry: 'https://registry.npmjs.org',

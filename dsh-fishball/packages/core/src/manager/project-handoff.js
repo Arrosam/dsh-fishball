@@ -97,9 +97,11 @@ async function eventsOf(live) {
  * @param {() => object|undefined} options.port - the board port held now (main/index.js), carrying the
  *   Project handoff methods of contracts `FishballProjectSessionPort`.
  * @param {object} [options.gate] - project-brief-gate.js; created here when omitted.
+ * @param {() => void} [options.onReported] - after the board took a brief found already admitted: that Project's wake
+ *   lane may have become deliverable, and no admission event will say so (the gate's onAdmitted runs only on one).
  * @param {{warn: Function}} [options.logger]
  */
-export function createProjectHandoff(ctx, { sessions, port, gate = createProjectBriefGate(), logger }) {
+export function createProjectHandoff(ctx, { sessions, port, gate = createProjectBriefGate(), onReported = () => {}, logger }) {
   /** Handles this row created or resumed: only they may be disposed when a fresh Session cannot be bound. */
   const handles = new Map()
   /** One in-flight resume per Session, shared by a handoff retry and a wake-lane activation. */
@@ -169,8 +171,10 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
   async function reportAdmitted(record) {
     const held = port()
     if (typeof held?.projectBriefAdmitted !== 'function') return
-    try { await held.projectBriefAdmitted({ projectId: record.projectId, sessionId: record.sessionId, messageId: record.messageId }) }
-    catch (error) { logger?.warn(PROJECT_HANDOFF.text.reportFailed, error?.code ?? error?.name ?? error) }
+    try {
+      await held.projectBriefAdmitted({ projectId: record.projectId, sessionId: record.sessionId, messageId: record.messageId })
+      onReported()
+    } catch (error) { logger?.warn(PROJECT_HANDOFF.text.reportFailed, error?.code ?? error?.name ?? error) }
   }
   function agentsOf() { return ctx.get(PROJECT_SESSION.services.agents) }
   function liveOf(sessionId) {
@@ -512,8 +516,14 @@ export function createProjectHandoff(ctx, { sessions, port, gate = createProject
     const live = liveOf(sessionId)
     if (live !== undefined) {
       const handle = handles.get(sessionId)
+      // DSH itself brought it back to life (the owner spoke in it first): no handle here can dispose it, so it is taken as it
+      // is, once its log proves it the Project's.
       if (handle === undefined || handle.agent !== live) {
-        throw handoffFailure(reopen.resumeFailed, PROJECT_HANDOFF.text.reopenResumeFailed)
+        try {
+          await verifyHeader(live.session?.header, sessionId, projectDirectoryOf(ctx, projectId))
+          if (credentialPresence(await eventsOf(live), projectId) !== 'present') throw mismatch()
+        } catch { throw handoffFailure(reopen.resumeFailed, PROJECT_HANDOFF.text.reopenResumeFailed) }
+        return { ok: true, projectId, sessionId }
       }
       try { await handle.dispose() } catch { throw handoffFailure(reopen.resumeFailed, PROJECT_HANDOFF.text.reopenResumeFailed) }
       handles.delete(sessionId)

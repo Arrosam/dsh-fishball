@@ -158,6 +158,10 @@ export const QUESTION_CARD = Object.freeze({
    * back instead of showing it again silently; a refusal without one is given back without a reason.
    */
   refusedReason: 'reason',
+  /** The `seq` of a receipt whose answer went to its provider at once (`direct`): no queue record has it. */
+  directReceipt: -1,
+  /** Why an answer with files to a `direct` question is refused. */
+  filesNotTaken: Object.freeze({ reason: 'files-not-taken', message: 'Files cannot be sent with this answer. Send it as text, or add the files in the task\'s own view.' }),
   /** Log line (printf) when DSH did not deliver a reply and its questions went back to the pile (questions.js `release`). */
   answerReturned: 'question answer did not reach Fishball; %d card(s) back in the pile',
   /**
@@ -249,6 +253,8 @@ export const QUESTION_CARD = Object.freeze({
 export const ASK_FRAME = Object.freeze({
   projects: 'projects', projectSessions: 'projectSessions', viewers: 'viewers',
   id: 'id', parentProjectId: 'parent_project_id', projectSessionId: 'projectSessionId',
+  /** PS1-WORKER: each Project's display name, icon id, whether its session is active, and whether DSH archived it. */
+  name: 'name', icon: 'icon', projectSessionStatus: 'projectSessionStatus', archived: 'archived',
   kind: 'kind', subtree: PROJECT_CARD.scope.subtree, projectId: 'projectId', projectIds: 'projectIds',
 })
 

@@ -1,7 +1,7 @@
 {
   "name": "dsh-fishball-bundle",
   "version": "1.3.1",
-  "description": "All-in-one Fishball embedded edition for DeepSeek Harness (DSH): bundles dsh-agent-connector (with its dsh-connector-adapter and dsh-connector-watchdog) and dsh-instance in one install.",
+  "description": "All-in-one Fishball embedded edition for DeepSeek Harness (DSH): bundles dsh-agent-connector (with its dsh-connector-adapter) and dsh-instance in one install.",
   "icon": "./assets/fishball-icon.svg",
   "license": "MIT",
   "repository": {
@@ -36,7 +36,7 @@
     "node": ">=22.14",
     "dsh": ">=0.3.0-rc.2 <0.3.1-0"
   },
-  "//dependencies": "dsh-agent-connector brings (and bundles) dsh-connector-adapter and dsh-connector-watchdog (docs/design/packaging-bundle). This patch still inserts their rows: DSH applies only a direct dependency's patch, and the rows resolve through the connector's dependency closure.",
+  "//dependencies": "dsh-agent-connector brings (and bundles) dsh-connector-adapter (docs/design/packaging-bundle). This patch still inserts its row: DSH applies only a direct dependency's patch, and the row resolves through the connector's dependency closure.",
   "dependencies": {
     "dsh-agent-connector": "1.3.1",
     "dsh-instance": "1.3.1"
@@ -44,9 +44,7 @@
   "peerDependencies": {
     "@deepseek-ai/cosmokit": "*",
     "@deepseek-ai/dsh-agent": "*",
-    "@deepseek-ai/dsh-agent-preset": "*",
     "@deepseek-ai/dsh-app-boot": "*",
-    "@deepseek-ai/dsh-atomic-write": "*",
     "@deepseek-ai/dsh-credentials": "*",
     "@deepseek-ai/dsh-llm": "*",
     "@deepseek-ai/dsh-llm-pi-ai": "*",
@@ -61,7 +59,6 @@
     "@deepseek-ai/dsh-system-prompt": "*",
     "@deepseek-ai/dsh-timeout": "*",
     "@deepseek-ai/dsh-tool-fs": "*",
-    "@deepseek-ai/dsh-tool-registry-native": "*",
     "@deepseek-ai/dsh-tools": "*",
     "@deepseek-ai/dsh-user-approval": "*",
     "@deepseek-ai/schemastery": "*",
@@ -87,7 +84,6 @@
     "dsh-fishball/packages/core",
     "amenities/heartbeat",
     "amenities/taskboard",
-    "amenities/consultant",
     "dsh-fishball/packages/shared",
     "dsh-fishball/packages/test-helpers",
     "dsh-fishball/packages/integration-*",
@@ -100,7 +96,6 @@
     "dsh-connector/packages/dsh-connector-shared",
     "dsh-connector/packages/dsh-connector-test-helpers",
     "dsh-connector/integration/*",
-    "amenities/watchdog",
     "dsh-fishball-instance/packages/*",
     "dsh-fishball-instance/integration/*"
   ],

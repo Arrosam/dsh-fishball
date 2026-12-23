@@ -1,5 +1,5 @@
 /**
- * A row's settings, live (the DSH side: dsh-connector-adapter and dsh-connector-watchdog). DSH's settings service serves and writes only a Config field
+ * A row's settings, live (the DSH side: dsh-connector-adapter; dsh-connector-watchdog, its other user, was removed). DSH's settings service serves and writes only a Config field
  * declared `.volatile()` (dsh-settings volatileForm), and a change of such a field does not
  * remount the row: the Loader commits the new value into the running reference (`.get()`) and
  * emits `loader/volatile-update` to the row's fiber (cordis-plugin-loader Entry._commitVolatile).

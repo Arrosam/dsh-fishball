@@ -173,7 +173,7 @@ export async function reopenWakes(tb, id, mark) { await tb.quiet(); return tb.wa
 /**
  * F: exactly one reopen wake naming `id` since `mark`: the in_progress entry (v4: Reopen → in_progress) and (when
  * given) the instruction on its own line. The entry is unattended in_progress work: its lettered options attach a
- * session (taskboard_attach) and offer the table's moves (blocked, dropped).
+ * task session (its start) and offer the table's moves (blocked, dropped).
  */
 export async function assertOneReopenWake(tb, id, mark, instruction) {
   const wakes = await reopenWakes(tb, id, mark)
@@ -183,7 +183,7 @@ export async function assertOneReopenWake(tb, id, mark, instruction) {
   for (const part of [task.id, JSON.stringify(task.title), WAKE_ENTRY.head(task.id, task.title, STATUS.inProgress)]) assert.ok(text.includes(part), 'the wake has ' + part + ': ' + text)
   assert.ok(!text.includes(WAKE_ENTRY.percent), 'the wake has no percent: ' + text)
   const options = WAKE_ENTRY.optionLines(WAKE_ENTRY.ofTask(text, task.id).flat()).join('\n')
-  for (const part of [BOARD_WAKE.attachTool, STATUS.blocked, STATUS.dropped]) assert.ok(options.includes(part), 'the in_progress options name ' + part + ': ' + text)
+  for (const part of [BOARD_WAKE.leadTool, STATUS.blocked, STATUS.dropped]) assert.ok(options.includes(part), 'the in_progress options name ' + part + ': ' + text)
   if (instruction === undefined) return
   const lines = text.split('\n').filter((l) => l.includes(JSON.stringify(instruction)))
   assert.ok(lines.some((l) => !l.includes(task.id) && !BOARD_WAKE.option.test(l)), 'the instruction JSON-quoted on its own line: ' + text)

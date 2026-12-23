@@ -96,12 +96,13 @@ export function registerReportCases(sdk) {
     assertStopped(facts, DSH.kinds.aborted, [DSH.causeWords.hook])
     assert.deepEqual(rest, [])
   })
-  for (const [part, reason, kind] of [['6 blocked', DSH.reason.blocked(), DSH.kinds.blocked], ['7 interrupted', DSH.reason.interrupted(), DSH.kinds.interrupted]]) {
-    row(sdk, 'CONN-REPORT-DT-02', part, `a turn ${kind} → {outcome stopped, stop {kind ${kind}, message}}; no finalMessage`, async (w) => {
+  for (const [part, reason, kind, message] of [['6 blocked', DSH.reason.blocked(), DSH.kinds.blocked], ['7 interrupted', DSH.reason.interrupted(), DSH.kinds.interrupted, DSH.cut], ['8 disposed', DSH.reason.aborted(DSH.cause.disposed()), DSH.kinds.aborted, DSH.cut]]) {
+    row(sdk, 'CONN-REPORT-DT-02', part, `a turn ${kind} → {outcome stopped, stop {kind ${kind}, message}}; no finalMessage${message ? '; the message says that DSH stopped or restarted and the turn did not finish' : ''}`, async (w) => {
       w.dsh.add(F.root)
       w.dsh.turn(F.root, F.text(6), reason)
       const [[, facts], ...rest] = await reports(w)
       assertStopped(facts, kind, [])
+      if (message) assert.equal(facts.stop.message, message)
       assert.deepEqual(rest, [])
     })
   }

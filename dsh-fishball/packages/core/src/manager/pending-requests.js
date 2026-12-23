@@ -50,7 +50,7 @@
  *   task's (the board port's `workOwner`) and the task's answer check (W03 events/answers.js `check`)
  *   admits the request's offer for that binding, i.e. W03 routed it to that task under that binding. A
  *   request that check calls answered or ended is nobody's; any other (no owning task, or routed to main
- *   or under an earlier binding) is main's, whose own tools answer it unguarded; one whose owner cannot be
+ *   or under an earlier binding) is main's, as is a Default task's without its own Session (PS1-WORKER); one whose owner cannot be
  *   told now is nobody's this time (not guessed). A task scope reads the approvals of its own workers only;
  *   every scope claims each request once the reads return, before anything is counted, summed up or listed
  *   as waiting, so a reminder never names, counts or lists another's request. A task's watcher follows
@@ -60,7 +60,7 @@
 import { isWorkItem, WAKE_ORIGIN, WAKE_PRODUCER, TURN_OUTCOME } from 'fishball-shared/wake-source'
 import { SEAM_TARGETS } from 'fishball-shared/ui-seam'
 import { WAKE_NOTICE, ageText, wakeNotice } from 'fishball-shared/wake-notice'
-import { MCP } from '../../contracts/constants.js'
+import { MCP, PROJECT_SESSION } from '../../contracts/constants.js'
 import { BOARD_HOOK, BOARD_TOOL } from '../board-tools.js'
 import { WORK_ANSWERS } from '../events/answers.js'
 import { ASK_TOOL, QUESTION_CARD } from '../asks/constants.js'
@@ -129,6 +129,8 @@ export const PENDING_REQUESTS = Object.freeze({
       [HANDLED.schedule]: () => 'a scheduled reminder',
     }),
     handledJoin: ' and ',
+    /** A task Session told for the first time of what its workers had asked before it led them. */
+    whyFirst: 'your turn ended, and work sessions of your task asked for these before you led them; they are still waiting.',
     why: (handled) => `your turn that handled ${handled} ended while these requests are still undecided.`,
     leftOut: ' Requests that arrived during that turn, and requests you already asked the owner about on an open card, are not listed.',
     clears: 'each request is answered, withdrawn, or its session leaves your management. Ending a turn without that does not clear it: you are reminded again after your next turn that handles new work (not after this one).',
@@ -136,7 +138,6 @@ export const PENDING_REQUESTS = Object.freeze({
     item: ({ index, kind, target, sessionId, title, age, reminded, id, offerId }) => `${index}. ${kind.label} · ${JSON.stringify(target)} · session ${sessionId} ${JSON.stringify(title)} · waiting ${age} · reminded ${reminded}× · ${kind.idField} ${id} · offer ${offerId}`,
     detailIndent: '   ',
     permission: (toolName) => `tool ${JSON.stringify(toolName)}`,
-    delegate: ({ name, outcome, reason }) => `; delegate ${JSON.stringify(name)} ${outcome}${reason === undefined ? '' : ': ' + JSON.stringify(reason)}`,
     question: (count, first) => `${plural(count, 'question')}, the first ${JSON.stringify(first)}`,
     planReview: 'a plan to approve or send back with feedback',
     answerWith: (tool, ids, adds) => `Answer with: ${tool} ${JSON.stringify(ids)} plus ${adds}`,
@@ -274,7 +275,7 @@ const handledText = ({ work }) => Object.values(HANDLED).filter((kind) => work.h
 function requestLines(request, index, { now, reminded, toolName }) {
   const { view, sessionId, title, descriptor, answerIds } = request
   const kind = kindOf(descriptor)
-  const detail = kind === KIND.permission ? P.text.permission(descriptor.toolName) + (descriptor.delegate ? P.text.delegate(descriptor.delegate) : '')
+  const detail = kind === KIND.permission ? P.text.permission(descriptor.toolName)
     : kind === KIND.question ? P.text.question(descriptor.questions?.length ?? 0, descriptor.questions?.[0]?.question ?? descriptor.prompt)
       : P.text.planReview
   const ids = { sessionId, [kind.idField]: descriptor.approvalId, offerId: descriptor.offerId, ...answerIds }
@@ -297,13 +298,17 @@ const NO_IDS = Object.freeze({})
  * for a core without a board, make every request main's, as before W04.
  */
 export class RequestScope {
-  constructor({ ownerOf = () => null, check = () => UNROUTED } = {}) {
+  constructor({ ownerOf = () => null, check = () => UNROUTED, heldByMain = () => false, ownerDecides = () => false } = {}) {
     this.ownerOf = ownerOf
     this.check = check
+    this.heldByMain = heldByMain
+    this.ownerDecides = ownerDecides
   }
 
   /** The role whose words the reminder uses (`SESSION_ROLE`). */
   get role() { return SESSION_ROLE.main }
+  /** Whether it is also told, once, after a turn that handled no work. */
+  get hearsFirst() { return false }
 
   /** The owner of worker `sessionId` on `view` now (null: none), or undefined after noting why it could not be told in `unknown`. */
   ownerOfWorker(view, sessionId, unknown) {
@@ -335,18 +340,23 @@ export class RequestScope {
 
   /**
    * The ids the answer to a read `request` adds for this scope's caller, or undefined when it is not this
-   * scope's. Main's: a worker no task owns, or a request its task's answer check refuses as expired (routed to
-   * main, under an earlier binding, not in the ledger, or its latest offer in no state Fishball holds for its
-   * owner, e.g. discarded by a Stop or still with an interceptor), which main's own tools answer, since the
-   * task's cannot; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
+   * scope's. Main's: a worker no task owns, or a request main itself was handed before a task held the worker
+   * (`heldByMain`), which main's own tools still answer, since the task's cannot; also one of a Default task without its own Session, whose manager main is; not one its task answers, nor one it answered or that ended (`WORK_ANSWERS.refusal.settled`).
    * @returns {Readonly<object>|undefined}
    */
   claim(request, unknown) {
     const owner = this.ownerOfWorker(request.view, request.sessionId, unknown)
     if (owner === undefined) return undefined
+    const { targetId, endpointEpoch } = request.view
+    // A grant DSH asks the owner for is answered on that session's own card alone.
+    if (this.ownerDecides({ targetId, endpointEpoch, sessionId: request.sessionId, requestId: request.descriptor.approvalId })) return undefined
     if (owner === null) return NO_IDS
     const verdict = this.verdict(owner, request, unknown)
-    return verdict === undefined || verdict.ok === true || verdict.code === WORK_ANSWERS.refusal.settled ? undefined : NO_IDS
+    if (verdict === undefined || verdict.code === WORK_ANSWERS.refusal.settled) return undefined
+    // PS1-WORKER: exactly what main's answer tools accept (main/index.js authorizeApproval), so it is never reminded of a
+    // request it may not answer, such as one raised under a worker's earlier binding.
+    if (owner.projectId === PROJECT_SESSION.defaultProjectId) return NO_IDS
+    return verdict.ok !== true && this.heldByMain({ targetId, endpointEpoch, sessionId: request.sessionId, requestId: request.descriptor.approvalId }) ? NO_IDS : undefined
   }
 
   /** Whether this scope's Session still serves it when the reads return; main's is its agent scope alone. */
@@ -382,6 +392,7 @@ export class TaskRequestScope extends RequestScope {
   }
 
   get role() { return SESSION_ROLE.task }
+  get hearsFirst() { return true }
 
   reads(view, sessionId, unknown) { return this.ownerOfWorker(view, sessionId, unknown)?.taskId === this.taskId }
 
@@ -451,7 +462,8 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     const asked = askedRequests(open)
     const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
     const askedOf = ({ sessionId, descriptor }) => asked.get(askedKey(sessionId, descriptor.approvalId))
-    const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined)
+    // After a turn that handled no work, only what it was never told of.
+    const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined && (ended.work.size > 0 || !reminded.has(requestKey(request))))
     const waiting = live.filter((request) => askedOf(request) !== undefined)
     // A request gone from the live list (settled, or its target unreadable this time) starts again at 1 if it comes back.
     reminded = new Map(live.map(requestKey).filter((key) => reminded.has(key)).map((key) => [key, reminded.get(key)]))
@@ -463,7 +475,7 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     const at = now()
     const text = wakeNotice({
       headline: P.text.headline(listed.length, repeat, ageText(at - Math.min(...listed.map(({ descriptor }) => descriptor.at)))),
-      why: P.text.why(handledText(ended)) + (listed.length < live.length ? P.text.leftOut : ''),
+      why: (ended.work.size > 0 ? P.text.why(handledText(ended)) : P.text.whyFirst) + (listed.length < live.length ? P.text.leftOut : ''),
       clears: P.text.clears,
       items: [
         P.text.itemsLead,
@@ -493,7 +505,8 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
       return
     }
     const ended = admittedOf(fact)
-    if (ended.work.size === 0) return
+    // A brief or its manager's words are no work item, yet a task Session may only have come to lead workers that asked before.
+    if (ended.work.size === 0 && !scope.hearsFirst) return
     const end = { fact, ended }
     latestWorkEnd = end
     void remind(end).catch((error) => logger?.warn(P.log.enqueueFailed, codeOf(error)))

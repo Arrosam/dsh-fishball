@@ -4,8 +4,8 @@
  *   row): one with a name, a description, an enabled row and a disabled row; one bare (no name, no
  *   description); one whose only plugin cannot load (DSH reports it broken);
  * - `ops()`: read-only views of DSH's own preset registry (the requirement's source: list(), defaultId,
- *   compositionInventory()) and of the preset a session records, as oracles; and
- *   dshConnectorSessions.start called as a plugin would. No connector module is imported.
+ *   compositionInventory()) and of the preset a session records, as oracles.
+ *   No connector module is imported.
  */
 import { PRESETS_SYS as S } from './presets-constants.mjs'
 
@@ -18,7 +18,7 @@ export function overlayRows() {
   ]
 }
 
-export function ops({ ctx, agentOf, plain, errorInfo }) {
+export function ops({ ctx, agentOf, plain }) {
   return {
     /** DSH's preset roster as the registry answers it (list(), defaultId, compositionInventory()). */
     async presetRoster() {
@@ -29,10 +29,6 @@ export function ops({ ctx, agentOf, plain, errorInfo }) {
     async sessionPreset({ sessionId }) {
       const agent = await agentOf(sessionId)
       return ctx.get(S.dsh.registry).presetForSession(agent.session) ?? null
-    },
-    /** dshConnectorSessions.start for `principalKey` with `args` and no afterManaged, as a plugin calls it. */
-    async presetServiceStart({ principalKey, args }) {
-      try { return { value: plain(await ctx.get(S.dsh.connectorSessions).start({ principalKey, args })) } } catch (e) { return { threw: errorInfo(e) } }
     },
   }
 }

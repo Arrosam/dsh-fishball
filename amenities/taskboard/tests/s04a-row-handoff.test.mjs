@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { until } from 'fishball-test-helpers/wait'
-import { S04A, expectedBrief, handoffOf, item, json } from './s04a/world.mjs'
+import { S04A, cutBatch, expectedBrief, handoffOf, item, json } from './s04a/world.mjs'
 import { boardDomain, mountRow, rowCore } from './s04a/row-world.mjs'
 
 const BUDGET = Object.freeze({ untilMs: 5_000, pollMs: 10 })
@@ -74,13 +74,10 @@ test('S04a-ROW-2 cold-start attach automatically recovers incomplete journal ite
   const core1 = rowCore()
   core1.setPlan((request) => request.position === 0
     ? { admitted: true, briefAdmitted: true }
-    : { bind: false, reject: { code: 'fbtest-s04a-down' } })
+    : { wait: new Promise(() => {}) })
   const first = await mountRow(t, domain, core1, { taskSessions: true })
   const callArgs = { tasks: [item('row recover a').task, item('row recover b').task] }
-  const added = await first.tool('taskboard_add', callArgs, { callId: R.root, rootCallId: R.other })
-  assert.equal(added.ok, true, 'precondition: add: ' + json(added))
-  assert.equal(added.created[0].handoff.ok, true, 'precondition: A handed off')
-  assert.deepEqual(added.created[1].handoff, { ok: false, code: 'fbtest-s04a-down' }, 'precondition: B failed')
+  await cutBatch(() => domain.doc, R.root, () => first.tool('taskboard_add', callArgs, { callId: R.root, rootCallId: R.other }), [S04A.state.admitted, S04A.state.reserved])
   const recordBefore = handoffOf(domain.doc, R.root)
   assert.deepEqual(recordBefore.items.map((entry) => entry.state), [S04A.state.admitted, S04A.state.reserved], 'precondition: partial progress')
   const cardsBefore = domain.doc.tasks.map((task) => ({ id: task.id, title: task.title, project_id: task.project_id }))

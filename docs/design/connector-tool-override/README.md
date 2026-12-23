@@ -2,6 +2,11 @@
 
 Owner spec (2026-12-10): "Connector 的 override 功能只要做到 connector 发现注册上来的工具有和自带工具重名的，就只暴露最后注册的同名工具就行了。然后其余的工具都不会被暴露。而 watchdog 的新建会话的功能会原版启动会话的功能+额外启动 watchdog"
 
+> **Removed (the owner, 2026-12-22).** `dshConnectorToolOverrides`, its name shadowing and the Tool overrides
+> tab are gone from the connector, with `dshConnectorSessions`: `dsh-connector-watchdog`, their only consumer,
+> was removed the same day. There is no replacement ([release note](<../../releases/unreleased.md>)). Everything
+> below is history.
+
 This replaces the v1 design (wrap / replace / stages around a built-in tool's body, owner switches
 `disabledOverrides`; shipped in v1.2.0-alpha.1, removed). The full design and its decisions are
 [override-name-shadowing](<../override-name-shadowing/ARCH.md>) (PLAN, ARCH, UI).

@@ -97,8 +97,13 @@ export interface WaitingRowProvider {
         readonly options?: readonly { readonly label: string; readonly description?: string }[]
         readonly multi_select?: boolean
       }
+      /**
+       * The answer is not for the session whose deck shows the card: core gives it to `onAnswer` at once, and neither records
+       * it on nor wakes that session (a manager's escalated question is its Task's to hear). Text only, no attachments.
+       */
+      readonly direct?: boolean
     }[]
-    /** Called after durable manager admission. Must fence by card identity and tolerate replay. */
+    /** Called after durable manager admission, or at once for a `direct` card. Must fence by card identity and tolerate replay. */
     onAnswer(answer: { readonly cardId: string; readonly questionId: string; readonly selected: readonly string[]; readonly custom?: string }): Promise<void>
   }
 }
@@ -174,7 +179,8 @@ export interface FishballInstance extends FishballTargetBound {
    * non-boolean `restore` is `wake-invalid`.
    * L06 additive `stopActivity(taskId)`: board-only (same traced caller check); stops the task's original Session's
    * current live activity (a running Agent is cancelled with a hook cause and its inbox discarded, then idleness is
-   * awaited) without starting a turn, and answers `{ok: true, taskId, sessionId, stopped}`: `stopped` true when a
+   * awaited, up to `TASK_SESSIONS.stopWaitMs`, else `{ok: false, code: 'task-stop-timeout'}`) without starting a turn, and
+   * answers `{ok: true, taskId, sessionId, stopped}`: `stopped` true when a
    * running Agent was cancelled, false for an idle or cold Session; `sessionId` is null when the task has no bound
    * Session or its Session is cold (no live Agent), and the bound Session id when a live Agent answered.
    * `archiveTask(taskId)`: board-only; first retires this task generation's pending wake records and awaiting
@@ -351,7 +357,7 @@ export interface FishballRoleSetups {
 export type TaskStartRefusal = 'board-not-loaded' | 'not-found' | 'TASK_CLOSED' | 'STEP_REQUIRED' | 'SESSION_ALREADY_BOUND'
 
 /**
- * The arguments `session_start` and `watchdog_session_start` require for a guarded start
+ * The arguments `session_start` requires for a guarded start
  * (`TASK_START.args`): `taskId` required, `stepId` optional, each with the rules of
  * taskboard_attach's argument of the same name (a task with an unfinished procedure needs a step).
  */
@@ -449,6 +455,13 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
    */
   workOwner?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): TaskWorkOwner | null
   /**
+   * PS1-WORKER: the task whose ended binding held that worker last (the newest ended one whose task the board still has),
+   * and when it ended; null without one. Reads only. Core asks it for an event of a worker no task holds now, so a
+   * non-Default task's worker never falls to main. The exact epoch first; else the newest binding of the same target and
+   * session under another epoch (the DSH's address changed), active or ended (`endedAt`: when it was attached). Optional: without it such an event is main's, as before.
+   */
+  lastWork?(args: { readonly targetId: TargetId; readonly endpointEpoch: EndpointEpoch; readonly sessionId: string }): (TaskWorkOwner & { readonly endedAt: number }) | null
+  /**
    * C04: core's report that the owner's answer to a task's card question was admitted in the Session that filed it,
    * sent before the card settles and again on a replay of that outcome (so a repeat must change nothing). The board
    * unlocks the block of that task, still bound to that Session, that waits on exactly that question, with the answer
@@ -460,6 +473,12 @@ export interface FishballTaskSessionPort extends FishballTaskPort {
   feedbackAnswered?(args: TaskQuestion & { readonly answer: { readonly id: string; readonly selected: readonly string[]; readonly custom?: string } }): Promise<
     { readonly ok: true; readonly resolved: boolean } | TaskPortRefusal
   >
+  /**
+   * PS1-WORKER: the owner sent the answers to that task's own cards. The board lifts any Stop of the task
+   * (`TaskStanding.stopped`), whose held lane would never take them in; nothing else changes. (The owner's message there
+   * lifts it as the board sees it admitted.) Optional: without it a stopped task stays stopped.
+   */
+  ownerContinued?(args: { readonly taskId: string; readonly sessionId: string }): Promise<{ readonly ok: true; readonly resumed: boolean } | TaskPortRefusal>
   /**
    * C05: the card's current title, null for an unknown task. Reads only. Core asks it when a task's card round is
    * sent, to name the task in main's silent copy of that question and answer. Optional: without it a copy's title is null.
@@ -499,6 +518,8 @@ export interface TaskStanding {
   readonly generation: number
   readonly open: boolean
   readonly closing?: boolean
+  /** PS1-WORKER additive: the task's manager or the owner stopped it. Core holds its wake lane; the owner's direct input still enters. */
+  readonly stopped?: boolean
   /**
    * PS1 additive: the task's current committed Project id (p_default for Default/legacy tasks), for the
    * Project-lane task-stamp check at hand-over. A board may answer it here or through taskProjectId.
@@ -515,6 +536,8 @@ export interface TaskWorkOwner {
 
 /** A task's call on one of its work sessions: the caller's task and step, and the worker on one target epoch. */
 export interface TaskWorkTarget {
+  /** The call gives the worker new work (a message or a redirect): refused `TASK_STOPPED` while its task is stopped. */
+  readonly order?: boolean
   readonly taskId: string
   /** The binding's own step; absent or null for a binding without one. */
   readonly stepId?: string | null
@@ -537,7 +560,7 @@ export type TaskPortWork = { readonly ok: true; readonly bindingId: string; read
 export type ProjectRefusalCode =
   | 'default-project' | 'project-deleting' | 'project-not-found' | 'project-name-taken'
   | 'project-session-unavailable' | 'project-archived' | 'project-not-owned'
-  | 'task-not-in-project' | 'project-not-allowed' | 'invalid-input'
+  | 'task-not-in-project' | 'project-not-allowed' | 'project-create-main-only' | 'invalid-input'
 
 /** Legacy uppercase board spellings accepted through PROJECT_REFUSAL.legacy (mapped to ProjectRefusalCode). */
 export type LegacyProjectRefusalCode = 'DEFAULT_PROJECT' | 'PROJECT_DELETING' | 'PROJECT_NOT_FOUND' | 'PROJECT_NAME_TAKEN'
@@ -638,6 +661,11 @@ export interface ProjectTreeEntry {
 export interface FishballBoardPort extends FishballTaskSessionPort, FishballProjectSessionPort {}
 
 export interface FishballProjectSessionPort {
+  /**
+   * PS1-WORKER additive (optional): core holds work for a Project whose session does not run because its start failed or it
+   * was never started. The board tells main once that it needs a start; it says nothing of what waits.
+   */
+  projectWaiting?(args: { readonly projectId: string }): Promise<{ readonly ok: true } | TaskPortRefusal>
   projectHandoffState(projectId: string): ProjectHandoffState | null | undefined
   bindProjectSession(args: { readonly projectId: string; readonly projectSessionId: string }): Promise<
     { readonly ok: true; readonly revision: number } | TaskPortRefusal
@@ -667,7 +695,7 @@ export type ProjectMessageResult =
  * with the Project prefix); `ensure` is the reentrant fail-closed handoff under the committed
  * reserved id and brief; `standing`/`archived` read the committed binding and DSH's
  * `archivedSessionIds`; `archive`/`unarchive` act only on the given non-Default Project sessions
- * (Default refuses `default-project`); `message` is main's guarded communication to a non-Default
+ * (Default refuses `default-project`), of an active Project or one whose start failed after binding; `message` is main's guarded communication to a non-Default
  * Project session (exact source `fishball-project-message`, never a board write).
  */
 export interface FishballProjectSessions {
@@ -679,7 +707,8 @@ export interface FishballProjectSessions {
     readonly position: number
     readonly brief: readonly ProjectBriefBlock[]
   }): Promise<{ readonly sessionId: string; readonly admitted: boolean; readonly state: 'admitted' | 'queued' }>
-  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[] }): Promise<ProjectArchiveResult>
+  /** `skipLost` (Project deletion): leave out a failed start's session DSH does not know, instead of `archive-failed`. */
+  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly skipLost?: boolean }): Promise<ProjectArchiveResult>
   unarchive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly instruction?: string }): Promise<ProjectArchiveResult>
   standing(projectId: string): ProjectStanding | null
   archived(projectId: string): boolean
@@ -793,6 +822,10 @@ export interface ManagerTurnEnd {
   readonly startedAtMs: number | null
   readonly endedAtMs: number
   readonly outcome: TurnOutcome
+  /** PS1-WORKER additive: DSH's error code of a turn that ended with an error, when it is a plain code word; never its message. */
+  readonly errorCode?: string
+  /** PS1-WORKER additive: true when the turn ended in an error of its own (not a stop, a cancel or a teardown). */
+  readonly error?: true
   readonly admitted: readonly WakeItem[]
 }
 

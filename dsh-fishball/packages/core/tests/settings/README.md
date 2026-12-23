@@ -25,6 +25,7 @@ form (scripted-page `configs`), so a write DSH would refuse is refused here too.
 | [tabs.mjs](<tabs.mjs>) | (1) five tabs, purpose line, tabpanel; General's purpose names the main session's appearance (en, zh) and no Sidebar logo copy or key is left | SET4-TAB-EP-01/02/03, ST-01 | 5 |
 | [immediate.mjs](<immediate.mjs>) | (2) the high-risk switch saves at once with ✓ Saved; no Sidebar logo control any more | SET4-IMM-DT-01, EP-01, EP-02, U11-IMM-ST-01 | 8 |
 | [model.mjs](<model.mjs>) | FOLLOWMODEL: the General model/effort control reads and writes the hosting DSH `agent-default-model` form (stale fishball-core.model ignored), no unset option, effort drop/default/hide, en/zh labels | SET4-MOD-* | 9 |
+| [task-model.mjs](<task-model.mjs>) | the Task session model card: Follow main / Model default choices, saved in core only, model in use and its source, reset, unsupported effort, unavailable model, refused catalog, zh | SET-TASKMODEL-* | 6 |
 | [staged.mjs](<staged.mjs>) | (3) identity, wake, events, links, advanced: dirty dots, Discard / Save, validation, one mutate, leaving a dirty tab | SET4-STG-ST-01/02, DT-01, BVA-01 | 18 |
 | [targets.mjs](<targets.mjs>) | (4) list, Add DSH, parent card, folding remote card, token writes, confirmations, Connect / Retry / Cancel | SET4-TGT-* | 17 |
 | [connect-races.mjs](<connect-races.mjs>) | R-FIX-FUI F5 / F6 on a target card's Connect (unchanged behaviour, kept) | CONNECT-ST-01…04, CONNECT-DT-01 | 10 |

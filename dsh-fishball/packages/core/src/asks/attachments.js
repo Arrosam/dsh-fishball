@@ -42,7 +42,7 @@ export const hasUploads = (parts) => parts.some(({ type }) => type === TYPE.file
  * @param {object} options
  * @param {() => object | undefined} options.attachments DSH's attachment store (`admitPromptContent`, `isAttachmentError`), read on use
  * @param {() => object | undefined} options.fileUploads DSH's upload service (`resolve(agent, receiptId)`), read on use
- * @param {() => Promise<boolean>} options.imagesSupported whether the manager's current model reads images
+ * @param {(target: {agent: object}) => Promise<boolean>} options.imagesSupported whether the receiving agent's current model reads images
  * @returns {{admit: (agent: object, parts: object[]) => Promise<{ok: true, content: object[]} | {ok: false, code: string}>}}
  *   `admit`: the durable content blocks of `parts`, in order, for `agent`'s session, or the refusal of the send;
  *   its optional third argument `uploader` is the agent whose Session holds the parts' receipts (`agent` by default)
@@ -56,7 +56,7 @@ export function createAnswerAttachments({ attachments, fileUploads, imagesSuppor
     // A file part becomes what its staged receipt names (a file, or an image DSH stored at upload).
     const resolved = parts.map((part) => (part.type === TYPE.file ? uploads.resolve(uploader, part.receiptId) : part))
     if (resolved.some((part) => part === undefined)) return refusal(REFUSAL.invalidArguments, QUESTION_CARD.sendRefusal.fileUnavailable)
-    if (resolved.some(({ type }) => type === TYPE.image) && !(await imagesSupported())) return refusal(REFUSAL.imagesUnsupported)
+    if (resolved.some(({ type }) => type === TYPE.image) && !(await imagesSupported({ agent }))) return refusal(REFUSAL.imagesUnsupported)
     try { return { ok: true, content: await store.admitPromptContent(resolved) } } catch (error) {
       if (store.isAttachmentError?.(error)) return refusal(REFUSAL.invalidArguments)
       throw error

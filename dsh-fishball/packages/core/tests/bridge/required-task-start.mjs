@@ -14,8 +14,12 @@
  *   R6 a refused attach is undone: session_stop, then session_release; the error keeps the attach code and names
  *      the session;
  *   R7 both start tools take the same path; the high-risk guard still wraps its own tools (and only them);
- *   R8 both start tools are offered to the model with the listed schema plus a required string taskId and an optional
+ *   R8 a start offered to a model is offered with the listed schema plus a required string taskId and an optional
  *      string stepId, with or without the policy; every other tool's schema is offered as listed.
+ *   C1 (PS1-WORKER, the owner's approved model, 2026-12-22): only a task's own Session starts workers. Main's mount offers
+ *      every listed tool but the two starts, a Project scope's mount offers no start, and a start reaches a model only through
+ *      a task scope's mount (session_start). The watchdog start is offered to no model; a plugin's scoped client still reaches
+ *      both starts. So the "model tool" path below runs through a task scope's mount, for the start it offers.
  * Techniques: EP and BVA on taskId (absent, non-string, '', whitespace, one character), a decision table on
  * policy x port x check x start answer x attach, state transitions of the port (absent -> registered -> withdrawn).
  * Expected values come from the contract ('TASK_START', 'MCP') and the requirements, never from the implementation.
@@ -30,6 +34,9 @@ import { FakeLink } from './fakes.mjs'
 
 const ID = 'TASKSTART-BRIDGE'
 const START_TOOLS = Object.freeze(Object.values(TASK_START.tools))
+/** The start a task scope's mount offers its model (C2); a Project scope's offers none (C1). */
+const TASK_STARTS = Object.freeze([MCP.tools.sessionStart])
+const PROJECT_ID = 'fbtest-project-1'
 const [STOP, RELEASE] = TASK_START.cleanup
 const GUARDED_TOOL = MCP.tools.approvalAnswer
 const TARGET = Object.freeze({ targetId: 'fbtest-target-1', endpointEpoch: 'fbtest-epoch-1' })
@@ -78,31 +85,43 @@ async function world({ policy = 'port', port: portSpec = {}, startAnswer, cleanu
   const state = { held: policy === 'port' ? port : undefined }
   const lookup = policy === 'throws' ? () => { throw new Error('fbtest lookup') } : () => state.held
   const mod = await importBound(SUBJECT.entry)
-  const registered = []
   const facade = mod[SUBJECT.factory]({
     link,
     ...(policy === 'none' ? {} : { taskStart: { port: lookup }, target: TARGET }),
     ...(guard === undefined ? {} : { guard }),
   })
-  facade.mount({ register(definition) { registered.push(definition); return () => {} } })
+  // The three model mounts: main's, a task scope's (W01) and a Project scope's (PS1-WORKER), each into its own registrar.
+  const registrar = () => { const definitions = []; return { definitions, register(definition) { definitions.push(definition); return () => {} } } }
+  const mounts = { main: registrar(), task: registrar(), project: registrar() }
+  facade.mount(mounts.main)
+  facade.mountWork(mounts.task)
+  facade.mountProject(mounts.project, () => PROJECT_ID)
+  const offeredIn = (kind, rawName) => mounts[kind].definitions.find((d) => d.name === facade.offeredName(rawName))
   const client = facade.bridge('fbtest-plugin', [...START_TOOLS, STOP, RELEASE, GUARDED_TOOL])
-  const execute = (rawName, args) => registered.find((d) => d.name === facade.offeredName(rawName)).execute(args, {})
+  /** The model's call of 'rawName' through the task scope's mount (or `kind`'s). */
+  const execute = (rawName, args, kind = 'task') => offeredIn(kind, rawName).execute(args, {})
   return {
     order, link, state, port, facade,
     call: (name, args) => client.call(name, args),
     execute,
-    /** The parameters the model is offered for the listed tool 'rawName'. */
-    parameters: (rawName) => registered.find((d) => d.name === facade.offeredName(rawName))?.parameters,
+    /** Whether mount `kind` (main, task, project) offers its model the listed tool 'rawName'. */
+    offers: (kind, rawName) => offeredIn(kind, rawName) !== undefined,
+    /** The parameters the task scope's model is offered for the listed tool 'rawName' (`kind`: another mount). */
+    parameters: (rawName, kind = 'task') => offeredIn(kind, rawName)?.parameters,
     linkCalls: () => order.filter((entry) => entry.at === 'link'),
     portCalls: (at) => order.filter((entry) => entry.at === at),
   }
 }
 
-/** Every start tool on both call paths: a row runs once per (tool, path), as subtests. */
-const PATHS = Object.freeze(['scoped client', 'model tool'])
+/**
+ * Every start tool on each call path it has: a plugin's scoped client (both starts), and a model's tool on a task scope's
+ * mount (only the start that mount offers, C1). A row runs once per (tool, path), as subtests.
+ */
+const PATHS = Object.freeze(['scoped client', 'model tool (task scope)'])
+const pathsOf = (tool) => (TASK_STARTS.includes(tool) ? PATHS : PATHS.slice(0, 1))
 const each = (fn) => async (t) => {
   for (const tool of START_TOOLS) {
-    for (const path of PATHS) {
+    for (const path of pathsOf(tool)) {
       await t.test(tool + ' via ' + path, () => fn(tool, (w, args) => (path === PATHS[0] ? w.call(tool, args) : w.execute(tool, args))))
     }
   }
@@ -114,6 +133,24 @@ const refusalOf = (result, code) => {
 }
 
 export function registerRequiredTaskStartCases() {
+  // ---------------------------------------------------------------- C1: who is offered a start
+  caseTest(ID, 'C1 DT', 'main\'s mount offers every listed tool but the two starts; a task scope\'s mount offers session_start and never the watchdog start; a Project scope\'s mount offers neither; with or without the policy', async () => {
+    for (const policy of ['port', 'none']) {
+      const w = await world({ policy })
+      for (const tool of START_TOOLS) assert.equal(w.offers('main', tool), false, tool + ' is offered to main (policy ' + policy + ')')
+      for (const tool of [STOP, RELEASE, GUARDED_TOOL, MCP.tools.sessionsList]) assert.equal(w.offers('main', tool), true, tool + ' is still offered to main (policy ' + policy + ')')
+      for (const kind of ['task', 'project']) {
+        const starts = kind === 'task' ? TASK_STARTS : []
+        for (const tool of START_TOOLS) assert.equal(w.offers(kind, tool), starts.includes(tool), tool + ' on the ' + kind + ' scope (policy ' + policy + ')')
+      }
+      assert.equal(w.offers('task', MCP.tools.sessionsList), false, 'a task scope is not offered sessions_list')
+    }
+    // The scoped client still reaches both starts through the required start (check, start, attach).
+    const w = await world()
+    for (const tool of START_TOOLS) assert.equal((await w.call(tool, { ...START_ARGS, taskId: 't1' })).ok, true, tool + ' through the scoped client')
+    assert.equal(w.portCalls('attach').length, START_TOOLS.length)
+  })
+
   // ---------------------------------------------------------------- R1: taskId
   caseTest(ID, 'R1 EP/BVA', 'a missing or blank taskId is refused invalid-arguments on field taskId, before the port and the link', each(async (tool, start) => {
     const blanks = [{}, { taskId: undefined }, { taskId: null }, { taskId: 7 }, { taskId: '' }, { taskId: ' ' }, { taskId: '\t\n ' }, { taskId: ['t'] }]
@@ -227,7 +264,7 @@ export function registerRequiredTaskStartCases() {
 
   // ---------------------------------------------------------------- R6: undo
   caseTest(ID, 'R6 DT', 'a refused attach is undone by session_stop then session_release; the error keeps the attach code and names the session', each(async (tool, start) => {
-    for (const code of [TASK_START.refusal.alreadyBound, TASK_START.refusal.taskClosed, 'STEP_NOT_OPEN']) {
+    for (const code of [TASK_START.refusal.unknownTask, TASK_START.refusal.taskClosed, 'STEP_NOT_OPEN']) {
       const w = await world({ port: { attach: { ok: false, code, field: TASK_START.args.taskId } } })
       const result = await start(w, { ...START_ARGS, taskId: 't1' })
       refusalOf(result, code)
@@ -248,13 +285,22 @@ export function registerRequiredTaskStartCases() {
     assert.deepEqual(thrown.link.calls.map((entry) => entry.name), [tool, STOP, RELEASE])
 
     const stopRefused = await world({
-      port: { attach: { ok: false, code: TASK_START.refusal.alreadyBound } },
+      port: { attach: { ok: false, code: TASK_START.refusal.taskClosed } },
       cleanupAnswer: { [STOP]: { ok: false, code: MCP.refusal.operationFailed } },
     })
     const result = await start(stopRefused, { ...START_ARGS, taskId: 't1' })
-    refusalOf(result, TASK_START.refusal.alreadyBound)
+    refusalOf(result, TASK_START.refusal.taskClosed)
     assert.equal(result.sessionId, SESSION)
     assert.deepEqual(stopRefused.link.calls.map((entry) => entry.name), [tool, STOP, RELEASE], 'release is still tried after a failed stop')
+  }))
+
+  // The formal review of 2026-12-22 (P3): the started session already works for another task, so it is not this one's to stop.
+  caseTest(ID, 'R6 EP bound elsewhere', 'an attach refused because the session already belongs to another task is not undone: no stop, no release; the error keeps the code and names the session', each(async (tool, start) => {
+    const w = await world({ port: { attach: { ok: false, code: TASK_START.refusal.alreadyBound, field: 'sessionId' } } })
+    const result = await start(w, { ...START_ARGS, taskId: 't1' })
+    refusalOf(result, TASK_START.refusal.alreadyBound)
+    assert.equal(result.sessionId, SESSION)
+    assert.deepEqual(w.link.calls.map((entry) => entry.name), [tool])
   }))
 
   // ---------------------------------------------------------------- R7: the two policies side by side
@@ -310,8 +356,8 @@ export function registerRequiredTaskStartCases() {
     const schemas = Object.fromEntries(START_TOOLS.map((tool) => [tool, START_SCHEMA]))
     for (const policy of ['port', 'none']) {
       const w = await world({ policy, schemas })
-      for (const tool of START_TOOLS) {
-        await t.test(tool + ' (policy ' + policy + ')', () => {
+      for (const tool of TASK_STARTS) {
+        await t.test(tool + ' on the task scope (policy ' + policy + ')', () => {
           assert.deepEqual(requiredAsSet(w.parameters(tool)), requiredAsSet(START_OFFERED))
         })
       }
@@ -327,24 +373,24 @@ export function registerRequiredTaskStartCases() {
     ]
     for (const [label, listedSchema, expected] of rows) {
       const w = await world({ schemas: Object.fromEntries(START_TOOLS.map((tool) => [tool, listedSchema])) })
-      for (const tool of START_TOOLS) {
+      for (const tool of TASK_STARTS) {
         await t.test(tool + ' (' + label + ')', () => assert.deepEqual(w.parameters(tool), expected))
       }
     }
   })
 
-  caseTest(ID, 'R8 DT', 'every other tool is offered with its listed schema; the guard adds only its own optional argument to its own tool, and none to a start', async () => {
+  caseTest(ID, 'R8 DT', 'every other tool is offered to main with its listed schema; the guard adds only its own optional argument to its own tool, and none to a start', async () => {
     const others = [STOP, RELEASE, GUARDED_TOOL, MCP.tools.sessionsList]
     const schemas = Object.fromEntries([...START_TOOLS, ...others].map((tool) => [tool, START_SCHEMA]))
     const plain = await world({ schemas })
-    for (const tool of others) assert.deepEqual(plain.parameters(tool), START_SCHEMA, tool + ' is offered as listed')
+    for (const tool of others) assert.deepEqual(plain.parameters(tool, 'main'), START_SCHEMA, tool + ' is offered to main as listed')
 
     const argument = 'userApproval'
     const guardSchema = { type: 'object' }
     const w = await world({ schemas, guard: { tools: [GUARDED_TOOL], argument, schema: guardSchema, guard: (_name, args, send) => send(args) } })
-    assert.deepEqual(w.parameters(GUARDED_TOOL), { ...START_SCHEMA, properties: { ...START_SCHEMA.properties, [argument]: guardSchema } },
-      'the guarded tool gets the guard\'s argument, optional, and no task argument')
-    for (const tool of START_TOOLS) {
+    assert.deepEqual(w.parameters(GUARDED_TOOL, 'main'), { ...START_SCHEMA, properties: { ...START_SCHEMA.properties, [argument]: guardSchema } },
+      'main\'s guarded tool gets the guard\'s argument, optional, and no task argument')
+    for (const tool of TASK_STARTS) {
       const parameters = w.parameters(tool)
       assert.equal(parameters.properties[argument], undefined, tool + ' got the guard\'s argument')
       assert.deepEqual(requiredAsSet(parameters), requiredAsSet(START_OFFERED), tool + ' still has the task arguments next to a guard')

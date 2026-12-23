@@ -14,7 +14,7 @@
  *   (a role=switch button), SegmentedControl (a radiogroup of role=radio buttons) and Menu (its anchor, and while
  *   open a role=menu of role=menuitem buttons carrying `data-fbtest-menu-item`);
  * - the connector's settings routes, answered from the world: GET state (`entries` built from the token list and
- *   `world.pairs`, `approval`, `overrides`; a `phone` block only when a case sets `world.phone`), POST create (appends the item as the
+ *   `world.pairs`, `approval`; a `phone` block only when a case sets `world.phone`), POST create (appends the item as the
  *   host does), GET notice, POST quick-access, POST phone/qr (ARCH §7.2, §7.3: 409 not-exposable unless the entry is
  *   a switched-on token; else ready with `WORLD.qr`'s svg for `world.phone.tunnel.hostname` while the tunnel is ready,
  *   not ready with the tunnel's {state, reason} otherwise; an exposed entry is tagged phone). `world.answers` override
@@ -112,17 +112,17 @@ function recordingStorage(area, log) {
  * @param options.sdk - the SDK whose Cordis applies the plugins.
  * @param options.lang - the page language.
  * @param options.connector - the connector row's settings value (`tokens`, `approval`, limits…); null: not served.
- * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter, -watchdog).
+ * @param options.members - `{[rowId]: value}` of the served member rows (dsh-connector-adapter; the retired dsh-connector-watchdog for compat rows).
  * @param options.pairs - `{[entryKey]: {id, name, nameGenerated, connected, hosted, url, source, agentUrl, override, sidebarName}}`.
  * @param options.bundles - what remote.pluginManager.listBundles answers.
  * @param options.phone - a state route phone block (`{tunnel: {state, reason, hostname, since, restarts}, cloudflaredSet}`; none by default), `world.phone` afterwards.
  * @param options.clock - true: the page's timers run on a manual clock (`world.tick(ms)`).
  */
-export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, overrides = [], bundles = [], readme = null, catalog = WORLD.catalog, phone, clock = false } = {}) {
+export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {}, members = {}, pairs = {}, bundles = [], readme = null, catalog = WORLD.catalog, phone, clock = false } = {}) {
   const shim = createReactShim({ stale() {} })
   const { React } = shim
   const world = {
-    pairs: structuredClone(pairs), overrides: structuredClone(overrides), notice: null, answers: {},
+    pairs: structuredClone(pairs), notice: null, answers: {},
     approval: { ...WORLD.approval }, phone: structuredClone(phone), fetches: [], mutations: [], errors: [], readmeCalls: 0,
     console: [], storage: [], clipboardFails: false,
   }
@@ -179,7 +179,7 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
   const tokens = () => forms.get(WORLD.ns.connector)?.value?.[WORLD.tokensField] ?? []
   let made = 0
   const routes = {
-    [WORLD.route.state]: () => ({ ok: true, entries: tokens().map((item) => stateEntry(item, world.pairs[item.key])), approval: world.approval, overrides: world.overrides, ...(world.phone === undefined ? {} : { phone: world.phone }) }),
+    [WORLD.route.state]: () => ({ ok: true, entries: tokens().map((item) => stateEntry(item, world.pairs[item.key])), approval: world.approval, ...(world.phone === undefined ? {} : { phone: world.phone }) }),
     [WORLD.route.notice]: () => ({ ok: true, notice: world.notice }),
     [WORLD.route.create]: (body) => {
       const key = WORLD.createdKey(++made)

@@ -9,7 +9,7 @@ import { registerHostCases } from './hosts-cases.mjs'
 import { registerTokenCases } from './tokens-cases.mjs'
 import { registerSidebarCases } from './sidebar-cases.mjs'
 import { registerAdvancedCases } from './advanced-cases.mjs'
-import { registerOverridesAboutCases } from './overrides-about-cases.mjs'
+import { registerAboutCases } from './about-cases.mjs'
 import { registerPhonePageCases } from './phone-page-cases.mjs'
 import { registerPhoneRouteCases } from './phone-route-cases.mjs'
 import { registerRevealCases } from './reveal-cases.mjs'
@@ -32,7 +32,7 @@ forEachVersion((version) => {
   registerTokenCases(version)
   registerSidebarCases(version)
   registerAdvancedCases(version)
-  registerOverridesAboutCases(version)
+  registerAboutCases(version)
   registerPhoneRouteCases(version)
   registerPhonePageCases(version, counter)
   registerRevealCases(version, counter)

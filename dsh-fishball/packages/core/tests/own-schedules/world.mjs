@@ -200,9 +200,18 @@ export function ops(input) {
       if (via === OWN.via.native) return viaNative(agent, name, args)
       return viaDefinition(agent, name, args, exec)
     },
-    /** One plain turn: the schedule tools its first request declares (name, parameters), its system text, DSH's resolution. */
-    async schedDeclared({ sessionId }) {
+    /**
+     * One plain turn: the schedule tools its first request declares (name, parameters), its system text, DSH's resolution.
+     * `bound: false` (a task Session no task holds takes no input, so it has no turn): the tools DSH would declare, no text.
+     */
+    async schedDeclared({ sessionId, bound = true }) {
       const agent = await world.agentOf(sessionId)
+      if (!bound) {
+        const own = agent.ctx.tools.getAll(agent).filter((t) => WANTED.has(t.name))
+        let refused = null
+        try { await world.turn(sessionId) } catch (error) { refused = error?.code ?? String(error) }
+        return { refused, declared: own.map((t) => ({ name: t.name, parameters: t.parameters })), system: null, resolved: [...WANTED].filter((name) => agent.ctx.tools.get(name, agent) !== undefined), listed: own.map((t) => t.name) }
+      }
       const from = model.requests.length
       await world.turn(sessionId)
       const first = model.requests.slice(from).find((r) => r.sessionId === sessionId)

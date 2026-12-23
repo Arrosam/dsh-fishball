@@ -6,8 +6,8 @@
  *    settings (`dsh-agent-connector`) in an accessible tab switcher without requiring users to
  *    navigate into separate sub-bundles.
  * 2. Loads `./client.amenities.js` (a generated copy of dsh-agent-connector's, scripts/client-stamps.mjs)
- *    with the settings kit (`./client.settings-kit.js`, another generated copy) so `dsh-connector-adapter` and
- *    `dsh-connector-watchdog` in the Components section keep their clickable Configure pages (`plugins.row.config`).
+ *    with the settings kit (`./client.settings-kit.js`, another generated copy) so `dsh-connector-adapter`
+ *    in the Components section keeps its clickable Configure page (`plugins.row.config`).
  */
 window.__ModuleLoader__.load({
   id: 'dsh-fishball-bundle',
@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({
     })
 
     const en = {
-      summary: 'All-in-one Fishball embedded edition (instance, connector, adapter, watchdog).',
+      summary: 'All-in-one Fishball embedded edition (instance, connector, adapter).',
       'tab.instance': 'Fishball',
       'tab.connector': 'Connector',
       tabsLabel: 'Fishball configuration sections',
@@ -88,7 +88,7 @@ window.__ModuleLoader__.load({
       'unavailable.connector': 'The Connector component (dsh-connector) is not currently running.',
     }
     const zh = {
-      summary: 'Fishball 一体化嵌入版（包含 Fishball 实例、Connector、Adapter 与 Watchdog）。',
+      summary: 'Fishball 一体化嵌入版（包含 Fishball 实例、Connector 与 Adapter）。',
       'tab.instance': 'Fishball 实例',
       'tab.connector': '连接器与 Token',
       tabsLabel: 'Fishball 配置分区',
@@ -171,4 +171,4 @@ window.__ModuleLoader__.load({
     return { name: BUNDLE.id, inject: ['slots', 'locale'], apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): b27b4e45ea02eb73 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 2cef7d90c6e61296 */

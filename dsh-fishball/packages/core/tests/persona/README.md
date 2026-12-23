@@ -16,12 +16,13 @@ outside `**` markers, because DSH's chat renderer shows `**还在进行中：**d
 
 ## Required task start (PTS-*)
 
-[task-start-cases.mjs](<task-start-cases.mjs>) reads the persona's `PERSONA_ROLE` and the
-fishball-task-dispatch skill's text: both state that `session_start` and `watchdog_session_start` require
-`taskId`, that `stepId` is optional and follows `taskboard_attach`'s rules, that the start attaches the
-session (no second attach), and that `board-not-loaded` is retryable with no replacement session in another
-folder (PTS-01); neither tells Fishball to call `taskboard_attach` (PTS-02); the other rules stay (PTS-03);
-the persona row still carries the persona text (PTS-04). These cases were written by the implementing
+[task-start-cases.mjs](<task-start-cases.mjs>) reads the Task persona (`TASK_PERSONA_ROLE`) and the
+fishball-task-dispatch skill's text: both state that `session_start` requires `taskId`, that `stepId` is
+optional but needed by an unfinished procedure, that the start attaches the session (nothing to attach
+afterwards), and that `board-not-loaded` is retryable with no replacement session in another folder
+(PTS-01); neither names `taskboard_attach`, which a Task is not offered (PTS-02); the other rules stay
+(PTS-03); the persona row still carries the persona text (PTS-04); main's and the Project persona hold no
+part of the rule and the skill sends a manager to the task's session (PTS-05). These cases were written by the implementing
 agent, as no test subagent was available.
 
 The old suite ran on the two bundles of 0.2.1-rc.3 / 0.2.1-rc.2; it now runs on the current DSH only (the

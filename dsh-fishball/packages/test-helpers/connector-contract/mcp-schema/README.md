@@ -59,8 +59,8 @@ tool (R-EXT-12).
   checks (design §3.2), with V2's `LIMITS` and codes (`limit-exceeded`, …).
 - **Objects are closed:** an undeclared argument (`notifyWhenFinished` included) is
   `invalid-arguments` with `isError: true` [spec: tools § Security Considerations; TQ-12].
-- **Refusals name the fields** (the user, 2026-11-30): every `invalid-arguments` of a core tool, a
-  contributed tool and `dshConnectorSessions.start` carries `message`, one shared wording
+- **Refusals name the fields** (the user, 2026-11-30): every `invalid-arguments` of a core tool
+  or a contributed tool carries `message`, one shared wording
   (`src/schema-value/arguments.js`): `<field>: required <type> (<description>)`, `<field>: expected
   <type>`, `<field>: not a declared argument`, or a payload rule's `<field>: expected <bound>`
   (`sessionId: expected a non-empty string`). Nested paths read `answers[0].id`, the arguments
@@ -157,11 +157,8 @@ then the local default. Such a URL may carry the owner's own sign-in token; it i
 - **Event shape (`MAILBOX_EVENT_SCHEMA`):** `{eventId, mailboxGeneration, sequence, type, at,
   sourceSessionId, correlationId, offer?, payload, payloadDigest}`; `offer = {offerId, revision,
   decisionKind}` on the answerable types (`ANSWERABLE_TYPES`).
-- **Payloads (`EVENT_PAYLOAD_SCHEMA`):** offers and `ask` carry the V2 descriptor (a permission a
-  `dshConnectorSessions` delegate claimed but did not decide adds `delegate: {name, outcome, reason?}`,
-  `DELEGATE_OUTCOME` `passed` (its reason, when it gave one) or `failed` (reason: the failure's code),
-  so a judged pass is told apart from a failed delegate; the user, 2026-11-21); `settlement`
-  `{approvalId, outcome, by, answers?, delegate?, risk?, reason?}` (`risk` and `reason`: a principal's
+- **Payloads (`EVENT_PAYLOAD_SCHEMA`):** offers and `ask` carry the V2 descriptor; `settlement`
+  `{approvalId, outcome, by, answers?, risk?, reason?}` (`risk` and `reason`: a principal's
   allow, grant or reject, HIGH-RISK-APPROVAL below); `retirement` `{retiredEventId, reason}`;
   `turn-finished` `{sessionId, outcome, finalMessage?, stop?}` (WAKE-REDUCE below); `state` `{sessionId, running,
   pendingInteraction}` (frozen, no producer); `message` `{text, images}`; `handover` / `takeback` `{sessionId, note}`;
@@ -181,9 +178,7 @@ then the local default. Such a URL may carry the owner's own sign-in token; it i
   design session's amendment.
 - **Settlement (`SETTLEMENT_OUTCOME`, `SETTLED_BY`, PROPOSED):** `allow` / `grant` → `allowed`,
   `reject` → `rejected`, an answered question or plan review → `answered`; `ask` settles nothing.
-  `by` is `user`, `principal` or `delegate` (a
-  main-DSH plugin registered through `dshConnectorSessions.delegates` decided it before any offer;
-  the settlement then carries `delegate: {name, toolName, reason}`; the user, 2026-11-20). A
+  `by` is `user` or `principal`. A
   question also shows its own card in the session; its offer stays open and listed meanwhile (the
   managed-request lifecycle fix, 2026-11-21: "Fishball can always answer while the request is
   open"): the first answer wins, the user's on that card (its settlement goes to the same pair) or
@@ -211,7 +206,7 @@ serves `approval_answer` and `prompt_answer`:
   log (`LOG.highRiskAllowed`: session, tool, request or prompt id, principal key, reason with secret
   shapes masked by `dsh-connector-shared/redact`). That line is the one place a reason reaches the
   log. V3 keeps no audit store (q6), so the log line is the durable record.
-- **Unchanged:** delegates (`by: delegate`, a one-call allow or reject with a reason), the first
+- **Unchanged:** the first
   answer winning, a refused answer leaving the offer live.
 
 ### Managed state (`ManagedState`, `MANAGED_REFUSAL`; task K1c)
@@ -673,7 +668,7 @@ connector sends only what no tool result already said. Fishball core batches wha
 | Event | Before | Now | Why |
 | --- | --- | --- | --- |
 | `state` | on every agent status change of a managed session | **not produced** (type kept, no producer) | "running" is the `running` field of `session_start` / `session_message` / `session_redirect`; "idle" is `turn-finished`; `pendingInteraction` duplicates the offers (`permission` / `question` / `plan-review`) |
-| `settlement` `by: principal` | after the managing agent's own `approval_answer` / `question_answer` | **not produced** | the tool's result (`accepted`, `grantId`) is that outcome; `by: user` and `by: delegate` settlements are unchanged |
+| `settlement` `by: principal` | after the managing agent's own `approval_answer` / `question_answer` | **not produced** | the tool's result (`accepted`, `grantId`) is that outcome; `by: user` settlements are unchanged |
 | `turn-finished` | after every `turn/end`, `{sessionId, running, queued}` | once per standstill, `{sessionId, outcome, finalMessage?, stop?}` | it is the end signal and the report in one, so no `session_read` follows it; `running`/`queued` are always false at a standstill |
 
 - **Standstill:** the root session's agent and every subagent of its tree are idle, with no queued
@@ -683,16 +678,18 @@ connector sends only what no tool result already said. Fishball core batches wha
 - **`outcome: completed`** (last root turn `completed` or `max-tokens`): `finalMessage` is the root's
   last assistant text, at most `TURN_FINISHED.finalMessageBytes` (4096) UTF-8 bytes including the
   `TURN_FINISHED.truncationMarker` when cut (`truncated: true`).
-- **`outcome: stopped`**: any other end (an error, the user's Stop, a hook, an interruption, a
-  plugin's stop such as the watchdog's); `stop = {kind, message}` says why.
+- **`outcome: stopped`**: any other end (an error, the user's Stop, a hook, an interruption); `stop = {kind, message}` says why.
+- **A turn cut by a stop of its DSH** (2026-12-24): DSH unloads the connector before it ends the running turns, and a kill logs
+  no end at all, so this one is reported at the connector's next start, once, as `stopped` with a message that it was
+  interrupted and did not finish, and that any request it was waiting on is closed: no `retirement` is sent for such a
+  request, since the connector is gone before DSH cancels the call. The managed record's optional `turn` marks the running turn until then. A root turn that had
+  completed while its subagents still ran when DSH stopped is not reported.
 - **The manager's own stop** (`session_stop`, the cancel of `session_redirect`) reports nothing.
   Since the user's decision of 2026-11-21 it stops the whole session tree: the root's running turn,
   every running subagent (cancelled as DSH cancels a subagent with its parent) and every running
   background job of the tree (killed), so the session truly stands still. That standstill, the
   short no-op turns the stopped work's own settlement notices would start, and a root turn end that
   was still held behind the running tree all report nothing; the next real turn reports as usual.
-  A plugin's stop (`dshConnectorSessions.stop`, e.g. the watchdog's) keeps DSH's Stop-button
-  meaning (the root's turn only) and is reported.
 - `session_start.running`, `session_message.running`, `session_redirect.running` (required): whether
   the session runs right after the delivery.
 
@@ -720,8 +717,7 @@ Additive (the user's request, 2026-11-30: let a managing agent start a session w
   condition counts), in order, once each. A DSH preset composes plugins (persona, tools, prompt
   sections, skills) and names no model, so this is its summary. No registry: `presets: []`. A
   roster DSH cannot read now is `feature-off`, as for `models_list`.
-- **`session_start`** gains optional `preset` (also `dshConnectorSessions.start`'s `args`, hence
-  Watchdog's `watchdog_session_start`). An empty string is `invalid-arguments` (`preset: expected a
+- **`session_start`** gains optional `preset`. An empty string is `invalid-arguments` (`preset: expected a
   non-empty string`). After the message size and model checks, and before attachments are consumed
   or anything is created, it must be a usable id of the live roster, else `invalid-arguments` with
   `message` `Invalid arguments: preset: expected one of [<usable ids as JSON>]`. DSH's
@@ -731,9 +727,19 @@ Additive (the user's request, 2026-11-30: let a managing agent start a session w
   the check is `feature-off`. A preset that DSH refuses at create (`agent-preset/not-found` or
   `/invalid`: removed or broken after the check) gets the same `invalid-arguments` refusal, with the
   ids usable then, and no session is created; the `attachments` are already consumed by then. The
-  message is cut to K2's 500 characters, as every refusal message is. `dshConnectorSessions.start`
-  answers the same refusal with the same `message`; a contributed tool cannot answer
-  `invalid-arguments` (K2), so Watchdog reports it as `session_start refused: invalid-arguments (…)`.
+  message is cut to K2's 500 characters, as every refusal message is.
+
+## DELEGATE removal (2026-12-22): incompatible
+
+A permission offer's descriptor may carry `sandboxMode`, the mode the asking session's calls run in (2026-12-22, additive):
+`danger-full-access` makes every request of that session high risk for Fishball, and no prefix grant covers its calls. A
+question that is DSH's own grant (intent `approval`, computer use) is never offered to a manager.
+
+The owner removed the connector's `dshConnectorSessions` and `dshConnectorToolOverrides` host services. With the
+permission delegates go `DELEGATE_OUTCOME`, `SETTLED_BY.delegate`, a permission offer's optional `delegate` and a
+settlement's optional `delegate`: no connector from this version on sends them. An event an older connector stored
+before the upgrade is still polled as it was stored (`payload` is any JSON in `MAILBOX_EVENT_SCHEMA`), and an older
+connector may still send them, so a client ignores a field or a `by` it does not know.
 
 ## PHONE-QR amendment (2026-12-09): phone pairing redemption
 

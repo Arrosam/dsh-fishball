@@ -237,7 +237,7 @@ function staticRows(sdk) {
     // Amended by M3 (docs/design/connector-mcp-qr §3.3): the optional phone section, every field undefined; token-first
     // item 5 (R5.1) leaves only cloudflared (no Connection default, no URL or tunnel fields).
     assert.deepEqual(value[PHONE_SETTINGS.section], Object.fromEntries(PHONE_SETTINGS.fields.map((f) => [f, undefined])))
-    // Name shadowing (docs/design/override-name-shadowing ARCH §6.2) removed disabledOverrides with the v1 overrides.
+    // disabledOverrides went with the v1 tool overrides (docs/design/override-name-shadowing ARCH §6.2).
     assert.deepEqual(Object.keys(value).sort(), [S.tokens, S.approval, PHONE_SETTINGS.section, ...Object.keys(limits)].sort())
   })
   // H1 / H2 / NO-DIRECT part 2: removed switches do not change the kept settings, even when malformed.
@@ -661,7 +661,7 @@ function machineRows(sdk) {
     assert.deepEqual(await tokensOf(w), before)
   })
   // AUTH-UC-09 (integration part) / R13: the state route.
-  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, overrides, phone} (no designated since C-WIRE-2, q5; the phone block back since token-first item 3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
+  row(sdk, 'AUTH-UC-09', 'main (R13)', 'GET state: owner-only JSON no-store {ok, entries, approval, phone} (no designated since C-WIRE-2, q5; no overrides since 2026-12-22; the phone block back since token-first item 3); entries in settings order with {key, label, enabled, paired, id, name, lastSeenAt, connected, quickAccessOverride, quickAccessPublishedUrl, quickAccessSource, quickAccessUrl, hosted, sidebar {show, url, source, name}, agentUrl}; sidebar.name: unpaired → null, a named or name-generated non-hosted agent → its name', async (t) => {
     const w = await main(sdk)
     const e1 = await createToken(w, FIXTURE.label.a)
     const e2 = await pairedPrincipal(t, w, { label: FIXTURE.label.b, name: fresh(FIXTURE.name.a) })
@@ -676,8 +676,6 @@ function machineRows(sdk) {
     const json = answer.json
     assert.deepEqual(Object.keys(json).sort(), [...STATE_KEYS])
     assert.equal(json.ok, true)
-    // No plugin overrides a tool and nothing is switched off in this DSH.
-    assert.deepEqual(json.overrides, [])
     assert.deepEqual(json.entries.map((e) => e.key), (await tokensOf(w)).map((i) => i.key), 'entries are not in settings order')
     for (const entry of json.entries) {
       assert.deepEqual(Object.keys(entry).sort(), STATE_ENTRY_KEYS)

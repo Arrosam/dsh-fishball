@@ -7,7 +7,8 @@
  * - B1 A task with its own Session, in_progress and unattended (no work session, or only idle ones) gets exactly one
  *   follow-up board fact through boardQueue.enqueueForTask(A, …) when its OWN Session ends a turn 'completed' (never
  *   manager.enqueueWake, never task B). The same turn end observed again adds none; every later completed A turn end
- *   (new seq) while A is still unattended adds exactly one more.
+ *   (new seq) while A is still unattended adds exactly one more, until (updated, the owner, 2026-12-22) three reminders in
+ *   a row changed nothing: then none, and A's manager is told once (ps1-worker-owner-rules S14).
  * - B2 No follow-up when any of the unit's work sessions is running, waiting or unknown (each beside an idle one); when
  *   A is blocked on a future time hook (also short of the release) or an unmet dependency; awaiting_review; done; dropped.
  * - B3 A procedure task with two parallel due steps, one staffed by a running session and one without a session: the
@@ -17,7 +18,8 @@
  * - B5 A's own 'stopped' turn end latches a stop for A only: A's records are held (isCurrent false, not obsolete, also
  *   a nudge queued before it), no follow-up while stopped, nothing restarts A (clock, B's / main's turn ends, the same
  *   stop again, re-attach, restart over the same store); durable; main and B unaffected; fenced synchronously.
- * - B6 Only the owner's admitted message typed in A's own Session or an admitted card answer on A's lane lifts it; then
+ * - B6 Only the owner's admitted message typed in A's own Session or an admitted card answer on A's lane lifts it (updated,
+ *   2026-12-22: reading the stop notice no longer does); then
  *   the held records are current again and completed A turn ends nudge again. A message to main, main's Resume route,
  *   Fishball's own wake message in A's Session, an owner message in B's Session do not; an owner message in A's Session
  *   does not lift main's board-wide pause.
@@ -118,12 +120,13 @@ async function stopA(w, a) {
 
 // --------------------------------------------------------------------------------------------- B1: the follow-up
 
-test('B05-1 (ST, BVA 1/2/3 turn ends): unattended A with its own Session: each completed turn end of A\'s own Session gives exactly one follow-up on A\'s lane, to A\'s Session; the same turn end observed again gives none; main and the quiet bound B get nothing', async (t) => {
+test('B05-1 (ST, BVA 1/2/3 turn ends): unattended A with its own Session: (updated, 2026-12-22) each completed turn end of A\'s own Session gives exactly one follow-up on A\'s lane, to A\'s Session, until its third reminder in vain, whose turn end gives none and tells main, its manager, once; the same turn end observed again gives none; the quiet bound B gets nothing', async (t) => {
   const w = await b05World(t)
   const a = await toldTask(w, 'A unattended')
   const b = await bystander(w)
   const keys = []
-  for (let i = 1; i <= DATA.repeats; i += 1) {
+  // Its first wake is the first reminder, so the third is read in turn DATA.repeats.
+  for (let i = 1; i < DATA.repeats; i += 1) {
     const m = w.mark()
     const f = await w.taskTurn(a)
     assert.ok(f.admitted.length >= 1, 'precondition: A\'s turn took its pending notice: ' + json(f))
@@ -139,6 +142,13 @@ test('B05-1 (ST, BVA 1/2/3 turn ends): unattended A with its own Session: each c
     s = w.since(m)
     assert.deepEqual(s.waking(a).map((r) => r.key), [item.key], 'turn end ' + i + ' observed again: no second fact: ' + show(s))
   }
+  const m = w.mark()
+  const last = await w.taskTurn(a)
+  await w.replayTask(last)
+  await w.taskTurn(a)
+  const s = w.since(m)
+  noFollowUp(s, a, 'after the third reminder in vain')
+  assert.equal(s.mainAbout(a).filter((e) => e.wake).length, 1, 'main, its manager, is told once: ' + show(s))
 })
 
 test('B05-1b (EP only idle workers): A with two idle work sessions is unattended: one follow-up per completed turn end of its own Session; never main', async (t) => {
@@ -331,7 +341,7 @@ test('B05-4 (DT sessionId × outcome): a turn end reported for A whose sessionId
 })
 
 for (const outcome of [B05.outcome.interrupted, B05.outcome.teardown]) {
-  test('B05-4 (EP outcome ' + outcome + ', repeated): A\'s own turn ends with outcome ' + outcome + ' give no follow-up, no notification anywhere and no stop; a later completed turn end still nudges', async (t) => {
+  test('B05-4 (EP outcome ' + outcome + ', repeated): A\'s own turn ends with outcome ' + outcome + ' give no follow-up and no stop, and ' + (outcome === B05.outcome.interrupted ? 'tell only its manager, once for the same failure (the owner, 2026-12-23)' : 'no notification anywhere') + '; a later completed turn end still nudges', async (t) => {
     const w = await b05World(t)
     const a = await toldTask(w, 'A ' + outcome)
     await w.taskTurn(a)
@@ -339,7 +349,9 @@ for (const outcome of [B05.outcome.interrupted, B05.outcome.teardown]) {
     const m = w.mark()
     for (let i = 0; i < DATA.repeats; i += 1) await w.taskTurn(a, { outcome })
     const s = w.since(m)
-    assert.deepEqual([s.lanes, s.mainEvents], [[], []], outcome + ' turn ends: no notification at all: ' + show(s))
+    assert.deepEqual(s.lanes, [], outcome + ' turn ends: nothing on a task lane: ' + show(s))
+    assert.equal(s.mainEvents.length, outcome === B05.outcome.interrupted ? 1 : 0, outcome + ' turn ends: what the manager hears: ' + show(s))
+    assert.ok(s.mainAbout(a).length === s.mainEvents.length && s.mainEvents.every((e) => e.wake === true), 'it names A and wakes: ' + show(s))
     for (const item of pending) assert.equal(w.core.view.isCurrent(item), true, outcome + ' stops nothing: ' + json(item))
     assert.notEqual((await w.card(a)).wake?.state, B05.pausedState, 'A\'s card is not paused')
     const m2 = w.mark()
@@ -464,6 +476,8 @@ async function lifted(w, a, pending, label) {
   for (const item of pending) assert.equal(w.core.view.isCurrent(item), true, label + ': current again: ' + json(item))
   assert.notEqual((await w.card(a)).wake?.state, B05.pausedState, label + ': A\'s card is not paused')
   await w.taskTurn(a)
+  // Progress, so that the scene's earlier reminders do not end the follow-ups (three in vain, 2026-12-22).
+  await w.ok(B05.tool.update, { id: a, note: 'fbtest progress' })
   const m = w.mark()
   await w.taskTurn(a)
   oneFollowUp(w, w.since(m), a, label + ': nudged again after the lift')
@@ -480,7 +494,7 @@ for (const [label, make] of [['the owner\'s message typed in A\'s Session', owne
   })
 }
 
-test('B05-6a (ST lift: the stop notice admitted): A\'s Session takes the stop notice (settled admitted on A\'s lane): the stop lifts; held records current again; later completed turn ends nudge A', async (t) => {
+test('B05-6a (updated, the owner, 2026-12-22; ST no lift: the stop notice admitted): A\'s Session taking the stop notice (settled admitted on A\'s lane) leaves A stopped: records held, no follow-up at later completed turn ends', async (t) => {
   const w = await b05World(t)
   const { a, pending } = await stopScene(w)
   const { notice } = await stopA(w, a)
@@ -488,7 +502,11 @@ test('B05-6a (ST lift: the stop notice admitted): A\'s Session takes the stop no
   notice.handed = B05.settled.admitted
   await w.core.view.settle(notice, B05.settled.admitted)
   await settle()
-  await lifted(w, a, pending, 'the stop notice admitted')
+  held(w, pending, 'the notice admitted')
+  assert.equal((await w.card(a)).wake?.state, B05.pausedState, 'A\'s card still reads paused')
+  const m = w.mark()
+  await w.taskTurn(a, { admit: false })
+  noFollowUp(w.since(m), a, 'A\'s completed turn end after it')
 })
 
 test('B05-6b (ST no lift: the stop notice dismissed): a dismissed settlement of the stop notice leaves A stopped', async (t) => {

@@ -4,10 +4,10 @@ import { json as jsonResponse, openPage, trackLocale } from '@dsh-instance/test-
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { findAll, textOf } from '@dsh-instance/test-helpers/react-shim'
 import { PACKAGE_DIR } from '../support/instance.mjs'
-import { FIXTURE, INSTANCE_ROUTES, ONBOARDING_ROUTES, PORTAL, UI_ATTR, UI_STEP, WATCHDOG_NS, WATCHDOG_STATE } from './constants.mjs'
+import { FIXTURE, INSTANCE_ROUTES, ONBOARDING_ROUTES, PORTAL, UI_ATTR, UI_STEP } from './constants.mjs'
 
 /** The onboarding steps in the order the forward button walks them. */
-export const STEP_ORDER = Object.freeze([UI_STEP.fishballModel, UI_STEP.watchdog, UI_STEP.memory, UI_STEP.welcome])
+export const STEP_ORDER = Object.freeze([UI_STEP.fishballModel, UI_STEP.memory, UI_STEP.welcome])
 
 /** Waits until exactly one step `step` is shown. */
 export async function waitForStep(page, step) {
@@ -32,8 +32,6 @@ export async function openOnboardingPage(t, sdk, {
   onboardingState = { ok: true, completed: false, needed: true, childReady: true, model: null, catalog: FIXTURE.catalog },
   failState = false,
   instanceStatus = { state: 'ready', code: null, detail: null, notice: null, busy: false },
-  watchdogMode = WATCHDOG_STATE.ready,
-  watchdogInitialModel = undefined,
   mainBundles = [],
   mainPlugins = [],
   pluginManagerMode = 'full',
@@ -45,7 +43,6 @@ export async function openOnboardingPage(t, sdk, {
   withHoldPortal = true,
   respond = () => undefined,
 } = {}) {
-  let currentWatchdogMode = watchdogMode
   const world = {
     state: structuredClone(onboardingState),
     failState,
@@ -56,8 +53,6 @@ export async function openOnboardingPage(t, sdk, {
     mainBundles: structuredClone(mainBundles),
     mainPlugins: structuredClone(mainPlugins),
     requests: [],
-    watchdogCalls: { set: [], unset: [], mutate: [] },
-    watchdogModel: watchdogInitialModel,
   }
 
   const answer = (method, pathname, rawBody) => {
@@ -121,36 +116,16 @@ export async function openOnboardingPage(t, sdk, {
   // Model configForms matching `@deepseek-ai/dsh-client-ui-settings` SDK contract
   const formListeners = new Map()
   const notifyForm = (ns) => { for (const fn of [...(formListeners.get(ns) ?? [])]) fn() }
-  const isWatchdogServed = () => currentWatchdogMode === WATCHDOG_STATE.ready || currentWatchdogMode === WATCHDOG_STATE.unsupported
-  const watchdogSchemaOf = () => (currentWatchdogMode === WATCHDOG_STATE.ready
-    ? { type: 'object', dict: { model: { type: 'object', dict: { provider: { type: 'string' }, model: { type: 'string' }, reasoningEffort: { type: 'string' } } } } }
-    : { type: 'object', dict: { enabled: { type: 'boolean' } } })
 
-  const makeNamespaces = () => {
-    const list = [{
-      ns: FIXTURE.rowId,
-      autoGenerate: false,
-      schema: { type: 'object', dict: { enabled: { type: 'boolean' } } },
-      value: { enabled: true },
-      applies: 'live',
-      secrets: [],
-      revision: 1,
-    }]
-    if (isWatchdogServed()) {
-      list.push({
-        ns: WATCHDOG_NS,
-        autoGenerate: false,
-        schema: watchdogSchemaOf(),
-        value: currentWatchdogMode === WATCHDOG_STATE.ready
-          ? (world.watchdogModel ? { model: world.watchdogModel } : {})
-          : { enabled: true },
-        applies: 'live',
-        secrets: [],
-        revision: 1,
-      })
-    }
-    return list
-  }
+  const makeNamespaces = () => [{
+    ns: FIXTURE.rowId,
+    autoGenerate: false,
+    schema: { type: 'object', dict: { enabled: { type: 'boolean' } } },
+    value: { enabled: true },
+    applies: 'live',
+    secrets: [],
+    revision: 1,
+  }]
 
   let describeSnapshot = {
     status: 'ready',
@@ -175,24 +150,7 @@ export async function openOnboardingPage(t, sdk, {
   const formCache = new Map()
   const getForm = (ns) => {
     if (formCache.has(ns)) return formCache.get(ns)
-    const getSnap = () => {
-      if (ns === WATCHDOG_NS) {
-        if (!isWatchdogServed()) {
-          return { status: 'unavailable', value: undefined, base: undefined, user: undefined, revision: undefined, writable: false }
-        }
-        return {
-          status: 'ready',
-          value: currentWatchdogMode === WATCHDOG_STATE.ready
-            ? (world.watchdogModel ? { model: world.watchdogModel } : {})
-            : { enabled: true },
-          base: {},
-          user: world.watchdogModel ? { model: world.watchdogModel } : {},
-          revision: 1,
-          writable: true,
-        }
-      }
-      return { status: 'ready', value: { enabled: true }, base: { enabled: true }, user: {}, revision: 1, writable: true }
-    }
+    const getSnap = () => ({ status: 'ready', value: { enabled: true }, base: { enabled: true }, user: {}, revision: 1, writable: true })
     let cachedSnap = getSnap()
     formRefreshers.set(ns, () => { cachedSnap = getSnap(); notifyForm(ns) })
     const form = {
@@ -202,28 +160,19 @@ export async function openOnboardingPage(t, sdk, {
         formListeners.get(ns).add(fn)
         return () => formListeners.get(ns)?.delete(fn)
       },
-      async set(field, value) {
-        if (ns === WATCHDOG_NS) {
-          world.watchdogCalls.set.push({ field, value })
-          if (field === 'model') world.watchdogModel = value
-        }
+      async set() {
         cachedSnap = getSnap()
         refreshDescribe()
         notifyForm(ns)
         return true
       },
-      async unset(field) {
-        if (ns === WATCHDOG_NS) {
-          world.watchdogCalls.unset.push({ field })
-          if (field === 'model') world.watchdogModel = undefined
-        }
+      async unset() {
         cachedSnap = getSnap()
         refreshDescribe()
         notifyForm(ns)
         return true
       },
-      async mutate(ops, rev) {
-        if (ns === WATCHDOG_NS) world.watchdogCalls.mutate.push({ ops, rev })
+      async mutate() {
         cachedSnap = getSnap()
         refreshDescribe()
         notifyForm(ns)
@@ -382,15 +331,6 @@ export async function openOnboardingPage(t, sdk, {
     settle: settleAll,
     until: page.until,
     emitRemote,
-    async updateWatchdog({ mode, mainBundles: nextBundles, mainPlugins: nextPlugins } = {}) {
-      if (mode !== undefined) currentWatchdogMode = mode
-      if (nextBundles !== undefined) world.mainBundles = structuredClone(nextBundles)
-      if (nextPlugins !== undefined) world.mainPlugins = structuredClone(nextPlugins)
-      refreshDescribe()
-      emitRemote('plugin-manager/changed', {})
-      emitRemote('config-forms/changed', {})
-      await settleAll()
-    },
     async mountGate({ title = FIXTURE.windowTitle } = {}) {
       assert.ok(activeGate, 'client.onboarding.js did not register a Gate in dshConnectorUiPortal')
       const renderFrame = () => React.createElement('div', { [UI_ATTR.testFrame]: 'mounted' }, 'CHILD_FRAME')

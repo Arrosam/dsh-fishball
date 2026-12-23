@@ -71,6 +71,10 @@ export function ops(input) {
       },
     }
     if (kind === W.port.noWork) return port
+    port.workOwner = ({ targetId, endpointEpoch, sessionId } = {}) => {
+      const b = state.work.find((x) => x.active && x.targetId === targetId && x.endpointEpoch === endpointEpoch && x.sessionId === sessionId)
+      return b ? { taskId: b.taskId, stepId: b.stepId, bindingId: b.bindingId } : null
+    }
     port.workSession = (args) => {
       record(W.method.workSession, args)
       if (kind === W.port.throws) throw new Error(W.portFailure)

@@ -22,14 +22,14 @@ export const TB2A = Object.freeze({
   code: Object.freeze({
     invalidInput: 'invalid-input', projectNotFound: 'project-not-found',
     defaultProject: 'default-project', projectSessionUnavailable: 'project-session-unavailable',
-    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned',
+    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned', projectCreateMainOnly: 'project-create-main-only',
     taskNotInProject: 'task-not-in-project', projectNotAllowed: 'project-not-allowed',
     notFound: 'not-found', projectDeleting: 'project-deleting',
   }),
   tool: Object.freeze({
     read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', append: 'taskboard_append',
     attach: 'taskboard_attach', detach: 'taskboard_detach', procedure: 'taskboard_procedure', step: 'taskboard_step',
-    project: 'taskboard_project', projectMessage: 'taskboard_project_message', memo: 'taskboard_memo',
+    project: 'taskboard_project', projectMessage: 'taskboard_project_message', task: 'taskboard_task', memo: 'taskboard_memo',
     writeWatchHook: 'taskboard_write_watch_hook',
     watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
     setProjectIcon: 'set_project_icon',
@@ -124,6 +124,12 @@ function fakeScope(agent) {
   return { scope, tools, sections, contexts, handlers, effects }
 }
 
+/** One registration in list; its disposer withdraws it (core withdrawn, or the row gone). */
+function registerIn(list, entry) {
+  list.push(entry)
+  return () => { const at = list.indexOf(entry); if (at >= 0) list.splice(at, 1) }
+}
+
 async function waitFor(predicate, label, timeoutMs = 4000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
@@ -134,26 +140,27 @@ async function waitFor(predicate, label, timeoutMs = 4000) {
 }
 
 /**
- * Boot the row over a fake host and fake core. Exposes:
+ * Boot the row over a fake host and fake core (`extend(instance, state)` answers the instance to publish, with a case's
+ * own core members). Exposes:
  *  - doc(), revision(), writes (domain snapshots), warnings
  *  - core.calls: projectSessions/taskSessions/bridge/queue records
  *  - mainInfo/projectInfo(projectId): registered tools, prompt sections/contexts
  *  - callMain/callProject: execute registered tools as the setup agent with a host exec
  *  - planEnsure/planTaskEnsure/planMessage, archiveProject, runningProject, addTarget/listSession
  */
-export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true } } = {}) {
+export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true }, extend = (base) => base } = {}) {
   const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
   const state = {
     doc: { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
     writes: [], warnings: [], callSeq: 0,
     mainSessionId,
     mainSetups: [], taskSetups: [], projectSetups: [],
-    registeredPorts: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
+    routes: new Map(), registeredPorts: [], intercepts: [], mainWakes: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
     targets: clone(targets), listed: new Map(),
     projectCalls: { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [], message: [] },
     taskCalls: { reserve: [], ensure: [], create: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
     queueCalls: { setSource: [], enqueueForTask: [], enqueueForProject: [], withdrawProjectTask: [] },
-    listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [] },
+    listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [], targetsChange: [] },
     ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
     archivedProjects: new Set(), runningProjects: new Set(), page: undefined,
   }
@@ -171,18 +178,19 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     },
   }
   const core = { state, mainAgent }
-  const instance = {
+  const base = {
     apiVersion: FISHBALL_HOST.apiVersion,
     manager: {
       sessionId: () => state.mainSessionId,
-      enqueueWake: async () => {},
+      enqueueWake: async (input) => { state.mainWakes.push(clone(input)) },
       onTurnEnd: (fn) => { state.listeners.turnEnd.push(fn); return () => {} },
       ownerInputBlocks: async (_session, turn) => { state.ownerInputCalls.push({ turn }); return clone(state.ownerWordsByTurn[turn] ?? []) },
-      registerSetup: (pluginId, fn) => { state.mainSetups.push({ pluginId, fn }); return () => {} },
-      registerTaskSetup: (pluginId, fn) => { state.taskSetups.push({ pluginId, fn }); return () => {} },
-      registerProjectSetup: (pluginId, fn) => { state.projectSetups.push({ pluginId, fn }); return () => {} },
+      registerSetup: (pluginId, fn) => { return registerIn(state.mainSetups, { pluginId, fn }) },
+      registerTaskSetup: (pluginId, fn) => { return registerIn(state.taskSetups, { pluginId, fn }) },
+      registerProjectSetup: (pluginId, fn) => { return registerIn(state.projectSetups, { pluginId, fn }) },
     },
-    events: { intercept: () => () => {}, observeTurnFinished: () => () => {} },
+    // Recorded so a row can offer an event to the board's interceptor as core would (PS1-WORKER B4); never answered here.
+    events: { intercept: (registration, handler) => registerIn(state.intercepts, { registration, handler }), observeTurnFinished: () => () => {} },
     boardQueue: {
       open: async () => QUEUE_PORTS,
       setSource: (view) => { state.queueCalls.setSource.push(view) },
@@ -193,7 +201,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       onProjectTurnEnd: (fn) => { state.listeners.projectTurnEnd.push(fn); return () => {} },
     },
     taskPort: {
-      register: (port) => { state.registeredPorts.push(port); return () => {} },
+      register: (port) => registerIn(state.registeredPorts, port),
     },
     taskCards: { withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) },
     taskTools: { register: (agentTools, definition) => agentTools.register(definition) },
@@ -206,6 +214,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
         state.taskCalls.ensure.push({ request: clone(request), argCount: arguments.length, bound: null })
         const call = state.taskCalls.ensure.at(-1)
         const spec = (typeof state.taskEnsurePlan === 'function' ? state.taskEnsurePlan(request) : null) ?? {}
+        if (spec.wait) await spec.wait
         if (spec.reject) throw Object.assign(new Error('fbtest task ensure rejected'), { code: spec.reject })
         const port = state.registeredPorts.at(-1)
         if (spec.bind !== false && typeof port?.bindTaskSession === 'function') {
@@ -213,6 +222,8 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
           call.bound = clone(bound)
           if (bound?.ok !== true) throw Object.assign(new Error('fbtest task bind refused'), { code: bound?.code ?? 'task-session-unavailable' })
         }
+        if (spec.waitAfterBind) await spec.waitAfterBind
+        if (spec.afterBindReject) throw Object.assign(new Error('fbtest task ensure rejected after bind'), { code: spec.afterBindReject })
         if (spec.admitted && typeof port?.briefAdmitted === 'function') await port.briefAdmitted({ taskId: request.taskId, sessionId: request.sessionId, messageId: 'fb_brief_' + request.taskId })
         return { sessionId: request.sessionId, admitted: spec.admitted === true, state: spec.admitted === true ? 'admitted' : 'queued' }
       },
@@ -241,6 +252,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
           call.bound = clone(bound)
           if (bound?.ok !== true) throw Object.assign(new Error('fbtest project bind refused'), { code: bound?.code ?? 'project-session-unavailable' })
         }
+        if (spec.waitAfterBind) await spec.waitAfterBind
         if (spec.afterBindReject) throw Object.assign(new Error('fbtest project ensure rejected after bind'), { code: spec.afterBindReject })
         if (spec.briefAdmitted && typeof port?.projectBriefAdmitted === 'function') {
           call.briefAdmitted = clone(await port.projectBriefAdmitted({ projectId: request.projectId, sessionId: request.sessionId, messageId: TB2A.briefPrefix + request.projectId }))
@@ -283,7 +295,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     ui: {
       targets: {
         list: () => ({ targets: state.targets.map((target) => ({ ...target, state: target.state ?? 'connected' })) }),
-        onChange: () => () => {},
+        onChange: (fn) => { state.listeners.targetsChange.push(fn); return () => {} },
       },
     },
     bridge: (_namespace, bridgeArgs, bridgeContext) => ({
@@ -295,24 +307,41 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     }),
     page: { register: (topic, spec) => { state.page = { topic, spec }; return () => {} } },
   }
+  const instance = extend(base, state)
+  /** One opening of the stored board; once its row closed it, it reads and writes no more, as DSH's storage domain. */
+  const openDomain = () => {
+    let closed = false
+    const open = () => { if (closed) throw Object.assign(new Error('fbtest domain is closed'), { code: 'closed' }) }
+    return { global: { get: () => { open(); return domain.global.get() }, set: async (next) => { open(); return domain.global.set(next) } }, close() { closed = true; domain.close() } }
+  }
   const listeners = []
   const effects = []
+  let provided = instance
   const ctx = {
     logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
-    storage: { domain: { open: async () => domain } },
-    connection: { fetch: { register: () => () => {} } },
-    get: (name) => (name === FISHBALL_HOST.service ? instance : undefined),
+    storage: { domain: { open: async () => openDomain() } },
+    connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
+    get: (name) => (name === FISHBALL_HOST.service ? provided : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
-  t.after(() => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } })
+  const stopRow = () => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } listeners.splice(0) }
+  const provideCore = (next) => {
+    provided = next
+    for (const { name, fn } of [...listeners]) if (name === FISHBALL_HOST.serviceEvent) fn(FISHBALL_HOST.service)
+  }
+  t.after(stopRow)
   const applyPromise = row.apply(ctx, config)
   await applyPromise
   await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
   core.instance = instance
+  /** A host event, as Cordis tells the row. */
+  const hostEmit = (name, ...args) => { for (const item of [...listeners]) if (item.name === name) item.fn(...args) }
 
   const w = {
-    row, state, core, instance, domain, warnings: state.warnings,
+    row, state, core, instance, domain, hostEmit,
+    /** Core publishes next (undefined: core is gone, as when Fishball stops or reloads). */
+    provide(next) { w._mainInfo = undefined; provideCore(next) }, warnings: state.warnings,
     doc: () => state.doc,
     revision: () => state.doc.revision,
     writes: () => state.writes,
@@ -330,16 +359,30 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     planMessage(fn) { state.messagePlan = fn; return true },
     archiveProject(id) { state.archivedProjects.add(id); return true },
     runningProject(id, value = true) { if (value) state.runningProjects.add(id); else state.runningProjects.delete(id); return true },
+    /** Core's row unloads: the fishballInstance service disappears (Cordis announces it). */
+    removeCore() { provideCore(undefined) },
+    /** Core's row loads again: a new fishballInstance over the same fake core. */
+    reloadCore() { provideCore({ ...instance }) },
+    /** Fishball stops: the board row is disposed. */
+    stopRow,
+    /** The disposed row is applied again over the same stored board and core, as DSH does when a plugin is reloaded. */
+    async applyRow(nextConfig = config) {
+      w._mainInfo = undefined
+      await row.apply(ctx, nextConfig)
+      await waitFor(() => state.mainSetups.length > 0, 'the board attach')
+    },
     addTarget(target) { state.targets.push(clone(target)); return target },
+    /** Core's connected-targets change notification (the board refreshes its targets on it). */
+    refreshTargets() { for (const fn of state.listeners.targetsChange) fn(); return state.listeners.targetsChange.length },
     listSession(targetId, session) { state.listed.set(targetId, [...(state.listed.get(targetId) ?? []), clone(session)]); return session },
-    makeExec(agent, { callId, rootCallId, turn, ownerWords } = {}) {
+    makeExec(agent, { callId, rootCallId, turn, ownerWords, signal = new AbortController().signal } = {}) {
       const omitCallId = callId === null
       const id = omitCallId ? undefined : (callId ?? ('call-tb2a-' + (++state.callSeq)))
       if (turn !== undefined) {
         state.toolEvents.push({ type: 'tool/call', data: { callId: rootCallId ?? id, turn } })
         if (ownerWords !== undefined) state.ownerWordsByTurn[turn] = clone(ownerWords)
       }
-      return { ...(id === undefined ? {} : { callId: id }), ...(rootCallId === undefined ? {} : { rootCallId }), agent, signal: new AbortController().signal }
+      return { ...(id === undefined ? {} : { callId: id }), ...(rootCallId === undefined ? {} : { rootCallId }), agent, signal }
     },
     async runSetup(setup, agent, identity) {
       const info = fakeScope(agent)
@@ -353,6 +396,14 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       if (!setup) return undefined
       w._mainInfo = await w.runSetup(setup, mainAgent, { role: 'main', sessionId: mainAgent.id })
       return w._mainInfo
+    },
+    /** The own tools of `taskId`'s task Session, as every registered task setup mounts them. */
+    async taskInfo(taskId, sessionId) {
+      const agent = { id: sessionId, session: { id: sessionId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => state.toolEvents } }
+      const identity = { role: 'task', sessionId, taskId }
+      const info = fakeScope(agent)
+      for (const setup of state.taskSetups) await setup.fn(info.scope, agent, identity)
+      return { ...info, agent, identity }
     },
     async projectInfo(projectId, { identity, agent } = {}) {
       const project = state.doc.projects.find((item) => item.id === projectId)

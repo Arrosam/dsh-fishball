@@ -9,7 +9,7 @@ import { CODE, FAKE_CORE, FIXTURE, PROJECT, ROUTE } from './system/constants.mjs
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import {
-  BRIEF, archiveRoute, createBody, createSettledProject, entryOf, ps1Calls, ps1Wait, refusedRoute, resetPs1,
+  BRIEF, archiveRoute, createBody, createSettledProject, entryOf, firstTurnsDone, ps1Calls, ps1Wait, refusedRoute, resetPs1,
   sessionCalls, setPs1, sorted, startRoute, storedProject, storedProjects, unarchiveRoute,
 } from './ps1/system-helpers.mjs'
 
@@ -19,6 +19,8 @@ const briefBody = (projectId, brief = BRIEF) => ({ projectId, ...brief })
 const START_KEYS = Object.freeze(['handoff', 'ok', 'project', 'revision', 'session'])
 const PROJECT_ENTRY_KEYS = [...PROJECT.entryKeys].sort()
 
+/** Core was asked to ensure projectId's session: the board does so just after it stores the starting Project. */
+const askedCore = async (tb, projectId) => (await ps1Calls(tb)).ensure.some((call) => call.request.projectId === projectId)
 async function seedLegacy(tb, id, label) {
   const name = FIXTURE.name(label)
   await tb.call('boardSeedProject', { project: { id, name, parent_project_id: null } })
@@ -116,7 +118,7 @@ row(world, 'PS1-W16-START-LEGACY-01', 'project/start legacy migration and replay
     first.catch(() => {})
     const starting = await ps1Wait(tb, async () => {
       const stored = await storedProject(tb, legacyId)
-      return stored?.projectSessionStatus === PROJECT.status.starting ? stored : null
+      return stored?.projectSessionStatus === PROJECT.status.starting && await askedCore(tb, stored.id) ? stored : null
     }, 'legacy start committed the reserved starting Project')
     assert.equal(starting.id, legacyId)
     assert.match(starting.projectSessionId, new RegExp('^' + PROJECT.sessionPrefix))
@@ -439,7 +441,7 @@ row(world, 'PS1-W16-START-NESTED-01', 'project/start nested brief support and va
     responsePromise.catch(() => {})
     const starting = await ps1Wait(tb, async () => {
       const stored = await storedProject(tb, legacyId)
-      return stored?.projectSessionStatus === PROJECT.status.starting ? stored : null
+      return stored?.projectSessionStatus === PROJECT.status.starting && await askedCore(tb, stored.id) ? stored : null
     }, 'nested legacy start committed starting Project')
     assert.deepEqual({ goal: starting.brief.goal, criteria: starting.brief.criteria, background: starting.brief.background }, { ...BRIEF })
     const callsDuring = await ps1Calls(tb)
@@ -501,6 +503,7 @@ row(world, 'PS1-W16-START-NESTED-01', 'project/start nested brief support and va
 row(world, 'PS1-W16-ARCHIVE-FRAME-01', 'archive/unarchive publish a live board frame', 'POST project/archive and project/unarchive publish a new board/page-topic frame after the core call so an open page sees archived true/false without reload, while the board revision, tasks, cards, memos and watch hooks stay unchanged', async (tb) => {
   try {
     const p = await createSettledProject(tb, FIXTURE.name('w16 archive frame'))
+    await firstTurnsDone(tb, [p])
     const task = await tb.addOne(FIXTURE.title('w16 archive frame task'), {}, p.id)
     await tb.quiet()
     const before = {

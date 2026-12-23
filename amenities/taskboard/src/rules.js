@@ -34,7 +34,12 @@ export const forcedBlocked = (task, sessions) => hostDriven(task) && !blockedFor
 export const waitEnded = (task, sessions) => blockedForWaiting(task) && !awaitsOwnerAnswer(task)
   && !anyIn(sessions, SESSION_STATE.waiting) && !anyIn(sessions, SESSION_STATE.unknown)
 
-export const forcedInProgress = (task, sessions) => hostDriven(task) && task.status !== STATUS.inProgress
+/**
+ * A unit whose manager escalated its request to the owner (exchanges.js): other work of the task may go on, so a running
+ * session does not lift this block while the owner's question is pending.
+ */
+const escalated = (unit) => awaitsOwnerAnswer(unit) && unit.block.escalates !== undefined
+export const forcedInProgress = (task, sessions) => hostDriven(task) && task.status !== STATUS.inProgress && !escalated(task)
   && anyIn(sessions, SESSION_STATE.running) && !anyIn(sessions, SESSION_STATE.waiting)
 
 /** A task whose own status follows its procedure's steps: a work task running one (a watching task's never does). */

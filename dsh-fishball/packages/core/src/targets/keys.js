@@ -13,3 +13,15 @@ export const keyOf = (kind, targetId, endpointEpoch, remoteId) => JSON.stringify
 
 /** The plain-token handle of a key. */
 export const handleOf = (key) => Buffer.from(key, 'utf8').toString(TARGETS.key.encoding)
+
+/**
+ * `(targetId, other) => boolean`: whether what is known under the target `other` is about the DSH `targetId` names now. A DSH
+ * removed from the list and added again is another target, though its sessions are the same ones: only a target that is
+ * gone, while the asking one is listed, can have become it (the board's `lastWork` has the same rule). It serves to tell whose
+ * a session is, never to let anyone control it. `listed()`: the target ids in the list now.
+ */
+export const sameDshIn = (listed) => (targetId, other) => {
+  if (targetId === other) return true
+  const ids = listed()
+  return ids.includes(targetId) && !ids.includes(other)
+}

@@ -18,6 +18,7 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { TASK_BRIEF } from '../../contracts/constants.js'
+import { HOST } from '../events/constants.js'
 import { fishballDirectoryOf } from './session.js'
 import { isTaskId } from './roles.js'
 import { TASK_SESSION, TaskSessionError, reservedTaskSessionId } from './task-session.js'
@@ -29,7 +30,8 @@ export const TASK_HANDOFF = Object.freeze({
   folder: 'tasks',
   /** A user-role message; its id (one per task, so DSH refuses a second pending copy) and source are TASK_BRIEF's. */
   role: 'user',
-  agent: Object.freeze({ running: 'running' }),
+  /** An adopted Session's status is read every `pollMs` while its old turn ends. */
+  agent: Object.freeze({ running: 'running', pollMs: 200 }),
   services: Object.freeze({ persistence: 'sessionPersistence' }),
   error: Object.freeze({ logMissing: 'SessionPersistenceNotFoundError' }),
   state: Object.freeze({ admitted: 'admitted', queued: 'queued' }),
@@ -50,6 +52,7 @@ export const TASK_HANDOFF = Object.freeze({
     reopenLogUnavailable: 'the original task session log cannot be read in this composition',
     reopenLogUnreadable: 'the original task session log could not be read or does not belong to this task',
     reopenResumeFailed: 'the original task session could not be resumed',
+    reopenStillRunning: 'the task session\'s previous turn has not ended yet',
   }),
 })
 
@@ -244,9 +247,28 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
   }
 
   /**
+   * Reopens a Session DSH itself brought back to life (the owner spoke in it after a restart, before Fishball resumed it), so no
+   * handle here can dispose it. It is taken as it is, once its log proves it the task's and its turn from before the close has
+   * ended; the row's `agent/created` listener gave it the task's role when it came up.
+   */
+  async function adopt(live, { taskId, sessionId }) {
+    const failed = (code, text) => new TaskSessionError(code, text)
+    try { await verifyHeader(live.session?.header, sessionId, path.join(tasksFolder(), taskId)) } catch { throw failed(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed) }
+    const until = Date.now() + TASK_SESSIONS.stopWaitMs
+    while (live.status === TASK_HANDOFF.agent.running) {
+      if (Date.now() >= until) throw failed(TASK_SESSIONS.reopenError.stillRunning, TASK_HANDOFF.text.reopenStillRunning)
+      await new Promise((resolve) => setTimeout(resolve, TASK_HANDOFF.agent.pollMs))
+    }
+    const itsBrief = briefCredentialIn(await eventsOf(live), taskId)
+    // Last: a Session that is being closed is idle, and still listed, until its scope is gone.
+    if (!itsBrief || liveOf(sessionId) !== live || live.ctx?.fiber?.state !== HOST.fiberActive) throw failed(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
+    return { ok: true, taskId, sessionId }
+  }
+
+  /**
    * L07/L08: explicitly load the original stored Session under its own id, never creating a replacement. An Agent
    * still live from before the close is disposed first so the persisted log is the evidence and the write claim is
-   * free; the role setup applies main's current model before this resolves. The caller has already unarchived it.
+   * free; the role setup applies the tasks' current model (task-model.js) before this resolves. The caller has already unarchived it.
    */
   async function resumeReopen(request = {}) {
     await checkReopen(request)
@@ -254,11 +276,16 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     const live = liveOf(sessionId)
     if (live !== undefined) {
       const handle = handles.get(sessionId)
-      if (handle === undefined || handle.agent !== live) {
-        throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
-      }
-      try { await handle.dispose() }
+      if (handle === undefined || handle.agent !== live) return adopt(live, { taskId, sessionId })
+      // Its turn from before the close may never end, and the board's reopens wait in one queue: refuse this one in time.
+      // The disposal goes on, so a later reopen finds the Session free once that turn has ended.
+      const waited = Promise.withResolvers()
+      const timer = setTimeout(() => waited.resolve(false), TASK_SESSIONS.stopWaitMs)
+      let disposed
+      try { disposed = await Promise.race([Promise.resolve(handle.dispose()).then(() => true), waited.promise]) }
       catch { throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed) }
+      finally { clearTimeout(timer) }
+      if (!disposed) throw new TaskSessionError(TASK_SESSIONS.reopenError.stillRunning, TASK_HANDOFF.text.reopenStillRunning)
       handles.delete(sessionId)
       if (liveOf(sessionId) !== undefined) {
         throw new TaskSessionError(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)

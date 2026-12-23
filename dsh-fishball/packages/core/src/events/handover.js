@@ -44,8 +44,9 @@ function claimVerdict(end) {
  * @param {(messageId: string, agent: object) => boolean} owner.isMine whether the owner handed this message over for `agent`
  * @param {(messageId: string, message: object, agent: object) => void} owner.admitted the session admitted it
  *   (`message`: the admitted `user/message` data, as the session recorded it)
- * @param {(messageId: string, reason: string, agent: object) => void} owner.dropped it ended unadmitted (a REASON;
- *   the owner decides what that means for each of the message's members)
+ * @param {(messageId: string, reason: string, agent: object, failed?: boolean) => void} owner.dropped it ended unadmitted
+ *   (a REASON; the owner decides what that means for each of the message's members); `failed`: its turn ended in an error,
+ *   which drops the message for good, read or not (owner, 2026-11-14, again 2026-12-24)
  * @param {(messageId: string, agent: object) => void} owner.redeliver its claiming turn ended by owner teardown
  * @param {() => boolean} owner.closed whether the owner stopped (then nothing is told)
  * @param {(session: object, agent: object) => unknown} [owner.flush] an optional `session/flush` listener
@@ -70,8 +71,11 @@ export function createHandover({ isMine, admitted, dropped, redeliver, closed, f
     for (const [claimedId, owner] of [...claimed]) {
       if (owner !== agent) continue
       claimed.delete(claimedId)
-      if (verdict === REDELIVER) redeliver(claimedId, agent)
-      else dropped(claimedId, verdict, agent)
+      if (verdict === REDELIVER) { redeliver(claimedId, agent); continue }
+      dropped(claimedId, verdict, agent, event.data?.reason?.kind === HOST.error)
+      // DSH gave the unread message back to the inbox before it logged this end: dropped, it must not be read by a later turn.
+      // Not from within the event: the inbox writes to the same session log.
+      queueMicrotask(() => { if (!closed()) removeCopy(agent, claimedId) })
     }
     return undefined
   }

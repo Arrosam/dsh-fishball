@@ -8,9 +8,10 @@
  * (`connect.clientMetadataUrl`, `identity.id`, `identity.name`). MULTI-1 removed
  * `target.url`: the targets are core's own records (src/targets/), added on the settings page.
  *
- * Fishball's model is not a setting here: it always follows this DSH's current default model through
+ * Main's model is not a setting here: it always follows this DSH's current default model through
  * DSH's `agentDefaultModel` service (src/model/selection.js). An old `model` value stored in the row
- * is an unknown key, kept by DSH and never read.
+ * is an unknown key, kept by DSH and never read. `taskModel` is the task Sessions' own model
+ * (settings/constants.js `TASK_MODEL_SETTING`); absent or incomplete, they follow main's.
  *
  * MAIN APPEARANCE (docs/design/main-session-appearance): `appearance.icon` and `appearance.color`, the main
  * session's icon and theme colour, saved together by core's settings card (one mutate) and read only by
@@ -39,12 +40,14 @@
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
-import { APPEARANCE, QUICK_ACCESS_FIELD } from '../settings/constants.js'
+import { APPEARANCE, QUICK_ACCESS_FIELD, TASK_MODEL_SETTING } from '../settings/constants.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
 
 const text = () => Schema.string().volatile()
+/** A string whose invalid stored value reads as absent-like data for its reader to judge, never a startup failure. */
+const looseText = () => Schema.string().loose().volatile()
 /** A whole number of at least `min`; an absent or invalid stored value reads as `fallback` (`loose`). */
 const wholeAtLeast = (min, fallback) => Schema.natural().min(min).default(fallback).loose().volatile()
 
@@ -53,13 +56,15 @@ export const Config = Schema.object({
   identity: Schema.object({ id: text(), name: text() }),
   [QUICK_ACCESS_FIELD]: text(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
-  [SEAM_BRAND.setting]: Schema.string().loose().volatile(),
+  [SEAM_BRAND.setting]: looseText(),
   // The object itself is the live field, not its two members: DSH refuses every save of this row while a stored
   // value that is no object (`appearance: rocket`) sits above the live fields (dsh-settings `validatePaths`).
   [APPEARANCE.setting]: Schema.object({
     [APPEARANCE.field.icon]: Schema.string().loose(),
     [APPEARANCE.field.color]: Schema.string().loose(),
   }).loose().volatile(),
+  // A malformed value is no selection (model/selection.js selectionOf), so task Sessions then follow main's model.
+  [TASK_MODEL_SETTING.name]: Schema.object(Object.fromEntries(TASK_MODEL_SETTING.fields.map((field) => [field, looseText()]))),
   // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails
   // closed, and a bad value never stops core's startup.
   [HIGH_RISK.setting[0]]: Schema.object({

@@ -796,20 +796,9 @@ export const RESYNC_REASON = Object.freeze({ staleCursor: 'stale-cursor' })
  * so it produces no settlement. (`escalate`, which handed a permission to the user and settled
  * nothing, was removed: NO-DIRECT-TO-USER amendment, part 2, README.) `by: principal` replaces
  * V2's `fishball`, since any principal may answer.
- * `by: delegate` (dshConnectorSessions delegates; the user, 2026-11-20: "yes send settlements"): a
- * main-DSH plugin decided the request before any offer was made, so the manager never saw the offer;
- * the settlement then carries `delegate` `{name, toolName, reason}` to say what was decided.
  */
 export const SETTLEMENT_OUTCOME = Object.freeze({ allowed: 'allowed', rejected: 'rejected', answered: 'answered' })
-export const SETTLED_BY = Object.freeze({ user: 'user', principal: 'principal', delegate: 'delegate' })
-/**
- * A permission offer's optional `delegate` `{name, outcome, reason?}` (the user, 2026-11-21, after
- * the Watchdog live test): a delegate claimed the request and did not decide it, so the manager can
- * tell a judged `passed` (its reason, when it gave one) from a `failed` delegate (a throw or an
- * invalid answer; reason = the failure's code). No field: no delegate claimed the request.
- */
-export const DELEGATE_OUTCOME = Object.freeze({ passed: 'passed', failed: 'failed' })
-
+export const SETTLED_BY = Object.freeze({ user: 'user', principal: 'principal' })
 /**
  * Who wrote one message `session_read` returns (K1 amendment at W4b, C-WIRE; requirements 1.41
  * Q-G8 = B, neutral names): V2's `fishball` role is `principal` here, since any principal may send

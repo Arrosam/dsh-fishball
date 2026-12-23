@@ -233,6 +233,7 @@ describe('C06 default ON: high-risk approval proof matrix (real core, tasks A/B,
 
   test('C06-1 prompt_answer uses requestId from promptId: main\'s card bound to promptId is refused for another promptId, allows the bound prompt once without userApproval, replay is used; a task card is not main\'s proof', OPTIONS, async () => {
     const worker = workerId('prompt')
+    W.fake.box.workers.add(worker)
     const promptId = 'fbtest-prompt-' + worker
     const otherPrompt = 'fbtest-prompt-other-' + worker
     const qid = Q.approve

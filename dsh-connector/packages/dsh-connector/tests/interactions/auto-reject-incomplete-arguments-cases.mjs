@@ -29,7 +29,6 @@ const SPEC = Object.freeze({
   rejectionLog: /auto[- ]?reject|reject.*(?:incomplete|truncated)|(?:incomplete|truncated).*reject/i,
   info: 'info',
   nextText: 'done',
-  delegateVerdict: Object.freeze({ verdict: 'reject', reason: 'fixture delegate rejection' }),
 })
 const ACCEPTED = { ok: true, accepted: true }
 const S = SURFACE.settings
@@ -59,11 +58,8 @@ export async function assertQuietRejection(t, w, text, extra) {
   const { sid, hints, before } = await listenForWakes(t, w, p)
   const r = drive(w, sid, text, extra)
   const entries = (await w.call('logs')).length
-  const delegate = { name: IX.delegate.name, sessionId: sid }
-  await w.call('delegateScript', { ...delegate, verdict: SPEC.delegateVerdict })
   t.after(async () => {
     await w.call('releaseHold', { sessionId: sid })
-    await w.call('delegateScript', { ...delegate, verdict: null })
     await free(w, sid)
   })
 
@@ -74,7 +70,6 @@ export async function assertQuietRejection(t, w, text, extra) {
   const wakeCount = hints.length
   assert.equal(await w.call('releaseHold', { sessionId: sid, holdFollowing: true }), true)
   await resultOf(w, sid, r.id)
-  assert.equal((await w.call('delegateSeen')).filter((seen) => seen.sessionId === sid).length, 0, 'incomplete permission reached the delegate')
   assert.equal((await decided(w, text, sid)).outcome, IX.outcome.rejected)
 
   assert.ok(await eventually(() => w.call('isHeld', { sessionId: sid })), 'the session did not resume after the rejection')
@@ -100,7 +95,7 @@ export async function assertQuietRejection(t, w, text, extra) {
 export function registerAutoRejectIncompleteArgumentCases(sdk) {
   const row = (part, title, run) => interactionRow(sdk, SPEC.suite, part, title, run)
 
-  row('default oversized', 'on by default: oversized managed arguments reject before delegate with retry guidance and no approval side effects', async (t) => {
+  row('default oversized', 'on by default: oversized managed arguments reject before any offer with retry guidance and no approval side effects', async (t) => {
     await assertQuietRejection(t, await world(sdk, SPEC.world), wideCommand())
   })
 

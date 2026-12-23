@@ -4,7 +4,7 @@
  * in-memory board port stand-in. No real DSH home, no browser, no lab.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readdir, stat } from 'node:fs/promises'
@@ -198,6 +198,15 @@ export class P4World extends ManagerHostWorld {
         const hook = modelState.hook ?? options.onRequest
         const answer = hook === undefined ? undefined : await hook(record, req)
         if (answer === 'aborted' || req.signal?.aborted) return
+        // `calls` [{name, args}]: one assistant message making those tool calls at once.
+        if (Array.isArray(answer?.calls)) {
+          for (const [index, call] of answer.calls.entries()) {
+            yield { type: 'block-start', index, blockType: 'tool-call' }
+            yield { type: 'block-end', index, block: { type: 'tool-call', id: 'fbtest-call-' + randomUUID(), name: call.name, arguments: JSON.stringify(call.args) } }
+          }
+          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+          return
+        }
         const text = typeof answer?.text === 'string' ? answer.text : P4.reply
         yield { type: 'block-start', index: 0, blockType: 'text' }
         yield { type: 'block-end', index: 0, block: { type: 'text', text } }

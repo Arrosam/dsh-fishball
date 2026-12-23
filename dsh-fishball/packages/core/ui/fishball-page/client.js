@@ -94,6 +94,8 @@ window.__ModuleLoader__.load({
     const REOPEN = Object.freeze({
       slot: 'conversation.input.dock', id: 'fishball-page-task-reopen', order: 0,
       route: '/api/fishball-taskboard/reopen-message', method: 'POST', headers: Object.freeze({ 'content-type': 'application/json' }),
+      /** The board's `reason` when the Session's turn from before the close has not ended (core TASK_SESSIONS.reopenError). */
+      stillRunning: 'task-reopen-still-running',
       httpOk: 200, hook: 'data-fishball-reopen-error', keySeparator: '\u0000', imeKeyCode: 229,
       fallbackIdPrefix: 'submission-', fallbackRadix: 36, fallbackSlice: 2,
       pendingPrefix: 'fishball-page:reopen-pending:',
@@ -316,7 +318,7 @@ window.__ModuleLoader__.load({
       padPx: 4, lanePx: 12, twistiePx: 10, twistieGapPx: 2, triPx: 14, triEdgePx: 3, dropInsetPx: 3,
       rowPx: 36, gapPx: 2, elbowRadiusPx: 6, elbowEndGapPx: 2, hookShortPx: 1,
       /** Icon seat: a palette tile, or a bare glyph centred in it; the rail's are larger, as its other icons. */
-      seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18,
+      seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, seatGapPx: 8,
       /** The spinner a folded row shows for a hidden running session. */
       heldSpinPx: 12,
       /** A session counts as active for this long after its last message (owner, 2026-12-21). */
@@ -1027,7 +1029,7 @@ window.__ModuleLoader__.load({
         children: (names, more, light) => `${names.length + more > 1 ? 'Child Projects' : 'Child Project'} ${names.map(name => `“${name}”`).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${light}`,
         // A row's state word; the main row's long status stays its live region's text (navStatus).
         state: { starting: 'Starting', 'start-failed': 'Start failed', unavailable: 'Unavailable', failed: 'Unavailable', pending: 'Preparing' },
-        starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
+        starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenStillRunning: 'Not reopened, and the message was not sent: what this session was doing before the task was closed has not ended yet. Try again in a while. If it never ends, restart DSH.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
       zh: {
         settings: '设置',
         sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
@@ -1035,7 +1037,7 @@ window.__ModuleLoader__.load({
         lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
         children: (names, more, light) => `子项目${names.map(name => `「${name}」`).join('、')}${more > 0 ? `等 ${names.length + more} 个` : ''}：${light}`,
         state: { starting: '启动中', 'start-failed': '启动失败', unavailable: '不可用', failed: '不可用', pending: '准备中' },
-        starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
+        starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenStillRunning: '没有重开，消息也未发送：这个会话在任务关闭前正在做的事还没有结束。请过一会儿再试；如果一直不结束，请重启 DSH。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
     })
 
     /**
@@ -2483,6 +2485,7 @@ window.__ModuleLoader__.load({
       // Live Project records seen through syncProjects; used only to cross-check the bound session
       // when the board supplied a projectSessionId, and to seed live name/icon on open.
       let projectRecords = []
+      const projectListeners = new Set()
       // The task target whose openSession has not yet been observed on screen; while one is in flight
       // the page stays unready instead of falling back to the main view.
       let opening = null
@@ -2603,6 +2606,8 @@ window.__ModuleLoader__.load({
           restore()
           if (opening === mine) opening = null
           mark()
+          // DSH may have dropped its own selection on the way: with nothing shown, main is, never a blank center.
+          if (viewOf() === PAGE.view.none) select()
           return false
         }
         if (shows(sessionId)) {
@@ -2684,6 +2689,8 @@ window.__ModuleLoader__.load({
         if (!sessionId.startsWith(PROJECT.sessionPrefix) || !listed(sessionId)) return false
         const known = projectRecords.find((item) => item?.id === projectId)
         if (known !== undefined && 'projectSessionId' in known && known.projectSessionId !== sessionId) return false
+        // DSH lists an archived session but shows none for it.
+        if (projectArchived({ projectId, sessionId })) return false
         const previous = approved.get()
         const previousProject = approvedProject.get()
         const mine = Object.freeze({
@@ -2892,10 +2899,8 @@ window.__ModuleLoader__.load({
       }
       /**
        * PS1/CUI2: live Project records from the board/frame update only the approved target's
-       * displayed name/icon; the verified session id never changes. A missing target Project fails
-       * closed (clears the approval) so stale conversation chrome is never shown as an approved
-       * Project; an archived target Project returns to main (the archived session cannot stay
-       * shown); a record naming another session cannot replace the verified session (see below).
+       * displayed name/icon; the verified session id never changes. A missing or archived target
+       * Project returns to main (its session cannot stay shown); a record naming another session cannot replace the verified session (see below).
        */
       function syncProjects(projects) {
         const list = Array.isArray(projects) ? projects
@@ -2903,19 +2908,13 @@ window.__ModuleLoader__.load({
             : projects !== null && typeof projects === 'object' && typeof projects.id === 'string' ? [projects] : null
         if (list === null) return
         projectRecords = list
+        for (const listener of [...projectListeners]) listener()
         const current = approvedProject.get()
         if (current === null) return
         const record = list.find((item) => item?.id === current.projectId)
-        // A missing Project fails closed (the conversation is no longer an approved Project). A
-        // record naming another session cannot replace the verified session, so it only updates
+        // A record naming another session cannot replace the verified session, so it only updates
         // the live display metadata below and leaves the approved session id untouched.
-        if (record === undefined) {
-          approvedProject.set(null)
-          if (opening !== null && opening.projectId === current.projectId) opening = null
-          mark()
-          return
-        }
-        if (record.archived === true) {
+        if (record === undefined || record.archived === true) {
           leaveProject()
           return
         }
@@ -2925,6 +2924,21 @@ window.__ModuleLoader__.load({
         if (name === current.name && icon === current.icon && sameDrawn(drawn, current.drawn)) return
         approvedProject.set(Object.freeze({ ...current, name, icon, drawn }))
         syncPresentation()
+      }
+      /** The board's own record of a Project as last synced (syncProjects), its drawn icon fields included, or undefined. */
+      const boardRecord = (projectId) => projectRecords.find((item) => item?.id === projectId)
+      /**
+       * PS1-WORKER: the live `{name, icon, archived}` of a Project the board synced (syncProjects), or undefined: the ask deck names
+       * a card's Project with it, so a rename or icon change shows on the chip without a new asks frame.
+       */
+      function projectRecord(projectId) {
+        const record = boardRecord(projectId)
+        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon), archived: record.archived === true })
+      }
+      /** Calls `listener` after each new list of Project records; answers what ends that. */
+      function onProjects(listener) {
+        projectListeners.add(listener)
+        return () => { projectListeners.delete(listener) }
       }
       /** The current approved non-main conversation target (Project or task), or null when none/main. */
       function viewTarget() {
@@ -2965,6 +2979,9 @@ window.__ModuleLoader__.load({
         syncTasks,
         openProjectSession,
         syncProjects,
+        projectRecord,
+        onProjects,
+        boardRecord,
         viewTarget,
         reopened,
         dispose() {
@@ -3163,7 +3180,7 @@ window.__ModuleLoader__.load({
               clearPendingSubmission(sessionId)
               setPending(null)
             }
-            setFailure({ text: text.reopenFailed })
+            setFailure({ text: result.body?.reason === REOPEN.stillRunning ? text.reopenStillRunning : text.reopenFailed })
           }
         }
         // The live board opened the target while our submission is unsettled (response in flight or lost):
@@ -3647,8 +3664,13 @@ window.__ModuleLoader__.load({
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
-        `.${C.main}{display:flex;align-items:center;gap:2px;flex:none;min-width:0}`,
+        `.${C.main}{display:flex;flex-wrap:wrap;align-items:center;gap:2px;flex:none;min-width:0}`,
         `${rail} .${C.main}{flex-direction:column}`,
+        // Wide: the row, its status and Retry need more than the column's usual width together. The row and Retry share the first
+        // line, Retry at its end; a status with a Retry (every one but `starting`) takes the next, under the name.
+        `.${C.main}>.${C.treeRow}{flex:1 1 auto;width:auto}`,
+        `.${C.main}>.${PAGE.css.row}{width:auto;margin-inline-start:auto}`,
+        `.${C.main}>.${C.treeRow}~.${PAGE.css.status}:not([${PAGE.statusKind}="${NAV_STATUS.starting.kind}"]){order:1;flex-basis:100%;box-sizing:border-box;padding:0 4px 6px ${startOf(0, TREE.stepMaxPx) + TREE.twistiePx + TREE.twistieGapPx + TREE.seatPx + TREE.seatGapPx}px}`,
         `.${C.list}{display:flex;flex-direction:column;gap:${TREE.gapPx}px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:2px 0 0;padding:0 0 8px;list-style:none}`,
         `${rail} .${C.list}{align-items:center}`,
         `.${C.row}{${V.rowBg}:transparent;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:${TREE.rowPx}px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:var(${V.rowBg});color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
@@ -3698,7 +3720,7 @@ window.__ModuleLoader__.load({
         `@media (hover:hover){.${C.twistie}:not([${H.twistie}="${SIDEBAR.twistie.none}"]):hover{color:var(--dsw-alias-label-primary)}}`,
         `.${C.row}[${H.currentInside}] .${C.twistie}{color:var(--dsw-alias-state-business-primary)}`,
         // The icon seat: the palette tile or a bare glyph centred in it, so every name starts at one place.
-        `.${C.seat}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:8px}`,
+        `.${C.seat}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:${TREE.seatGapPx}px}`,
         `${rail} .${C.seat}{margin:0}`,
         `.${C.face}{display:inline-flex;align-items:center;justify-content:center;line-height:0}`,
         // Unread: the name in bold (the lane holds the dot), and the time when it is the row's own.
@@ -3870,6 +3892,17 @@ window.__ModuleLoader__.load({
           openTask: target => session.openTask(target), syncTasks: tasks => session.syncTasks(tasks),
           openProjectSession: target => session.openProjectSession(target), syncProjects: projects => session.syncProjects(projects),
           viewTarget: () => session.viewTarget(),
+          // PS1-WORKER: the ask deck's Project chip reads the live record here and has its icon drawn here, by the
+          // sidebar rows' own rule (iconLookOf: self-drawn glyph and palette colour, else the built-in glyph), so the
+          // icon set, its checks and its palette rules are not restated in the deck. `projectIcon` answers a React element:
+          // the Project's live look, or `icon` (a built-in id) while the board has not synced that Project; `seat` and
+          // `glyph` are the px of a palette tile and of a bare glyph.
+          projectRecord: projectId => session.projectRecord(projectId),
+          onProjects: listener => session.onProjects(listener),
+          projectIcon({ id, icon }, { seat, glyph }) {
+            const look = iconLookOf(session.boardRecord(id) ?? { icon }, seat, glyph)
+            return h(DrawnIcon, { icon: look.icon, size: look.size })
+          },
           // A Project session's board returns to main through the main row's own explicit return (session.back),
           // when its Project's parent is Default (docs/design/taskboard-child-persistence); never a direct openSession.
           back: () => session.back(),

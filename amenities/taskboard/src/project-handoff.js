@@ -4,10 +4,11 @@
  * A Project's handoff and its one immutable brief live in a single Project record (no separate journal):
  * projectSessionId is reserved deterministically before the Session exists, projectSessionStatus moves
  * starting -> active only once the brief is queued (or verified admitted) and records start-failed on a
- * failed start/handoff, and projectHandoff is the single {requestId,state,lastError?} record. Retrying start
- * or restart recovery re-runs core's reentrant ensure under the same reserved id and stored brief; core
- * verifies the actual Session store/history and fails closed on a lost/foreign log, so the board never
- * creates a second Session or resends the brief.
+ * failed start/handoff, and projectHandoff is the single {requestId,state,lastError?} record. An explicit start,
+ * or restart recovery of an interrupted one, re-runs core's reentrant ensure under the same reserved id and stored
+ * brief; recovery never retries a recorded failure (owner, 2026-12-22). Core verifies the actual Session
+ * store/history and fails closed on a lost/foreign log, so the board never creates a second Session or resends
+ * the brief.
  *
  * Archived state is never stored on a Project: it is read from core/DSH archivedSessionIds on use. Running
  * state is likewise live (the Project's live Agent), never stored.

@@ -57,7 +57,7 @@ export function ops(input) {
       taskIdForSession(sessionId) { for (const [taskId, row] of state.rows) if (row.taskSessionId === sessionId) return taskId; return null },
       taskStanding(taskId) {
         const row = state.rows.get(taskId)
-        return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing } : null
+        return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing, ...(row.stopped === undefined ? {} : { stopped: row.stopped }) } : null
       },
       async workSession() { return { ok: false, code: 'WORK_SESSION_NOT_BOUND', field: 'sessionId' } },
       workOwner: () => null,
@@ -107,15 +107,18 @@ export function ops(input) {
       return { mainId, tasks }
     },
     /** Preset board standing change: open and/or generation (and optionally the Session). */
-    l00SetStanding({ taskId, open, generation, closing, taskSessionId }) {
+    l00SetStanding({ taskId, open, generation, closing, taskSessionId, stopped }) {
       const row = state.rows.get(taskId)
       if (!row) throw new Error('no standing row for ' + taskId)
       if (open !== undefined) row.open = open
       if (generation !== undefined) row.generation = generation
       if (closing !== undefined) row.closing = closing
+      if (stopped !== undefined) row.stopped = stopped
       if (taskSessionId !== undefined) row.taskSessionId = taskSessionId
       return clone(portStanding(taskId))
     },
+    /** The board publishes a change of its view, as after any committed write (a resume). */
+    async l00Changed() { (await openBoard()).instance.boardQueue.setSource(VIEW); return true },
     l00Standing: ({ taskId }) => clone(portStanding(taskId)),
     /** Register the stand-in port and preset one already-persisted task binding/standing (a restart's board state). */
     l00RegisterPort({ taskId, sessionId, generation = L00.generation.first, open = true, closing = false }) {
@@ -326,7 +329,7 @@ export function ops(input) {
 
   function portStanding(taskId) {
     const row = state.rows.get(taskId)
-    return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing } : null
+    return row ? { taskSessionId: row.taskSessionId, generation: row.generation, open: row.open, closing: row.closing, ...(row.stopped === undefined ? {} : { stopped: row.stopped }) } : null
   }
   async function baseEnsure() { return coreOps(input).ensure() }
 }

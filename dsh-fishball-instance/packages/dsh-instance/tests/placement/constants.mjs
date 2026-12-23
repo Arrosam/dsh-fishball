@@ -10,7 +10,7 @@
  *   hosted set alone since the owner's decision of 2026-12-05) is copied into
  *   <profile>/vendor/<name> and <profile>/node_modules/<name>, declared file:./vendor/<name>, and
  *   appended last to the bundles. Its bundled dependencies (fishball-heartbeat, fishball-taskboard,
- *   fishball-consultant, fishball-shared) go beside it, never as bundles; the record
+ *   fishball-shared) go beside it, never as bundles; the record
  *   fishball-placement.json keeps the owner's switches. The old standalone fishball-ui is no longer
  *   placed;
  * - the withdrawn umbrella (2026-12-05): a child that declares fishball-amenities (registry spec,
@@ -136,6 +136,8 @@ export const BUNDLES = Object.freeze([SET.core])
  * (now absent) or as a vendored copy; the next start drops the declaration and places nothing of it.
  */
 export const RETIRED_BOARD = Object.freeze({ name: 'fishball-board', liveFolder: Object.freeze(['amenities', 'board']) })
+/** Retired the same way when the owner removed the Consultant (2026-12-22, PS1-ADVISOR): amenities/consultant is gone. */
+export const RETIRED_CONSULTANT = Object.freeze({ name: 'fishball-consultant', liveFolder: Object.freeze(['amenities', 'consultant']) })
 /**
  * PLACE-RETIRED-02..05: what a copy start deletes of the retired board. It owns the real folder
  * <name> and the interrupted swap leftovers <name>.placing-<anything> and <name>.previous-<anything>
@@ -154,7 +156,7 @@ export const RETIRED_COPIES = Object.freeze({
   content: 'index.js',
 })
 /** The members fishball-core depends on and bundles (2026-12-05): placed beside it, never as bundles. */
-export const MEMBER_PACKAGES = Object.freeze(['fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant'])
+export const MEMBER_PACKAGES = Object.freeze(['fishball-heartbeat', 'fishball-taskboard'])
 
 /**
  * The withdrawn umbrella in a child an earlier instance set up (PLACE-WITHDRAWN-*). `liveFolder`:

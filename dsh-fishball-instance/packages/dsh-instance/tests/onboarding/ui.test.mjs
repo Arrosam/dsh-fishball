@@ -21,8 +21,6 @@ import {
   TERMINAL_INSTANCE_STATES,
   UI_ATTR,
   UI_STEP,
-  WATCHDOG_NS,
-  WATCHDOG_STATE,
 } from './constants.mjs'
 import { openOnboardingPage } from './page.mjs'
 
@@ -32,7 +30,7 @@ async function waitForStep(page, step) {
 }
 
 async function advanceToStep(page, targetStep) {
-  const order = [UI_STEP.fishballModel, UI_STEP.watchdog, UI_STEP.memory, UI_STEP.welcome]
+  const order = [UI_STEP.fishballModel, UI_STEP.memory, UI_STEP.welcome]
   const targetIdx = order.indexOf(targetStep)
   assert.ok(targetIdx >= 0)
   await waitForStep(page, order[0])
@@ -123,7 +121,6 @@ eachSdk((sdk) => {
         // Verify check -> add(all missing ids) -> state refresh
         assert.ok(await page.until(() => page.requestsOf('POST', INSTANCE_ROUTES.modelsAdd).length === 1), 'expected models/add POST')
         assert.equal(page.requestsOf('POST', INSTANCE_ROUTES.modelsCheck).length, 1)
-        assert.deepEqual(page.world.hostCatalogCalls, [[]], 'sync reads remote.models.catalog() without session arguments')
         const addReq = page.requestsOf('POST', INSTANCE_ROUTES.modelsAdd)[0]
         assert.equal(addReq.body.checkId, FIXTURE.checkId)
         assert.deepEqual(addReq.body.ids, FIXTURE.missingProviders.map((p) => p.id))
@@ -398,7 +395,7 @@ eachSdk((sdk) => {
 
         // Navigate forward to Step 2 and back to Step 1 -> both selects preserved
         await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.watchdog)
+        await waitForStep(page, UI_STEP.memory)
         await page.press(page.byAttr(UI_ATTR.back)[0])
         await waitForStep(page, UI_STEP.fishballModel)
         assert.equal(String(modelSelectOf(page).props.value), KEY_GPT5)
@@ -762,327 +759,13 @@ eachSdk((sdk) => {
         await waitForStep(page, UI_STEP.fishballModel)
 
         await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.watchdog)
+        await waitForStep(page, UI_STEP.memory)
         assert.equal(page.requestsOf('POST', ONBOARDING_ROUTES.model).length, 0)
         assert.deepEqual(page.world.errors, [])
       })
     })
 
-    describe('Step 2: Watchdog model configuration & status detection (DT + EP + BVA + ST)', () => {
-      caseTest(sdk, 'ONBOARD-UI-DT-16', 'main', 'DT-1 (ready): renders watchdog select, picks model via scope.set, shows saved badge, and unsets on empty selection', async (t) => {
-        const page = await openOnboardingPage(t, sdk, { watchdogMode: WATCHDOG_STATE.ready })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.ready).length === 1), 'expected watchdog ready state')
-        const selectReady = await page.until(() => {
-          const [sel] = page.byAttr(UI_ATTR.watchdogSelect)
-          if (!sel) return false
-          const options = page.find((n) => n.tag === 'option')
-          return options.length >= 2
-        })
-        assert.ok(selectReady, 'expected <select data-onboarding-watchdog-select> with empty option + catalog model options')
-
-        const options = page.find((n) => n.tag === 'option')
-        const emptyOpt = options.find((o) => String(o.props.value ?? '') === '')
-        const nonEmptyOpts = options.filter((o) => String(o.props.value ?? '') !== '')
-        assert.ok(emptyOpt, 'expected empty (disabled) option in watchdog select')
-        // Step 2 Watchdog <select> intentionally stays flat across (model x effort):
-        // FIXTURE.catalog = deepseek-chat (1) + deepseek-reasoner (2 efforts) + gpt-5 (2 efforts) = 5 flat options
-        assert.equal(nonEmptyOpts.length, 5, 'Step 2 watchdog select must still list all 5 flat (model, reasoningEffort) combinations')
-        const effortOpt = nonEmptyOpts.find((o) => String(o.props.value).includes('gpt-5') && String(o.props.value).includes('high'))
-        assert.ok(effortOpt, 'expected flat (openai, gpt-5, high) option in watchdog select')
-
-        // Pick a flat model+effort option -> scope.set('model', { provider, model, reasoningEffort }) + saved badge
-        await page.select(page.byAttr(UI_ATTR.watchdogSelect)[0], String(effortOpt.props.value))
-        assert.ok(await page.until(() => page.world.watchdogCalls.set.length === 1), 'expected scope.set("model", selection)')
-        assert.equal(page.world.watchdogCalls.set[0].field, 'model')
-        assert.deepEqual({ ...page.world.watchdogCalls.set[0].value }, FIXTURE.modelB)
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogSaved).length >= 1), 'expected [data-onboarding-watchdog-saved]')
-
-        // Pick empty -> scope.unset('model')
-        await page.select(page.byAttr(UI_ATTR.watchdogSelect)[0], '')
-        assert.ok(await page.until(() => page.world.watchdogCalls.unset.length === 1), 'expected scope.unset("model")')
-        assert.equal(page.world.watchdogCalls.unset[0].field, 'model')
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-17', 'main', 'DT-2a (missing): neither bundle nor plugin exists -> missing state and allows advancing', async (t) => {
-        const page = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [],
-          mainPlugins: [],
-        })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.missing).length === 1), 'expected watchdog missing state')
-        assert.equal(page.byAttr(UI_ATTR.watchdogSelect).length, 0)
-        await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.memory)
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-18', 'main', 'DT-2b (missing): bundle exists with installed=false and no error -> missing state', async (t) => {
-        const page = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: false, enabled: false }],
-          mainPlugins: [],
-        })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.missing).length === 1), 'uninstalled bundle without error must show missing')
-        assert.equal(page.byAttr(UI_ATTR.watchdogSelect).length, 0)
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-19', 'main', 'DT-3 (unsupported): watchdog served without model field shows unsupported state and allows advancing', async (t) => {
-        const page = await openOnboardingPage(t, sdk, { watchdogMode: WATCHDOG_STATE.unsupported })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.unsupported).length === 1), 'expected watchdog unsupported state')
-        assert.equal(page.byAttr(UI_ATTR.watchdogSelect).length, 0)
-        await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.memory)
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-20', 'main', 'DT-4a (disabled via bundle): installed=true, enabled=false, no error -> disabled state with distinct copy from missing (en & zh)', async (t) => {
-        for (const lang of LANGS) {
-          const missingPage = await openOnboardingPage(t, sdk, {
-            lang,
-            watchdogMode: WATCHDOG_STATE.missing,
-            mainBundles: [],
-            mainPlugins: [],
-          })
-          await missingPage.mountGate()
-          await advanceToStep(missingPage, UI_STEP.watchdog)
-          assert.ok(await missingPage.until(() => missingPage.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.missing).length === 1))
-          const missingText = missingPage.text()
-
-          const disabledPage = await openOnboardingPage(t, sdk, {
-            lang,
-            watchdogMode: WATCHDOG_STATE.missing,
-            mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: false }],
-            mainPlugins: [],
-          })
-          await disabledPage.mountGate()
-          await advanceToStep(disabledPage, UI_STEP.watchdog)
-          assert.ok(await disabledPage.until(() => disabledPage.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.disabled).length === 1), `expected disabled state in ${lang}`)
-          assert.equal(disabledPage.byAttr(UI_ATTR.watchdogSelect).length, 0)
-          const disabledText = disabledPage.text()
-          assert.notEqual(disabledText, missingText, `disabled message must differ from missing message in ${lang}`)
-
-          // User can still advance cleanly
-          await disabledPage.press(disabledPage.byAttr(UI_ATTR.next)[0])
-          await waitForStep(disabledPage, UI_STEP.memory)
-          assert.deepEqual(disabledPage.world.errors, [])
-        }
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-21', 'main', 'DT-4b (disabled via plugin entry): plugin entry enabled=false, no error -> disabled state', async (t) => {
-        const page = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: false, fiberPhase: null }],
-        })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.disabled).length === 1))
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-22', 'main', 'DT-5a (error via failed plugin): fiberPhase="failed" shows error state and displays plugin.diagnostic', async (t) => {
-        const diagnostic = 'Watchdog boot crash XYZ-42'
-        const page = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true }],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: 'failed', diagnostic }],
-        })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.error).length === 1), 'expected error state for fiberPhase="failed"')
-        assert.ok(page.text().includes(diagnostic), `expected diagnostic "${diagnostic}" in: ${page.text()}`)
-        assert.equal(page.byAttr(UI_ATTR.watchdogSelect).length, 0)
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-23', 'main', 'DT-5b (error via bundle.error): displays bundle.error.diagnostic, or falls back to bundle.error.code', async (t) => {
-        // With diagnostic
-        const p1 = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true, error: { code: 'LOAD_FAILED', diagnostic: 'Manifest broken ABC' } }],
-          mainPlugins: [],
-        })
-        await p1.mountGate()
-        await advanceToStep(p1, UI_STEP.watchdog)
-        assert.ok(await p1.until(() => p1.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.error).length === 1))
-        assert.ok(p1.text().includes('Manifest broken ABC'), `expected bundle.error.diagnostic in: ${p1.text()}`)
-
-        // Without diagnostic -> displays code
-        const p2 = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true, error: { code: 'ERR_WATCHDOG_BROKEN' } }],
-          mainPlugins: [],
-        })
-        await p2.mountGate()
-        await advanceToStep(p2, UI_STEP.watchdog)
-        assert.ok(await p2.until(() => p2.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.error).length === 1))
-        assert.ok(p2.text().includes('ERR_WATCHDOG_BROKEN'), `expected bundle.error.code in: ${p2.text()}`)
-        assert.deepEqual(p1.world.errors, [])
-        assert.deepEqual(p2.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-24', 'main', 'DT-5c (error via enabled-but-no-form): installed & enabled, availability!="missing", fiberPhase active, form absent -> error state', async (t) => {
-        const page = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true, availability: 'profile' }],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: 'active' }],
-        })
-        await page.mountGate()
-        await advanceToStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.error).length === 1), 'enabled active watchdog with missing form must report error')
-        assert.deepEqual(page.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-BVA-25', 'main', 'BVA (pending/loading guard on DT-5c): enabled watchdog with fiberPhase="pending" or "loading" does not falsely report error', async (t) => {
-        for (const phase of ['pending', 'loading']) {
-          const page = await openOnboardingPage(t, sdk, {
-            watchdogMode: WATCHDOG_STATE.missing,
-            mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true, availability: 'profile' }],
-            mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: phase }],
-          })
-          await page.mountGate()
-          await advanceToStep(page, UI_STEP.watchdog)
-          await page.settle()
-          assert.equal(page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.error).length, 0, `fiberPhase="${phase}" must not falsely report error`)
-          assert.deepEqual(page.world.errors, [])
-        }
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-EP-26', 'main', 'EP fallback compatibility: missing or incomplete remote.pluginManager falls back gracefully to missing with zero errors', async (t) => {
-        for (const pluginManagerMode of ['absent', 'no-list']) {
-          const page = await openOnboardingPage(t, sdk, {
-            watchdogMode: WATCHDOG_STATE.missing,
-            pluginManagerMode,
-          })
-          await page.mountGate()
-          await advanceToStep(page, UI_STEP.watchdog)
-
-          assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.missing).length === 1), `mode "${pluginManagerMode}" must fall back to missing`)
-          assert.deepEqual(page.world.errors, [])
-        }
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-ST-27', 'main', 'ST live transitions: disabled -> ready and error -> ready update Step 2 UI live on plugin-manager/changed & config-forms/changed', async (t) => {
-        // Transition 1: disabled -> ready
-        const p1 = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: false }],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: false, fiberPhase: null }],
-        })
-        await p1.mountGate()
-        await advanceToStep(p1, UI_STEP.watchdog)
-        assert.ok(await p1.until(() => p1.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.disabled).length === 1))
-
-        await p1.updateWatchdog({
-          mode: WATCHDOG_STATE.ready,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true }],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: 'active' }],
-        })
-        assert.ok(await p1.until(() => p1.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.ready).length === 1), 'disabled -> ready live update')
-        assert.ok(await p1.until(() => p1.byAttr(UI_ATTR.watchdogSelect).length === 1))
-
-        // Transition 2: error -> ready
-        const p2 = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true }],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: 'failed', diagnostic: 'Temporary failure' }],
-        })
-        await p2.mountGate()
-        await advanceToStep(p2, UI_STEP.watchdog)
-        assert.ok(await p2.until(() => p2.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.error).length === 1))
-
-        await p2.updateWatchdog({
-          mode: WATCHDOG_STATE.ready,
-          mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true }],
-          mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: 'active' }],
-        })
-        assert.ok(await p2.until(() => p2.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.ready).length === 1), 'error -> ready live update')
-        assert.ok(await p2.until(() => p2.byAttr(UI_ATTR.watchdogSelect).length === 1))
-        assert.deepEqual(p1.world.errors, [])
-        assert.deepEqual(p2.world.errors, [])
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-DT-28', 'main', 'DT strict Cordis proxy: throwing ctx.remote.pluginManager uses ctx.get("remote.pluginManager") without crash across disabled / error / missing', async (t) => {
-        const cases = [
-          {
-            label: 'disabled',
-            expected: WATCHDOG_STATE.disabled,
-            mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: false }],
-            mainPlugins: [],
-          },
-          {
-            label: 'error',
-            expected: WATCHDOG_STATE.error,
-            mainBundles: [{ name: WATCHDOG_NS, installed: true, enabled: true }],
-            mainPlugins: [{ entryId: WATCHDOG_NS, moduleName: WATCHDOG_NS, enabled: true, fiberPhase: 'failed', diagnostic: 'Strict proxy boot error' }],
-            expectText: 'Strict proxy boot error',
-          },
-          {
-            label: 'missing',
-            expected: WATCHDOG_STATE.missing,
-            mainBundles: [],
-            mainPlugins: [],
-          },
-        ]
-
-        for (const row of cases) {
-          const page = await openOnboardingPage(t, sdk, {
-            watchdogMode: WATCHDOG_STATE.missing,
-            strictRemoteProxy: true,
-            pluginManagerMode: 'full',
-            mainBundles: row.mainBundles,
-            mainPlugins: row.mainPlugins,
-          })
-          await page.mountGate()
-          await waitForStep(page, UI_STEP.fishballModel)
-          await page.press(page.byAttr(UI_ATTR.next)[0])
-          await waitForStep(page, UI_STEP.watchdog)
-
-          assert.ok(
-            await page.until(() => page.byAttr(UI_ATTR.watchdogState, row.expected).length === 1),
-            `strict proxy (${row.label}) must classify as ${row.expected}`,
-          )
-          if (row.expectText) {
-            assert.ok(page.text().includes(row.expectText), `expected "${row.expectText}" in: ${page.text()}`)
-          }
-          assert.deepEqual(page.world.errors, [], `unexpected errors for strict proxy (${row.label})`)
-        }
-      })
-
-      caseTest(sdk, 'ONBOARD-UI-EP-29', 'main', 'EP strict Cordis proxy: throwing ctx.remote.pluginManager with ctx.get("remote.pluginManager") === undefined falls back to missing without crash', async (t) => {
-        const page = await openOnboardingPage(t, sdk, {
-          watchdogMode: WATCHDOG_STATE.missing,
-          strictRemoteProxy: true,
-          pluginManagerMode: 'absent',
-        })
-        await page.mountGate()
-        await waitForStep(page, UI_STEP.fishballModel)
-        await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.watchdog)
-
-        assert.ok(await page.until(() => page.byAttr(UI_ATTR.watchdogState, WATCHDOG_STATE.missing).length === 1), 'must fall back cleanly to missing')
-        assert.deepEqual(page.world.errors, [])
-      })
-    })
-
-    describe('Step 3: 4 Recommended plugins (EP + ST + en/zh descriptions)', () => {
+    describe('Step 2: 4 Recommended plugins (EP + ST + en/zh descriptions)', () => {
       caseTest(sdk, 'ONBOARD-UI-EP-30', 'main', 'EP/ST: lists all 4 recommended plugins (including billion-context) with distinct concise descriptions in en & zh and no generic meow-memory note', async (t) => {
         for (const lang of LANGS) {
           const page = await openOnboardingPage(t, sdk, { lang })
@@ -1110,7 +793,7 @@ eachSdk((sdk) => {
         }
       })
 
-      caseTest(sdk, 'ONBOARD-UI-ST-31', 'main', 'ST: installing billion-context triggers child plugin install dialog, marks installed when in inventory, and advances to Step 4', async (t) => {
+      caseTest(sdk, 'ONBOARD-UI-ST-31', 'main', 'ST: installing billion-context triggers child plugin install dialog, marks installed when in inventory, and advances to Step 3', async (t) => {
         const installedPkg = MEMORY_PLUGINS[0]
         const page = await openOnboardingPage(t, sdk, {
           installedFishballBundles: [{ name: installedPkg, version: '1.0.0', enabled: true }],
@@ -1128,7 +811,7 @@ eachSdk((sdk) => {
         const inspected = await page.until(() => page.requestsOf('POST', INSTANCE_ROUTES.pluginsInspect).some((r) => r.body?.spec === BILLION_CONTEXT))
         assert.ok(inspected, `expected install dialog to inspect "${BILLION_CONTEXT}"`)
 
-        // When billion-context is present in child inventory, it shows as installed and Continue advances to Step 4
+        // When billion-context is present in child inventory, it shows as installed and Continue advances to Step 3
         const pageWithBillion = await openOnboardingPage(t, sdk, {
           installedFishballBundles: [{ name: BILLION_CONTEXT, version: '1.0.0', enabled: true }],
         })
@@ -1143,8 +826,8 @@ eachSdk((sdk) => {
       })
     })
 
-    describe('Step 4, Back Navigation, Skip on Any Step, and Locales (ST + EP)', () => {
-      caseTest(sdk, 'ONBOARD-UI-ST-32', 'main', 'ST-1: full 4-step flow with two-dropdown effort model -> welcome summary displays formatted label with effort -> clicking Start posts complete("completed") and renders frame', async (t) => {
+    describe('Step 3, Back Navigation, Skip on Any Step, and Locales (ST + EP)', () => {
+      caseTest(sdk, 'ONBOARD-UI-ST-32', 'main', 'ST-1: full 3-step flow with two-dropdown effort model -> welcome summary displays formatted label with effort -> clicking Start posts complete("completed") and renders frame', async (t) => {
         const page = await openOnboardingPage(t, sdk)
         await page.mountGate()
         await waitForStep(page, UI_STEP.fishballModel)
@@ -1154,22 +837,20 @@ eachSdk((sdk) => {
         await page.select(effortSelectOf(page), MODEL_FIXTURE.gpt5.efforts.high.id)
         assert.ok(await page.until(() => page.byAttr(UI_ATTR.modelSaved).length >= 1))
 
-        // Navigate Steps 1 -> 2 -> 3 -> 4
-        await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.watchdog)
+        // Navigate Steps 1 -> 2 -> 3
         await page.press(page.byAttr(UI_ATTR.next)[0])
         await waitForStep(page, UI_STEP.memory)
         await page.press(page.byAttr(UI_ATTR.next)[0])
         await waitForStep(page, UI_STEP.welcome)
 
         const welcomeNodes = page.byAttr(UI_ATTR.welcome)
-        assert.equal(welcomeNodes.length, 1, 'Step 4 must render [data-onboarding-welcome]')
+        assert.equal(welcomeNodes.length, 1, 'Step 3 must render [data-onboarding-welcome]')
         assert.ok(
           textOf(welcomeNodes[0]).includes(MODEL_FIXTURE.gpt5.highSummaryLabel),
-          `Step 4 welcome summary must include "${MODEL_FIXTURE.gpt5.highSummaryLabel}"; got: ${textOf(welcomeNodes[0])}`,
+          `Step 3 welcome summary must include "${MODEL_FIXTURE.gpt5.highSummaryLabel}"; got: ${textOf(welcomeNodes[0])}`,
         )
         const [startBtn] = page.byAttr(UI_ATTR.start)
-        assert.ok(startBtn, 'Step 4 must render [data-onboarding-start]')
+        assert.ok(startBtn, 'Step 3 must render [data-onboarding-start]')
 
         await page.press(startBtn)
         assert.ok(await page.until(() => page.hasFrame()), 'clicking Start must transition immediately to renderFrame()')
@@ -1179,7 +860,7 @@ eachSdk((sdk) => {
         assert.deepEqual(page.world.errors, [])
       })
 
-      caseTest(sdk, 'ONBOARD-UI-ST-33', 'main', 'ST-2: Back button navigates cleanly 4 -> 3 -> 2 -> 1 without losing Step 1 selection', async (t) => {
+      caseTest(sdk, 'ONBOARD-UI-ST-33', 'main', 'ST-2: Back button navigates cleanly 3 -> 2 -> 1 without losing Step 1 selection', async (t) => {
         const page = await openOnboardingPage(t, sdk)
         await page.mountGate()
         await waitForStep(page, UI_STEP.fishballModel)
@@ -1188,19 +869,15 @@ eachSdk((sdk) => {
         await page.select(modelSelectOf(page), KEY_PLAIN)
         assert.ok(await page.until(() => String(modelSelectOf(page).props.value) === KEY_PLAIN))
 
-        // Forward to Step 4
-        await page.press(page.byAttr(UI_ATTR.next)[0])
-        await waitForStep(page, UI_STEP.watchdog)
+        // Forward to Step 3
         await page.press(page.byAttr(UI_ATTR.next)[0])
         await waitForStep(page, UI_STEP.memory)
         await page.press(page.byAttr(UI_ATTR.next)[0])
         await waitForStep(page, UI_STEP.welcome)
 
-        // Backward: 4 -> 3 -> 2 -> 1
+        // Backward: 3 -> 2 -> 1
         await page.press(page.byAttr(UI_ATTR.back)[0])
         await waitForStep(page, UI_STEP.memory)
-        await page.press(page.byAttr(UI_ATTR.back)[0])
-        await waitForStep(page, UI_STEP.watchdog)
         await page.press(page.byAttr(UI_ATTR.back)[0])
         await waitForStep(page, UI_STEP.fishballModel)
 
@@ -1213,7 +890,7 @@ eachSdk((sdk) => {
         assert.deepEqual(page.world.errors, [])
       })
 
-      for (const step of [UI_STEP.fishballModel, UI_STEP.watchdog, UI_STEP.memory, UI_STEP.welcome]) {
+      for (const step of [UI_STEP.fishballModel, UI_STEP.memory, UI_STEP.welcome]) {
         caseTest(sdk, 'ONBOARD-UI-ST-34', step, `ST-3: Skip button on step "${step}" posts complete("skipped") and transitions immediately to renderFrame()`, async (t) => {
           const page = await openOnboardingPage(t, sdk)
           await page.mountGate()
@@ -1231,13 +908,13 @@ eachSdk((sdk) => {
         })
       }
 
-      caseTest(sdk, 'ONBOARD-UI-EP-35', 'main', 'EP: en and zh locales render distinct translated copy across all 4 steps with zero missing keys', async (t) => {
+      caseTest(sdk, 'ONBOARD-UI-EP-35', 'main', 'EP: en and zh locales render distinct translated copy across all 3 steps with zero missing keys', async (t) => {
         const snapshots = {}
         for (const lang of LANGS) {
           const page = await openOnboardingPage(t, sdk, { lang })
           await page.mountGate()
           const texts = []
-          for (const step of [UI_STEP.fishballModel, UI_STEP.watchdog, UI_STEP.memory, UI_STEP.welcome]) {
+          for (const step of [UI_STEP.fishballModel, UI_STEP.memory, UI_STEP.welcome]) {
             await waitForStep(page, step)
             const txt = page.text()
             assert.ok(txt.length > 0, `empty text on step ${step} for locale ${lang}`)
@@ -1250,7 +927,7 @@ eachSdk((sdk) => {
         }
 
         // Verify en and zh actually differ on every step (not hardcoded English everywhere)
-        for (let i = 0; i < 4; i += 1) {
+        for (let i = 0; i < snapshots.en.length; i += 1) {
           assert.notEqual(snapshots.en[i], snapshots.zh[i], `step ${i + 1} should have distinct en vs zh translations`)
           assert.match(snapshots.zh[i], /[\u4e00-\u9fff]/, `step ${i + 1} zh locale should contain Chinese characters`)
         }

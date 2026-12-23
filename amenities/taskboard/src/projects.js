@@ -68,6 +68,8 @@ export function projection(doc) {
       ...drawnFieldsOf(project),
       projectSessionId: sessionless ? null : (project.projectSessionId ?? null),
       projectSessionStatus: sessionless ? null : (project.projectSessionStatus ?? null),
+      // Why its start or its first turn failed (project-start.js): a code, for the page beside Retry start.
+      ...(project.projectSessionStatus === PROJECT.session.status.startFailed && project.projectHandoff?.lastError !== undefined ? { startError: project.projectHandoff.lastError } : {}),
       archived: projectSessionArchived(project),
       running: projectSessionRunning(project),
       direct: direct.get(project.id), subtree: subtree.get(project.id),
@@ -172,6 +174,10 @@ const ARGS = Object.freeze({
   [PROJECT.action.delete]: Object.freeze(['action', 'id', 'confirm_token']),
 })
 export const projectArgs = (args) => actionArgs(args, ARGS)
+/** What a create takes; a Project session's refusal-only entry still declares them (project-tools.js). */
+export const CREATE_ARGS = ARGS[PROJECT.action.create]
+/** The refusal of a create by anyone but main, with what the session does instead. */
+export const createMainOnly = () => refusal(CODE.projectCreateMainOnly, undefined, undefined, { hint: PROJECT.createHint })
 
 /**
  * Create one Project record atomically with its reserved Project Session id, immutable brief and single
@@ -202,6 +208,7 @@ export function createProject(doc, args, newId, options = {}) {
     projectSessionStatus: PROJECT.session.status.starting,
     brief,
     projectHandoff: { requestId, state: PROJECT.session.handoff.reserved },
+    firstTurn: PROJECT.firstTurn.awaited,
   }
   return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id, project }
 }

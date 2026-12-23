@@ -17,7 +17,7 @@ const S = TB2A.status
 const BRIEF = Object.freeze({ goal: 'fbtest goal ALPHA', criteria: 'fbtest criteria BETA', background: 'fbtest background GAMMA' })
 const TASK_BRIEF = Object.freeze({ goal: 'fbtest task goal', criteria: 'fbtest task criteria', background: 'fbtest task background' })
 const MAIN_TASK_NAMES = Object.freeze([
-  T.add, T.append, T.attach, T.detach, T.memo, T.procedure, T.project, T.projectMessage, T.read, T.step, T.update,
+  T.add, T.append, T.attach, T.detach, T.memo, T.procedure, T.project, T.projectMessage, T.read, T.step, T.task, T.update,
   T.watchConvert, T.watchPause, T.watchResume, T.setProjectIcon,
 ].sort())
 
@@ -371,8 +371,8 @@ test('TB2A-MESSAGE-EP/BVA/DT: taskboard_project_message validates args (exact te
     projectRecord({ id: archivedId, name: 'fbtest Archived' }),
   ]
   const w = await indexWorld(t, { doc: makeDoc({ projects }) })
-  // Startup recovery retried the seeded unfinished handoffs with the fake core's default success;
-  // restore the intended starting/start-failed fixture states before testing the message guard.
+  // Startup recovery continued the seeded interrupted start with the fake core's default success (a failed start is left
+  // alone; owner, 2026-12-22); set both the starting and start-failed fixture states before testing the message guard.
   w.seed((d) => {
     const starting = d.projects.find((p) => p.id === startingId)
     const failed = d.projects.find((p) => p.id === failedId)

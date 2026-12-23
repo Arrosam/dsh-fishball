@@ -12,7 +12,8 @@
  *   and `link.live(source)`, whether that epoch is current (MULTI-1: the target collection);
  * - `fishball.enqueueWake(input)`: core's wake-queue port (`CoreWakeInput`, contracts/index.d.ts);
  *   it resolves once the occurrence is durably recorded; `fishball.enqueueForTask(taskId, input)` the same on a
- *   task's own lane, and `fishball.ownerOf(event)` the task owning the event's worker (W03, delivery.js header);
+ *   task's own lane, `fishball.enqueueForProject(projectId, input, taskId)` on a Project's lane (PS1-WORKER: a task
+ *   without its own Session), and `fishball.ownerOf(event)` the task owning the event's worker (W03, delivery.js header);
  * - `fishball.present(event)`: the model-facing content blocks of one event;
  * - `logger`: the background log (R-INT-09);
  * - `now`: the clock in epoch milliseconds (default `Date.now`), for ledger retention.
@@ -45,15 +46,19 @@ export function createEvents({ table, link, fishball, logger, now = Date.now }) 
   const ledger = createLedger(table, now)
   const registry = createRegistry({ logger })
   const delivery = createDelivery({
-    ledger, logger, live: (source) => link.live(source),
+    ledger, logger, live: (source) => link.live(source), retiredEpoch: (source) => link.retired?.(source) === true,
     enqueueWake: (input) => fishball.enqueueWake(input),
     enqueueForTask: (taskId, input) => fishball.enqueueForTask(taskId, input),
+    enqueueForProject: (projectId, input, taskId) => fishball.enqueueForProject(projectId, input, taskId),
     ownerOf: (event) => fishball.ownerOf?.(event) ?? null,
-    present: (event) => fishball.present(event),
+    uncertain: (event) => fishball.uncertain?.(event) === true,
+    present: (event, answerable) => fishball.present(event, answerable),
+    recheck: () => fishball.recheck?.(),
+    now,
   })
   return Object.freeze({
     ...createInterception({ ledger, registry, delivery, link, logger }),
     republish: delivery.republish,
-    answers: createWorkAnswers({ ledger, now }),
+    answers: createWorkAnswers({ ledger, now, sameDsh: link.sameDsh }),
   })
 }

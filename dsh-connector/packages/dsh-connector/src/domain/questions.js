@@ -202,6 +202,9 @@ export function createQuestions(ctx, { routing, managerOf, deliver, titleOf, now
     const sessionId = rootSessionOf(ctx, req.agent.id)
     if (managerOf(sessionId) === undefined) return next()
     const questions = req.questions ?? []
+    // A grant DSH asks the owner for (computer use, once or for good) is the owner's alone: no manager is offered it, and
+    // the session's own card stays as DSH made it, its deadline included.
+    if (questions.some((question) => question.intent?.kind === QUESTION.approvalIntent)) return next()
     const original = req.signal
     const { own, placed } = joinSignal(req)
     // DSH froze the request (not seen in rc.2 to rc.5, S36): the question stays in its session.

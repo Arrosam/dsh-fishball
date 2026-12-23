@@ -90,6 +90,8 @@ function mailbox() {
 /** `answersQuestions`: question_answer is accepted (K1 `{accepted: true}`). */
 async function openTarget(world, name, { answersQuestions = false } = {}) {
   const remote = await world.fake({ name, tools, onTool(tool) {
+    // Main answers only a session the connector lists as managed, and only while a board says no task holds it.
+    if (tool === TOOL.sessionsList) return { sessions: [{ sessionId: MULTI.event.session, title: MULTI.event.prompt, workspaceId: null, running: false, runningSubagents: 0, pendingInteraction: true }] }
     if (answersQuestions && tool === TOOL.questionAnswer) return { accepted: true }
     if (tool === TOOL.approvalAnswer) return { accepted: true }
   } })
@@ -137,6 +139,7 @@ async function deferredWorld() {
   const world = await standalone()
   await setWake(world, HANDOFF.wake.window, HANDOFF.wake.deferredSeconds)
   await world.h.call('ensure')
+  await world.h.call('holdBoard')
   return world
 }
 

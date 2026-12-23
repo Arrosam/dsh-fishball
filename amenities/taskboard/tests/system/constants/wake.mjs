@@ -52,7 +52,7 @@ export const BOARD_WAKE = Object.freeze({
   /** An option line (lettered, possibly indented). */
   option: /^\s*[A-Z]\. /,
   /** The tool an unattended in_progress task (no session) or an unstaffed step offers first. */
-  attachTool: 'taskboard_attach',
+  leadTool: 'taskboard_task {action: "start"',
   stepTool: 'taskboard_step',
   /** "repeat <k>" on an owner instruction's wake after its first delivery (k = 1 on its second wake). */
   repeat: (k) => 'repeat ' + k,
@@ -114,7 +114,7 @@ const optionLines = (lines) => lines.filter((line) => BOARD_WAKE.option.test(lin
 /**
  * V3 "Wakes": a wake entry's head starts "- Task <id> <JSON title> (<status>" (the wake prompt optimization adds the age in
  * that status and the wake count inside the parentheses, design §8.2), and carries no percent. Predicates over a wake text:
- * `has` an entry of that status; `unattended` an in_progress entry with no session line that offers taskboard_attach;
+ * `has` an entry of that status; `unattended` an in_progress entry with no session line that offers its task session's start;
  * `attached` an in_progress entry with a session line.
  */
 export const WAKE_ENTRY = Object.freeze({
@@ -126,7 +126,7 @@ export const WAKE_ENTRY = Object.freeze({
   optionLines,
   why: (lines) => lines.find((line) => line.trim().startsWith(LABEL.entryWhy)),
   has: (text, status) => entries(text).some(([head]) => head.includes(statusOf(status))),
-  unattended: (text) => entries(text).some((lines) => lines[0].includes(statusOf('in_progress')) && !lines.some((l) => l.trim().startsWith(SESSION_LINE)) && optionLines(lines).some((l) => l.includes(BOARD_WAKE.attachTool))),
+  unattended: (text) => entries(text).some((lines) => lines[0].includes(statusOf('in_progress')) && !lines.some((l) => l.trim().startsWith(SESSION_LINE)) && optionLines(lines).some((l) => l.includes(BOARD_WAKE.leadTool))),
   attached: (text) => entries(text).some((lines) => lines[0].includes(statusOf('in_progress')) && lines.some((l) => l.trim().startsWith(SESSION_LINE))),
 })/**
  * Task Board v4 ("Decisions taken in the build" and the lead's precise requirements, 2026-12-09): the exact pieces of a
@@ -142,9 +142,8 @@ export const WATCH_WAKE = Object.freeze({
   reaction: (note) => ' Your reaction when it fires (quoted): ' + JSON.stringify(note),
   noNote: ' It has no reaction note: react as its title says.',
   option: Object.freeze({
-    /** The required task start (2026-12-16): a new session through a start (which attaches it), or an existing one attached. */
-    react: 'React now → start a new session with session_start or watchdog_session_start and its taskId and, on its procedure, its stepId (the start attaches it), or taskboard_attach an existing session not yet on the task, and brief it with the reaction.',
-    reactPrompt: (sessionIds) => 'React → prompt session ' + sessionIds.join(', '),
+    /** The required task start (2026-12-16): PS1-WORKER (2026-12-22): its manager gives the task its own session, which carries out the reaction. */
+    react: 'React now → start its task session with taskboard_task {action: "start", taskId}',
     keep: 'Reacted, keep watching → status "watching" with watch {hookId',
     drop: 'No longer wanted → status "dropped".',
   }),

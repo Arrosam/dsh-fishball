@@ -114,22 +114,31 @@ export const isWakeMessageId = (id) => typeof id === 'string' && id.startsWith(W
  * Adds `inputs` to `state` in order, all or none (the pure reducer of `enqueue` and of the
  * import): each new identity gets the next `seq`, `timeMs` and, when ordinary, `dueAtMs`. An
  * identity already pending (handed included) or retained as terminal with the same print is an
- * idempotent replay; with another print the whole call is refused `wake-conflict`.
+ * idempotent replay (it only stamps a pending record that had no `delivery`); with another print the whole call is refused `wake-conflict`.
  * @returns {{state: object, value: readonly object[]}} the added records (`state` unchanged when none).
  */
 export function appendTo(state, inputs, { timeMs, dueAtMs }) {
   const known = new Map([...state.terminal, ...state.pending].map((entry) => [identityOf(entry), entry.print]))
   const added = []
+  // A record queued before deliveries were stamped takes its replay's stamp (PS1-WORKER upgrade), so a later move or close
+  // of its task still withdraws it.
+  const stamps = new Map()
+  const unstamped = new Set(state.pending.filter((entry) => entry.delivery === undefined).map(identityOf))
   let seq = state.nextSeq
   for (const input of inputs) {
     const print = known.get(identityOf(input))
-    if (print === input.print) continue
+    if (print === input.print) {
+      if (input.delivery !== undefined && unstamped.has(identityOf(input))) stamps.set(identityOf(input), input.delivery)
+      continue
+    }
     if (print !== undefined) throw wakeRefusal(WAKE_REFUSAL.conflict)
     known.set(identityOf(input), input.print)
     added.push(Object.freeze({ seq: seq++, ...input, timeMs, ...(input.class === WAKE_CLASS.ordinary ? { dueAtMs } : {}) }))
   }
-  if (added.length === 0) return { state, value: Object.freeze([]) }
-  return { state: { ...state, nextSeq: seq, pending: [...state.pending, ...added] }, value: Object.freeze(added) }
+  if (added.length === 0 && stamps.size === 0) return { state, value: Object.freeze([]) }
+  const pending = stamps.size === 0 ? state.pending
+    : state.pending.map((entry) => (entry.delivery === undefined && stamps.has(identityOf(entry)) ? Object.freeze({ ...entry, delivery: stamps.get(identityOf(entry)) }) : entry))
+  return { state: { ...state, nextSeq: seq, pending: [...pending, ...added] }, value: Object.freeze(added) }
 }
 
 const deckOf = (record) => record.payloadRef?.[WAKE_STORE.deckField]

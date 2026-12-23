@@ -1,7 +1,7 @@
 /**
  * Packaging facts of the members' settings part (PG-MF-*, packaging.test.mjs): the connector depends on and bundles
- * dsh-connector-adapter and dsh-connector-watchdog (owner decision 2026-12-05) and ships client.amenities.js, which
- * draws their cards on the connector's page and on their own Configure pages (the cards' cases: the *-card and
+ * dsh-connector-adapter (owner decision 2026-12-05; dsh-connector-watchdog removed, PS1-ADVISOR) and ships
+ * client.amenities.js, which draws its card on the connector's page and on its own Configure page (the cards' cases: the *-card and
  * configure-pages tests beside this file).
  */
 import { MONOREPO } from 'dsh-connector-test-helpers/repo'
@@ -21,23 +21,23 @@ export const PACKAGING = frozen({
   dir: PRODUCT.connector.dir,
   clientInject: '@deepseek-ai/dsh-client-ui-settings',
   /** Internal packages pinned to the connector's own version. */
-  internal: [PRODUCT.adapter.name, PRODUCT.watchdog.name, PRODUCT.shared.name],
+  internal: [PRODUCT.adapter.name, PRODUCT.shared.name],
   /** Third-party packages with their exact pins (the client is the adapter's own pin). */
   external: { '@modelcontextprotocol/client': '2.4.0', '@modelcontextprotocol/node': '2.1.2', '@modelcontextprotocol/server': '2.4.0' },
   /** Third-party packages depended on at a range. */
   ranged: ['hono'],
-  bundled: [PRODUCT.adapter.name, PRODUCT.shared.name, PRODUCT.watchdog.name],
+  bundled: [PRODUCT.adapter.name, PRODUCT.shared.name],
   shippedFile: CHUNK,
   /** The library the members and the connector depend on and bundle. */
   library: PRODUCT.shared.name,
-  libraryUsers: [PRODUCT.connector.dir, PRODUCT.adapter.dir, PRODUCT.watchdog.dir],
+  libraryUsers: [PRODUCT.connector.dir, PRODUCT.adapter.dir],
   /** The connector patch's rows in order: its own two, then each member's own patch rows. */
   ownRows: [
     { id: 'dsh-connector', name: PRODUCT.connector.name },
     { id: 'dsh-connector-ui', name: './ui/index.js' },
   ],
-  members: [PRODUCT.adapter.dir, PRODUCT.watchdog.dir],
-  memberRowIds: ['dsh-connector-adapter', 'preset-watchdog', 'dsh-connector-watchdog'],
+  members: [PRODUCT.adapter.dir],
+  memberRowIds: ['dsh-connector-adapter'],
   /** The all-in-one bundle at the repository root, whose patch inserts the same member rows. */
   rootBundle: MONOREPO,
 })

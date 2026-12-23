@@ -604,3 +604,135 @@ test('L08-C6 EP/BVA/DT: non-board callers, missing/blank ids or an invalid gener
   assert.equal(await callsMark(task.sessionId), callsBefore, 'closing refusal made no model request')
   await call('l08SetStanding', { taskId: task.taskId, closing: false })
 })
+
+// ================================================================================ C-R4: a Session whose old turn never ends
+// The review of f08cff6b0: a reopen waited for that turn without a bound, and every other task's reopen waited behind it.
+test('C-R4-ST reopening a task whose old turn does not end is refused task-reopen-still-running after 30 s; another task\'s reopen behind it then succeeds; once the old turn ended the first one reopens under its own Session, the only one', OPTIONS, async () => {
+  const [stuck, other] = [await newTask('stuck'), await newTask('behind')]
+  await closeTask(other)
+  await call('startTurn', { sessionId: stuck.sessionId, holdAt: 1, text: marker('stuck-turn') })
+  assert.ok(await until(() => call('held', { sessionId: stuck.sessionId }), B.applyMs, 100), 'harness: the old turn is held')
+  const sessions = await call('sessions')
+  await call('l08SetStanding', { taskId: stuck.taskId, open: false, generation: L08_CORE.generation.first, closing: false })
+  const from = Date.now()
+  const refused = await Promise.race([call('l08Reopen', { taskId: stuck.taskId, sessionId: stuck.sessionId, generation: L08_CORE.generation.first }), new Promise((resolve) => setTimeout(resolve, 60_000, 'no answer'))])
+  const seconds = (Date.now() - from) / 1000
+  try {
+    assert.notEqual(refused, 'no answer', 'the reopen did not answer within 60 s')
+    assert.equal((refused.value ?? refused.error)?.code, 'task-reopen-still-running', json(refused))
+    assert.ok(seconds >= 28 && seconds <= 40, 'after about 30 s: ' + seconds)
+    assert.equal(await call('held', { sessionId: stuck.sessionId }), true, 'harness: the old turn still runs')
+    await reopenOk(other)
+  } finally { await call('release', { sessionId: stuck.sessionId }) }
+  let last
+  assert.ok(await until(async () => { last = await call('l08Reopen', { taskId: stuck.taskId, sessionId: stuck.sessionId, generation: L08_CORE.generation.first }); return last.value?.ok === true }, B.applyMs, 500), 'reopens once the old turn ended: ' + json(last))
+  assert.deepEqual([last.value.sessionId, last.value.generation], [stuck.sessionId, L08_CORE.generation.first + 1])
+  assert.equal(await call('l08Live', { sessionId: stuck.sessionId }), true)
+  assert.deepEqual((await call('sessions')).filter((id) => !sessions.includes(id) && id !== other.sessionId), [], 'no other Session was made')
+})
+
+// ================================================================================ RV6-F1: a Session DSH opened, not Fishball
+// The live run of c2168c123: the owner spoke in it first after a restart. The idle case, end to end: project/ps1-worker-owner-first.
+/** The task's Session, opened by the owner's words in DSH's page and still in that turn. */
+async function openedByOwner(task, text) {
+  await disposeIfLive(task.sessionId)
+  await call('l08HoldNextModel', { sessionId: task.sessionId })
+  await call('l08OwnerSays', { sessionId: task.sessionId, text })
+  assert.ok(await until(() => call('held', { sessionId: task.sessionId }), B.applyMs, 100), 'harness: its turn runs')
+  await call('l08SetStanding', { taskId: task.taskId, open: false, generation: L08_CORE.generation.first, closing: false })
+}
+
+test('RV6-F1-ST a task\'s Session opened by DSH still runs its turn at the reopen: refused task-reopen-still-running after 30 s; the turn ended, it reopens under that Session', OPTIONS, async () => {
+  const task = await newTask('ownerruns')
+  await openedByOwner(task, marker('owner-first'))
+  const from = Date.now()
+  let refused
+  try { refused = await call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first }) } finally { await call('release', { sessionId: task.sessionId }) }
+  const seconds = (Date.now() - from) / 1000
+  assert.equal((refused.value ?? refused.error)?.code, 'task-reopen-still-running', json(refused))
+  assert.ok(seconds >= 28 && seconds <= 40, 'after about 30 s: ' + seconds)
+  let last
+  assert.ok(await until(async () => { last = await call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first }); return last.value?.ok === true }, B.applyMs, 500), 'reopens afterwards: ' + json(last))
+  assert.deepEqual([last.value.sessionId, await call('l08Live', { sessionId: task.sessionId })], [task.sessionId, true])
+})
+
+test('RV6-F1-ST the same, its turn ends within the 30 s: that reopen succeeds', OPTIONS, async () => {
+  const task = await newTask('ownerends')
+  await openedByOwner(task, marker('owner-short'))
+  const reopening = call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first })
+  await new Promise((resolve) => setTimeout(resolve, 3_000))
+  await call('release', { sessionId: task.sessionId })
+  const out = await reopening
+  assert.equal(out.value?.ok, true, json(out))
+  assert.equal(out.value.sessionId, task.sessionId)
+})
+
+test('RV6-F1-EP a live Session under the card\'s id that is not the task\'s own (another folder, no brief) is refused and left alone', OPTIONS, async () => {
+  const [taskId, sessionId] = ['t_l08_foreign_' + short(), 'session-fishball-task-' + short()]
+  assert.equal(await call('l08ForeignLive', { taskId, sessionId }), sessionId, 'harness')
+  const out = await call('l08Reopen', { taskId, sessionId, generation: L08_CORE.generation.first })
+  assert.equal(out.value?.ok ?? false, false, json(out))
+  assert.match(String((out.value ?? out.error)?.code), /^task-reopen-/)
+  assert.equal(await call('l08Live', { sessionId }), true, 'still open')
+})
+
+test('RV7-ROW6 the reopen waits for the turn of the Session DSH opened; meanwhile that copy is closed and another one opened under the same id: refused, and the live one is left alone', OPTIONS, async () => {
+  const task = await newTask('ownerswaps')
+  await openedByOwner(task, marker('owner-swap'))
+  const reopening = call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first })
+  await new Promise((resolve) => setTimeout(resolve, 2_000))
+  // A closed task's Session cannot be opened; it is open for the moment another copy comes up.
+  await call('l08SetStanding', { taskId: task.taskId, open: true })
+  assert.equal(await call('l08ReplaceLive', { sessionId: task.sessionId, text: marker('owner-again') }), true, 'harness: another copy is live')
+  await call('l08SetStanding', { taskId: task.taskId, open: false })
+  const out = await reopening
+  assert.equal(out.value?.ok ?? false, false, json(out))
+  assert.equal((out.value ?? out.error)?.code, 'task-reopen-resume-failed', json(out))
+  assert.equal(await call('l08Live', { sessionId: task.sessionId }), true, 'still open')
+})
+
+// ================================================================================ F10: a copy DSH opened is closing slowly
+// The final review of 2026-12-24, finding 10: a copy that is being closed is idle and still listed until its teardown is over.
+/** A dropped task whose Session DSH opened for the owner's words; its turn is over, the copy idle. */
+async function idleCopyOf(label) {
+  const task = await newTask(label)
+  await openedByOwner(task, marker('owner-' + label))
+  await call('release', { sessionId: task.sessionId })
+  assert.ok(await until(async () => (await call('s07Agent', { sessionId: task.sessionId })).status === 'idle', B.applyMs, 50), 'harness: idle')
+  return task
+}
+const reopenOf = (task) => call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first })
+/** The board's instruction after the reopen is read once. */
+async function instructed(task) {
+  const instruction = marker('instruction')
+  await enqueue(task.taskId, instructionEvent(task.taskId, 'reopen:' + randomUUID(), instruction))
+  const read = async () => (await call('l08UserMessages', { sessionId: task.sessionId })).filter((message) => message.text.includes(instruction)).length
+  assert.ok(await until(async () => await read() > 0, B.applyMs, 100), 'the instruction is read')
+  await sleep(2_000)
+  assert.equal(await read(), 1, 'once')
+}
+
+for (const ms of [300, 600, 1_500]) test('F10-BVA the Session copy DSH opened is closing, its teardown takes ' + ms + ' ms: the reopen is refused task-reopen-resume-failed and the card stays closed; once the copy is gone the next one works, the instruction is read once', OPTIONS, async () => {
+  const task = await idleCopyOf('closing' + ms)
+  assert.equal(await call('l08SlowClose', { sessionId: task.sessionId, ms }), true)
+  assert.equal(await call('l08Live', { sessionId: task.sessionId }), true, 'harness: still listed while it closes')
+  const refused = await reopenOf(task)
+  assert.equal((refused.value ?? refused.error)?.code, 'task-reopen-resume-failed', json(refused))
+  assert.equal((await call('l08Standing', { taskId: task.taskId })).open, false, 'the card stays closed')
+  assert.equal(await call('l08Closed', { sessionId: task.sessionId }), true, 'harness: gone')
+  const out = await reopenOf(task)
+  assert.equal(out.value?.ok, true, json(out))
+  assert.equal(out.value.sessionId, task.sessionId)
+  await call('l08SetStanding', { taskId: task.taskId, open: true, generation: out.value.generation })
+  await instructed(task)
+})
+
+test('F10-EP control: the copy DSH opened is open and idle: the reopen takes that very copy over, the instruction is read once', OPTIONS, async () => {
+  const task = await idleCopyOf('idlecopy')
+  const mark = await call('l08SpyMark')
+  const out = await reopenOf(task)
+  assert.equal(out.value?.ok, true, json(out))
+  assert.equal(countOf(await spySince(mark), 'agents.resume'), 0, 'no other copy is opened')
+  await call('l08SetStanding', { taskId: task.taskId, open: true, generation: out.value.generation })
+  await instructed(task)
+})

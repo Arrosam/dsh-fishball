@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
      * Configure control only when a client registers `plugins.row.config` keyed
      * `<bundle package>#<row id>`. The row is in this package's own bundle when it is installed alone,
      * and in fishball-core's when core brings it (core depends on it and its patch inserts the row),
-     * so the page is registered under both keys while the namespace is served, as consultant's is.
+     * so the page is registered under both keys while the namespace is served.
      * Core's page declares one add-on slot per host (DSH Settings window, plugin page); the card goes in both.
      */
     const HEARTBEAT = Object.freeze({
@@ -30,7 +30,7 @@ window.__ModuleLoader__.load({
       bundles: Object.freeze(['fishball-heartbeat', 'fishball-core']),
       rowKeySeparator: '#',
       slot: Object.freeze({ row: 'plugins.row.config' }),
-      /** The design's add-on order: heartbeat, consultant, task board. */
+      /** The design's add-on order: heartbeat, then task board. */
       addonOrder: 10,
       summaryView: 'summary',
       card: 'fb.card.heartbeat',
@@ -146,4 +146,4 @@ window.__ModuleLoader__.load({
     return { name: HEARTBEAT.id, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 49decbab5710bb9f */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): c00e2ebe7eb60c44 */

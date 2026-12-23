@@ -92,34 +92,10 @@ Q → `forbidden`; closed / answered / U clicked → `expired`. Post: answering 
 every prompt showing in a session P manages is listed (q7's escalated-prompt exclusion is superseded by
 NO-DIRECT-TO-USER part 2: nothing is escalated).
 
-### IX-UC-08 A delegate decides a managed session's permission request (`dshConnectorSessions`)
-Pre: P manages S; a main-DSH plugin D registered a delegate that claims S (the user, 2026-11-20: a
-generic connector hook for Watchdog). Main: 1. A's call asks DSH for approval. 2. After the grant
-check, D gets `{sessionId, descriptor}` (the K1 descriptor). 3. D answers allow + reason → the call
-runs once; no `permission` offer; P gets one `settlement {allowed, by: delegate, delegate: {name,
-toolName, reason}}` ("yes send settlements"). A1 reject + reason → the call is rejected with the
-managing-agent wording; `settlement {rejected, by: delegate}`. A2 pass, or D throws or answers
-something invalid → P gets the offer as in IX-UC-02, carrying `delegate {name, outcome: passed |
-failed, reason?}` (pass: its trimmed reason if any; throw: the error's code, else its name; invalid:
-`invalid-verdict`; the user, 2026-11-21), and no delegate settlement. A3 no delegate claims S → the
-offer has no `delegate`. E1 an unmanaged session never reaches D (stock prompt). Rows: DLG-01…05
-(delegate-cases.mjs). A plugin's `stop({sessionId, reason})` reports `(hook: <reason>)` in the
-manager's turn-finished, without a reason `(user)`: CONN-STOP-DT-01 (report-cases.mjs).
-
-### IX-UC-09 A plugin starts a session for a principal (`dshConnectorSessions.start`)
-Pre: P is paired; a main-DSH plugin D holds `dshConnectorSessions` (the user, 2026-11-21: close
-Watchdog's window at session creation). Main: 1. D calls `start({principalKey: P, args, afterManaged})`
-with session_start's arguments. 2. The session is created and managed by P (`managerOf` = P). 3.
-`afterManaged(sessionId, true)` is awaited: the session has no user message and no model request
-yet. 4. The first message is delivered and a turn runs. 5. D gets `{ok, sessionId, managed: true,
-running}`. A1 no afterManaged → the same start. A2 afterManaged throws or rejects → logged; the answer
-and the first message are unchanged. E1 schema violation or empty folder → `invalid-arguments`;
-invisible/empty title or too many attachments → `limit-exceeded`; missing folder → `unknown-session`;
-relative folder → `forbidden`; unknown model → `invalid-decision`; nothing created, afterManaged never
-called. `startInput` deep-equals K1 session_start's inputSchema and is frozen; the core session_start
-answers as before. Rows: SRV-START-01…07 (start-cases.mjs). SRV-START-07 (R-ARGS, 2026-11-30): bad arguments are refused
-{ok: false, code: invalid-arguments, message} and the message names each field (required <type>, expected <type>,
-not a declared argument), never echoing a value.
+IX-UC-08 (a delegate decides a request) and IX-UC-09 (a plugin starts a session) left with the
+`dshConnectorSessions` service (the owner, 2026-12-22): DLG-*, CONN-STOP-DT-01, LIF-R8 and SRV-START-01…05/07 are
+gone; SRV-START-06 keeps the core `session_start` answer (start-cases.mjs), and IX-SET-08 checks that the service and
+`dshConnectorToolOverrides` are absent (restart-cases.mjs).
 
 ## Derived cases
 
@@ -157,8 +133,8 @@ the code, the offer still listed, the call still waiting.
 | FRZ-NODIRECT-01 | EP | a managed request; escalate | no stock prompt and not in prompts_list; escalate `invalid-arguments` |
 | FRZ-NODIRECT-02 | ST | managed request → release → stock prompt → Hand over again | listed by prompts_list; prompt_answer allow decides it |
 | LIF-R2 ×2 | ST | Offered → escalate refused → blank high-risk allow → allow; Offered → reject | `invalid-arguments`, still listed, no stock prompt, `reason-required`, allowed / rejected with the wording, no stock prompt |
-| LIF-R6 ×3 / LIF-R7 / LIF-R8 | ST, DT | unanswered → release / Take back / revoked; silence; delegate pass | retirement, then the stock prompt decides / still listed, no stock prompt, principal decides / offered, principal decides |
-| Auto-reject incomplete arguments ×11 | DT, BVA, EP | (H2, 2026-11-30) default oversized; each removed request switch stored false / true; truncated at L − 1 / L − 8; unavailable (no call id / unknown call id) | always rejected before any offer and the delegate; no stock prompt, card, listed approval, event or wake; one info log; the session reads "split the work into shorter calls" with the ~2,000-character target and a short justification; unmanaged oversized still goes to the user |
+| LIF-R6 ×3 / LIF-R7 | ST, DT | unanswered → release / Take back / revoked; silence | retirement, then the stock prompt decides / still listed, no stock prompt, principal decides |
+| Auto-reject incomplete arguments ×11 | DT, BVA, EP | (H2, 2026-11-30) default oversized; each removed request switch stored false / true; truncated at L − 1 / L − 8; unavailable (no call id / unknown call id) | always rejected before any offer; no stock prompt, card, listed approval, event or wake; one info log; the session reads "split the work into shorter calls" with the ~2,000-character target and a short justification; unmanaged oversized still goes to the user |
 | APR-05r ×5 | DT | reject + risk + reason; reject + reason, no risk; reject with '' reason; reject with no reason; reject with whitespace reason | accepted with the rejection wording / accepted with the rejection wording / `reason-required` ×3 |
 | APR-05q | EP | `ask` (q1) | `invalid-decision`, offer stays |
 | APR-06 ×4 | EP | unknown approvalId, unknown offerId, already answered, Q | expired, expired, already-settled, forbidden |

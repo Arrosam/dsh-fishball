@@ -83,8 +83,7 @@ export const SURFACE = Object.freeze({
     maxQueuedInputs: 'maxQueuedInputs',
     maxMessageBytes: 'maxMessageBytes',
     /**
-     * Removed with the v1 tool overrides (docs/design/override-name-shadowing ARCH §6.2): the owner view is read-only,
-     * so the setting is gone and a stored value is inert.
+     * Removed with the v1 tool overrides (docs/design/override-name-shadowing ARCH §6.2): a stored value is inert.
      */
     removedDisabledOverrides: 'disabledOverrides',
     /**
@@ -110,10 +109,9 @@ export const SURFACE = Object.freeze({
     uiPrefix: '/api/dsh-connector/ui/',
   }),
   /**
-   * GET state (relayed 2026-11-17, C-WIRE-2: no `designated`, the user's q5): `{ok, entries, approval: {status, port, defaultPort}}`;
-   * connector tool overrides add `overrides`, the override table's owner view.
+   * GET state (relayed 2026-11-17, C-WIRE-2: no `designated`, the user's q5): `{ok, entries, approval: {status, port, defaultPort}}`.
    */
-  stateKeys: Object.freeze(['approval', 'entries', 'ok', 'overrides']),
+  stateKeys: Object.freeze(['approval', 'entries', 'ok']),
   stateEntryKeys: Object.freeze(['connected', 'enabled', 'id', 'key', 'label', 'lastSeenAt', 'name', 'paired', 'quickAccessOverride']),
   approvalKeys: Object.freeze(['defaultPort', 'port', 'status']),
   /** design §1.0c host-only services. */
@@ -126,6 +124,8 @@ export const SURFACE = Object.freeze({
     v2: 'dshConnector',
     v2SessionState: 'fishballSessionState',
   }),
+  /** The plugin extension services the owner removed on 2026-12-22 (named only to assert they are gone; `service` is what DSH provides). */
+  removedExtensions: Object.freeze(['dshConnectorSessions', 'dshConnectorToolOverrides']),
   apiVersion: 1,
   /** K3 handover.d.ts / tokens.d.ts codes and states (types-only declarations, restated). */
   k3: Object.freeze({
@@ -181,7 +181,7 @@ export const DSH = Object.freeze({
 export const ENV = Object.freeze({
   /**
    * JSON: extra packages to link at the first boot ([{name, dir, bundle?}]), as bundles unless
-   * `bundle: false`: a member a linked host bundles (the connector's watchdog) is linked beside it as
+   * `bundle: false`: a member a linked host bundles (the connector's adapter) is linked beside it as
    * a plain dependency, so its folder resolves DSH's packages while only the host's patch inserts its rows.
    */
   link: 'FBWIRE_LINK',

@@ -17,7 +17,7 @@ import { WATCH as WATCH_TEXT, WATCH_WAKE } from './system/constants.mjs'
 const SEAM = Object.freeze({ yields: 10, hookMs: 1_000, mockApis: Object.freeze(['setTimeout']) })
 /** v4 Fired wake: an entry of a fired watching task (its head and its watch's Why). */
 const fired = (text) => WAKE_ENTRY.has(text, STATUS.watching) && text.includes(WATCH_WAKE.firedStart(WATCH.title, WATCH.kind))
-/** The wake prompt optimization: an unattended in_progress entry (no session line; it offers taskboard_attach). */
+/** The wake prompt optimization: an unattended in_progress entry (no session line; it offers its task session start). */
 const unattended = (text) => WAKE_ENTRY.unattended(text)
 const json = (value) => JSON.stringify(value)
 

@@ -47,7 +47,16 @@ window.__ModuleLoader__.load({
           // from cards alone; core/board wiring must supply the mapping.
           frame: Object.freeze({ viewers: 'viewers', projects: 'projects', projectSessions: 'projectSessions', scope: 'scope' }),
           field: Object.freeze({ id: 'id', sessionId: 'sessionId', projectSessionId: 'projectSessionId', projectId: 'projectId', projectIds: 'projectIds', parentProjectId: 'parent_project_id' }),
+          // PS1-WORKER (owner, 2026-12-20): each `projects` entry also carries its display name and icon id, its session's
+          // start status and whether DSH archived that session (core ASK_FRAME), so a card names its Project by name and
+          // icon and offers to open its Project session only when that session is active and not archived.
+          project: Object.freeze({ name: 'name', icon: 'icon', status: 'projectSessionStatus', archived: 'archived', active: 'active' }),
         }),
+        // The Fishball page's view service (fishball-page PAGE.service): it opens a verified Project session
+        // (openProjectSession), knows the live Project records the board synced (projectRecord) and draws a Project's
+        // icon (projectIcon: self-drawn and coloured ones included), so the deck neither restates the icon set nor opens
+        // a session itself.
+        pageView: 'fishballPageView',
         // Core's two general answer rules (QUESTION_CARD.choiceRequiredFlag / needsNoteFlag): a question whose answer
         // must pick an option (text alone is held back), an option that is sent only with text beside it.
         choiceRequiredFlag: 'choiceRequired',
@@ -173,14 +182,17 @@ window.__ModuleLoader__.load({
           choiceNeeded: 'data-fishball-deck-choice-needed', noteNeeded: 'data-fishball-deck-note-needed',
           // The chip naming a task's card's task (its value the task id).
           task: 'data-fishball-deck-task',
-          // The chip naming a Project-issued card's Project (its value the project id).
-          project: 'data-fishball-deck-project',
+          // The chip naming a Project-issued card's Project (its value the project id, an attribute only: the chip shows
+          // the Project's name and icon). `projectOpen` marks the chip that is a button opening that Project's session.
+          project: 'data-fishball-deck-project', projectOpen: 'data-fishball-deck-project-open',
         }),
         // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
         moreEpsilonPx: 2,
         // An IME confirms a candidate with an Enter whose keyCode is 229 (DSH keymap.ts's guard too).
         imeKeyCode: 229,
-        icon: Object.freeze({ size: 16, shieldSize: 12, stroke: 1.6 }),
+        icon: Object.freeze({ size: 16, shieldSize: 12, stroke: 1.6,
+          // The Project chip's icon: a palette tile, or a bare glyph, inside the chip's 20px height.
+          project: Object.freeze({ seat: 16, glyph: 12 }) }),
       })
 
       /**
@@ -263,12 +275,6 @@ window.__ModuleLoader__.load({
 
       // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
-      const queueCopy = Object.freeze({
-        queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
-        retry: 'Retry', closing: 'Finishing round…',
-        uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
-        refresh: 'Refresh to answer these questions.',
-      })
       const SKIP_CLEARS = 'click again to skip'
       const en = {
         waiting: 'Waiting for you',
@@ -281,10 +287,16 @@ window.__ModuleLoader__.load({
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
-        ...queueCopy,
+        queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
+        retry: 'Retry', closing: 'Finishing round…',
+        uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
+        refresh: 'Refresh to answer these questions.',
         review: 'Task review',
-        task: (taskId) => 'Task ' + taskId,
-        project: (projectId) => 'Project ' + projectId,
+        task: 'Task',
+        // PS1-WORKER (owner, 2026-12-20): a Project is named by its name, never its id; `projectUnnamed` only while the
+        // frame has not named it yet. `openProject` is the accessible name of the chip that opens its Project session.
+        projectUnnamed: 'Project',
+        openProject: (name) => 'Open the Project session of ' + name,
         // DSH's composer placeholder while an answer sent from it is posted (its block reason; H2).
         posting: 'Sending your answer…',
       }
@@ -299,10 +311,14 @@ window.__ModuleLoader__.load({
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
-        ...queueCopy,
+        queued: (count) => count + ' 条回复待发送',
+        retry: '重试', closing: '正在结束本轮…',
+        uncertain: '回答未确认。', closeFailed: '本轮未结束。',
+        refresh: '请刷新后回答这些问题。',
         review: '任务复核',
-        task: (taskId) => '任务 ' + taskId,
-        project: (projectId) => '项目 ' + projectId,
+        task: '任务',
+        projectUnnamed: '项目',
+        openProject: (name) => '打开项目「' + name + '」的会话',
         posting: '正在发送回答…',
       }
       return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }) }

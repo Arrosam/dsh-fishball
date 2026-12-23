@@ -17,24 +17,21 @@ function installMarkdown(packages) {
 
 Supported: DeepSeek Harness (DSH) ${SDKS.join(' and ')}.
 
-## Managed DSH (connector + connector UI components, with dsh-connector-adapter and dsh-connector-watchdog)
+## Managed DSH (connector + connector UI components, with dsh-connector-adapter)
 
-The connector bundles both amenities and loads them; remove an older \`dsh-connector-amenities\` first
+The connector bundles the amenity and loads it; remove an older \`dsh-connector-amenities\` first
 (\`dsh plugin --profile ${PROFILE} remove dsh-connector-amenities\`): it would insert the same rows and DSH would not start.
 
 ${installBlocks('managed', packages)}
 
-## One amenity on its own
+## The amenity on its own
 
-Install an amenity either through the connector or on its own, not both: each would insert the same rows.
-
-dsh-connector-adapter:
+Install dsh-connector-adapter either through the connector or on its own, not both: each would insert the same rows.
 
 ${installBlocks('adapter', packages)}
 
-dsh-connector-watchdog (needs the managed DSH's dsh-agent-connector):
-
-${installBlocks('watchdog', packages)}
+dsh-connector-watchdog was removed (owner decision, PS1-ADVISOR): if an older one is installed on its own, remove it
+(\`dsh plugin --profile ${PROFILE} remove dsh-connector-watchdog\`); supervision is done by Fishball's session hierarchy.
 `
 }
 

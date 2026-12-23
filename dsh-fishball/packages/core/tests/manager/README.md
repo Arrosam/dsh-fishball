@@ -196,7 +196,7 @@ patterns are ../asks/constants.mjs's ANSWER_PROSE; the store-level rows are ../a
 
 RFIX2 (the reminder store's 90% bound) was retired with the reminder engine (F01). constants.mjs imports
 core's contracts and fishball-shared's ui-seam as namespaces so the remaining rows still load on a commit
-older than WATCHDOG and SEAM_TARGETS.
+older than SEAM_TARGETS.
 
 ## Not ported
 

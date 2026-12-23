@@ -5,6 +5,7 @@
  * The Project icon IDs are the built-in SVG set: legacy records without one resolve to `defaultIcon` on
  * read without a migration write.
  */
+import { TOOL } from './host.js'
 export const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
 
 /**
@@ -80,12 +81,10 @@ export const PROJECT_DRAWN = Object.freeze({
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
   /**
-   * Who makes and who moves the tasks of a new Project, one rule for guides, tools and `brief.taken`; core's personas state it word for word
+   * Who makes and who moves the tasks of a new Project, one rule for main's guide and tool and `brief.taken`; core's main persona states it word for word
    * (its NEW_PROJECT). Told apart wrongly, tasks end up doubled or left behind (2026-12-24).
    */
   newRule: 'Put the whole request in its brief, new tasks included: its session starts on it at once, so add no task for it. Tasks that already exist are moved there after the create; name them in the brief as coming, not as work to create.',
-  /** When a Project session may create a child: core's persona states the same condition word for word (its CHILD_RULE). */
-  childRule: 'only for part of your own Project’s work, under your own Project; under root (p_default) only if the owner asks for it in this chat',
   defaultName: 'Default Project',
   icons: PROJECT_ICONS,
   defaultIcon: 'folder',
@@ -101,8 +100,13 @@ export const PROJECT = Object.freeze({
   normalForm: 'NFC',
   idSpelling: /^p_(?:default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
   action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete' }),
-  /** The create argument naming the new Project's parent (a Project session's create must give it). */
+  /** The create argument naming the new Project's parent. */
   parentField: 'parent_project_id',
+  /**
+   * What a session refused a create is told, and the Project guide says beforehand (owner, 2026-12-23): a brief quotes
+   * the request its Project came from, so a session that may create repeats it. The owner carries the need to main.
+   */
+  createHint: 'Only the main session creates Projects. Do not retry with another name or parent, and do not ask main to create it. Tell the owner which sub-Projects are needed and why, so that the owner can ask main.',
   /** Who asked for a deletion preview; a confirm token is valid only for the same caller. */
   caller: Object.freeze({ owner: 'owner', manager: 'manager' }),
   token: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
@@ -124,8 +128,6 @@ export const PROJECT = Object.freeze({
     taken: 'The Project session has this brief and starts on it now. Do not send it the same request again or add a task for it. If the brief names existing tasks as coming, move them there now.',
     /** What a start tells it when the session had the brief before. */
     had: 'Nothing was sent: this Project session already had its brief. For new work, or to go on with interrupted work, main uses taskboard_project_message.',
-    /** What a Project session is told when its new child's session did not start: only main or the owner can retry it. */
-    childFailed: 'The Project exists, but its session did not start. Tell the owner, who can retry the start on its Project page.',
     fields: Object.freeze(['goal', 'criteria', 'background']),
     head: (projectId) => `Fishball project ${projectId}`,
     section: (heading, text) => `${heading}:\n${text}`,
@@ -139,6 +141,19 @@ export const PROJECT = Object.freeze({
     /** The line of a brief stored before each kept its own (2026-12-24): it may be in its session's history already, and must be sent again as it was. */
     ownerWordsBefore: "Owner's words:",
     textBlock: 'text',
+  }),
+  /** Where a started Project's session stands until it completed a turn (project-start.js). */
+  firstTurn: Object.freeze({ awaited: 'awaited', failed: 'failed', retried: 'retried' }),
+  /** What is said of a Project whose session does not run (project-start.js). */
+  start: Object.freeze({
+    notice: 'project-start:', again: 'project-again:', separator: ':',
+    /** The code of a first turn that ended in an error without one. */
+    firstTurnCode: 'project-first-turn-failed',
+    /** The code of a first turn that archiving the Project ended. */
+    archivedCode: 'project-first-turn-archived',
+    failed: ({ id, name }, code) => `Project ${JSON.stringify(name)} (${id}) needs to be started: its session could not be started (${code}), so what comes for it waits there. Start it again with ${TOOL.project} {action: "start", id: "${id}"}, or, when the cause is not yours to fix (such as an unavailable model or used-up quota), tell the owner. Do not retry again and again. You cannot answer or decide what waits: its own session does once it runs.`,
+    never: ({ id, name }) => `Project ${JSON.stringify(name)} (${id}) needs to be started: it is from before Projects had sessions of their own, and something now waits for it. Start it with ${TOOL.project} {action: "start", id: "${id}", goal, criteria, background}: a complete brief from what the board and the owner say; ask the owner if you do not know. You cannot answer or decide what waits: its own session does once it runs.`,
+    goOn: 'Your first turn did not finish, and you were started again. Your brief is above: check what is already there, then carry it out.',
   }),
   run: Object.freeze({
     /** A Project session start failure without a core typed code. */

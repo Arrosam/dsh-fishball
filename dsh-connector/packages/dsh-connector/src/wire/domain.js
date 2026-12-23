@@ -11,11 +11,10 @@
  *   routing, which reports them (`onLeft`): each waiting call goes to the user in its session. A
  *   session nobody manages any more has its grants ended (§5e), on every managed-state change.
  */
-import { READ_ROLE, REFUSAL, TOOL, TOOLS, parseOfferId } from '../../mcp-schema/index.js'
+import { READ_ROLE, parseOfferId } from '../../mcp-schema/index.js'
 import { SESSION_INFO } from '../constants.js'
 import { openGrantStore, createGrants } from '../domain/grants.js'
 import { createPermissions } from '../domain/permissions.js'
-import { SESSIONS_SERVICE, createDelegates } from '../delegates/index.js'
 import { createPromptGate } from '../domain/prompt-gate.js'
 import { createPrompts } from '../domain/prompts.js'
 import { createQuestions } from '../domain/questions.js'
@@ -26,13 +25,8 @@ import { createSessionTools } from '../domain/session-tools.js'
 import { createWording } from '../domain/wording.js'
 import { rootSessionOf, storedRootOf, titleOf } from '../session-info.js'
 import { DOMAIN } from './constants.js'
-import { RESULT_FIELD } from '../contrib/constants.js'
 import { LOG } from '../domain/constants.js'
-import { RefusalError, diagnosticOf } from '../errors.js'
-import { argumentsRefusal } from '../schema-value/refusal.js'
-import { payloadRefusal } from '../mcp/tools/payload-rules.js'
-import { refusalMessage, startFolderAdvice, startManaged } from '../mcp/tools/start.js'
-import { EMPTY_ARRAYS } from '../mcp/tools/constants.js'
+import { diagnosticOf } from '../errors.js'
 
 /** The port's role words → K1 READ_ROLE: only the connector's own sender is renamed. */
 const ROLE_OF = Object.freeze({ [SESSION_INFO.roles.fishball]: READ_ROLE.principal })
@@ -42,25 +36,7 @@ function neutral(message) {
   return { ...message, role, author: message.author === message.role ? role : message.author }
 }
 
-const refused = (code, message) => Object.freeze(message === undefined ? { ok: false, code } : { ok: false, code, message })
-
-const START_TOOL = TOOLS.find((definition) => definition.name === TOOL.sessionStart)
-/** session_start's K1 input schema: what `dshConnectorSessions.start` takes as `args` (frozen). */
-const START_INPUT = START_TOOL.inputSchema
-/**
- * session_start's K1 success branch without `ok`: the data schema of a plugin tool that answers
- * what session_start answers (a shadow of it, docs/design/override-name-shadowing ARCH §4.5). C-EXT
- * adds `ok` itself and refuses a data schema that declares it.
- */
-const START_OUTPUT = (() => {
-  const success = START_TOOL.outputSchema.oneOf.find((branch) => branch.properties[RESULT_FIELD.ok].const === true)
-  const notOk = (key) => key !== RESULT_FIELD.ok
-  return Object.freeze({
-    ...success,
-    properties: Object.freeze(Object.fromEntries(Object.entries(success.properties).filter(([key]) => notOk(key)))),
-    required: Object.freeze(success.required.filter(notOk)),
-  })
-})()
+const refused = (code) => Object.freeze({ ok: false, code })
 
 /**
  * @param ctx - the connector row's context
@@ -69,7 +45,7 @@ const START_OUTPUT = (() => {
  * @param deps.routing - the routing composition
  * @param deps.stoppedByManager - the session source's mark for a stop the port makes for the manager
  * @param deps.logger - the row's logger
- * @returns `{sessions, interactions, attachments, models, workspaces, presets, provide(ctx), close}`: `provide` serves `dshConnectorSessions`
+ * @returns `{sessions, interactions, attachments, models, workspaces, presets, close}`
  */
 export async function createSessionDomain(ctx, { storageDomain, readLimits, routing, stoppedByManager, logger }) {
   const now = Date.now
@@ -100,9 +76,7 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, rout
     const wording = createWording(ctx, logger)
     closers.push(() => wording.close())
     const gate = createPromptGate(ctx, now)
-    const delegates = createDelegates({ logger })
-    closers.push(() => delegates.close())
-    const permissions = createPermissions(ctx, { routing, managerOf, grants, delegates, gate, wording, titleOf: titleOfSession, readLimits, now, logger })
+    const permissions = createPermissions(ctx, { routing, managerOf, grants, gate, wording, titleOf: titleOfSession, readLimits, now, logger })
     closers.push(() => permissions.close())
     // An ended question's late answer reaches its session as the connector's own message (questions.js).
     const deliver = (sessionId, message) => port.message({ sessionId, message })
@@ -155,7 +129,7 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, rout
       },
       message: ({ sessionId, message, attachments, admit }) => port.message({ sessionId, message, attachments, admit }),
       redirect: ({ sessionId, message, attachments, admit }) => port.redirect({ sessionId, message, attachments, admit }),
-      stop: (input) => port.stop({ ...input, byManager: true }),
+      stop: (input) => port.stop(input),
       async read(input) {
         const read = await port.read(input)
         return { messages: read.messages.map(neutral), truncated: read.truncated }
@@ -181,45 +155,7 @@ export async function createSessionDomain(ctx, { storageDomain, readLimits, rout
       read: (args) => port.attachment.read(args),
     })
 
-    /**
-     * `dshConnectorSessions` (host-services/sessions.d.ts): what a main-DSH plugin needs to act for a
-     * session's manager. `stop` is the Stop button (the turn ends, messages still reach the session),
-     * with the plugin's `reason` recorded as the turn's cause when given;
-     * `read` is `session_read`'s bounded read, neutral roles included. `start` is `session_start`
-     * for a principal a plugin acts for (start.js): the same checks (K1 schema, payload rules), the
-     * same start, and the plugin's `afterManaged` runs once the session is managed and before its
-     * first message (the user, 2026-11-21: Watchdog briefs a session as it is created). A refused
-     * argument set answers `message` naming each field, as the `session_start` tool does.
-     */
-    async function start({ principalKey, args, afterManaged }) {
-      // The tool's folder advice too, so a stand-in for session_start refuses in its words (ARCH §3.3).
-      const argumentRefusal = argumentsRefusal(START_INPUT, args, { rule: (checked) => payloadRefusal(TOOL.sessionStart, checked, now()), invalidCode: REFUSAL.invalidArguments, advice: startFolderAdvice, emptyArrays: EMPTY_ARRAYS })
-      if (argumentRefusal !== undefined) return refused(argumentRefusal.code, argumentRefusal.message)
-      try {
-        // manageWorkNow: the native start's work assignment (routing/index.js), so checkTurn holds.
-        return Object.freeze(await startManaged({ sessions, managed: routing.managed, logger, manage: routing.manageWorkNow }, args, principalKey, afterManaged))
-      } catch (error) {
-        if (error instanceof RefusalError) return refused(error.code, refusalMessage(error))
-        logger.warn(LOG.format, LOG.pluginStartFailed, diagnosticOf(error))
-        return refused(REFUSAL.operationFailed)
-      }
-    }
-    const service = Object.freeze({
-      apiVersion: SESSIONS_SERVICE.apiVersion,
-      delegates: Object.freeze({ register: (definition) => delegates.register(definition) }),
-      rootOf: (sessionId) => rootSessionOf(ctx, sessionId),
-      managerOf: (sessionId) => managerOf(rootSessionOf(ctx, sessionId)),
-      read: ({ sessionId, maxMessages, maxBytes }) => sessions.read({ sessionId, maxMessages, maxBytes }),
-      stop: async ({ sessionId, reason }) => { await port.stop({ sessionId, reason }) },
-      startInput: START_INPUT,
-      startOutput: START_OUTPUT,
-      // The built-in's own text, so a shadow extends it without a second copy that could drift.
-      startDescription: START_TOOL.description,
-      start,
-    })
-    const provide = (target) => target.effect(() => target.provide(SESSIONS_SERVICE.name, service), SESSIONS_SERVICE.label)
-
     const { models, workspaces, presets } = createDiscovery(ctx)
-    return Object.freeze({ sessions, interactions, attachments, models, workspaces, presets, provide, close })
+    return Object.freeze({ sessions, interactions, attachments, models, workspaces, presets, close })
   }
 }

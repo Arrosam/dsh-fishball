@@ -42,7 +42,7 @@ const SSE = Object.freeze({ end: '\n\n', data: 'data:' })
 const tokenRef = ({ targetId, endpointEpoch }) => 'FISHBALL_TARGET_TOKEN_' + [targetId, endpointEpoch].map((part) => part.replaceAll('-', '_')).join('__')
 
 const connectorLinks = () => hostedLinks().filter(({ name }) => name !== HOSTED.instance.name)
-const AMENITIES = Object.freeze(['fishball-taskboard', 'fishball-heartbeat', 'fishball-consultant'])
+const AMENITIES = Object.freeze(['fishball-taskboard', 'fishball-heartbeat'])
 // Core's patch inserts its amenities' rows. In a checkout they lie outside core's folder, so each is linked beside
 // it as a plain dependency (never a bundle): DSH resolves its own packages only for folders the profile links.
 const fishballLinks = () => [

@@ -8,7 +8,7 @@
  */
 import { createUserMessage, boundContextSummary } from '@deepseek-ai/dsh-llm'
 import { TURN_FINISHED, TURN_OUTCOME, TURN_PROVENANCE } from '../../mcp-schema/index.js'
-import { isSessionGone, rootSessionOf, storedRootOf, textOfEvent } from '../session-info.js'
+import { isNotFound, isSessionGone, persistedEventsOf, rootSessionOf, storedRootOf, textOfEvent } from '../session-info.js'
 import { RUNNING_AGENT } from '../domain/session-port.js'
 import { byteLength, cutToBytes } from '../text.js'
 import { SESSION_EVENT, STOP_TEXT, SYSTEM_NOTE, TURN_END_REASON } from './constants.js'
@@ -55,8 +55,14 @@ function stopMessageOf(reason) {
  *   covers a root turn end already held behind running subagents: the standstill the stop
  *   brings about is the manager's, not a report. The tree stop marks again each notice-only turn
  *   of the stopped work it swallows on the root, so those report nothing either.
- * DESIGN: the pending standstill per root is in memory only. A row reload or a restart loses an
- * unreported one, which is acceptable: no turn of a session survives a restart either.
+ * - `onTurn(fn(rootId, turn, over))`: a root's turn started (`over` false), or ended by itself. A turn its DSH cut is not
+ *   told as over: DSH stops the connector before it ends the running turns, so the end is hardly ever seen, and routing keeps
+ *   a stored mark of each running turn for `cutTurnOf`;
+ * - `runningTurnOf(rootId)`: the turn that runs in a live root now;
+ * - `cutTurnOf(rootId, turn)`: the facts of that earlier turn when a stop of this DSH cut it, null when it still runs,
+ *   undefined when it ended by itself.
+ * DESIGN: the pending standstill per root is in memory only. A row reload or a restart loses an unreported end of a turn
+ * that ended by itself while its subagents still ran.
  * Each subscription is a row event listener, so it ends with the row.
  */
 export function createSessionSource(ctx) {
@@ -137,6 +143,10 @@ export function createSessionSource(ctx) {
   }
 
   const listeners = new Set()
+  const turnListeners = new Set()
+  /** Whether a turn's end is its DSH's stop, not the turn's own. */
+  const cutByHost = (reason) => reason?.kind === TURN_END_REASON.interrupted || (reason?.kind === TURN_END_REASON.aborted && reason.reason?.kind === STOP_TEXT.hostCause)
+  const tellTurn = (...facts) => { for (const listener of [...turnListeners]) listener(...facts) }
   /** Reports each root whose pending end now stands still; a manager's own stop is dropped there. */
   function settle(roots = [...pending.keys()]) {
     for (const root of roots) {
@@ -161,6 +171,7 @@ export function createSessionSource(ctx) {
     const root = rootOf(session.id)
     // Only the root's own turn decides the outcome; a subagent's turn end is a quiet edge only.
     if (session.id === root) {
+      if (!cutByHost(event.data?.reason)) tellTurn(root, event.data?.turn, true)
       const byManager = managerStops.delete(root)
       const start = starts.get(root)
       starts.delete(root)
@@ -179,6 +190,7 @@ export function createSessionSource(ctx) {
     disposers.push(ctx.on(SESSION_EVENT.sessionEvent, (session, event) => {
       if (event.type === SESSION_EVENT.turnEnd) onTurnEnd(session, event)
       if (event.type !== SESSION_EVENT.turnStart || rootOf(session.id) !== session.id) return
+      if (Number.isSafeInteger(event.data?.turn)) tellTurn(session.id, event.data.turn, false)
       settled.delete(session.id)
       const held = pending.get(session.id)
       if (held !== undefined) held.assignment = undefined
@@ -211,6 +223,26 @@ export function createSessionSource(ctx) {
         assignmentOf(sessionId)?.id === assignmentId && stillLatest(sessionId, sequence) && standsStill(sessionId)
     },
     rootOf: (sessionId) => storedRootOf(ctx, sessionId),
+    onTurn(listener) {
+      turnListeners.add(listener)
+      return () => { turnListeners.delete(listener) }
+    },
+    runningTurnOf(sessionId) {
+      const boundary = boundaryOf(ctx.sessions.get(sessionId))
+      return boundary?.type === SESSION_EVENT.turnStart ? boundary.data?.turn : undefined
+    },
+    async cutTurnOf(sessionId, turn) {
+      const live = ctx.sessions.get(sessionId)
+      let events
+      try { events = live?.snapshotEvents() ?? (await persistedEventsOf(ctx, sessionId)).events } catch (error) {
+        if (isNotFound(error)) return undefined
+        throw error
+      }
+      const reason = events.findLast(({ type, data }) => type === SESSION_EVENT.turnEnd && data?.turn === turn)?.data?.reason
+      // No end: a live session's turn goes on (only the connector was reloaded); a stored one's was cut before DSH logged one.
+      if (reason === undefined) return live === undefined ? factsOf(sessionId, { kind: TURN_END_REASON.interrupted }) : null
+      return cutByHost(reason) ? factsOf(sessionId, reason) : undefined
+    },
     onTurnFinished(listener) {
       if (disposers.length === 0) subscribe()
       listeners.add(listener)

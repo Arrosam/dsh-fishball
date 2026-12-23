@@ -22,28 +22,31 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   it has one) is told why and takes its reaction, then re-arms itself (split task A04). It is `watching`
   or `dropped` and is created by `taskboard_add` with `kind` and `status` `watching`, unarmed, then
   armed only by its own task Session with `taskboard_watch_own` (split task A02). There is no `todo`.
-  Automatic task sessions are off by default (`taskSessions: false`): a new task is a board card with
-  no task session of its own, and a watching task without a task Session cannot be armed; task
-  sessions and watch arming are opt-in through the row setting (Project sessions still work).
+  Each new work task gets its own task session, its engineering lead (`taskSessions`, on by default); with
+  the setting off a new task is a board card until its manager starts that session. A scheduled watching
+  task has none (Project sessions work either way).
 - **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`), Project
   `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
   guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
   Default-pinned own-Project entries (`taskboard_add`, `taskboard_update`, `taskboard_append`,
-  `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`). Main has no
+  `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`, `taskboard_task`). Main has no
   `taskboard_write_watch_hook` and no owner-decision tool. A non-Default Project session gets the same
-  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus a
-  create-only `taskboard_project` for child Projects, the refusal-only `taskboard_write_watch_hook` (`project-not-allowed`) and
+  own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus
+  refusal-only `taskboard_project`/`taskboard_write_watch_hook` entries (only main creates Projects:
+  `project-create-main-only`, owner 2026-12-23; otherwise `project-not-allowed`) and
   core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
-  files (`read`/`read_image`). Task sessions (only when they exist) get only their own-card
+  files (`read`/`read_image`). Task sessions get only their own-card
   operations: `taskboard_read_own`, `taskboard_block_own`, `taskboard_submit_own`, `taskboard_watch_own`,
-  `taskboard_append_own`, `taskboard_report_own` and restricted `taskboard_step` (done, skip, redo,
+  `taskboard_append_own`, `taskboard_report_own`, `taskboard_ask_project`, `taskboard_give_up_own` and restricted `taskboard_step` (done, skip, redo,
   block; never stage revision), guarded by the bound `taskId`.
 - **Project sessions (PS1).** Each non-Default Project gets one blank ordinary DSH session under a
   reserved `session-fishball-project-…` id in `<profile home>/fishball/projects/<projectId>` with
   preset `fishball-project` (dedicated read-only project tool root, read/read_image only, built-in
   compaction, model follows main) and the trusted `{role:'project', projectId}` identity. The first
   brief (goal, criteria, background, host owner words) is sent once as the first ordinary message,
-  never rewritten or resent; failures leave `start-failed` with the same reserved id for retry.
+  never rewritten or resent; failures leave `start-failed` with the same reserved id for an explicit
+  Retry start or `start`; a restart finishes only interrupted starts and never retries a failed one (owner,
+  2026-12-22).
   `taskboard_project_message {project, text}` delivers one coordinator message to a non-Default
   Project session (`fishball-project-message` source, not owner words, no board revision). Project
   archive/unarchive suspend/resume the bound Project sessions of the Project and its descendants via
@@ -66,9 +69,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `icon`/rename/archive/unarchive/start/delete are owner routes; `GET project-session` is the verified
   lookup behind Open Project session. Project deletion archives the removed Projects' bound Project
   sessions **before** closing their tasks (publishing a fresh frame after that archive call), then
-  moves the closed tasks to Default. Give-up/abnormal failure notices do not exist on the board yet
-  (only final-approval completion and owner Drop); core persona wording still has a pre-CANCEL-IMPL
-  gap (see DESIGN §42.8).
+  moves the closed tasks to Default. A task session's abnormal end or failed start is told to its
+  manager (DESIGN §42.11).
 - **Procedures**: a library (global or per Project, inherited by subprojects) of ordered stages of
   one or more parallel steps. A task copies one when it is added. Each step of the current stage is an
   internal task (no child task on the board) with its own status, session, hooks and wakes; a work
@@ -131,9 +133,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 - **Caps** (row settings, default 500 each): `maxOpenTasks` open tasks (adding past it is refused
   `limit-reached`); `maxClosedTasks` done/dropped tasks, past which the oldest closed tasks nothing still
   references are removed; `maxWatchHooks` saved watch hooks, past which the oldest hooks no task's watch
-  names are removed (or the save is refused when none can go). `taskSessions` (boolean, default `false`)
-  turns the old automatic split back on: when off, `taskboard_add` creates board cards only (no task session,
-  handoff journal or tasks folder) and `recoverHandoffs` is a no-op. See the contract §2 "Caps" and
+  names are removed (or the save is refused when none can go). `taskSessions` (boolean, default `true`)
+  gives each new work task its own task session: when off, `taskboard_add` creates board cards only (no task
+  session, handoff journal or tasks folder) and `recoverHandoffs` finishes only starts a manager asked for. See the contract §2 "Caps" and
   "Automatic task sessions".
 - **Returns**: an attached session's `turn-finished` is the board's (no competing core wake); with an
   owner-picked Auto-update model, a returning step with auto-judge instructions is judged by one forced
@@ -160,12 +162,13 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Project session (docs/design/taskboard-child-persistence, Scheme B) every entry opens the board rooted at
   that Project once, whatever place in it was last browsed (coming back from DSH's Plugins or Scheduled tasks panel is
   an entry too; unsent text at the place left is lost, an open procedure draft stays, over that root), in the split or
-  floating pane it already has, so a board the owner collapses stays collapsed until the next entry; there the strip
+  floating pane it already has, so a board the owner collapses or closes, also while its data loads, stays that way until the next entry; there the strip
   shows no Open of itself but, for a Project with a parent, **‹ Back to <parent>** in its place (one fixed-width seat, long names
   ellipsized with the whole in the title), which
   opens the direct parent's session through the same lookup (a Default parent returns to main through
   `fishballPageView.back`, with the board kept open there) one level per press, and a parent that cannot
-  be opened keeps the session with an inline reason. Default
+  be opened keeps the session with an inline reason. A choice there or on the board (a report, a tile, Open, Back, Archive, Delete,
+  another place) or leaving the session drops an earlier report, session or deletion-preview lookup still on its way. Default
   Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
   form for goal, criteria and background and POSTs the flat fields; both use the registered owner
@@ -198,7 +201,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/watches.js`, `src/watch-runner.js` | block resolution; reusable watch definitions and arms; running watches and subagent authoring |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
-| `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default off); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
+| `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default on); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |
 | `src/procedure-service.js`, `src/project-service.js`, `src/board-context.js` | steps and the procedure library; Projects, create/start/handoff, owner icon/rename/archive/unarchive/start routes and deletion (archive Project sessions before task close); the services' shared Store, fact routing/move bookkeeping and helpers |
 | `src/store.js`, `src/migration.js`, `src/prompt.js`, `src/panels.js` | the store, its one-at-a-time queue and the one-time alpha reset; the v3.2 → v4 migration; the prompt guide, live board context and compaction reminder; core's waiting panel and sidebar notices |

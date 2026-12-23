@@ -9,7 +9,7 @@
  *   stored card.
  * - brief = [{type: 'text', text: 'Fishball task <id>: <title>\n\nGoal:\n<goal>\n\nAcceptance criteria:\n<criteria>
  *   \n\nBackground:\n<background>'}], then, only when the card's stored owner words (T05) are non-empty,
- *   {type: 'text', text: "Owner's words:"} and the stored owner-word blocks unchanged and in order.
+ *   {type: 'text', text: TASK_OWNER_LINE} (work-brief.mjs) and the stored owner-word blocks unchanged and in order.
  * - The result keeps {ok, revision, project, created}; each created {id, title, project_id} gains handoff: {ok: true,
  *   taskSessionId} (the id create resolved) or {ok: false, code} (the rejection's .code when a non-empty string, else
  *   'handoff-failed'; no taskSessions.create at all: 'task-session-unavailable'). One failure does not stop the others;
@@ -35,6 +35,7 @@
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { TASK_OWNER_LINE } from './work-brief.mjs'
 import { after } from 'node:test'
 import { bootWorld, newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import { sleep, until } from 'fishball-test-helpers/wait'
@@ -47,7 +48,7 @@ const S04 = Object.freeze({
   resultKeys: Object.freeze(['created', 'ok', 'project', 'revision']),
   createdKeys: Object.freeze(['handoff', 'id', 'project_id', 'title']),
   requestKeys: Object.freeze(['brief', 'taskId']),
-  ownerLabel: "Owner's words:",
+  ownerLabel: TASK_OWNER_LINE,
   code: Object.freeze({ failed: 'handoff-failed', unavailable: 'task-session-unavailable' }),
   /** Harness timing only: how long a pending tool is watched to show it still waits. */
   pendingMs: 1_500,
@@ -142,7 +143,7 @@ async function ownerTurnAdding(tb, content, args) {
 }
 
 // ================================================================= decision table: create resolves
-s04Row(world, 'S04-TB-1', 'resolved, no owner words', 'two cards outside an owner turn: one create each with exactly {taskId, brief}, the brief one header block (no "Owner\'s words:"), only its own card; handoff {ok: true, taskSessionId} of the id create resolved', async (tb) => {
+s04Row(world, 'S04-TB-1', 'resolved, no owner words', 'two cards outside an owner turn: one create each with exactly {taskId, brief}, the brief one header block (without the owner\'s background line), only its own card; handoff {ok: true, taskSessionId} of the id create resolved', async (tb) => {
   const items = [item('one'), item('two')]
   const from = await tb.call('s04CallCount')
   assert.equal(await tb.call('s04Port'), true, 'harness: the board registered its port with the fake core')
@@ -166,7 +167,7 @@ s04Row(world, 'S04-TB-1', 'resolved, no owner words', 'two cards outside an owne
 })
 
 // ================================================================= EP/BVA: owner words
-s04Row(world, 'S04-TB-2', 'owner words', 'two cards in one owner turn: each brief is its header, then "Owner\'s words:", then the owner\'s blocks unchanged; the owner part is identical for both and the header is each card\'s own', async (tb) => {
+s04Row(world, 'S04-TB-2', 'owner words', 'two cards in one owner turn: each brief is its header, then the owner\'s background line, then the owner\'s blocks unchanged; the owner part is identical for both and the header is each card\'s own', async (tb) => {
   const said = marker('owner said') + '\n  第二行  '
   const items = [item('ow-a'), item('ow-b')]
   const from = await tb.call('s04CallCount')
@@ -194,7 +195,7 @@ const OWNER_WORDS = Object.freeze([
   ['whitespace only (a non-empty array)', [text(' \n\t ')]],
   ['text, image, file, text in order', MIXED],
 ])
-s04Row(world, 'S04-TB-3', 'owner-word blocks', 'owner words ' + OWNER_WORDS.map(([l]) => l).join(' / ') + ' follow "Owner\'s words:" unchanged and in order', async (tb) => {
+s04Row(world, 'S04-TB-3', 'owner-word blocks', 'owner words ' + OWNER_WORDS.map(([l]) => l).join(' / ') + ' follow the owner\'s background line unchanged and in order', async (tb) => {
   for (const [label, blocks] of OWNER_WORDS) {
     await tb.call('coreOwnerInput', { mode: FAKE_CORE.ownerInput.answer, blocks })
     try {

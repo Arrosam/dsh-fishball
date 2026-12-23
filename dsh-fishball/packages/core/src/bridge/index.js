@@ -5,7 +5,7 @@
  * The one path from Fishball's DSH to its target connector's tools, over core's link and only its
  * public API (`status()`, `tools()`, `onTools`, `callTool`; the link is F-PAIR's to edit in W3):
  * - `mount(tools)`: every listed tool, core and contributed, offered to the model unfiltered
- *   (R-EXT-14) under a local DSH tool name, never a raw `mcp__…` one (names.js), re-offered after
+ *   (R-EXT-14) except a session start (`MAIN_SCOPE`, PS1-WORKER), under a local DSH tool name, never a raw `mcp__…` one (names.js), re-offered after
  *   every `tools/list` the link makes (`list_changed`, reconnect; design §13.4);
  * - `mountWork(tools)`: a task scope's work-session tools only (W01; see below), named and re-offered alike;
  * - `mountProject(tools, projectOf)`: a Project scope's work-session tools only (`PROJECT`, `projectTask`), alike;
@@ -58,10 +58,11 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { LINK, TARGETS } from '../../contracts/constants.js'
 import { isEventType } from '../link/schema.js'
-import { CODE, FACADE, LOG, MARKER, MISUSE, PROJECT, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
+import { CODE, FACADE, LOG, MAIN_SCOPE, MARKER, MISUSE, PROJECT, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
 import { withProperties, withRequired } from '../tool-schema.js'
+import { QUESTION_CARD } from '../asks/constants.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 
 export { FACADE, MODEL_NAME, TEXT as FACADE_TEXT, TOOL_TEXT } from './constants.js'
@@ -244,13 +245,14 @@ function markerOf(key, targetId, name) {
  * with the server-supplied names included) inside an untrusted block whose fence has a random
  * marker, so no payload or name text can close the block or imitate core's own framing (as the
  * connector's framing.js). Only a K1 event type (`isEventType`) and the local id are in the
- * header; any other value stays inside the block. One text block.
+ * header; any other value stays inside the block. One text block. `answerable` false (its target epoch was retired): the
+ * header names no tools to answer it with.
  */
-export function presentEvent(event) {
+export function presentEvent(event, answerable = true) {
   const marker = randomUUID()
   const type = isEventType(event?.type) ? event.type : TEXT.unknownType
   const source = event?.source
-  const header = typeof source?.targetId === 'string' ? [TEXT.eventHeader(type), TEXT.eventSource(source.targetId)] : [TEXT.eventHeader(type)]
+  const header = typeof source?.targetId === 'string' ? [TEXT.eventHeader(type), (answerable ? TEXT.eventSource : TEXT.eventOrigin)(source.targetId)] : [TEXT.eventHeader(type)]
   return textBlock([...header, TEXT.untrustedOpen(marker), TEXT.eventFields + JSON.stringify(event), TEXT.untrustedClose(marker)].join(TEXT.lineEnd))
 }
 
@@ -348,7 +350,14 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    */
   function call(name, args, exec, caller = baseCaller, projectId) {
     const guarded = (sent) => (guard?.tools.includes(name) ? guard.guard(name, sent, (out) => send(name, out, exec), caller) : send(name, sent, exec))
-    return TASK.tools.includes(name) ? startTask(args, guarded, projectId) : guarded(args)
+    if (!TASK.tools.includes(name)) return guarded(args)
+    // A cancelled turn (a manager's or the owner's Stop) stops waiting for a start, but the start itself is followed to its
+    // end: the session it still creates is attached or undone, never left with nobody. So only the outer wait is raced.
+    const started = startTask(args, (sent) => send(name, sent, exec === undefined ? undefined : { ...exec, signal: undefined }), projectId)
+    return raced(started, exec?.signal).catch((error) => {
+      if (!(error instanceof Cancelled)) throw error
+      return refusal(CODE.failed, { message: TASK.text.cancelled })
+    })
   }
 
   /** The task port held now when `usable`, or undefined (none, unusable, or a lookup that failed: all refuse the call). */
@@ -408,23 +417,37 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
    * W02: an epoch retired while step 4 or 5 was awaited (`closed`) ends the start with `staleStart` instead of
    * steps 5 or 6, so the old answer is never attached or undone afterwards (see there).
    * The check reserves nothing (contracts `FishballTaskPort`), so the attach checks again and can refuse
-   * what the check let pass. Known limit: a start the turn stopped waiting for (`raced`) answers without a
-   * session id, so a session it still creates is neither attached nor undone.
+   * what the check let pass. A start whose turn was cancelled is followed to its end all the same (`call`).
    */
-  async function startTask(args, send, projectId) {
+  async function startTask(args, start, projectId) {
     const { refused, port, task } = taskRequest(args, isTaskPort, projectId)
     if (refused !== undefined) return refused
     const checked = await askPort(LOG.portCheck, () => port.check(task), { message: TEXT.notSent })
     if (checked.ok !== true) return checked
-    const result = await send(withoutTaskArguments(args))
-    const sessionId = result?.[TASK.startedSession]
-    if (typeof sessionId !== 'string' || sessionId === '') return result
-    if (closed) return staleStart(sessionId)
-    const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
-    // An attach the board accepted was written while this epoch was still current (the board checks it at the write),
-    // so the start stands even if the epoch retired since: that binding is the retired epoch's, as any other is then.
-    if (attached.ok === true) return result
-    return closed ? staleStart(sessionId) : undoStart(attached, sessionId)
+    // From here until the attach is decided, core holds this target's unowned events (events/starts.js).
+    const end = taskStart.begin?.(target, task[TASK.args.taskId], args?.[TASK.titleArgument])
+    const outcome = {}
+    try {
+      const result = await start(withoutTaskArguments(args))
+      const sessionId = result?.[TASK.startedSession]
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        if (result?.ok !== false || result.message !== TEXT.maybeSent) return result
+        outcome.answerLost = true
+        return refusal(result.code, { message: TASK.text.answerLost })
+      }
+      if (closed) {
+        outcome.undoneSessionId = sessionId
+        return staleStart(sessionId)
+      }
+      const attached = await askPort(LOG.portAttach, () => port.attach({ ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }))
+      // An attach the board accepted was written while this epoch was still current (the board checks it at the write),
+      // so the start stands even if the epoch retired since: that binding is the retired epoch's, as any other is then.
+      if (attached.ok === true) return result
+      // The session already works for another task: nothing of this start is left to undo, and it is not this task's to stop.
+      if (attached.code === TASK.boundElsewhere) return refusal(attached.code, { ...attached, sessionId })
+      outcome.undoneSessionId = sessionId
+      return closed ? staleStart(sessionId) : await undoStart(attached, sessionId)
+    } finally { end?.(outcome) }
   }
 
   /**
@@ -469,7 +492,7 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     const { refused, port, task } = taskRequest(args, isWorkPort, projectId)
     if (refused !== undefined) return refused
     const worker = { ...task, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args[FACADE.sessionArgument] }
-    const admitted = await askPort(LOG.portWork, () => port.workSession(worker), { message: TEXT.notSent })
+    const admitted = await askPort(LOG.portWork, () => port.workSession(MAIN_SCOPE.orders.includes(name) ? { ...worker, order: true } : worker), { message: TEXT.notSent })
     if (admitted.ok !== true) return admitted
     const sent = withoutTaskArguments(args)
     // C06 invariant: every guarded tool offered to a task (WORK.offered) must also be in WORK.answers so it
@@ -516,23 +539,8 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
     return result
   }
 
-  /**
-   * A Project scope's call (`PROJECT`, `mountProject`; owner, 2026-12-21), in this order; the first refusal ends it and
-   * nothing is sent before it:
-   * 1. the calling Agent's Project now (`projectOf(exec)`, core's wiring) → `notProject` without one;
-   * 2. a discovery listing (`PROJECT.discovery`) names no task and is sent now. Any other call needs `taskId`, and the
-   *    held port's `taskProjectId` must name exactly that Project → `notInProject` (another Project's, Default's, an
-   *    unknown or a moved-away task alike), so a foreign task is refused before the port's own check or any connector call;
-   * 3. a start: `startTask`; the list: `listProject`; any other follow-up: `workTask`. Each hands the Project to the
-   *    port, which re-checks the task against it inside its check, attach write and binding read, so a task moved away
-   *    between steps 2 and 3 is still refused.
-   * The identity is core's reading of the caller, never an argument: `projectOf` sees only DSH's execution.
-   */
-  async function projectTask(name, args, exec, projectOf) {
-    let projectId
-    try { projectId = projectOf(exec) } catch (error) { logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error)) }
-    if (typeof projectId !== 'string' || projectId === '') return projectRefusal(PROJECT.refusal.notProject)
-    if (PROJECT.discovery.includes(name)) return call(name, args, exec)
+  /** The refusal when `args` names no task that is a direct task of `projectId` now; undefined when it does. */
+  function notInProject(args, projectId) {
     const { refused, port, task } = taskRequest(args, isProjectPort, projectId)
     if (refused !== undefined) return refused
     let owner
@@ -540,8 +548,26 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error))
       return refusal(CODE.failed, { message: TEXT.notSent })
     }
-    if (owner !== projectId) return projectRefusal(PROJECT.refusal.notInProject)
-    if (TASK.tools.includes(name)) return call(name, args, exec, baseCaller, projectId)
+    return owner === projectId ? undefined : projectRefusal(PROJECT.refusal.notInProject)
+  }
+
+  /**
+   * A Project scope's call (`PROJECT`, `mountProject`; owner, 2026-12-21), in this order; the first refusal ends it and
+   * nothing is sent before it:
+   * 1. the calling Agent's Project now (`projectOf(exec)`, core's wiring) → `notProject` without one;
+   * 2. the call needs `taskId`, and the
+   *    held port's `taskProjectId` must name exactly that Project → `notInProject` (another Project's, Default's, an
+   *    unknown or a moved-away task alike), so a foreign task is refused before the port's own check or any connector call;
+   * 3. the list: `listProject`; stop and release: `workTask`. Each hands the Project to the port, which re-checks the
+   *    task against it inside its binding read, so a task moved away between steps 2 and 3 is still refused.
+   * The identity is core's reading of the caller, never an argument: `projectOf` sees only DSH's execution.
+   */
+  async function projectTask(name, args, exec, projectOf) {
+    let projectId
+    try { projectId = projectOf(exec) } catch (error) { logger?.warn(LOG.portFailed, LOG.portProject, codeOf(error)) }
+    if (typeof projectId !== 'string' || projectId === '') return projectRefusal(PROJECT.refusal.notProject)
+    const refused = notInProject(args, projectId)
+    if (refused !== undefined) return refused
     if (name === PROJECT.list) return listProject(name, args, exec, projectId)
     return workTask(name, args, exec, projectId)
   }
@@ -569,6 +595,9 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
       return undefined
     }
     const own = listed.filter((session) => ownerOf(session) === task.taskId)
+    // The task may have moved to another Project while the connector answered: its sessions are then no longer shown here.
+    const moved = notInProject(args, projectId)
+    if (moved !== undefined) return moved
     return { ...result, [PROJECT.listField]: limit === undefined ? own : own.slice(0, limit) }
   }
 
@@ -618,29 +647,93 @@ export function createBridge({ link, ctx, gate = OPEN_GATE, imagesSupported = as
   function workDefinitionOf(entry) {
     const definition = definitionOf(entry)
     if (TASK.tools.includes(entry.name)) return definition
+    // A listing names the caller's own task to core's guard only; it concerns no worker, so the board is not asked.
+    if (WORK.discovery.includes(entry.name)) return { ...definition, execute: (args, exec) => call(entry.name, withoutTaskArguments(args), exec) }
     return { ...definition, parameters: withTaskArguments(definition.parameters), execute: (args, exec) => workTask(entry.name, args, exec) }
   }
 
   /**
+   * Whether main may address `sessionId` (`MAIN_SCOPE.orders` and `answers`): undefined when it may, else the refusal.
+   * Whose session it is must be certain, since an order or an answer cannot be taken back:
+   * 1. the board's port is held and names no task as its holder. A missing port (the board starting, rebinding or switched
+   *    off) or a failed read tells nothing about who holds it, so it refuses;
+   * 2. the connector named it as a managed root in an event of its own (`knownRoot`), or lists it among the sessions this Fishball manages. The connector resolves a subagent's id to its root
+   *    session, which the board may know as a task's worker; an id it does not list is not a managed root, so its owner is
+   *    not known. The board is asked again after that read, which can span an attach.
+   */
+  async function mainAddress(sessionId) {
+    if (taskStart === undefined) return undefined
+    const held = () => {
+      const port = taskPort(isOwnerPort)
+      if (port === undefined) return refusal(TASK.refusal.boardNotLoaded, { message: MAIN_SCOPE.ownerUnknown })
+      try {
+        const owner = port.workOwner({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId })
+        if (owner !== null && owner !== undefined) return refusal(CODE.forbidden, { taskId: owner.taskId, message: MAIN_SCOPE.text })
+        if (workAnswers?.uncertain?.({ targetId: target.targetId, sessionId }) === true) return refusal(CODE.forbidden, { message: MAIN_SCOPE.uncertain })
+        // A worker is one task's one-time executor: detached, or cut off by a new address, it is still not main's to use.
+        const former = workAnswers?.formerWork?.({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }) ?? null
+        return former === null ? undefined : refusal(CODE.forbidden, { taskId: former.taskId, message: MAIN_SCOPE.former })
+      } catch (error) {
+        logger?.warn(LOG.portFailed, LOG.portOwner, codeOf(error))
+        return refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })
+      }
+    }
+    const refused = held()
+    if (refused !== undefined) return refused
+    if (workAnswers?.knownRoot?.({ targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId }) === true) return undefined
+    const listed = await send(PROJECT.list, { [PROJECT.limitArgument]: PROJECT.listLimit })
+    if (!Array.isArray(listed?.[PROJECT.listField])) return listed?.ok === false ? listed : refusal(CODE.failed, { message: MAIN_SCOPE.ownerUnknown })
+    const entry = listed[PROJECT.listField].find((item) => item?.[FACADE.sessionArgument] === sessionId)
+    if (entry !== undefined && taskStart.maybeLost?.(target, entry[TASK.titleArgument]) === true) return refusal(CODE.forbidden, { message: MAIN_SCOPE.uncertain })
+    if (entry === undefined) {
+      // A full page is cut there, so a missing id proves nothing.
+      return listed[PROJECT.listField].length < PROJECT.listLimit ? refusal(CODE.forbidden, { message: MAIN_SCOPE.notManagedRoot }) : refusal(CODE.failed, { message: MAIN_SCOPE.listFull })
+    }
+    return held()
+  }
+
+  /**
+   * Main's definition. An order (`MAIN_SCOPE.orders`) goes only to a session certainly held by no task (`mainAddress`). An
+   * answer (`answers`) goes only to a managed session, by core's one owner rule for approvals and questions alike
+   * (`workAnswers.mainMay`): one request has one settler, and a Default task without its own Session is main's.
+   */
+  function mainDefinitionOf(entry) {
+    const definition = definitionOf(entry)
+    const order = MAIN_SCOPE.orders.includes(entry.name)
+    if (!order && !MAIN_SCOPE.answers.includes(entry.name)) return definition
+    return { ...definition, async execute(args, exec) {
+      const refused = await mainAddress(args?.[FACADE.sessionArgument])
+      const answerable = !order && refused?.code === CODE.forbidden && refused.taskId !== undefined
+      if (refused !== undefined && !answerable) return refused
+      if (!order && workAnswers?.mainMay !== undefined) {
+        let verdict
+        try {
+          verdict = await workAnswers.mainMay({ [QUESTION_CARD.requestFields.sessionId]: args?.[FACADE.sessionArgument], [QUESTION_CARD.requestFields.requestId]: args?.[WORK.answers[entry.name]] }, baseCaller)
+        } catch (error) { logger?.warn(LOG.answerCheckFailed, codeOf(error)) }
+        if (verdict?.ok !== true) return refusal(verdict?.code ?? CODE.failed, { message: verdict?.code === CODE.forbidden ? MAIN_SCOPE.answerText : MAIN_SCOPE.ownerUnknown })
+      }
+      return definition.execute.call(definition, args, exec)
+    } }
+  }
+
+  /**
    * A Project scope's definition of a `PROJECT.offered` tool: every call runs `projectTask` for the caller `projectOf`
-   * reads. The starts keep their declared task arguments, a discovery listing its own (it names no task), the list
-   * declares only `taskId` (it has no step), and a follow-up declares the task arguments as in a task scope. Replacing `execute` is sound only while no offered tool is
+   * reads. The list declares only `taskId` (it has no step), and a follow-up declares the task arguments as in a task scope. Replacing `execute` is sound only while no offered tool is
    * an image tool (`FACADE.imageTools`), as for `workDefinitionOf`.
    */
   function projectDefinitionOf(entry, projectOf) {
     const definition = definitionOf(entry)
-    const parameters = TASK.tools.includes(entry.name) || PROJECT.discovery.includes(entry.name) ? definition.parameters
-      : entry.name === PROJECT.list ? withTaskIdArgument(definition.parameters) : withTaskArguments(definition.parameters)
+    const parameters = entry.name === PROJECT.list ? withTaskIdArgument(definition.parameters) : withTaskArguments(definition.parameters)
     return { ...definition, parameters, execute: (args, exec) => projectTask(entry.name, args, exec, projectOf) }
   }
 
   /**
    * What one mount offers: `offers(entry)`, whether a listed tool is offered there, and `define(entry)`, its DSH
-   * definition. Main's scope gets every offered tool; a task scope only its work tools (`mountWork`); a Project scope
+   * definition. Main's scope gets every offered tool but a session start (`MAIN_SCOPE`, `mainDefinitionOf`); a task scope only its work tools (`mountWork`); a Project scope
    * only its Project work tools (`projectKind`, one per mount since it carries that mount's `projectOf`).
    */
   const MOUNT_KIND = Object.freeze({
-    main: Object.freeze({ offers: () => true, define: definitionOf }),
+    main: Object.freeze({ offers: (entry) => !MAIN_SCOPE.withheld.includes(entry.name), define: mainDefinitionOf }),
     work: Object.freeze({ offers: (entry) => WORK.offered.includes(entry.name), define: workDefinitionOf }),
   })
   const projectKind = (projectOf) => Object.freeze({

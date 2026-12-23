@@ -37,7 +37,7 @@ import { json, sharedWorld } from './system/world.mjs'
 
 const U12 = Object.freeze({
   tool: 'taskboard_report_own', read: 'taskboard_read_own',
-  ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_step']),
+  ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', 'taskboard_step']),
   parameters: Object.freeze(['expectedVersion', 'taskId', 'text']),
   answerKeys: Object.freeze(['ok', 'task']), reportKeys: Object.freeze(['at', 'text']),
   code: Object.freeze({ invalidInput: 'invalid-input', stale: 'stale', closed: 'TASK_CLOSED', required: 'task-id-required', notOwned: 'task-not-owned' }),
@@ -139,7 +139,7 @@ async function snapshot(tb, ids) {
   }
 }
 
-row(world, 'U12-TOOLS', 'declaration', 'U12 report tool: a task Session declares taskboard_report_own {taskId, text, expectedVersion?} with taskId required and expectedVersion optional; a task sees exactly the own read, block, submit, watch, append, report and step tools, main none of the own-only tools, and taskTools.register names exactly those seven own tools', async (tb) => {
+row(world, 'U12-TOOLS', 'declaration', 'U12 report tool: a task Session declares taskboard_report_own {taskId, text, expectedVersion?} with taskId required and expectedVersion optional; a task sees exactly the own read, block, submit, watch, append, report and step tools, main none of the own-only tools, and taskTools.register names exactly those eight own tools (PS1-WORKER adds the request to its Project)', async (tb) => {
   const a = await boundTask(tb, 'u12 tools A')
   const params = await tb.call('toolParameters', { sessionId: a.session, name: U12.tool })
   assert.deepEqual(Object.keys(params?.properties ?? {}).sort(), [...U12.parameters], json(params))
@@ -147,7 +147,7 @@ row(world, 'U12-TOOLS', 'declaration', 'U12 report tool: a task Session declares
   const required = params.required ?? []
   assert.ok(required.includes('taskId') && !required.includes('expectedVersion'), 'taskId required, expectedVersion optional: ' + json(required))
   const names = [...new Set([...TOOLS, ...U12.ownTools])]
-  assert.deepEqual(await tb.call('visibleTools', { sessionId: a.session, names }), Object.fromEntries(names.map((n) => [n, U12.ownTools.includes(n)])), 'task Session sees only the seven own tools')
+  assert.deepEqual(await tb.call('visibleTools', { sessionId: a.session, names }), Object.fromEntries(names.map((n) => [n, U12.ownTools.includes(n)])), 'task Session sees only the eight own tools')
   assert.deepEqual(await tb.call('visibleTools', { sessionId: tb.manager, names }), Object.fromEntries(names.map((n) => [n, TOOLS.includes(n)])), 'main sees its management tools and none of the own tools')
   assert.deepEqual([...new Set((await tb.call('coreTaskRoles')).taskTools)].sort(), [...U12.ownTools].sort(), 'every registered task tool is an own tool')
 })

@@ -1,5 +1,9 @@
 /** Board facts, domain deadlines and worker observations. Core alone times wake handoff. */
-export const PAUSE_REASON = Object.freeze({ ownerStop: 'owner-stop' })
+export const PAUSE_REASON = Object.freeze({
+  ownerStop: 'owner-stop',
+  /** The task's manager stopped it (taskboard_task stop): held until that manager's resume, or the owner's own message there. */
+  managerStop: 'manager-stop',
+})
 
 /**
  * Core's board queue capability (fishball-core main BOARD_QUEUE, restated: the amenity imports no
@@ -22,10 +26,9 @@ export const BOARD_QUEUE = Object.freeze({ member: 'boardQueue' })
  * delivery stamp. Default Project (`p_default`) resolves to main at call time inside core, never to a stored
  * main session id, and never falls back to main for a non-Default Project.
  *
- * Gap (not invented here): the design's coordinator-level batched final-acceptance completion summary and the
- * explicit give-up/abnormal-exit failure notices (L05/L12) do not exist on this board yet. The only existing
- * manager outcome fact is the final-approval completion fact (owner.js / whole-close.js), which is routed only to
- * the owning Project (Default -> main at call time); no failure fact is fabricated.
+ * Manager outcome facts: the final-approval completion (owner.js / whole-close.js), the owner's Drop, and (PS1-WORKER)
+ * a task Session's abnormal turn end (board-context.js taskFailed), each only to the owning Project (Default -> main at
+ * call time). Gap (not invented here): the design's coordinator-level batched final-acceptance completion summary.
  */
 export const FACT_RECIPIENT = Object.freeze({ main: 'main', task: 'task', project: 'project' })
 
@@ -35,7 +38,7 @@ export const COMPLETION = Object.freeze({ pending: 'completionPending' })
 export const SCHEDULE = Object.freeze({
   /** Recheck a distant deadline in steps so a woken machine sees clock changes. */
   maxTimerMs: 3_600_000,
-  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:', reopen: 'reopen:', move: 'move:', separator: ':' }),
+  notice: Object.freeze({ wake: 'wake:', report: 'return:', owner: 'owner:', close: 'close:', stop: 'stop:', addition: 'addition:', reopen: 'reopen:', move: 'move:', exchange: 'exchange:', failed: 'failed:', separator: ':' }),
   /** Re-read attached targets: a session that starts by itself sends no event. */
   pollMs: 15000,
   /** Only for failed durable publication of source facts, never for delivery. */
@@ -55,6 +58,8 @@ export const SCHEDULE = Object.freeze({
  * - `backoff`: the delay of the unit's next follow-up after its n-th ineffective answer, min(maxMs, firstMs·factor^(n−1)).
  */
 export const STALL = Object.freeze({
+  /** A task's own Session: after this many reminders in a row that changed nothing it is reminded no more and its manager is told. */
+  taskReminders: 3,
   promptAfter: 1,
   blockAfter: 2,
   maxIneffective: 4,

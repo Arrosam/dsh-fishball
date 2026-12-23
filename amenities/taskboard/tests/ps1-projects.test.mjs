@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { CODE, FIXTURE, PROJECT, TOOL } from './system/constants.mjs'
 import { inputs, refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { BRIEF, createBody, entryOf, ps1Calls, ps1Wait, refusedRoute, resetPs1, setPs1, storedProject, storedProjects } from './ps1/system-helpers.mjs'
+import { BRIEF, createBody, createSettledProject, entryOf, ps1Calls, ps1Wait, refusedRoute, resetPs1, sessionCalls, setPs1, storedProject, storedProjects } from './ps1/system-helpers.mjs'
 import { reservedProjectSessionId } from './ps1/fake-project-sessions.mjs'
 
 const world = sharedWorld('tb-ps1-projects')
@@ -95,6 +95,22 @@ row(world, 'PS1-CREATE-DT-01', 'create refusals', 'create refuses missing/blank 
   })
 })
 
+row(world, 'PS1-CREATE-MAIN-ONLY-01', 'only main creates', 'in a real DSH the Project session\'s taskboard_project create, with complete, incomplete or name-taken arguments, is refused project-create-main-only with a hint and reserves, ensures and writes nothing; main then creates the same Project under it', async (tb) => {
+  const own = await createSettledProject(tb, FIXTURE.name('ps1 main only'))
+  const child = await createSettledProject(tb, FIXTURE.name('ps1 main only child'), own.id)
+  const wanted = createBody(FIXTURE.name('ps1 main only wanted'), { parent_project_id: own.id })
+  await tb.quiet()
+  const facts = async () => ({ board: await tb.storedBoard(), calls: sessionCalls(await ps1Calls(tb)) })
+  const before = await facts()
+  for (const [label, body] of [['complete', wanted], ['name taken', { ...wanted, name: child.name }], ['action alone', { action: PROJECT.action.create }]]) {
+    const out = await tb.projectTool(own.id, TOOL.project, body)
+    assert.deepEqual([label, out?.ok, out?.code, typeof out?.hint], [label, false, code.createMainOnly, 'string'], json(out))
+    assert.deepEqual(await facts(), before, label + ': no effect')
+  }
+  const made = await tb.project(wanted)
+  assert.deepEqual([made?.ok, made?.project?.parent_project_id], [true, own.id], json(made))
+})
+
 row(world, 'PS1-CREATE-ST-01', 'create failure and start retry', 'when core ensure rejects the tool answers top-level ok:true with the Project at start-failed, handoff failed+lastError and the same reserved id; start retries with the same stored request (no second reserve/session), clears lastError and becomes active/queued; repeated failure updates lastError and a later retry starts the same record', async (tb) => {
   try {
     const before = await ps1Calls(tb)
@@ -103,7 +119,9 @@ row(world, 'PS1-CREATE-ST-01', 'create failure and start retry', 'when core ensu
     assert.equal(failed?.ok, true, 'ensure failure answers top-level ok:true: ' + json(failed))
     assert.ok(failed.revision > 0)
     const p = failed.project
-    assert.deepEqual(sortedKeys(p), [...PROJECT.entryKeys].sort())
+    // A start-failed Project's entry alone says why (2026-12-23).
+    assert.deepEqual(sortedKeys(p), [...PROJECT.entryKeys, 'startError'].sort())
+    assert.equal(p.startError, 'fbtest-tool-ensure-fail')
     assert.deepEqual([p.icon, p.projectSessionStatus, p.archived, p.running], ['flag', PROJECT.status.startFailed, false, false], json(p))
     assert.ok(p.projectSessionId.startsWith(PROJECT.sessionPrefix))
     assert.deepEqual(failed.session, { sessionId: p.projectSessionId, status: PROJECT.status.startFailed })

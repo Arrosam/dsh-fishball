@@ -4,7 +4,7 @@
  *   `lastReport`. W03 (DESIGN §41.1, the owner 2026-12-18): when every task it is attached to has its own task
  *   Session, the event is then released to Fishball, whose core routes it, payload intact, to that task's Session
  *   only; main gets no report notice. Otherwise (a task without its own Session, or a release that is refused)
- *   the report is one held notice for main, as before (never a wake).
+ *   the report is one held notice (never a wake) for the task's owning Project manager (PS1-WORKER; main for Default).
  * - `observe`: the step judge (Q8/Q16): a completed, current turn of a step with auto-judge instructions gets one forced
  *   `step_transition` call; done and redo go through the close queue, anything else is handed to Fishball's wake.
  */
@@ -18,13 +18,17 @@ import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { JUDGE, UPDATE_LIMIT, WHY } from './updater-constants.js'
 import { codePoints, extraKey, isRecord } from './input.js'
-import { activeBindings, hasTaskSession, isActive, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
+import { activeBindings, hasTaskSession, isActive, managerAddress, runsProcedure, withActivity, withNotice, withTask } from './tasks.js'
 import { currentSteps, redoesReview, runOf, withStep } from './procedures.js'
 
 const KEY = Object.freeze({ algorithm: 'sha256', encoding: 'hex' })
 const receiptOf = (event) => createHash(KEY.algorithm).update(JSON.stringify([event.source?.targetId, event.source?.endpointEpoch, event.eventId])).digest(KEY.encoding)
+/** Ends the receipt of a return that went to its task's own Session; without it the return is its manager's notice. */
+const TO_TASK = ':task'
 const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
+  /** A turn its DSH cut by stopping or restarting. */
+  cutByHost: Object.freeze({ before: 'the turn was cancelled (disposed)', text: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish; any request it was waiting on is closed' }),
   report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(BOARD_TEXT.listSeparator)}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
 })
 
@@ -41,9 +45,22 @@ const boundAt = (doc, event) => activeBindings(doc).filter((binding) => binding.
  */
 const toOwnSessions = (doc, bindings) => bindings.every((binding) => hasTaskSession(doc.tasks.find((task) => task.id === binding.taskId)))
 
+/**
+ * PS1-WORKER (the owner, 2026-12-20): the held report notice goes to the owning Project manager of the returning worker's
+ * task (`managerAddress`, stamped with that task; p_default's manager is main), never to main for another Project, as
+ * core routes that task's other worker events. A worker key has at most one live binding (tasks.js attach), so the first
+ * binding names its one task; with no card left to name, the notice keeps main's legacy address.
+ */
+function reportAddress(doc, bindings) {
+  const task = doc.tasks.find((item) => item.id === bindings[0]?.taskId)
+  return task === undefined ? {} : { taskIds: [task.id], ...managerAddress(task) }
+}
+
 function reportOf(event) {
   const payload = event.payload ?? {}
-  const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof payload.stop?.message === 'string' ? payload.stop.message : ''
+  // A connector from before this wording names only DSH's cancel cause.
+  const stop = payload.stop?.message === TEXT.cutByHost.before ? TEXT.cutByHost.text : payload.stop?.message
+  const text = typeof payload.finalMessage?.text === 'string' ? payload.finalMessage.text : typeof stop === 'string' ? stop : ''
   return { outcome: payload.outcome, text, truncated: payload.finalMessage?.truncated === true }
 }
 /** The judge reads only this normally completed turn's own message (`turnFinal`); `finalMessage` may be an older turn's. */
@@ -132,14 +149,17 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       if (bindings.length === 0) return {}
       const text = clip(report.text, LIMITS.reportChars)
       const taskIds = taskIdsOf(bindings)
-      const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, text), wake: false }
-      outcome = { toTask: toOwnSessions(doc, bindings), notice }
-      if (doc.receipts.includes(receipt)) return {}
+      const notice = { noticeId: SCHEDULE.notice.report + receipt, taskIds: [], text: TEXT.report(event.payload.sessionId, taskIds, report.outcome, text), wake: false, ...reportAddress(doc, bindings) }
+      // A re-offered event (a restart before core's own record closed) keeps the route its first commit chose: the task may
+      // have gained its Session since, and the same return must not reach its manager and then the task too.
+      const settled = [receipt, receipt + TO_TASK].find((entry) => doc.receipts.includes(entry))
+      outcome = { toTask: settled === undefined ? toOwnSessions(doc, bindings) : settled !== receipt, notice }
+      if (settled !== undefined) return {}
       const at = now()
       const lastReport = { at, outcome: report.outcome, text, truncated: report.truncated || codePoints(report.text) > LIMITS.reportChars }
       const ids = new Set(bindings.map((binding) => binding.bindingId))
       const next = {
-        ...doc, receipts: [...doc.receipts, receipt].slice(-LIMITS.receipts),
+        ...doc, receipts: [...doc.receipts, outcome.toTask ? receipt + TO_TASK : receipt].slice(-LIMITS.receipts),
         bindings: doc.bindings.map((binding) => ids.has(binding.bindingId) ? { ...binding, lastReport } : binding),
       }
       const logged = log(next, taskIds, ACTIVITY.return, lastReport.text, at)
@@ -200,11 +220,15 @@ export function createReturns({ store, sessions, scheduler, model, judgeStep, in
       const outcome = await record(event)
       // W03: released at once, before anything else here can change the board, because core reads the worker's binding
       // again to route it: the release moves the event to core once (its acceptance ledger fences a second move). A
-      // refused release (the handler no longer holds it) falls back to main's notice, the owner's rule, so the report
+      // refused release (the handler no longer holds it) falls back to the manager's notice, the owner's rule, so the report
       // is not lost.
       try {
         if (outcome?.toTask && !await ctl.release(event, { toFishball: true })) {
-          await store.change((doc) => ({ doc: withNotice(doc, outcome.notice) }))
+          // The receipt follows the fallback, so a later re-offer does not give the task the report its manager now has.
+          const receipt = receiptOf(event)
+          await store.change((doc) => ({
+            doc: withNotice({ ...doc, receipts: doc.receipts.map((entry) => (entry === receipt + TO_TASK ? receipt : entry)) }, outcome.notice),
+          }))
         }
       } finally {
         sessions.stopped(event.source.targetId, event.source.endpointEpoch, event.payload.sessionId)

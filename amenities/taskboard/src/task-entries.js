@@ -38,6 +38,7 @@ const OWN_FIELD = Object.freeze({
  * B07 added a restricted taskboard_step for the task's own step: done/skip/block on the current stage, redo on the current or an earlier stage (no revise or procedure library edit).
  * B06 added appending one ordered requirement addition to its own card.
  * U12 added publishing the latest report on its own card.
+ * PS1-WORKER added asking its Project manager (exchanges.js), the task's first address for a business decision.
  * Declare flat fields: the guard checks top-level arguments only, so an operation must not pass caller data on to
  * `service.update` (or any write) unfiltered; its `run` keeps the board's own rules for what it changes. `exec` is
  * the call's execution, already proven to be the setup's own Agent: who is calling is read from it, never from args.
@@ -106,6 +107,19 @@ export const TASK_OPERATIONS = Object.freeze([
     run: (service, { taskId, text, expectedVersion }) => service.appendOwn({ taskId, text, expectedVersion }),
   }),
   /**
+   * PS1-WORKER: the caller asks the manager of its own card. It names no Project or recipient: the board addresses the
+   * task's manager as committed, so a request can reach nobody else and creates no owner question by itself.
+   */
+  Object.freeze({
+    name: TOOL.askProject,
+    description: 'Ask your Project manager for a business decision, a scope or priority change, an extra authorization, or coordination with another task. Ask here first, before any owner card: your manager answers within what the owner already decided, or sends the question to the owner and blocks your task until the owner answers. Engineering choices are yours; do not ask for them. The answer reaches you as a message that says who decided it; a manager\'s answer never approves a high-risk permission request. While a request is open the board does not nudge you: stop only what depends on it, stop anything unsafe at once, and end your turn when nothing else is left. It is recorded on your own card; a refusal changes nothing.',
+    fields: Object.freeze({
+      question: 'Required: what you need decided, with the facts, the options, their effects and your recommendation.',
+      stepId: 'Optional: the id (ps_…) of the one current step that waits for the answer; required for your manager to escalate it while your task runs a procedure.',
+    }),
+    run: (service, { taskId, question, stepId }) => service.askProject({ taskId, question, stepId }),
+  }),
+  /**
    * U12: the caller publishes the latest report on its own card. It declares no id/status/note/review, so only its own
    * verified task can receive it; the board stores just this latest report and ordinary updates never replace it.
    */
@@ -117,6 +131,19 @@ export const TASK_OPERATIONS = Object.freeze([
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
     run: (service, { taskId, text, expectedVersion }) => service.reportOwn({ taskId, text, expectedVersion }),
+  }),
+  /**
+   * The caller gives up its own task (owner, 2026-12-23). It declares only why and how far it got: no status, id or Project,
+   * so it can neither close the task nor choose who is told; the caller is `exec.agent`.
+   */
+  Object.freeze({
+    name: TOOL.giveUpOwn,
+    description: `Give up your own task, as the last resort. The order: first ask your Project manager with ${TOOL.askProject} (a missing requirement, scope, resources, another way), and act on the answer; if a condition could still let you go on, block your task instead; give up only when neither solves it. Your manager is told at once, with your reason and progress, and decides what happens. It does not close, drop or block your task and stops no work session (stop or release yours first when they should not run on). The board then stops reminding you; wait for your manager. Name no path, password or token in the text. A refusal changes nothing.`,
+    fields: Object.freeze({
+      reason: 'Required: why the task cannot be completed, and what your Project manager could not solve.',
+      progress: 'Required: what is done and what is left.',
+    }),
+    run: (service, { taskId, reason, progress }, exec) => service.giveUpOwn({ taskId, reason, progress }, exec.agent.id),
   }),
   /**
    * B07: the task's own procedure step, under the same name as main's step tool but only in a task Session's scope and with
@@ -133,7 +160,7 @@ export const TASK_OPERATIONS = Object.freeze([
       note: `Optional with ${PROCEDURE.stepAction.redo}: why the step is redone, up to ${PROCEDURE.noteChars.max} characters; kept on the step for its next work session.`,
       block: OWN_FIELD.block,
     }),
-    run: (service, args) => service.stepOwn(args),
+    run: (service, args, exec) => service.stepOwn(args, exec?.signal),
   }),
 ])
 

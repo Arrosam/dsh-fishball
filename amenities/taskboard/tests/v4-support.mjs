@@ -76,8 +76,7 @@ export const WAKE = Object.freeze({
   evidence: (evidence) => ' ago: ' + evidence + '.',
   reaction: (note) => 'Your reaction when it fires (quoted): ' + JSON.stringify(note),
   noReaction: ' It has no reaction note: react as its title says.',
-  reactNow: 'React now → start a new session with session_start or watchdog_session_start and its taskId and, on its procedure, its stepId (the start attaches it), or taskboard_attach an existing session not yet on the task, and brief it with the reaction.',
-  reactWithSessions: (sessionIds) => 'React → prompt session ' + sessionIds,
+  leadTask: 'taskboard_task {action: "start", taskId}',
   keepWatching: 'Reacted, keep watching → status "watching" with watch {hookId}',
   dropIt: 'No longer wanted → status "dropped".',
   /** Updated, A01 (the lead, 2026-12-19): a watching task without an arm is new (created unarmed by taskboard_add) or reopened. */

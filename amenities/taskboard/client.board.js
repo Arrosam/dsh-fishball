@@ -122,9 +122,11 @@ window.__ModuleLoader__.load({
        * one native button entering its Project (`view.enterProject`), with no other control inside or beside it
        * (docs/design/taskboard-project-entry): one Tab stop, Enter/Space once, one hover face. The icon is changed
        * from the Project page's avatar, so a press anywhere on the tile, its icon included, enters.
+       * `branch` is given for the board's root alone: the list of tiles drawn beneath it (its item holds both), null while
+       * there are none; the root's tile then names no children of its own, since they are nodes of the tree.
        */
-      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false }) {
-        const children = archived ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
+      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false, branch }) {
+        const children = archived || branch !== undefined ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
         const shown = archived ? [] : openStatusesOf(counts)
         const name = tileNameOf(view, project, archived)
         const label = archived ? name
@@ -141,7 +143,19 @@ window.__ModuleLoader__.load({
           archived || totalOf(counts) === 0 ? null : shown.length > 0
             ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))
             : h('span', { className: S.tally }, tallyText(t, counts)),
-          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null))
+          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null),
+        branch)
+      }
+
+      /**
+       * Main's Projects as a tree (owner, 2026-12-20/22): Default, main's own Project, is the root node and every other
+       * top-level Project's tile hangs beneath it. Display only: those Projects keep their stored parent (null, or
+       * Default's id), so paths, counts, delete, archive and move read the same data as before. A board without a Default
+       * record draws the tiles alone.
+       */
+      function ProjectTree({ root, tiles, tileOf }) {
+        const topLevel = (branch) => h('ul', { className: classes(S.tiles, branch && S.branch) }, tiles.map((project) => tileOf(project)))
+        return root ? h('ul', { className: S.tiles }, tileOf(root, tiles.length > 0 ? topLevel(true) : null)) : topLevel(false)
       }
 
       const PHASE = BOARD.suggestions.phase
@@ -199,7 +213,7 @@ window.__ModuleLoader__.load({
 
       /**
        * Home's body: a listed status alone (its numeral's tasks across Projects, with the owner's Approve where it applies); else
-       * the zones (Needs you, Running, Blocked; an empty one left out) or, with no open task, the next steps, the root Projects' tiles, unassigned sessions
+       * the zones (Needs you, Running, Blocked; an empty one left out) or, with no open task, the next steps, the Projects' tree (ProjectTree), unassigned sessions
        * and memos. The global procedures open from the cockpit's corner.
        */
       function Home({ view, view: { t }, board }) {
@@ -232,18 +246,21 @@ window.__ModuleLoader__.load({
         // A Project's tile counts what needs the owner anywhere in its subtree.
         const needy = new Map()
         for (const [task, items] of needs) for (const level of forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
-        const roots = forest.children(BOARD.home)
-        const openRoots = roots.filter((project) => project.archived !== true)
-        const countsOfRoot = new Map(openRoots.map((root) => [root.id, countTasks(visibleTasks.filter((task) => forest.path(task.project_id).some((level) => level.id === root.id)))]))
+        const rootProject = forest.byId.get(view.defaultProjectId)
+        // The first level beneath the root: Home's Projects and, as the sidebar's tree does, any stored under Default itself.
+        const topLevel = [...forest.children(BOARD.home), ...(rootProject ? forest.children(rootProject.id) : [])].filter((project) => project !== rootProject)
+        const openRoots = topLevel.filter((project) => project.archived !== true)
+        const countsOfRoot = new Map([...(rootProject ? [rootProject] : []), ...openRoots].map((root) => [root.id, countTasks(visibleTasks.filter((task) => forest.path(task.project_id).some((level) => level.id === root.id)))]))
         const completedRoot = (root) => { const own = countsOfRoot.get(root.id); return totalOf(own) > 0 && openOf(own) === 0 }
         const tiles = openRoots.filter((project) => view.showCompleted || !completedRoot(project))
           .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(countsOfRoot.get(b.id)) - openOf(countsOfRoot.get(a.id)) || a.name.localeCompare(b.name))
         const unassigned = list(board.unassigned)
+        const tileOf = (project, branch) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id), branch })
         return [
           open.length === 0 ? h(NextSteps, { key: BOARD.zone.next, view, board }) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
           h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
-            h('ul', { className: S.tiles }, tiles.map((project) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id) }))),
+            h(ProjectTree, { root: rootProject, tiles, tileOf }),
             // Why a tile could not enter, in place beside the tiles (the board, its filter, scroll and focus stay put).
             // A sentence that already names its Project carries no `projectId`, so the name is never doubled.
             h(ProjectLine, { t, outcome: view.entry.outcome, disabled: view.entry.busy, name: forest.byId.get(view.entry.outcome?.projectId)?.name })),
@@ -337,10 +354,9 @@ window.__ModuleLoader__.load({
       function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
-        // One report navigation at a time: a later click (or unmount) makes an earlier async lookup stale,
-        // so a slow answer can never switch the page away from the owner's newest choice.
+        // One navigation at a time: a later choice (a report, a tile, the header's Open, Back, Archive or Delete), a board move, leaving the session
+        // or unmount (`dropLookups`) makes an earlier async lookup stale, so a slow answer can never switch the page away from the owner's newest choice.
         const reportAttempt = React.useRef(0)
-        React.useEffect(() => () => { reportAttempt.current += 1 }, [])
         /** U13a: the viewed state the page keeps for the approved task target (open/closed, version, status). */
         const taskStateOf = (task) => ({ taskId: task.id, version: task.version, status: task.status, closed: !isOpen(task) })
         // U13a: keep the page's approved task target current (open/closed, version) when the live board moves it,
@@ -375,20 +391,27 @@ window.__ModuleLoader__.load({
         // supersede it, and its lookup is checked against it before the page is asked to switch, so a slow answer never
         // overrides the owner's later choice.
         const entryAttempt = React.useRef(0)
-        const dropEntry = () => { entryAttempt.current += 1; entering.current = false }
+        // What drops the Project header's own pending lookup (its Open or Back); a deletion preview still asked for goes by the
+        // count of moves (useProjectDelete): its modal must open neither off screen nor over a newer choice.
+        const dropHeaderLookup = React.useRef(undefined)
+        const dropLookups = () => { reportAttempt.current += 1; entryAttempt.current += 1; entering.current = false; places.moves.current += 1; dropHeaderLookup.current?.() }
         React.useEffect(() => {
           // The line of an abandoned entry goes with it, as it does when the entry itself is what leaves.
-          const off = onLeave(() => { if (entering.current) { dropEntry(); entry.clear() } })
-          return () => { off(); dropEntry() }
+          const off = onLeave(() => {
+            const abandoned = entering.current
+            dropLookups()
+            if (abandoned) entry.clear()
+          })
+          return () => { off(); dropLookups() }
         }, [])
-        const refuseEntry = useEntryRefusal(t, board, entry)
+        const refuseEntry = useEntryRefusal(board, entry)
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
           t, forest, root,
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
-            dropEntry()
+            dropLookups()
             entry.clear()
             if (!keepOutcome) write.clear()
           },
@@ -429,7 +452,7 @@ window.__ModuleLoader__.load({
           if (screen !== BOARD.screen.editor || !draft || draftInScope) return
           setDraft(undefined)
           visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true })
-          write.say({ text: t('draftLeftScope'), error: true })
+          write.say(() => ({ text: t('draftLeftScope'), error: true }))
         }, [screen, draft, draftInScope])
         // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
         // enters, and its heading takes the focus.
@@ -447,7 +470,7 @@ window.__ModuleLoader__.load({
         if (screen === BOARD.screen.editor && draftInScope) {
           const frame = child(BOARD.screen.procedures, [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: () => go(BOARD.screen.procedures, true) }])
           // A finished library write returns to the list with its outcome line.
-          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: (result) => { go(BOARD.screen.procedures, true); write.say(result) } }))
+          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: () => visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true }) }))
         }
         // A task's flow shows only while its Project is in this board's scope; otherwise the board place shows, as for a deleted task.
         const flowTask = board.tasks.find((task) => task.id === flowTaskId && inScope(task.project_id))
@@ -465,14 +488,15 @@ window.__ModuleLoader__.load({
         // Open statuses start expanded, closed ones folded; each folder keeps its own choice.
         const sectionOpen = (status) => sections.get(sectionKey(status)) ?? BOARD.open.includes(status)
         const openReport = (task) => {
-          const attempt = ++reportAttempt.current
+          dropLookups()
+          const attempt = reportAttempt.current
           write.clear()
           const path = BOARD.route.taskSession + BOARD.taskSessionQuery + encodeURIComponent(task.id)
           void request(path).then(({ status, body }) => {
             if (reportAttempt.current !== attempt) return
             const sessionId = body?.sessionId
             const valid = status === BOARD.http.ok && body?.ok === true && body.taskId === task.id && nonblank(sessionId)
-            const refuse = () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) }
+            const refuse = () => { if (reportAttempt.current === attempt) write.say(() => ({ text: t('openTaskUnavailable'), error: true })) }
             let opened = false
             if (valid) {
               try { opened = page.get(BOARD.pageView.client)?.openTask?.({ taskId: task.id, sessionId }) } catch { opened = false }
@@ -495,19 +519,20 @@ window.__ModuleLoader__.load({
         const enterProject = async (project) => {
           if (project.archived === true) return visit({ at: project.id })
           if (project.id === board.defaultProjectId) {
-            dropEntry()
+            dropLookups()
             entry.clear()
             return undefined
           }
           if (entering.current || entry.busy) return undefined
+          dropLookups()
           if (!canOpenProjectSession(project, board.defaultProjectId)) return refuseEntry(project)
-          const attempt = ++entryAttempt.current
+          const attempt = entryAttempt.current
           const current = () => entryAttempt.current === attempt
           entering.current = true
           try {
-            const line = await projectOpenLine(t, project, page, current)
+            const line = await projectOpenLine(project, page, current)
             if (!current()) return undefined
-            if (line) entry.say({ ...line, projectId: project.id })
+            if (line) entry.say(line)
             else entry.clear()
           } finally { if (current()) entering.current = false }
           return undefined
@@ -565,7 +590,8 @@ window.__ModuleLoader__.load({
           band: h(React.Fragment, null,
             h(ProjectHeader, {
               key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
-              own, parent: forest.byId.get(project.parent_project_id), toMain, onLeave,
+              own, parent: forest.byId.get(project.parent_project_id), toMain,
+              supersede: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
             }),
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
@@ -619,6 +645,9 @@ window.__ModuleLoader__.load({
         return t('title')
       }
 
+      /** The board's tab in `sessionId`'s right column, displayed or not; undefined without one, or on an SDK without `tabsIn`. */
+      const boardTabIn = (ctx, sessionId) => ctx.sidebarRight.tabsIn?.(sessionId)?.find((tab) => tab.kind === BOARD.kind)
+
       /** Nothing on screen: the session `mounted` reads where DSH offers none. */
       const OFF_SCREEN = Object.freeze({ subscribe: () => () => {}, getSnapshot: () => undefined })
       /**
@@ -638,7 +667,9 @@ window.__ModuleLoader__.load({
         let served
         // A session whose next entry opens its board whatever its root (Back's target).
         let expected
-        // The on-screen session still awaiting the board's data, and whether its column was expanded when it came up.
+        // The on-screen session still awaiting the board's data, whether its column was expanded and held the board's
+        // tab when it came up (DSH mounts a tab's body only once displayed, so `closed` alone misses one never shown), and whether
+        // its board was closed since (`closed`).
         let awaiting
         // The sessions whose board is displayed, as last seen while each was on screen.
         const displayed = new Set()
@@ -668,24 +699,27 @@ window.__ModuleLoader__.load({
             else displayed.delete(sessionId)
           },
           /** A board tab of `sessionId` is gone, on screen or off. */
-          closed: (sessionId) => { displayed.delete(sessionId) },
+          closed: (sessionId) => {
+            displayed.delete(sessionId)
+            if (awaiting && awaiting.sessionId === sessionId) awaiting.closed = true
+          },
           /**
            * Session `sessionId` is drawn, its board rooted at `root` (undefined until the board's data is here, or on a
            * session without one): serve its entry once while it is on screen.
            */
           enter(sessionId, root) {
             if (mounted.getSnapshot() !== sessionId || served === sessionId) return
-            if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded() }; return }
+            if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded(), held: Boolean(boardTabIn(ctx, sessionId)) }; return }
             served = sessionId
             const asked = expected === sessionId
             if (asked) expected = undefined
             if (root !== BOARD.home || asked) {
               counts.set(sessionId, countOf(sessionId) + 1)
               for (const listener of listeners) listener()
-              // The owner collapsed the column while the data was on its way: that is their word on this entry.
-              const collapsed = awaiting?.expanded === true && !isExpanded()
+              // The owner closed the board or collapsed the column while the data was on its way: that is their word on this entry.
+              const dismissed = awaiting?.closed === true || (awaiting?.held === true && !boardTabIn(ctx, sessionId)) || (awaiting?.expanded === true && !isExpanded())
               awaiting = undefined
-              if (collapsed || displayed.has(sessionId)) return
+              if (dismissed || displayed.has(sessionId)) return
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
               // rather than taking the header (and its checklist) down from inside an effect.
               try { showBoard() } catch (error) { ctx.logger?.warn?.(BOARD.log.entryOpen, error) }
@@ -723,7 +757,7 @@ window.__ModuleLoader__.load({
         // controller but not in its declared interface, hence optional: without it the plain open still shows a board.
         const showBoard = () => {
           const sidebar = ctx.sidebarRight
-          const held = sidebar.tabsIn?.(sidebar.mounted?.getSnapshot())?.find((tab) => tab.kind === BOARD.kind)
+          const held = boardTabIn(ctx, sidebar.mounted?.getSnapshot())
           sidebar.openTab(BOARD.kind, ...(held ? [{ replaceTab: held.id }] : []))
         }
         const arrivals = createArrivals(ctx, showBoard)

@@ -15,7 +15,8 @@
  * under the same role composition (the manager's session is never activated for a task). Without that port the
  * lane waits quietly (`WAKE_DRIVER.awaitBinding`) for its Session's publication, which binds the lane and checks it.
  * W03: a connector work event is addressed by the board's active binding of the worker that raised it
- * (`ownerOfWork`), then by that task's Session as above.
+ * (`ownerOfWork`), then by that task's Session as above. PS1-WORKER: when that task has no Session of its own, by its
+ * owning Project's lane instead (`enqueueForProject`, stamped `{projectId, taskId}`; p_default's lane is main's).
  * Q04: an address is not a permission to deliver. Each task record is stamped at enqueue with the task's delivery
  * identity (`{taskId, generation}`, the board port's `taskStanding`), and `standing(target)` answers, every time the
  * driver is about to activate, hand over, admit or resume on a task lane, whether that Session still receives that
@@ -23,7 +24,7 @@
  * moment a batch was taken.
  */
 import { WAKE_REFUSAL } from 'fishball-shared/wake-source'
-import { PROJECT_SESSION, REASON } from '../../contracts/constants.js'
+import { MCP, PROJECT_SESSION, REASON } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { isProjectId, isTaskId } from '../manager/roles.js'
 import { PROJECT_RECORD, projectRecordOf, projectSessionAvailable } from '../manager/project-message.js'
@@ -42,10 +43,15 @@ export const WAKE_RECIPIENTS = Object.freeze({
   unbindLabel: 'fishball-core: task wake binding',
   bindFailed: 'a task session could not be bound to its wake lane (%s); its wakes wait unbound',
   projectUnbindLabel: 'fishball-core: project wake binding',
+  projectWaitsFailed: 'the board could not be told that a project needs a start (%s)',
   projectBindFailed: 'a project session could not be bound to its wake lane (%s); its wakes wait unbound',
   reason: Object.freeze({ unavailable: WAKE_DRIVER.inputAllowedHeldReason, unbound: 'unbound', closed: 'closed', archived: 'archived' }),
 })
 
+/** No start is known to run (events/starts.js), for a composition without the guarded start. */
+const NO_STARTS = Object.freeze({ inFlight: () => false, undoneTask: () => undefined, lostTask: () => undefined })
+/** What the acceptance ledger knows of a worker (events/answers.js), for a composition without one: nothing. */
+const NO_HISTORY = Object.freeze({ handedOverSince: () => false, routedTask: () => undefined, seenBefore: () => false })
 const { standing: STANDING } = WAKE_DRIVER
 const heldFor = (reason) => Object.freeze({ state: STANDING.held, reason })
 const UNAVAILABLE = heldFor(WAKE_RECIPIENTS.reason.unavailable)
@@ -55,6 +61,8 @@ const UNBOUND = Object.freeze({ state: STANDING.retired, reason: WAKE_RECIPIENTS
 /** S04a: the brief is not yet admitted in the task Session; later input waits behind it (kept outside the Q04 enum). */
 const BRIEF_REASON = WAKE_DRIVER.heldReason.briefPending
 const BRIEF_PENDING = heldFor(BRIEF_REASON)
+/** PS1-WORKER: its manager or the owner stopped the task: nothing queued, a worker's event included, restarts it; the owner may still type there. */
+const STOPPED = heldFor(WAKE_DRIVER.heldReason.stopped)
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
 
@@ -97,10 +105,12 @@ const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
  *     `taskStanding` is missing, throws or does not confirm that binding, or the queue's own refusal. Each record is
  *     stamped `delivery: {taskId, generation}` (Q04), the identity the driver later requires of the lane.
  *   - `ownerOfWork(event)` (W03): the task owning the worker that raised a connector `event` (`sourceSessionId` on
- *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}`, or null for
- *     main: no worker, an unbound one, or a task without its own Session (until S04 gives every task one, such a
- *     task's workers stay main's, as before W03); also null with no board at all (no port, none starting) or a
- *     port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
+ *     the event's own target epoch, the held port's `workOwner`), as `{taskId, stepId, bindingId}` when that task has
+ *     its own Session (its lane), or `{taskId, stepId, bindingId, projectId}` when it has none (PS1-WORKER: the lane of
+ *     the task's owning Project session, `enqueueForProject`; p_default's is main's). A worker no task holds any more is
+ *     its last non-Default task's Project's, marked `detached` (`formerOwner`); while a start is in flight on its target it
+ *     is not decided. Null for main: no worker, one that never worked for a task, a port without `taskProjectId` (a board that predates Projects); also null with no board at all
+ *     (no port, none starting) or a port without `workOwner`, since no worker can then be bound to a task. Throws `wake-unavailable` while the
  *     board is starting but has not registered its port yet (`boardStarting`; the board registers it only after
  *     core's connector recovery), or the port's read throws or answers malformed: the owner is then not guessed
  *     (events/delivery.js waits for the port).
@@ -111,7 +121,7 @@ const DEFAULT_PROJECT = PROJECT_SESSION.defaultProjectId
  *     back (a refused close, a reopen, an unarchive, the port's registration), so nothing is withdrawn for it;
  *     otherwise `current` with `identity: {taskId, generation}`.
  */
-export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, admission = createTaskAdmission({ port, archived }) }) {
+export function createWakeRecipients({ driver, queue, port, activateMain, activateTask = async () => WAKE_DRIVER.awaitBinding, activateProject = async () => WAKE_DRIVER.awaitBinding, logger, boardStarting = () => false, archived = () => false, briefPending = () => false, starts = NO_STARTS, history = NO_HISTORY, admission = createTaskAdmission({ port, archived }) }) {
   /** Task Agents prepared by their role setup and not yet disposed: the only Agents a task lane accepts. */
   const tasks = new WeakSet()
   /** Project Agents prepared by their role setup and not yet disposed: the only Agents a project lane accepts. */
@@ -230,6 +240,7 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       let waitingBrief
       try { waitingBrief = briefPending(sessionId) === true } catch { return UNAVAILABLE }
       if (waitingBrief) return BRIEF_PENDING
+      if (verdict.stopped === true) return STOPPED
       return Object.freeze({ state: STANDING.current, identity: Object.freeze({ taskId: verdict.taskId, generation: verdict.generation }) })
     }
     switch (verdict.reason) {
@@ -243,7 +254,67 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
     }
   }
 
+  /**
+   * The Project a worker no task holds any more last worked for (the owner, 2026-12-22: a non-Default task's worker never
+   * wakes main, late events after a detach or close included), as a `detached` owner; null for main: it never held a
+   * task, that task is gone or Default's, or the owner handed the session to Fishball since.
+   */
+  function formerOwner(held, event, sessionId) {
+    if (event.type === MCP.eventTypes.handover || typeof held.taskProjectId !== 'function') return null
+    const undone = starts.undoneTask(event.source, sessionId)
+    const worker = { targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }
+    let last
+    let projectId
+    try {
+      last = held.lastWork?.(worker) ?? null
+      if (undone !== undefined && !(last?.endedAt > undone.endedAt)) last = { ...undone, stepId: null, bindingId: null }
+      // No binding explains it: an event of it already routed to a task does, else a start whose answer was lost.
+      const other = last === null ? history.routedTask(worker) ?? lostStart(event, sessionId, worker) : undefined
+      if (other !== undefined) last = { ...other, stepId: null, bindingId: null }
+      projectId = last === null ? null : held.taskProjectId(last.taskId)
+    } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
+    if (last === null || !isProjectId(projectId) || projectId === DEFAULT_PROJECT) return null
+    if (history.handedOverSince({ ...worker, since: last.endedAt })) return null
+    return Object.freeze({ taskId: last.taskId, stepId: last.stepId, bindingId: last.bindingId, projectId, detached: true })
+  }
+
+  /** Projects the board was told of as waiting for a start. */
+  const waitingProjects = new Set()
+  function ofProject(taskId) {
+    try { return port()?.taskProjectId?.(taskId) !== DEFAULT_PROJECT } catch { return true }
+  }
+
+  /** The task whose lost start made the event's session (events/starts.js); undefined when none did or it is not certain. */
+  function lostStart(event, sessionId, worker) {
+    if (event.type === undefined) return undefined
+    const found = starts.lostTask(event.source, sessionId, event.payload?.title, (at) => history.seenBefore(worker, at))
+    if (found?.waiting === true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+    return found?.task
+  }
+
   return Object.freeze({
+    /**
+     * Whether an event that is nobody's (`ownerOfWork` null) comes from a session a lost start may have made, without proof:
+     * main is told of it, but may neither answer nor direct that session (events/answers.js `uncertain`).
+     */
+    uncertainWork(event) {
+      const sessionId = event?.sourceSessionId
+      if (typeof sessionId !== 'string' || event.type === MCP.eventTypes.handover) return false
+      const worker = { targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }
+      if (port()?.lastWork?.(worker) || history.routedTask(worker) !== undefined || starts.undoneTask(event.source, sessionId) !== undefined) return false
+      return starts.lostTask(event.source, sessionId, event.payload?.title, (at) => history.seenBefore(worker, at))?.uncertain?.some((taskId) => ofProject(taskId)) === true
+    },
+    /** Whether `taskId` is a non-Default Project's, or cannot be told: main manages Default's own tasks, lost starts included. */
+    ofProject,
+    /**
+     * The non-Default Project's former worker `sessionId` (`formerOwner`) for main's own orders; null when it is none.
+     * Throws `wake-unavailable` while that cannot be told.
+     */
+    formerWork({ targetId, endpointEpoch, sessionId }) {
+      const held = port()
+      if (typeof held?.workOwner !== 'function') return null
+      return formerOwner(held, { source: { targetId, endpointEpoch } }, sessionId)
+    },
     async activate(target) {
       if (target === MAIN_TARGET) return activateMain()
       if (target?.kind === 'project') return activateProject(target)
@@ -288,23 +359,42 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
       const sessionId = event?.sourceSessionId
       if (typeof sessionId !== 'string' || sessionId === '') return null
       const held = port()
+      // Starting, or withdrawn while it rebinds: the owner is unknown, not "none"; the event waits for the port.
       if (held === undefined && boardStarting()) throw wakeRefusal(WAKE_REFUSAL.unavailable)
       if (typeof held?.workOwner !== 'function' || typeof held.taskSessionIdFor !== 'function') return null
       let owner
       try { owner = held.workOwner({ targetId: event.source.targetId, endpointEpoch: event.source.endpointEpoch, sessionId }) } catch (error) {
         throw wakeRefusal(WAKE_REFUSAL.unavailable, error)
       }
-      if (owner === null) return null
+      if (owner === null) {
+        // A start in flight may be about to attach this very worker: wait for it (events/starts.js), never guess main.
+        if (starts.inFlight(event.source)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+        return formerOwner(held, event, sessionId)
+      }
       if (!isTaskId(owner?.taskId) || typeof owner.bindingId !== 'string' || !(owner.stepId === null || typeof owner.stepId === 'string')) {
         throw wakeRefusal(WAKE_REFUSAL.unavailable)
       }
+      const work = { taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId }
       // The one rule for "has its own Session" is the addressing one: a task `targetOfTask` refuses `wake-invalid` has
-      // none, so its worker stays main's; an unreadable port (`wake-unavailable`) is passed on.
-      try { targetOfTask(owner.taskId) } catch (error) {
-        if (error?.code === WAKE_REFUSAL.invalid) return null
-        throw error
+      // none; an unreadable port (`wake-unavailable`) is passed on. A bound task Session keeps priority.
+      try {
+        targetOfTask(owner.taskId)
+        return Object.freeze(work)
+      } catch (error) {
+        if (error?.code !== WAKE_REFUSAL.invalid) throw error
       }
-      return Object.freeze({ taskId: owner.taskId, stepId: owner.stepId, bindingId: owner.bindingId })
+      // PS1-WORKER: a task without its own Session is managed by its owning Project session, so its worker's events go
+      // to that Project's lane (`projectId`; p_default's is main's, resolved at enqueue), never to main for a
+      // non-Default Project. A board without `taskProjectId` predates Projects: all its tasks are main's, as before.
+      if (typeof held.taskProjectId !== 'function') return null
+      // A task being closed takes nothing in and still holds its worker for a moment: who the event is for is told once
+      // the close has ended (or was refused), so it waits instead of being queued and withdrawn again and again.
+      if (typeof held.taskStanding === 'function' && standingOfTask(held, owner.taskId)?.closing === true) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      let projectId
+      try { projectId = held.taskProjectId(owner.taskId) } catch (error) { throw wakeRefusal(WAKE_REFUSAL.unavailable, error) }
+      // The bound task exists, so a missing or malformed Project is an unreadable answer, not "no Project".
+      if (!isProjectId(projectId)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
+      return Object.freeze({ ...work, projectId })
     },
     async enqueueForTask(taskId, events) {
       const target = targetOfTask(taskId)
@@ -320,12 +410,36 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
      * PS1: record one Project-lane fact batch for `projectId`'s lane (p_default -> main), each
      * record stamped `delivery: {projectId, taskId}` ({taskId:null} for a project-level record).
      */
+    /**
+     * A worker's event could not go to `projectId`'s lane: when only a start lets that Project's session run, the board is
+     * told that something waits, once until the Project took one (`enqueueForProject`).
+     */
+    async projectWaits(projectId) {
+      const held = port()
+      if (typeof held?.projectWaiting !== 'function') return
+      // Read as it is: one that was never started has no session record to check (null status).
+      let status
+      try {
+        const record = held.projectHandoffState?.(projectId)
+        status = record?.status
+        // The board takes back a notice main had not read when the Project was archived, so it is told anew once the Project is back.
+        if (typeof record?.sessionId === 'string' && archived(record.sessionId) === true) { waitingProjects.delete(projectId); return }
+      } catch { return }
+      if (waitingProjects.has(projectId)) return
+      if (projectId === DEFAULT_PROJECT || (status !== null && status !== PROJECT_SESSION.status.startFailed)) return
+      waitingProjects.add(projectId)
+      try { if ((await held.projectWaiting({ projectId }))?.ok !== true) waitingProjects.delete(projectId) } catch (error) {
+        waitingProjects.delete(projectId)
+        logger?.warn(WAKE_RECIPIENTS.projectWaitsFailed, codeOf(error))
+      }
+    },
     async enqueueForProject(projectId, events, taskId = null) {
       if (!isProjectId(projectId) || !(taskId === null || taskId === undefined || isTaskId(taskId))) throw wakeRefusal(WAKE_REFUSAL.invalid)
       const target = targetOfProject(projectId)
       const inputs = Array.isArray(events) ? events : [events]
       if (inputs.some((event) => event?.target !== undefined || event?.delivery !== undefined)) throw wakeRefusal(WAKE_REFUSAL.invalid)
       const delivery = Object.freeze({ projectId, taskId: taskId ?? null })
+      waitingProjects.delete(projectId)
       await queue.enqueue(inputs.map((event) => ({ ...event, target, delivery })))
     },
     /** Board-callable withdrawal of one task's queued Project-lane facts when the task moves away. */

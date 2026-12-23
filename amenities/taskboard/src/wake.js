@@ -7,7 +7,7 @@ import { WAKE_NOTICE, ageText, letteredOptions, wakeNotice } from 'fishball-shar
 import { HOST, TOOL } from './constants/host.js'
 import { TEXT } from './constants/presentation.js'
 import { PROCEDURE } from './constants/procedures.js'
-// Staffing a unit: a new session through a start (which attaches it), or an existing one through taskboard_attach.
+// Staffing a unit a manager is woken for: its task session, which starts and briefs the work sessions itself.
 import { TASK_START_TEXT as START } from './constants/transitions.js'
 import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
@@ -17,7 +17,7 @@ import { firedWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
 import { currentSteps, isComplete, runOf } from './procedures.js'
 import { blockable, strengthened } from './stall.js'
-import { STALL } from './constants/scheduling.js'
+import { STALL, PAUSE_REASON } from './constants/scheduling.js'
 
 const HOLDING_STATES = Object.freeze([SESSION_STATE.running, SESSION_STATE.waiting, SESSION_STATE.unknown])
 /** A task session's work-session tools, named as the task sees them (base names). */
@@ -56,7 +56,7 @@ export const WAKE_TEXT = Object.freeze({
    * A task's own Session is told that its owner pressed Stop on its turn (split task B05, owner decision 2026-12-19):
    * the board holds its reminders until the notice is read, and the task decides itself whether to go on or ask the owner why.
    */
-  ownerStopped: `Task board: the owner manually stopped your turn (Stop). The board held its follow-ups for this task since then and resumes them once you have read this. Decide yourself: continue if the work should go on, or ask the owner with an ${HOST.askUser} card why they stopped it; if you cannot go on, block your task with the reason and clearing condition.`,
+  ownerStopped: `Task board: the owner had stopped your turn (Stop) and has now let this task go on. What arrived meanwhile was held and follows. Do what the owner's latest words say; if they leave it unclear whether the work should go on as before, ask them with an ${HOST.askUser} card.`,
   /** FIX-WAKELOOP M1-R1: one current step's option on its procedure task's strengthened entry. */
   stepOption: (step, texts) => `On step ${step.id} ${JSON.stringify(step.name)}: ${texts.join(' Or: ')}`,
   step: (step, sessions) => `  · step ${step.id} ${JSON.stringify(step.name)} (${step.status}): ${sessions.length ? sessions.map((session) => 'session ' + session.sessionId).join(TEXT.listSeparator) : 'no session'}`
@@ -78,6 +78,8 @@ export const WAKE_TEXT = Object.freeze({
    * numbering), and how long it has stood unprocessed since its first wake of that run was queued.
    */
   tally: ({ count, since }, now) => (count >= GROUP.countFrom ? `; woken ${count}×` : '') + '; unprocessed for ' + ageText(now - since),
+  /** After a restart: how a session's silence is to be read. Whether its turn was running then, nothing here tells. */
+  cutByRestart: '; Fishball restarted since: a turn that was running then was interrupted and did not finish, so read the session (session_read) before you wait for it',
   session: (session, now) => `  · session ${session.sessionId} on ${session.targetId}: ${session.state}`
     + (session.lastReport ? '; last report' + (now === undefined ? '' : ` (${session.lastReport.outcome},${ago(session.lastReport.at, now)})`) + ' ' + JSON.stringify(session.lastReport.text) : ''),
   why: 'Why: ',
@@ -119,27 +121,26 @@ const OPTION = Object.freeze({
   fileReview: option(`File the review → ${REVIEW_CALL}.`, STATUS.awaitingReview),
   done: option(`Finished, no review needed → status "${STATUS.done}" (it stops, releases and detaches its sessions).`, STATUS.done),
   // An option's text may name the unit's own sessions (design §8.2: "prompt session <sessionId>").
-  prompt: option((own) => `Not finished → prompt session ${sessionIds(own)} to continue (a running session keeps it quiet).`),
-  attach: option(`Not finished → ${START.fresh('its taskId')}, or ${START.existing()}, and brief it (a running session keeps it quiet).`),
+  // A manager never prompts a work session (PS1-WORKER): the task's own session takes over the ones already attached.
+  prompt: option((own) => `Not finished → ${START.lead}: it takes over ${sessionIds(own)} and continues the work.`),
+  attach: option(`Not finished → ${START.lead}: it plans the work and starts the work sessions.`),
   ask: option(`Needs the owner's decision → status "${STATUS.blocked}" with block {reason, hook: {kind: "${HOOK.feedback}", question}} (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → status "${STATUS.blocked}" with block {reason, hook} of kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
   event: option(`Must wait for an outside event → ${TOOL.add} a watching task (kind and status "${STATUS.watching}"), then status "${STATUS.blocked}" with a "${HOOK.dependency}" hook on it (quiet until it fires).`, STATUS.blocked),
   drop: option(`No longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
-  resume: option(`Resume the work → prompt its attached session, ${START.fresh('its taskId')}, or ${START.existing()} (it returns to ${STATUS.inProgress} when a session runs).`),
+  resume: option(`Resume the work → ${START.lead} (the task returns to ${STATUS.inProgress} when one of its work sessions runs).`),
   // blocked → blocked is the same-status write rules.js accepts: the new block replaces the resolved one, so it stops waking.
   reblock: option(`The wait continues → status "${STATUS.blocked}" again with a new block {reason, hook}: it replaces the resolved one (quiet until the new hook resolves).`, STATUS.blocked),
-  react: option((own) => (own.length ? `React → prompt session ${sessionIds(own)} with the reaction (a running session keeps it quiet).`
-    : `React now → ${START.fresh('its taskId and, on its procedure, its stepId')}, or ${START.existing()}, and brief it with the reaction.`)),
-  stepAttach: option(`Staff it → ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}, and brief it with the step's redo note, if any.`),
+  react: option(`React now → ${START.lead}: it carries out the reaction.`),
+  stepAttach: option(`Staff it → ${START.lead}: it works through the steps, redo notes included.`),
   stepSkip: option(`Not needed → ${TOOL.step} skip.`),
   stepDone: option(`Its last report meets the step's instruction (and the step judge's note, if any) → ${TOOL.step} done (a review step's done carries its review).`),
-  stepPrompt: option((own) => `Unfinished → prompt session ${sessionIds(own)} to continue.`),
-  stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then ${START.fresh('its taskId and stepId')} and brief it.`),
+  stepPrompt: option((own) => `Unfinished → ${START.lead}: it takes over ${sessionIds(own)}.`),
+  stepRedo: option(`The work must be redone → ${TOOL.step} redo with a note instead of done, then ${START.lead}.`),
   stepAsk: option(`Needs the owner's decision → ${TOOL.step} block with a "${HOOK.feedback}" hook (quiet until they answer).`, undefined, STATUS.blocked),
   // FIX-WAKELOOP M1-R1: like stepAttended, a step with a session of its own is resumed only by prompting it (a start or an
   // attach is refused STEP_ALREADY_STAFFED while that binding stands); without one only a start or an attach is legal.
-  stepResume: option((own) => (own.length ? `Resume it → prompt its session ${sessionIds(own)} to continue.`
-    : `Resume it → ${START.fresh('its taskId and stepId')}, or ${START.existing('with its stepId')}.`)),
+  stepResume: option(`Resume it → ${START.lead}.`),
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} done or skip.`),
   stepReblock: option(`The wait continues → ${TOOL.step} block with a new hook: it replaces the resolved one.`, undefined, STATUS.blocked),
   dropTask: option(`The whole task is no longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
@@ -156,7 +157,8 @@ const OWN_OPTION = Object.freeze({
   fileReview: option(`File the review → ${TOOL.submitOwn} {taskId, review: {whatToReview, howToVerify}} (quiet until the owner approves or sends it back).`, STATUS.awaitingReview),
   prompt: option((own) => `Not finished → prompt work session ${sessionIds(own)} with ${WORK_TOOL.message} and your taskId (a running session keeps it quiet).`),
   start: option(`Not finished → start a work session with ${WORK_TOOL.start} and your taskId, and brief it (a running session keeps it quiet).`),
-  ask: option(`Needs the owner's decision → file ${HOST.askUser}, then ${TOOL.blockOwn} {taskId, block: {reason, hook: {kind: "${HOOK.feedback}", cardId, questionId}}} naming that card and question (quiet until they answer).`, STATUS.blocked),
+  askProject: option(`Needs a business decision → ask your Project manager with ${TOOL.askProject} {taskId, question} (quiet until it answers); for a high-risk approval only the owner can give, use the next option.`),
+  ask: option(`Needs the owner personally (a high-risk approval) → file ${HOST.askUser}, then ${TOOL.blockOwn} {taskId, block: {reason, hook: {kind: "${HOOK.feedback}", cardId, questionId}}} naming that card and question (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → ${TOOL.blockOwn} {taskId, block: {reason, hook}} with hook kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
   resume: option(`Resume the work → prompt your attached work session with ${WORK_TOOL.message}, or start one with ${WORK_TOOL.start} and your taskId (it returns to ${STATUS.inProgress} when a session runs).`),
   reblock: option(`The wait continues → ${TOOL.blockOwn} {taskId, block: {reason, hook}} again with a new block {reason, hook}: it replaces the resolved one (quiet until the new hook resolves).`, STATUS.blocked),
@@ -166,10 +168,10 @@ const OWN_OPTION = Object.freeze({
   stepAttach: option(`Staff it → start a work session with ${WORK_TOOL.start}, your taskId and stepId, and brief it with the step's redo note, if any.`),
   stepSkip: option(`Not needed → ${TOOL.step} {taskId, action: "skip", stepId}.`),
   stepDone: option(`Its last report meets the step's instruction (and the step judge's note, if any) → ${TOOL.step} {taskId, action: "done", stepId} (a review step's done carries its review).`),
-  stepPrompt: option((own) => `Unfinished → prompt work session ${sessionIds(own)} with ${WORK_TOOL.message} and your taskId.`),
+  stepPrompt: option((own) => `Unfinished → prompt work session ${sessionIds(own)} with ${WORK_TOOL.message}, your taskId and this stepId.`),
   stepRedo: option(`The work must be redone → ${TOOL.step} {taskId, action: "redo", stepId, note} instead of done, then start a work session with ${WORK_TOOL.start}, your taskId and stepId, and brief it.`),
-  stepAsk: option(`Needs the owner's decision → file ${HOST.askUser}, then ${TOOL.step} {taskId, action: "block", stepId, block: {reason, hook: {kind: "${HOOK.feedback}", cardId, questionId}}} naming that card and question (quiet until they answer).`, undefined, STATUS.blocked),
-  stepResume: option(`Resume it → prompt its work session with ${WORK_TOOL.message}, or start one with ${WORK_TOOL.start}, your taskId and stepId.`),
+  stepAsk: option(`Needs the owner personally (a high-risk approval) → file ${HOST.askUser}, then ${TOOL.step} {taskId, action: "block", stepId, block: {reason, hook: {kind: "${HOOK.feedback}", cardId, questionId}}} naming that card and question (quiet until they answer).`, undefined, STATUS.blocked),
+  stepResume: option(`Resume it → prompt its work session with ${WORK_TOOL.message}, or start one with ${WORK_TOOL.start}, either way with your taskId and this stepId.`),
   stepEnd: option(`Its work is finished or not needed → ${TOOL.step} {taskId, action: "done" or "skip", stepId}.`),
   stepReblock: option(`The wait continues → ${TOOL.step} {taskId, action: "block", stepId, block: {reason, hook}} with a new block: it replaces the resolved one.`, undefined, STATUS.blocked),
 })
@@ -197,14 +199,14 @@ const KIND = Object.freeze({
 
 /** The task role's own kinds: same reasons, only own-card options and never a self-close or self-approval. */
 const OWN_KIND = Object.freeze({
-  attended: { why: 'no attached session is running.', options: [OWN_OPTION.submit, OWN_OPTION.prompt, OWN_OPTION.ask, OWN_OPTION.wait] },
-  unattended: { why: 'no session is attached.', options: [OWN_OPTION.submit, OWN_OPTION.start, OWN_OPTION.ask, OWN_OPTION.wait] },
+  attended: { why: 'no attached session is running.', options: [OWN_OPTION.submit, OWN_OPTION.prompt, OWN_OPTION.askProject, OWN_OPTION.ask, OWN_OPTION.wait] },
+  unattended: { why: 'no session is attached.', options: [OWN_OPTION.submit, OWN_OPTION.start, OWN_OPTION.askProject, OWN_OPTION.ask, OWN_OPTION.wait] },
   procedureComplete: { why: 'every procedure step is done; the task waits for you to file its review.', options: [OWN_OPTION.fileReview, OWN_OPTION.ask] },
   unlocked: { why: WAKE_TEXT.lifted, options: [OWN_OPTION.resume, OWN_OPTION.submit, OWN_OPTION.reblock] },
   watching: { why: (task, now) => (firedWatch(task) ? WAKE_TEXT.watchFired(task.watch, now) : WAKE_TEXT.watchUnarmed) + WAKE_TEXT.reaction(task.note), options: [OWN_OPTION.react, OWN_OPTION.rearm] },
   stepUnstaffed: { why: 'the step is due and no session works on it.', options: [OWN_OPTION.stepAttach, OWN_OPTION.stepSkip] },
-  stepAttended: { why: 'its session stopped and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepPrompt, OWN_OPTION.stepRedo, OWN_OPTION.stepAsk] },
-  stepUnattended: { why: 'no session is attached and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepAttach, OWN_OPTION.stepRedo, OWN_OPTION.stepAsk] },
+  stepAttended: { why: 'its session stopped and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepPrompt, OWN_OPTION.stepRedo, OWN_OPTION.askProject, OWN_OPTION.stepAsk] },
+  stepUnattended: { why: 'no session is attached and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepAttach, OWN_OPTION.stepRedo, OWN_OPTION.askProject, OWN_OPTION.stepAsk] },
   stepUnlocked: { why: WAKE_TEXT.lifted, options: [OWN_OPTION.stepResume, OWN_OPTION.stepEnd, OWN_OPTION.stepReblock] },
 })
 
@@ -255,6 +257,7 @@ const closeText = (heading) => ({ before, task, results, overtaken }) => [
   ...sessionLines(results),
 ].join('\n')
 export const CLOSE_TEXT = Object.freeze({
+  taskClosing: 'Your task is being closed or your turn was stopped, so this step was not changed.',
   notice: closeText((task) => `Task board: task ${task.id} ${JSON.stringify(task.title)} is ${task.status}; its sessions were stopped, released and detached, except:`),
   /** A procedure step's end (done, skip, redo or the owner's approval) closes only that step's sessions. */
   stepNotice: closeText((task) => `Task board: a procedure step of task ${task.id} ${JSON.stringify(task.title)} ended; its sessions were stopped, released and detached, except:`),
@@ -290,6 +293,10 @@ export const ownerStands = (doc, task, unit = task) => awaitsFishball(task, unit
 
 /** Whether the owner's Stop of `taskId`'s own turn is latched (split task B05, board-context.js taskStopped). */
 export const isStopped = (doc, taskId) => doc.wakes[taskId]?.paused != null
+/** Whether that latch is the owner's own Stop of the task. */
+export const isOwnerStopped = (doc, taskId) => isStopped(doc, taskId) && !isManagerStopped(doc, taskId)
+/** Whether that latch is its manager's stop (taskboard_task), which only that manager or the owner lifts. */
+export const isManagerStopped = (doc, taskId) => doc.wakes[taskId]?.paused?.reason === PAUSE_REASON.managerStop
 
 /** The kind of a woken unit: the task (a watching task's fire, a resolved hook, a finished procedure, in_progress work) or a step by its status. */
 function kindOf(task, unit, own, role) {
@@ -327,7 +334,7 @@ const offeredTexts = (items, context) => items.filter((item) => offered(item, co
  * wakes.stall) adds the strengthened line once it has STALL.promptAfter ineffective answers. `kind`: the entry's kind when
  * its unit's status alone does not tell it (procedureStallEntry), else kindOf decides.
  */
-export function wakeEntry({ task, sessions, step = null, instruction: context, now, tally, role = HOST.role.main, stall, kind: given }) {
+export function wakeEntry({ task, sessions, step = null, instruction: context, now, tally, role = HOST.role.main, stall, kind: given, restarted = false }) {
   const unit = step ?? task
   const own = unitSessions(task, unit, sessions)
   const steps = step ? [step] : task.procedure ? currentSteps(task.procedure) : []
@@ -338,7 +345,7 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
   return [
     // A task never moved since it was created (v4 creates in_progress or blocked directly) has been in its status since then.
     WAKE_TEXT.entry(task, { since: task.statusAt ?? task.createdAt, now, tally }),
-    ...own.map((session) => WAKE_TEXT.session(session, now)),
+    ...own.map((session) => WAKE_TEXT.session(session, now) + (restarted && session.state === SESSION_STATE.idle ? WAKE_TEXT.cutByRestart : '')),
     ...steps.map((item) => WAKE_TEXT.step(item, unitSessions(task, item, sessions))),
     INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)),
     ...(kind && strengthened(stall) ? [INDENT + WAKE_TEXT.stalled(stall.count, blockable(task, unit, own))] : []),

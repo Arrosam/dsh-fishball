@@ -60,7 +60,6 @@ const CLIENT_COPIES = Object.freeze([
   // The root bundle's copy of client.amenities.js draws its cards with the kit too.
   kitCopy('.', 'dsh-fishball-bundle'),
   kitCopy('amenities/heartbeat', 'fishball-heartbeat'),
-  kitCopy('amenities/consultant', 'fishball-consultant'),
 ])
 
 // Who reads the main session's look: the sidebar brand, the page and the settings card, the connector's sidebar entry

@@ -31,11 +31,11 @@
 
 **Fishball** 在 **DeepSeek Harness (DSH)** 中运行一个专属的个人助手会话：它可以统筹协调你的其他 DSH 会话、汇总进度、转发或处理权限请求 / 提问 / 计划审批，并代你派发任务，而不会直接修改你的本地文件。
 
-`dsh-fishball-bundle` 是面向普通用户的**一体化嵌入发行版**：一条安装命令即可装齐隔离运行的 Fishball 子实例、MCP/OAuth 连接器、内置前端窗口以及 Watchdog / 跨 DSH 适配器等附加组件。
+`dsh-fishball-bundle` 是面向普通用户的**一体化嵌入发行版**：一条安装命令即可装齐隔离运行的 Fishball 子实例、MCP/OAuth 连接器、内置前端窗口以及跨 DSH 适配器等附加组件。
 
 > **一条命令开箱即用** — 无需手动维护第二套 DSH profile。`dsh-instance` 会自动拉起并看护隔离的 Fishball 子实例、同步 API-key 模型供应商并完成托管 Token 配置。
 >
-> **Watchdog 与跨 DSH 互联** — `dsh-connector-watchdog` 支持独立配置模型，对受管会话进行巡查并自动审批范围内的权限请求；`dsh-connector-adapter` 可让本 DSH 登录到其他 DSH 的 Connector。
+> **跨 DSH 互联** — `dsh-connector-adapter` 可让本 DSH 登录到其他 DSH 的 Connector。Watchdog（`dsh-connector-watchdog`）已移除（所有者决定，PS1-ADVISOR）：改由会话层级负责监督——任务自己的会话监督其 worker，Project 通过任务的报告与运行事件监督任务，从不读取其对话记录。
 >
 > **开放 MCP + OAuth 2.1** — 内置的 `dsh-agent-connector` 同样允许 Claude Code、自建脚本或任意外部 MCP 客户端安全地管理已移交的 DSH 会话。
 
@@ -48,15 +48,13 @@
   │
   ├── dsh-agent-connector        MCP (/api/agent/mcp) + OAuth 2.1 (/api/agent/oauth)
   │     ├── dsh-connector-ui     侧边栏小鱼入口、内置窗口、移交 / 收回（Hand over / Take back）
-  │     ├── dsh-connector-watchdog  监督受管会话（支持独立模型 + preset-watchdog）
   │     └── dsh-connector-adapter   登录其他 DSH 的 Connector（OAuth PKCE + CIMD）
   └── dsh-instance               拉起并桥接隔离的 Fishball 子实例
         │
         └── Fishball 子实例（~/.dsh/fishball/runtime）
               └── fishball-core        助手运行时、人设与私有技能
                     ├── fishball-heartbeat    心跳（Heartbeat）：空闲时保持提示缓存
-                    ├── fishball-taskboard    任务板（Taskboard）
-                    └── fishball-consultant   顾问（Consultant）：只提建议
+                    └── fishball-taskboard    任务板（Taskboard）
 ```
 
 由 [`cordis.patch.yml`](cordis.patch.yml) 将四个核心包装配在一起：
@@ -66,7 +64,6 @@
 | `dsh-instance` | 启动并管理隔离的 Fishball 子实例（`fishball-core`，连同它自带的心跳、任务板与顾问），自动同步 API-key 模型列表并配置托管 Token。 |
 | `dsh-agent-connector` | 通过 MCP（`/api/agent/mcp`）和 OAuth 2.1（`/api/agent/oauth`）暴露本 DSH 的会话能力，并提供内置 Fishball 窗口与会话**移交 / 收回**控件。 |
 | `dsh-connector-adapter` | 让本 DSH 可以作为客户端登录到其他 DSH 的 Connector。随 `dsh-agent-connector` 一同安装。 |
-| `dsh-connector-watchdog` | 按目标监督受管会话，并在安全范围内自动审批权限请求（`preset-watchdog`）。随 `dsh-agent-connector` 一同安装。 |
 
 > **请勿重复安装：** 使用 `dsh-fishball-bundle` 时，**不要**再单独安装 `dsh-agent-connector`、`dsh-connector-amenities` 或 `dsh-instance`，否则会产生重复的插件条目。
 
@@ -100,12 +97,11 @@ dsh plugin --profile web add dsh-fishball-bundle@1.3.1
 2. 点击左侧边栏的小鱼图标（或进入 **插件 → Fishball → 打开 Fishball**）。
 3. 按首次启动引导向导完成配置：
    - **Fishball 默认模型**：自动同步一次你的 API-key 模型供应商列表，并为 Fishball 所在 DSH 选择默认模型与思考强度；Fishball 始终跟随该 DSH 当前的默认模型。*（OAuth 登录型供应商与非 HTTPS 端点不会自动同步，如有需要可在 Fishball 窗口内单独登录。）*
-   - **Watchdog 模型**：可选为 `dsh-connector-watchdog` 指定独立模型（未配置时默认停用）。
    - **推荐插件**：按需一键向 Fishball 子实例安装推荐扩展。
 4. 之后可随时打开 **插件 → Fishball** 在同一页面管理全部配置：
    - **Fishball 实例** 标签页：查看子实例运行状态、打开 Fishball、重新连接（Reconnect）、检查/同步模型列表以及启停开关。
    - **连接器与 Token** 标签页：创建/管理 MCP Token（`dsht_...`）、配置授权页面端口（默认 `47615`）、DSH 显示名称以及安全限制参数。
-   - **组件（Components）** 列表：点开 `dsh-connector-adapter` 或 `dsh-connector-watchdog` 即可配置跨 DSH 连接或 Watchdog 模型与巡查参数。
+   - **组件（Components）** 列表：点开 `dsh-connector-adapter` 即可配置跨 DSH 连接。
 
 ### 3. 卸载
 
@@ -136,7 +132,7 @@ dsh plugin --profile web add dsh-fishball-bundle@1.3.1
 dsh plugin --profile web add dsh-agent-connector@1.3.1
 ```
 
-Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-watchdog`，它们的设置位于 Connector 的插件页面。
+Connector 会一并安装并加载 `dsh-connector-adapter`，其设置位于 Connector 的插件页面。升级会移除旧的 Watchdog 行；此前单独安装的 `dsh-connector-watchdog` 会继续加载，直到你移除它（`dsh plugin --profile web remove dsh-connector-watchdog`）。
 
 启动被管理的 DSH，打开 **插件 → Fishball 连接器（Fishball connector）**，输入标签并点击 **新建 token**，立即复制保存 `dsht_...` 密钥（仅显示一次）。
 
@@ -148,7 +144,9 @@ Connector 会一并安装并加载 `dsh-connector-adapter` 与 `dsh-connector-wa
 dsh plugin --profile fishball add fishball-core@1.3.1
 ```
 
-*（请按实际 profile 名称替换 `--profile fishball`。）* `fishball-core` 会一并安装并加载 `fishball-heartbeat`、`fishball-taskboard` 与 `fishball-consultant`。
+*（请按实际 profile 名称替换 `--profile fishball`。）* `fishball-core` 会一并安装并加载 `fishball-heartbeat` 与 `fishball-taskboard`。
+
+> **顾问已移除：** `fishball-consultant` 不再属于 Fishball（所有者，2026-12-22）：工程决策归负责该工作的任务（Task），业务决策通过 Fishball 卡片交给你。如果你单独安装过 `fishball-consultant`，请将其移除（`dsh plugin --profile <profile> remove fishball-consultant`）；它残留的已保存设置会被忽略。
 
 > **升级提示：** 如果之前安装过 `dsh-connector-amenities` 或 `fishball-amenities`，请在升级**之前**先移除它们（`dsh plugin --profile <profile> remove dsh-connector-amenities` / `fishball-amenities`）。Connector 与 `fishball-core` 现在会插入相同的插件条目，两者并存时 DSH 将无法启动。已保存的设置会保留。
 

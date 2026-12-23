@@ -17,7 +17,7 @@
  *    tool); HTTP: the one request gate with DSH's listener facts, the token endpoint with
  *    C-OAUTH-WEB's two grants registered, the MCP endpoint with C-TOOLS' and C-EXT's tools, the
  *    approval listener on DSH's host and the `approval.port` setting;
- * 5. the host services: dshConnectorHandover, dshConnectorTools, dshConnectorToolOverrides, dshConnectorSessions, dshConnectorTokens, dshConnectorUi,
+ * 5. the host services: dshConnectorHandover, dshConnectorTools, dshConnectorTokens, dshConnectorUi,
  *    and the settings page's routes.
  * Every module's close and every provided service's disposer is one entry of `closers`, run last
  * opened first, when the row unloads or a later step fails: the services and routes leave before
@@ -46,7 +46,6 @@ import {
   createClientAssertionVerifier, createJwksFetcher, createRefreshTokenGrant,
 } from '../mcp/oauth-web/index.js'
 import { createCoreTools } from '../mcp/tools/index.js'
-import { createToolOverrides } from '../overrides/index.js'
 import { openPairStore } from '../pairs/index.js'
 import {
   createPhone, createPhoneRedemption, createRequestMarks, createTunnel, createTunnelDoor, doorRoutes, tunnelAwareGate, tunnelGateFor,
@@ -253,7 +252,6 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
 
     // Step 4: HTTP.
     const contributions = createContributions({ mailbox, router: routing.router, sessionExists: sessionExistsIn(ctx), onToolsChanged: () => endpoint?.toolsChanged(), logger })
-    const overrides = createToolOverrides({ contributions })
     const domain = await createSessionDomain(ctx, { storageDomain, readLimits: limits, routing, stoppedByManager: sessions.stoppedByManager, logger })
     closers.push(() => domain.close())
     const quickAccess = createQuickAccess({ tokens, pairs, isHosted: hosted.isHosted, currentHosted: hosted.currentHosted })
@@ -329,13 +327,11 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
     closers.push(() => ui.close())
     closers.push(routing.provide(ctx))
     closers.push(contributions.provide(ctx))
-    closers.push(overrides.provide(ctx))
-    closers.push(domain.provide(ctx))
     closers.push(ui.provide(ctx))
     closers.push(ctx.effect(() => ctx.provide(HOSTED_SERVICE.name, hosted.service), LABEL.services))
     closers.push(...registerSettingsPage(ctx, {
       tokens,
-      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, overrides, phone }),
+      state: () => settingsState({ tokens, pairs, presence, quickAccess, approval, phone }),
       phoneQr: phone.qr,
       setQuickAccess(entryKey, url) {
         const pair = pairs.pairOf(entryKey)
@@ -355,15 +351,12 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
  * in settings order, its pair state, bound id, name, `lastSeenAt` and whether it is connected
  * now; and the approval listener's status and port. No value or digest: neither reaches here.
  * C-WIRE-2 dropped `designated` with the designated agent (the user's answer q5, 2026-11-17).
- * `overrides` is the plugins' shadows of built-in tools as the owner sees them (src/overrides `list`:
- * per shadowed name `{tool, rows}`, rows newest first and the built-in last, each `{plugin,
- * version, state}` or `{builtIn: true, state}`; docs/design/override-name-shadowing ARCH §2.7).
  * `phone` is the tunnel's block (src/phone `state`: `{tunnel: {state, reason, hostname, since, restarts},
  * cloudflaredSet}`; docs/design/zero-config-pairing/ARCH.md §7.2).
  * Each entry's `hosted`, `sidebar` (`{show, url, source, name}`) and `agentUrl` are
  * quick-access.js `sidebar` (IMPLEMENTATION.md "Connector").
  */
-function settingsState({ tokens, pairs, presence, quickAccess, approval, overrides, phone }) {
+function settingsState({ tokens, pairs, presence, quickAccess, approval, phone }) {
   return Object.freeze({
     entries: tokens.list().map((entry) => {
       const pair = pairs.pairOf(entry.entryKey)
@@ -380,7 +373,6 @@ function settingsState({ tokens, pairs, presence, quickAccess, approval, overrid
       })
     }),
     approval: Object.freeze({ status: approval.status(), port: approval.port(), defaultPort: APPROVAL_LISTENER.defaultPort }),
-    overrides: overrides.list(),
     phone: phone.state(),
   })
 }

@@ -39,8 +39,9 @@
  * recovery) to register. A change of the client metadata URL or `identity.id` reconnects every link;
  * a change of `identity.name` asks every pairing to send it (R-NAME-03); a change of the instance's
  * target reconnects the parent; a change of this DSH's default model (`agentDefaultModel`, which
- * Fishball follows instead of keeping a model setting) is applied to the live manager and to every
- * open task Session after its current turn (S07, manager/task-model.js); a change of the quick access
+ * main follows instead of keeping a model setting) is applied to the live manager and to every open
+ * Project Session after its current turn (S07, manager/task-model.js); a change of the task-session
+ * model (`taskModel`, or that default while it is unset) likewise to every open task Session; a change of the quick access
  * URL is offered to every target, the parent included (targets/offer.js), and so is each change of
  * main's self-drawn icon the board sets (`mainIcon`, main-icon/index.js).
  */
@@ -65,6 +66,9 @@ import { presentEvent as presentOf } from '../bridge/index.js'
 import { codeOf } from '../events/diagnostics.js'
 import { HOST, LOG as EVENTS_LOG } from '../events/constants.js'
 import { createEvents, messageIdOf, openLedger } from '../events/index.js'
+import { sameDshIn } from '../targets/keys.js'
+import { openStarts } from '../events/starts-store.js'
+import { createStarts } from '../events/starts.js'
 import { acceptId, openRecords } from '../identity/index.js'
 import { createWebCallback } from '../link/web-callback.js'
 import { isLegacyScheduleOccurrence } from '../manager/legacy-schedule.js'
@@ -75,6 +79,7 @@ import { createManagerSession } from '../manager/session.js'
 import { applyProjectPersona, applyTaskPersona } from '../manager/persona.js'
 import { installDirectReplies } from '../manager/direct-reply.js'
 import { createCommitGate } from '../manager/commit-gate.js'
+import { isTaskId } from '../manager/roles.js'
 import { TASK_SESSION, createTaskSessionResumer, createTaskSessions } from '../manager/task-session.js'
 import { createTaskHandoff } from '../manager/task-handoff.js'
 import { TASK_BRIEF_GATE, createTaskBriefGate } from '../manager/task-brief-gate.js'
@@ -82,15 +87,15 @@ import { createProjectBriefGate, PROJECT_BRIEF_GATE } from '../manager/project-b
 import { createProjectSessions, createProjectSessionResumer } from '../manager/project-session.js'
 import { createProjectHandoff } from '../manager/project-handoff.js'
 import { createProjectSessionsMember } from '../manager/project-sessions-member.js'
-import { createTaskModels } from '../manager/task-model.js'
-import { defaultModelOf } from '../model/selection.js'
+import { createModelFollowers } from '../manager/task-model.js'
+import { defaultModelOf, selectionOf } from '../model/selection.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
 import { createMainIcon, MAIN_ICON } from '../main-icon/index.js'
 import { STATUS_MODEL, createStatus } from '../status/index.js'
-import { OFFER, TARGET_LOG } from '../targets/constants.js'
+import { TARGET_SESSIONS, OFFER, TARGET_LOG } from '../targets/constants.js'
 import { createTargets } from '../targets/index.js'
 import { registerTargetRoutes } from '../targets/routes.js'
 import { openTargets } from '../targets/store.js'
@@ -136,6 +141,8 @@ const INBOX_SPLICE = Object.freeze({ event: 'agent/inbox/spliced', target: Objec
 const ANSWER_CALL = Object.freeze({
   allowed: Object.freeze({ ok: true }),
   forbidden: Object.freeze({ ok: false, code: MCP.refusal.forbidden }),
+  /** Whose request it is cannot be told now (the board or a start in flight): not yet, rather than never. */
+  unknown: Object.freeze({ ok: false, code: MCP.refusal.operationFailed }),
 })
 
 /**
@@ -202,8 +209,8 @@ export async function apply(ctx, config) {
   // 1. tables, and the generated id (identity.js)
   let targets, questions
   const own = ownedHandles(ctx, () => Promise.all([targets?.close(), questions?.close()]))
-  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated, scheduleOwners] = await Promise.all([
-    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners),
+  const [{ table: records }, { table: ledger }, { table: questionTable }, targetTables, generated, scheduleOwners, startStore] = await Promise.all([
+    own(openRecords), own(openLedger), own(openQuestionCards), own(openTargets), own(openGeneratedId), own(openScheduleOwners), own((opened, storage) => openStarts(opened, storage, (id) => logger.warn(MAIN.text.failed, MAIN.text.startRecord, id))),
   ])
   const clientId = idInForce(() => setting('id'), generated.id, logger)
 
@@ -228,9 +235,9 @@ export async function apply(ctx, config) {
   // Q04: task lanes held while no port could answer their standing are checked again once one is registered.
   // C01: which task cards are current is read through the port, so the owner's card list changes with it.
   // C04: a task's admitted card answer whose report to the board waited for a port is replayed once one is registered.
-  // PS1: a Project Session DSH opened before the port could name its Project is composed once a port can (composeRunningProjects).
+  // PS1: a Project Session DSH opened before the port could name its Project is composed once a port can (composeRunningRoles).
   const taskPorts = taskPortHolder(() => {
-    driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers(); composeRunningProjects()
+    driver.recheck(); void events.republish(); questions.bindingsChanged(); questions.replayAnswers(); composeRunningRoles()
   }, () => questions.bindingsChanged())
   // L00: DSH's workspace registry, read on use (see MAIN.inject); without one no Session is archived.
   const archivedSession = (sessionId) => ctx.get(MAIN.workspaceRegistry)?.[MAIN.archivedSessions]?.includes(sessionId) === true
@@ -303,10 +310,18 @@ export async function apply(ctx, config) {
         if (!isRecord(row) || typeof row[ASK_FRAME.id] !== 'string' || row[ASK_FRAME.id].trim() === '') return []
         const parent = row[ASK_FRAME.parentProjectId]
         const session = row[ASK_FRAME.projectSessionId]
+        const bound = typeof session === 'string' && session.trim() !== '' ? session : null
+        // PS1-WORKER: the card names its Project by name and icon (never its id) and may open its Project session; the
+        // page still validates any open (openProjectSession), these only decide what the card offers.
+        const text = (key) => (typeof row[key] === 'string' && row[key].trim() !== '' ? row[key] : null)
         return [Object.freeze({
           [ASK_FRAME.id]: row[ASK_FRAME.id],
           [ASK_FRAME.parentProjectId]: typeof parent === 'string' && parent.trim() !== '' ? parent : null,
-          [ASK_FRAME.projectSessionId]: typeof session === 'string' && session.trim() !== '' ? session : null,
+          [ASK_FRAME.projectSessionId]: bound,
+          [ASK_FRAME.name]: text(ASK_FRAME.name),
+          [ASK_FRAME.icon]: text(ASK_FRAME.icon),
+          [ASK_FRAME.projectSessionStatus]: text(ASK_FRAME.projectSessionStatus),
+          [ASK_FRAME.archived]: bound !== null && archivedSession(bound),
         })]
       })
       // A Project Session id is committed to at most one Project (the board enforces the 1:1 binding).
@@ -387,10 +402,28 @@ export async function apply(ctx, config) {
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
   const boardOpening = { isLive: () => false }
+  // Work events of a target wait while a guarded start runs there; `events` exists before any target can start one.
+  const starts = createStarts({
+    store: startStore,
+    warn: (error) => logger.warn(MAIN.text.failed, MAIN.text.startStore, codeOf(error)),
+    settled: () => { void events.republish() },
+    sameDsh: (...ids) => ports.sameDsh(...ids),
+    addedAt: (targetId) => targets?.addedAt(targetId),
+    async titles(source) {
+      const listed = await targets.callTool(source, MCP.tools.sessionsList, { limit: TARGET_SESSIONS.listLimit })
+      return new Map(listed.sessions.map(({ sessionId, title }) => [sessionId, title]))
+    },
+  })
   const recipients = createWakeRecipients({
     driver, queue, port: taskPorts.port, activateMain: () => session.activate(), activateTask: activateTaskLane,
-    activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive(),
+    activateProject: activateProjectLane, logger: wakeLog, boardStarting: () => boardOpening.isLive() || taskPorts.seen(),
     archived: archivedSession, briefPending: (sessionId) => briefGate.holding(sessionId), admission,
+    starts,
+    history: {
+      handedOverSince: (request) => events.answers.handedOverSince(request),
+      routedTask: (worker) => events.answers.routedTask(worker),
+      seenBefore: (worker, at) => events.answers.seenBefore(worker, at),
+    },
   })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
@@ -460,23 +493,65 @@ export async function apply(ctx, config) {
   // service's task setup with the id the board preset, then bound to its card through the board's port and given
   // its brief (task-handoff.js). Only the board reaches it (task-sessions-member.js).
   // Its wake lane (Q03) is prepared in that setup, before DSH releases input, and bound once DSH published it.
-  // Its model follows main's effective selection from that setup on, before its first input (S07).
-  const taskModels = createTaskModels({ effective: session.effectiveModel, sync: session.syncModel })
+  // Its model follows the task-session model, or main's while that is unset, from that setup on, before its first
+  // input (S07). Projects always follow main's, so each role has its own followers over its own source.
+  const ownTaskModel = () => selectionOf(settings('taskModel'))
+  const taskModel = () => ownTaskModel() ?? defaultModelOf(ctx)
+  const followersOf = (source, strict) => createModelFollowers({ effective: session.effectiveModelOf(source, strict), sync: session.syncModel })
+  // The owner's own choice for tasks is used as it is, or not at all (owner, 2026-12-22): DSH ends a turn whose model does
+  // not support the effort in an error (UNSUPPORTED_REASONING_EFFORT) before any request, like an unavailable model's.
+  const taskModels = followersOf(taskModel, () => ownTaskModel() !== undefined)
+  const projectModels = followersOf(() => defaultModelOf(ctx))
   /** The live Agent of `taskId`'s committed task Session, or undefined when cold/unknown. */
   const liveTaskAgent = (taskId) => {
     const sessionId = taskPorts.port()?.taskSessionIdFor?.(taskId)
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     return ctx.get(TASK_SESSIONS.services.agents)?.get?.(sessionId)
   }
+  /**
+   * One role setup per live Agent, whether core's factory made it or DSH opened it natively: concurrent callers share the
+   * run, and a failed one may be tried again. `compositions` tells which Agents already have theirs.
+   */
+  const composedOnce = (setup) => {
+    const compositions = new WeakMap()
+    const compose = (agentCtx, live, request) => {
+      let work = compositions.get(live)
+      if (work === undefined) {
+        work = setup(agentCtx, live, request)
+        compositions.set(live, work)
+        work.catch(() => { if (compositions.get(live) === work) compositions.delete(live) })
+      }
+      return work
+    }
+    return { compositions, compose }
+  }
+  const { compositions: taskCompositions, compose: composeTaskSession } = composedOnce(async (agentCtx, live, request) => {
+    await service.setupTask(agentCtx, live, request)
+    briefGate.watch(agentCtx, live)
+    recipients.prepareTask(agentCtx, live)
+    briefGate.prepare(live)
+    await taskModels.follow(agentCtx, live)
+  })
+  /** Whether `sessionId` is under the id prefix core reserves for task Sessions (task-session.js). */
+  const isTaskSessionId = (sessionId) => typeof sessionId === 'string' && sessionId.startsWith(TASK_SESSION.sessionPrefix)
+  /**
+   * A cold task Session DSH opened itself (the owner opens the task's view) runs as that task's Agent too, before its
+   * restored input is released: its tools and lane, and the task-session model in force now. Without a board port to name
+   * its task it is composed when one registers.
+   */
+  async function ensureTaskComposed(live, signal) {
+    if (!isTaskSessionId(live?.id) || taskCompositions.has(live)) return
+    const taskId = taskIdOfSession(live.id)
+    if (!isTaskId(taskId)) return
+    try { await composeTaskSession(live.ctx, live, { taskId }) } catch (error) {
+      logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error))
+      throw error
+    }
+    if (signal?.aborted !== true) recipients.publishTask(live)
+  }
   const taskSessionOptions = {
     model: () => session.currentModel(),
-    async setup(agentCtx, live, request) {
-      await service.setupTask(agentCtx, live, request)
-      briefGate.watch(agentCtx, live)
-      recipients.prepareTask(agentCtx, live)
-      briefGate.prepare(live)
-      await taskModels.follow(agentCtx, live)
-    },
+    setup: (agentCtx, live, request) => composeTaskSession(agentCtx, live, request),
     published: recipients.publishTask,
   }
   const taskSessionControls = Object.freeze({
@@ -534,7 +609,10 @@ export async function apply(ctx, config) {
       if (live === undefined) return { ok: true, taskId, sessionId: null, stopped: false }
       if (live.status !== TASK_SESSIONS.agent.running) return { ok: true, taskId, sessionId, stopped: false }
       live.cancel(TASK_SESSIONS.cancel)
-      await live.whenIdle()
+      const timer = Promise.withResolvers()
+      const timeout = setTimeout(timer.resolve, TASK_SESSIONS.stopWaitMs, false)
+      const idle = await Promise.race([live.whenIdle().then(() => true), timer.promise]).finally(() => clearTimeout(timeout))
+      if (!idle) return { ok: false, taskId, sessionId, code: TASK_SESSIONS.stopTimeout }
       return { ok: true, taskId, sessionId, stopped: true }
     },
     async archiveTask(taskId) {
@@ -633,26 +711,16 @@ export async function apply(ctx, config) {
   // PS1: Project Sessions are blank ordinary Sessions under their reserved ids, created/resumed only through the
   // board's fail-closed handoff. Their role setup runs the project ledger (persona, direct replies, message_user,
   // Project cards, silent answer copies), prepares/publishes their own wake lane and follows main's model.
-  /** Live Project Agents whose role setup this row already ran; one composition per Agent instance. */
-  const projectCompositions = new WeakMap()
   /** In-flight reply safety-net installs of live Project Agents (ensureProjectReplyFallback), one per Agent. */
   const replyFallbacks = new WeakMap()
-  /** Run the Project role setup once per live Agent, whether core's factory resumed it or DSH opened it natively. */
-  function composeProjectSession(agentCtx, live, request) {
-    let work = projectCompositions.get(live)
-    if (work === undefined) {
-      work = (async () => {
-        await service.setupProject(agentCtx, live, request)
-        projectBriefGate.watch(agentCtx, live)
-        recipients.prepareProject(agentCtx, live)
-        projectBriefGate.prepare(live)
-        await taskModels.follow(agentCtx, live)
-      })()
-      projectCompositions.set(live, work)
-      work.catch(() => { if (projectCompositions.get(live) === work) projectCompositions.delete(live) })
-    }
-    return work
-  }
+  /** The Project role setup, once per live Agent. */
+  const { compositions: projectCompositions, compose: composeProjectSession } = composedOnce(async (agentCtx, live, request) => {
+    await service.setupProject(agentCtx, live, request)
+    projectBriefGate.watch(agentCtx, live)
+    recipients.prepareProject(agentCtx, live)
+    projectBriefGate.prepare(live)
+    await projectModels.follow(agentCtx, live)
+  })
   function publishProjectSession(live) {
     if (!recipients.isProjectAgent(live)) return
     // Mirror main's published hook: write a copy pinned to this Project log before the lane is bound, so the
@@ -741,17 +809,17 @@ export async function apply(ctx, config) {
     return live
   }
   /**
-   * PS1: compose every live Agent no role setup has composed yet: Project Sessions DSH opened before this row
-   * listened for agent/created, or before a board port could name their Project. An archived Project stays
+   * PS1: compose every live Agent no role setup has composed yet: Project and task Sessions DSH opened before this row
+   * listened for agent/created, or before a board port could name their Project or task. An archived one stays
    * suspended (as its lane does). Each failure is already warned by ensureProjectComposed.
    */
-  function composeRunningProjects() {
+  function composeRunningRoles() {
     let agents
     try { agents = ctx.get(QUESTION_CARD.services.agents)?.list?.() } catch { return }
     if (!Array.isArray(agents)) return
     for (const live of agents) {
       if (projectCompositions.has(live) || archivedSession(live.id)) continue
-      void ensureProjectComposed(live).catch(() => {})
+      void (isTaskSessionId(live.id) ? ensureTaskComposed(live) : ensureProjectComposed(live)).catch(() => {})
     }
   }
   const projectSessionOptions = {
@@ -766,6 +834,7 @@ export async function apply(ctx, config) {
     sessions: projectSessionControls,
     port: taskPorts.port,
     gate: projectBriefGate,
+    onReported: () => driver.recheck(),
     logger,
   })
   const projectSessions = createProjectSessionsMember(ctx, {
@@ -783,6 +852,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => {
     const off = ctx.on(HOST.agentCreated, async ({ agent: live, source, signal } = {}) => {
       if (live === undefined || projectCompositions.has(live)) return
+      if (isTaskSessionId(live.id)) return ensureTaskComposed(live, signal)
       if (isProjectSessionId(live.id)) {
         logger.info(MAIN.text.projectCreated, live.id, source, projectIdOfSession(live.id) ?? MAIN.text.unresolved, portState())
       }
@@ -793,7 +863,7 @@ export async function apply(ctx, config) {
   // Agents DSH opened before the listener above existed (e.g. across a row reload) never raise agent/created for this
   // row. No board port is held yet, so this only gives Project-prefixed ones their reply safety net (and the
   // not-composed warning); the port registration's sweep composes them.
-  composeRunningProjects()
+  composeRunningRoles()
   ctx.effect(() => () => { projectBriefGate.close(); briefGate.close(); driver.close(); session.close(); service.close() })
   await service.start()
   const legacy = service.legacyJournal()
@@ -804,13 +874,16 @@ export async function apply(ctx, config) {
   const recovery = Promise.withResolvers()
   const ports = Object.freeze({
     live: (source) => targets?.live(source) === true,
+    retired: (source) => targets?.retired(source) === true,
+    sameDsh: sameDshIn(() => (targets?.service.list()?.targets ?? []).map(({ targetId }) => targetId)),
     ack: (receipts, source) => targets.ack(receipts, source),
     isCurrentWorkTurn: (...args) => targets?.isCurrentWorkTurn(...args),
     callTool: (source, toolName, args) => targets.callTool(source, toolName, args),
   })
-  // Whether the manager's current model reads images: the façade's image tools and an answer's images ask it.
-  const imagesSupported = async () => {
-    const selection = session.currentModel()
+  // Whether the asking Agent's current model reads images (a task may run on another model than main): the façade's
+  // image tools ask for the caller, an answer's images for the receiver. Main's model stands for an unknown Agent.
+  const imagesSupported = async ({ agent } = {}) => {
+    const selection = selectionOf(agent?.model?.current?.()) ?? session.currentModel()
     if (selection === undefined) return true
     // Read on use (MAIN.inject leaves `llm` out): a property read of a service the row does not inject throws.
     const info = await ctx.get(MAIN.llm)?.resolveModelInfo(selection.provider, selection.model).catch(() => undefined)
@@ -818,6 +891,8 @@ export async function apply(ctx, config) {
   }
   // A task session's tools are refused unless their taskId is the caller's own binding, read from that port (S02).
   const taskTools = createTaskTools({ port: taskPorts.port })
+  /** Whether no Fishball session may answer that request: a grant DSH asks the owner for, or one of a session that may be a Project's. */
+  const notFishballs = (request) => events.answers.ownerDecides(request) || events.answers.uncertain(request)
   /**
    * C06: whether the actual caller may decide the request an answer tool names, checked on every guarded
    * call whether approvals.highRiskNeedsUser is on or off. A task answers only its own work request: the
@@ -852,11 +927,16 @@ export async function apply(ctx, config) {
     const targetId = caller?.[C.targetId]
     const endpointEpoch = caller?.[C.endpointEpoch]
     if (!nonBlank(targetId) || !nonBlank(endpointEpoch)) return ANSWER_CALL.allowed
+    if (notFishballs({ targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] })) return ANSWER_CALL.forbidden
     let owner
     try {
       owner = recipients.ownerOfWork({ sourceSessionId: request?.[QUESTION_CARD.requestFields.sessionId], source: { targetId, endpointEpoch } })
-    } catch { return ANSWER_CALL.forbidden }
-    return owner === null ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
+    } catch { return ANSWER_CALL.unknown }
+    // PS1-WORKER: main still settles a Default task's request while that task has no Session of its own, and one it was
+    // itself handed before requests went to a task's manager; every other task's request waits for that task's Session.
+    if (owner === null || owner.projectId === PROJECT_SESSION.defaultProjectId) return ANSWER_CALL.allowed
+    const routed = { targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] }
+    return events.answers.heldByMain(routed) ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
   }
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
@@ -877,15 +957,16 @@ export async function apply(ctx, config) {
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
       useApproval: (ref, request, give, caller) => questions.useApproval(ref, request, give, caller),
       authorize: authorizeApproval,
+      ownerOnly: (request, caller) => events.answers.needsOwner({ ...request, targetId: caller?.[HIGH_RISK.caller.targetId], endpointEpoch: caller?.[HIGH_RISK.caller.endpointEpoch] }),
     }),
     // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
     // on each start because the task board registers and withdraws at any time; while none is held it answers
     // undefined and the bridge refuses the start `board-not-loaded`. No `target` here: each target runtime adds
     // its own epoch after spreading these options.
-    taskStart: Object.freeze({ port: taskPorts.port }),
+    taskStart: Object.freeze({ port: taskPorts.port, begin: starts.begin, maybeLost: (target, title) => starts.maybeLost(target, title).some((taskId) => recipients.ofProject(taskId)) }),
     // W03: a task's answer to its worker's request is checked against core's acceptance ledger (events/answers.js)
     // before it is sent. `events` is created below, before any target's façade exists.
-    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key) }),
+    workAnswers: Object.freeze({ check: (request) => events.answers.check(request), answered: (key) => events.answers.answered(key), knownRoot: (request) => events.answers.knownRoot(request), formerWork: (worker) => recipients.formerWork(worker), uncertain: (worker) => events.answers.uncertain(worker), mainMay: authorizeApproval }),
   })
   questions = createQuestionCards({
     table: questionTable, queue, ownsSession: session.ownsSession,
@@ -896,7 +977,12 @@ export async function apply(ctx, config) {
     // enqueueForTask's own read), so an answer never lands on another Session's lane.
     async enqueueForTask(taskId, events, sessionId) {
       if (recipients.targetOfTask(taskId).sessionId !== sessionId) throw wakeRefusal(WAKE_REFUSAL.unavailable)
-      return recipients.enqueueForTask(taskId, events)
+      await recipients.enqueueForTask(taskId, events)
+      // Sending a stopped task its answers is the owner letting it go on (contracts `ownerContinued`); the lane that
+      // holds them would never take them in otherwise.
+      if (events.some(({ origin }) => origin === WAKE_ORIGIN.deckClose)) {
+        await Promise.resolve(taskPorts.port()?.ownerContinued?.({ taskId, sessionId })).catch((error) => logger.warn(MAIN.text.failed, MAIN.text.taskResume, codeOf(error)))
+      }
     },
     // PS1: a Project session's card rounds belong to its committed Project/Session pair and go only on that
     // Project lane (p_default never uses it: main owns Default's cards at call time).
@@ -948,13 +1034,27 @@ export async function apply(ctx, config) {
    */
   async function enqueueWorkForTask(taskId, input) {
     await recipients.enqueueForTask(taskId, input)
-    await queue.discard([{ target: MAIN_TARGET, source: input.source, key: input.key }])
+    await discardMainWork(input)
   }
+  /**
+   * PS1-WORKER: a connector record queued on `projectId`'s lane for `taskId`, a task without its own Session: its manager
+   * learns of it. Default's lane is main's own: an upgrade's main item of the record has the same identity and reference
+   * (events/wake.js `laneTaskOf`), so the enqueue replays it and nothing is withdrawn there.
+   */
+  async function enqueueWorkForProject(projectId, input, taskId) {
+    try { await recipients.enqueueForProject(projectId, input, taskId) } catch (error) {
+      void recipients.projectWaits(projectId)
+      throw error
+    }
+    if (projectId !== PROJECT_SESSION.defaultProjectId) await discardMainWork(input)
+  }
+  /** The unhanded main item of one connector record, once an owner decided later no longer leaves it on main's lane. */
+  const discardMainWork = (input) => queue.discard([{ target: MAIN_TARGET, source: input.source, key: input.key }])
   const events = createEvents({
     table: ledger,
     link: ports,
     // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
-    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, ownerOf: recipients.ownerOfWork, present: presentOf },
+    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, uncertain: recipients.uncertainWork, present: presentOf, recheck: () => driver.recheck() },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())
@@ -1014,8 +1114,8 @@ export async function apply(ctx, config) {
     await composeProjectDirectReplies(agentCtx, live, logger)
   }))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectPersona, (agentCtx) => { applyProjectPersona(agentCtx.systemPrompt) }))
-  // Every Project session, nested ones included, gets the work-session tools root has for its own direct tasks (owner,
-  // 2026-12-21): every target's, each call refused unless its taskId is a direct task of the caller's Project. The caller
+  // Every Project session, nested ones included, gets the safety and status tools of a manager for its own direct tasks'
+  // work sessions (contracts `PROJECT_WORK`): every target's, each call refused unless its taskId is a direct task of the caller's Project. The caller
   // is this very Agent while the board still binds its Session to the Project it was set up for; anything else answers
   // no Project, so a call that reaches the definition some other way is refused before anything is sent.
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectWork, (agentCtx, live, identity) => {
@@ -1035,6 +1135,8 @@ export async function apply(ctx, config) {
   const owners = Object.freeze({
     ownerOf: ({ targetId, endpointEpoch, sessionId }) => recipients.ownerOfWork({ sourceSessionId: sessionId, source: { targetId, endpointEpoch } }),
     check: (request) => events.answers.check(request),
+    heldByMain: (request) => events.answers.heldByMain(request),
+    ownerDecides: (request) => notFishballs(request),
   })
   /** The Session the board binds `taskId` to now, or undefined when it binds none or cannot be read (`targetOfTask`'s refusals). */
   const taskSessionOf = (taskId) => {
@@ -1074,8 +1176,10 @@ export async function apply(ctx, config) {
     const taskId = taskIdOfSession(target.sessionId)
     if (typeof taskId !== 'string' || taskId === '') return WAKE_DRIVER.awaitBinding
     const live = await taskHandoff.resumeForTask({ taskId, sessionId: target.sessionId })
-    if (live === undefined || !recipients.isTaskAgent(live)) return WAKE_DRIVER.awaitBinding
-    return live
+    if (live === undefined) return WAKE_DRIVER.awaitBinding
+    // A live Agent whose role setup failed or was skipped (its Session was archived then) is composed now, else nothing would.
+    if (!recipients.isTaskAgent(live)) await ensureTaskComposed(live)
+    return recipients.isTaskAgent(live) ? live : WAKE_DRIVER.awaitBinding
   }
   /** S05: the task's own Agent for an answer's attachments, resuming its bound Session when cold. */
   async function activateTaskForAnswer(sessionId) {
@@ -1212,6 +1316,7 @@ export async function apply(ctx, config) {
     projectTurns,
     taskRecoverable: taskRecoverableFor,
     opened: (isLive) => { boardOpening.isLive = isLive },
+    boardChanged: () => { void events.republish(); void taskGate.resumeSchedules() },
   })
 
   // Cordis traces the caller through both levels. Accessors let it wrap nested services
@@ -1288,7 +1393,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => mainIcon.dispose)
   ctx.provide(STATUS_MODEL.serviceName, status)
 
-  followSettings(ctx, { targets, session, taskModels, setting, savedLook, clientId, warn })
+  followSettings(ctx, { targets, session, taskModel, taskModels, projectModels, setting, savedLook, clientId, warn })
 
   // The instance must be discoverable for plugins to register. Publication to the driver is
   // separate: do not dispatch while the ledger, journal or legacy answer claims are restoring.
@@ -1352,13 +1457,17 @@ export async function apply(ctx, config) {
  */
 function taskPortHolder(registered, withdrawn) {
   let held
+  let seen = false
   return Object.freeze({
     /** The port held now, or undefined. */
     port: () => held?.port,
+    /** Whether a board registered in this process, so a missing port now is one that is rebinding. */
+    seen: () => seen,
     register(port) {
       if (held !== undefined) throw new TypeError(MAIN.text.taskPortHeld)
       const registration = { port }
       held = registration
+      seen = true
       registered()
       return () => {
         if (held !== registration) return
@@ -1481,7 +1590,7 @@ function idInForce(read, generated, logger) {
  * the local listener; each change is compared with the last value seen, so an unrelated save
  * changes nothing.
  */
-function followSettings(ctx, { targets, session, taskModels, setting, savedLook, clientId, warn }) {
+function followSettings(ctx, { targets, session, taskModel, taskModels, projectModels, setting, savedLook, clientId, warn }) {
   // The effective id, so saving the generated one at the first start is no change.
   const snapshot = () => JSON.stringify([setting('metadataUrl'), clientId()])
   let linkKey = snapshot()
@@ -1502,15 +1611,15 @@ function followSettings(ctx, { targets, session, taskModels, setting, savedLook,
   ctx.on(MAIN.event.settingsUpdated, changed)
   // The DSH default model can change on another row's fiber, so its own follower is global; an
   // unrelated volatile save compares equal and does nothing.
-  const modelKey = () => JSON.stringify(defaultModelOf(ctx))
-  let seenModel = modelKey()
+  // Tasks compare their own source: a default change behind a set task-session model is no change for them.
+  const defaultChanged = changeOf(() => JSON.stringify(defaultModelOf(ctx)))
+  const taskModelChanged = changeOf(() => JSON.stringify(taskModel()))
   const modelChanged = () => {
-    const nextModel = modelKey()
-    if (nextModel !== seenModel) {
-      seenModel = nextModel
-      void session.applyModel().catch(warn(MAIN.text.model))
-      void taskModels.changed().catch(warn(MAIN.text.model))
-    }
+    const applied = [
+      ...(defaultChanged() ? [session.applyModel(), projectModels.changed()] : []),
+      ...(taskModelChanged() ? [taskModels.changed()] : []),
+    ]
+    for (const apply of applied) void apply.catch(warn(MAIN.text.model))
   }
   // DSH updates the default model's volatile config references on the `agent-default-model` fiber
   // and emits `loader/volatile-update` filtered to that fiber; Fishball's own row must receive it

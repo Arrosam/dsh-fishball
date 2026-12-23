@@ -59,6 +59,29 @@ window.__ModuleLoader__.load({
         const listed = Array.isArray(viewer[V.projectIds]) ? viewer[V.projectIds].filter(isText) : NO_LIST
         return Object.freeze({ kind: V.subtree, [V.projectId]: projectId, [V.projectIds]: Object.freeze([...new Set([projectId, ...listed])]) })
       }
+      const PF = V.project
+      /**
+       * PS1-WORKER (owner, 2026-12-20: 「这里要显示 Project 名和头像，不要显示 ID … 其他非当前浏览的 Project 发来的请求，要可以按一下这个
+       * 头像+名称的按钮跳转到对应会话」): the Project a card names that a Project's session or one of its tasks' issued, read from the frame's `projects` entry:
+       * `{id, name, icon, sessionId, here, openable}`, or null for a card main issued. A Default task's names Default, which has no session of its own to open. `name`/`icon` are null while
+       * the frame does not name them (the card then shows a generic label, never the id). `here`: the viewing conversation
+       * is that very Project's. `openable`: not here, and its bound session is active and not archived, so the chip may ask
+       * the page to open it (the page validates the session again before showing it).
+       */
+      function issuerProjectOf(frame, card, scope) {
+        if (!isText(card?.projectId)) return null
+        const projects = isRecord(frame) && Array.isArray(frame[F.projects]) ? frame[F.projects] : NO_LIST
+        const record = projects.find((project) => isRecord(project) && project[FIELD.id] === card.projectId)
+        const sessionId = isText(record?.[FIELD.projectSessionId]) ? record[FIELD.projectSessionId] : null
+        const here = scope.kind === V.subtree && scope[V.projectId] === card.projectId
+        return Object.freeze({
+          id: card.projectId,
+          name: isText(record?.[PF.name]) ? record[PF.name] : null,
+          icon: isText(record?.[PF.icon]) ? record[PF.icon] : null,
+          sessionId, here,
+          openable: !here && sessionId !== null && record[PF.status] === PF.active && record[PF.archived] !== true,
+        })
+      }
       /** Whether a card/row/round of owning Project `projectId` (undefined for main-issued, unscoped ones) is in `scope`. */
       const scopeIncludes = (scope, projectId) => scope.kind === V.all
         || (scope.kind === V.subtree && isText(projectId) && scope[V.projectIds].includes(projectId))
@@ -159,7 +182,7 @@ window.__ModuleLoader__.load({
           .sort((a, b) => a.askedAt - b.askedAt)
         const questions = cards.flatMap((card) => card.questions.map((question, index) => Object.freeze({
           key: keyOf(card.cardId, question.id), kind: kindOf(card, question), title: titleOf(card), card, question,
-          index, of: card.questions.length, answerable: true, deckId: deckIdOf(card.sessionId),
+          index, of: card.questions.length, answerable: true, deckId: deckIdOf(card.sessionId), project: issuerProjectOf(frame, card, scope),
         })))
         const rows = (all ? contributedRows(frame.rows) : contributedRows(frame.rows).filter((row) => scopeIncludes(scope, row.projectId))).map((row) => Object.freeze({
           key: keyOf(row.source, row.id), kind: K.review, title: row.title, row, index: 0, of: 1, answerable: false,
@@ -326,7 +349,7 @@ window.__ModuleLoader__.load({
         /** A pick lapses once the draft no longer spells its label text (edited text is read on its own). */
         lapsed: (chosen, text) => Boolean(chosen) && !holdsChoice(chosen, text),
         /** A returned answer's draft, `{text, picks}`: its label text, editable, or its typed note; the picks only without a note. */
-        returned: (indexes, selected, custom) => ({ text: [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR), picks: custom ? null : indexes }),
+        returned: (question, indexes, selected, custom) => ({ text: [...selected.map(trimmed), ...(custom ? [custom] : [])].join(SEPARATOR), picks: custom ? null : indexes }),
       })
       /**
        * The mark pick rule (the owner, 2026-12-15, review-card-reply v2 and its second ruling, correcting an earlier reading):
@@ -357,10 +380,13 @@ window.__ModuleLoader__.load({
          */
         lapsed: () => false,
         /**
-         * A returned answer with an option is that option, held by the selection mark, with its note as the text; the mark
-         * goes after the text, where a pick puts it when DSH takes no insertion (insertMark). Without an option, as LABEL_PICK.
+         * A returned answer with an option is that option with its note as the text, written as a pick of it writes it: an
+         * accepting one held by the selection mark, a rejecting one (rejects) by having none. The mark goes after the text,
+         * where a pick puts it when DSH takes no insertion (insertMark). Without an option, as LABEL_PICK.
          */
-        returned: (indexes, selected, custom) => (indexes.length > 0 ? { text: (custom ?? '') + MARK, picks: indexes } : LABEL_PICK.returned(indexes, selected, custom)),
+        returned: (question, indexes, selected, custom) => (indexes.length > 0
+          ? { text: (custom ?? '') + (rejects(question, indexes[0]) ? '' : MARK), picks: indexes }
+          : LABEL_PICK.returned(question, indexes, selected, custom)),
       })
       /** An approval's or a review's pick rule: the mark for a single-choice question, else the base's (a multi-choice pick writes labels). */
       const markRuleOf = (question) => (isSingle(question) ? MARK_PICK : LABEL_PICK)
@@ -404,6 +430,8 @@ window.__ModuleLoader__.load({
        */
       const refusalOf = (entry) => entry.card?.returnedAnswers?.find((item) => item.id === entry.question?.id)?.[ASKS_UI.refusedReason]
       const HELD = ASKS_UI.held
+      /** The hold of a send that names none of `question`'s options: the card lists them. */
+      const choiceHeldOf = (question) => Object.freeze({ reason: HELD.choice, labels: (question.options ?? []).map((option) => option.label) })
       /**
        * One question of a deck card, read by the rules of its card's kind (kindOf). Abstract: cardOf constructs a kind, and
        * every kind extends this class directly. `rule` is how a pick reaches DSH's composer and how its text is read back:
@@ -456,30 +484,34 @@ window.__ModuleLoader__.load({
         }
         /**
          * Why a send of the composer `text` as the question's answer is held back, or null when it may go (the deck posts
-         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.blank}` with no option and no text.
+         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.blank}` with no option and no text, or
+         * HELD.choice where the selection mark is left without its pick (follow): it alone keeps DSH's Send lit, so the card says why.
          * Every kind's holds. The choice and note holds are an approval's and a review's only (decisionHeldOf; the owner's
          * ruling): on a question card, choiceRequired text with no option goes as selected [] plus that text, and a
          * needsNote option goes without text.
          */
         heldOf(text, chosen) {
           const { picks, rest } = this.selectionOf(text, chosen)
-          return picks.length === 0 && !rest.some(Boolean) ? Object.freeze({ reason: HELD.blank }) : null
+          if (picks.length > 0 || rest.some(Boolean)) return null
+          return text.includes(MARK) && (this.question.options ?? []).length > 0 ? choiceHeldOf(this.question) : Object.freeze({ reason: HELD.blank })
         }
         /**
          * A returned reply as a draft, or null. A returned reply is a draft, not permission to resubmit: only choices that
          * still belong to this question are recovered, and custom text is never reinterpreted as approval. The draft is
-         * read back the way a send of this card is (wireAnswerOf) and kept only when it answers the same.
+         * read back the way a send of this card is (wireAnswerOf) and kept only when it answers the same. An option is found
+         * again by its label alone, and the card may ask about another request by now, so one that approves is never
+         * recovered: the owner clicks it again. Where a choice is not recovered, an approval's or a review's text comes back
+         * with the selection mark and no pick, which reads as no choice; without the mark it would read as the rejection.
          */
         returnedDraft({ selected, custom }) {
           const options = this.question.options ?? []
           const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
-          if (indexes.some((index) => index < 0)) return null
-          // An earlier build could make this very answer from typed text alone (rejects), so its pick is not taken as a click.
-          if (indexes.some((index) => options[index][ASKS_UI.approveFlag] === true && needsNote(this.question, index))) return null
-          const { text, picks } = this.rule.returned(indexes, selected, custom)
+          const unpicked = custom && this.rule === MARK_PICK ? draftOf({ text: custom + MARK }) : null
+          if (indexes.some((index) => index < 0 || options[index][ASKS_UI.approveFlag] === true)) return unpicked
+          const { text, picks } = this.rule.returned(this.question, indexes, selected, custom)
           if (!text) return null
           const recovered = this.wireAnswerOf(text, { text, picks })
-          return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
+          return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : unpicked
         }
       }
       /**
@@ -492,7 +524,7 @@ window.__ModuleLoader__.load({
         const options = card.question.options ?? []
         const { picks, rest } = card.selectionOf(text, chosen)
         if (rest.some(Boolean)) {
-          return picks.length === 0 && card.question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
+          return picks.length === 0 && card.question[ASKS_UI.choiceRequiredFlag] === true ? choiceHeldOf(card.question) : null
         }
         const needing = picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
         return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
@@ -682,7 +714,7 @@ window.__ModuleLoader__.load({
         return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
       }
       const HOME = ASKS_UI.home
-      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null })
+      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null, shapes: Object.freeze({}) })
       /**
        * The draft binding of conversation `scope` (M2): kept per conversation in localStorage, the scope DSH keeps
        * that conversation's composer draft in (dsh-client-ui-conversation stores.ts), so the binding and the draft
@@ -694,7 +726,8 @@ window.__ModuleLoader__.load({
         const drafts = isRecord(stored.drafts) ? Object.entries(stored.drafts).map(([key, value]) => [key, storedDraftOf(value)]).filter(([, draft]) => draft) : []
         // Legacy null meant ordinary chat. Only a new binding can be between a taken answer and its next slot.
         const draftKey = typeof stored.draftKey === 'string' || (stored.draftKey === null && 'home' in stored) ? stored.draftKey : HOME
-        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null, chosen: storedChosenOf(draftKey, stored.chosen) })
+        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null, chosen: storedChosenOf(draftKey, stored.chosen),
+          shapes: Object.freeze(isRecord(stored.shapes) ? { ...stored.shapes } : {}) })
       }
       /**
        * The active slot's pick as stored with its binding (`{text, picks}`, its key the binding's draftKey), or null. DSH
@@ -706,12 +739,15 @@ window.__ModuleLoader__.load({
         ? Object.freeze({ key, text: value.text, picks: Object.freeze([...value.picks]) }) : null)
       // Like DSH's own stored draft, never persist browser object ids.
       const persistent = ({ attachmentIds, ...kept }) => kept
-      function writeBinding(scope, { draftKey, drafts, home, chosen = null }) {
+      function writeBinding(scope, { draftKey, drafts, home, chosen = null, shapes }) {
         const stored = Object.entries(drafts).map(([key, draft]) => [key, persistent(draft)])
         // Only the active slot's pick is kept (an inactive slot keeps its own with its draft, rebind).
         const active = chosen?.key === draftKey ? { chosen: { text: chosen.text, picks: chosen.picks } } : {}
+        // With each pick, the shape of the question it was made on: options changed while the page was away drop it too (follow).
+        const picked = Object.entries(shapes).filter(([key]) => drafts[key]?.picks || (active.chosen && key === draftKey))
+        const pickedOn = picked.length ? { shapes: Object.fromEntries(picked) } : {}
         write(S.draftsOf(scope), draftKey === HOME && !stored.length && !active.chosen ? null
-          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active }), draftArea)
+          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active, ...pickedOn }), draftArea)
       }
 
       const isId = (value) => typeof value === 'string' && value !== ''
@@ -825,7 +861,9 @@ window.__ModuleLoader__.load({
             })
           },
           /**
-           * Follows a live frame: the order keeps its places; sent keys, refusals and kept drafts of gone entries go.
+           * Follows a live frame: the order keeps its places; sent keys, refusals and kept drafts of gone entries go. A pick is an
+           * option's index, so it goes for good once its question's answer shape (`shapes`, as last followed) changes in place:
+           * the index may name another option by now, even the approving one. The text stays.
            * Returns the attachment ids of the drafts that went, for the caller to release (their card is answered or
            * withdrawn: an answer carried its attachments already serialized).
            */
@@ -837,10 +875,16 @@ window.__ModuleLoader__.load({
             if (state.sending.some((key) => !live.has(key))) patch.sending = Object.freeze(state.sending.filter((key) => live.has(key)))
             const gone = Object.keys(state.refused).filter((key) => !live.has(key))
             if (gone.length) patch.refused = Object.freeze(without(state.refused, gone))
+            const shapes = Object.fromEntries(entries.filter((entry) => entry.answerable).map((entry) => [entry.key, answerShapeOf(entry.question)]))
+            // A card gone for a frame, or a pick an earlier build stored without its shape, has none to match: that pick goes too.
+            const reshaped = (key) => shapes[key] !== state.shapes[key]
+            if (JSON.stringify(shapes) !== JSON.stringify(state.shapes)) patch.shapes = Object.freeze(shapes)
+            if (reshaped(state.chosen?.key)) patch.chosen = null
+            const unpicked = Object.entries(state.drafts).filter(([key, draft]) => draft.picks && reshaped(key)).map(([key, draft]) => [key, draftOf({ ...draft, picks: null })])
             const goneDrafts = Object.keys(state.drafts).filter((key) => !live.has(key))
             // Read before `set` replaces the state that still holds them.
             const goneIds = goneDrafts.flatMap((key) => state.drafts[key].attachmentIds)
-            if (goneDrafts.length) patch.drafts = Object.freeze(without(state.drafts, goneDrafts))
+            if (goneDrafts.length || unpicked.length) patch.drafts = Object.freeze(without({ ...state.drafts, ...Object.fromEntries(unpicked) }, goneDrafts))
             if (Object.keys(patch).length) set(patch)
             return goneIds
           },

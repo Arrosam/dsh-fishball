@@ -7,10 +7,10 @@ import { TBUI } from './tbui-constants.mjs'
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
 
 /** A TBUI fixture Project: base project plus the PS1 view fields board/project entries carry. */
-export function tbuiProject(id, name, { parent = null, icon = TBUI.defaultIcon, status = 'active', running = false, archived = false, legacy = false, isDefault = false, sessionId } = {}) {
+export function tbuiProject(id, name, { parent = null, icon = TBUI.defaultIcon, status = 'active', running = false, archived = false, legacy = false, isDefault = false, sessionId, startError } = {}) {
   const base = project(id, name, parent)
   const projectSessionId = isDefault || legacy ? null : (sessionId === undefined ? 'session-fishball-project-' + id : sessionId)
-  return Object.freeze({ ...base, icon, projectSessionStatus: legacy ? null : status, running, archived, projectSessionId })
+  return Object.freeze({ ...base, icon, projectSessionStatus: legacy ? null : status, running, archived, projectSessionId, ...(startError === undefined ? {} : { startError }) })
 }
 
 export const TBUI_DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true })
@@ -27,6 +27,7 @@ export function tbuiFrame(tasks, projects, { revision = 1, ...extra } = {}) {
     icon: p.icon ?? TBUI.defaultIcon,
     projectSessionId: p.projectSessionId ?? null,
     projectSessionStatus: p.projectSessionStatus ?? null,
+    ...(p.startError === undefined ? {} : { startError: p.startError }),
     archived: Boolean(p.archived), running: Boolean(p.running),
     direct: tally((t) => t.project_id === p.id),
     subtree: tally((t) => within(p, byId.get(t.project_id))),

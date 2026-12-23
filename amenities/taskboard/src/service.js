@@ -5,23 +5,24 @@
  */
 import { CLOSE, CLOSE_SOURCE, END_REASON } from './constants/closes.js'
 import { HOST, ROUTE } from './constants/host.js'
-import { ID } from './constants/persistence.js'
+import { ID, TASK_SESSION } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, STATUS, TASK_KIND } from './constants/statuses.js'
 import { CODE, canonicalProjectCode } from './constants/transitions.js'
 import { checkOwnWatch, publicWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, projectForScope, readArgs, reportTask, taskInScope, updateTask, watchHookArgs } from './board.js'
-import { answeredBlock, checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
+import { isManagerStopped, isStopped } from './wake.js'
+import { EXCHANGE_TEXT } from './constants/exchanges.js'
+import { checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
-import { TASK_SESSION } from './constants/persistence.js'
 import { watchRuntimeOf } from './watch/runtime.js'
 import { isScheduledWatch } from './watch/classification.js'
 import { buildWatchDetailView } from './watch/read-model-builder.js'
 import { WATCH_SERVICE_SURFACE } from './watch/constants.js'
 import { checkFields, invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue } from './input.js'
-import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, toldByAnswer, unpaused } from './board-context.js'
-import { activeBindings, attach, closeBindings, hasTaskSession, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
+import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, taskResumed, toldByAnswer, unpaused } from './board-context.js'
+import { activeBindings, attach, closeBindings, hasTaskSession, isActive, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { toolUpdateIntent } from './whole-close.js'
 import { boardView, taskView } from './view.js'
@@ -30,12 +31,16 @@ import { projection, resolveProject } from './projects.js'
 import { availableTo } from './procedures.js'
 import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
 import { createOwnerService } from './owner.js'
+import { createTaskLead } from './task-lead.js'
+import { FAILURE } from './constants/failures.js'
+import { giveUp, handled } from './failures.js'
+import { answeredBlock, checkNotOwnerStopped } from './exchanges.js'
+import { TASK_SESSIONS_SETTING } from './config.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectService } from './project-service.js'
 import {
   HANDOFF, createHandoffRunner, disabledHandoff, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
-  markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs,
-} from './handoff.js'
+  markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs, isStartFailed, tellStartFailure } from './handoff.js'
 
 /** The worker arguments the attach and the task port's workSession read. */
 const WORKER = Object.freeze({ sessionField: 'sessionId', stepField: 'stepId', taskField: 'taskId', targetField: 'target', projectField: 'projectId' })
@@ -54,12 +59,12 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
 /**
  * `limits()`: the board's caps now (limits.js boardLimits). `cards()`: core's task question cards
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
- * `taskSessions()`: whether the old automatic split (one task Session per new card) is on now;
- * false by default, read at each add/recovery so the owner's setting applies without remounting.
+ * `taskSessions()`: whether each new work card gets its own task Session now;
+ * on by default, read at each add/recovery so the owner's setting applies without remounting.
  * `suggestions`: the emptied board's next steps (suggestions.js); the owner's page reads them on their own route only.
  * `notify()`: publishes a fresh board frame (the row's one change fan-out to SSE and page topics).
  */
-export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => false, notify, logger, suggestions }) {
+export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => TASK_SESSIONS_SETTING.defaultValue, notify, logger, suggestions }) {
   let self
   const watchNow = () => watchRuntimeOf(self)
   const board = boardStore({ store, scheduler, now })
@@ -171,7 +176,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02);
    * `feedback`: how a userFeedback block is taken (main's projected question unless given, C04).
    */
-  const updatedDoc = (doc, args, at, { author, feedback, scope } = {}) => withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback, scope, archivedOf: projectArchived }).doc.tasks, { at })
+  const updatedDoc = (doc, args, at, { author, feedback, scope } = {}) => {
+    const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback, scope, archivedOf: projectArchived }).doc.tasks, { at })
+    // Changing the task deals with what its Session gave up over; handing it to another Project does not.
+    return Object.hasOwn(args, 'project_id') ? next : handled(next, args.id)
+  }
   /** updatedDoc, where filing a review (awaiting_review) also needs every attached worker verified idle (reviews.js workersRefusal). */
   function filedDoc(doc, args, at, author, scope) {
     const next = updatedDoc(doc, args, at, { author, scope })
@@ -260,7 +269,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * Returns the addition and the card.
    */
   async function append(args, scope) {
-    const done = await board.write((doc, at) => appendTask(doc, args, at, newId, { scope }))
+    const done = await board.write((doc, at) => {
+      const appended = appendTask(doc, args, at, newId, { scope })
+      // An addition is delivered to the task's Session like the manager's message, so the owner's Stop refuses it too.
+      if (hasTaskSession(appended.task)) checkNotOwnerStopped(doc, appended.task, 'id')
+      return { ...appended, doc: handled(appended.doc, appended.task.id) }
+    })
     return { ok: true, revision: done.revision, addition: done.addition, task: taskOut(args.id) }
   }
 
@@ -278,6 +292,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * taskId to the caller's verified binding (S02 + task-entries.js), so a foreign id writes nothing; the write replaces
    * only that card's previous latestReport (board.js reportTask). Answers its own card as readOwn does.
    */
+  /**
+   * The task's own Session gives its task up (failures.js giveUp): its manager is told, nothing is closed or stopped.
+   * `author`: the calling Agent's id, from the execution. Answers the own card as readOwn does.
+   */
+  async function giveUpOwn({ taskId, reason, progress }, author) {
+    const closing = (task, doc) => closes.closingFor(task.id, { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }, doc)
+    await board.write((doc) => ({ doc: giveUp(doc, { taskId, reason, progress }, author, newId(SCHEDULE.notice.failed), closing) }))
+    return { ...readOwn({ taskId }), failure: { cause: FAILURE.cause.giveUp } }
+  }
   async function reportOwn({ taskId, text, expectedVersion }) {
     await board.write((doc, at) => reportTask(doc, { taskId, text, expectedVersion }, at))
     return readOwn({ taskId })
@@ -364,8 +387,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return attachOn(resolveTarget(args.target), args)
   }
 
+  /**
+   * No work session joins a stopped task through a guarded start: one already starting when the stop came is refused here,
+   * inside the attach's own write, and core then stops and releases it. The stop itself reaches those attached before it.
+   */
+  function checkStartable(doc, taskId) {
+    if (isStopped(doc, taskId)) throw refusal(CODE.taskStopped, WORKER.taskField, undefined, { hint: EXCHANGE_TEXT.stoppedStart })
+  }
   /** The attach of `args.sessionId` on the one target epoch `target` (`{targetId, endpointEpoch}`), already resolved. */
-  async function attachOn(target, args, scope) {
+  async function attachOn(target, args, scope, guardedStart = false) {
     // A fresh, complete read proves the session exists there and is managed by this Fishball.
     if (!await sessions.refresh(target.targetId, target.endpointEpoch)) throw targetUnavailable()
     // Only that read's own listing proves membership; a title cached from an earlier read never does.
@@ -376,6 +406,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       // W02: the epoch may have been replaced while the read was awaited or this write waited its turn. A binding is
       // written only on an epoch that is still current, so a read of the old epoch never binds on its replacement.
       currentEpoch(target)
+      if (guardedStart) checkStartable(doc, args.taskId)
       const claim = { taskId: args.taskId, targetId: target.targetId, endpointEpoch: target.endpointEpoch, sessionId: args.sessionId, title, stepId: args.stepId }
       const done = attachedDoc(doc, claim, args.expectedVersion, at, scope)
       return {
@@ -440,6 +471,12 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     taskSessionIdFor: (taskId) => taskById(taskId)?.taskSessionId ?? null,
     taskIdForSession: (taskSessionId) => nonblank(taskSessionId) ? ownerOf(store.read(), taskSessionId)?.id ?? null : null,
     feedbackAnswered: portMethod(feedbackAnswered),
+    /** The owner sent that task's Session the answers to its cards: whatever Stop holds it is lifted, as their message there does (index.js onResume). */
+    ownerContinued: portMethod(async ({ taskId, sessionId }) => {
+      const resumed = boundTask(store.read(), taskId, sessionId) !== undefined && isStopped(store.read(), taskId)
+      await board.write((doc) => taskResumed(doc, taskId, sessionId))
+      return { ok: true, resumed }
+    }),
     /**
      * Q04 + L00: what core re-reads before each hand-over to a task's Session (contracts `TaskStanding`): its committed
      * Session binding, its generation, whether a whole-task close is in flight (`closing`, marked after the close's
@@ -453,7 +490,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (task === undefined) return null
       const standing = { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }
       const closing = closes.closingFor(taskId, standing, doc)
-      return { ...standing, open: !isClosed(task) && !closing, closing }
+      return { ...standing, open: !isClosed(task) && !closing, closing, ...(isStopped(doc, taskId) || scheduler.stopping?.(task.taskSessionId) === true ? { stopped: true } : {}) }
     },
     /**
      * PS1: the task's committed Project id now (p_default for Default/legacy tasks), null for an unknown task.
@@ -476,12 +513,13 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       return board.write((doc, at) => markBriefAdmitted(doc, { taskId, sessionId, messageId, at }))
     }),
     check: portMethod(async ({ taskId, stepId, projectId }) => {
+      checkStartable(store.read(), taskId)
       attachedDoc(store.read(), { taskId, stepId }, undefined, now(), portScope(projectId))
       return { ok: true }
     }),
     attach: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId }) => {
       checkSessionId(sessionId)
-      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId }, portScope(projectId))
+      const done = await attachOn(currentEpoch({ targetId, endpointEpoch }), { taskId, stepId, sessionId }, portScope(projectId), true)
       return { ok: true, bindingId: done.bindingId }
     }),
     /**
@@ -489,8 +527,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
      * target epoch, read from the board as it is now, before core sends anything. Every other case is one code, so a
      * task learns nothing about another task's workers. The call's step must be the binding's own: a binding on a step
      * needs that step named on every call (owner, 2026-12-18), and a binding without one takes none (absent or null).
+     * An `order` (new work for the worker) is refused while the task is stopped, as a start is; reading, stopping and
+     * releasing it is not.
      */
-    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId }) => {
+    workSession: portMethod(async ({ taskId, stepId, targetId, endpointEpoch, sessionId, projectId, order }) => {
       // Without a task id activeBindings would answer every task's bindings.
       if (typeof taskId !== 'string') invalid(WORKER.taskField)
       const scope = portScope(projectId)
@@ -501,6 +541,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (binding === undefined) throw refusal(CODE.workSessionNotBound, WORKER.sessionField)
       const boundStep = binding.stepId ?? null
       if ((stepId ?? null) !== boundStep) throw refusal(CODE.workSessionNotBound, WORKER.stepField)
+      if (order === true) checkStartable(store.read(), taskId)
       return { ok: true, bindingId: binding.bindingId, stepId: boundStep }
     }),
     /**
@@ -515,11 +556,34 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const binding = activeBindings(store.read()).find((item) => sessionKey(item) === key)
       return binding === undefined ? null : { taskId: binding.taskId, stepId: binding.stepId ?? null, bindingId: binding.bindingId }
     },
+    /** PS1-WORKER: the task that held a worker no task holds now, for its late events (contracts `lastWork`). */
+    lastWork(args) {
+      if (!isRecord(args)) return null
+      if (![args.targetId, args.endpointEpoch, args.sessionId].every(nonblank)) return null
+      const doc = store.read()
+      const key = sessionKey(args)
+      const mine = doc.bindings.filter((item) => item.sessionId === args.sessionId && doc.tasks.some((task) => task.id === item.taskId))
+      const here = mine.filter((item) => item.targetId === args.targetId)
+      // A DSH removed in Fishball's settings and added again is another target there, though its sessions are the same ones.
+      // Only a target that is gone, while the asking one is listed, can have become it.
+      const listed = new Set(sessions.targets().map(({ targetId }) => targetId))
+      const known = here.length > 0 || !listed.has(args.targetId) ? here : mine.filter((item) => !listed.has(item.targetId))
+      const ended = known.filter((item) => !isActive(item) && sessionKey(item) === key)
+      // The DSH's address changed (a new epoch) while the session itself went on: the binding under the old one tells whose
+      // work it is, whether or not the board has closed it yet. It gives nobody control back (workOwner stays exact).
+      const candidates = ended.length > 0 ? ended : known.filter((item) => item.endpointEpoch !== args.endpointEpoch)
+      const when = (item) => item.endedAt ?? item.attachedAt
+      const last = candidates.reduce((newest, item) => (newest === undefined || when(item) >= when(newest) ? item : newest), undefined)
+      return last === undefined ? null : { taskId: last.taskId, stepId: last.stepId ?? null, bindingId: last.bindingId, endedAt: when(last) }
+    },
   })
 
-  function detachSession(args, scope) {
+  async function detachSession(args, scope) {
     if (!isRecord(args)) invalid()
     if (typeof args.bindingId !== 'string') invalid('bindingId')
+    // A stop on its way to this worker lands before the worker can be handed to another task (task-lead.js).
+    const stopping = lead.settled(args.taskId)
+    if (stopping !== undefined) await stopping
     return board.write((doc, at) => {
       if (scope !== undefined) taskInScope(doc, args.taskId, 'taskId', scope)
       else taskIn(doc, args.taskId)
@@ -537,6 +601,9 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const author = exec?.agent?.id
     // Refuse a foreign/missing task before any arm check or close preparation; the scope is checked again in the write.
     if (scope !== undefined && isRecord(args) && typeof args.id === 'string') taskInScope(store.read(), args.id, 'id', scope)
+    // Likewise the task itself is handed to another manager only after its present manager's stop has landed.
+    const stopping = isRecord(args) && Object.hasOwn(args, 'project_id') ? lead.settled(args.id) : undefined
+    if (stopping !== undefined) await stopping
     const runtime = watchNow()
     const target = isRecord(args) && typeof args.id === 'string' ? store.read().tasks.find((task) => task.id === args.id) : undefined
     if (runtime && target !== undefined) {
@@ -615,81 +682,75 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * taskboard_add: the batch is committed first. With automatic task sessions off (the default,
-   * `taskSessions` false) that is all: no reserve/ensure, journal, handoff or tasks folder, and each created
-   * card answers `handoff: {ok: false, code: 'task-sessions-disabled'}`. With the setting on, each created
+   * taskboard_add: the batch is committed first. With automatic task sessions switched off (`taskSessions`
+   * false) that is all: no reserve/ensure, journal, handoff or tasks folder, and each created
+   * card answers `handoff: {ok: false, code: 'task-sessions-disabled'}`. With the setting on (the default), each created
    * card is handed off to its own Session (handoff.js, split tasks S04/S04a). `options.requestId` is the
    * host-stable identity of this request (the tool's call id): replaying the same request finds the journaled
    * cards, creates none, and retries only the items whose handoff is not yet admitted. Without core's
    * `reserve`/`ensure` members it falls back to S04's one-shot `create` handoff. `ownerWords`: the host's
    * snapshot for this call (owner-words.js).
-    * A watching card (split task A01) is created and handed off the same way when on, unarmed: no subagent,
-    * hook or arm is made here, so its own Session is briefed before anything decides its trigger, and the brief
-    * gate keeps every later input behind the first brief.
+   * A scheduled watching card never gets a task Session, so it has no journal item; a mixed batch is journaled like any
+   * other, its watching cards answering `scheduled-watch`.
    */
   async function add(args, ownerWords, options = {}) {
     const scope = options?.scope
     const runtime = watchNow()
     const watchOptions = runtime?.sourceOptions?.() ?? {}
-    const addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, watchOptions)
-    const scheduledInputs = Array.isArray(args?.tasks)
-      ? args.tasks.filter((item) => isRecord(item) && item.kind === TASK_KIND.watching).length : 0
-    if (scheduledInputs > 0) {
+    // A replayed request is answered from its receipt before anything is validated again or the setting is read.
+    const replayed = nonblank(options?.requestId) && handoffRecordOf(store.read(), options.requestId) !== undefined
+    let addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, watchOptions)
+    const watching = !replayed && Array.isArray(args?.tasks) && args.tasks.some((item) => isRecord(item) && item.kind === TASK_KIND.watching)
+    if (watching) {
       // Validate the whole batch and pre-resolve the Watch preset before any board or Host write.
       const initial = store.read()
-      const preview = addTasks(initial, args, now(), newId, limits().openTasks, ownerWords, scope, watchOptions)
+      const preview = addCards(initial, now())
       if (!runtime) throw refusal(CODE.unavailable, 'watch')
       await runtime.precheckPreset()
-      const done = await board.write((doc, at) => (doc === initial
-        ? { doc: preview.doc, project: preview.project, created: preview.created }
-        : addCards(doc, at)))
-      const after = store.read()
-      const scheduledIds = new Set(done.created.filter((card) => isScheduledWatch(after.tasks.find((task) => task.id === card.id))).map((card) => card.id))
-      await runtime.activateCreated([...scheduledIds])
-      const workCreated = done.created.filter((card) => !scheduledIds.has(card.id))
-      const handoffMap = new Map()
-      if (splitTaskSessions() && workCreated.length > 0) {
-        const handoffs = await handOff(store, instance(), workCreated)
-        workCreated.forEach((card, index) => handoffMap.set(card.id, handoffs[index]))
-      }
+      const addAgain = addCards
+      addCards = (doc, at) => (doc === initial ? { doc: preview.doc, project: preview.project, created: preview.created } : addAgain(doc, at))
+    }
+    const scheduledIn = (doc, created) => new Set(created.filter((card) => isScheduledWatch(doc.tasks.find((task) => task.id === card.id))).map((card) => card.id))
+    /** The batch's answer: a scheduled watch never gets a task session; every other card answers its own handoff. */
+    const answer = (done, handoffOf) => {
+      const doc = store.read()
+      const scheduled = scheduledIn(doc, done.created)
       return {
-        ok: true, revision: store.read().revision, project: done.project,
-        created: done.created.map((card) => ({
-          ...card,
-          handoff: scheduledIds.has(card.id) ? { ok: false, code: 'scheduled-watch' } : (handoffMap.get(card.id) ?? disabledHandoff()),
-        })),
+        ok: true, revision: doc.revision, project: done.project,
+        created: done.created.map((card, position) => ({ ...card, handoff: scheduled.has(card.id) ? { ok: false, code: HANDOFF.code.scheduled } : handoffOf(card, position) })),
       }
     }
-    if (!splitTaskSessions()) {
-      // Disabled (default): commit the cards only. No reserve/ensure, no journal, no handoff and no tasks folder.
-      const done = await board.write((doc, at) => addCards(doc, at))
-      return {
-        ...done, revision: store.read().revision,
-        created: done.created.map((task) => ({ ...task, handoff: disabledHandoff() })),
-      }
+    /** Commit the cards; the scheduled watches of a batch committed now (not a replay) then get their Host schedules. */
+    const commit = async (write) => {
+      const done = await board.write(write)
+      if (watching && done.replayed !== true) await runtime.activateCreated([...scheduledIn(store.read(), done.created)])
+      return done
     }
-    const supportsJournal = (() => {
-      const current = instance()?.[HANDOFF.member]
-      return typeof current?.reserve === 'function' && typeof current?.ensure === 'function'
-    })()
-    if (!supportsJournal) {
-      const done = await board.write((doc, at) => addCards(doc, at))
-      const handoffs = await handOff(store, instance(), done.created)
-      return { ...done, revision: store.read().revision, created: done.created.map((task, index) => ({ ...task, handoff: handoffs[index] })) }
+    // Switched off: the cards only. No reserve/ensure, no journal, no handoff and no tasks folder.
+    if (!replayed && !splitTaskSessions()) return answer(await commit(addCards), disabledHandoff)
+    const member = instance()?.[HANDOFF.member]
+    if (typeof member?.reserve !== 'function' || typeof member?.ensure !== 'function') {
+      const done = await commit(addCards)
+      const scheduled = scheduledIn(store.read(), done.created)
+      const led = done.created.filter((card) => !scheduled.has(card.id))
+      const handoffs = await handOff(store, instance(), led)
+      return answer(done, (card) => handoffs[led.indexOf(card)])
     }
     const requestId = nonblank(options?.requestId) ? options.requestId : newId(ID.handoffRequest)
-    const done = await board.write((doc, at) => {
+    const done = await commit((doc, at) => {
       if (scope !== undefined && !doc.projects.some((project) => project.id === scope.projectId)) throw refusal(CODE.projectNotOwned, 'project')
       const existing = handoffRecordOf(doc, requestId)
       if (existing !== undefined) {
         // A replay is the same Project's request only: another Project's request identity reveals nothing.
         if (scope !== undefined && existing.project?.id !== scope.projectId) throw refusal(CODE.projectNotOwned, 'project')
-        return { request: existing }
+        return { request: existing, created: existing.created, project: existing.project, replayed: true }
       }
       const added = addCards(doc, at)
+      const scheduled = scheduledIn(added.doc, added.created)
       const sessions = instance()?.[HANDOFF.member]
       if (typeof sessions?.reserve !== 'function') throw refusal(CODE.unavailable)
-      const reservations = added.created.map((_card, position) => {
+      const reservations = added.created.map((card, position) => {
+        if (scheduled.has(card.id)) return undefined
         const reserved = sessions.reserve({ requestId, position })
         if (!nonblank(reserved?.sessionId)) throw refusal(CODE.unavailable)
         return reserved
@@ -701,23 +762,35 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       const handoffs = pruneHandoffs([...handoffRecords(doc), record])
       return { doc: { ...added.doc, handoffs }, project: added.project, created: added.created, request: record }
     })
-    const record = done.request
-    const results = await handoffs.run(requestId)
-    const revision = store.read().revision
-    const created = record.created.map((card, index) => {
-      const item = record.items.find((candidate) => candidate.position === index)
-      const result = results[record.items.indexOf(item)] ?? { ok: false, code: HANDOFF.code.failed }
-      return { ...card, handoff: result.ok === true ? { ok: true, taskSessionId: item.sessionId } : { ok: false, code: result.code } }
+    // A replay finishes what was interrupted; it answers a recorded failure as it stands, without another try.
+    const open = (item) => !isStartFailed(item)
+    const ran = done.request.items.filter(open)
+    const results = await handoffs.run(requestId, open)
+    return answer(done, (_card, position) => {
+      const item = done.request.items.find((entry) => entry.position === position)
+      if (item !== undefined && !open(item)) return { ok: false, code: item.lastError }
+      const result = results[ran.indexOf(item)] ?? { ok: false, code: HANDOFF.code.failed }
+      return result.ok === true ? { ok: true, taskSessionId: item.sessionId } : { ok: false, code: result.code }
     })
-    return { ok: true, revision, project: record.project, created }
   }
 
-  /** Retry every incomplete journaled handoff (split task S04a): called on attach at cold start and safe any time. */
+  /**
+   * Finish the journaled handoffs an interruption left open (split task S04a): called on attach at cold start and safe any
+   * time. One recorded as failed is never run here (owner, 2026-12-22): its manager is told once and starts it again.
+   */
   async function recoverHandoffs() {
-    if (!splitTaskSessions()) return []
     if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
-    const pending = handoffRecords(store.read()).filter(handoffIncomplete).map((record) => record.requestId)
-    return Promise.all(pending.map((requestId) => handoffs.run(requestId)))
+    // A Session its manager started (task-lead.js) is finished whatever the automatic setting says now.
+    const automatic = splitTaskSessions()
+    const wanted = (item) => !isStartFailed(item) && (automatic || item.onDemand === true)
+    const untold = (record) => record.items.filter((item) => isStartFailed(item) && item.toldAt === undefined)
+    if (handoffRecords(store.read()).some((record) => untold(record).length > 0)) {
+      await board.write((doc, at) => ({
+        doc: handoffRecords(doc).reduce((next, record) => untold(record).reduce((told, { position }) => tellStartFailure(told, { requestId: record.requestId, position, at }), next), doc),
+      }))
+    }
+    const pending = handoffRecords(store.read()).filter((record) => handoffIncomplete(record) && record.items.some(wanted)).map((record) => record.requestId)
+    return Promise.all(pending.map((requestId) => handoffs.run(requestId, wanted)))
   }
 
   /**
@@ -764,6 +837,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     void store.change((doc) => (doc.timeZone === zone ? {} : { doc: { ...doc, timeZone: zone } })).catch(() => {})
   }
 
+  const lead = createTaskLead({ store, board, handoffs, instance, taskOut })
+
   // The core board port is one object: task-session members plus the Project-session members (contracts FishballBoardPort).
   const boardPort = Object.freeze({ ...taskPort, ...projects.projectPort })
 
@@ -797,10 +872,17 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     },
   })
   const api = Object.freeze({
-    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, setZone, saveWatchHook,
+    view, read, readOwn, taskSession, blockOwn, submitOwn, watchOwn, append, appendOwn, reportOwn, giveUpOwn, setZone, saveWatchHook,
     suggestions: suggestions?.read,
     checkWatchHook: (args, author) => watchHookArgs(store.read(), args, author),
     add, recoverHandoffs, projectMessage,
+    /** taskboard_task: the manager's actions on a direct task's own Session (task-lead.js). */
+    manageTask: lead.manage,
+    /** taskboard_ask_project: the Task's request to its manager, answered with its own card like its other entries. */
+    async askProject(args) {
+      const { requestId } = await lead.ask(args)
+      return { ...readOwn(args), requestId }
+    },
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings, taskPort: boardPort,

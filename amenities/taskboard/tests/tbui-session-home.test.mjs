@@ -25,7 +25,9 @@ function matchesShortcut(tab, node) {
 /** The session shortcut belonging to one Home tile/entry: named for the Project or the sibling shortcut of its tile. */
 function sessionShortcutFor(tab, project, container) {
   const parents = parentMap(tab)
-  const isShortcut = (n) => n.tag === 'button' && n !== container && !isDisabled(n) && matchesShortcut(tab, n)
+  // The root's tile holds the other Projects' tiles as its branch (the owner's tree): another Project's own tile is no shortcut of this one.
+  const otherTile = (n) => ![undefined, project.id].includes(n.props?.[V3.hook.project])
+  const isShortcut = (n) => n.tag === 'button' && n !== container && !isDisabled(n) && !otherTile(n) && matchesShortcut(tab, n)
   const named = (n) => [n.props?.['aria-label'], norm(textOf(n)), n.props?.title].some((v) => typeof v === 'string' && (v.includes(project.name) || v.includes(project.id)))
   if (container) {
     const parent = parents.get(container)

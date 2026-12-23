@@ -12,7 +12,7 @@ export const PROJECT = Object.freeze({
   code: Object.freeze({
     notFound: 'project-not-found', nameTaken: 'project-name-taken', isDefault: 'default-project', deleting: 'project-deleting',
     sessionUnavailable: 'project-session-unavailable', archived: 'project-archived', notOwned: 'project-not-owned',
-    taskNotInProject: 'task-not-in-project', notAllowed: 'project-not-allowed', invalidInput: 'invalid-input',
+    taskNotInProject: 'task-not-in-project', notAllowed: 'project-not-allowed', createMainOnly: 'project-create-main-only', invalidInput: 'invalid-input',
   }),
   field: Object.freeze({
     name: 'name', parent: 'parent_project_id', id: 'id', project: 'project', projectId: 'project_id',
@@ -62,6 +62,7 @@ export const REMOVED = Object.freeze({
 export const GUIDE_V3 = Object.freeze({
   // TB2a: main is the overall coordinator and root Project session for Default Project; main's guide says so.
   projects: 'As main you are the overall coordinator and the root Project session for Default Project.',
-  /** The removed task-tree words; "in progress" (the status in plain English, v4's watching sentence) is not the removed progress. */
-  gone: Object.freeze([/subtask/i, /parentId/, /(?<!\bin )\bprogress\b/i, /\bchildren\b/i]),
+  /** The removed task-tree words; "in progress" (the status in plain English, v4's watching sentence) is not the removed progress,
+   * nor is the "progress report" a manager asks a task for (PS1-WORKER, 2026-12-22). */
+  gone: Object.freeze([/subtask/i, /parentId/, /(?<!\bin )\bprogress\b(?! report)/i, /\bchildren\b/i]),
 })

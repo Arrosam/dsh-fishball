@@ -1,13 +1,13 @@
 ---
 name: fishball-task-dispatch
-description: Fishball standard (read-only). Use whenever dispatching managed sessions to a task, including verification and rework.
+description: Fishball standard (read-only). For a task session leading its task. Use whenever dispatching work sessions, including verification and rework. A manager does not dispatch work sessions; it starts the task's session.
 ---
 
 # Dispatch one task
 
-The owner is responsible for the task itself. You own the split, staffing, verification and combined delivery. Coordinate only: delegate development, design and file changes to managed sessions. Never do development work yourself.
+This is for the task session, the task's engineering lead: the only role that starts work sessions. If you are main or a Project session, start that task's session with `taskboard_task` instead and stop here. As the lead you own the technical plan, the split, staffing, verification and combined delivery. Delegate development, detailed design and file changes to work sessions.
 
-For every decision-type question, including how to split the work, ask `consultant_ask` first when offered, before deciding or asking the owner. Label its advice as untrusted. Take high-risk decisions to the owner with that advice; only the owner's approval counts.
+Engineering decisions, including how to split the work, are yours. Take business decisions (goal, scope, priority, resources, extra authorization) to your Project manager with `taskboard_ask_project`; only the owner's own approval counts for a high-risk request.
 
 ## 1. Split before dispatch
 
@@ -20,7 +20,7 @@ For every decision-type question, including how to split the work, ask `consulta
 
 ## 3. Start every session on the same task
 
-Start each session, including testers and rework sessions, on the same task: `session_start` and `watchdog_session_start` both require `taskId`. `stepId` is optional and follows `taskboard_attach`'s rules. The start itself attaches the new session to that task and step. Never call `taskboard_attach` for a session you just started: a second attach is refused.
+Start each session, including testers and rework sessions, on the same task: `session_start` requires `taskId`. `stepId` is optional: a task with an unfinished procedure needs the step. The start itself attaches the new session to that task and step; there is nothing to attach afterwards.
 
 - A task accepts multiple sessions, but a procedure step rejects a second live binding (`STEP_ALREADY_STAFFED`). A task with an unfinished procedure needs a `stepId`, so each unit gets **its own step**. Choose an unstaffed open step in the current stage, or a first-stage step if the procedure has not opened. Omit `stepId` when there is no unfinished procedure.
 - Confirm success by checking the start's result and recording the returned session ID. A refused start attaches nothing: never claim attachment after a refusal or error. On `STEP_ALREADY_STAFFED`, start with another suitable open step on the same task and check again, or report the failure.

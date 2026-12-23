@@ -35,23 +35,11 @@ export const TREE_STOP = Object.freeze({
   log: Object.freeze({ failed: 'tree stop: %s %s failed (%s)', subagent: 'cancelling subagent', job: 'killing job', unknown: 'unknown' }),
 })
 
-/**
- * A plugin's Stop with a reason (`dshConnectorSessions.stop`, e.g. Watchdog's drift stop; the user,
- * 2026-11-21: "Watchdog's stop must be distinguishable"). DSH's own cancel (sessionController.cancel,
- * the Stop button) always records `{kind: 'user'}` (dsh-api-session-controller commands.ts), so the
- * turn-finished read "cancelled (user)". DSH's AgentCancelCause has a `hook` kind with a reason for a
- * plugin's own cancel (dsh-session types.ts; dsh-deepseek-account uses it), which `turn/end` records
- * with its reason on every supported SDK (dsh-agent-loop `abortedCancelCause`). `keepInbox` keeps
- * the Stop button's meaning: queued input stays for the next turn.
- */
-export const PLUGIN_STOP = Object.freeze({
-  cause: (reason) => Object.freeze({ kind: 'hook', reason }),
-  options: Object.freeze({ keepInbox: true }),
-})
-
 /** DSH's approval service (dsh-user-approval, both SDKs): the answerer waterfall and its outcomes. */
 export const APPROVAL = Object.freeze({
   waterfall: 'approval/request',
+  /** DSH's service that tells the sandbox mode a session's calls run in. */
+  sandboxPolicy: 'sandboxPolicy',
   rejectedErrorCode: 'APPROVAL_REJECTED',
   outcome: Object.freeze({ allowedOnce: 'allowed-once', rejected: 'rejected', cancelled: 'cancelled', unavailable: 'unavailable' }),
 })
@@ -65,6 +53,8 @@ export const QUESTION = Object.freeze({
   askTool: 'ask_user_question',
   planTool: 'exit_plan_mode',
   planIntent: 'plan-review',
+  /** The intent of a question that is DSH's own grant (computer use of an application or of system input). */
+  approvalIntent: 'approval',
   /** DSH's error shape for a rejection the gateway forwards to the session's card. */
   errorName: 'UserQuestionError',
   aborted: 'ASK_ABORTED',
@@ -124,6 +114,8 @@ export const ELLIPSIS = '…'
  */
 export const GRANT = Object.freeze({
   commandArgument: Object.freeze({ bash: 'command', pwsh: 'command', terminal_send: 'text' }),
+  /** DSH's shell argument that runs a call outside the sandbox. */
+  fullAccess: Object.freeze({ argument: 'sandbox_permissions', mode: 'danger-full-access' }),
   wildcard: '*',
   maxTimerMs: 2147483647,
   digest: 'sha256',
@@ -258,7 +250,6 @@ export const LOG = Object.freeze({
   toolsFailed: 'domain: a managed session\'s tool could not be applied',
   toolsRemovalFailed: 'domain: a managed session\'s tool could not be removed',
   closeFailed: 'domain: a part did not close cleanly',
-  pluginStartFailed: 'domain: a plugin\'s session start failed unexpectedly; answered operation-failed',
   /** `logger.info(highRiskAllowed, sessionId, toolName, requestId, principalKey, reason)` (permissions.js `auditHighRisk`). */
   highRiskAllowed: 'domain: high-risk call allowed by its manager: session %s, tool %s, request %s, manager %s, reason: %s',
 })

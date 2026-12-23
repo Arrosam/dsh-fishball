@@ -18,8 +18,10 @@
  * field, not the connector's (its schema refuses unknown fields), and the request still reaches only Fishball.
  * Checked host side, before anything is sent, so the model cannot talk its way past it.
  *
- * Known limit: the risk is the one Fishball names. A call Fishball labels `low` is not gated; the
- * persona's rubric decides that label (DESIGN, high-risk row).
+ * The risk is the one Fishball names, with one floor the host sets itself (the owner, 2026-12-22): a request for
+ * `danger-full-access` is high whatever it is named, and is never granted ahead (`ownerOnly`, events/answers.js
+ * `needsOwner`). Known limit: any other call named `low` is not gated, a showing DSH prompt (`prompt_answer`) included,
+ * whose arguments core never sees; the persona's rubric decides those (DESIGN, high-risk row).
  */
 import { APPROVAL, MCP } from '../../contracts/constants.js'
 import { TEXT as FACADE_TEXT } from '../bridge/constants.js'
@@ -36,7 +38,7 @@ export const HIGH_RISK = Object.freeze({
    * the top level only, refused each one as unapproved although the card was approved).
    */
   tools: Object.freeze({
-    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk, request: { sessionId: args?.sessionId, requestId: args?.approvalId }, nested: 'answer' })),
+    [MCP.tools.approvalAnswer]: Object.freeze((args) => ({ decision: args?.answer?.decision, risk: args?.answer?.risk, request: { sessionId: args?.sessionId, requestId: args?.approvalId }, nested: 'answer', offered: true })),
     [MCP.tools.promptAnswer]: Object.freeze((args) => ({ decision: args?.decision, risk: args?.risk, request: { sessionId: args?.sessionId, requestId: args?.promptId } })),
   }),
   /** The extra argument this gate reads and strips. */
@@ -75,6 +77,7 @@ export const HIGH_RISK = Object.freeze({
     [MCP.refusal.forbidden]: 'This request is not yours to answer: only the task that owns the worker may decide its work request. Nothing was sent.',
     [MCP.refusal.expired]: 'That work request is no longer open to this task (not its latest pending offer under the admitted binding). Nothing was sent.',
     [MCP.refusal.alreadySettled]: 'That work request is already answered, settled or withdrawn. Nothing was sent.',
+    ownerOnly: 'This request asks for danger-full-access, or its call cannot be read any more, so it is high risk whatever risk you name, and it cannot be granted ahead. Nothing was sent. Ask the user with your own ask_user card about this very request, then send an allow with risk "high" and userApproval {cardId, questionId}; or reject it.',
     unchecked: 'The approval could not be checked; nothing was sent. Try again.',
   }),
   /** The JSON schema of the argument, added to the gated tools' own (façade tool definitions). */
@@ -102,9 +105,11 @@ const notAccepted = (result) => result?.ok !== true && result?.message !== FACAD
  *   C06: whether the actual caller may decide this request, checked on every guarded call whether
  *   the high-risk switch is on or off; the card proof below is the extra threshold for a high-risk
  *   allow, never the permission to decide at all
+ * @param {(request: {sessionId: string, requestId: string}, caller: object | undefined) => boolean} [options.ownerOnly]
+ *   whether the request itself, not the risk the caller names, needs the owner's card
  * @returns the bridge's `guard` option
  */
-export function createHighRiskGate({ enabled, useApproval, authorize }) {
+export function createHighRiskGate({ enabled, useApproval, authorize, ownerOnly = () => false }) {
   /** `record` without the gate's own field. */
   const dropRef = ({ [HIGH_RISK.argument]: _ref, ...rest }) => rest
   /** `args` without the gate's field, at the top level and in the `nested` object. */
@@ -120,7 +125,7 @@ export function createHighRiskGate({ enabled, useApproval, authorize }) {
     argument: HIGH_RISK.argument,
     schema: HIGH_RISK.schema,
     async guard(name, args, send, caller) {
-      const { decision, risk, request, nested } = HIGH_RISK.tools[name](args)
+      const { decision, risk, request, nested, offered } = HIGH_RISK.tools[name](args)
       const sendWithout = () => send(withoutRef(args, nested))
       // C06: permission is a precondition for both tools and both kinds of decision, with the switch on or off.
       if (authorize !== undefined) {
@@ -130,6 +135,10 @@ export function createHighRiskGate({ enabled, useApproval, authorize }) {
           const code = allowed?.code ?? MCP.refusal.operationFailed
           return refusal(code, HIGH_RISK.text[code] ?? HIGH_RISK.text.unchecked)
         }
+      }
+      const runs = decision === APPROVAL.decision.allow || decision === APPROVAL.decision.grant
+      if (enabled() && offered && runs && (decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) && ownerOnly(request, caller)) {
+        return refusal(HIGH_RISK.refusal.needed, HIGH_RISK.text.ownerOnly)
       }
       if (!enabled() || decision !== APPROVAL.decision.allow || risk !== APPROVAL.risk.high) return sendWithout()
       const ref = refOf(args, nested)

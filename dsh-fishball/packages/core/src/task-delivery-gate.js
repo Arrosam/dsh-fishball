@@ -34,7 +34,9 @@ export const TASK_DELIVERY_GATE = Object.freeze({
     scheduleResolve: 'schedule/resolve-agent', inboxInserted: HOST.inboxInserted,
   }),
   source: Object.freeze({ startup: 'startup' }),
-  services: Object.freeze({ agents: 'agents' }),
+  services: Object.freeze({ agents: 'agents', schedule: 'schedule' }),
+  /** DSH's own schedule records: an active one that delivers to a Session, and the edit that makes DSH look at it again. */
+  schedule: Object.freeze({ active: 'active', target: 'session', update: 'update' }),
   reject: Object.freeze({ kind: 'reject' }),
   turnEnd: HOST.turnEnd,
   inboxTarget: Object.freeze({ turn: 'next-turn', step: 'next-step' }),
@@ -327,12 +329,39 @@ export function installTaskDeliveryGate(ctx, { admission, logger, driver }) {
     if (!admission.isTaskSession(sessionId)) return next()
     const verdict = refuseSession(sessionId)
     // Without board admission support nothing can be closing or archived through the board; the target still resolves.
+    if (verdict.ok && verdict.stopped === true) {
+      // DSH keeps a refused occurrence due, so it is delivered after the resume (`resumeSchedules`), not lost.
+      deferred.add(sessionId)
+      throw taskAdmissionError({ ...verdict, ok: false, reason: TASK_ADMISSION.reason.stopped }, 'schedule deferred')
+    }
     if (verdict.ok || verdict.reason === TASK_ADMISSION.reason.absent) return next()
     warn(TASK_ADMISSION.log.refused, sessionId, verdict.reason)
     throw taskAdmissionError(verdict, 'schedule refused')
   }, { prepend: true })
+  /** Task Sessions whose due schedules wait for their manager's resume. */
+  const deferred = new Set()
+  /**
+   * The board changed: let DSH deliver what waited for a task that is no longer stopped. DSH tries a refused occurrence
+   * again only at its next schedule change, so the due schedule is saved once more unchanged. After a restart DSH tries
+   * every due schedule itself.
+   */
+  async function resumeSchedules() {
+    for (const sessionId of [...deferred]) {
+      const verdict = refuseSession(sessionId)
+      if (verdict.ok && verdict.stopped === true) continue
+      deferred.delete(sessionId)
+      if (!verdict.ok) continue
+      const service = ctx.get?.(TASK_DELIVERY_GATE.services.schedule)
+      const S = TASK_DELIVERY_GATE.schedule
+      try {
+        const due = (await service?.catalog?.() ?? []).find(({ status, target, scheduledAt }) => status === S.active
+          && target?.kind === S.target && target.sessionId === sessionId && Date.parse(scheduledAt) <= Date.now())
+        if (due !== undefined) await service.edit({ id: due.id, action: S.update, patch: { title: due.title } }, sessionId)
+      } catch (error) { warn(TASK_ADMISSION.log.refused, sessionId, error?.code ?? error?.name) }
+    }
+  }
   return Object.freeze({
-    suspend,
+    suspend, resumeSchedules,
     restore: (agent) => {
       const verdict = refuseSession(agent.id)
       const key = typeof verdict.taskId === 'string' && Number.isSafeInteger(verdict.generation) ? identityKey(verdict) : undefined

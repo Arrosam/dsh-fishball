@@ -3,12 +3,15 @@
  * main's Default-pinned entries (projectId p_default). Descriptions and fields only; the guard and
  * wiring live in project-entries.js, and the board rules in board.js/service.js/procedure-service.js.
  */
+import { TASK_ACTION } from './constants/exchanges.js'
+import { TASK_SESSIONS_SETTING } from './config.js'
 import { TOOL } from './constants/host.js'
 import { LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
 import { PROJECT, PROJECT_DRAWN } from './constants/projects.js'
 import { INITIAL_STATUSES_BY_KIND, STATUS, TASK_KIND } from './constants/statuses.js'
 import { TASK_START_TEXT } from './constants/transitions.js'
+import { CREATE_ARGS } from './projects.js'
 
 const open = [STATUS.blocked, STATUS.awaitingReview, STATUS.done, STATUS.dropped].join(' | ')
 
@@ -27,7 +30,7 @@ export const OWN_PROJECT_TEXT = Object.freeze({
   read: `Read your Project board. A Project session sees only its own Project: its direct tasks, a read-only subtree summary, the procedures available to it and connected targets; it never sees another Project's tasks, main-only memos or unassigned sessions. Pass taskIds to read only your own direct tasks; pass project with your own Project ID or exact path (any other Project is refused project-not-owned). A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript.`,
   taskIds: 'Optional: a JSON array of task ids (t_…) that are direct tasks of your own Project; any other task is refused task-not-in-project.',
   project: 'Optional: your own Project ID (p_…) or exact path; any other Project is refused project-not-owned.',
-  add: `Add work tasks and scheduled watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching") with a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}. Work items require nonblank goal, acceptance criteria and background. Every task gets its own task session briefed with its goal, acceptance criteria, background and the owner's words, except scheduled watching tasks (no task session, no brief and no procedure); a scheduled watch creates a Host schedule and never gets an automatic task session. One invalid item refuses the whole call.`,
+  add: `Add work tasks and scheduled watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching") with a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}. Work items require nonblank goal, acceptance criteria and background. Each new task gets its own task session briefed with its goal, acceptance criteria, background and the owner's words, except scheduled watching tasks (no task session, no brief and no procedure); a scheduled watch creates a Host schedule and never gets an automatic task session. One invalid item refuses the whole call.`,
   addProject: `Optional: the Project ID or exact path for every task in this call; omit for your own Project. Any Project other than your own is refused project-not-owned.`,
   tasks: `A JSON array of 1 or more items {title, goal, criteria, background, note?, status, kind?, block?, procedure?, watch?}: title 1–${LIMITS.titleChars.max} characters, note optional. Work items require nonblank goal, criteria, background. status: ${INITIAL_STATUSES_BY_KIND[TASK_KIND.work].join(' | ')} for work, ${INITIAL_STATUSES_BY_KIND[TASK_KIND.watching].join(' | ')} for a watching item. kind: "${TASK_KIND.work}" (default) or "${TASK_KIND.watching}". A watching item requires a complete schema:2 watch {schedule:{frequency:{everyMinutes}, window:{start,end}, timeZone}, waitFor, lookIn:{sources, guidance?}, replyCriteria, stop:{whenReplyReceived?, whenTaskClosed?, notAfter?:{date}}} and takes no procedure or block. block: required with blocked, refused otherwise; same shape as ${TOOL.update}. procedure: a procedure ID available to your Project, or a temporary {name, stages}. The host records the owner's own words from this turn by itself.`,
   update: `Update one direct task of your own Project, or move it out to another active Project (send only id, project_id and optionally expectedVersion). Foreign tasks are refused task-not-in-project before any change. Marking a task done or dropped closes it and stops/releases/detaches its attached sessions. A scheduled watching task's title, note, or complete schema:2 watch may be edited here: the Host schedule prompt/title (and timing only when cadence/window/timezone/stop date changes) is updated with the pinned revision first, and a failed Host edit leaves the committed board definition unchanged. A v2 watch payload on a legacy watching card is an explicit conversion. Status rules are enforced by the host: in_progress is host-driven; blocked needs a hook; awaiting_review needs a review; done/dropped are manager moves under the board rules. A move changes only project_id (the task session, brief, generation and bindings stay unchanged); the destination must be active/not deleting/unarchived (archived -> project-archived; legacy/starting/start-failed -> project-session-unavailable). You cannot approve a pending review or reopen a closed task; those stay owner routes.`,
@@ -42,7 +45,7 @@ export const OWN_PROJECT_TEXT = Object.freeze({
   watch: `On taskboard_add (kind watching): required complete schema:2 Watch {schema:2, schedule:{frequency:{everyMinutes}, window:{start,end}, timeZone}, waitFor, lookIn:{sources, guidance?}, replyCriteria, stop:{whenReplyReceived?, whenTaskClosed?, notAfter?:{date}}}. On a scheduled watching task taskboard_update: the same complete schema:2 definition to replace instruction/cadence/sources/stop. On a legacy watching card a schema:2 watch is an explicit conversion. A legacy arm {hookId, taskId?} is never accepted as a scheduled Watch and only a legacy bound task session may re-arm one.`,
   review: 'Required with status awaiting_review: {whatToReview, howToVerify}. Say what the owner is accepting and the steps or evidence to verify it.',
   block: 'Required with status blocked: {reason, hook}. Give exactly one hook: {kind: "time", at: future timestamp}, {kind: "dependency", taskId: unfinished task}, or {kind: "userFeedback", question: {question, header?, options?: [{label, description?}], multi_select?}}. A resolved hook unlocks the task without changing its status.',
-  attach: `Attach a managed session to a direct task of your own Project. ${TASK_START_TEXT.rule} The host verifies the session is one you manage on that DSH; a foreign/missing task or worker is refused before any connector call. Attaching never changes status by itself; follow the task status rules and stepId rules. Foreign tasks are refused task-not-in-project.`,
+  attach: `Hand an existing managed session over to a direct task of your own Project (recovery or transfer; normal staffing is the task session's). ${TASK_START_TEXT.rule} The host verifies the session is one you manage on that DSH; a foreign/missing task or worker is refused before any connector call. Attaching never changes status by itself; follow the task status rules and stepId rules. Foreign tasks are refused task-not-in-project.`,
   sessionId: 'The managed session id on that DSH (as the board shows it).',
   target: 'Optional: the DSH target id or name; may be omitted when exactly one DSH is connected.',
   taskId: 'The task id (t_…) of a direct task of your own Project.',
@@ -58,6 +61,12 @@ export const OWN_PROJECT_TEXT = Object.freeze({
   stepAction: 'done | skip | redo | block | revise.',
   stepReview: 'Optional with done: {whatToReview, howToVerify}. Required for a review step; on the last step, the task review.',
   stepNote: `Optional with redo: why the step is redone, up to ${PROCEDURE.noteChars.max} characters.`,
+  taskTool: `Manage one open direct task of your own Project through its task session, the engineering lead of that task: it plans the implementation and starts, briefs, checks and releases the work sessions; you never do that for it. action "start" {taskId}: give the task its own task session, briefed from its card (do this before any engineering work; it changes nothing when the task already has one, and retries a failed start). "message" {taskId, text}: send it business clarifications, or ask for its plan, risks, a progress report or a reassessment; it sees your words as yours, not the owner's. "answer" {taskId, requestId, text}: answer a request it sent you, only within what the owner already decided. "escalate" {taskId, requestId, reason, ownerQuestion}: only the owner can decide it: the task is blocked on that one owner question and receives the owner's answer directly. "stop" {taskId}: emergency stop of its task session and every attached work session; bindings and open requests are kept. While the owner's own Stop of the task stands, message, answer, resume and ${TOOL.append} are refused TASK_STOPPED_BY_OWNER and nothing is queued; send them after the owner continues it. "resume" {taskId, text?}: lift your stop. To end a task use ${TOOL.update} (done or dropped). A foreign task is refused task-not-in-project; a task without a task session TASK_SESSION_UNAVAILABLE.`,
+  taskAction: Object.values(TASK_ACTION).join(' | ') + '.',
+  taskText: 'Required with message and answer, optional with resume: your exact words to the task session.',
+  requestId: 'Required with answer and escalate: the id (ex_…) of the open request.',
+  escalateReason: 'Required with escalate: why the task waits for the owner.',
+  ownerQuestion: 'Required with escalate: one owner question {question, header?, options?: [{label, description?}], multi_select?}. Give the background, the effect of each option and your recommendation.',
   detach: 'Detach one session from one direct task of your own Project (bindingId from taskboard_read). It never stops, releases or restarts the session and never changes task status. Foreign tasks are refused task-not-in-project.',
   bindingId: 'The binding id (b_…) from taskboard_read.',
   project_id: 'Move only: the destination active Project ID (p_…) that is not archived; it may be Default Project. Not a path.',
@@ -72,41 +81,34 @@ export const SET_ICON_TEXT = Object.freeze({
   }),
 })
 
-/** Default-off copy for the own-Project tools whose old wording promised an automatic task session. */
+/** The own-Project tools' copy while automatic task sessions are switched off. */
 const TASK_SESSIONS_OFF_TEXT = Object.freeze({
-  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching") with a complete schema:2 watch. Work items require nonblank goal, acceptance criteria and background. Automatic task sessions are off (the board's taskSessions setting): a new task is a board card only and gets no task session of its own (a task that already has a bound Session keeps it); a scheduled watch never gets an automatic task session. One invalid item refuses the whole call.`,
-  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; automatic task sessions are off, so a new task has no task session to receive them (a task that already has a bound task session still receives them there). A foreign task is refused task-not-in-project. Memos stay main-only.`,
+  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). Omit project or set it to your own Project; any other Project is refused project-not-owned. First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} for a watching task (kind "watching") with a complete schema:2 watch. Work items require nonblank goal, acceptance criteria and background. A new task is a board card without a task session; start one with ${TOOL.task} when its engineering work should begin. A scheduled watch never gets an automatic task session. One invalid item refuses the whole call.`,
+  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; a task session receives them there at once, and one started later is briefed from the card. A foreign task is refused task-not-in-project. Memos stay main-only.`,
   watch: `Required on taskboard_add for a watching task: a complete schema:2 Watch {schema:2, schedule:{frequency:{everyMinutes}, window:{start,end}, timeZone}, waitFor, lookIn:{sources, guidance?}, replyCriteria, stop}. It creates a Host schedule and never gets an automatic task session. On a scheduled watching task taskboard_update edits title/note/watch; on a legacy watching card a schema:2 watch is an explicit conversion. A legacy arm {hookId, taskId?} is only for a task that already has a bound task session and cannot be used on a new card.`,
 })
 
-/** The own-Project tool copy for the current taskSessions switch (enabled keeps the split wording). */
-export function ownProjectText(taskSessions = false) {
+/** The own-Project tool copy for the current taskSessions switch. */
+export function ownProjectText(taskSessions = TASK_SESSIONS_SETTING.defaultValue) {
   return taskSessions === true ? OWN_PROJECT_TEXT : Object.freeze({ ...OWN_PROJECT_TEXT, ...TASK_SESSIONS_OFF_TEXT })
 }
 
-/**
- * A Project session's taskboard_project (owner, 2026-12-21): create only, under its own Project or Default Project,
- * through main's create path (reserved Session id, one immutable brief, the call id replays). Every other action stays
- * the owner's or main's (project-not-allowed).
- */
-export const PROJECT_CREATE_TOOL = Object.freeze({
-  description: `Create a child Project ${PROJECT.childRule}; first check with ${TOOL.read} that no child fits. Never create one main was asked to create: you cannot see it, and it most likely exists. action "create" {name, parent_project_id, icon?, goal, criteria, background}. parent_project_id is required; any parent but these two is refused project-not-owned and a missing one invalid-input. The brief (goal, criteria, background) must be complete; a refused call creates nothing. The new Project gets its own Project session briefed once, and repeating the same call creates no second Project or session. ${PROJECT.newRule} Move with ${TOOL.update} {id, project_id}. New work for a child that already exists: add the task here, then move it there. Start, rename, archive, unarchive and delete are not available here (project-not-allowed).`,
-  fields: Object.freeze({
-    action: 'create (the only action here).',
-    name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/" and no invisible or text-direction characters, unique among its siblings.`,
-    parent_project_id: `Required: your own Project ID (p_…); ${PROJECT.defaultId} only if the owner asks for it in this chat.`,
-    icon: `Optional: one of the built-in Project icons (${PROJECT.icons.join(', ')}); default ${PROJECT.defaultIcon}.`,
-    goal: 'Required: what the new Project is for.',
-    criteria: 'Required: checkable acceptance criteria.',
-    background: 'Required: relevant context for the new Project manager.',
-  }),
-})
+const NOT_HERE = 'Not available here.'
 
-/** Refusal-only tools a Project session may call (never mounted on main): they answer project-not-allowed. */
+/**
+ * Refusal-only tools a Project session may call (never mounted on main): they answer project-not-allowed.
+ * taskboard_project is one since the owner's decision of 2026-12-23: only main creates Projects. It stays visible, with
+ * the arguments it used to take, so that a session that tries reads why and what to do instead of a missing tool.
+ */
 export const PROJECT_REFUSED_TOOLS = Object.freeze([
+  Object.freeze({
+    name: TOOL.project,
+    description: `Not available in a Project session. ${PROJECT.createHint}`,
+    fields: Object.freeze(Object.fromEntries(CREATE_ARGS.map((name) => [name, NOT_HERE]))),
+  }),
   Object.freeze({
     name: TOOL.writeWatchHook,
     description: 'Not available in a Project session (project-not-allowed): a task that already has a bound task session arms its own watch through it (taskboard_watch_own); the Project session does not write watch hooks.',
-    fields: Object.freeze({ instruction: 'Not available here.', taskId: 'Not available here.', sourceTaskId: 'Not available here.' }),
+    fields: Object.freeze({ instruction: NOT_HERE, taskId: NOT_HERE, sourceTaskId: NOT_HERE }),
   }),
 ])

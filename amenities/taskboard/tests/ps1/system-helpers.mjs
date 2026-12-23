@@ -2,7 +2,8 @@
 // and the stored/view Project readers. Harness helpers only; expectations stay in the row files.
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
-import { PROJECT, WAIT } from '../system/constants.mjs'
+import { FIXTURE, PROJECT, WAIT } from '../system/constants.mjs'
+import { projectRecord } from '../tb2a/world.mjs'
 
 export const BRIEF = Object.freeze({ goal: 'fbtest PS1 project goal', criteria: 'fbtest PS1 project criteria', background: 'fbtest PS1 project background' })
 export const createBody = (name, extra = {}) => ({ action: 'create', name, ...BRIEF, ...extra })
@@ -21,6 +22,35 @@ export const setPs1 = (tb, spec) => tb.call('corePs1Script', spec)
 export async function createSettledProject(tb, name, parent) {
   await setPs1(tb, { ensure: [{ admitted: true, briefAdmitted: true }] })
   return tb.createProject(name, parent)
+}
+/** Puts these Projects past their first turn: one archived before that is a failed start afterwards (ps1-worker-archived-first-turn). */
+export async function firstTurnsDone(tb, projects) {
+  const ids = projects.map((project) => project.id)
+  await tb.quiet() // no write of the board may be under way: the seed goes past its queue
+  await tb.call('boardFirstTurnsDone', { ids })
+  assert.ok((await storedProjects(tb)).every((project) => !ids.includes(project.id) || project.firstTurn === undefined), 'precondition: past their first turn')
+}
+/** The handoff states in which a Project session is bound: a failed start in one of them still has its session. */
+export const BOUND_STATES = Object.freeze([PROJECT.handoff.bound, PROJECT.handoff.queued, PROJECT.handoff.admitted])
+/** A stored root Project whose start is recorded failed at the handoff `state` (never retried by itself). */
+export async function seedFailedStart(tb, state) {
+  const name = FIXTURE.name('failed start ' + state)
+  const seeded = projectRecord({ id: 'p_fbtest_failed_' + name.replace(/[^a-z0-9]/gi, '_').toLowerCase(), name, status: PROJECT.status.startFailed })
+  const project = { ...seeded, projectHandoff: { ...seeded.projectHandoff, state } }
+  await tb.call('boardSeedProject', { project })
+  await tb.quiet()
+  assert.deepEqual(await storedProject(tb, project.id), project, 'precondition: the seeded failed start is left alone')
+  return project
+}
+/** The explicit starts of an existing Project; each answers the refusal or result body. */
+export const EXPLICIT_STARTS = Object.freeze([
+  { by: 'the owner\'s Retry start', id: 'retry', start: async (tb, projectId) => (await startRoute(tb, { projectId })).json },
+  { by: 'the manager\'s start', id: 'manager', start: (tb, id) => tb.project({ action: PROJECT.action.start, id }) },
+])
+/** The board and the core archive/unarchive calls: what a refused archive, unarchive or delete must not change. */
+export async function archiveFacts(tb) {
+  const { archive, unarchive } = await ps1Calls(tb)
+  return { board: await tb.storedBoard(), archive: archive.length, unarchive: unarchive.length }
 }
 export async function resetPs1(tb) {
   await tb.call('corePs1Script', { ensure: [], archive: [], unarchive: [], standing: {} })

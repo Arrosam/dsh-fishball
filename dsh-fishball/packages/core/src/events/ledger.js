@@ -106,7 +106,8 @@ export function createLedger(table, now) {
       if (table.get(key) !== undefined || creating.has(key)) return false
       creating.add(key)
       try {
-        await table.put(key, { key, sequence: ++sequence, acked: false, ...fields })
+        // `receivedAt`: core's own clock, since the event's `at` is the remote DSH's (answers.js `handedOverSince`).
+        await table.put(key, { key, sequence: ++sequence, acked: false, receivedAt: now(), ...fields })
       } finally { creating.delete(key) }
       return true
     },

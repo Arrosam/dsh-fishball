@@ -64,7 +64,7 @@ export const RP_CHECK = freezeData({
    * deleted on 2026-12-05; core now bundles them); fishball-board, once the only one listed here, was
    * deleted (the user, 2026-11-30).
    */
-  featurePlugins: ['fishball-heartbeat', 'fishball-taskboard', 'fishball-consultant'],
+  featurePlugins: ['fishball-heartbeat', 'fishball-taskboard'],
   dependencyFields: ['dependencies', 'peerDependencies', 'optionalDependencies', 'bundleDependencies', 'bundledDependencies'],
   manifest: 'package.json',
   noteKeyOwner: 'meow-memory',

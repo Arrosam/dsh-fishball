@@ -67,4 +67,5 @@ the instance's (the owner, 2026-12-06).
 - Access tokens: a pencil beside each label opens an inline editor that saves the trimmed label at once (the owner,
   2026-12-10). A label change is not a revocation and never changes the sidebar Display name.
 - Pages: plugin page (`plugins.bundle.config`) and a DSH Settings section "Fishball connector", same content: Access
-  tokens, Sidebar, Watchdog, Tool overrides, Advanced (approval page, safety limits, adapter), About.
+  tokens, Sidebar, Advanced (approval page, safety limits, adapter), About. (The Watchdog and Tool overrides tabs
+  were removed by the owner, 2026-12-22.)

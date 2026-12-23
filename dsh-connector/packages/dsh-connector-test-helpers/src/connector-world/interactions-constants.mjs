@@ -110,23 +110,6 @@ export const IX = Object.freeze({
   }),
   /** The fixture bundle (package name = row id) and its folder beside this file. */
   fixtureRow: Object.freeze({ name: 'fbix-tools', dir: 'fixture-bundle' }),
-  /** The scripted delegate of delegate-cases.mjs (extension.mjs `delegateScript`). */
-  delegate: Object.freeze({
-    service: 'dshConnectorSessions', name: 'fbix-delegate', throws: 'fbix-delegate-throws',
-    /** The offer's delegate outcome words and the invalid-answer reason (the user, 2026-11-21). */
-    outcome: Object.freeze({ passed: 'passed', failed: 'failed' }), invalidVerdict: 'invalid-verdict',
-  }),
-  /** extension.mjs serviceStart: dshConnectorSessions.start with a scripted afterManaged (start-cases.mjs). */
-  start: Object.freeze({
-    mode: Object.freeze({ none: 'none', record: 'record', throws: 'throws', rejects: 'rejects' }),
-    thrown: 'fbix-after-managed-throws',
-    holdMs: 400,
-    /** A failure is "logged": a warn or error line, not DSH's own client-module warning every boot of this harness writes. */
-    logTypes: Object.freeze(['warn', 'error']),
-    bootNoiseLogger: 'client-module-registry',
-    /** dshConnectorSessions' session_start members (host-services/sessions.d.ts; startOutput / startDescription: ARCH §4.5). */
-    member: Object.freeze({ input: 'startInput', output: 'startOutput', description: 'startDescription' }),
-  }),
   /** DSH approval outcomes (dsh-user-approval). */
   outcome: Object.freeze({ allowed: 'allowed-once', rejected: 'rejected', cancelled: 'cancelled', unavailable: 'unavailable', notAsked: 'not-asked' }),
   policy: Object.freeze({ ask: 'ask', never: 'never' }),
@@ -245,12 +228,10 @@ export const LIFECYCLE = Object.freeze({
   deadlineMs: 4000,
   /** How long the R4 "finishes with the ask unawaited" program waits before it ends. */
   unawaitedMs: 3000,
-  /** The scripted delegate's verdict that leaves a request to the manager (R8). */
-  delegatePass: 'pass',
   noRunCode: 'run_code is not offered on this SDK (harness: DSH 0.2.2 ignores DSH_TOOLS_MODE)',
   id: Object.freeze({
     escalate: 'LIF-R2', silence: 'LIF-R7', ended: 'LIF-R6',
-    callEnded: 'LIF-R4', userEnds: 'LIF-R5', delegate: 'LIF-R8',
+    callEnded: 'LIF-R4', userEnds: 'LIF-R5',
   }),
 })
 

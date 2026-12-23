@@ -13,7 +13,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { frozenObjects } from 'dsh-test-support/frozen'
 import { RUNTIME_ENV } from '../dsh/fake-llm-constants.mjs'
 import { IX } from './interactions-constants.mjs'
 
@@ -37,7 +36,7 @@ export function overlayRows() {
 }
 
 /** The worker ops this suite adds; `deps` are the worker's own helpers (wire/worker.mjs). */
-export async function ops({ ctx, model, agentOf, eventSummary, errorInfo, plain, createUserMessage, until, budget }) {
+export async function ops({ ctx, model, agentOf, eventSummary, plain, createUserMessage, until, budget }) {
   const { setSandboxMode } = await hostPkg(IX.dsh.sandboxPolicyPackage)
   // The bundle's state (fixture-bundle/index.js keeps it on globalThis: DSH loads it through another URL).
   const store = (globalThis.__fbixFixtures ??= { calls: [], registerErrors: [], stock: [], cards: [], stockMode: IX.stock.hold })
@@ -45,10 +44,6 @@ export async function ops({ ctx, model, agentOf, eventSummary, errorInfo, plain,
   const live = (sessionId) => { const a = ctx.agents.get(sessionId); if (!a) throw new Error('no live agent for ' + sessionId); return a }
 
   const stockView = (s) => ({ ...s, closed: Boolean(s.signal?.aborted) })
-  const sessionsMember = (member) => {
-    const s = ctx.get(IX.delegate.service)[member]
-    return { schema: plain(s), frozen: Object.isFrozen(s), deepFrozen: frozenObjects.unfrozen(s, IX.delegate.service).length === 0, type: typeof s }
-  }
   const openCard = (sessionId) => [...store.cards].reverse().find((c) => c.sessionId === sessionId && c.state === IX.card.open)
   const resultsOf = (sessionId) => live(sessionId).session.snapshotEvents().filter((e) => e.type === IX.dsh.toolResult).map((e) => {
     const m = e.data?.message ?? {}
@@ -56,71 +51,7 @@ export async function ops({ ctx, model, agentOf, eventSummary, errorInfo, plain,
     return { callId: m.toolCallId ?? m.callId ?? null, isError: Boolean(m.isError), text }
   })
 
-  /** A scripted dshConnectorSessions delegate (delegate-cases.mjs): verdicts by session id, every request seen. */
-  const delegate = (store.delegate ??= { verdicts: new Map(), seen: [], dispose: undefined })
-
   return {
-    /** Registers the scripted delegate `name` (once); `verdict` for `sessionId` (null: stop claiming it; IX.delegate.throws or {throwCode}: it throws). */
-    delegateScript({ name, sessionId, verdict }) {
-      if (delegate.dispose === undefined) {
-        delegate.dispose = ctx.get(IX.delegate.service).delegates.register({
-          name,
-          claims: (id) => delegate.verdicts.has(id),
-          async decide(request) {
-            delegate.seen.push(JSON.parse(JSON.stringify(request)))
-            const v = delegate.verdicts.get(request.sessionId)
-            if (v === IX.delegate.throws) throw new Error(IX.delegate.throws)
-            // {throwCode}: the delegate throws an error carrying that `code` (DLG-03's failed rows).
-            if (typeof v?.throwCode === 'string') throw Object.assign(new Error(IX.delegate.throws), { code: v.throwCode })
-            return v
-          },
-        })
-      }
-      if (verdict === null) delegate.verdicts.delete(sessionId)
-      else delegate.verdicts.set(sessionId, verdict)
-      return true
-    },
-    delegateSeen: () => delegate.seen,
-    /**
-     * dshConnectorSessions.start (start-cases.mjs) for `principalKey` with `args`. `after`: 'none' passes
-     * no afterManaged; 'record' a recording one; 'throws' / 'rejects' one that records, then throws
-     * synchronously / rejects with IX.start.thrown. The recording one waits IX.start.holdMs before it
-     * returns, so a first message sent beside it (not after it) would show in the second snapshot.
-     * Answers the start's result (or how it threw) and every afterManaged call with what it saw.
-     */
-    async serviceStart({ principalKey, args, after = IX.start.mode.record }) {
-      const service = ctx.get(IX.delegate.service)
-      const calls = []
-      const snapshot = (sessionId) => {
-        const agent = ctx.agents.get(sessionId)
-        const events = agent ? agent.session.snapshotEvents() : []
-        return {
-          manager: service.managerOf(sessionId) ?? null,
-          status: agent?.status ?? null,
-          userMessages: events.filter((e) => e.type === IX.dsh.userMessage).length,
-          requests: model.requests.filter((r) => r.sessionId === sessionId).length,
-        }
-      }
-      const afterManaged = async (sessionId, managed) => {
-        const call = { sessionId, managed, at: snapshot(sessionId) }
-        calls.push(call)
-        if (after === IX.start.mode.throws) throw new Error(IX.start.thrown)
-        await new Promise((resolve) => setTimeout(resolve, IX.start.holdMs))
-        call.later = snapshot(sessionId)
-        if (after === IX.start.mode.rejects) throw new Error(IX.start.thrown)
-      }
-      // 'throws' must throw synchronously, not as a rejected promise.
-      const throwsNow = (sessionId, managed) => { calls.push({ sessionId, managed, at: snapshot(sessionId) }); throw new Error(IX.start.thrown) }
-      const input = { principalKey, args, ...(after === IX.start.mode.none ? {} : { afterManaged: after === IX.start.mode.throws ? throwsNow : afterManaged }) }
-      try {
-        return { value: plain(await service.start(input)), calls }
-      } catch (e) {
-        return { threw: errorInfo(e), calls }
-      }
-    },
-    /** dshConnectorSessions[member] (startInput, startOutput, startDescription) as JSON, and whether it (and its nested objects) is frozen. */
-    sessionsMember: ({ member }) => sessionsMember(member),
-    startInput: () => sessionsMember(IX.start.member.input),
     registerErrors: () => store.registerErrors,
     /** A session in a fresh folder on `preset` (no turn). */
     async createIn({ name, preset }) {

@@ -6,7 +6,8 @@
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { NOTICES, observeProducers, ownedRegistration, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
-import { wakeRefusal } from './store.js'
+import { messageIdOf } from './queue.js'
+import { WAKE_STORE, wakeRefusal } from './store.js'
 
 /**
  * The board's queue capability (createBoardQueue), an additive `fishballInstance` member (apiVersion 2)
@@ -87,6 +88,8 @@ export const createProjectTurns = (warn) => createTurns(warn, 'projectId')
  *   (`wakeInputOf`), so an input naming a target or delivery identity of its own is `wake-invalid`; the queue write is
  *   Q03's one task entry (recipients.js `enqueueForTask`, passed in as `enqueueForTask`): addressed by the board's
  *   committed binding and stamped with the task's delivery identity, all or none, never main's lane.
+ * `boardChanged()` is called on each change of the board's view: a work event whose lane was not addressable (its Project
+ * had no Session yet) is then tried again, without waiting for another event.
  * `opened(isLive)` (W03) is told of each authenticated `open()` call, with that caller's liveness: the board is then
  * starting and will register its task port, so work events wait for it instead of going to main
  * (wake-queue/recipients.js `ownerOfWork`).
@@ -97,7 +100,7 @@ export const createProjectTurns = (warn) => createTurns(warn, 'projectId')
  *   own lane (`taskTurns`, createTaskTurns), while the registering board context lives; returns the unsubscribe. The
  *   board's follow-ups and Stop for one task come only from that task's own turn ends, never another Session's.
  */
-export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, taskRecoverable = () => false, opened = () => {}, enqueueForProject, withdrawProjectTask, projectTurns }) {
+export function createBoardQueue({ ctx, driver, queue, migration, journal, imported, warn, enqueueForTask, taskTurns, taskRecoverable = () => false, opened = () => {}, boardChanged = () => {}, enqueueForProject, withdrawProjectTask, projectTurns }) {
   observeProducers(ctx)
   const board = (record) => record.origin === WAKE_ORIGIN.board
   const pendingOwned = (dedupeKey) => queue.pending().some((record) => board(record) && record.key === dedupeKey)
@@ -122,12 +125,20 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => currentView()?.isCurrent(record) === true,
     present: (record, siblings) => currentView()?.present(record, siblings),
-    settle(record, outcome) {
+    settle(record, outcome, _reason, failed) {
       const view = currentView()
       if (!view) throw wakeRefusal(WAKE_REFUSAL.unavailable)
-      return view.settle(record, outcome)
+      return view.settle(record, outcome, failed)
     },
   })
+  /**
+   * The board hears of a withdrawal as of any other outcome: a notice withdrawn for a close that is then refused is owed again.
+   * Settled through the queue, so an outcome the board could not take (a stop came between, its write failed) is replayed.
+   */
+  async function withdraw(obsolete) {
+    const seqs = obsolete.map(({ seq }) => seq)
+    await queue.settle(messageIdOf(seqs), WAKE_STORE.outcome.discarded, seqs)
+  }
   function changed(next) {
     const previous = registration
     registration = next
@@ -135,11 +146,14 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
     const view = next?.view
     const attached = view && view !== previous?.view
     driver.recheck()
+    boardChanged()
     if (!view || registration !== next || !next.isLive()) return
     if (attached && queue.unapplied().some(({ members }) => members.some(board))) void queue.replayOutcomes().catch(warn)
     // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
     const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
-    if (obsolete.length && registration === next && next.isLive()) void queue.discard(obsolete).catch(warn)
+    if (obsolete.length && registration === next && next.isLive()) void withdraw(obsolete).catch(warn)
+    // A fact already handed over may wait in an idle Session's inbox, behind other input whose turn failed.
+    for (const target of queue.targets?.() ?? []) void Promise.resolve(driver.withdrawIdle?.(target, (record) => board(record) && view.isObsolete(record))).catch(warn)
   }
   const service = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,

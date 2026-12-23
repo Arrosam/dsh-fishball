@@ -199,7 +199,21 @@ test('W03-R2-DT-01 routing decision table: null source, unbound worker, bound to
   }
 })
 
-test('W03-R2-ST-01 (updated: board liveness, lead decision 2026-12-18) no board at all -> a worker\'s event is main\'s; a live board that opened its queue but holds no port -> enqueued nowhere (a null-source event still reaches main); a held port without workOwner (an older board) -> main, the waiting event included; the full port -> a new worker event routed to A only, and the earlier ones are never re-routed', OPTIONS, async () => {
+test('W03-R2-ST-01a no board ever registered in this process: a worker\'s event is main\'s, delivered', OPTIONS, async (t) => {
+  const h = await boot()
+  t.after(() => h.stop())
+  const fake = await fakeTarget('fbtest-w03-route-alone')
+  t.after(() => fake.stop().catch(() => {}))
+  const main = (await h.call('ensure')).id
+  await h.call('w03WatchStart')
+  await connect(h, fake)
+  const event = offerEvent(fake, E.permission, { worker: workerId('alone'), approvalId: requestId('alone') })
+  fake.enqueue(event)
+  await admittedAll(h, main, [event.eventId], 'no board')
+  for (const r of await recordsOf(h, event.eventId)) assert.equal(r.target.kind, 'main')
+})
+
+test('W03-R2-ST-01b (updated, AUD-P1-06) a board port withdrawn after it was registered in this process -> a worker\'s event is enqueued nowhere until a port is back, whether or not the board opened its queue (a null-source event still reaches main); a held port without workOwner (an older board) -> main, the waiting events included; the full port -> a new worker event routed to A only, and the earlier ones are never re-routed', OPTIONS, async () => {
   const x = W.fakes.x
   const worker = await bound(TASK.A, W.x, 'deferred')
   const event = (label) => offerEvent(x, E.permission, { worker, approvalId: requestId(label) })
@@ -211,14 +225,15 @@ test('W03-R2-ST-01 (updated: board liveness, lead decision 2026-12-18) no board 
   try {
     assert.equal(await W.h.call('w03PortWithdraw'), true)
     x.enqueue(noBoard)
-    await toMain(noBoard.eventId, 'no board at all: the bound worker\'s event stays main\'s')
+    await sleep(HARNESS.budget.settleMs)
+    assert.deepEqual(await recordsOf(W.h, noBoard.eventId), [], 'the port withdrawn: the worker\'s event waits')
     assert.deepEqual(await W.h.call('w03BoardOpen'), { ok: true }, 'harness: the board opens its queue capability')
     x.enqueue(deferred, plain)
     await toMain(plain.eventId, 'control: a null-source event while the board has no port')
     await sleep(HARNESS.budget.settleMs)
-    assert.deepEqual(await recordsOf(W.h, deferred.eventId), [], 'a live board without a port: the worker\'s event is enqueued nowhere')
+    for (const e of [noBoard, deferred]) assert.deepEqual(await recordsOf(W.h, e.eventId), [], 'a live board without a port: the worker\'s event is enqueued nowhere')
     assert.deepEqual(await W.h.call('w03PortRegister', { kind: WW.port.noOwner }), { ok: true })
-    await toMain(deferred.eventId, 'a port without workOwner: the waiting event goes to main')
+    for (const e of [noBoard, deferred]) await toMain(e.eventId, 'a port without workOwner: the waiting event goes to main')
     x.enqueue(older)
     await toMain(older.eventId, 'a port without workOwner: a new worker event goes to main')
   } finally {

@@ -1,10 +1,10 @@
 // Generated from dsh-connector/packages/dsh-connector/client.amenities.js; run node scripts/client-stamps.mjs.
 /**
- * The settings cards of the connector's bundled members, dsh-connector-adapter and dsh-connector-watchdog,
- * which have no browser code of their own (docs/design/settings-redesign: Connector → Watchdog and Advanced →
- * Adapter). One set of cards, drawn with the settings kit, serves both places: the connector's own settings page
- * (client.js asks `memberCards` for them) and each member's Plugins Configure page (`plugins.row.config`,
- * registered here). dsh-agent-connector's client starts this part; the root bundle ships a generated copy under
+ * The settings card of the connector's bundled member, dsh-connector-adapter, which has no browser code of
+ * its own (docs/design/settings-redesign: Advanced → Adapter). One card, drawn with the settings kit, serves
+ * both places: the connector's own settings page (client.js asks `memberCards` for it) and the member's
+ * Plugins Configure page (`plugins.row.config`, registered here). dsh-connector-watchdog and its cards were
+ * removed (the owner, PS1-ADVISOR, 2026-12-22). dsh-agent-connector's client starts this part; the root bundle ships a generated copy under
  * its own loader id (scripts/client-stamps.mjs).
  */
 globalThis.__ModuleLoader__?.load({
@@ -15,7 +15,7 @@ globalThis.__ModuleLoader__?.load({
     const h = React.createElement
     const PART = Object.freeze({
       inject: Object.freeze(['slots', 'locale', 'configForms']),
-      row: Object.freeze({ adapter: 'dsh-connector-adapter', watchdog: 'dsh-connector-watchdog' }),
+      row: Object.freeze({ adapter: 'dsh-connector-adapter' }),
       rowKeySeparator: '#',
       // No plugins.bundle.config entry: that key is the host bundle's own page.
       slot: 'plugins.row.config',
@@ -27,25 +27,10 @@ globalThis.__ModuleLoader__?.load({
     })
     const OP = Object.freeze({ set: 'set', unset: 'unset' })
     const FORM = Object.freeze({ loading: 'loading', unavailable: 'unavailable' })
-    /** The design's empty choice of a model with no default (mockup.js sel(['—', …])). */
-    const NO_MODEL = '—'
     /**
-     * The members' settings as their rows serve them (amenities/watchdog src/config.js LIMITS and SUPERVISE_SETTING;
-     * dsh-connector-adapter index.js Config and src/constants.js SERVER_NAME_PATTERN). A browser file cannot import
-     * them: keep in step with those.
+     * The member's settings as its row serves them (dsh-connector-adapter index.js Config and src/constants.js
+     * SERVER_NAME_PATTERN). A browser file cannot import them: keep in step with those.
      */
-    const WATCHDOG = Object.freeze({
-      model: 'model', superviseAll: 'superviseAllStarts',
-      /** Supervise new sessions is on unless saved off (its default, src/config.js SUPERVISE_SETTING). */
-      superviseAllDefault: true,
-      limits: Object.freeze([
-        Object.freeze({ field: 'minCheckIntervalSeconds', k: 'cn.wd.patrol', min: 60, max: 86400, defaultValue: 1740, unit: 's' }),
-        Object.freeze({ field: 'checkTimeoutSeconds', k: 'cn.wd.judgeTime', min: 30, max: 900, defaultValue: 120, unit: 's' }),
-        Object.freeze({ field: 'readMaxMessages', k: 'cn.wd.msgs', min: 1, max: 100, defaultValue: 8 }),
-        Object.freeze({ field: 'readMaxBytes', k: 'cn.wd.bytes', min: 1024, max: 1048576, defaultValue: 8192 }),
-        Object.freeze({ field: 'judgeReasonMaxChars', k: 'cn.wd.reasonChars', min: 100, max: 1500, defaultValue: 1000 }),
-      ]),
-    })
     const ADAPTER = Object.freeze({
       metadataUrl: 'clientMetadataUrl', servers: 'servers',
       item: Object.freeze({ name: 'serverName', url: 'url' }),
@@ -59,7 +44,6 @@ globalThis.__ModuleLoader__?.load({
       invalid: 'Not a valid value.',
       saveFailed: 'The deployment did not accept these values; they were left for you to correct.',
       'summary.dsh-connector-adapter': 'Signs this DSH in to other DSHs\' connectors.',
-      'summary.dsh-connector-watchdog': 'Supervises managed sessions for their managers.',
     }
     const zh = {
       'field.servers.serverName': '服务器名称',
@@ -68,14 +52,8 @@ globalThis.__ModuleLoader__?.load({
       invalid: '不是有效的值。',
       saveFailed: '本部署没有接受这些值，已保留供你修改。',
       'summary.dsh-connector-adapter': '让此 DSH 登录其他 DSH 的 connector。',
-      'summary.dsh-connector-watchdog': '为管理者监督其管理的会话。',
     }
 
-    const isObject = (node) => node !== null && typeof node === 'object'
-    /** A complete saved model, or undefined (an incomplete one reads as unset, as the member does). */
-    const storedModel = (value) => (isObject(value) && typeof value.provider === 'string' && value.provider !== '' && typeof value.model === 'string' && value.model !== ''
-      ? { provider: value.provider, model: value.model, ...(typeof value.reasoningEffort === 'string' && value.reasoningEffort !== '' ? { reasoningEffort: value.reasoningEffort } : {}) }
-      : undefined)
     /** One op for a field: '' or undefined clears it (the member's default comes back). */
     const op = (field, value) => (value === '' || value === undefined ? { op: OP.unset, path: [field] } : { op: OP.set, path: [field], value })
 
@@ -93,50 +71,13 @@ globalThis.__ModuleLoader__?.load({
     }
 
     /**
-     * The cards, bound to one kit and one dictionary namespace (registered here, under `locale`): Watchdog
-     * (judge model, supervise new sessions; its limits) and Adapter (client metadata URL and the
-     * connectors to sign in to). Each card is one staged card; Save writes its fields in one mutate.
+     * The card, bound to one kit and one dictionary namespace (registered here, under `locale`): Adapter
+     * (client metadata URL and the connectors to sign in to). It is one staged card; Save writes its
+     * fields in one mutate.
      */
     function memberCards(ctx, kit, locale) {
       ctx.effect(() => ctx.locale.register(locale, { en, zh }), locale + PART.effect.locale)
       const t = ctx.locale.bind(locale)
-
-      function WatchdogCard() {
-        const member = useMemberForm(ctx, PART.row.watchdog)
-        const saved = {
-          model: JSON.stringify(storedModel(member.value[WATCHDOG.model]) ?? null),
-          all: String(typeof member.value[WATCHDOG.superviseAll] === 'boolean' ? member.value[WATCHDOG.superviseAll] : WATCHDOG.superviseAllDefault),
-        }
-        const staged = kit.useStaged({
-          id: 'cn.card.watchdog', values: saved,
-          save: async (draft) => {
-            const ops = []
-            if (draft.model !== saved.model) ops.push(op(WATCHDOG.model, JSON.parse(draft.model) ?? undefined))
-            if (draft.all !== saved.all) ops.push(op(WATCHDOG.superviseAll, draft.all === String(true)))
-            return (await member.write(ops)) || { scope: t('saveFailed') }
-          },
-        })
-        return h(kit.Card, { k: 'cn.card.watchdog', state: member.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer, 'data-dsh-connector-watchdog': true },
-          h(kit.ModelRows, { k: 'cn.wd.model', effortKey: 'fb.effort', value: JSON.parse(staged.draft.model) ?? undefined, unsetLabel: NO_MODEL, disabled: member.disabled,
-            onChange: (selection) => staged.edit('model', JSON.stringify(selection ?? null)) }),
-          h(kit.Row, { k: 'cn.wd.superviseAll' }, h(kit.Line, null, h(kit.Switch, { checked: staged.draft.all === String(true), label: kit.copy.label('cn.wd.superviseAll'), disabled: member.disabled,
-            onChange: (on) => staged.edit('all', String(on)) }))))
-      }
-
-      function WatchdogLimitsCard() {
-        const member = useMemberForm(ctx, PART.row.watchdog)
-        const text = (limit) => (Number.isSafeInteger(member.value[limit.field]) ? String(member.value[limit.field]) : String(limit.defaultValue))
-        const saved = Object.fromEntries(WATCHDOG.limits.map((limit) => [limit.field, text(limit)]))
-        const staged = kit.useStaged({
-          id: 'cn.card.wdlimits', values: saved,
-          rules: Object.fromEntries(WATCHDOG.limits.map((limit) => [limit.field, kit.rules.range(limit.min, limit.max)])),
-          save: async (draft) => (await member.write(WATCHDOG.limits.filter((limit) => draft[limit.field] !== saved[limit.field])
-            .map((limit) => op(limit.field, Number(draft[limit.field]))))) || { [WATCHDOG.limits[0].field]: t('saveFailed') },
-        })
-        return h(kit.Card, { k: 'cn.card.wdlimits', state: member.state, dirty: staged.dirty, saved: staged.saved, footer: staged.footer },
-          h(kit.Grid, null, WATCHDOG.limits.map((limit) => h(kit.StagedField, { key: limit.field, k: limit.k, staged, field: limit.field, input: kit.NumberInput,
-            inputProps: { unit: limit.unit, placeholder: String(limit.defaultValue), disabled: member.disabled, 'data-dsh-connector-watchdog-limit': limit.field } }))))
-      }
 
       /** The adapter's list rules its schema cannot state (one entry per name; https, or http on loopback). */
       function serverProblem(items) {
@@ -192,11 +133,10 @@ globalThis.__ModuleLoader__?.load({
             h(kit.FieldError, { text: problem })))
       }
 
-      const Watchdog = () => h(React.Fragment, null, h(WatchdogCard), h(WatchdogLimitsCard))
-      return Object.freeze({ Watchdog, Adapter: AdapterCard, t })
+      return Object.freeze({ Adapter: AdapterCard, t })
     }
 
-    /** The members' Plugins Configure pages, for the connector's own bundle or the root bundle. */
+    /** The member's Plugins Configure page, for the connector's own bundle or the root bundle. */
     function amenitiesPart(bundleId, kitModule) {
       const locale = PART.locale[bundleId] ?? bundleId + '-amenities'
       return {
@@ -205,9 +145,9 @@ globalThis.__ModuleLoader__?.load({
         apply(ctx) {
           const kit = kitModule.settingsKit(ctx, locale + PART.kitSuffix)
           const cards = memberCards(ctx, kit, locale)
-          const pages = { [PART.row.adapter]: cards.Adapter, [PART.row.watchdog]: cards.Watchdog }
+          const pages = { [PART.row.adapter]: cards.Adapter }
           for (const [rowId, Cards] of Object.entries(pages)) {
-            // Only the owning namespace gates a page; either row can be installed on its own.
+            // Only the owning namespace gates a page; the member can be installed on its own.
             ctx.effect(() => ctx.configForms.whileServed([rowId], () => ctx.slots.inject(PART.slot, () => ctx.slots.register(
               { name: PART.slot, key: bundleId + PART.rowKeySeparator + rowId, locale },
               ({ view }) => (view === PART.summaryView ? cards.t('summary.' + rowId) : h('div', { className: kit.css.page }, h(Cards)))))),

@@ -23,7 +23,6 @@ This runs every connector package and integration package on the release matrix.
 
 | Folder | npm name | What it checks |
 | --- | --- | --- |
-| [`connector-watchdog/`](<connector-watchdog/README.md>) | `dsh-connector-integration-watchdog` | `dsh-connector-watchdog` beside `dsh-agent-connector` in one real DSH (WD-L00…L15). |
 | [`package-icons/`](<package-icons/README.md>) | `dsh-connector-integration-package-icons` | The plugin icons of every package together (PI-*). |
 
 See [the testing guide](<../docs/testing/README.md>).

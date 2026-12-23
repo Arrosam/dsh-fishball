@@ -21,7 +21,7 @@ const SET = RELAYED.setting
 const H2_TEXT = 'H2 (2026-11-30): a call with incomplete arguments is rejected before any offer (auto-reject-incomplete-arguments-cases.mjs)'
 /** The descriptor's required keys and its optional ones (K1 shapes.js `descriptor`), for a permission request. */
 // NO-DIRECT-TO-USER part 2 (2026-11-30): no autoEscalatePermissions.
-const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'at', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'title', 'toolName']
+const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'at', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'sandboxMode', 'title', 'toolName']
 
 /** A refused answer: the code, still listed, the call still waiting (no outcome). */
 async function assertRefusedAnswer(w, p, r, a, code) {
@@ -40,7 +40,7 @@ export function registerApprovalCases(sdk) {
   const w0 = () => world(sdk)
 
   // ------------------------------------------------------------------------- the event and the descriptor
-  row(sdk, 'APR-01', 'UC (first request, principal not connected)', 'one permission event; offer {<approvalId>.r1, 1, approval}; the K1 descriptor (apr_ + 32 hex, choices, title, callId, reason, quotes [], the call\'s JSON, complete, no expiresAt); the stock prompt is not shown', async (t) => {
+  row(sdk, 'APR-01', 'UC (first request, principal not connected)', 'one permission event; offer {<approvalId>.r1, 1, approval}; the K1 descriptor (apr_ + 32 hex, choices, title, callId, reason, quotes [], the call\'s JSON, complete, the session\'s sandboxMode (RV-C6), no expiresAt); the stock prompt is not shown', async (t) => {
     const w = await w0()
     const p = await principal(t, w)
     const sid = await managed(w, p)

@@ -25,6 +25,16 @@ export const QUICK_ACCESS_FIELD = 'quickAccessUrl'
  */
 export const APPEARANCE = Object.freeze({ setting: 'appearance', field: Object.freeze({ icon: 'icon', color: 'color' }) })
 
+/**
+ * The owner's model for task Sessions (`taskModel.{provider, model, reasoningEffort}`, DESIGN §41.1). Unset, or
+ * without both a provider and a model, task Sessions follow main's model. Main, Project Sessions and workers never
+ * read it, and the retired consultant and Watchdog model settings are never migrated into it.
+ */
+export const TASK_MODEL_SETTING = Object.freeze({
+  name: 'taskModel',
+  fields: Object.freeze(['provider', 'model', 'reasoningEffort']),
+})
+
 export const SETTINGS = Object.freeze({
   namespace: 'fishball-core',
   fields: Object.freeze([CONNECT.setting, 'identity.id', 'identity.name', QUICK_ACCESS_FIELD]),

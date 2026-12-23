@@ -32,7 +32,7 @@ export function ops(input) {
   const instance = () => ctx.get('fishballInstance')
   const state = {
     port: null, withdrawPort: null, rows: new Map(), board: null, opened: false,
-    foreign: null, spies: null, faults: {}, scheduleOriginals: null, scheduleCalls: [],
+    foreign: null, spies: null, /** DSH's handle of each resumed session. */ resumed: new Map(), faults: {}, scheduleOriginals: null, scheduleCalls: [],
     hidden: new Map(), scheduleSpyInstalled: false,
   }
   const home = () => ctx.profileContext?.home ?? world.home
@@ -183,7 +183,7 @@ export function ops(input) {
       }
       try {
         const answer = original.apply(this, args)
-        if (answer && typeof answer.then === 'function') return answer.then((value) => { call.settled = true; return value }, (error) => { call.settled = true; call.error = failureOf(error); throw error })
+        if (answer && typeof answer.then === 'function') return answer.then((value) => { call.settled = true; if (label === 'agents.resume' && value?.agent) state.resumed.set(value.agent.id, value); return value }, (error) => { call.settled = true; call.error = failureOf(error); throw error })
         call.settled = true
         return answer
       } catch (error) { call.settled = true; call.error = failureOf(error); throw error }
@@ -319,6 +319,31 @@ export function ops(input) {
         content: clone(event.data?.content ?? null),
         text: textOf(event.data?.content),
       }))
+    },
+    /** The owner's words through DSH's own page channel: DSH opens a session that is not live. */
+    async l08OwnerSays({ sessionId, text }) { await ctx.sessionController.prompt({ sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal); return true },
+    /** DSH's own copy of the session (opened by l08OwnerSays) is closed and, spoken to again, opened anew: another live copy under the same id. */
+    async l08ReplaceLive({ sessionId, text }) {
+      const old = ctx.agents.get(sessionId)
+      const gone = state.resumed.get(sessionId).dispose()
+      model.holds?.get(sessionId)?.()
+      model.holds?.delete(sessionId)
+      await gone
+      await ctx.sessionController.prompt({ sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
+      return ctx.agents.get(sessionId) !== undefined && ctx.agents.get(sessionId) !== old
+    },
+    /** DSH closes its own copy of the session (opened by l08OwnerSays), whose teardown takes `ms`; answers at once, l08Closed when it is gone. */
+    l08SlowClose({ sessionId, ms }) {
+      ctx.agents.get(sessionId).ctx.effect(() => () => new Promise((resolve) => setTimeout(resolve, ms)), 'fbtest: a slow teardown')
+      state.closing = state.resumed.get(sessionId).dispose()
+      return true
+    },
+    async l08Closed({ sessionId }) { await state.closing; return ctx.agents.get(sessionId) === undefined },
+    /** A live session of DSH under `sessionId` that is no task's (another folder, no brief), which the board's card names as its own. */
+    async l08ForeignLive({ taskId, sessionId }) {
+      const { agent } = await ctx.agents.create({ sessionId, meta: { cwd: home() } })
+      state.rows.set(taskId, { taskSessionId: sessionId, generation: L08_CORE.generation.first, open: false, closing: false })
+      return agent.id
     },
     l08HoldNextModel({ sessionId, at = 1 } = {}) {
       (model.holdNth ??= new Map()).set(sessionId, { at, seen: 0 })

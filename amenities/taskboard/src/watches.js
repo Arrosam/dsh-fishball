@@ -5,7 +5,7 @@ import { TOOL } from './constants/host.js'
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
-import { withNotice, withTask, withTasks } from './tasks.js'
+import { factAddress, hasTaskSession, withNotice, withTask, withTasks } from './tasks.js'
 import { opened, rearmed } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 import { isScheduledWatch, watchReplied } from './watch/classification.js'
@@ -27,10 +27,11 @@ const WATCH = Object.freeze({
   }),
   arm: Object.freeze(['hookId', 'taskId']),
   // The arm's fact covers this edge; there is no second task nudge to supply the reaction.
-  notice: (task, watch, evidence) =>
+  notice: (task, watch, evidence, led) =>
     `Task board: watch ${JSON.stringify(watch.title)} fired for watching task ${task.id} ${JSON.stringify(task.title)} (${watch.kind}): ${evidence}.`
     + (task.note ? ` Reaction (quoted): ${JSON.stringify(task.note)}` : ' React as its title says.')
-    + ` Check the external state yourself, carry out the reaction, then re-arm with ${TOOL.watchOwn}.`,
+    + (led ? ` Check the external state yourself, carry out the reaction, then re-arm with ${TOOL.watchOwn}.`
+      : ` This task has no task session yet: start it with ${TOOL.task} {action: "start", taskId}; that session checks the external state, carries out the reaction and re-arms.`),
   timerEvidence: 'the timer reached its deadline',
   doneEvidence: (id) => `task ${id} was marked done`,
   pollEvidence: 'the script check matched',
@@ -174,6 +175,24 @@ export function nextPoll(doc, held, armId) {
   return next
 }
 
+const fireNotice = (task, watch, evidence) => ({
+  noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, wake: true,
+  text: WATCH.notice(task, watch, evidence, hasTaskSession(task)), ...factAddress(task),
+})
+/**
+ * `doc` with every fire notice still waiting here for a task session its task does not have addressed to the manager: a
+ * release that addressed them to the session alone could never deliver them.
+ */
+export function readdressFires(doc) {
+  const stuck = Object.values(doc.facts ?? {}).filter(({ watchId, recipient }) => watchId !== undefined && recipient === FACT_RECIPIENT.task)
+  return stuck.reduce((next, { noticeId, watchId }) => {
+    const task = next.tasks.find((item) => firedWatch(item)?.id === watchId)
+    if (task === undefined || hasTaskSession(task)) return next
+    const { [noticeId]: _stuck, ...facts } = next.facts
+    return withNotice({ ...next, facts }, fireNotice(task, task.watch, task.watch.evidence))
+  }, doc)
+}
+
 /**
  * A fire keeps the task watching (the owner, 2026-12-09): its arm records when and why it fired (the wake quotes
  * `evidence`), and its procedure, the reaction, opens. A reaction finished after the re-arm (done, skipped or approved
@@ -181,14 +200,13 @@ export function nextPoll(doc, held, armId) {
  * in flight continues (review 2026-12-12). Like the re-arm's reset, this pure scheduler write stops no session: a
  * rework binding (no step) attached after the reaction finished stays bound until it is detached or the task closes.
  *
- * The fire fact is addressed to the card's own task Session alone (split task A04), never main: the publisher hands
- * it to core's task queue by card id, which refuses a missing binding and retries it rather than falling back. The
+ * The fire fact is addressed to the card's own task Session (split task A04), or, while it has none (a watch armed before
+ * tasks had sessions), to its manager, who starts one (factAddress; owner, 2026-12-23). The
  * projection's watchNoticeCurrent rule rejects it before handoff once the watch was re-armed or the card closed.
  * The text carries the trigger reason and the card's reaction/response requirement (its note).
  */
 function fire(task, watch, now, evidence) {
-  const text = WATCH.notice(task, watch, evidence)
-  const notice = { noticeId: WATCH.noticePrefix + watch.id, taskIds: [task.id], watchId: watch.id, text, wake: true, recipient: FACT_RECIPIENT.task }
+  const notice = fireNotice(task, watch, evidence)
   const procedure = task.procedure && opened(rearmed(task.procedure))
   return { notice, task: revisedTask(task, { watch: { ...watch, state: WATCH_STATE.fired, firedAt: now, evidence }, ...(procedure ? { procedure } : {}) }, now) }
 }

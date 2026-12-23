@@ -31,8 +31,6 @@ const FEEDBACK = Object.freeze({
   linkedHook: Object.freeze(['kind', 'cardId', 'questionId']),
   /** Where a linked hook keeps the card question it waits on: `{cardId, questionId}`. */
   cardField: 'card',
-  /** The activity line of an owner's answer that resolved a block. */
-  received: 'User feedback received',
 })
 /**
  * What a dependency hook waits for (Task Board v4): a work task being done, or a watching task's watch firing (the
@@ -173,15 +171,6 @@ export function unlockBlock(doc, taskId, unitId, at, details = {}) {
   if (!hook) return doc
   const block = { ...unit.block, unlockedAt: at, resolution: { kind: hook.kind, at, ...details } }
   return withTask(doc, task, revisedUnit(task, unit, { block }, at))
-}
-
-/**
- * The owner's answer `{selected, custom?}` resolving the unit's pending userFeedback hook, main's projected question
- * (panels.js) or a task's linked one (service.js feedbackAnswered): unlocked with the answer as its evidence, and logged.
- */
-export function answeredBlock(doc, taskId, unitId, at, { selected, custom }) {
-  const answer = { selected: [...selected], ...(custom === undefined ? {} : { custom }) }
-  return withActivity(unlockBlock(doc, taskId, unitId, at, { answer }), taskId, ACTIVITY.owner, FEEDBACK.received, at)
 }
 
 /** Preserve a dependency transition even if another writer changes its status before the scheduler runs. */

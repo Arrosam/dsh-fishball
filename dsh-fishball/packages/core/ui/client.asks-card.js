@@ -62,15 +62,35 @@ window.__ModuleLoader__.load({
           : h(MarkdownText, { key: 'text-' + index, text: piece.text, labels }))))
       }
 
-      function Message({ entry, copy, lang, labels, onZoom, children }) {
+      /**
+       * PS1-WORKER (owner, 2026-12-20): a card of a Project's session or of one of its tasks names its Project by its live name and icon, never its id.
+       * From another conversation than that Project's own (main, or a parent Project) the chip is a button that asks the
+       * page to open that Project's session (`projects`, the deck's projectPort); in the Project's own conversation, or
+       * while its session cannot be opened (archived meanwhile), it is the plain chip. It follows the records, which change with no new card.
+       */
+      function ProjectChip({ project, copy, projects }) {
+        const [, redraw] = React.useReducer((count) => count + 1, 0)
+        React.useEffect(() => projects?.follow?.(redraw), [projects])
+        const live = projects?.record(project.id)
+        const name = live?.name || project.name || copy.projectUnnamed
+        const iconId = live?.icon || project.icon
+        const icon = iconId ? projects?.icon({ id: project.id, icon: iconId }) : null
+        const face = [h(React.Fragment, { key: 'icon' }, icon), h('span', { key: 'name' }, name)]
+        const chip = { className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
+        if (!project.openable || live?.archived === true || projects?.canOpen() !== true) return h('span', chip, face)
+        const label = copy.openProject(name)
+        return h('button', { ...chip, type: 'button', [HOOK.projectOpen]: true, 'aria-label': label, title: label, onClick: () => projects.open(project, live?.name || project.name, iconId) }, face)
+      }
+
+      function Message({ entry, copy, lang, labels, onZoom, projects, children }) {
         const { card, question } = entry
         const approval = entry.kind === ASKS_UI.kinds.approval
         const askedAt = card?.askedAt
         const chips = [
-          // A task's card names its task (C03): the one deck draws every issuer's cards, so the owner can tell whose it is.
-          ...(card?.taskId ? [h('span', { key: 'task', className: C.chip, [HOOK.task]: card.taskId }, copy.task(card.taskId))] : []),
-          // A Project-issued card (no taskId) names its Project; main-issued cards carry neither issuer chip.
-          ...(!card?.taskId && card?.projectId ? [h('span', { key: 'project', className: C.chip + ' ' + C.project, [HOOK.project]: card.projectId }, copy.project(card.projectId))] : []),
+          // Whose card it is: its Project (the owner, 2026-12-20/21 and 12-23: a task's card too, by icon and name, never an id),
+          // then that one of its tasks asks. Main's own cards carry neither.
+          ...(entry.project ? [h(ProjectChip, { key: 'project', project: entry.project, copy, projects })] : []),
+          ...(card?.taskId ? [h('span', { key: 'task', className: C.chip, [HOOK.task]: card.taskId }, copy.task)] : []),
           ...(approval ? [h('span', { key: 'risk', className: C.chip + ' ' + C.shield }, h(Shield), copy.highRisk)] : []),
           ...(entry.kind === ASKS_UI.kinds.review ? [h('span', { key: 'review', className: C.chip }, copy.review)] : []),
         ]
@@ -157,14 +177,14 @@ window.__ModuleLoader__.load({
        * The front card. `scroll` is its scroll area's ref (the window marks "more below" and resets it
        * to the top on every switch, v5 ③); `renderRow` draws a contributed row's own decision UI.
        */
-      function FrontCard({ entry, copy, lang, labels, status, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow }) {
+      function FrontCard({ entry, copy, lang, labels, status, text, chosen, locked, tip, refused, scroll, onScroll, onPick, onSkip, onZoom, renderRow, projects }) {
         return h('article', { className: C.layer + ' ' + C.front, 'data-key': entry.key, [A.kind]: entry.kind, [A.side]: LAYOUT.side.left, [HOOK.card]: entry.key, [HOOK.front]: true },
           h(Tab, { entry, copy, title: entry.title }),
           h('div', { className: C.body },
             h('div', { className: C.scrollWrap },
               h('div', { ref: scroll, className: C.scroll, onScroll, [ASKS_UI.scrollHook]: true },
                 status,
-                h(Message, { entry, copy, lang, labels, onZoom }, entry.row ? renderRow(entry.row) : null),
+                h(Message, { entry, copy, lang, labels, onZoom, projects }, entry.row ? renderRow(entry.row) : null),
                 entry.answerable ? h(AnswerBlock, { entry, copy, text, chosen, locked, tip, refused, onPick, onSkip }) : null))))
       }
 

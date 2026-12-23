@@ -24,6 +24,8 @@ export const TASK_ADMISSION = Object.freeze({
     bindingChanged: 'binding-changed',
     generationChanged: 'generation-changed',
     closing: 'closing',
+    /** PS1-WORKER: the task's manager stopped it; what DSH schedules for it waits for the resume (task-delivery-gate.js). */
+    stopped: 'stopped',
     closed: 'closed',
     archived: 'archived',
     /** No board port (or one without the admission reads) is held: there is no task state to consult. */
@@ -60,12 +62,15 @@ const refused = (reason, extra = {}) => Object.freeze({ ok: false, reason, ...ex
 const admitted = (taskId, task) => Object.freeze({
   ok: true, reason: TASK_ADMISSION.reason.admitted, taskId,
   bindingId: task.taskSessionId ?? null, generation: task.generation,
+  // PS1-WORKER: the task's manager stopped it (taskboard_task stop). Input is still admitted; its wake lane is held.
+  ...(task.stopped === true ? { stopped: true } : {}),
 })
 /** A well-formed board `taskStanding` answer (contracts `TaskStanding`). `closing` is L00's additive field. */
 export const validTaskStanding = (task) => task === null || (typeof task === 'object'
   && (task.taskSessionId === null || typeof task.taskSessionId === 'string')
   && Number.isSafeInteger(task.generation) && typeof task.open === 'boolean'
   && (task.closing === undefined || typeof task.closing === 'boolean')
+  && (task.stopped === undefined || typeof task.stopped === 'boolean')
   // PS1 additive task project binding: the task's current Project id, for Project-lane stamp checks.
   && (task.projectId === undefined || task.projectId === null || typeof task.projectId === 'string'))
 const isTaskSessionId = (sessionId) => typeof sessionId === 'string' && sessionId.startsWith(TASK_SESSION.sessionPrefix)

@@ -126,7 +126,7 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     const entry = pair === undefined ? undefined : tokens.get?.(pair.entryKey)
     return entry?.enabled === true ? entry.generation : undefined
   }
-  managed = createManagedState({ table: tables.managed, logger, leave, authorityEpochOf })
+  managed = createManagedState({ table: tables.managed, logger, leave, authorityEpochOf, runningTurnOf: sessions.runningTurnOf })
   const disposeAssignmentSource = sessions.setWorkAssignmentSource?.(managed.workAssignmentOf)
   if (disposeAssignmentSource !== undefined) disposers.push(disposeAssignmentSource)
 
@@ -152,12 +152,33 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
   // Watch = manage (R-WATCH-01/02): produced for managed sessions only; the router drops the rest.
   // WAKE-REDUCE (the user, 2026-11-21): no `state` event any more. "Running" is the session tools'
   // own `running` result, "idle" is this `turn-finished`, and a pending interaction is its offer.
+  const turnFinished = (sessionId, payload) => produce({ type: EVENT_TYPE.turnFinished, sessionId }, { sourceSessionId: sessionId, correlationId: null, payload })
+  if (sessions.onTurn !== undefined) disposers.push(sessions.onTurn((sessionId, turn, over) => {
+    managed[over ? 'turnOver' : 'turnStarted'](sessionId, turn).catch(warn(LOG.turnFailed))
+  }))
   disposers.push(sessions.onTurnFinished((sessionId, { assignment: observed, ...facts }) => {
     // Keep the existing recipient and report semantics even when the assignment cannot be proved.
     const assignment = managed.workAssignmentOf(sessionId)
     const payload = { sessionId, ...facts, ...(assignment !== undefined && observed?.id === assignment.id ? { assignment } : {}) }
-    produce({ type: EVENT_TYPE.turnFinished, sessionId }, { sourceSessionId: sessionId, correlationId: null, payload }).catch(warn(LOG.watchFailed))
+    // A turn cut while this DSH goes on (its session alone was closed) is reported here, so the next start need not.
+    const turn = managed.turnOf(sessionId)
+    turnFinished(sessionId, payload).then(() => (turn === undefined ? undefined : managed.turnOver(sessionId, turn))).catch(warn(LOG.watchFailed))
   }))
+  /**
+   * The turns this DSH's last stop cut, reported once each: the connector is gone before DSH ends them, and a kill logs no
+   * end at all. The mark goes after the event is stored, so a stop in between repeats it rather than losing it.
+   */
+  async function reportCutTurns() {
+    for (const { sessionId, turn } of managed.inheritedTurns()) {
+      try {
+        const facts = await sessions.cutTurnOf(sessionId, turn)
+        if (facts === null) continue
+        const told = facts === undefined || managed.state.managerOf(sessionId) === undefined ? undefined : await turnFinished(sessionId, { sessionId, ...facts })
+        if (told?.ok !== false) await managed.turnOver(sessionId, turn)
+      } catch (error) { warn(LOG.watchFailed)(error) }
+    }
+  }
+  const cutTurns = sessions.cutTurnOf === undefined ? Promise.resolve() : reportCutTurns()
 
   /** An answerable draft's fields for `descriptor` (its offer id is the offer and the correlation id). */
   function answerable(type, sessionId, descriptor) {
@@ -224,14 +245,6 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     managed: managed.state,
     // The native MCP start, with the credential generation of the request that started it.
     manageWork,
-    /**
-     * A plugin's start for a principal (dshConnectorSessions.start, e.g. watchdog_session_start):
-     * the same work assignment as the native start, so session_read's checkTurn and turn-finished's
-     * assignment hold for it too. A plugin call carries no request generation, so the principal's
-     * current one stands in: a disabled or revoked entry has none, and the session is then managed
-     * without proof, as before.
-     */
-    manageWorkNow: (sessionId, principalKey) => manageWork(sessionId, { principalKey, generation: authorityEpochOf(principalKey) }),
     checkCurrentTurn(sessionId, { principalKey, generation }, { assignmentId, turnSeq }) {
       return managed.withState(() => managed.state.managerOf(sessionId) === principalKey
         && generation === authorityEpochOf(principalKey)
@@ -327,29 +340,9 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
     },
 
     /**
-     * A settlement with no offer behind it (`by: delegate`, delegates/index.js): a delegate decided a
-     * managed session's request before anything was offered, and its manager is told what was
-     * decided (the user, 2026-11-20: "yes send settlements"). On the managed chain, so it goes to
-     * the manager of that moment; a session nobody manages any more gets nothing.
-     * @returns whether a manager was told
-     * @throws (rejects) TypeError for a settlement that is not a valid K1 settlement
-     */
-    async report(sessionId, settlement) {
-      if (!isNonEmptyString(sessionId)) throw new TypeError(MISUSE.sessionId)
-      const payload = detachedPayload(settlement)
-      return managed.withState(async () => {
-        const manager = managed.state.managerOf(sessionId)
-        if (manager === undefined) return false
-        const draft = checkedFields(EVENT_TYPE.settlement, { sourceSessionId: sessionId, correlationId: null, payload })
-        const { committed } = await produce({ type: EVENT_TYPE.settlement, sessionId, followsPrincipal: manager }, draft)
-        return committed?.ok === true
-      })
-    },
-
-    /**
      * A `notice` about one live offer of `sessionId` to its holder (R-EVS-02; K1 NOTICE.codes), e.g.
      * a managed session's question whose call ended while the question stays open (domain/questions.js).
-     * On the managed chain, as `report` is, so a succession never sends it to the old holder; its
+     * On the managed chain, as `settle` is, so a succession never sends it to the old holder; its
      * correlation id is the offer's current revision (after a succession `r<n+1>`).
      * @param offerId - any revision of the offer the notice is about
      * @returns whether the holder's mailbox stored it (`false`: the offer is no longer live, or the
@@ -498,6 +491,7 @@ export async function openRouting(ctx, storageDomain, { mailbox, pairs, tokens, 
 
     async close() {
       for (const dispose of disposers.splice(0)) dispose?.()
+      await cutTurns
       await managed.drain()
       await closeTables()
     },

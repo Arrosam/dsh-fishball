@@ -249,11 +249,13 @@ export async function apply(ctx, config) {
     if (typeof instance.taskPort?.register === 'function') disposers.push(instance.taskPort.register(service.taskPort))
     // S04a: retry card handoffs a restart interrupted (board already committed, bound or briefed partially), in
     // item order per request; core decides every step from actual Session store and history evidence.
+    // Finishes interrupted task-session starts only; a recorded failure is told to its manager, never retried here.
     void service.recoverHandoffs()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })
-    // PS1: retry every non-settled Project handoff from its committed record under the same reserved id
-    // (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op).
+    // PS1: finish every Project handoff an interruption left open, from its committed record under the same reserved
+    // id (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op). A start
+    // recorded as failed is never retried here (owner, 2026-12-22; project-service.js recoverProjects).
     void service.recoverProjects()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })
@@ -307,7 +309,8 @@ export async function apply(ctx, config) {
       // entries pinned to Default Project p_default (the same guarded operations a Project session gets for its own
       // Project). No write-watch-hook tool and no Project list/rename/delete tool: those are removed or owner routes.
       const splitTaskSessions = taskSessions()
-      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords })) agentCtx.tools.register(tool)
+      const caller = Object.freeze({ scope: projectScopeOf(identity), sessionId: agent.session?.id })
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords, caller })) agentCtx.tools.register(tool)
       for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store, splitTaskSessions)
       onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })

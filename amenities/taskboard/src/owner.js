@@ -18,7 +18,7 @@ import { serialQueue } from './store.js'
 import { closeNotice, isClosed, stepCloseNotice } from './close.js'
 import { ownerApproveIntent, ownerDropIntent, recordDecision, settleCompletion } from './whole-close.js'
 import { OWNER_TEXT, wakeEntry } from './wake.js'
-import { newId, sessionsOut, taskAt, taskIn, taskResumed } from './board-context.js'
+import { newId, ownerLifted, sessionsOut, taskAt, taskIn, taskResumed } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
 import { isScheduledWatch } from './watches.js'
@@ -287,7 +287,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const decision = step
         ? { action: REVIEW.step.sentBack, detail: (toTask ? REVIEW.step.sentBackDetailTask : REVIEW.step.sentBackDetail)(step), stepId: step.id }
         : { action: REVIEW.sentBack, detail: toTask ? REVIEW.sentBackDetailTask : REVIEW.sentBackDetail }
-      return { doc: recordDecision(next, args, { ...decision, feedback, instruction: true, ...recipient }, at) }
+      return { doc: ownerLifted(recordDecision(next, args, { ...decision, feedback, instruction: true, ...recipient }, at), task.id) }
     })
     return { ...result, task: taskOut(args.taskId) }
   }

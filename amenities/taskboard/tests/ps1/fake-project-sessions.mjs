@@ -39,9 +39,10 @@ export function projectSessionsState() {
  * `plans` holds the scripted queues (ensure/archive/unarchive arrays; standing map projectId -> patch);
  * `archived` is the simulated DSH archived Project-session id set; `held` holds the deferred waits.
  * ensure plans: {} (bind then queued), {admitted:true, briefAdmitted?}, {bind:false}, {action:'reject', code, afterBind?},
- * {action:'wait'} (hold before bind), {action:'waitAfterBind'} (hold after bind).
+ * {action:'wait'} (hold before bind), {action:'waitAfterBind'} (hold after bind). hold:true holds a reject or a scripted
+ * `answer` first (after bind with afterBind:true); {answer} returns that value as is (a malformed answer).
  * archive/unarchive plans: {} (apply), {action:'refuse', code}, {action:'reject', code}, {action:'partial', archiveCount, code},
- * {action:'wait'} (hold, then apply).
+ * {action:'wait'} (hold, then apply); hold:true holds any of them first.
  */
 export function projectSessionsDouble({ getPort, plans, archived, held }) {
   const calls = { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [] }
@@ -70,6 +71,7 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
     const spec = nextPlan(plans.ensure, request) ?? {}
     try {
       if (spec.action === 'wait') await wait()
+      if (spec.hold === true && !spec.afterBind) await wait()
       if (spec.action === 'reject' && !spec.afterBind) throw refusal(spec.code)
       // Bind through the held registered board port: it carries both task and Project methods.
       if (spec.bind !== false) {
@@ -79,7 +81,12 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
         call.bound = clone(bound)
         if (bound?.ok !== true) throw refusal(bound?.code ?? 'project-session-unavailable')
       }
+      if (spec.hold === true && spec.afterBind) await wait()
       if (spec.action === 'reject' && spec.afterBind) throw refusal(spec.code)
+      if (Object.hasOwn(spec, 'answer')) {
+        call.outcome = { status: 'fulfilled', value: clone(spec.answer) }
+        return spec.answer
+      }
       if (spec.action === 'waitAfterBind') await wait()
       if (spec.briefAdmitted === true && typeof port()?.projectBriefAdmitted === 'function') {
         const answer = await port().projectBriefAdmitted({ projectId: request?.projectId, sessionId: request?.sessionId, messageId: PROJECT_SESSIONS_TEST.messageIdPrefix + request?.projectId })
@@ -103,7 +110,7 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
     calls.archive.push(call)
     const spec = nextPlan(plans.archive, request) ?? {}
     try {
-      if (spec.action === 'wait') await wait()
+      if (spec.action === 'wait' || spec.hold === true) await wait()
       if (spec.action === 'reject') throw refusal(spec.code ?? 'project-archive-failed')
       const ids = sessionIdsOf(request)
       if (spec.action === 'refuse') {
@@ -133,7 +140,7 @@ export function projectSessionsDouble({ getPort, plans, archived, held }) {
     calls.unarchive.push(call)
     const spec = nextPlan(plans.unarchive, request) ?? {}
     try {
-      if (spec.action === 'wait') await wait()
+      if (spec.action === 'wait' || spec.hold === true) await wait()
       if (spec.action === 'reject') throw refusal(spec.code ?? 'project-unarchive-failed')
       const ids = sessionIdsOf(request)
       if (spec.action === 'refuse') {

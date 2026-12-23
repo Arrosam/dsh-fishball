@@ -4,7 +4,9 @@
  * follow-up then backs off (STALL.backoff) and carries a strengthened line (wake.js WAKE_TEXT.stalled); at
  * STALL.blockAfter a unit the status rules let block is blocked on a projected owner question, and a unit that cannot
  * be blocked stops being followed up at STALL.maxIneffective. Pure: board-context.js derive applies it to `wakes`.
- * Manager lanes only (main, Project sessions): a task's own Session lane keeps its behaviour.
+ * That is for manager lanes (main, Project sessions). A task's own Session lane counts the same way (`remindedAgain`) but ends
+ * differently (owner decision 2026-12-22): no backoff and no block; at STALL.taskReminders it is reminded no more and its
+ * manager is told once. The two never meet: a task with its own Session is followed up on that Session's lane alone.
  */
 import { ACTIVITY, STALL_CARD } from './constants/presentation.js'
 import { STALL } from './constants/scheduling.js'
@@ -51,6 +53,16 @@ export function judged(wake, mark, at) {
   const count = (wake.stall?.count ?? 0) + 1
   return { count, seq: wake.admission, mark, dueAt: at + backoffMs(count) }
 }
+
+/**
+ * What counts as progress of a task led by its own Session: everything `handlingMark` sees (a change of the task or a step,
+ * a binding or its report, the task's own report), and the last exchange with its manager, whose words are new input.
+ */
+export const leadMark = (doc, task) => JSON.stringify([handlingMark(doc, task), task.exchanges?.at(-1)?.id ?? null, task.exchanges?.at(-1)?.state ?? null])
+/** The unit's stall after its task Session's completed turn judged its unjudged admission: one more reminder in vain, or undefined. */
+export const remindedAgain = (wake, mark) => (wake.admittedMark === mark ? { count: (wake.stall?.count ?? 0) + 1, seq: wake.admission, mark } : undefined)
+/** Whether a task Session has been reminded of the unit as often as it is. */
+export const remindedOut = (stall) => (stall?.count ?? 0) >= STALL.taskReminders
 
 /** Whether the stall still stands: any handling since its judgement (a changed mark) ends it. */
 export const stands = (stall, mark) => stall !== undefined && stall.mark === mark

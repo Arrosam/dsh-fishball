@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.project.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, useDialogFocus,
+      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine, list,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
@@ -21,6 +21,9 @@ window.__ModuleLoader__.load({
         Object.freeze({ key: 'background', label: 'briefBackground', area: true }),
       ])
       const EMPTY_BRIEF = Object.freeze({ goal: '', criteria: '', background: '' })
+      /** The header's controls that go once their write is done: the brief form, Retry start, Archive and the unarchive form. */
+      const GOING = [marked(HOOK.startBrief), marked(HOOK.unarchiveInput),
+        ...[BOARD.action.retryStart, BOARD.action.archiveProject, BOARD.action.unarchiveProject].map((action) => `[${HOOK.action}="${action}"]`)].join()
 
       /** A failed handoff's code as shown: a plain code token only, so an error message or path in its place is never rendered. */
       const handoffCodeOf = (code) => {
@@ -47,7 +50,8 @@ window.__ModuleLoader__.load({
       /**
        * One Project write at a time with its failure/retry line. `send` resolves `{ ok }`, keeps the failed
        * request for Retry, and runs `req.after` on success (including a retried success) for focus/state cleanup;
-       * `req.onStartFailed` runs instead when the Project was committed but its session did not start.
+       * `req.onStartFailed` runs instead when the Project was committed but its session did not start, told whether this was a
+       * line's Retry (`req.retried`, kept on the outcome: ProjectLine puts the focus back on its new Retry button).
        * `projects`: the live board's. A start may succeed elsewhere (another tab, Fishball, a restart), so a start
        * failure's line goes once the Project it started is active; that Project need not be the surface's own.
        */
@@ -67,13 +71,21 @@ window.__ModuleLoader__.load({
           const failure = projectFailure(result, req.stale)
           if (failure === undefined) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
           // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
-          setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send(req) }, retryLabel: req.retryLabel, retryAction: req.retryAction })
-          if (failure.startFailed) req.onStartFailed?.()
+          setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send({ ...req, retried: true }) }, retried: req.retried, retryLabel: req.retryLabel, retryAction: req.retryAction })
+          if (failure.startFailed) req.onStartFailed?.(req.retried === true)
           return { ok: false, result }
         }
         return { busy, outcome: started ? undefined : outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
+      /**
+       * Whether the page's keyboard focus has no place of its own: on nothing, on the board's heading (BoardPane's fallback) or on a
+       * control that is about to go (`going`, a selector). Never while the page has no focus at all (pageFocused).
+       */
+      const focusLost = (doc, going) => {
+        const focused = doc?.activeElement
+        return pageFocused(doc) && (!focused || focused === doc.body || focused.classList?.contains(S.heading) === true || Boolean(going && focused.closest?.(going)))
+      }
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
       const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
       /**
@@ -82,24 +94,28 @@ window.__ModuleLoader__.load({
        */
       const RETRY_START = Object.freeze({ retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })
       /** That line's retry: the Project's Retry start request wearing RETRY_START, sent through `write`. */
-      const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, RETRY_START)) } })
+      const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, { ...RETRY_START, retried: true })) } })
       /**
        * Why a Project's session cannot be entered now, per its state (never created or started here: the design's
        * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start through `write`;
        * any other state (archived, legacy, unavailable) has no session to open. One rule for a Home tile and Back.
        */
-      const entryRefusalOf = (t, project, defaultProjectId, write) => {
+      const entryRefusalOf = (project, defaultProjectId, write) => {
         const state = projectStateOf(project, defaultProjectId)
-        if (state === BOARD.projectState.starting) return { text: t('enterStarting', { name: project.name }) }
-        if (state === BOARD.projectState.startFailed) return { text: t('enterStartFailed', { name: project.name }), error: true, ...retryStartOutcome(write, project.id) }
-        return { text: t('enterUnavailable', { name: project.name }), error: true }
+        if (state === BOARD.projectState.starting) return { copy: 'enterStarting', vars: { name: project.name } }
+        if (state === BOARD.projectState.startFailed) {
+          // `startError`: why its start or its first turn failed (projects.js), when the host knows.
+          const why = project.startError ? { copy: 'enterStartFailedReason', vars: { name: project.name, code: project.startError } } : { copy: 'enterStartFailed', vars: { name: project.name } }
+          return { ...why, error: true, ...retryStartOutcome(write, project.id) }
+        }
+        return { copy: 'enterUnavailable', vars: { name: project.name }, error: true }
       }
       /**
        * Says why a Project cannot be entered (`entryRefusalOf`) in `write`'s line. The line speaks of that Project in that
        * state, so once a live frame moves the Project on (Starting became Active) it goes, a retried start's own failure
        * with it; any other line `write` shows by then is left alone.
        */
-      function useEntryRefusal(t, board, write) {
+      function useEntryRefusal(board, write) {
         const refused = React.useRef(null)
         React.useEffect(() => {
           const { line, id, state } = refused.current ?? {}
@@ -108,7 +124,7 @@ window.__ModuleLoader__.load({
           if (projectStateOf(list(board.projects).find((project) => project.id === id), board.defaultProjectId) !== state) write.clear()
         }, [board.projects])
         return (project) => {
-          const line = entryRefusalOf(t, project, board.defaultProjectId, write)
+          const line = entryRefusalOf(project, board.defaultProjectId, write)
           refused.current = { line, id: project.id, state: projectStateOf(project, board.defaultProjectId) }
           write.say(line)
         }
@@ -116,19 +132,27 @@ window.__ModuleLoader__.load({
 
       /**
        * The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own.
-       * Its sentence is the outcome's `copy` with `vars` (a failed write), else its ready `text`. `name`: the failed Project's, where the place
-       * does not tell it (Home's one line sits under the last tile and would read as that tile's).
+       * Its sentence is the outcome's `copy` with `vars`, so it follows the language. `name`: the failed Project's, where the place
+       * does not tell it (Home's one line sits under the last tile and would read as that tile's; a Project page's line may be its parent's).
        */
-      const ProjectLine = ({ t, outcome, disabled, name }) => (outcome
-        ? h('div', { className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
-          h(Notice, {
-            text: h(React.Fragment, null,
-              name ? h('strong', { className: S.projectLineName, title: name, [HOOK.projectLineName]: true }, name) : null, name ? ' ' : null,
-              outcome.copy ? t(outcome.copy, outcome.vars) : outcome.text),
-            error: outcome.error,
-          }),
-          outcome.retry ? button(t(outcome.retryLabel ?? 'retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: outcome.retryAction ?? BOARD.action.retryProject }) : null)
-        : null)
+      function ProjectLine({ t, outcome, disabled, name }) {
+        const ref = React.useRef(null)
+        // A pressed Retry goes with its line while it runs, and the focus with it. A further failure puts it on the new Retry,
+        // unless it is anywhere else by then (the composer, say).
+        React.useEffect(() => {
+          if (outcome?.retried && focusLost(ref.current?.ownerDocument)) ref.current?.querySelector?.(marked(HOOK.action))?.focus?.({ preventScroll: true })
+        }, [outcome])
+        return outcome
+          ? h('div', { ref, className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
+            h(Notice, {
+              text: h(React.Fragment, null,
+                name ? h('strong', { className: S.projectLineName, title: name, [HOOK.projectLineName]: true }, name) : null, name ? ' ' : null,
+                t(outcome.copy, outcome.vars)),
+              error: outcome.error,
+            }),
+            outcome.retry ? button(t(outcome.retryLabel ?? 'retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: outcome.retryAction ?? BOARD.action.retryProject }) : null)
+          : null
+      }
 
       /**
        * The icon-picker state of one Project: opening/closing with focus return to its trigger, and the single
@@ -192,9 +216,10 @@ window.__ModuleLoader__.load({
        * there is no Open of itself; in its place a non-root Project (`parent`, its parent_project_id's record) returns
        * to its direct parent's session, one level per press, never by history; `toMain` asks the page for main (the
        * session of a Default parent) and answers whether it could.
-       * `onLeave` calls back when the board's session goes off screen.
+       * `supersede` is called at each choice here that an earlier pending lookup must not override (Open, Back, Archive, Delete);
+       * it takes what drops the header's own lookup, for the board to call once the owner goes elsewhere.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, onLeave }) {
+      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, supersede }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
@@ -226,22 +251,22 @@ window.__ModuleLoader__.load({
         const canOpen = !own && canOpenProjectSession(project, defaultId)
         const backTo = own ? parent : undefined
         const canArchive = !archived && project.projectSessionStatus === BOARD.projectState.active
-        const refuseEntry = useEntryRefusal(t, board, write)
+        const refuseEntry = useEntryRefusal(board, write)
 
         // The session lookup under way, one at a time (a ref: a quick second press or a line's Retry holds an older draw's state).
         const lookup = React.useRef(undefined)
         const endLookup = () => { lookup.current = undefined; setOpening(false) }
-        // The owner left the session (DSH keeps this body mounted) or this place: a slow answer must not take them away
-        // from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
-        React.useEffect(() => {
-          const off = onLeave(() => { if (lookup.current) { endLookup(); write.clear() } })
-          return () => { off(); lookup.current = undefined }
-        }, [])
-        // Focus returns to the Project title action once the editor/dialog has closed (archive/unarchive/rename).
+        // The owner left the session (DSH keeps this body mounted), this place or this choice: a slow answer must not take them
+        // away from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
+        const dropLookup = () => { if (lookup.current) { endLookup(); write.clear() } }
+        React.useEffect(() => () => { lookup.current = undefined }, [])
+        /** A finished write takes its control away: the focus lost with it goes to the Project title, any other stays. */
+        const focusTitleIfLost = () => { if (focusLost(titleRef.current?.ownerDocument, GOING)) titleRef.current?.focus?.({ preventScroll: true }) }
+        // A lost focus returns to the Project title action once the editor/dialog has closed (archive/rename).
         React.useEffect(() => {
           if (editingName || archiveOpen || !pendingFocus.current) return
           pendingFocus.current = false
-          titleRef.current?.focus?.({ preventScroll: true })
+          focusTitleIfLost()
         }, [editingName, archiveOpen, project.archived, project.name, project.icon])
         React.useEffect(() => {
           if (!editingName) return
@@ -283,15 +308,16 @@ window.__ModuleLoader__.load({
           })
         }
         /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
-        const openSession = async (target) => {
+        const openSession = async (target, retried = false) => {
           if (lookup.current) return
+          supersede(dropLookup)
           const mine = lookup.current = {}
           const current = () => lookup.current === mine
           setOpening(true)
-          const line = await projectOpenLine(t, target, page, current)
+          const line = await projectOpenLine(target, page, current)
           if (!current()) return
           endLookup()
-          if (line) write.say({ ...line, retry: () => { void openSession(target) } })
+          if (line) write.say({ ...line, retried, retry: () => { void openSession(target, true) } })
           else write.clear()
         }
         /**
@@ -301,27 +327,30 @@ window.__ModuleLoader__.load({
          */
         const goBack = () => {
           if (lookup.current) return
+          supersede(dropLookup)
           if (backTo.id === defaultId) {
             if (toMain?.() === true) write.clear()
-            else write.say({ text: t('openProjectUnavailable'), error: true, retry: goBack })
+            else write.say({ copy: 'openProjectUnavailable', error: true, projectId: backTo.id, retry: goBack })
             return
           }
           if (!canOpenProjectSession(backTo, defaultId)) { refuseEntry(backTo); return }
           void openSession(backTo)
         }
         const retryStart = async () => {
-          await write.send(projectStartRequest(project.id, { after: () => { titleRef.current?.focus?.({ preventScroll: true }) } }))
+          await write.send(projectStartRequest(project.id, { retried: true, after: focusTitleIfLost }))
         }
         const submitBrief = async (event) => {
           event?.preventDefault?.()
           if (!briefReady || write.busy) return
-          const closeBrief = () => { setBriefOpen(false); setBrief(EMPTY_BRIEF); titleRef.current?.focus?.({ preventScroll: true }) }
+          const closeBrief = () => { setBriefOpen(false); setBrief(EMPTY_BRIEF) }
+          const finish = () => { closeBrief(); focusTitleIfLost() }
           await write.send({
             path: BOARD.route.projectStart,
             payload: { projectId: project.id, goal: brief.goal, criteria: brief.criteria, background: brief.background },
-            after: closeBrief,
-            // The brief is stored for good even though the session did not start, so the form is done; Retry re-sends it.
-            onStartFailed: closeBrief,
+            after: finish,
+            // The brief is stored for good even though the session did not start, so the form is done; Retry re-sends it, and
+            // its own failure leaves the focus to the line.
+            onStartFailed: (retried) => { if (retried) closeBrief(); else finish() },
           })
         }
         const confirmArchive = async () => {
@@ -335,10 +364,10 @@ window.__ModuleLoader__.load({
           const payload = { projectId: project.id, ...(trimmed === '' ? {} : { instruction }) }
           await write.send({
             path: BOARD.route.projectUnarchive, payload,
-            after: () => { pendingFocus.current = true; setInstruction(''); titleRef.current?.focus?.({ preventScroll: true }) },
+            after: () => { setInstruction(''); focusTitleIfLost() },
           })
         }
-        const askDelete = () => { setMenuOpen(false); write.clear(); void deletion?.ask?.() }
+        const askDelete = () => { setMenuOpen(false); supersede(dropLookup); write.clear(); void deletion?.ask?.() }
         const closeMenu = () => { setMenuOpen(false); menuRef.current?.querySelector?.('button')?.focus?.({ preventScroll: true }) }
         const onKeyDown = (event) => {
           if (event.key !== BOARD.key.escape) return
@@ -371,10 +400,15 @@ window.__ModuleLoader__.load({
             'aria-label': t('renameProjectOf', { name: project.name }), title: t('renameProject'), onClick: startEditName,
           }, project.name)
         const stateChip = state ? h('span', { className: S.projectState, [HOOK.projectState]: state }, t('projectState.' + state)) : null
+        // Why a start or the first turn failed (projects.js entry `startError`), beside Retry start.
+        const startError = state === BOARD.projectState.startFailed && project.startError
+          ? h('span', { className: S.leadFailure, [HOOK.projectStartError]: project.startError }, t('projectStartError', { code: project.startError })) : null
         const picker = pickerOpen
           ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
-        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy || opening })
+        // Back's line and its Retry start are about the parent, which this page's own name does not tell.
+        const failed = list(board.projects).find((item) => item.id === write.outcome?.projectId && item.id !== project.id)
+        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy || opening, name: failed?.name })
         // Back's label names its target: main for a Default parent, else the parent; the full text stays readable on hover.
         const backLabel = backTo ? t('backTo', { name: backTo.id === defaultId ? t('mainSession') : backTo.name }) : undefined
 
@@ -431,7 +465,7 @@ window.__ModuleLoader__.load({
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
           }) : null,
           state === BOARD.projectState.startFailed ? button(t('retryStart'), () => { void retryStart() }, { key: 'retry-start', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.retryStart }) : null,
-          canArchive ? button(t('archiveProject'), () => { write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject }) : null,
+          canArchive ? button(t('archiveProject'), () => { supersede(dropLookup); write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject }) : null,
           !archived ? h('span', { key: 'more', className: S.projectMore, ref: menuRef },
             iconButton(t('moreProjectActions'), IconChevronDownOutlineRegular, () => setMenuOpen((open) => !open), {
               [HOOK.action]: BOARD.action.moreProject, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, 'aria-controls': menuId, disabled: write.busy,
@@ -441,7 +475,7 @@ window.__ModuleLoader__.load({
           h('div', { className: classes(S.projectHeader, S.enter), onKeyDown },
             banner,
             h('section', { className: S.projectStrip, 'aria-label': t('projectSession'), [HOOK.projectStrip]: project.id },
-              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip),
+              avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip, startError),
               actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)

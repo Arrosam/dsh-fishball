@@ -168,7 +168,8 @@ export function registerHomeCompletedSubtree() {
     caseTest('HCS-DT-02', label, 'DT (Default Project, ' + label + '): its tile is ' + (visible ? 'drawn without a press' : 'behind the toggle, like any root'), async (c) => {
       const tab = await home(c, [...rows, BUSY])
       if (visible) assertVisible(tab, DEFAULT, label)
-      else await assertRevealed(tab, DEFAULT, label)
+      // Default is the tree's root node (owner, 2026-12-20/22): always drawn, marked completed, never behind the toggle.
+      else { assert.ok(tileOf(tab, DEFAULT) && marked(tab, DEFAULT), label + ': drawn as completed'); assertToggle(tab, rows.length > 1 ? 1 : 0, label) }
     })
   }
   caseTest('HCS-ST-03', 'Default live', 'ST (Default Project, the last open task two levels down closes and reopens in live updates): Default folds, then is back without a press', async (c) => {
@@ -176,7 +177,7 @@ export function registerHomeCompletedSubtree() {
     const tab = await home(c, rows(OPEN))
     assertVisible(tab, DEFAULT, 'open')
     await tab.deliver(frameOf(rows(DROPPED), 2))
-    assertFolded(tab, DEFAULT, 'closed')
+    assert.ok(tileOf(tab, DEFAULT) && marked(tab, DEFAULT), 'closed: drawn as completed'); assertToggle(tab, 1, 'closed')
     await tab.deliver(frameOf(rows(OPEN), 3))
     assertVisible(tab, DEFAULT, 'reopened')
   })

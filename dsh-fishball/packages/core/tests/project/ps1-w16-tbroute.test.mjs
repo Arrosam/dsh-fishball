@@ -56,12 +56,15 @@ function taskboardDomain(w) {
 async function storedProjectRecord(w, id) {
   return taskboardDomain(w).global.get().projects.find((project) => project.id === id) ?? null
 }
-/** Waits until the Project's committed record has settled active + admitted (its async handoff board writes are done). */
+/**
+ * Waits until the Project's committed record has settled: active, admitted, and its first turn completed (`firstTurn` gone,
+ * 2026-12-23), the last of the start's async board writes.
+ */
 async function waitProjectSettled(w, id) {
   return waitFor(async () => {
     const record = await storedProjectRecord(w, id)
-    return record?.projectSessionStatus === 'active' && record?.projectHandoff?.state === 'admitted' ? record : null
-  }, { label: 'Project handoff admitted and its board writes settled' })
+    return record?.projectSessionStatus === 'active' && record?.projectHandoff?.state === 'admitted' && record.firstTurn === undefined ? record : null
+  }, { label: 'Project handoff admitted, first turn completed and its board writes settled' })
 }
 /** Seeds one legacy Project directly into the real taskboard storage domain (fixture precondition). */
 async function seedLegacyProject(w, id, name) {

@@ -30,6 +30,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { TASK_OWNER_LINE } from './work-brief.mjs'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
 import { AUTHORED, DSH, FAKE_CORE, FIXTURE, STATUS, SUBJECT, TOOL, WAIT, unique } from './system/constants.mjs'
@@ -37,7 +38,7 @@ import { Taskboard, json } from './system/world.mjs'
 import { S04_CORE } from './s04/fake-core-sessions.mjs'
 
 const T06 = Object.freeze({
-  ownerWords: 'ownerWords', ownerLabel: "Owner's words:", receipt: 'receiptId',
+  ownerWords: 'ownerWords', ownerLabel: TASK_OWNER_LINE, receipt: 'receiptId',
   attachmentId: /^sha256:[0-9a-f]{64}$/,
   batch: 3,
 })
@@ -206,7 +207,7 @@ caseTest('T06-R5-ST-3', 'other card edited', 'card 1 renamed with a new note, bl
   }
 })
 
-caseTest('T06-R5-DT-1', 'brief', 'each create\'s brief is [the card body text, "Owner\'s words:", ...the owner blocks exactly, in order]; no receiptId', TWO_BOOTS, async () => {
+caseTest('T06-R5-DT-1', 'brief', 'each create\'s brief is [the card body text, the owner\'s background line, ...the owner blocks exactly, in order]; no receiptId', TWO_BOOTS, async () => {
   const f = await scenarioFacts()
   f.batch.ids.forEach((id, i) => assertBrief(f.batch.requests[id], byId(f.hot, id), f.batch.marks[i], ATTACHED, 'card ' + (i + 1)))
 })
@@ -221,7 +222,7 @@ caseTest('T06-R5-BVA-1', 'empty owner words', 'an owner turn whose host words ar
   }
 })
 
-caseTest('T06-R5-EP-2', 'from a real owner prompt', 'an owner prompt carrying text + image + file refs: both cards store exactly those blocks and each brief ends with them after "Owner\'s words:"', TWO_BOOTS, async () => {
+caseTest('T06-R5-EP-2', 'from a real owner prompt', 'an owner prompt carrying text + image + file refs: both cards store exactly those blocks and each brief ends with them after the owner\'s background line', TWO_BOOTS, async () => {
   const f = await scenarioFacts()
   assert.ifError(f.promptError)
   assertWords(f.fromPromptCards, f.fromPrompt.ids, f.prompt, 'from the prompt')

@@ -69,10 +69,15 @@ window.__ModuleLoader__.load({
       function WakeMeta({ t, task, clock }) {
         const running = runningOf(task)
         const wake = running === 0 || BESIDE_RUNNING.includes(task.wake?.state) ? wakeText(t, task.wake, clock) : null
-        if (running === 0 && !wake) return null
+        const failure = task.leadFailure
+        // A failed turn's code is not always known, so it comes in its own brackets.
+        const code = failure?.kind === 'turn' && failure.code ? ' (' + failure.code + ')' : failure?.code ?? ''
+        if (running === 0 && !wake && !failure) return null
         return h('div', { className: S.meta },
           running > 0 ? h('span', { className: S.running, [HOOK.running]: running }, plural(t, 'running', running)) : null,
-          h(WakeLine, { wake: task.wake, text: wake }))
+          h(WakeLine, { wake: task.wake, text: wake }),
+          // Nobody leads the task now (view.js leadFailure): why, and how to retry.
+          failure ? h('span', { className: S.leadFailure, [HOOK.leadFailure]: failure.kind }, t('leadFailure.' + failure.kind, { code, reason: failure.reason ?? '', n: failure.count ?? '' })) : null)
       }
 
       /** Again until nothing goes: what one leaves behind may no longer belong (src/constants/unseen.js withoutUnseen). */
@@ -152,7 +157,7 @@ window.__ModuleLoader__.load({
           const timer = setTimeout(() => setAt(leave ? { ...at, leaving: true } : undefined), at.leaving ? BOARD.motion.exit.ms : BOARD.quoteTip.ms)
           return () => clearTimeout(timer)
         }, [at])
-        const refuse = () => write.say({ text: t('quoteRefused'), error: true })
+        const refuse = () => write.say(() => ({ text: t('quoteRefused'), error: true }))
         /** One quote of `text`; `chip` is what the composer shows of it: its title (the body too), detail and label if any. */
         const insert = (text, chip, event) => {
           let accepted = false
@@ -373,9 +378,9 @@ window.__ModuleLoader__.load({
           h(Collapse, { open: controls.open, attrs: { id: view.sectionId(status) } }, h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))))
       })
 
-      /** A Project page's child Projects as rows, each with its subtree's counts (Home shows tiles instead). */
+      /** A Project page's child Projects as rows hanging beneath it, each with its subtree's counts (Home shows tiles instead). */
       const FolderRows = ({ view, view: { t }, children }) => (children.length === 0 ? null : h(FolderSection, { title: t('projects') },
-        h('ul', { className: S.list }, children.map((project) => h(FolderRow, {
+        h('ul', { className: classes(S.list, S.branch) }, children.map((project) => h(FolderRow, {
           key: project.id, project, name: project.name, line: tallyText(t, project.subtree),
           attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
         })))))
@@ -399,7 +404,7 @@ window.__ModuleLoader__.load({
           const asked = places.moves.current
           const { status, body } = await request(BOARD.route.projectDelete, { id: places.here })
           if (places.moves.current !== asked) return
-          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setPreview(body.preview) } else write.say(outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
+          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setPreview(body.preview) } else write.say(() => outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
         }
         const confirm = async () => {
           const shown = preview

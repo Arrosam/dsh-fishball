@@ -998,7 +998,8 @@ class ProvisionBundledMembersTest(unittest.TestCase):
     """R5: the connector's bundled packages are found through the source's node_modules and stay inside it."""
 
     # Owner, 2026-12-06: the connector no longer bundles @modelcontextprotocol/client (a plain dependency).
-    REAL_MEMBERS = {"dsh-connector-adapter", "dsh-connector-watchdog", "dsh-connector-shared"}
+    # dsh-connector-watchdog was removed (owner decision, PS1-ADVISOR).
+    REAL_MEMBERS = {"dsh-connector-adapter", "dsh-connector-shared"}
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -1031,7 +1032,7 @@ class ProvisionBundledMembersTest(unittest.TestCase):
 
     def test_members_resolve_to_their_real_folders(self):
         expected = {
-            "dsh-connector-watchdog": self.linked_member("dsh-connector-watchdog", self.source / "amenities/watchdog"),
+            "dsh-connector-adapter": self.linked_member("dsh-connector-adapter", self.source / "pkgs/adapter"),
             "dsh-connector-shared": self.linked_member("dsh-connector-shared", self.source / "pkgs/shared"),
             "@scope/pkg": self.plain_member("@scope/pkg"),
             "@scope/linked": self.linked_member("@scope/linked", self.source / "pkgs/scoped-linked"),
@@ -1084,7 +1085,7 @@ class ProvisionBundledMembersTest(unittest.TestCase):
 class ProvisionBundledLinksTest(LabHarness):
     """R5: provision links the connector's bundled packages into the profile without declaring them."""
 
-    MEMBERS = {"dsh-connector-watchdog": "amenities/watchdog",
+    MEMBERS = {"dsh-connector-adapter": "dsh-connector/packages/dsh-connector-adapter",
                "dsh-connector-shared": "dsh-connector/packages/dsh-connector-shared",
                "@scope/client": None}  # None: a real folder inside node_modules
 

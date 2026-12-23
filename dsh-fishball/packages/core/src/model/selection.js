@@ -1,6 +1,6 @@
 /**
- * Fishball's model is the hosting DSH's default model (DESIGN §20, §41.1). DSH's
- * `agentDefaultModel` service is the one source: Fishball keeps no model setting of its own,
+ * Main's model, and any other role's unless set otherwise (`taskModel`, main/config.js), is the hosting DSH's default model (DESIGN §20, §41.1). DSH's
+ * `agentDefaultModel` service is the one source: main keeps no model setting of its own,
  * and a stale `fishball-core.model` value is ignored. The row `agent-default-model` holds that
  * default in the DSH profile; the service reads it and the DSH settings form writes it.
  */

@@ -22,6 +22,8 @@ Clickable mockup: [index.html](index.html) · this document is the complete plan
 
 ## 2. How Watch works today (baseline `f9152680c`)
 
+*(As of 2026-12-20. Since 2026-12-22 `taskSessions` is on by default for new work tasks; a scheduled Watch still never gets a task Session.)*
+
 | Area | Current behavior | Consequence for the redesign |
 |---|---|---|
 | Task kind/status | `kind: "watching"`, statuses `watching` and `dropped`; created by Fishball chat through `taskboard_add` (`amenities/taskboard/src/constants/statuses.js`, `amenities/taskboard/src/board.js`). | Keep the task kind and the Watching lane; change what a Watch contains and how it runs. |

@@ -2,8 +2,7 @@
  * What a refused tool argument set is missing or got wrong, as words for the caller (the user,
  * 2026-11-30: "the refusal must name each missing or invalid field and say what's expected"). The
  * one shared step behind every `invalid-arguments` the connector answers for a schema check: core
- * tools (mcp/tools/dispatch.js), contributed tools (contrib/calls.js) and the host start
- * (wire/domain.js `dshConnectorSessions.start`), so no tool words its own.
+ * tools (mcp/tools/dispatch.js) and contributed tools (contrib/calls.js), so no tool words its own.
  *
  * - `argumentProblems(schema, value)` → one line per violation DSH's validator reports (the same
  *   check as `validateValue`, all violations instead of the first), in its walk order:

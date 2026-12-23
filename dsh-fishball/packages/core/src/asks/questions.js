@@ -324,7 +324,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       throw error
     }
     const listed = registry?.questions() ?? []
-    return listed.flatMap(({ cardId, question, askedAt, source, projectId }) => {
+    return listed.flatMap(({ cardId, question, askedAt, source, projectId, direct }) => {
       let sessionId = mainSessionId
       if (projectId === undefined) {
         if (!mainOwned) return []
@@ -336,7 +336,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         sessionId = projectSessionOfId(projectId)
         if (!nonBlank(sessionId)) return []
       }
-      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }) }
+      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }), ...(direct === true ? { direct } : {}) }
       if (offerable(card)) return [{ card, shown: question }]
       // Read on every frame: each card is reported once, not on every read.
       const reported = keyOf(source, cardId)
@@ -713,6 +713,24 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
 
   /**
+   * The answers to `direct` projected questions: they are for whoever the provider passes them to, not for the session whose
+   * deck shows them, so they go to the provider at once and never on that session's lane (a manager's escalated question is
+   * its Task's to hear; the manager may be busy, or archived). Each card's write keeps the submission's receipt, so an exact
+   * retry answers the same; a provider's refusal gives the answer back as ever. False: the provider is away and nothing was
+   * written.
+   */
+  async function answeredDirectly(round, members, submission) {
+    if (members.some(({ record }) => !waiting?.()?.questionSource(record.source))) return false
+    for (const { record, answer } of members) {
+      const receipts = [...(record.receipts ?? []), { seq: Q.directReceipt, sessionId: round.sessionId, ...submission }]
+      const returnedAnswers = (record.returnedAnswers ?? []).filter(({ id }) => id !== answer.id)
+      if (!await settle(record, [answer], { receipts, returnedAnswers })) return false
+    }
+    submissions.set(retryId({ sessionId: round.sessionId, submissionId: submission.submissionId }), submission)
+    return true
+  }
+
+  /**
    * Whether conversation `viewer` may lend its uploads to an answer of `members`: the card's own Session, or a
    * conversation whose deck shows every one of those cards (main's: all; a Project's: its subtree). Receipts stay bound
    * to the Session that uploaded them; this only bounds which Session a send may name for them.
@@ -740,11 +758,15 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const issuer = issuerOfSession(sessionId)
       if (issuer === undefined) return expired()
       const retry = submissions.get(retryId({ sessionId, submissionId }))
-      if (retry) return retry.requestHash === requestHash ? accepted(retry.closed) : refusal(REFUSAL.alreadySettled)
+      // A direct answer was recorded before its round could end (`answeredDirectly`), and a card that came meanwhile keeps it open.
+      if (retry) return retry.requestHash === requestHash ? accepted(retry.closed && ended.has(roundKey(round))) : refusal(REFUSAL.alreadySettled)
       if (deckId !== currentDeck(sessionId)) return expired()
       let live = projectedFor(sessionId)
       let checked = checkCards(issuer, cards, live)
       if (!checked.ok) return checked
+      // A provider takes words only: refused before any file is stored, rather than dropping the owner's files unsaid.
+      const filesNotTaken = () => parts.length > 0 && checked.members.some(({ record }) => record.direct === true)
+      if (filesNotTaken()) return { ...refusal(REFUSAL.invalidArguments), ...Q.filesNotTaken }
       let admission = NO_ATTACHMENTS
       if (parts.length) {
         // Admitted for the issuing Session's own Agent: the one the answer is delivered to.
@@ -762,6 +784,22 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         checked = checkCards(issuer, cards, live)
         if (!checked.ok) return checked
         if (!mayUploadFrom(uploadedIn, issuer, checked.members)) return fileUnavailable()
+        if (filesNotTaken()) return { ...refusal(REFUSAL.invalidArguments), ...Q.filesNotTaken }
+      }
+      const forProvider = checked.members.filter(({ record }) => record.direct === true)
+      if (forProvider.length > 0) {
+        // The round ends with this answer only when it holds others to send (`finishIfComplete`). A page told so of a round
+        // that goes on would lock every later card in it.
+        const finishes = forProvider.length === checked.members.length && held(round).length > 0 && completeRound(round, live, forProvider)
+        if (!await answeredDirectly(round, forProvider, { submissionId, requestHash, closed: finishes })) return refusal(REFUSAL.operationFailed)
+        checked.members = checked.members.filter(({ record }) => record.direct !== true)
+        live = projectedFor(sessionId)
+        if (checked.members.length === 0) {
+          // Answers held for this round may have waited for this very card.
+          await finishIfComplete(sessionId)
+          publish()
+          return accepted(ended.has(roundKey(round)))
+        }
       }
       const providers = providersOf(sessionId, live)
       // A projected waiting-provider question (a task board review or feedback row) is an owner decision whose

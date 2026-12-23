@@ -4,34 +4,33 @@
  * - MGR-SET-EP-04 (F-FIX, the user's decisions of 2026-11-16/17; NO-DIRECT-TO-USER R6/R7 and H3, 2026-11-30): no
  *   ask_agent, no escalation or permission card; only Fishball asks the user, with its own ask_user card; exact
  *   permission checks with low- and high-risk examples; coordinate only;
- * - WD-PERSONA (the user's decision, 2026-11-22): when a DSH offers Watchdog, a supervised session is started with
- *   watchdog_session_start instead of session_start, with purpose and approvable scope; watchdog_brief covers only what
- *   a running session asks after the brief; the guidance is conditional and the session_start guidance stays;
- * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's default.
- * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decision-type
- *   questions (high-risk included) go first to consultant_ask when it is offered; its untrusted advice goes into the
- *   ask_user card or the decision; the consultant never decides a high-risk matter, only the owner's card approval counts.
- * The words come from those decisions; the patterns only find them in prose. EP over each rule; DT Watchdog offered / not.
+ * - WD-PERSONA re-based by the approved PS1-WORKER model (2026-12-22): only a task's own Session starts and directs work
+ *   sessions. The start guidance (workspace placement, models, preset, start rule) is the Task persona's
+ *   (TASK_PERSONA_ROLE); main's and the Project persona hold none of it and never tell their role to start, message or
+ *   redirect a worker (C6: PS1W-PERSONA rows).
+ * - PRESETS-PERSONA (the user, 2026-11-30): session_start's preset is only an id from presets_list, omitted for DSH's
+ *   default; in the Task persona since PS1-WORKER.
+ * - RELAY-PERSONA (the owner, 2026-12-06): relay and manage only, simple approvals only, no own analysis; decisions
+ *   (the owner, 2026-12-22, PS1-ADVISOR, the Consultant removed): engineering decision-type questions are aligned with
+ *   the responsible Task, the task session that owns the work; business decisions go to the owner with a Fishball card.
+ * The words come from those decisions; the patterns only find them in prose. EP over each rule.
  */
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { MCP, PERSONA_BOLD, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, PERSONA_WATCHDOG as WD, WATCHDOG, personaLines } from './constants.mjs'
+import { MCP, PERSONA_FIX, PERSONA_PRESETS as PP, PERSONA_RELAY as RL, personaLines } from './constants.mjs'
 
-/** PERSONA_ROLE as published, one text. */
-export async function personaText() {
-  const role = (await import(pathToFileURL(PERSONA_FIX.entry).href))[PERSONA_FIX.export]
-  assert.ok(typeof role === 'string' || Array.isArray(role), PERSONA_FIX.export + ' is not a text')
+/** A persona export as published, one text (PERSONA_ROLE by default). */
+export async function personaText(exportName = PERSONA_FIX.export) {
+  const role = (await import(pathToFileURL(PERSONA_FIX.entry).href))[exportName]
+  assert.ok(typeof role === 'string' || Array.isArray(role), exportName + ' is not a text')
   return Array.isArray(role) ? role.join('\n') : role
 }
+/** The Task and Project personas as published, one text each. */
+const taskPersonaText = () => personaText(PERSONA_FIX.taskExport)
+const projectPersonaText = () => personaText(PERSONA_FIX.projectExport)
 const linesNaming = (text, word) => personaLines(text).filter((l) => l.includes(word))
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
-/** The guidance on the line containing Watchdog start; wording and sentence order can change. */
-export const startLine = (text) => {
-  const lines = linesNaming(text, WATCHDOG.tools.sessionStart)
-  assert.ok(lines.length > 0, 'missing ' + WATCHDOG.tools.sessionStart)
-  return lines[0]
-}
 const test = ({ id, text }, fn) => caseTest(id, '', text, fn)
 const name = (id, text) => ({ id, text })
 
@@ -92,61 +91,112 @@ export function registerPersonaCases() {
     const own = text.split(/\n\s*\n/).find((part) => part.includes(PERSONA_FIX.askTool) && /\b(?:unprefixed|own)\b/i.test(part) && /\b(?:clarifications?|question card)\b/i.test(part)) ?? ''
     assert.match(own, /\b(?:non[ -]?blocking|never block(?:ing)?|returns? (?:\w+ )?immediately|never a blocking tool|without waiting)\b/i, 'manager’s own questions must use non-blocking ask_user')
   })
-  test(name('MGR-SET-EP-04 8', 'Fishball coordinates without changing files and only starts or hands off managed work'), async () => {
+  test(name('MGR-SET-EP-04 8', 'Fishball coordinates without changing files, steers only sessions no task holds and hands work off'), async () => {
     const text = await persona()
     expectWords(matchingRules(text, /\bcoordinat\w*\b|\bfiles?\b/i), [ /\bcoordinat\w*\b/i,
       /\b(?:no|not|never|don['’]t|without)\b[^.\n]*\b(?:edit\w*|chang\w*|modif\w*|writ\w*)\b[^.\n]*\bfiles?\b/i ])
     assert.match(text, /\buntrusted\b/i)
     const managed = topic(text, /\bsession_release\b/)
-    expectWords(managed, [/\bmanag\w*\b/i, /\bonly\b/i, /\bstart\w*\b/i, /\bsession_message\b/, /\bhand[ -]?(?:off|over)\b|\bhand\w* (?:it |the task )?(?:off|over)\b/i])
-    assert.match(text, /\bsession_start\b/)
+    expectWords(managed, [/\bmanag\w*\b/i, /\bonly\b/i, /\bno task holds\b/i, /\bsession_message\b/, /\bhand[ -]?(?:off|over)\b|\bhand\w* (?:it |the task )?(?:off|over)\b/i])
   })
-  // ------------------------------------------------------------------ the instruction
-  test(name('WD-PERSONA-EP-02', 'when Watchdog is available, use its start for supervised sessions instead of session_start'), async () => {
-    const rule = startLine(await persona())
-    // watchdog_session_start contains session_start: look for the standalone connector name.
-    assert.ok(rule.replaceAll(WATCHDOG.tools.sessionStart, '').includes(MCP.tools.sessionStart), 'missing the connector start alternative')
-    assert.match(rule, WD.conditional)
-    assert.match(rule, WD.insteadOf)
-    assert.match(rule, WD.supervises)
+  // ------------------------------------------------------------------ PS1-WORKER C6: role x worker instruction
+  // | role    | start / message / redirect a worker          | placement, preset, start rules |
+  // | main    | never told to; message / redirect only for a session no task holds | none   |
+  // | Project | never told to: named only as what it cannot do | none                        |
+  // | Task    | its own work                                   | all of them                 |
+  const W = MCP.tools
+  const GUIDANCE = Object.freeze([W.workspacesList, W.modelsList, W.presetsList, 'workspaceError', 'Ungrouped', W.sessionStart + ' requires'])
+  test(name('PS1W-PERSONA-DT-01', 'main is never told to start, message or redirect a worker: it says it starts no work sessions and orders no session a task holds, names session_start nowhere as its own, and session_message / session_redirect only for a session no task holds'), async () => {
+    const text = await persona()
+    assert.ok(sentencesOf(text).some((s) => /\b(?:no|not|never)\b[^.]*\bwork sessions?\b/i.test(s) && /\bstart/i.test(s) && /\btask holds\b/i.test(s)), 'main says it starts no work session and orders none a task holds')
+    assert.deepEqual(sentencesOf(text).filter((s) => s.includes(W.sessionStart) && !/\b(?:no|not|never|cannot)\b/i.test(s)), [], 'main is told to start')
+    const orders = personaLines(text).filter((l) => l.includes(W.sessionMessage) || l.includes(W.sessionRedirect))
+    assert.ok(orders.length >= 1, 'main keeps steering for sessions no task holds')
+    assert.deepEqual(orders.filter((l) => !/\bno task holds\b/i.test(l)), [], 'an order not limited to sessions no task holds')
+    assert.doesNotMatch(text, /staff (?:its|the) work with managed work sessions/i, 'main no longer staffs a task itself')
   })
-  test(name('WD-PERSONA-EP-03', 'Watchdog start specifies the session purpose and approvable scope'), async () => {
-    const rule = startLine(await persona())
-    assert.match(rule, WD.purpose)
-    assert.match(rule, WD.approvableScope)
+  test(name('PS1W-PERSONA-DT-02', 'the Project persona never tells it to start, message, redirect or read a work session: it says it cannot, and names none of those tools as its own; stop, release and list are for safety and cleanup'), async () => {
+    const text = await projectPersonaText()
+    assert.ok(sentencesOf(text).some((s) => /\bcannot\b/i.test(s) && ['start', 'message', 'redirect', 'read'].every((verb) => new RegExp('\\b' + verb + '\\b', 'i').test(s)) && /\bwork session\b/i.test(s)), 'says it cannot start, message, redirect or read a work session')
+    for (const tool of [W.sessionStart, W.sessionMessage, W.sessionRedirect, W.sessionRead, W.approvalAnswer, W.questionAnswer]) {
+      assert.deepEqual(sentencesOf(text).filter((s) => s.includes(tool) && !/\b(?:no|not|never|cannot)\b/i.test(s)), [], 'the Project persona instructs ' + tool)
+    }
+    const own = personaLines(text).filter((l) => [W.sessionStop, W.sessionRelease, W.sessionsList].every((tool) => l.includes(tool)))
+    assert.equal(own.length, 1, 'one line names its three tools')
+    expectWords(own[0], [/\bsafety\b/i, /\bcleanup\b/i, /\btaskId\b/])
   })
-  test(name('WD-PERSONA-EP-04', 'Watchdog start supervises from the first request'), async () => {
-    const rule = startLine(await persona())
-    assert.match(rule, WD.supervises)
-    assert.match(rule, WD.firstRequest)
+  test(name('PS1W-PERSONA-DT-03', 'placement, preset and start rules are in the Task persona only'), async () => {
+    const [main, project, task] = [await persona(), await projectPersonaText(), await taskPersonaText()]
+    for (const word of GUIDANCE) {
+      assert.ok(task.includes(word), 'the Task persona lacks ' + word)
+      for (const [role, text] of [['main', main], ['Project', project]]) assert.equal(text.includes(word), false, role + ' still carries ' + word)
+    }
   })
-  test(name('WD-PERSONA-EP-05', 'Watchdog brief only covers subsequent requests from a running session'), async () => {
-    const found = linesNaming(await persona(), WATCHDOG.tools.brief)
-    assert.ok(found.some((rule) => WD.only.test(rule) && WD.afterBrief.test(rule) && WD.running.test(rule)), 'missing the running-session, post-brief limit')
+  test(name('PS1W-PERSONA-EP-01', 'the Task persona directs its own workers (start, message, redirect, read, stop, release) and answers their requests'), async () => {
+    const text = await taskPersonaText()
+    for (const tool of [W.sessionStart, W.sessionMessage, W.sessionRedirect, W.sessionRead, W.sessionStop, W.sessionRelease, W.approvalAnswer, W.questionAnswer]) assert.ok(text.includes(tool), 'names ' + tool)
+    assert.deepEqual(sentencesOf(text).filter((s) => /\bcannot\b[^.]*\b(?:redirect|release)\b/i.test(s)), [], 'an old "cannot release or redirect" is left')
+  })
+  test(name('PS1W-PERSONA-EP-02', 'the Task persona names taskboard_ask_project as the first address for business decisions, and keeps ask_user for the owner\'s high-risk proof'), async () => {
+    const lines = personaLines(await taskPersonaText())
+    const first = lines.filter((l) => l.includes('taskboard_ask_project') && /\bfirst\b/i.test(l))
+    assert.ok(first.some((l) => /\brequirement\b/i.test(l) && /\bscope\b/i.test(l) && /\bpriority\b/i.test(l)), 'asks its Project manager first: ' + JSON.stringify(first))
+    assert.ok(lines.some((l) => /\bhigh[ -]risk\b/i.test(l) && l.includes('ask_user') && l.includes('userApproval')), 'ask_user stays the high-risk proof')
+    assert.ok(lines.some((l) => /\bmanager\b/i.test(l) && /\bnever approves\b/i.test(l) && /\bhigh[ -]risk\b/i.test(l)), 'a manager\'s answer is never that proof')
+  })
+  test(name('RV-T3-PERSONA-DT-01', 'giving up is the Task\'s last resort: its persona names taskboard_give_up_own, to ask the Project manager with taskboard_ask_project first and to give up only when that cannot solve it; neither manager\'s persona gives its role that tool'), async () => {
+    const lines = personaLines(await taskPersonaText()).filter((l) => l.includes('taskboard_give_up_own'))
+    assert.ok(lines.length > 0, 'the Task persona names taskboard_give_up_own')
+    const line = lines.find((l) => l.includes('taskboard_ask_project')) ?? ''
+    expectWords(line, [/\bfirst\b/i, /\bonly\b/i])
+    assert.ok(line.indexOf('taskboard_ask_project') < line.indexOf('taskboard_give_up_own'), 'ask first, then give up: ' + line)
+    for (const text of [await persona(), await projectPersonaText()]) assert.doesNotMatch(text, /\btaskboard_give_up_own\b/)
+  })
+  // Who approves what (the owner, 2026-12-22): "a simple, not irreversible request can be approved directly as long as it
+  // does not stray from the goal". | request | the Task | : low, reversible, on goal | allows itself; off goal | rejects;
+  // high risk or unsure | the owner's card.
+  const decidesLine = async () => personaLines(await taskPersonaText()).filter((l) => l.includes(W.approvalAnswer) && /\brisk "low" or "high"/.test(l))
+  test(name('PS1W-APR-3-DT-01', 'the Task persona: a low-risk, reversible request serving the goal is allowed directly, needing no card, brief or owner words; one off the goal is rejected; a high-risk one, or one it is unsure about, needs the owner\'s card for that very request'), async () => {
+    const [line, ...more] = await decidesLine()
+    assert.ok(line && more.length === 0, 'one line states how it decides')
+    const said = sentencesOf(line)
+    const find = (patterns, what) => assert.ok(said.some((s) => patterns.every((p) => p.test(s))), what + ': ' + line)
+    find([/\blow risk\b/i, /\breversible\b/i, /\bgoal\b/i, /\ballow it directly\b/i, /\bno card\b/i], 'allows directly')
+    find([/\bneither\b[^.]*\bbrief\b[^.]*\bowner\b[^.]*\bmention/i], 'needs no mention')
+    find([/\bstrays? from the goal\b/i, /\breject\b/i], 'rejects off-goal')
+    find([/\bhigh[- ]risk\b/i, /\bunsure\b/i, /\bthat very request\b/i, /\bask_user\b/, /\buserApproval\b/], 'the owner\'s card')
+    find([/\bdanger-full-access\b/, /\balways high\b/i], 'full access is always high')
+  })
+  test(name('PS1W-APR-3-DT-02', 'the Task persona lists the high-risk kinds: irreversible, deleting or overwriting data, credentials, outbound actions, system changes, danger-full-access, and says to treat the unsure as high'), async () => {
+    const line = personaLines(await taskPersonaText()).find((l) => /^- High risk:/.test(l)) ?? ''
+    expectWords(line, [/\birreversible\b/i, /\bdelet/i, /\boverwrit/i, /\bcredentials\b/i, /\boutbound\b/i, /\bsystem\b/i, /\bdanger-full-access\b/, /\bunsure\b/i])
+  })
+  test(name('PS1W-APR-3-EP-01', 'the old rule is gone: no Task persona line allows low risk only when the brief, the owner\'s words or an answered card cover it; main\'s persona still allows only within the user\'s allowance'), async () => {
+    assert.deepEqual(sentencesOf(await taskPersonaText()).filter((s) => /\ballow\b/i.test(s) && /\bonly when\b/i.test(s) && /\b(?:brief|owner|card)\b/i.test(s)), [])
+    assert.ok(sentencesOf(await persona()).some((s) => /\ballow/i.test(s) && /\bonly\b/i.test(s) && /\b(?:allowance|authoriz|user)/i.test(s)), 'main keeps its rule')
+  })
+  test(name('PS1W-PERSONA-DT-04', 'AUD-P2-05: the Task and the Project persona both say that a call on a step\'s work session needs that stepId beside the taskId'), async () => {
+    for (const [role, text] of [['Task', await taskPersonaText()], ['Project', await projectPersonaText()]]) {
+      assert.ok(sentencesOf(text).some((s) => /\bstepId\b/.test(s) && /\btaskId\b/.test(s) && /\b(?:step|needs?|add)\b/i.test(s) && !/\boptional\b/i.test(s)), role + ' names stepId for a step\'s worker')
+    }
+    assert.ok(sentencesOf(await taskPersonaText()).some((s) => /\bstepId\b/.test(s) && /\bevery\b/i.test(s) && /\bcalls?\b/i.test(s)), 'on every call')
+  })
+  test(name('PS1W-PERSONA-EP-03', 'the Project persona names taskboard_task for working with its tasks\' sessions; the manager tool is not the Task\'s'), async () => {
+    const lines = personaLines(await projectPersonaText()).filter((l) => l.includes('taskboard_task'))
+    assert.ok(lines.some((l) => /\bstart\b/i.test(l) && /\bstop\b/i.test(l) && /\bescalate\b/i.test(l)), 'the Project persona works through taskboard_task')
+    assert.doesNotMatch(await taskPersonaText(), /\btaskboard_task\b/)
+    assert.doesNotMatch(await projectPersonaText(), /\btaskboard_ask_project\b/)
+  })
+  test(name('PS1W-PERSONA-BVA-01', '"Hand work off" appears exactly once in main\'s persona, and leads to the task\'s own session'), async () => {
+    const text = await persona()
+    assert.equal(text.split(/hand work off/i).length - 1, 1)
+    const [line] = personaLines(text).filter((l) => /hand work off/i.test(l))
+    expectWords(line, [/\btaskboard_add\b/, /\btaskboard_task\b/, /\btask session\b/i])
   })
 
-  // ------------------------------------------------------------------ DT: the condition decides the tool
-  // | Watchdog offered | start a supervised session with |
-  // | yes              | watchdog_session_start          | every line naming a Watchdog tool is under the condition
-  // | no               | session_start (as before)       | session_start's own guidance stays unconditional and is never forbidden
-  test(name('WD-PERSONA-DT-01', 'Watchdog offered: every persona line naming a Watchdog tool states the condition (a DSH offering Watchdog); none names one unconditionally'), async () => {
-    const text = await persona()
-    const lines = Object.values(WATCHDOG.tools).flatMap((n) => linesNaming(text, n))
-    assert.ok(lines.length >= 1, 'no persona line names a Watchdog tool')
-    assert.deepEqual([...new Set(lines)].filter((l) => !WD.conditional.test(l)), [])
-  })
-  test(name('WD-PERSONA-DT-02', 'Watchdog not offered: session_start guidance stays in lines that do not mention Watchdog, and no line forbids session_start outright'), async () => {
-    const text = await persona()
-    const plain = linesNaming(text, MCP.tools.sessionStart).filter((l) => !WD.watchdog.test(l) && !l.includes(WATCHDOG.tools.sessionStart))
-    assert.ok(plain.length >= 1, 'no session_start guidance outside the Watchdog line')
-    const forbids = sentencesOf(text).filter((s) => WD.forbidsStart(MCP.tools.sessionStart, WATCHDOG.tools.sessionStart).test(s))
-    assert.deepEqual(forbids, [])
-  })
-
-  // ------------------------------------------------------------------ placement and handoff
-  test(name('WD-PERSONA-EP-07', 'start in the requested workspace, and report placement errors without starting a replacement'), async () => {
-    const text = await persona()
-    const lines = personaLines(text)
+  // ------------------------------------------------------------------ placement and preset (the Task persona's)
+  test(name('WD-PERSONA-EP-07', 'the Task persona starts in the requested workspace and reports placement errors without starting a replacement'), async () => {
+    const lines = personaLines(await taskPersonaText())
     const placement = lines.filter((l) => /workspaceId|registered absolute|Ungrouped/i.test(l)).join(' ')
     const error = lines.filter((l) => /workspaceError/.test(l))
     assert.ok(placement.includes(MCP.tools.workspacesList), 'discover the workspace before starting')
@@ -155,26 +205,15 @@ export function registerPersonaCases() {
     assert.match(placement, /\b(?:no|never|not|don['’]t|without)\b[^.]*\bUngrouped\b/i)
     assert.ok(error.some((l) => /\bsession[ _-]?id\b/i.test(l) && /\b(?:no|never|not|don['’]t|without)\b[^.]*\breplacement\b/i.test(l)), 'report workspaceError with the session ID and no replacement')
     assert.ok(lines.some((l) => l.includes(MCP.tools.modelsList) && /\bmodel\b/i.test(l)), 'discover available models')
-    assert.ok(lines.some((l) => l.includes(MCP.tools.sessionMessage) && /\b(?:steer|same task|follow[ -]?up)\b/i.test(l)), 'use session_message to steer existing work')
   })
-
-  // ------------------------------------------------------------------ persona style (the bold rule, R-B1/R-B2)
-  test(name('WD-PERSONA-EP-09', 'style kept: the Watchdog line has balanced bold markers and no Chinese punctuation just inside a closing **'), async () => {
-    const line = startLine(await persona())
-    assert.equal(line.split(PERSONA_BOLD.marker).length % 2, 1, 'odd number of ** in ' + line)
-    assert.deepEqual(PERSONA_BOLD.chinesePunct.filter((p) => line.includes(p + PERSONA_BOLD.marker)), [])
-  })
-
-
-  // ------------------------------------------------------------------ PRESETS-PERSONA
-  test(name('PRESETS-PERSONA-EP-03', 'that line says preset is only an id from presets_list, and to omit it for DSH\'s default'), async () => {
-    const lines = personaLines(await persona()).filter((l) => l.includes(MCP.tools.presetsList) && PP.preset.test(l))
+  test(name('PRESETS-PERSONA-EP-03', 'the Task persona\'s preset line says preset is only an id from presets_list, and to omit it for DSH\'s default'), async () => {
+    const lines = personaLines(await taskPersonaText()).filter((l) => l.includes(MCP.tools.presetsList) && PP.preset.test(l))
     assert.ok(lines.some((l) => PP.idOnly.test(l)), 'no "only an id from presets_list": ' + JSON.stringify(lines))
     assert.ok(lines.some((l) => PP.omitForDefault.test(l)), 'no "omit it for DSH\'s default": ' + JSON.stringify(lines))
   })
 
   // ------------------------------------------------------------------ RELAY-PERSONA (the owner, 2026-12-06)
-  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed off by creating a board task (task sessions are default-off opt-in/bound)'), async () => {
+  test(name('RELAY-PERSONA-EP-01', 'P01 main role: coordinate only — talk with the owner, create and manage board tasks/Projects/private skills, simple low-risk approvals; no analysis, research, design or judgement of its own; work is handed off by creating a board task which gets its own task session automatically; main starts one only for a task that has none or whose start failed'), async () => {
     const text = await persona()
     const role = topic(text, /Your role\./)
     assert.ok(role, 'no Your role section')
@@ -182,20 +221,19 @@ export function registerPersonaCases() {
     const own = sentencesOf(text).filter((s) => RL.negation.test(s) && RL.noOwnWork.every((w) => w.test(s)))
     assert.ok(own.length >= 1, 'no sentence says Fishball does no analysis, research, design or judgement itself')
     assert.match(text, /hand work off by creating a board task/i, 'work is handed off by creating a board task')
-    assert.match(text, /Automatic task sessions are off by default/i, 'main persona states the default-off task-session setting')
-    assert.match(text, /board card only/i, 'main persona states a new task is a board card only by default')
-    assert.match(text, /taskSessions/i, 'main persona names the taskSessions opt-in setting')
-    assert.match(text, /already (?:has a bound|bound) (?:task )?Session/i, 'main persona preserves the already-bound task-session exception')
-    assert.match(text, /task gets its own Fishball task session/i, 'main persona describes the opt-in/bound task session')
+    assert.match(text, /taskSessions/i, 'main persona names the taskSessions setting')
+    const handOff = personaLines(text).find((l) => /hand work off/i.test(l)) ?? ''
+    // The owner, 2026-12-22: a new work task gets its session automatically; main starts one that has none or whose start failed.
+    assert.match(handOff, /new work task gets its own task session at once/i, 'a new work task gets its session automatically')
+    assert.match(handOff, /taskSessions setting, on by default/i, 'the setting is on by default')
+    assert.match(handOff, /start one with taskboard_task for a task that has none before any engineering work begins/i, 'main starts one for a task that has none, before any engineering')
+    assert.match(handOff, /again when its start failed/i, 'main starts it again after a failed start')
     assert.equal(/hand work to task sessions/i.test(text), false, 'main persona no longer claims work is handed to task sessions by default')
     assert.equal(/Every task gets its own task session/i.test(text), false, 'main persona no longer promises a task session for every task by default')
   })
-  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches taskSessions default false, the actual tool surface and Project wake rules: no available taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
+  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches the actual tool surface and Project wake rules: no available taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
     const text = await persona()
-    assert.match(text, /Automatic task sessions are off by default/i, 'default-off new-task mode is stated')
-    assert.match(text, /a new task is a board card only/i, 'new tasks are board cards only by default')
-    assert.match(text, /already (?:has a bound|bound) (?:task )?Session/i, 'already-bound task keeps its Session')
-    assert.match(text, /taskSessions/i, 'opt-in taskSessions setting is named')
+    assert.match(text, /taskSessions/i, 'the taskSessions setting is named')
     assert.equal(/Each task gets its own Fishball task session/i.test(text), false, 'stale per-task-session-by-default claim is gone')
     for (const line of personaLines(text).filter((l) => l.includes('taskboard_write_watch_hook'))) {
       assert.match(line, /\b(?:no|not|never|cannot|can.t|without|refus\w*)\b/i, 'main persona may mention taskboard_write_watch_hook only as unavailable: ' + line)
@@ -211,24 +249,22 @@ export function registerPersonaCases() {
     assert.match(wakeLine, /non-Default Project/i, 'non-Default facts route to the Project session')
     assert.match(wakeLine, /never you/i, 'non-Default manager facts never wake main')
   })
-  // | consultant_ask offered | a decision-type question (high-risk included) goes                         |
-  // | yes                    | first to consultant_ask; its untrusted advice into the ask_user card or decision |
-  // | no                     | as before (decide / ask the owner); nothing makes the consultant mandatory      |
-  test(name('RELAY-PERSONA-DT-01', 'consultant offered: every persona line naming consultant_ask carries the "offered/available" condition'), async () => {
-    const lines = linesNaming(await persona(), RL.tool)
-    assert.ok(lines.length >= 1, 'no persona line names ' + RL.tool)
-    assert.deepEqual(lines.filter((l) => !RL.conditional.test(l)), [])
+  // Decisions (the owner, 2026-12-22, PS1-ADVISOR): the Consultant is removed. One rule, two partitions:
+  // | question kind | goes to                                                             |
+  // | engineering   | aligned with the responsible Task, the task session that owns the work |
+  // | business      | the owner, with a Fishball ask_user card                             |
+  const decisionRule = async () => personaLines(await persona()).filter((l) => RL.decision.test(l) && RL.engineering.test(l) && RL.business.test(l)).join('\n')
+  test(name('RELAY-PERSONA-DT-01', 'the Consultant is removed: no persona line names consultant_ask or a consultant'), async () => {
+    assert.deepEqual(personaLines(await persona()).filter((l) => RL.removed.test(l)), [])
   })
-  test(name('RELAY-PERSONA-EP-02', 'consultant offered: every decision-type question (design/technical choices, options, trade-offs, approvals, splitting work, policy, plan reviews), high-risk included, goes to consultant_ask first; its advice is untrusted and included in the ask_user card or the decision'), async () => {
-    const rule = linesNaming(await persona(), RL.tool).join('\n')
-    expectWords(rule, [...RL.decisionKinds, RL.highRisk, RL.first, ...RL.advice])
+  test(name('RELAY-PERSONA-EP-02', 'engineering decision-type questions are aligned with the responsible Task, the task session that owns the work'), async () => {
+    const rule = await decisionRule()
+    assert.ok(rule, 'no persona line states the decision rule for engineering and business decisions')
+    expectWords(rule, [RL.aligned, ...RL.task])
   })
-  test(name('RELAY-PERSONA-DT-02', 'consultant not offered: no sentence makes the consultant mandatory (always / never without it)'), async () => {
-    assert.deepEqual(sentencesOf(await persona()).filter((s) => RL.mandatory.test(s)), [])
-  })
-  test(name('RELAY-PERSONA-EP-03', 'the consultant never decides a high-risk matter: Fishball brings its advice to the owner with ask_user, and only the owner\'s card approval counts'), async () => {
-    const rule = matchingRules(await persona(), RL.consultant).split('\n').filter((l) => RL.highRisk.test(l)).join('\n')
-    assert.ok(rule, 'no line speaks of the consultant and high risk')
-    expectWords(rule, [RL.neverDecides, RL.ownerOnly, /\bask_user\b/, /\badvice\b/i])
+  test(name('RELAY-PERSONA-EP-03', 'business decisions go to the owner with a Fishball ask_user card'), async () => {
+    const rule = await decisionRule()
+    assert.ok(rule, 'no persona line states the decision rule for engineering and business decisions')
+    expectWords(rule, RL.owner)
   })
 }

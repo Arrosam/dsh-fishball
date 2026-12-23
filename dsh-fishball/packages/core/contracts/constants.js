@@ -166,8 +166,6 @@ export const WAKE = Object.freeze({
       message: WAKE_CLASS.wake,
       notice: WAKE_CLASS.wake,
       ask: WAKE_CLASS.wake,
-      // The watchdog's drift event (dsh-connector-watchdog), a contributed type.
-      'contributed:dsh-connector-watchdog.drift': WAKE_CLASS.wake,
       state: WAKE_CLASS.silent,
       settlement: WAKE_CLASS.silent,
       retirement: WAKE_CLASS.silent,
@@ -419,29 +417,13 @@ export const WAKE_QUEUE = Object.freeze({
   connectorContextTypes: Object.freeze([MCP.eventTypes.settlement, MCP.eventTypes.retirement, MCP.eventTypes.state]),
 })
 
-/**
- * dsh-connector-watchdog's contributed tools the persona names (their local names; the model sees
- * each with the connector's MCP prefix and `MCP.namespace.externalName`). The amenity is optional:
- * the persona tells Fishball to use them only when a DSH offers them.
- * `sessionStart` starts a session already briefed, so Watchdog supervises it from its first request;
- * `brief` covers only what a running session asks after the brief (the gap the user's 2026-11-22
- * decision closes at creation).
- */
-export const WATCHDOG = Object.freeze({
-  tools: Object.freeze({ sessionStart: 'watchdog_session_start', brief: 'watchdog_brief' }),
-})
-
 // ------------------------------------------------------------------------- required task start (index.d.ts)
-
-// dsh-connector-watchdog's package name, the namespace of its contributed tools' public names
-// (amenities/watchdog/src/constants.js; core does not import the amenity).
-const WATCHDOG_NAMESPACE = 'dsh-connector-watchdog'
 
 /**
  * A guarded start names the task it works for (index.d.ts `FishballTaskPort`, `fishballInstance.taskPort`).
- * - `tools`: the two start tools the guard covers: the connector's `session_start` and Watchdog's
- *   start by its public name (namespace, `MCP.namespace.separator`, local name);
- * - `args`: the argument names both take, frozen: `taskId` required, `stepId` optional, each read by
+ * - `tools`: the start tool the guard covers: the connector's `session_start` (Watchdog's start left with
+ *   dsh-connector-watchdog, removed by the owner, PS1-ADVISOR; the session hierarchy supervises instead);
+ * - `args`: the argument names it takes, frozen: `taskId` required, `stepId` optional, each read by
  *   the rules of taskboard_attach's argument of the same name;
  * - `refusal`: the codes core's guard and the task board's port share. `boardNotLoaded` is the
  *   answer while no port is registered: a start is refused, never let through. The other four are
@@ -453,10 +435,7 @@ const WATCHDOG_NAMESPACE = 'dsh-connector-watchdog'
  *   undone by these calls on the started session, in this order: stop, then release.
  */
 export const TASK_START = Object.freeze({
-  tools: Object.freeze({
-    sessionStart: MCP.tools.sessionStart,
-    watchdogSessionStart: WATCHDOG_NAMESPACE + MCP.namespace.separator + WATCHDOG.tools.sessionStart,
-  }),
+  tools: Object.freeze({ sessionStart: MCP.tools.sessionStart }),
   args: Object.freeze({ taskId: 'taskId', stepId: 'stepId' }),
   refusal: Object.freeze({
     boardNotLoaded: 'board-not-loaded',
@@ -510,8 +489,10 @@ export const TASK_BRIEF = Object.freeze({
  * DESIGN §41.1, split task W01).
  * - `tools`: the connector tools a task is offered on each target, and no others: the guarded start
  *   (`TASK_START`), the three follow-ups on a worker it already holds and (W03) the two answers to a request
- *   one of its workers raised. No session list, release, redirect, prompt or raw tool: knowing a worker's id
- *   never grants control of it;
+ *   one of its workers raised. PS1-WORKER (2026-12-22): as the engineering lead it also redirects and releases its own
+ *   workers. No session list, prompt or raw tool: knowing a worker's id never grants control of it;
+ * - `discovery`: the read-only listings a start's `folder`, `model` and `preset` come from. They read the DSH, not a
+ *   session, so only the caller's own `taskId` is checked;
  * - `answers`: each answer tool's argument naming the request it answers (the connector's `approvalId` /
  *   `questionId`, both the request's `payload.approvalId`), and `offerArgument`, the offer id it names. A task's
  *   answer is sent only for the latest revision Fishball received of a request it routed to that task under the
@@ -530,7 +511,10 @@ export const TASK_WORK = Object.freeze({
     sessionStop: MCP.tools.sessionStop,
     approvalAnswer: MCP.tools.approvalAnswer,
     questionAnswer: MCP.tools.questionAnswer,
+    sessionRedirect: MCP.tools.sessionRedirect,
+    sessionRelease: MCP.tools.sessionRelease,
   }),
+  discovery: Object.freeze({ workspacesList: MCP.tools.workspacesList, modelsList: MCP.tools.modelsList, presetsList: MCP.tools.presetsList }),
   answers: Object.freeze({ [MCP.tools.approvalAnswer]: 'approvalId', [MCP.tools.questionAnswer]: 'questionId' }),
   offerArgument: 'offerId',
   refusal: Object.freeze({ notBound: 'WORK_SESSION_NOT_BOUND' }),
@@ -626,6 +610,8 @@ export const PROJECT_REFUSAL = Object.freeze({
   projectNotOwned: 'project-not-owned',
   taskNotInProject: 'task-not-in-project',
   projectNotAllowed: 'project-not-allowed',
+  /** A Project create by anyone but the live main session (owner, 2026-12-23). */
+  projectCreateMainOnly: 'project-create-main-only',
   invalidInput: 'invalid-input',
   legacy: Object.freeze({
     DEFAULT_PROJECT: 'default-project',
@@ -638,28 +624,21 @@ export const PROJECT_REFUSAL = Object.freeze({
 /**
  * A Project session's work-session tools (index.d.ts `fishballInstance` Project work mount; owner, 2026-12-21): the
  * connector tools every Project session, nested ones included, is offered on each target for its own direct tasks.
- * - `tools`: both guarded starts (`TASK_START`), the follow-ups on a worker one of its tasks already holds (message,
- *   redirect, read, stop, release) and `sessions_list` filtered to one task's workers. Every call names `taskId`, a
- *   direct task of the caller's own Project, which the board re-checks inside its check, attach and binding read.
- *   No answer tool: a worker's permission and question requests still route as before (main for a task without its
- *   own Session), so a Project has none to answer;
- * - `discovery`: the read-only listings a start's `folder`, `model` and `preset` come from, as root has them. They
- *   name no task (they read the DSH, not a session), so only the caller's own Project is checked;
+ * - `tools` (PS1-WORKER; approved PS1-ADVISOR report, 2026-12-22): a Project manages its tasks, it does not direct their
+ *   engineering, so it gets only the safety actions on a worker one of its tasks holds (stop, release) and
+ *   `sessions_list` filtered to one task's workers. No start, message, redirect or read: those are the Task Session's
+ *   (`TASK_WORK`), which the Project starts and talks to through the board. No answer tool either: a worker's request
+ *   waits for its Task. Every call names `taskId`, a direct task of the caller's own Project, which the board re-checks
+ *   inside its own binding read;
  * - `refusal`: `notProject` when the caller is not a non-Default Project's bound session now; `notInProject` for a
  *   task that is not a direct task of the caller's Project (missing, foreign, Default's and moved away alike).
  */
 export const PROJECT_WORK = Object.freeze({
   tools: Object.freeze({
-    sessionStart: TASK_START.tools.sessionStart,
-    watchdogSessionStart: TASK_START.tools.watchdogSessionStart,
-    sessionMessage: MCP.tools.sessionMessage,
-    sessionRedirect: MCP.tools.sessionRedirect,
-    sessionRead: MCP.tools.sessionRead,
     sessionStop: MCP.tools.sessionStop,
     sessionRelease: MCP.tools.sessionRelease,
     sessionsList: MCP.tools.sessionsList,
   }),
-  discovery: Object.freeze({ workspacesList: MCP.tools.workspacesList, modelsList: MCP.tools.modelsList, presetsList: MCP.tools.presetsList }),
   refusal: Object.freeze({ notProject: PROJECT_REFUSAL.projectNotOwned, notInProject: PROJECT_REFUSAL.taskNotInProject }),
 })
 
@@ -688,14 +667,6 @@ export const PROJECT_CARD = Object.freeze({
   scope: Object.freeze({ all: 'all', subtree: 'subtree' }),
   approvalProof: false,
 })
-
-/**
- * fishball-consultant's manager tool the persona names (amenities/consultant/src/constants.js
- * TOOL.ask; core does not import the amenity). The amenity is optional, so the persona tells
- * Fishball to use it only when offered. The user, 2026-12-06: every decision-type question goes
- * to the consultant first.
- */
-export const CONSULTANT = Object.freeze({ tools: Object.freeze({ ask: 'consultant_ask' }) })
 
 /**
  * The decision words of the connector's published `approval_answer` input schema (its `answer`

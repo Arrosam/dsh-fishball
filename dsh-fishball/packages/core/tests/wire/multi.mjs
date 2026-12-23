@@ -16,6 +16,7 @@ import { until } from 'fishball-test-helpers/wait'
 import {
   APPROVAL, CONNECT, CORE_TOOL_VISIBILITY, ID_PATTERN, readableOf, LINK, MCP, PARENT_NAMES, SEAM_TARGETS, TARGETS, allocateSuffix, askToolNameOf, connectorTools, credentialNamesOf, resolvedName, toolNameOf,
 } from '../support/targets-oracle.mjs'
+import { TASK_START } from '../../contracts/constants.js'
 import { C, FAKE_HOST, MULTI } from './constants.mjs'
 import { multiWorld } from './world.mjs'
 
@@ -26,7 +27,12 @@ const refused = (r, code) => assert.deepEqual(r, { ok: false, code })
 const R = SEAM_TARGETS.refusal
 const S = SEAM_TARGETS.state
 const VIEW_FIELDS = Object.freeze(['targetId', 'endpointEpoch', 'serverName', 'name', 'kind', 'url', 'order', 'duplicateSuffix', 'state', 'connecting', 'link', 'connect', 'line', 'control', 'pairing', 'identity', 'contributedTools', 'removable', 'urlEditable', 'runningSessions'])
-const EXPOSED_CORE = connectorTools(K1.TOOLS).filter(({ name }) => !CORE_TOOL_VISIBILITY.linkOwned.includes(name))
+/**
+ * What main's model is offered of each target: every K1 tool but the link-owned ones and (PS1-WORKER C3, 2026-12-22: only
+ * a task's own Session starts work sessions) the session starts, TASK_START.tools.
+ */
+const MAIN_WITHHELD = new Set([...CORE_TOOL_VISIBILITY.linkOwned, ...Object.values(TASK_START.tools)])
+const EXPOSED_CORE = connectorTools(K1.TOOLS).filter(({ name }) => !MAIN_WITHHELD.has(name))
 const sourceOf = (v) => ({ targetId: v.targetId, endpointEpoch: v.endpointEpoch, serverName: v.serverName, name: v.name })
 const quiet = () => sleep(MULTI.budget.quietMs)
 /**

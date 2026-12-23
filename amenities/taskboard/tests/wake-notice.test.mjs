@@ -13,7 +13,7 @@
 //   Fishball again as soon as it is idle after each of its turns, with no 30 s wording; the quiet exit naming blocked / watching;
 // - per entry: id, JSON-quoted title, status, its age in that status, the tally above when grouped, session lines, a
 //   "Why:" line, lettered options listing every move allowedTargets permits now (and no move it refuses) and the actions
-//   of the unit kind (no session: taskboard_attach; an idle session: prompt it; a fired watch: its watch named);
+//   of the unit kind (work on a task without a task session: its start; a fired watch: its watch named);
 // - the streak wakes[unitId].streak = {since, count}: +1 per admitted wake (since kept: the first wake's queue time),
 //   removed when the unit is no longer due, persisted (a scheduler restart keeps it); wake timing unchanged.
 // See USE-CASES.md (TBWN-*).
@@ -122,7 +122,7 @@ const handled = (f, ids) => f.store.change((doc) => {
   return { doc: next }
 })
 
-test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once, grouped: the one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (NOT stopped by ending the turn, back as soon as idle after each turn), the quiet exit, once each, and per task (never numbered) its head, age in status, no count on a first wake, its unprocessed age, Why, options for every allowed move (taskboard_attach without a session, the session to prompt with one) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
+test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with no session, one with an idle session) wakes once, grouped: the one heading "Task board: 2 tasks need your follow-up.", Why now, Clears when (NOT stopped by ending the turn, back as soon as idle after each turn), the quiet exit, once each, and per task (never numbered) its head, age in status, no count on a first wake, its unprocessed age, Why, options for every allowed move (the task session\'s start, with and without a work session) and waiting for an outside event (taskboard_write_watch_hook)', async (t) => {
   const f = seam(t, [{ title: 'fbtest no session', session: 's-fbtest-gone', kind: 'unattended' }, { title: 'fbtest idle session', session: 's-fbtest-idle', kind: 'attached' }])
   f.advance(5 * MINUTE)
   await f.evaluate('s1')
@@ -133,8 +133,8 @@ test('TBWN-UC-01: one stop 5 minutes after two tasks went in_progress (one with 
   const [none, idle] = f.taskIds.map((id) => taskOf(f, id))
   // Both wakes were queued by this stop's evaluation and handed over at once: unprocessed for 0s.
   const common = { status: STATUS.inProgress, tally: { woken: 1, age: AGE.zero }, allowed: TABLE[STATUS.inProgress], also: [STATUS.inProgress + ' for ' + AGE.fiveMinutes] }
-  assertEntry(notice, none, { ...common, tools: [BOARD_WAKE.attachTool, WAIT_FOR_EVENT] })
-  assertEntry(notice, idle, { ...common, tools: ['s-fbtest-idle', WAIT_FOR_EVENT] })
+  assertEntry(notice, none, { ...common, tools: [BOARD_WAKE.leadTool, WAIT_FOR_EVENT] })
+  assertEntry(notice, idle, { ...common, tools: [BOARD_WAKE.leadTool, WAIT_FOR_EVENT] })
   assert.ok(WAKE_ENTRY.sessionLines(notice.entry(idle.id)).some((line) => line.includes('s-fbtest-idle')), 'the idle session\'s line')
   assert.deepEqual(WAKE_ENTRY.sessionLines(notice.entry(none.id)), [], 'no session line without a session')
 })

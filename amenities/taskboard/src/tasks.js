@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { ID, LIMITS } from './constants/persistence.js'
 import { ACTIVITY, TEXT } from './constants/presentation.js'
+import { EXCHANGE_STATE } from './constants/exchanges.js'
 import { FACT_RECIPIENT } from './constants/scheduling.js'
 import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, isWatching, STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
@@ -111,6 +112,8 @@ export function withTasks(doc, next, { at, blockedReason }) {
       // When the task entered its status, for a wake's "<status> for <age>"; bookkeeping, not shown (view.js).
       ...rest, statusAt: at,
       ...(rest.procedure && CLOSED_STATUSES.includes(task.status) ? { procedure: resetSteps(rest.procedure) } : {}),
+      // A closed task's open request to its manager is withdrawn: a reopened round starts without it (exchanges.js).
+      ...(rest.exchanges && CLOSED_STATUSES.includes(task.status) ? { exchanges: rest.exchanges.map((item) => (item.state === EXCHANGE_STATE.open ? { ...item, state: EXCHANGE_STATE.withdrawn } : item)) } : {}),
       ...(task.status === STATUS.blocked && block ? { block } : {}),
       ...(task.status === STATUS.awaitingReview && review ? { review } : {}),
       // A watching task keeps its arm in every status (its card shows what it watches); a work task never has one.
@@ -122,6 +125,20 @@ export function withTasks(doc, next, { at, blockedReason }) {
 }
 
 export const withTask = (doc, task, next) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), next) })
+/** `doc` with `changes` on one manager ↔ Task exchange entry (exchanges.js). Conversation bookkeeping: it raises no task version. */
+export function withExchange(doc, taskId, exchangeId, changes) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  if (!task?.exchanges?.some((item) => item.id === exchangeId)) return doc
+  return withTask(doc, task, { ...task, exchanges: task.exchanges.map((item) => (item.id === exchangeId ? { ...item, ...changes } : item)) })
+}
+/** `doc` with `taskId`'s own wake record (`doc.wakes[taskId]`) changed by `change(record)`; an emptied record is removed. */
+export function withTaskWake(doc, taskId, change) {
+  const { [taskId]: record, ...others } = doc.wakes
+  const next = change({ ...record })
+  return { ...doc, wakes: Object.keys(next).length ? { ...others, [taskId]: next } : others }
+}
+/** `taskId`'s task when the board binds it to its own Session `sessionId`, else undefined. */
+export const boundTask = (doc, taskId, sessionId) => doc.tasks.find((task) => task.id === taskId && hasTaskSession(task) && task.taskSessionId === sessionId)
 /**
  * A one-off board fact is part of the action's own write, not something inferred later from
  * activity. Its noticeId identifies the occurrence until durable publication. The instruction
@@ -142,15 +159,17 @@ export function withNotice(doc, notice) {
 }
 
 /** Action identity also seeds the eligibility edge so the same transition isn't nudged twice. */
-export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, ownerWords, closed, watchId, additionId, entry, wake, recipient, projectId }) {
-  if (!wake || !(instruction || closed || watchId || additionId || entry)) return doc
+export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, text, repeatText, ownerWords, closed, watchId, additionId, exchangeId, entry, wake, recipient, projectId }) {
+  // Input delivered to the Task that will itself resume it: a requirement addition, or its manager's words (exchanges.js).
+  const input = additionId !== undefined || (exchangeId !== undefined && recipient === FACT_RECIPIENT.task)
+  if (!wake || !(instruction || closed || watchId || input || entry)) return doc
   const wakes = { ...doc.wakes }
   for (const taskId of taskIds) {
     const id = stepId ?? taskId
     // A standing owner instruction (L02) stays live only while wake.latest still names its fact; an
     // addition notice must not displace it, or the owner's send-back/reopen feedback would become obsolete
     // before admission. The addition fact is still queued independently by the board's source view.
-    if (additionId !== undefined && wakes[id]?.owner !== undefined) continue
+    if (input && wakes[id]?.owner !== undefined) continue
     const change = closed ? { approval: noticeId } : {
       edge: noticeId, ...(!watchId && { pendingKey: noticeId, latest: noticeId }),
       // A watch fire's recipient stands on its edge (A04): main's follow-ups and recovery leave a task-addressed
@@ -158,7 +177,7 @@ export function rememberNotice(doc, { noticeId, taskIds, stepId, instruction, te
       // A requirement addition (L10) is the same task-addressed edge until admitted, so an auto-return to
       // in_progress does not also derive a generic follow-up; its pendingKey keeps the original turn's end from
       // adding one before the addition is handed over.
-      ...((watchId || additionId) && recipient !== undefined ? { recipient } : {}),
+      ...((watchId || input) && recipient !== undefined ? { recipient, ...(projectId === undefined ? {} : { projectId }) } : {}),
       // The instruction's recipient stands with it (L02): main's follow-ups leave a task's own instruction alone.
       ...(instruction ? { owner: { noticeId, text: repeatText ?? text, ...(ownerWords === undefined ? {} : { words: ownerWords }), ...(recipient === undefined ? {} : { recipient }), ...(projectId === undefined ? {} : { projectId }) } } : {}),
     }
