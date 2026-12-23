@@ -19,7 +19,7 @@ const TEXT = Object.freeze({
   project: 'Optional: a Project ID (p_…) or exact path such as "Work/Fishball".',
   projectTool: `Manage Projects from main: action "create" {name, parent_project_id?, icon?, goal, criteria, background} creates one Project with a reserved Project session and one immutable brief, starts its Project session and returns its path and session; main replies to the owner with the Project/path and tells them to open its Project session from the Project page or Home. Before "create", read the board (${TOOL.read}): use a Project that already has the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create only when none fits or the owner clearly wants a separate one. action "start" {id, icon?, goal?, criteria?, background?} retries an existing Project's reserved handoff, or migrates a legacy non-Default Project by supplying a complete brief (never silently minting a session). ${PROJECT.defaultName} has no separate Project session and refuses create/start. Listing Projects is part of ${TOOL.read}; rename, icon, archive, unarchive and delete are owner routes on the Project page/UI, not main tools.`,
   action: 'create | start.',
-  name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/", unique among its siblings.`,
+  name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/" and no invisible or text-direction characters, unique among its siblings.`,
   parentProjectId: 'Optional for create: the parent Project ID; omit for Home.',
   icon: `Optional: one of the built-in Project icons (${PROJECT.icons.join(', ')}); default ${PROJECT.defaultIcon}.`,
   goal: 'Required for create (and for migrating a legacy Project with start): what the Project is for — goal.',

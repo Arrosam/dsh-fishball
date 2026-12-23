@@ -78,10 +78,11 @@ window.__ModuleLoader__.load({
       /**
        * What the board quotes into Fishball's composer, as DSH shows it once sent (the message's own text, never a summary):
        * `words` (a title or name) on the first line, on the second its source, the kind in the page's language and last the
-       * id. One line each whatever they hold, so neither can add a line or pose as the source: the id that ends the quote is
+       * id. One line each whatever they hold, without what nobody sees, so neither can add a line, hide words or pose as the source: the id that ends the quote is
        * the board's own (src/prompt.js tells main so).
        */
-      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)].map((line) => line.replace(BOARD.quote.lineBreaks, ' ')).join('\n')
+      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)]
+        .map((line) => line.replace(BOARD.quote.lineBreaks, ' ').replace(BOARD.quote.unseen, (_match, belongs) => belongs ?? '')).join('\n')
       /** Whether a click on a card's plain parts quotes it: not on one of its own controls, nor when it ends a text selection. */
       function quotesOnClick(event) {
         if (event.target?.closest?.(BOARD.interactive)) return false

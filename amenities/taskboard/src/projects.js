@@ -11,6 +11,7 @@ import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { STATUSES } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
+import { withoutUnseen } from './constants/unseen.js'
 import { activeBindings, sessionKey } from './tasks.js'
 import { actionArgs, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
 import {
@@ -132,6 +133,9 @@ export function projectName(value, field) {
   return name
 }
 
+/** A name being given now, unlike one a Project already has: nothing in it that nobody sees (bidi, zero-width, tags) and that does not belong. */
+const newName = (name) => (withoutUnseen(name) === name ? name : invalid('name'))
+
 const notFound = (field, details) => refusal(CODE.projectNotFound, field, undefined, details)
 export function projectById(doc, id, field) {
   if (typeof id !== 'string') invalid(field)
@@ -172,7 +176,7 @@ export const projectArgs = (args) => actionArgs(args, ARGS)
  */
 export function createProject(doc, args, newId, options = {}) {
   const { at = Date.now(), ownerWords = [], attachments, requestId: givenRequestId, reserve, sessionId: givenSessionId } = options
-  const name = projectName(args.name, 'name')
+  const name = newName(projectName(args.name, 'name'))
   const parent = args.parent_project_id ?? null
   if (parent !== null) projectById(doc, parent, 'parent_project_id')
   if (takenUnder(doc, parent, name)) throw refusal(CODE.projectNameTaken, 'name')
@@ -202,6 +206,7 @@ export function renameProject(doc, args, field = 'id') {
   const project = projectById(doc, args.id, field)
   const name = projectName(args.name, 'name')
   if (project.name === name) return { doc, id: project.id }
+  newName(name)
   if (takenUnder(doc, project.parent_project_id, name, project.id)) throw refusal(CODE.projectNameTaken, 'name')
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), { ...project, name }) }, id: project.id }
 }

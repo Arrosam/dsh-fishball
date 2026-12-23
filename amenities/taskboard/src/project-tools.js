@@ -93,7 +93,7 @@ export const PROJECT_CREATE_TOOL = Object.freeze({
   description: `Create a child Project for a themed or long-running part of your own Project's work, after ${TOOL.read} shows no child that fits. Never create one for work outside yours or one main was asked to create: you cannot see those Projects, and it most likely exists. action "create" {name, parent_project_id, icon?, goal, criteria, background}. parent_project_id is required and must be your own Project's ID or ${PROJECT.defaultId} (${PROJECT.defaultName}, the root); any other parent is refused project-not-owned and a missing one invalid-input. The brief (goal, criteria, background) must be complete; a refused call creates nothing. The new Project gets its own Project session briefed once, and repeating the same call creates no second Project or session. Then move your own direct tasks there with ${TOOL.update} {id, project_id}. Start, rename, archive, unarchive and delete are not available here (project-not-allowed).`,
   fields: Object.freeze({
     action: 'create (the only action here).',
-    name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/", unique among its siblings.`,
+    name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/" and no invisible or text-direction characters, unique among its siblings.`,
     parent_project_id: `Required: your own Project ID (p_…) or ${PROJECT.defaultId}.`,
     icon: `Optional: one of the built-in Project icons (${PROJECT.icons.join(', ')}); default ${PROJECT.defaultIcon}.`,
     goal: 'Required: what the new Project is for.',

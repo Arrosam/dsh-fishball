@@ -1,5 +1,6 @@
 /** Next-step suggestions for an emptied board (docs/design/empty-board-suggestions): their stored phases, bounds and model request. */
 import { REVIEW_CARD } from './presentation.js'
+import { JOINS } from './unseen.js'
 
 /** One emptying of the board: `active` while a task is open, then pending → running → one of the three ends. */
 const PHASE = Object.freeze({ active: 'active', pending: 'pending', running: 'running', ready: 'ready', none: 'none', failed: 'failed' })
@@ -7,21 +8,6 @@ const PICKS = 2
 const TITLE_CHARS = Object.freeze({ max: 120 })
 const { language: LANGUAGE } = REVIEW_CARD
 const LANGUAGE_NAME = Object.freeze({ [LANGUAGE.en]: 'English', [LANGUAGE.zh]: 'Simplified Chinese' })
-
-/** The Indic viramas, beside which a joiner picks the letter's form. */
-const VIRAMA = '\\u094d\\u09cd\\u0a4d\\u0acd\\u0b4d\\u0bcd\\u0c4d\\u0ccd\\u0d4d\\u0dca'
-/** Unicode tag characters spelling `region`, as the three subdivision flags carry them after a black flag. */
-const tagged = (region) => [...region].map((letter) => String.fromCodePoint(0xe0000 + letter.codePointAt(0))).join('')
-/** Every place in a title where a character nobody sees belongs, with the characters around it that make it belong. */
-const TITLE_JOINS = [
-  `\\u{1F3F4}(?:${['gbeng', 'gbsct', 'gbwls'].map(tagged).join('|')})\\u{E007F}`,
-  // An emoji, its presentation and skin tone, and more of them joined to it.
-  '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?(?:\\u200D\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?)*',
-  '[0-9#*]\\uFE0F\\u20E3',
-  // Persian and its neighbours break a join inside a word; the word before may be Latin or a number.
-  '(?<=[\\p{L}\\p{N}\\p{M}])\\u200C(?=\\p{Script=Arabic})',
-  `(?<=[${VIRAMA}])[\\u200C\\u200D]|(?<=\\p{L})\\u200D(?=[${VIRAMA}])`,
-].join('|')
 
 export const SUGGESTION = Object.freeze({
   phase: PHASE,
@@ -40,7 +26,7 @@ export const SUGGESTION = Object.freeze({
    * instruction): with the joiners and presentation marks that belong (`titleJoins`) taken out, any control, format,
    * private or unassigned character, separator or blank refuses it. `titleSpaces`: the page draws a run as one space.
    */
-  titleJoins: new RegExp(TITLE_JOINS, 'gu'),
+  titleJoins: new RegExp(JOINS, 'gu'),
   titleUnseen: /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/u,
   titleSpaces: /\p{Zs}+/gu,
   /** A title shows something: one character that is no space, mark, format or ignorable one, nor one of the two blank symbols. */

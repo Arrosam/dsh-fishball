@@ -23,6 +23,8 @@
 
 **Use the native quote path.** In the Fishball page, `MessageNodeView` marks eligible transcript text with `data-text-interaction-source`. DSH’s chat selection reader requires a nonblank selection inside one source in the chat area. The built-in `QuoteSelectionAction` calls the session-scoped public `inputActions.insertQuote(text, summary?)`. A sidebar card is not a transcript selection. In `makeTab/TaskboardTab` use the same public action from the right-pane session slot, **after** the existing manager-session match. Do not synthesize a DOM selection, import a DSH internal editor, replace the draft or call Send. Treat the boolean return as authoritative.
 
+*(Replaced 2026-12-23: the quoted text is two plain lines, the title and `— Task · <id>`, since DSH shows it as it is; [contract](<../../plugins/fishball-taskboard.md>).)*
+
 Give the quote summary a “Task” label, the title and the task ID. Use `{label: localizedTaskLabel, title: task.title, detail: task.id, body: text}` with the serialized literal as `body`; omitting the required body invalidates the saved draft. **Summary is display only.** The literal body should be a single JSON object with the full stable ID and title snapshot (proper JSON string escaping). DSH serializes that text, not the summary, into an ordinary Markdown blockquote in the manager’s user prompt. Example:
 
 ~~~text

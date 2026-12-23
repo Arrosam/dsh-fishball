@@ -331,6 +331,8 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
 | TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once as two plain lines, for each kind of source; not verified, refused or overtaken by work: nothing inserted |
 | TBNS-V-EP-04 | suggestions-view | EP | C: the accessible name says the source and what a press does (en, zh); drawn stay source, title, icon |
+| TBNS-V-EP-06, TBQ-EP-01 | suggestions-view, view/quote-cases | EP | bidi, zero-width, operator and tag characters are left out of a quoted step, task and Project; emoji, flags, Persian, Hindi, Sinhala and Bengali keep the joiners they need |
+| NAME-UNSEEN-EP-01, EP-02, UC-01 | project-name-unseen | EP, UC | such a name is refused on create and rename, nothing written; an existing Project with one loads, is read by name, takes tasks and children |
 | TBNS-V-EP-05 | suggestions-view | EP, BVA | quotes, braces, HTML, Markdown, a forged source line, line breaks in a name, 120 code points: always two lines, the step's words exactly, the board's own id last |
 | TBNS-V-EP-03, BVA-01 | suggestions-view | EP, BVA | rendered: hover tint, focus ring, contrast in both themes; a 120-character title at 360 / 320 px |
 | TBNS-EP-07, EP-10 | suggestions-answer | EP | R1: 128 KiB of blanks behind a fence, backticks or one character: failed, the thread held < 500 ms (in a worker the test can stop; one in a real DSH) |

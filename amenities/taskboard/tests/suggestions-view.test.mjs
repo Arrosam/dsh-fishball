@@ -10,6 +10,7 @@ import { deferred } from 'fishball-test-helpers/wait'
 import { WCAG, contrast, meets, parseColour } from 'fishball-test-helpers/wcag'
 import { SUG, SUG_VIEW } from './suggestions/names.mjs'
 import { ITEM, READY, buttonsOf, home, quoteLines, reply } from './suggestions/page.mjs'
+import { BELONGS, HIDES } from './unseen-fixtures.mjs'
 import { BOUND, FIXTURE, HOME, HOOK, Q, THEME, V3 } from './view/constants.mjs'
 import { board, inChromium, quoteSpy, task, themed, throwingQuoteSpy } from './view/page.mjs'
 import { P, assertTip, norm, pulseOf, show, tips, tr, zoneOf } from './view/board-readers.mjs'
@@ -169,6 +170,14 @@ caseTest('TBNS-V-EP-05', 'hostile text', 'a step or a Project name holding ' + H
     const tab = await home(c, { next: reply(PHASE.ready, [item]) })
     await tab.press(buttonsOf(tab)[0], label)
     assert.deepEqual(tab.quotes.calls.map((q) => q.text.split('\n')), [quoteLines(item, quoted)], label)
+  }
+})
+caseTest('TBNS-V-EP-06', 'unseen characters', 'in a Project name (and a title) ' + HIDES.map(([label]) => label).join(' / ') + ' are left out of the quote; ' + BELONGS.map(([label]) => label).join(' / ') + ' stay whole', async (c) => {
+  for (const [label, text, clean = text] of [...HIDES, ...BELONGS]) {
+    const item = { ...ITEM.task, title: text, source: { ...ITEM.task.source, project: text } }
+    const tab = await home(c, { next: reply(PHASE.ready, [item]) })
+    await tab.press(buttonsOf(tab)[0], label)
+    assert.deepEqual(tab.quotes.calls.map((q) => q.text.split('\n')), [quoteLines({ ...item, title: clean }, clean)], label)
   }
 })
 const both = [ITEM.task.title, ITEM.memo.title]

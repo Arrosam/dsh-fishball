@@ -9,7 +9,8 @@ import { sleep } from 'fishball-test-helpers/wait'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll } from 'fishball-test-helpers/react-shim'
 import { BOUND, FIXTURE, HOME, MOTION, Q, THEME, TIP } from './constants.mjs'
-import { inChromium, layoutRoot, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
+import { BELONGS, HIDES } from '../unseen-fixtures.mjs'
+import { DEFAULT_PROJECT, board, boardTab, inChromium, layoutRoot, project, quoteSpy, task, throwingQuoteSpy } from './page.mjs'
 import { P, POINTER, assertTip, assertTipLifetime, classOn, clickBubbling, composerQuote, id, norm, onBoard, openCompleted, parentsOf, quoteOf, reducedMotion, rowOf, show, soon, tipTexts, tips, tr } from './board-readers.mjs'
 
 /** Test data: a keyboard-activated control's box, the board root's origin and scroll offset. */
@@ -64,6 +65,18 @@ const tipProbe = (sel) => {
 }
 
 export function registerQuoteCases() {
+  caseTest('TBQ-EP-01', 'unseen characters', 'a task\'s title and a Project\'s name are quoted without characters nobody sees (' + HIDES.map(([label]) => label).join(', ') + '); a joiner where it belongs stays (' + BELONGS.map(([label]) => label).join(', ') + ')', async (c) => {
+    for (const [label, text, clean = text] of [...HIDES, ...BELONGS]) {
+      const tab = await onBoard(c, [P(1, 'blocked', { title: text })])
+      await tab.press(quoteOf(tab, 1), label)
+      assert.equal(tab.quotes.calls.at(-1).text, quoteOfTask(1, clean).text, label)
+      const named = project('p_fbtest_unseen', text)
+      const page = await boardTab(c, { open: named.id })
+      await page.deliver(board([task(2, { project: named })], [DEFAULT_PROJECT, named]))
+      await page.press(page.byAttr(Q.hook.quote, named.id)[0], label)
+      assert.equal(page.quotes.calls.at(-1).text, composerQuote(named.id, clean, Q.copy.projectLabel.en).text, label)
+    }
+  })
   caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) each press on a quote (a closed task in Completed too) calls insertQuote once with two plain lines (a hostile title on one, then "— Task · id") and the Task summary, in click order; no outcome line, the "Quoted" tip; no request, no navigation', async (c) => {
     const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'in_progress'), P(3, 'dropped')])
     const fetches = tab.fetches().length
