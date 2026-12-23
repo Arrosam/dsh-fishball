@@ -114,6 +114,7 @@ window.__ModuleLoader__.load({
       view: Object.freeze({ name: 'view', settings: SETTINGS_VIEW, values: Object.freeze([SETTINGS_VIEW]) }),
       lang: Object.freeze({ name: 'lang', values: Object.freeze(['zh', 'en']), settingsNamespace: 'locale', settled: Symbol.for('fishball:admission-language-settled') }),
       query: '?',
+      separator: '&',
     })
     /**
      * LITE shortcut policy (v2-final-scope §4.3, the user's rule "全部设置到一个非常复杂的键位作为临时解决方案").
@@ -1913,6 +1914,19 @@ window.__ModuleLoader__.load({
       return Object.freeze({ view: pick(CONTINUATION.view), lang: pick(CONTINUATION.lang) })
     }
 
+    /**
+     * Take the applied language out of the address: a refresh loads the address again, and would put the
+     * link's language over a choice made in Settings since. The other members keep their exact text, as
+     * the fragment may carry login data. The main DSH does not need it to stay: a language change there
+     * opens a new document at a new address.
+     */
+    function forgetLinkLanguage() {
+      const url = new URL(window.location.href)
+      const isLanguage = member => new URL(CONTINUATION.query + member, document.baseURI).searchParams.has(CONTINUATION.lang.name)
+      url.hash = url.hash.slice(1).split(CONTINUATION.separator).filter(member => !isLanguage(member)).join(CONTINUATION.separator)
+      window.history.replaceState(window.history.state, '', url)
+    }
+
     /** Apply this admission once, not as a permanent override of the child's Settings. */
     function applyLanguage(ctx, lang, own) {
       if (lang === null || document[CONTINUATION.lang.settled]) return
@@ -1924,6 +1938,7 @@ window.__ModuleLoader__.load({
         apply()
         // Only completion belongs to the document: a replacement mount must take over a pending read.
         document[CONTINUATION.lang.settled] = true
+        forgetLinkLanguage()
       }
       // DSH starts with the browser language, then adopts the saved child preference from this
       // form. A match before that first read (e.g. browser en, saved zh) is only provisional.
