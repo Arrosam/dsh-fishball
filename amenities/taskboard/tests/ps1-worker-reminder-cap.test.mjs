@@ -168,3 +168,85 @@ for (const [who, stops, lifts] of [
     assert.equal(got.length, MOST, json(got.map((r) => r.text.slice(0, 200))))
   })
 }
+
+// ------------------------------------------------- turns longer than the queue's quiet window (measured, 2026-12-24)
+
+/** The waking records that wait for the task's session. */
+const live = (w, id) => w.deliverable(w.io.task, (r) => r.delivery.taskId === id && r.wake)
+/**
+ * One turn that outlasts the quiet window: what waits was handed over while it ran, so the board hears of the turn's end first and of
+ * the reading only then; the next turn reads it. Answers those reminders.
+ */
+async function longTurn(w, id, outcome = O.completed, more = {}) {
+  const taken = live(w, id)
+  for (const record of taken) record.text = w.io.view().present(record, [record]).map((part) => part.text ?? '').join('\n')
+  const at = Date.now()
+  w.longTurns = (w.longTurns ?? 0) + 1
+  const fact = { taskId: id, sessionId: w.sessionOf(id), turn: w.longTurns, seq: ++w.io.seq, startedAtMs: at, endedAtMs: at, outcome, admitted: [], ...more }
+  for (const fn of [...w.io.taskEnds]) fn(clone(fact))
+  await w.settle(8)
+  for (const record of taken) { record.handed = 'admitted'; await w.io.view().settle(record, 'admitted') }
+  await w.settle(8)
+  return followUps(taken)
+}
+
+test('LOOP-10 every turn ends before the board hears that the waiting reminder was read: ' + MOST + ' reminders, never two waiting, then none; the manager is told once', async (t) => {
+  const w = await led(t)
+  let given = 0
+  for (let i = 0; i < TURNS; i += 1) {
+    given += (await longTurn(w, T1.own)).length
+    assert.ok(live(w, T1.own).length <= 1, 'one waits at most, after turn ' + (i + 1))
+  }
+  assert.equal(given, MOST)
+  assert.deepEqual(live(w, T1.own), [])
+  assert.equal((await toldInVain(w, P.own, T1.own)).length, 1)
+})
+
+test('LOOP-11 the same with two open steps: each step has one reminder waiting at most and reads ' + MOST + ' after the last change; the manager is told once', async (t) => {
+  const w = await led(t)
+  const { id, left, right } = await procedureTask(w)
+  await toldInVain(w, P.own, id)
+  await w.own(id, 'taskboard_report_own', { taskId: id, text: 'fbtest a change' })
+  const given = []
+  for (let i = 0; i < TURNS; i += 1) {
+    given.push(...await longTurn(w, id))
+    for (const step of [left, right]) assert.ok(live(w, id).filter((r) => JSON.stringify(r.payloadRef).includes(step)).length <= 1, step)
+  }
+  for (const step of [left, right]) assert.equal(given.filter((r) => r.text.includes(step)).length, MOST, step)
+  assert.deepEqual(live(w, id), [])
+  assert.equal((await toldInVain(w, P.own, id)).length, 1)
+})
+
+for (const [label, outcome, more] of [['are cut', O.interrupted, {}], ['fail', O.interrupted, { errorCode: 'QUOTA' }], ['end with their host', O.teardown, {}]]) {
+  test('LOOP-12 long turns of which some ' + label + ': a reminder counts only when the turn that read it ended normally; after ' + MOST + ' of those none follows and the manager is told once', async (t) => {
+    const w = await led(t)
+    let [counted3, others, read] = [0, 0, 0]
+    for (let i = 0; i < 3 * TURNS; i += 1) {
+      // Of the turns that read a reminder every second one goes wrong, until some have.
+      const wrong = read > 0 && others < 4 && (counted3 + others) % 2 === 1
+      if (wrong) others += read
+      else counted3 += read
+      read = (await longTurn(w, T1.own, wrong ? outcome : O.completed, wrong ? more : {})).length
+    }
+    assert.deepEqual([counted3, others, live(w, T1.own).length], [MOST, others, 0], 'counted, not counted: ' + [counted3, others])
+    assert.ok(others > 0, 'precondition: some were read in turns that went wrong')
+    assert.equal((await toldInVain(w, P.own, T1.own)).length, 1)
+  })
+}
+
+for (const [label, change] of Object.entries({
+  'the task\'s own report': (w) => w.own(T1.own, 'taskboard_report_own', { taskId: T1.own, text: 'fbtest report' }),
+  'the owner\'s words': (w) => w.ownerSays(T1.own),
+})) {
+  test('LOOP-13 long turns: ' + label + ' after two reminders start the count again', async (t) => {
+    const w = await led(t)
+    let given = 0
+    while (given < 2) given += (await longTurn(w, T1.own)).length
+    await longTurn(w, T1.own)
+    await change(w)
+    const after = []
+    for (let i = 0; i < TURNS; i += 1) after.push(...await longTurn(w, T1.own))
+    assert.equal(after.length, MOST, 'read after it')
+    assert.equal((await toldInVain(w, P.own, T1.own)).length, 1)
+  })
+}

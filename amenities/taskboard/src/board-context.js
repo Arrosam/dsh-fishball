@@ -337,9 +337,10 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
         }
         const toTask = toTaskOnly(wake)
         const ownTurn = laneTurn(task, turn, toTask)
-        // L10: an addition still pending on its task-addressed edge is itself the input that will resume the task;
-        // the turn that ended before it was handed over must not add a second, generic follow-up.
-        const additionPending = [SCHEDULE.notice.addition, SCHEDULE.notice.exchange].some((prefix) => wake.pendingKey?.startsWith(prefix) === true)
+        // What still waits for a task's own Session (a reminder, an addition, L10) is itself the input that goes on: the turn
+        // that ended before it was handed over adds no second one. Two would always be on their way once turns last longer than
+        // the queue's quiet window, one more than the limit allows (stall.js). A manager's is replaced (followUp).
+        const waiting = toTask && wake.pendingKey !== undefined
         // FIX-WAKELOOP (stall.js): on a manager lane, a wake admitted since the last judgement is judged at the lane's
         // completed turn end; any handling of the task (a changed mark) ends a standing stall at once. A stalled unit
         // is not followed up at turn ends while it backs off; once its backoff elapsed it is followed up on its own
@@ -411,7 +412,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
             if (!doc.paused && !isStopped(doc, task.id) && doc.wakes[task.id]?.failed === undefined && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
           }
           if (resume) resumed.push({ id, edge: wake.edge })
-          else if (!quiet && ((ownTurn !== undefined && !additionPending) || !toTask || recovery !== undefined)) {
+          else if (!quiet && !waiting && (ownTurn !== undefined || !toTask || recovery !== undefined)) {
             const lane = toTask ? ownDue : due
             lane.push({ id, edge: wake.edge })
           }
@@ -788,17 +789,22 @@ function settleFact(doc, record, outcome, at, failed = false) {
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
     next = over ? failureRead(next, taskId, key) : failureUnread(next, taskId, key)
-    for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
+    for (const { id, edge } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
-      if (current?.pendingKey !== key) continue
+      // Replaced by a later follow-up, yet read: its lane took it before that was written. The turn that reads it is judged too.
+      const replaced = current?.pendingKey !== key
+      if (replaced && !(outcome === FACT.admitted && edge !== undefined && current?.edge === edge && !(current.admission >= seq))) continue
       const { pendingKey, admission, ...rest } = current
+      if (replaced && pendingKey !== undefined) rest.pendingKey = pendingKey
       if (outcome === FACT.admitted) {
         rest.admission = seq
         // FIX-WAKELOOP: what the task looked like when this wake was admitted, judged at its lane's turn end (stall.js).
         const admittedTask = next.tasks.find((task) => task.id === taskId)
         if (admittedTask) rest.admittedMark = (toTaskOnly(current) ? leadMark : handlingMark)(next, admittedTask)
-        // The manager's words are no reminder: the turn that reads them is not judged as one.
-        if (ref.exchangeId !== undefined || ref.additionId !== undefined) rest.judgedSeq = seq
+        // The manager's words are no reminder: the turn that reads them is not judged as one. Nor is a notice a manager reads
+        // while the unit backs off: it was already waiting when the turn before was judged.
+        const early = !toTaskOnly(current) && backingOff(current.stall, at)
+        if (ref.exchangeId !== undefined || ref.additionId !== undefined || early) rest.judgedSeq = seq
         if (ref.turn && rest.owner) rest.owner = { ...rest.owner, nextRepeat: (rest.owner.nextRepeat ?? FACT.firstRepeat) + 1 }
       }
       next = { ...next, wakes: { ...next.wakes, [id]: rest } }
