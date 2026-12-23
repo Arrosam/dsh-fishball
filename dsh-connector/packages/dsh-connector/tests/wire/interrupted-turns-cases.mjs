@@ -1,7 +1,8 @@
 /**
  * TURN-CUT (the lead, 2026-12-24; the live run of 8b5cfa7e6, item 7): a managed session whose turn a stop, a restart or a crash of
  * its DSH cut is told to its manager once, after the next start: one turn-finished {outcome: 'stopped', stop: {kind, message}} whose
- * message says that it was interrupted and did not finish. Nothing else is told anew, however often DSH restarts.
+ * message says that it was interrupted and did not finish. Nothing else is told anew, however often DSH restarts. When the turn was
+ * waiting on a request, the message also says that the request is closed: nobody can answer it any more.
  *
  * Level: system, a real DSH process with the real connector row and a paired stock MCP client. Measured on 2026-12-24 (DSH
  * 0.3.0-rc.2): on a normal stop the connector is gone before the turn ends, so the stored log alone tells it: `turn/end`
@@ -16,6 +17,10 @@ import { ENV, K1, SURFACE } from 'dsh-connector-test-helpers/connector-world/con
 import { caseName } from 'dsh-connector-test-helpers/cases'
 import { connect, eventually, fresh, handOver, okCall, paired, userSession } from 'dsh-connector-test-helpers/connector-world/steps'
 import { scenario } from 'dsh-connector-test-helpers/connector-world/world'
+import {
+  A, answer, asked, callsWith, listed, managed, pending, principal, qAnswer, questioned, reconnect, step, tok, world as requestsWorld,
+} from 'dsh-connector-test-helpers/connector-world/interactions'
+import { FIXTURE, IX, REFUSAL } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 
 const { TOOL, EVENT_TYPE, TURN_OUTCOME } = K1
 const ID = 'TURN-CUT'
@@ -234,6 +239,43 @@ export function registerInterruptedTurnCases(sdk) {
     await sleep(QUIET_MS)
     assertInterrupted(await x.told(next), 'cut after it')
     assert.deepEqual(short(await x.told(old)), [], 'the old one, still')
+  })
+
+  for (const how of ['stop', 'kill']) row(sdk, 'DT waiting on a request, ' + how, 'DSH ends by a ' + how + ' while three managed sessions wait: on a permission request their manager had read and acked, on one it had never read, on a question it had read and acked → after the restart each is told interrupted once, after its request in the box, the message also saying that the request is closed; approvals_list lists nothing; answering the old offer is refused as expired', async (t) => {
+    const w = await requestsWorld(sdk, 'cut-request-' + how)
+    t.after(() => w.dsh.stop().catch(() => {}))
+    let p = await principal(t, w)
+    const read = await asked(w, p, await managed(w, p))
+    const question = await questioned(w, p, await managed(w, p, IX.preset.ask))
+    const receipts = (await pending(p.client)).map(({ eventId, payloadDigest }) => ({ eventId, payloadDigest }))
+    await okCall(p.client, TOOL.inboxAck, { receipts })
+    const unread = { sid: await managed(w, p), text: tok('unread') }
+    await w.call('driveStart', { sessionId: unread.sid, text: tok('user'), script: [step(IX.fixture.askTool, { text: unread.text }, tok('call')), [{ text: 'done' }]] })
+    assert.ok(await eventually(async () => (await callsWith(w, unread.text, unread.sid)).length === 1), 'harness: its call asks')
+    await sleep(1_000)
+    if (how === 'kill') {
+      process.kill((await w.call('info')).pid, 'SIGKILL')
+      assert.ok(await eventually(() => w.dsh.exited), 'harness: killed')
+    }
+    await w.restart()
+    p = await reconnect(t, w, p)
+    const told = (events, sid) => events.filter((event) => event.type === EVENT_TYPE.turnFinished && event.sourceSessionId === sid)
+    await reads(async () => { const events = await pending(p.client); return [read, question, unread].every(({ sid }) => told(events, sid).length > 0) })
+    await sleep(QUIET_MS)
+    const events = await pending(p.client)
+    const offered = events.find((event) => event.type === EVENT_TYPE.permission && event.sourceSessionId === unread.sid)
+    assert.ok(offered, 'the request nobody had read is still in the box')
+    Object.assign(unread, { event: offered, d: offered.payload, offer: offered.offer })
+    for (const [name, request] of Object.entries({ 'a permission request, read and acked': read, 'a permission request, never read': unread, 'a question, read and acked': question })) await t.test(name, async () => {
+      const its = told(events, request.sid)
+      assertInterrupted(its, name)
+      assert.match(its[0].payload.stop.message, /request/)
+      assert.match(its[0].payload.stop.message, /closed/)
+      assert.ok(its[0].sequence > request.event.sequence, 'after the request: ' + its[0].sequence + ' > ' + request.event.sequence)
+      assert.deepEqual(await listed(p, request.sid), [], 'nothing is pending')
+      const late = request === question ? await qAnswer(p, request, { answers: FIXTURE.answer.blue }) : await answer(p, request, A.allow())
+      assert.deepEqual([late.ok, late.code], [false, REFUSAL.expired], JSON.stringify(late))
+    })
   })
 }
 

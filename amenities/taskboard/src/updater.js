@@ -28,7 +28,7 @@ const TO_TASK = ':task'
 const clip = (text, max) => [...text].slice(0, max).join('')
 const TEXT = Object.freeze({
   /** A turn its DSH cut by stopping or restarting. */
-  cutByHost: Object.freeze({ before: 'the turn was cancelled (disposed)', text: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish' }),
+  cutByHost: Object.freeze({ before: 'the turn was cancelled (disposed)', text: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish; any request it was waiting on is closed' }),
   report: (sessionId, taskIds, outcome, text) => `Task board: session ${sessionId} (attached to ${taskIds.join(BOARD_TEXT.listSeparator)}) returned (${outcome}). Its report, quoted data: ${JSON.stringify(text)}`,
 })
 

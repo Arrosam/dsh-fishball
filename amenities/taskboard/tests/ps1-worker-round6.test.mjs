@@ -237,7 +237,7 @@ test('S10c the rest of the write such a turn end makes is not lost: what another
 /** The connector's own words for each end (dsh-connector wire/constants.js STOP_TEXT), the first as a connector before 2026-12-23 said it. */
 const ENDS = Object.freeze([
   ['cut by a restart, told by an older connector', { outcome: 'stopped', stop: { kind: 'aborted', message: 'the turn was cancelled (disposed)' } }, true],
-  ['cut by a restart or a crash', { outcome: 'stopped', stop: { kind: 'interrupted', message: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish' } }, true],
+  ['cut by a restart or a crash', { outcome: 'stopped', stop: { kind: 'interrupted', message: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish; any request it was waiting on is closed' } }, true],
   ['stopped by the owner', { outcome: 'stopped', stop: { kind: 'aborted', message: 'the turn was cancelled (user)' } }, false, 'the turn was cancelled (user)'],
   ['failed', { outcome: 'stopped', stop: { kind: 'error', message: 'QUOTA: fbtest used up' } }, false, 'QUOTA: fbtest used up'],
   ['completed', { outcome: 'completed', finalMessage: { text: 'fbtest all done', truncated: false } }, false, 'fbtest all done'],

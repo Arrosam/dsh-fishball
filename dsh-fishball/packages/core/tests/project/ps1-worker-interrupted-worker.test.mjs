@@ -14,7 +14,7 @@ import { BUDGET, boot, call, carrying, createProject, history, idle, next, quiet
 
 const OPTIONS = Object.freeze({ timeout: 300_000 })
 /** The connector's words for such a turn (its STOP_TEXT). */
-const WORDS = 'the turn was interrupted: its DSH stopped or restarted, and it did not finish'
+const WORDS = 'the turn was interrupted: its DSH stopped or restarted, and it did not finish; any request it was waiting on is closed'
 const CARD = Object.freeze({ goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' })
 let h
 let main
