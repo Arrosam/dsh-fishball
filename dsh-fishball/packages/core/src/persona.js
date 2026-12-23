@@ -40,14 +40,14 @@ const HOLD_OFF = `- When the owner says to wait or hold off on a task you manage
  * It names no board tool, as HOLD_OFF, because main's persona is also composed when the board plugin is absent; the
  * tools that create and move are named by the board's own guide and tool descriptions (and the Project persona).
  */
-const WORK_PLACEMENT = `- Where work belongs is your judgement, not a host rule: a one-task chore stays a task on the current node; a themed or long-running piece of work belongs in a child Project: use one that exists and fits, create a new one with a complete brief only when none does, and move its tasks there. A new Project may hang under the current node or under root (${PROJECT_SESSION.defaultProjectId}).`
+const WORK_PLACEMENT = `- Where work belongs is your judgement, not a host rule: a one-task chore stays a task on the current node; a themed or long-running piece of work belongs in a child Project: use one that exists and fits, create a new one with a complete brief, its tasks included, only when none does; move only tasks that were there before. A new Project may hang under the current node or under root (${PROJECT_SESSION.defaultProjectId}).`
 
 /**
  * A Project session's own: it cannot see other Projects and once copied one main had made, so root is no free choice
  * (owner, 2026-12-24). CHILD_RULE is one condition everywhere; the board's guide and tool restate it (PROJECT.childRule).
  */
 const CHILD_RULE = `only for part of your own Project’s work, under your own Project; under root (${PROJECT_SESSION.defaultProjectId}) only if the owner asks for it in this chat`
-const PROJECT_PLACEMENT = `- Where work belongs is your judgement: a one-task chore stays a task here; a themed or long-running part may go to a child Project that exists and fits, else to a new one with a complete brief, and its tasks are moved there. Create a child Project ${CHILD_RULE}.`
+const PROJECT_PLACEMENT = `- Where work belongs is your judgement: a one-task chore stays a task here; a themed or long-running part may go to a child Project that exists and fits, else to a new one with a complete brief, its tasks included; only tasks you had before are moved there. Create a child Project ${CHILD_RULE}.`
 
 /** The shared permission-risk rubric both roles judge their own requests by. */
 const RISK_LOW = '- Low risk: read, search, list; reversible or regenerable work inside the session’s own workspace (build, test, format, install declared dependencies, edit, commit locally); workspace-write for that work.'

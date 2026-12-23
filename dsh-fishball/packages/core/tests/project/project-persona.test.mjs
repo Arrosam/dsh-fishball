@@ -180,7 +180,7 @@ const CHILD_RULE = 'only for part of your own Project’s work, under your own P
 function assertPlacement(role, text) {
   const lines = linesOf(text).filter(isPlacement)
   assert.equal(lines.length, 1, role + ' has one placement line: ' + JSON.stringify(lines))
-  for (const [what, pattern] of [['created', /\bcreat|\bnew one\b/i], ['an existing one first', /exists and fits/], ['moved', /\bmove/i], ['a brief', /complete brief/i], ['a judgement', /judge?ment/i]]) assert.match(lines[0], pattern, role + ', ' + what + ': ' + lines[0])
+  for (const [what, pattern] of [['created', /\bcreat|\bnew one\b/i], ['an existing one first', /exists and fits/], ['only older tasks moved', /only tasks (?:you had|that were there) before are moved there|move only tasks (?:you had|that were there) before/i], ['a brief with its tasks', /complete brief, its tasks included/i], ['a judgement', /judge?ment/i]]) assert.match(lines[0], pattern, role + ', ' + what + ': ' + lines[0])
   return lines[0]
 }
 

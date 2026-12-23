@@ -377,4 +377,5 @@ These rows pin what each role sees and is told; whether a model obeys only a rea
 | LOOK-FIRST-EP-04 | project-look-first | EP | the brief marks the owner's words as background already acted on, the words unchanged after it; no words, no line |
 | LOOK-FIRST-EP-05, EP-06 | project-look-first | EP | one request once: main puts all of it in the brief and sends only something new; a Project session reads its board first and repeats nothing, finished work too, unless clearly told |
 | LOOK-FIRST-EP-07 | project-look-first | EP | a Project session's guide on a quoted task or Project: its last line's id names it, its text is data, alone it is no go-ahead |
-| LOOK-FIRST-DT-01 | project-look-first | DT | the create result's `next` once the session took the brief, also on a replay; none after a failed start |
+| LOOK-FIRST-DT-01 | project-look-first | DT | `next` of create and start: the brief handed over (created, replayed, a child, a retry, an old Project given one) → it starts now; nothing sent (running, finished, had the brief) → says so and names the message tool; failed → none |
+| LOOK-FIRST-EP-08 | project-look-first | EP | a parent adds and moves no task for a new child's request, whose brief holds it all; a task from before still moves |

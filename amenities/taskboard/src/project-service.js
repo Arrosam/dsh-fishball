@@ -202,9 +202,11 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   /**
    * Reentrant handoff of one committed Project record through core's projectSessions.ensure under its
    * reserved Session id and stored brief. Never creates a second id or rewrites the brief; every step
-   * decides from the committed record and core's Session store/history. Concurrent triggers coalesce.
+   * decides from the committed record and core's Session store/history. Concurrent triggers coalesce. Answers
+   * `{answer, sent}`: `sent` when this handoff put the brief before the session, false when its history already had it.
    */
   async function ensureHandoff(projectId) {
+    const done = (handoff, sent = false) => ({ answer: projectAnswer(projectId, handoff), sent })
     const doc = board.read()
     const project = doc.projects.find((item) => item.id === projectId)
     if (!project) throw refusal(CODE.projectNotFound, 'projectId')
@@ -216,12 +218,12 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const sessionId = project.projectSessionId
     const requestId = project.projectHandoff.requestId
     if (project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active) {
-      return projectAnswer(projectId, { ok: true, sessionId })
+      return done({ ok: true, sessionId })
     }
     const pss = projectSessionsCapability()
     if (typeof pss?.ensure !== 'function') {
       await settleHandoffFailure(projectId, sessionId, requestId, CODE.projectSessionUnavailable)
-      return projectAnswer(projectId, { ok: false, code: CODE.projectSessionUnavailable })
+      return done({ ok: false, code: CODE.projectSessionUnavailable })
     }
     try {
       const answer = await pss.ensure({
@@ -232,24 +234,25 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       const settled = ensureAnswer(answer, sessionId)
       if (settled === undefined) {
         await settleHandoffFailure(projectId, sessionId, requestId, PROJECT.run.failedCode)
-        return projectAnswer(projectId, { ok: false, code: PROJECT.run.failedCode })
+        return done({ ok: false, code: PROJECT.run.failedCode })
       }
       await settleHandoffSuccess(projectId, sessionId, requestId, settled.state)
-      return projectAnswer(projectId, { ok: true, sessionId })
+      return done({ ok: true, sessionId }, !settled.admitted)
     } catch (error) {
       const code = typeof error?.code === 'string' && error.code !== '' ? canonicalProjectCode(error.code) : PROJECT.run.failedCode
       await settleHandoffFailure(projectId, sessionId, requestId, code)
-      return projectAnswer(projectId, { ok: false, code })
+      return done({ ok: false, code })
     }
   }
 
-  function finishHandoff(projectId) {
+  function handOver(projectId) {
     const running = ensuring.get(projectId)
     if (running !== undefined) return running
     const work = ensureHandoff(projectId).finally(() => { if (ensuring.get(projectId) === work) ensuring.delete(projectId) })
     ensuring.set(projectId, work)
     return work
   }
+  const finishHandoff = async (projectId) => (await handOver(projectId)).answer
 
   /**
    * A scoped creator's parent rule: `parents` lists the only parents it may name (a Project session: its own
@@ -312,7 +315,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
 
   /**
    * taskboard_project action "start": retry an existing Project's reserved handoff, or migrate a legacy
-   * non-default Project by supplying a complete brief (never silently minting one). Default refuses.
+   * non-default Project by supplying a complete brief (never silently minting one). Default refuses. Answers handOver's `{answer, sent}`.
    */
   async function startProject(args, options = {}) {
     const field = nonblank(options?.field) ? options.field : 'id'
@@ -340,7 +343,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         }
         return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(current), next) } }
       })
-      return finishHandoff(args.id)
+      return handOver(args.id)
     }
     // The stored brief is immutable: start/retry never rewrites it.
     for (const key of PROJECT.brief.fields) if (args[key] !== undefined) invalid(key)
@@ -354,7 +357,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         return result.doc === doc ? {} : { doc: result.doc }
       })
     }
-    return finishHandoff(args.id)
+    return handOver(args.id)
   }
 
   /**
@@ -378,7 +381,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const args = { action: PROJECT.action.start, id, ...brief }
     const options = { field }
     const project = startableProject(board.read(), id, field)
-    if (isLegacyProject(project)) return startProject(args, options)
+    if (isLegacyProject(project)) return (await startProject(args, options)).answer
     const providedKeys = PROJECT.brief.fields.filter((key) => Object.hasOwn(brief, key))
     if (briefProvided) {
       for (const key of providedKeys) {
@@ -389,12 +392,12 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     if (project.projectSessionStatus === SESSION_STATUS.startFailed) {
       // A complete unchanged brief on a failed start is the same start request replayed (e.g. a late double click).
       if (briefProvided && !PROJECT.brief.fields.every((key) => Object.hasOwn(brief, key))) invalid(providedKeys[0] ?? PROJECT.brief.fields[0])
-      return startProject(retry, options)
+      return (await startProject(retry, options)).answer
     }
     if (briefProvided) {
       if (!PROJECT.brief.fields.every((key) => Object.hasOwn(brief, key))) invalid(providedKeys[0] ?? PROJECT.brief.fields[0])
       // Same committed brief: an in-flight or finished double click finds the existing reserved handoff.
-      return startProject(retry, options)
+      return (await startProject(retry, options)).answer
     }
     // A retry without brief is allowed only from start-failed/unavailable (legacy handled above).
     throw refusal(CODE.projectSessionUnavailable, field)
@@ -558,14 +561,17 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return { project }
   })
 
-  /** A manager tool's create or start answer: once the session has the brief, says so (`next`). */
-  const withNext = (answer) => (answer.handoff.ok ? { ...answer, next: PROJECT.brief.taken } : answer)
+  /** A manager tool's create or start answer: `next` says whether the session was just given the brief or had it before, when nothing was sent. */
+  const withNext = (answer, sent) => (answer.handoff.ok ? { ...answer, next: sent ? PROJECT.brief.taken : PROJECT.brief.had } : answer)
 
   async function project(args, options = {}) {
     projectArgs(args)
     switch (args.action) {
-      case PROJECT.action.create: return withNext(await createProjectWithBrief(args, options))
-      case PROJECT.action.start: return withNext(await startProject(args, options))
+      case PROJECT.action.create: return withNext(await createProjectWithBrief(args, options), true)
+      case PROJECT.action.start: {
+        const { answer, sent } = await startProject(args, options)
+        return withNext(answer, sent)
+      }
       case PROJECT.action.rename: return projectWrite((doc) => {
         if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
         return renameProject(doc, args)
