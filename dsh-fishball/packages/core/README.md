@@ -212,7 +212,7 @@ an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `dup
 **Waking one task.** `manager.enqueueWake({taskId, key})` tells one task that something changed outside. It carries nothing else:
 the notice says which plugin reports and that it is not the user's instruction or approval, and the task checks for itself.
 `key` is your stable id of the change (1–128 of `A-Z a-z 0-9 . _ : -`); retry with the same one. It goes to the task's own
-Session, or to its Project's while it has none (main for Default Project). Nothing is granted by default: the operator lists each
+Session, or to its Project's while it has none (main for Default Project); whichever it is when the notice is delivered. Nothing is granted by default: the operator lists each
 plugin, Project and task in core's row config, exactly (no wildcards):
 
 ```yaml
@@ -223,9 +223,10 @@ pluginWakes:
 A resolved call means recorded, or already known: stop retrying. `wake-invalid` (malformed or not granted), `not-found` and
 `TASK_CLOSED` are final; `wake-conflict` means the key was used while the task was in another Project. `wake-unavailable` (stopped,
 paused, closing, archived, not started, or your previous notice for this task still waits) and `wake-closed` may be retried later with the same key.
-One notice per plugin and task waits at a time. A notice is not sent again when its grant, Project or recipient changed before it
-was handed over, when the task began to close, or when the turn that took it was stopped or failed before reading it. The same key
-still resolves then, so keep your own record of what you have to report, and use a new event's own key for a new change. An older core refuses this form
+One notice per plugin and task waits at a time. It waits while the task is stopped, paused or closing, or its session is just starting.
+It is lost, though the call had resolved, when the grant is removed, the task moves to another Project or is closed, or the
+turn that took it is stopped or ends in an error before reading it. The same key then still resolves without sending anything, so
+keep your own record of what you have to report, and use a new event's own key for a new change. An older core refuses this form
 `wake-invalid`; do not fall back to waking main. Keys starting with `fishball-task-wake:` are reserved.
 
 `manager.onSessionChange(listener)` calls `listener` with main's session id once main is attached, and with

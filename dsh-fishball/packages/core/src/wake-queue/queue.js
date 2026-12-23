@@ -337,6 +337,13 @@ export function createWakeQueue({ store, now, delaySeconds, retention = () => un
         return { ...result, targets: distinctTargets(result.value.map((record) => record.target)) }
       })
     },
+    /** Moves a pending, unhanded plugin wake to the destination its task has by now; its identity is the same on every lane. */
+    readdress: ({ seq }, target, delivery) => update((state) => {
+      const record = state.pending.find((entry) => entry.seq === seq)
+      if (record === undefined || handed.has(seq) || record.target.sessionId === target.sessionId) return { state }
+      const pending = state.pending.with(state.pending.indexOf(record), Object.freeze({ ...record, target, delivery }))
+      return { state: { ...state, pending }, targets: distinctTargets([record.target, target]) }
+    }),
     /**
      * Withdraws pending, unhanded records by identity (`{target, source, key}`), recording them as terminal
      * `discarded` (a later replay of the same key stays a duplicate); a handed record is never

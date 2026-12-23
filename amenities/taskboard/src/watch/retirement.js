@@ -9,9 +9,8 @@ import { SCRIPT_WATCH } from '../constants/script-watch.js'
 import { isClosed, isWatching, WATCH_STATE } from '../constants/statuses.js'
 import { CODE } from '../constants/transitions.js'
 import { HOOK, pendingHook } from '../blocks.js'
-import { redeliver } from '../exchanges.js'
 import { refusal } from '../input.js'
-import { factAddress, unitsOf, withActivity, withNotice, withTaskWake } from '../tasks.js'
+import { factAddress, unitsOf, withActivity, withNotice } from '../tasks.js'
 import { retiredWatch, savedWatches } from '../watches.js'
 import { backUpBoard } from './migration.js'
 
@@ -33,25 +32,10 @@ function waitOf(doc, task, blockId) {
   return { unit, card: doc.tasks.find(({ id }) => id === (unit && pendingHook(unit)?.taskId)) }
 }
 
-/** Which of a task's retirement notices `ref` is, for its tellings (`wakes[taskId].retold`). */
-const tellingOf = ({ blockId, retiredArmId, reopened }) => (reopened === true ? SCRIPT_WATCH.reopened : blockId ?? retiredArmId)
-
-/**
- * Whether a retirement notice still holds: its task is open, and it (or the card its named block waits on) has that retired
- * arm. Only the latest telling does: a failed turn leaves its message in the Session's inbox, and both would be read.
- */
-export function retiredNoticeCurrent(doc, ref) {
-  const { taskIds: [taskId], retiredArmId, blockId, redelivery = 0 } = ref
+/** Whether a retirement notice still holds: its task is open, and it (or the card its named block waits on) has that retired arm. */
+export function retiredNoticeCurrent(doc, { taskIds: [taskId], retiredArmId, blockId }) {
   const task = doc.tasks.find(({ id }) => id === taskId)
-  if (task === undefined || isClosed(task) || redelivery !== (doc.wakes[taskId]?.retold?.[tellingOf(ref)] ?? 0)) return false
-  return retiredWatch(blockId === undefined ? task : waitOf(doc, task, blockId).card)?.id === retiredArmId
-}
-
-/** `doc` with a notice nobody read (a stopped or failed turn, a move, a close that began) told again, unless it is over by now. */
-export function tellRetirementAgain(doc, record) {
-  const { payloadRef: ref } = record
-  const next = retiredNoticeCurrent(doc, ref) ? redeliver(doc, record) : doc
-  return next === doc ? doc : withTaskWake(next, ref.taskIds[0], (wake) => ({ ...wake, retold: { ...wake.retold, [tellingOf(ref)]: (ref.redelivery ?? 0) + 1 } }))
+  return task !== undefined && !isClosed(task) && retiredWatch(blockId === undefined ? task : waitOf(doc, task, blockId).card)?.id === retiredArmId
 }
 
 /** The notice as it is when read: what waits, and in which Project, may have changed since. */
@@ -61,8 +45,9 @@ export function retiredNoticeText(doc, task, { blockId }) {
   return SCRIPT_WATCH.text.waiter(task, unit, card)
 }
 
-const tell = (doc, task, retiredArmId, blockId) => withNotice(doc, {
-  noticeId: SCRIPT_WATCH.notice(task.id, blockId ?? retiredArmId), taskIds: [task.id], retiredArmId, ...(blockId === undefined ? {} : { blockId }),
+// The time of the upgrade is part of the key: core still knows the notices of an earlier one after a backup was restored.
+const tell = (doc, task, arm, blockId) => withNotice(doc, {
+  noticeId: SCRIPT_WATCH.notice(task.id, blockId ?? arm.id, arm.retiredAt), taskIds: [task.id], retiredArmId: arm.id, ...(blockId === undefined ? {} : { blockId }),
   wake: true, text: retiredNoticeText(doc, task, { blockId }), ...factAddress(task),
 })
 
@@ -85,8 +70,8 @@ export function withoutScriptWatches(doc, at, backup) {
     next = withActivity(next, card.id, ACTIVITY.status, SCRIPT_WATCH.activity(scripts.size, backup), at)
     const arm = retiredWatch(card)
     if (arm === undefined) continue
-    if (!isClosed(card)) next = tell(next, card, arm.id)
-    next = waitersOn(next, card.id).reduce((told, { task, unit }) => tell(told, task, arm.id, unit.block.id), next)
+    if (!isClosed(card)) next = tell(next, card, arm)
+    next = waitersOn(next, card.id).reduce((told, { task, unit }) => tell(told, task, arm, unit.block.id), next)
   }
   return next
 }
@@ -96,14 +81,17 @@ export function withoutScriptWatches(doc, at, backup) {
  * before the scheduler exists. The backup and the change share the store's writer, so nothing is written in between; a
  * failure of either throws, and the board then stays unbound with its stored data as it was.
  */
-export const retireScriptWatches = ({ ctx, store, now, logger }) => store.change(async (doc) => {
-  const at = now()
-  const backup = SCRIPT_WATCH.backup(at)
-  const next = withoutScriptWatches(doc, at, backup)
-  if (next === doc) return {}
-  await backUpBoard(ctx, backup)
-  const marked = next.tasks.filter((task) => retiredWatch(task)).map(({ id }) => id)
-  logger.warn(SCRIPT_WATCH.retiredLog, savedWatches(doc).length - savedWatches(next).length, marked.join(', ') || 'none', backup)
-  // The cards of a deletion in progress are marked with the rest: its own operation is the one allowed to touch them.
-  return { doc: next, operationId: doc.deletion?.operation_id }
-})
+export async function retireScriptWatches({ ctx, store, now, logger }) {
+  const { before, after, result: { backup } } = await store.change(async (doc) => {
+    const at = now()
+    const backup = SCRIPT_WATCH.backup(at)
+    const next = withoutScriptWatches(doc, at, backup)
+    if (next === doc) return {}
+    await backUpBoard(ctx, backup)
+    // The cards of a deletion in progress are marked with the rest: its own operation is the one allowed to touch them.
+    return { doc: next, operationId: doc.deletion?.operation_id, backup }
+  })
+  if (backup === undefined) return
+  const marked = after.tasks.filter(retiredWatch).map(({ id }) => id)
+  logger.warn(SCRIPT_WATCH.retiredLog, savedWatches(before).length - savedWatches(after).length, marked.join(', ') || 'none', backup)
+}

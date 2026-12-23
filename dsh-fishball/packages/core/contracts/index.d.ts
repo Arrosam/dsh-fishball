@@ -786,13 +786,7 @@ export interface WakeEventInput {
   readonly payloadRef?: WakePayloadRef
 }
 
-/**
- * A plugin's news for one task: something changed, and the task should look. It carries no words, answers nothing, approves
- * nothing and meets no condition. `taskId`: the card's id, given to the plugin by the operator; `key`: the plugin's stable id
- * of that change, 1-128 characters of A-Z a-z 0-9 . _ : -, the same on every retry and holding no secret. It goes to the
- * task's own Session, or to its Project's (main for Default) while it has none. The operator must have listed the calling
- * package with that Project and task in core's `pluginWakes` setting.
- */
+/** A plugin's news for one task, granted by the operator (README "Waking one task"): `key` is 1-128 characters of A-Z a-z 0-9 . _ : -. */
 export interface TaskWakeInput {
   readonly taskId: string
   readonly key: string
@@ -853,13 +847,7 @@ export interface ManagerTurnEnd {
  *   all or none, in its order. Rejects with a `WakeRefusal` `code`; after an uncertain failure,
  *   retry the same keys. A key starting with `fishball-task-wake:` is core's own and refused.
  * - `enqueueWake({taskId, key})` (additive in v2; an older core refuses it `wake-invalid`): one `TaskWakeInput`, never in an array.
- *   Resolves once recorded, or when the same change is recorded or remembered as finished: stop retrying. Rejections:
- *   `wake-invalid` (malformed, or not granted for that task in its present Project: do not retry), `not-found` and
- *   `TASK_CLOSED` (stop), `wake-conflict` (the key named the task in another Project: check the event), `wake-closed`, and
- *   `wake-unavailable` (the task, its Project or the board is stopped, paused, closing, archived, not started or not
- *   readable, or an earlier notice of this plugin for the task is still waiting: retry later with the same key, gathering
- *   changes meanwhile). A notice whose grant, Project or recipient changed before the hand-over is withdrawn and not sent
- *   again, and finished keys are not remembered for ever, so a plugin keeps its own progress.
+ *   Resolves once recorded or already known; rejects with a `TaskWakeRefusal` `code` (each explained in the README).
  * - `onTurnEnd`: calls `listener` off the event-publication stack for every turn end of the current
  *   manager session, while subscribed. Facts are not replayed across a restart; a listener must be
  *   idempotent by `(sessionId, seq)`. Returns the unsubscribe.

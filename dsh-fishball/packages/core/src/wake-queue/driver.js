@@ -141,12 +141,13 @@ const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
 /**
  * One record's verdict under its lane standing: `true` deliver, `false` withdraw as stale, `undefined`
  * hold (a Project-lane task stamp whose board read is transiently unavailable). A standing without an
- * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity). `vet`, when given,
- * judges what the lane takes once more by the record's own rule (task-wakes.js).
+ * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity). `vet`, when given, is
+ * the record's own rule (task-wakes.js) and comes first: it may keep a record waiting that the lane alone would withdraw.
  */
 function recordVerdict(standing, record) {
-  const lane = typeof standing.accepts === 'function' ? answerOf(standing.accepts, record) : sameDelivery(record.delivery, standing.identity)
-  return lane === true && typeof standing.vet === 'function' ? answerOf(standing.vet, record) : lane
+  const own = typeof standing.vet === 'function' ? answerOf(standing.vet, record) : true
+  if (own !== true) return own
+  return typeof standing.accepts === 'function' ? answerOf(standing.accepts, record) : sameDelivery(record.delivery, standing.identity)
 }
 function answerOf(judge, record) {
   try {

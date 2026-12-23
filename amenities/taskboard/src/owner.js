@@ -26,21 +26,15 @@ import { isScheduledWatch, retiredWatch } from './watches.js'
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]) })
 /**
  * What a Reopen makes of a closed task (Task Board v4): work goes back to in_progress; a watching task to watching
- * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it. A retired script watch stays
- * marked as one: a cleared arm would read as a card that only has to be armed, whatever still waits for it.
+ * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it. A retired script watch does
+ * the same but stays marked as one: a cleared arm would read as a card that only has to be armed, whatever still waits for it.
  */
 const taskGeneration = (task) => task?.[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration
 const reopenedChange = (task, advanceGeneration = false) => ({
   // A scheduled Watch reopens with its v2 definition preserved but still paused/stopped until an explicit Resume.
-  ...(isWatching(task) ? { status: STATUS.watching, ...(isScheduledWatch(task) || retiredWatch(task) ? {} : { watch: undefined }) } : { status: STATUS.inProgress }),
+  ...(isWatching(task) ? { status: STATUS.watching, ...(isScheduledWatch(task) ? {} : { watch: retiredWatch(task) && { ...task.watch, reopened: true } }) } : { status: STATUS.inProgress }),
   ...(advanceGeneration && hasTaskSession(task) ? { [TASK_SESSION.generationField]: taskGeneration(task) + TASK_SESSION.generationStep } : {}),
 })
-/**
- * The part of a reopen's notice that makes it the owner's instruction, repeated until `task` is handled. A retired script
- * watch is never urged, so its Session or manager is told the words once.
- */
-const reopenInstruction = (task, instruction) => (retiredWatch(task) ? { retiredArmId: retiredWatch(task).id, reopened: true }
-  : { instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ownerWords: instruction })
 /** L08: one stable owner-operation identity per task at the version the owner saw, so a replay cannot queue twice. */
 const reopenNoticeId = (taskId, expectedVersion) => [SCHEDULE.notice.reopen + taskId, expectedVersion].join(SCHEDULE.notice.separator)
 /** U13a: one settled first-message reopen per submission id, kept until the newest LIMITS.ownerReopens. */
@@ -310,7 +304,7 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       const text = OWNER_TEXT.reopenNotice(wakeEntry({ task: reopened, sessions: sessionsOf(next, task.id, stateOf) }), instruction)
       // The legacy main fallback for an older core without controlled reopen keeps its main instruction notice
       // (L07); only a task without its own Session is manager-addressed by its owning Project (PS1).
-      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, ...reopenInstruction(reopened, instruction), ...(hasTaskSession(reopened) ? {} : factAddress(reopened)) }) }
+      return { doc: withNotice(next, { noticeId: newId(SCHEDULE.notice.wake), taskIds: [task.id], text, wake: true, instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ownerWords: instruction, ...(hasTaskSession(reopened) ? {} : factAddress(reopened)) }) }
     })
     await onTaskChange(args.taskId, { action: 'reopen' }).catch(() => {})
     return { ...done, task: taskOut(args.taskId) }
@@ -382,7 +376,8 @@ export function createOwnerService({ board, inventory, closes, sessionsFor, stat
       next = withActivity(next, current.id, ACTIVITY.owner, OWNER_TEXT.reopenActivity(instruction), at)
       const text = OWNER_TEXT.reopenTaskNotice(instruction)
       const noticed = withNotice(withoutTaskFacts(next, current.id), {
-        noticeId, taskIds: [current.id], text, wake: true, ...reopenInstruction(reopened, instruction), ...factAddress(reopened),
+        noticeId, taskIds: [current.id], text, wake: true, instruction: true,
+        repeatText: OWNER_TEXT.reopenInstruction(instruction), ownerWords: instruction, ...factAddress(reopened),
       })
       // A verified reopen starts a new generation; the old generation's owner-Stop latch must not hold its instruction.
       const resumed = taskResumed(noticed, current.id, sessionId).doc ?? noticed

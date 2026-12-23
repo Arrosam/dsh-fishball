@@ -23,7 +23,7 @@ import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completio
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, reminderJudged, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
-import { retiredNoticeCurrent, retiredNoticeText, tellRetirementAgain } from './watch/retirement.js'
+import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -697,7 +697,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
       // L04: a final approval is rendered as the completion fact alone, never grouped into follow-up instructions.
       if (ref.closed) return completionFact(task)
       if (ref.failure !== undefined) return failureText(doc, task)
-      if (ref.retiredArmId !== undefined && ref.reopened !== true) return retiredNoticeText(doc, task, ref)
+      if (ref.retiredArmId !== undefined) return retiredNoticeText(doc, task, ref)
       if (ref.needsStart !== undefined) return startText(doc.projects.find(({ id }) => id === ref.needsStart))
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
@@ -764,9 +764,11 @@ function projection(doc, { stateOf, held, stopping }, available) {
 const isContext = ({ class: wakeClass, wake }) => wakeClass === WAKE_CLASS.context || wake === false
 
 /** Only a confirmed admission changes presentation history. A replay cannot move it backwards. */
-function settleFact(doc, record, outcome, at) {
+function settleFact(doc, record, outcome, at, failed = false) {
   const { key, seq, payloadRef, timeMs } = record
-  if (payloadRef?.needsStart !== undefined) return outcome === FACT.admitted ? {} : { doc: startUnread(doc, payloadRef.needsStart, key) }
+  // A fact whose turn ended in an error is dropped for good, read or not (owner, 2026-12-24): like a read one it is not sent again.
+  const over = outcome === FACT.admitted || failed
+  if (payloadRef?.needsStart !== undefined) return over ? {} : { doc: startUnread(doc, payloadRef.needsStart, key) }
   // Only merged legacy records carry a wake bit per cause. New queue records store the
   // derived class; a context such as step approval may still name its task.
   const legacy = doc.legacy?.[key]
@@ -779,12 +781,13 @@ function settleFact(doc, record, outcome, at) {
   }
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
-    if (outcome !== FACT.admitted && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
-    if (ref.retiredArmId !== undefined && outcome !== FACT.admitted) next = tellRetirementAgain(next, record)
+    if (!over && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
+    // Withdrawn for a move or a close that was tried, or its turn was stopped: told again, a bounded number of times.
+    if (!over && ref.retiredArmId !== undefined && retiredNoticeCurrent(next, ref)) next = redeliver(next, record)
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
-    if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, outcome === FACT.admitted)
-    if (outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
+    if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, over)
+    if (!over && outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
     // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
     if (ref.outcome === STATUS.dropped) continue
     const prior = next.wakes[taskId]
@@ -792,7 +795,7 @@ function settleFact(doc, record, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
-    next = outcome === FACT.admitted ? failureRead(next, taskId, key) : failureUnread(next, taskId, key)
+    next = over ? failureRead(next, taskId, key) : failureUnread(next, taskId, key)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
       if (current?.pendingKey !== key) continue
@@ -896,14 +899,8 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
-      if (item.retiredArmId !== undefined) {
-        // Core takes nothing for a task being closed; this notice is still owed if that close is refused.
-        if (isWholeTaskClosing(doc, item.taskIds[0])) continue
-        if (!retiredNoticeCurrent(doc, item)) {
-          stale.push(item.noticeId)
-          continue
-        }
-      }
+      // Core withdraws a retirement notice of a task being closed; it is still owed if that close is refused.
+      if (item.retiredArmId !== undefined && isWholeTaskClosing(doc, item.taskIds[0])) continue
       // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
       // after a later move/deletion sink: it follows the task to its current owning Project (Default resolves to
       // main at call time). So does a retirement notice whose move was committed just before a restart.
@@ -941,7 +938,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         const fact = facts[id]
         if (!fact) continue
         const task = current.tasks.find((item) => item.id === fact.taskIds?.[0])
-        if (fact.retiredArmId !== undefined ? !retiredNoticeCurrent(current, fact) : task !== undefined && task.project_id !== fact.projectId) {
+        if (task !== undefined && task.project_id !== fact.projectId) {
           delete facts[id]
           removed = true
         }
@@ -990,9 +987,9 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
     isCurrent: (record) => view?.isCurrent(record) ?? false,
     isObsolete: (record) => view?.isObsolete(record) ?? false,
     present: (record, siblings) => view.present(record, now(), siblings),
-    settle: (record, outcome) => store.change((doc) => {
+    settle: (record, outcome, failed) => store.change((doc) => {
       if (closed) throw refusal(CODE.unavailable)
-      return settleFact(doc, record, outcome, now())
+      return settleFact(doc, record, outcome, now(), failed)
     }),
   })
   function refresh(doc) {

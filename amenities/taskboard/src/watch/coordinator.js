@@ -1563,7 +1563,6 @@ export function createWatchCoordinator(input = {}) {
           const live = current.tasks[index]
           if (live.kind !== 'watching' || isScheduledWatch(live)) throw refusal(CODE.stale, 'id')
           if (body.expectedVersion !== undefined && live.version !== body.expectedVersion) throw refusal(CODE.stale, 'expectedVersion')
-          checkNoRetiredWaiters(current, live)
           const nextTask = revisedTask(live, { title, note, watch: nextWatch }, at)
           let nextDoc = { ...current, tasks: current.tasks.with(index, nextTask) }
           // Clear the converted legacy hook when no other task references it.

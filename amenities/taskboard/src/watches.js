@@ -37,10 +37,10 @@ const WATCH = Object.freeze({
 export const savedWatches = (doc) => doc.watchHooks ?? []
 /** An open watching task's live arm (only a watching task is ever armed, Task Board v4). */
 export const armedWatch = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
-/** A watching task's retired script arm, in every status of the card: it runs nothing, wakes nobody and meets no dependency. */
+/** A watching task's retired script arm, in every status of the card: it runs nothing and meets no dependency, and wakes nobody unless the owner reopened the card (`reopened`, owner.js). */
 export const retiredWatch = (task) => (isWatching(task) && task.watch?.state === WATCH_STATE.retired ? task.watch : undefined)
 /** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits for its own task session to arm or re-arm it (or the owner/board to drop it). */
-export const unarmedWatching = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && armedWatch(task) === undefined && retiredWatch(task) === undefined
+export const unarmedWatching = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && armedWatch(task) === undefined && !(retiredWatch(task) && !task.watch.reopened)
 export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
 /** Notice id of `task`'s current fired watch arm; undefined unless the watch fired and awaits its reaction. */
 export const firedWatchNotice = (task) => {

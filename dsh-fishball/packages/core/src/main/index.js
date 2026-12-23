@@ -397,7 +397,7 @@ export async function apply(ctx, config) {
   // Q04: every hand-over to a task Session re-reads that lane's standing through the recipients (forward reference too).
   const driver = createWakeDriver({
     queue, now, activate: (target) => recipients.activate(target), logger: wakeLog, isDirectInput: channels.isDirect,
-    standing: (target) => taskWakes.guard(target, recipients.standing(target)),
+    standing: (target) => taskWakes.guard(recipients.standing(target)),
   })
   // W03: a live board that opened its queue capability (below) registers its task port soon; until then the owner of
   // a work event is not read as "no board" (wake-queue/recipients.js `ownerOfWork`).
@@ -425,7 +425,7 @@ export async function apply(ctx, config) {
       seenBefore: (worker, at) => events.answers.seenBefore(worker, at),
     },
   })
-  const taskWakes = createTaskWakes({ port: taskPorts.port, recipients, grants: () => setting('pluginWakes') })
+  const taskWakes = createTaskWakes({ port: taskPorts.port, recipients, queue, grants: () => setting('pluginWakes') })
   // L00: the DSH-level gates for input that does not pass the wake driver: native schedules, raw resume and input
   // already in a task Session's inbox.
   const taskGate = installTaskDeliveryGate(ctx, { admission, logger, driver })

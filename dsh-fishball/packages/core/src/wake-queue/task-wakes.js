@@ -4,17 +4,19 @@
  * or an approval, and the task verifies the change itself.
  *
  * Only what the operator granted by exact package, Project and task (the `pluginWakes` setting, none by default) is taken in,
- * and the grant, the task's Project and its recipient are read again before the hand-over (`guard`): what no longer
- * matches is withdrawn, never sent somewhere else. The queue keeps one identity of such a record across lanes and at most
- * one unsettled record per plugin and task (queue.js appendTo).
+ * and the grant and the task's Project are read again before the hand-over (`guard`): what no longer matches is withdrawn,
+ * never sent somewhere else. It waits while the task is closing, stopped or paused, and goes to the task's own Session when
+ * the task got one meanwhile (the owner, 2026-12-24: such news must arrive). The queue keeps one identity of such a record
+ * across lanes and at most one unsettled record per plugin and task (queue.js appendTo).
  */
 import { originOfProducer, WAKE_ORIGIN, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { isProjectId, isTaskId } from '../manager/roles.js'
 import { validTaskStanding } from '../task-admission.js'
 import { WAKE_DRIVER } from './driver.js'
 import { isTaskWake, TASK_WAKE, WakeRefusal } from './notices.js'
+import { taskTarget } from './store.js'
 
-const { standing: STANDING, heldReason: HELD } = WAKE_DRIVER
+const { standing: STANDING } = WAKE_DRIVER
 
 /** The input's own fields when it is exactly `{taskId, key}` in valid form, else undefined. */
 function fieldsOf(raw) {
@@ -28,20 +30,23 @@ function fieldsOf(raw) {
 /**
  * @param options.port - `() => FishballTaskSessionPort|undefined`: the board port core holds now.
  * @param options.recipients - recipients.js: addressing, the lanes' standing and the enqueue of a task or Project.
+ * @param options.queue - the open queue (queue.js `readdress`).
  * @param options.grants - `() => unknown`: the `pluginWakes` setting now; anything but a list of grants grants nothing.
  */
-export function createTaskWakes({ port, recipients, grants }) {
+export function createTaskWakes({ port, recipients, queue, grants }) {
   const grantsOf = (source, taskId) => {
     const list = grants()
     return Array.isArray(list) ? list.filter((grant) => grant?.package === source && grant.taskId === taskId) : []
   }
-  /** Whether `source` still may wake the record's task in its Project there, and `target` is still where that goes; undefined: wait. */
-  function current({ source, payloadRef: { taskId, projectId } }, target) {
+  /** Whether `record`'s source still may wake its task in its Project there; undefined: it waits, or moves to the task's own Session. */
+  function current(record) {
+    const { source, target, payloadRef: { taskId, projectId } } = record
     const held = port()
     if (held.taskProjectId(taskId) !== projectId || !grantsOf(source, taskId).some((grant) => grant.projectId === projectId)) return false
-    const { taskSessionId, stopped } = held.taskStanding(taskId)
-    if (taskSessionId === null ? target.kind === 'task' : target.sessionId !== taskSessionId) return false
-    return stopped !== true && held.taskHeld(taskId) === false ? true : undefined
+    const { taskSessionId, generation, stopped, closing } = held.taskStanding(taskId)
+    // A binding never changes, so only a record that waits with the Project or main can find another recipient.
+    if (taskSessionId !== null && target.kind !== 'task') return void queue.readdress(record, taskTarget(taskSessionId), { taskId, generation }).catch(() => {})
+    return stopped !== true && closing !== true && held.taskHeld(taskId) === false ? true : undefined
   }
   return Object.freeze({
     /** `caller`, `member`, `assertLive`: notices.js callerOf; `closed()`: whether core closed. Every check reads one board state. */
@@ -68,9 +73,7 @@ export function createTaskWakes({ port, recipients, grants }) {
         if (!own) void recipients.projectWaits(projectId)
         refuse(WAKE_REFUSAL.unavailable)
       }
-      const lane = recipients.standing(target)
-      // A task whose brief is still on its way takes the news behind it, like any other input.
-      if (lane.state !== STANDING.current && lane.reason !== HELD.briefPending) refuse(WAKE_REFUSAL.unavailable)
+      if (recipients.standing(target).state !== STANDING.current) refuse(WAKE_REFUSAL.unavailable)
       assertLive()
       const event = {
         origin: WAKE_ORIGIN.plugin, source: caller, key: TASK_WAKE.keyOf(taskId, key), wake: true,
@@ -78,7 +81,7 @@ export function createTaskWakes({ port, recipients, grants }) {
       }
       await (own ? recipients.enqueueForTask(taskId, event) : recipients.enqueueForProject(projectId, event, taskId))
     },
-    /** `lane` (recipients.js standing of `target`) which also checks each such record again (driver.js recordVerdict). */
-    guard: (target, lane) => Object.freeze({ ...lane, vet: (record) => !isTaskWake(record) || current(record, target) }),
+    /** `lane` (recipients.js standing) which also checks each such record again (driver.js recordVerdict). */
+    guard: (lane) => Object.freeze({ ...lane, vet: (record) => !isTaskWake(record) || current(record) }),
   })
 }
