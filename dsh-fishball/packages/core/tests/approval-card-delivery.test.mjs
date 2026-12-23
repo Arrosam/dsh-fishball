@@ -4,7 +4,7 @@
  *
  * Techniques: ST AC-HANG-ST (a DSH hangs → others go on → the limit), BVA (an answer just inside the limit), DT AC-AFTER-DT (what core
  * learns during the read x decision), DT AC-UNUSABLE-DT (assessed low yet full access, or a mask that carries text), DT AC-UNTOLD-DT (how a
- * rejection fails x whose request), ST AC-UNTOLD-ST (over as it fails; restarted while it was being sent).
+ * rejection fails x whose request), ST AC-ENDED-ROUND (over with no word to core → refused → skipped), ST AC-UNTOLD-ST (over as it fails; restarted while it was being sent).
  */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
@@ -235,6 +235,37 @@ async function clearDeck(asker) {
   assert.ok(await until(async () => (await openCards(asker)).length === 0, HARNESS.budget.routeMs, HARNESS.budget.pollMs), 'harness: an empty deck: ' + json(await openCards(asker)))
   await waitIdle(w.h, asker.sessionId, 'the skips')
 }
+/** The messages `asker`'s Session has taken in, as text. */
+const inputsOf = async ({ sessionId }) => (await w.h.call('logEvents', { sessionId })).filter(({ type }) => type === 'user/message').map(json)
+/** One send refused because the request is over. */
+async function refusedAsEnded(asker, cardId, answer, note) {
+  const { json: out } = await post(w, asker, cardId, answer, HELD)
+  assert.deepEqual([out.ok, out.code, out.reason], [false, CARD.refusal.expired, CARD.gone.ended], note + ': ' + json(out))
+}
+for (const [who, asker] of [['main', () => main], ['a task', () => A]]) test('AC-ENDED-ROUND ' + who + ': the request is gone from its DSH\'s list and core heard no end → allow and reject are refused as request-ended, the card says so and holds the round; its skip sends the answer held in it, once', TIMED, async () => {
+  const me = asker()
+  await clearDeck(me)
+  const question = await ordinary(me)
+  const request = await raisedFor(me)
+  const cardId = await file(w, me, request)
+  const { json: out } = await post(w, me, question, left, HELD)
+  assert.deepEqual([out.ok, out.closed], [true, false], 'held by the approval card: ' + json(out))
+  w.fake.live.end(request.requestId)
+  for (const answer of [allowed(), rejected(WHY)]) {
+    await refusedAsEnded(me, cardId, answer, json(answer.selected))
+    await unavailable(w, cardId, CARD.gone.ended, json(answer.selected))
+  }
+  assert.deepEqual((await openCards(me)).map(({ cardId: id }) => id), [cardId], 'held by that card alone')
+  await sleep(HARNESS.budget.settleMs)
+  assert.equal((await inputText(w.h, me.sessionId)).includes(question), false, 'nothing is sent yet')
+  const { json: skipped } = await post(w, me, cardId, picked([]), HELD)
+  assert.deepEqual([skipped.ok, skipped.closed], [true, true], 'the skip ends the round: ' + json(skipped))
+  await waitAdmitted(w.h, me.sessionId, question, 'the round')
+  await waitIdle(w.h, me.sessionId, 'the round')
+  await sleep(HARNESS.budget.settleMs)
+  assert.equal((await inputsOf(me)).filter((text) => text.includes(question)).length, 1, 'sent once')
+  assert.deepEqual(w.fake.callsOf(K1.TOOL.approvalAnswer).filter(({ args }) => args.approvalId === request.requestId), [], 'the DSH was told nothing')
+})
 for (const [who, asker] of [['main', () => main], ['a task', () => A]]) test('AC-UNTOLD-ROUND ' + who + ': the DSH refuses the rejection of A, its undelivered card holds the round, B is answered in it → nothing is sent until core learns A\'s request is over and that card goes; then both answers go to the issuer once, with no send of the owner\'s', TIMED, async () => {
   const me = asker()
   await clearDeck(me)
@@ -255,14 +286,21 @@ for (const [who, asker] of [['main', () => main], ['a task', () => A]]) test('AC
   for (const id of [cardId, question]) await waitAdmitted(w.h, me.sessionId, id, 'the round')
   await waitIdle(w.h, me.sessionId, 'the round')
   await sleep(HARNESS.budget.settleMs)
-  const inputs = (await w.h.call('logEvents', { sessionId: me.sessionId })).filter(({ type }) => type === 'user/message').map(json)
+  const inputs = await inputsOf(me)
   for (const id of [cardId, question]) assert.equal(inputs.filter((text) => text.includes(id)).length, 1, 'sent once')
   assert.ok(inputs.some((text) => text.includes(WHY)), 'with the rejection\'s text')
   assert.equal(w.fake.callsOf(K1.TOOL.approvalAnswer).filter(({ args }) => args.approvalId === request.requestId).length, 1, 'the DSH was told once')
 })
 
 // Last: it restarts core.
-test('AC-UNTOLD-ST restarted: the card stays, one skipped does not come back, and one appears for a rejection core was still sending when it stopped', TIMED, async () => {
+test('AC-UNTOLD-ST restarted: the card stays, one skipped does not come back, one appears for a rejection core was still sending when it stopped, and a card found ended at a send (an offer, a prompt) is still so', TIMED, async () => {
+  const ended = []
+  for (const request of [await raisedFor(main), await promptOf()]) {
+    const card = await file(w, main, request)
+    w.fake.live.end(request.requestId)
+    await refusedAsEnded(main, card, allowed(), request.ref)
+    ended.push(card)
+  }
   const [told, skipped, sendingOne] = [await raisedFor(main), await raisedFor(main), await raisedFor(main, { assessment: ASSESSED.low })]
   for (const request of [told, skipped]) {
     const cardId = await file(w, main, request)
@@ -279,6 +317,10 @@ test('AC-UNTOLD-ST restarted: the card stays, one skipped does not come back, an
   await w.restart(() => { w.fake.live.onAnswer = null })
   for (const request of [told, sendingOne]) await untoldCard(request, 'restarted')
   assert.deepEqual(await undelivered(skipped), [], 'skipped')
+  for (const card of ended) {
+    await unavailable(w, card, CARD.gone.ended, 'restarted')
+    for (const answer of [allowed(), rejected(WHY)]) await refusedAsEnded(main, card, answer, 'restarted')
+  }
   await staysRejected(main, sendingOne, 'restarted')
   // C4: this home was never an earlier build's.
   assert.deepEqual(upgradeNotices((await frame(w.h)).cards), [])
