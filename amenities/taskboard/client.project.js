@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.project.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, focusIfHere, useDialogFocus,
+      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, moveFocus, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine, list,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
@@ -54,6 +54,8 @@ window.__ModuleLoader__.load({
        * line's Retry (`req.retried`, kept on the outcome: ProjectLine puts the focus back on its new Retry button).
        * `projects`: the live board's. A start may succeed elsewhere (another tab, Fishball, a restart), so a start
        * failure's line goes once the Project it started is active; that Project need not be the surface's own.
+       * A running write disables the control it was sent from, which loses the focus with it: that control has it back
+       * at the end, unless it went or the end moves the focus on.
        */
       function useProjectWrite(projects) {
         const [busy, setBusy] = React.useState(false)
@@ -62,7 +64,11 @@ window.__ModuleLoader__.load({
         React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
         const started = outcome?.startFailed === true && projects.find((project) => project.id === outcome.projectId)?.projectSessionStatus === BOARD.projectState.active
         React.useEffect(() => { if (started) setOutcome(undefined) }, [started])
+        const pressed = React.useRef(null)
+        React.useEffect(() => { if (!busy && pressed.current?.isConnected) moveFocus(() => pressed.current) }, [busy])
         const send = async (req) => {
+          // A retry's focus goes to its next line (ProjectLine).
+          pressed.current = req.retried ? null : document.activeElement
           setBusy(true)
           setOutcome(undefined)
           const result = await request(req.path, req.payload)
@@ -78,14 +84,6 @@ window.__ModuleLoader__.load({
         return { busy, outcome: started ? undefined : outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
-      /**
-       * Whether the page's keyboard focus has no place of its own: on nothing, on the board's heading (BoardPane's fallback) or on a
-       * control that is about to go (`going`, a selector). Never while the page has no focus at all (pageFocused).
-       */
-      const focusLost = (doc, going) => {
-        const focused = doc?.activeElement
-        return pageFocused(doc) && (!focused || focused === doc.body || focused.classList?.contains(S.heading) === true || Boolean(going && focused.closest?.(going)))
-      }
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
       const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
       /**
@@ -136,7 +134,7 @@ window.__ModuleLoader__.load({
         // A pressed Retry goes with its line while it runs, and the focus with it. A further failure puts it on the new Retry,
         // unless it is anywhere else by then (the composer, say).
         React.useEffect(() => {
-          if (outcome?.retried && focusLost(ref.current?.ownerDocument)) ref.current?.querySelector?.(marked(HOOK.action))?.focus?.({ preventScroll: true })
+          if (outcome?.retried) moveFocus(() => ref.current?.querySelector?.(marked(HOOK.action)))
         }, [outcome])
         return outcome
           ? h('div', { ref, className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
@@ -235,7 +233,9 @@ window.__ModuleLoader__.load({
         const menuRef = React.useRef(null)
         const nameInputRef = React.useRef(null)
         const briefFirstRef = React.useRef(null)
-        const pendingFocus = React.useRef(false)
+        // Counts what ends with the focus on the title: a finished write (its control goes with it), a rename given up.
+        const [ended, setEnded] = React.useState(0)
+        const toTitle = () => setEnded((count) => count + 1)
         const hadPreview = React.useRef(false)
         const menuId = React.useId()
         const briefId = React.useId()
@@ -256,14 +256,8 @@ window.__ModuleLoader__.load({
         // away from where they are now. The line of an abandoned Retry goes with it, as it does when the switch itself leaves.
         const dropLookup = () => { if (lookup.current) { endLookup(); write.clear() } }
         React.useEffect(() => () => { lookup.current = undefined }, [])
-        /** A finished write takes its control away: the focus lost with it goes to the Project title, any other stays. */
-        const focusTitleIfLost = () => { if (focusLost(titleRef.current?.ownerDocument, GOING)) titleRef.current?.focus?.({ preventScroll: true }) }
-        // A lost focus returns to the Project title action once the editor/dialog has closed (archive/rename).
-        React.useEffect(() => {
-          if (editingName || archiveOpen || !pendingFocus.current) return
-          pendingFocus.current = false
-          focusTitleIfLost()
-        }, [editingName, archiveOpen, project.archived, project.name, project.icon])
+        // From an effect: by then the editor or dialog that ended is gone and the title is drawn.
+        React.useEffect(() => { if (ended > 0) moveFocus(() => titleRef.current, GOING) }, [ended])
         React.useEffect(() => {
           if (!editingName) return
           nameInputRef.current?.focus?.({ preventScroll: true })
@@ -285,22 +279,21 @@ window.__ModuleLoader__.load({
         React.useEffect(() => {
           const open = Boolean(deletion?.preview)
           if (hadPreview.current && !open) {
-            const trigger = archived
+            moveFocus(() => (archived
               ? rootRef?.current?.querySelector?.(`[${HOOK.action}="${BOARD.action.deleteProject}"]`)
-              : menuRef.current?.querySelector?.('button')
-            focusIfHere(trigger)
+              : menuRef.current?.querySelector?.('button')))
           }
           hadPreview.current = open
         }, [deletion?.preview, archived, rootRef])
 
         const startEditName = () => { write.clear(); setNameDraft(project.name); setEditingName(true) }
-        const cancelEditName = () => { pendingFocus.current = true; setEditingName(false) }
+        const cancelEditName = () => { toTitle(); setEditingName(false) }
         const submitName = async (event) => {
           event?.preventDefault?.()
           if (!nameReady || write.busy) return
           await write.send({
             path: BOARD.route.projectRename, payload: { projectId: project.id, name: nameDraft },
-            after: () => { pendingFocus.current = true; setEditingName(false) },
+            after: () => { toTitle(); setEditingName(false) },
           })
         }
         /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
@@ -333,13 +326,13 @@ window.__ModuleLoader__.load({
           void openSession(backTo)
         }
         const retryStart = async () => {
-          await write.send(projectStartRequest(project.id, { retried: true, after: focusTitleIfLost }))
+          await write.send(projectStartRequest(project.id, { retried: true, after: toTitle }))
         }
         const submitBrief = async (event) => {
           event?.preventDefault?.()
           if (!briefReady || write.busy) return
           const closeBrief = () => { setBriefOpen(false); setBrief(EMPTY_BRIEF) }
-          const finish = () => { closeBrief(); focusTitleIfLost() }
+          const finish = () => { closeBrief(); toTitle() }
           await write.send({
             path: BOARD.route.projectStart,
             payload: { projectId: project.id, goal: brief.goal, criteria: brief.criteria, background: brief.background },
@@ -350,7 +343,7 @@ window.__ModuleLoader__.load({
           })
         }
         const confirmArchive = async () => {
-          await write.send({ path: BOARD.route.projectArchive, payload: { projectId: project.id }, after: () => { pendingFocus.current = true } })
+          await write.send({ path: BOARD.route.projectArchive, payload: { projectId: project.id }, after: () => { setArchiveOpen(false); toTitle() } })
           setArchiveOpen(false)
         }
         const submitUnarchive = async (event) => {
@@ -360,7 +353,7 @@ window.__ModuleLoader__.load({
           const payload = { projectId: project.id, ...(trimmed === '' ? {} : { instruction }) }
           await write.send({
             path: BOARD.route.projectUnarchive, payload,
-            after: () => { setInstruction(''); focusTitleIfLost() },
+            after: () => { setInstruction(''); toTitle() },
           })
         }
         const askDelete = () => { setMenuOpen(false); supersede(dropLookup); write.clear(); void deletion?.ask?.() }

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      ProjectSeat, useProjectWrite, ProjectLine, useEntryRefusal,
+      ProjectSeat, useProjectWrite, ProjectLine, useEntryRefusal, moveFocus, ANY_CONTROL,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconSettingsOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -357,12 +357,14 @@ window.__ModuleLoader__.load({
         }, [arrival])
         const hereProject = forest.byId.get(here)
         const hereArchived = hereProject?.archived === true
-        // Focus belongs to the owner opening Drop, not a later live regroup that remounts its card.
+        // Focus belongs to the owner opening Drop or Reopen, not a later live regroup that remounts its card.
         React.useLayoutEffect(() => {
-          if (pending?.kind !== BOARD.owner.drop.name) return
-          const confirm = places.scrollport.rootRef.current?.querySelector(marked(HOOK.confirm))
-          confirm?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+          if (pending) moveFocus(() => places.scrollport.rootRef.current?.querySelector(marked(HOOK.confirm))?.querySelector(BOARD.confirmFocus), ANY_CONTROL)
         }, [pending])
+        // A Drop or Reopen left open goes once its task is no longer there to drop or reopen, so it never comes back by itself.
+        const pendingTask = pending && board.tasks.find((task) => task.id === pending.taskId)
+        const pendingStands = pendingTask !== undefined && isOpen(pendingTask) === (pending.kind === BOARD.owner.drop.name)
+        React.useLayoutEffect(() => { if (pending && !pendingStands) setPending(undefined) }, [pending, pendingStands])
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
