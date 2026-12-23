@@ -1,6 +1,6 @@
 /**
  * Small leftovers of the review round on the question deck, written from the requirements R1, R2 and R8 alone (no client
- * source is read), over the live deck page (support/deck-live.mjs; one case over the deck's store):
+ * source is read), over the live deck page (support/deck-live.mjs; two cases over the deck's store):
  *  R1 a returned answer that selected a rejecting option (needsNote, not approve) with text comes back as that text with
  *     the option shown picked, no selection mark in the draft; Enter sends exactly the same answer, no clicked flag.
  *  R2 a projected card whose options are replaced in place drops the click made on the old ones, for good: nothing shows
@@ -160,16 +160,23 @@ for (const [row, meet] of MET) {
     await assertPosts(d, [answerBody(card, card.questions[0], [APPROVE.label], NOTE)], 'clicked afresh')
   })
 }
-caseTest('RVL-2-ST-02', 'gone for one frame, the deck\'s store', 'R2 ST: Later clicked on a card bound to the composer; one frame lists the card no more, the next lists the same card and question with its options reordered, the composer never bound anew: the click is gone, Approve neither shows picked nor is sent', () => {
+const SCOPE = 'fbtest-rvl-scope'
+/** The deck's store following `cards`, the first one bound to the composer with Later clicked on it. */
+function clickedStore(...cards) {
   const m = asksModel()
-  const listed = (card) => m.entriesOf({ managerSessionId: MANAGER, deckId: 'fbtest-rvl-round', queuedCount: 0, cards: [card].filter(Boolean) }, MANAGER)
-  const store = m.deckStore('fbtest-rvl-scope')
-  store.scope('fbtest-rvl-scope')
-  const [entry] = listed(swapCard('v1'))
-  store.follow([entry])
+  const listed = (...list) => m.entriesOf({ managerSessionId: MANAGER, deckId: 'fbtest-rvl-round', queuedCount: 0, cards: list }, MANAGER)
+  const store = m.deckStore(SCOPE)
+  store.scope(SCOPE)
+  const entries = listed(...cards)
+  const [entry] = entries
+  store.follow(entries)
   store.rebind(entry.key, m.EMPTY_DRAFT, () => entry)
   const click = m.pickChoice(entry.question, '', 0, undefined, entry.kind)
   store.set({ chosen: Object.freeze({ key: entry.key, ...click }) })
+  return { m, listed, store, entries, click }
+}
+caseTest('RVL-2-ST-02', 'gone for one frame, the deck\'s store', 'R2 ST: Later clicked on a card bound to the composer; one frame lists the card no more, the next lists the same card and question with its options reordered, the composer never bound anew: the click is gone, Approve neither shows picked nor is sent', () => {
+  const { m, listed, store, click } = clickedStore(swapCard('v1'))
   store.follow(listed())
   const [back] = listed(swapCard('v2', REORDERED))
   store.follow([back])
@@ -190,6 +197,30 @@ deckCase('RVL-2-ST-02', 'control: gone for one frame, the live deck', 'R2 contro
     await switchTo(d, entryKey(card))
     await assertDropped(d, front ? 'in front' : 'behind')
   }
+})
+caseTest('RVL-2-ST-04', 'control: a kept card withdrawn, the deck\'s store', 'R2 control ST: a card kept behind with a pick, a note and an attachment is gone from a live frame: that frame drops its kept draft from the state and from storage and hands its attachment back once (the next frame hands back none); the card listed again later has neither note nor attachment', (t) => {
+  const values = new Map()
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const area = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => { values.set(key, String(value)) }, removeItem: (key) => { values.delete(key) } }
+  Object.defineProperty(globalThis, 'localStorage', { value: area, configurable: true, writable: true })
+  t.after(() => { if (saved) Object.defineProperty(globalThis, 'localStorage', saved); else delete globalThis.localStorage })
+  const [card, other] = [swapCard('v1'), nextCard({ askedAt: 9 })]
+  const { m, listed, store, entries: [kept, front], click } = clickedStore(card, other)
+  const attachmentId = 'fbtest-rvl-attachment'
+  store.rebind(front.key, { ...m.EMPTY_DRAFT, text: click.mark + NOTE, attachmentIds: [attachmentId] }, (key) => [kept, front].find((entry) => entry.key === key))
+  const held = () => {
+    const draft = store.get().drafts[kept.key]
+    return { state: draft ? [draft.text, [...draft.attachmentIds], [...draft.picks ?? []]] : null, stored: JSON.parse(values.get(STORE.drafts(SCOPE)) ?? '{}').drafts?.[kept.key]?.text ?? null }
+  }
+  assert.deepEqual(held(), { state: [click.mark + NOTE, [attachmentId], [0]], stored: click.mark + NOTE }, 'precondition: kept behind with its pick, note and attachment')
+  const gone = { state: null, stored: null }
+  const release = () => [...store.follow(listed(other))]
+  assert.deepEqual([release(), held()], [[attachmentId], gone], 'the frame without the card')
+  assert.deepEqual([release(), held()], [[], gone], 'the next frame')
+  const back = [...store.follow(listed(card, other))]
+  assert.deepEqual([back, held()], [[], gone], 'listed again')
+  const { load } = store.rebind(kept.key, m.EMPTY_DRAFT, () => kept)
+  assert.deepEqual([load.text, [...load.attachmentIds]], ['', []], 'opened again: an empty draft')
 })
 /**
  * The draft binding as the build before R2 stored it (localStorage; a fixture written by hand, so it stays that build's):

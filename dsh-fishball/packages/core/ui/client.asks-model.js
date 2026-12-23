@@ -855,7 +855,7 @@ window.__ModuleLoader__.load({
             const goneDrafts = Object.keys(state.drafts).filter((key) => !live.has(key))
             // Read before `set` replaces the state that still holds them.
             const goneIds = goneDrafts.flatMap((key) => state.drafts[key].attachmentIds)
-            if (goneDrafts.length || unpicked.length) patch.drafts = Object.freeze({ ...without(state.drafts, goneDrafts), ...Object.fromEntries(unpicked) })
+            if (goneDrafts.length || unpicked.length) patch.drafts = Object.freeze(without({ ...state.drafts, ...Object.fromEntries(unpicked) }, goneDrafts))
             if (Object.keys(patch).length) set(patch)
             return goneIds
           },
