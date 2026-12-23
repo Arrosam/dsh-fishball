@@ -28,6 +28,48 @@ function closeOf(text, open) {
   throw new Error('unbalanced constant')
 }
 
+/** What `blankComments` tells apart: a `/` starts a regex only where an expression may begin, else it divides. */
+const SCAN = Object.freeze({
+  line: '//', block: '/*', blockEnd: '*/', quotes: '\'"`', template: '`', regex: '/',
+  regexAfter: /(?:^|[=(,:;!&|?{}[+\-*%<>~^]|\b(?:return|typeof|case))$/, lookBehind: 10,
+})
+
+/** The end of the string, template or regex literal at `open`. A literal left open throws, so a scan that lost its place cannot pass quietly. */
+function literalEnd(text, open) {
+  const close = text[open]
+  let inClass = false
+  for (let i = open + 1; i < text.length && (text[i] !== '\n' || close === SCAN.template); i++) {
+    if (text[i] === '\\') i++
+    else if (close === SCAN.regex && (text[i] === '[' || text[i] === ']')) inClass = text[i] === '['
+    else if (text[i] === close && !inClass) return i + 1
+  }
+  throw new Error('unclosed literal: ' + text.slice(open, text.indexOf('\n', open)))
+}
+
+/**
+ * `source` with its comments blanked to spaces (offsets and lines kept), so prose is never read as code: an apostrophe
+ * in a comment opens no string, and a list written only in a comment is no constant. A `//` or `/*` inside a string,
+ * template or regex stays. A template nested in another's `${}` is not followed.
+ */
+export function blankComments(source) {
+  let out = ''
+  let codeEnd = 0
+  for (let i = 0, end; i < source.length; i = end) {
+    const line = source.startsWith(SCAN.line, i)
+    const block = source.startsWith(SCAN.block, i)
+    const literal = SCAN.quotes.includes(source[i])
+      || source[i] === SCAN.regex && SCAN.regexAfter.test(source.slice(Math.max(0, codeEnd - SCAN.lookBehind), codeEnd))
+    if (line) end = i + source.slice(i).search(/\n|$/)
+    else if (block) end = source.indexOf(SCAN.blockEnd, i + SCAN.block.length) + SCAN.blockEnd.length
+    else end = literal ? literalEnd(source, i) : i + 1
+    if (end <= i) throw new Error('unclosed comment')
+    const part = source.slice(i, end)
+    out += line || block ? part.replace(/[^\n]/g, ' ') : part
+    if (!line && !block && part.trim()) codeEnd = end
+  }
+  return out
+}
+
 /** The expression text of `[export ]const NAME = <expr>` (the first one in `source`). */
 export function expressionOf(source, name) {
   const at = source.search(new RegExp(`\\bconst ${name} = `))

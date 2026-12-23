@@ -256,3 +256,16 @@ oracle now ends "…need(s) you;" (the headline goes on with the streak); the en
 | TB-OWNER-DELIVERY-01 | owner-action-delivery | ST | (updated) the owner instruction's second wake (its first repeat) carries "repeat 1" |
 | TBPF-ST-03 | procedure-flow | UC | (updated) the completed procedure's wake entry has a Why line and an option filing the review (awaiting_review), no fixed sentence |
 | TBO-BVA-13 / TBO-ST-12 (assertOneReopenWake) | owner-reopen, owner-action-delivery | EP | (updated) the reopen entry's options name taskboard_attach, watching and dropped, never awaiting_review |
+
+## The restart board refusal (the lead's requirements of 2026-12-22, R2–R4)
+
+After a restart main's conversation kept saying "The task board belongs to Fishball.": main's id is known only after the
+board's main setup, and no later frame named it. The board now follows `manager.onSessionChange`. The real restart is
+fishball-core's restart-board-frame-system.
+
+| id | file | technique | case |
+|---|---|---|---|
+| RBR-ST-01 | main-session-change | ST | main's id absent → known, known → absent → another: after each change the page topic and the fallback event stream both get a fresh frame naming it (both ids of the topic's frame); no board write |
+| RBR-ST-02 | main-session-change | ST | core gone, row disposed, core replaced: the old core keeps no listener and its later change reaches no reader; the replacement's does |
+| RBR-EP-01 | main-session-change | EP | a core without the member: bound once, no warning, frames name main |
+| RBR-V-ST-01 | view/feed-cases | ST | one tab and header entry, never remounted, over frames naming no main / main / another main: main (before core names it, across a clear), the session a clear makes main, another session: the board and one header button, else only the refusal note |

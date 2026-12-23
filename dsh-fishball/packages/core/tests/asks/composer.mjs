@@ -295,7 +295,7 @@ export function registerComposerAnswerCases() {
     const ref = { cardId, questionId: Q.approve.id }
     await w.say(block([[cardId, Q.approve.id, 'Approve']]))
     assert.equal((await w.questions.useApproval(ref, Q.approve.request)).ok, false, 'an [ask:] block approved')
-    await w.send([cardOf(cardId, wire(Q.approve.id, ['Approve']))])
+    await w.send([cardOf(cardId, { ...wire(Q.approve.id, ['Approve']), clicked: true })])
     assert.deepEqual(w.pending(cardId), [])
     const first = await w.questions.useApproval(ref, Q.approve.request)
     assert.equal(first.ok, true, json(first))

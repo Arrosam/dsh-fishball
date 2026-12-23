@@ -15,11 +15,16 @@ export interface FishballQuestion {
   readonly header?: string
   /**
    * `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js);
-   * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it.
+   * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it, on an approval
+   * question (core marks its rejecting options so) or a provider's review card (its Send back) only; a plain question
+   * card takes such an option alone.
    */
   readonly options?: readonly { readonly label: string; readonly description?: string; readonly approve?: true; readonly needsNote?: true }[]
   readonly multi_select?: boolean
-  /** An answer must pick an option: text alone is refused (a skip stays a skip). Required on a question with an `approve` option. */
+  /**
+   * An answer must pick an option: text alone is refused (a skip stays a skip). Like `needsNote`, held on an approval or
+   * a provider's review card only: a plain question card takes text alone. Required on a question with an `approve` option.
+   */
   readonly choiceRequired?: true
   /** Required with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
   readonly request?: { readonly sessionId: string; readonly requestId: string }
@@ -55,13 +60,15 @@ export interface FishballQuestionCard {
 
 /**
  * One card's part of a send: any non-empty set of the card's still-pending questions (the full
- * batch included). A skip is an empty selection without custom text.
+ * batch included). A skip is an empty selection without custom text. `clicked: true` is required on an answer that
+ * selects an `approve` option: the owner clicked it (else refused, reason `approve-not-clicked`); it is evidence for
+ * core and never part of the delivered answer.
  */
 export interface FishballQuestionReply {
   readonly cardId: string
   /** Echo the offered card version, including the provider's question binding. */
   readonly version: string
-  readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string }[]
+  readonly answers: readonly { readonly id: string; readonly selected: readonly string[]; readonly custom?: string; readonly clicked?: true }[]
 }
 
 /**
@@ -86,10 +93,21 @@ export interface FishballQuestionSend extends FishballDeckClose {
     | { readonly type: 'file'; readonly receiptId: string }
     | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
   )[]
+  /**
+   * The conversation whose composer uploaded the `file` parts, when it is not the issuing Session: DSH's receipts belong
+   * to that Session, and core resolves them there and nowhere else. It must be a conversation whose deck shows every card
+   * of the send (main's, or a Project's whose subtree holds them); the files are delivered to the issuing Session.
+   */
+  readonly uploadSessionId?: string
 }
 
 /** Durable acceptance, never a model-delivery receipt. Empty dismissal returns closed: false. */
-type DeckRefusal = { readonly ok: false; readonly code: string }
+type DeckRefusal = {
+  readonly ok: false
+  readonly code: string
+  /** Set with `invalid-arguments` where the user can act on it. */
+  readonly reason?: 'approve-not-clicked' | 'file-unavailable'
+}
 type DeckAccepted = { readonly ok: true; readonly closed: boolean }
 export type FishballDeckResult = DeckAccepted | DeckRefusal
 export type FishballAnswerResult = (DeckAccepted & { readonly queued: true }) | DeckRefusal

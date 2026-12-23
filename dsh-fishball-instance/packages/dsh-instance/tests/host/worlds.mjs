@@ -126,7 +126,7 @@ export async function hostedWorld(t, sdk, options = {}) {
   const issued = []
   const key = admissionKey(FIXTURE.secret)
   const ticket = options.ticket ?? (async (claims) => { issued.push(claims); return mintTicket(key, { generation: FIXTURE.generation, ...claims }) })
-  const locator = createChildLocator({ lifecycle, origin: lifecycle.origin, ticket, hosted, providerSync })
+  const locator = createChildLocator({ lifecycle, origin: lifecycle.origin, generation: lifecycle.generation, ticket, hosted, providerSync })
   return {
     tokens, credentials, record, lifecycle, providerSync, hosted, locator, order, issued, mainHome, wires, connect, imports,
     get wire() { return wires.at(-1) },

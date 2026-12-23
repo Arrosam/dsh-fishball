@@ -566,6 +566,7 @@ export async function apply(ctx, config) {
   const locator = createChildLocator({
     lifecycle: { status: locatorStatus, onChange, retry: () => retry() },
     origin: childOrigin,
+    generation: () => owner?.childGeneration(),
     ticket,
     admitRemote,
     hosted: hostedProxy,

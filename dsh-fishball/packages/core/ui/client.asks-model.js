@@ -227,33 +227,40 @@ window.__ModuleLoader__.load({
       /** Whether option `index` of `question` needs text beside it (core's needsNote: a rejection such as Send back). */
       const needsNote = (question, index) => question.options?.[index]?.[ASKS_UI.needsNoteFlag] === true
       /**
+       * Whether option `index` rejects under the mark rule: it needs a note and does not approve. An approving option is
+       * always an accepting choice, also when its asker gave it needsNote (the note is then still required, decisionHeldOf):
+       * so text alone never stands for it, and its selection lives and goes with the mark.
+       */
+      const rejects = (question, index) => needsNote(question, index) && question.options[index][ASKS_UI.approveFlag] !== true
+      /**
        * The option a single-choice send WITHOUT the mark answers with (the owner, 2026-12-15, second ruling: any send
        * lacking the mark is a rejection), as an index, or -1: on a question that requires a choice, its one option that
-       * needs a note (a review's Send back, an approval's rejecting option as core reads it). Elsewhere, or with several
+       * rejects (rejects: a review's Send back, an approval's rejecting option as core reads it, never its approving one). Elsewhere, or with several
        * such options, text alone is held back for a choice (heldOf). Read only by the mark rule (MARK_PICK, an approval's or a
        * review's); within it, general flags only.
        */
       function rejectionOf(question) {
         if (!isSingle(question) || question[ASKS_UI.choiceRequiredFlag] !== true) return -1
-        const needing = (question.options ?? []).flatMap((_, index) => (needsNote(question, index) ? [index] : []))
-        return needing.length === 1 ? needing[0] : -1
+        const rejecting = (question.options ?? []).flatMap((_, index) => (rejects(question, index) ? [index] : []))
+        return rejecting.length === 1 ? rejecting[0] : -1
       }
       /**
        * A single-choice answer (the owner, 2026-12-15, review-card-reply v2 and its second ruling): clicking an option only
        * selects it, and the composer text is the note. The mark (ASKS_UI.choiceMark) stands for accepting: a pick (`chosen`)
-       * of an option that needs no note holds while DSH's composer holds the mark it put there; a pick of an option that
-       * needs a note puts none and holds while there is none (a mark back there is an accepting pick's: then neither
+       * of an option that does not reject (rejects) holds while DSH's composer holds the mark it put there; a pick of one
+       * that rejects puts none and holds while there is none (a mark back there is an accepting pick's: then neither
        * holds). With no pick holding, text without the mark is the question's rejection (rejectionOf). `typed`, the text
-       * without the mark, is the note whatever it says (a typed label is a note too: typing never picks an option). The mark
+       * without the mark, is the note whatever it says (a typed label is a note too: typing never picks an option). `clicked`: the
+       * option comes from the pick, not from the text (wireAnswerOf's evidence for core). The mark
        * rule's reading (MARK_PICK); any other single-choice text is read by singleOf.
        */
       function singleSelectionOf(question, text, typed, chosen) {
         const picks = chosen?.picks
         const marked = text.includes(MARK)
         const pick = isPickList(picks) && picks.length === 1 && picks[0] < (question.options ?? []).length ? picks[0] : -1
-        const held = pick >= 0 && needsNote(question, pick) !== marked
+        const held = pick >= 0 && rejects(question, pick) !== marked
         const at = held ? pick : !marked && typed ? rejectionOf(question) : -1
-        return { picks: at >= 0 ? [at] : [], rest: typed ? [typed] : [] }
+        return { picks: at >= 0 ? [at] : [], rest: typed ? [typed] : [], clicked: held }
       }
       /**
        * A single-choice text on a card whose pick is written as its label (LABEL_PICK): the one option the trimmed
@@ -331,14 +338,14 @@ window.__ModuleLoader__.load({
         selectionOf: (question, text, chosen) => singleSelectionOf(question, text, trimmed(plainOf(text)), chosen),
         /**
          * Selects option `index` and leaves the typed text as it is (nothing is sent and nothing typed is changed by a click):
-         * `{text: null, picks, mark, unmark?}`. An option that needs no note (accepting) has `mark`, the selection mark to
-         * insert when the draft does not hold one yet (else '': a different option keeps the one mark); an option that needs
-         * a note (rejecting) inserts none and has `unmark: true` (only then) when the draft holds one, to take out (the
+         * `{text: null, picks, mark, unmark?}`. An accepting option (not rejects) has `mark`, the selection mark to
+         * insert when the draft does not hold one yet (else '': a different option keeps the one mark); a rejecting
+         * one inserts none and has `unmark: true` (only then) when the draft holds one, to take out (the
          * owner's second ruling: rejecting never enables DSH's Send by itself).
          */
         pick(question, text, index) {
           const marked = text.includes(MARK)
-          const rejecting = needsNote(question, index)
+          const rejecting = rejects(question, index)
           return Object.freeze({ text: null, picks: Object.freeze([index]), mark: rejecting || marked ? '' : MARK, ...(rejecting && marked ? { unmark: true } : {}) })
         },
         /** A pick never changes the text, so it clears nothing. */
@@ -346,7 +353,7 @@ window.__ModuleLoader__.load({
         /**
          * A pick is kept, beside its draft across a card switch too (rebind): reading decides whether it holds
          * (singleSelectionOf: an accepting pick with its mark, so an undo that brings a deleted mark back brings the
-         * selection back; a needsNote pick without one).
+         * selection back; a rejecting pick without one).
          */
         lapsed: () => false,
         /**
@@ -381,12 +388,14 @@ window.__ModuleLoader__.load({
       const submissionId = () => globalThis.crypto.getRandomValues(new Uint32Array(ASKS_UI.submissionWords)).join('-')
       /**
        * The one POST body for one answered question (the owner, 2026-12-11: at once, one card, one answer), with the
-       * composer's serialized `attachments` when it carried any (the field is left out otherwise).
+       * composer's serialized `attachments` when it carried any (the field is left out otherwise). DSH keeps an upload
+       * with the conversation it was made in, so the body names that one (`composerSessionId`) when it is not the card's own.
        */
-      const answerBodyOf = (entry, answer, attachments = []) => ({
+      const answerBodyOf = (entry, answer, attachments = [], composerSessionId = entry.card.sessionId) => ({
         sessionId: entry.card.sessionId, deckId: entry.deckId, submissionId: submissionId(),
         [ASKS_UI.cardsField]: [{ cardId: entry.card.cardId, version: entry.card.version, answers: [answer] }],
         ...(attachments.length > 0 ? { [ASKS_UI.attachmentsField]: attachments } : {}),
+        ...(attachments.length > 0 && composerSessionId !== entry.card.sessionId ? { [ASKS_UI.uploadSessionField]: composerSessionId } : {}),
       })
 
       /**
@@ -434,14 +443,16 @@ window.__ModuleLoader__.load({
           * single-choice text is the one option it still IS, else custom (singleOf); a multi-select text lists its labels,
          * its free items joined as one custom text. Repeated free items stay: a duplicated paragraph is still the
          * owner's words and must reach the structured answer unchanged. Built from the text without the selection mark
-         * (every rule reads plainOf), so the mark never reaches an answer.
+         * (every rule reads plainOf), so the mark never reaches an answer. An approving option says `clicked` when the
+         * owner's click selected it: core takes no approval without it (constants.js QUESTION_CARD.clickedFlag).
          */
         wireAnswerOf(text, chosen) {
           const options = this.question.options ?? []
-          const { picks, rest } = this.selectionOf(text, chosen)
+          const { picks, rest, clicked } = this.selectionOf(text, chosen)
           const selected = [...new Set(picks)].map((index) => options[index].label)
           const custom = rest.filter(Boolean).join(SEPARATOR)
-          return { id: this.question.id, selected, ...(custom ? { custom } : {}) }
+          const approving = clicked === true && picks.some((index) => options[index][ASKS_UI.approveFlag] === true)
+          return { id: this.question.id, selected, ...(custom ? { custom } : {}), ...(approving ? { [ASKS_UI.clickedFlag]: true } : {}) }
         }
         /**
          * Why a send of the composer `text` as the question's answer is held back, or null when it may go (the deck posts
@@ -463,6 +474,8 @@ window.__ModuleLoader__.load({
           const options = this.question.options ?? []
           const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
           if (indexes.some((index) => index < 0)) return null
+          // An earlier build could make this very answer from typed text alone (rejects), so its pick is not taken as a click.
+          if (indexes.some((index) => options[index][ASKS_UI.approveFlag] === true && needsNote(this.question, index))) return null
           const { text, picks } = this.rule.returned(indexes, selected, custom)
           if (!text) return null
           const recovered = this.wireAnswerOf(text, { text, picks })
@@ -871,7 +884,7 @@ window.__ModuleLoader__.load({
            * Move the editor to another slot. A departed card owns even its latest edits: never adopt them into chat.
            * `entryOf(key)`: the deck entry of slot `key` (its question and kind), or undefined. The pick of the slot left is
            * kept with its draft unless it lapsed (lapsedChoice, the one rule): an approval's or a review's single-choice pick
-           * by its own identity, whether or not it carries the mark (a needsNote pick never does), so it comes back with its draft.
+           * by its own identity, whether or not it carries the mark (a rejecting pick never does), so it comes back with its draft.
            */
           rebind(key, current, entryOf = () => undefined) {
             const from = state.draftKey

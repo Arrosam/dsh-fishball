@@ -177,6 +177,16 @@ export interface DshInstanceChild {
   origin(hostname: LoopbackHostname): string | null
 
   /**
+   * The id of the child launch that is `ready` now, or `null` while none is. Opaque and non-secret;
+   * the same for the whole life of one launch and different for every launch. `status()` alone
+   * cannot tell a child that stayed `ready` from one that restarted between two reads, and neither
+   * can `origin`, which a fixed Fishball port keeps. dsh-connector-ui reads it with each status, so
+   * a window whose page was hidden during a restart leaves the old launch's page. Added 2026-12-22;
+   * an older locator lacks it, and then only an observed not-ready state replaces the frame.
+   */
+  generation(): string | null
+
+  /**
    * A one-time admission URL for the frame's first navigation (design §4.1): the single-use,
    * short-lived ticket is bound to the current child generation, the view and `hostname`, and is
    * redeemed once by the child into its own login cookie (S4). Resolves to `{url}` and nothing

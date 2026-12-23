@@ -13,8 +13,8 @@ const checking = /checking|正在检查|检查中/i
 const problem = /fail|error|unavailable|cannot|could not|couldn.t|unable|timed?\s*out|timeout|network|refus|offline|retry|try again|失败|错误|无法|超时|重试|不可用|网络/i
 const row = (sdk, part, title, fn) => test(caseName(sdk, 'UDRAW-CHECK', part, title), { timeout: WAIT.testMs }, fn)
 
-/** Hold genuine route replies at the page boundary. An abort rejects fetch; otherwise only the test releases it. */
-function network() {
+/** Hold genuine route replies at the page boundary. An abort rejects fetch; otherwise only the test releases it, or loses it by releasing a `failure`. */
+export function network() {
   const held = []
   let rule
   return {
@@ -29,7 +29,7 @@ function network() {
       if (reject) throw new TypeError('Network request failed')
       return new Promise((resolve, reject) => {
         const abort = () => reject(signal.reason)
-        held.push(() => { signal?.removeEventListener('abort', abort); resolve(reply) })
+        held.push((failure) => { signal?.removeEventListener('abort', abort); if (failure) reject(failure); else resolve(reply) })
         if (signal?.aborted) abort()
         else signal?.addEventListener('abort', abort, { once: true })
       })
@@ -43,8 +43,8 @@ async function pane(t, sdk, net = network(), { status, onCommit } = {}) {
   return { w, page, view, net }
 }
 const frames = (view) => byTag(view.tree(), TAG.iframe)
-const refresh = (view, lang) => byTag(view.tree(), TAG.button).find((b) => textIn(b) === POLISH.refresh[lang])
-const enabled = (button) => button && !button.props.disabled && !button.props.loading && button.props['aria-disabled'] !== 'true'
+export const refresh = (view, lang) => byTag(view.tree(), TAG.button).find((b) => textIn(b) === POLISH.refresh[lang])
+export const enabled = (button) => button && !button.props.disabled && !button.props.loading && button.props['aria-disabled'] !== 'true'
 const details = (view) => `${textIn(view.tree())}; frames=${JSON.stringify(frames(view).map((f) => f.props.src))}; Refresh disabled=${Object.values(POLISH.refresh).some((label) => byTag(view.tree(), TAG.button).some((b) => textIn(b) === label && !enabled(b)))}`
 async function ready({ page, view, w }, lang, freshAfter = 0, timeoutMs) {
   const matches = () => {
@@ -72,7 +72,7 @@ function frameHistory() {
   }
 }
 
-const probeFailure = /(?:cannot|could not|couldn.t|unable to|failed to) (?:check|reach|read|load|fetch|confirm|verify|connect)|(?:check|status|connection|network|request).*(?:fail|unavailable|unknown|error|timed out)|network error|offline/i
+export const probeFailure = /(?:cannot|could not|couldn.t|unable to|failed to) (?:check|reach|read|load|fetch|confirm|verify|connect)|(?:check|status|connection|network|request).*(?:fail|unavailable|unknown|error|timed out)|network error|offline/i
 const lifecycle = (view, state) => withAttr(view.tree(), ATTR.embedState, state).length > 0
 const notClaimedCurrent = (view, state) => !lifecycle(view, state) || /last known|last reported|last confirmed|previously/i.test(textIn(view.tree()))
 const statusChecks = (p) => p.page.requests.filter((r) => r.path === ROUTE.status).length

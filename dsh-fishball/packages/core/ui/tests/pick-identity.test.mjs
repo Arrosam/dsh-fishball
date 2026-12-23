@@ -89,17 +89,19 @@ for (const approveFirst of [true, false]) {
     for (const which of ['approving', 'other']) {
       const i = at[which]
       const chosen = m.pickChoice(q, '', i)
+      // The wire answer of a clicked approving option says so (clicked: true); the other option's never does.
+      const clicked = which === 'approving' ? { clicked: true } : {}
       assert.deepEqual(chosen, { text: null, picks: [i], mark: MARK }, which + ': pickChoice')
       assert.deepEqual(m.pickedOf(q, MARK, chosen), flags(2, [i]), which + ': pickedOf with chosen')
       assert.deepEqual(m.pickedOf(q, '  ' + MARK + '\n', chosen), flags(2, [i]), which + ': a padded draft still holds the pick')
-      assert.deepEqual(m.wireAnswerOf(q, MARK, chosen), { id: q.id, selected: [q.options[i].label] }, which + ': wireAnswerOf with chosen')
+      assert.deepEqual(m.wireAnswerOf(q, MARK, chosen), { id: q.id, selected: [q.options[i].label], ...clicked }, which + ': wireAnswerOf with chosen')
       assert.equal(m.clearsTyping(q, P.plain + MARK, chosen), false, which + ': clearsTyping over a pick')
       // Switching to the other option from this pick: the one mark stays.
       const j = which === 'approving' ? at.other : at.approving
       assert.deepEqual(m.pickChoice(q, MARK, j, chosen), { text: null, picks: [j], mark: '' }, which + ': switched to the other option')
       // Typing keeps the selection while the mark is there: the text is the note.
       assert.deepEqual(m.pickedOf(q, MARK + P.plain + '!', chosen), flags(2, [i]), which + ': typed beside the mark')
-      assert.deepEqual(m.wireAnswerOf(q, MARK + P.plain + '!', chosen), { id: q.id, selected: [q.options[i].label], custom: P.plain + '!' }, which + ': the option plus the note')
+      assert.deepEqual(m.wireAnswerOf(q, MARK + P.plain + '!', chosen), { id: q.id, selected: [q.options[i].label], custom: P.plain + '!', ...clicked }, which + ': the option plus the note')
       // The mark deleted: the selection is gone.
       assert.deepEqual(m.pickedOf(q, P.plain + '!', chosen), [false, false], which + ': the mark deleted')
       assert.deepEqual(m.wireAnswerOf(q, P.plain + '!', chosen), { id: q.id, selected: [], custom: P.plain + '!' }, which + ': the mark deleted is custom')

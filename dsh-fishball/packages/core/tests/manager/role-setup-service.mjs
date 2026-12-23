@@ -29,6 +29,20 @@ export const ROLE_SERVICE = Object.freeze({
 })
 const R = ROLE_SERVICE
 
+/**
+ * The bound manager session port (src/manager/session.js's members the service reads): `sessionId()` names main,
+ * `set(next)` changes it and then tells every onChange listener once, as the real session does.
+ */
+export function sessionPort(id) {
+  const listeners = new Set()
+  return {
+    sessionId: () => id, ownsSession: (sessionId) => sessionId === id,
+    activate: async () => ({ id }), activateAttached: async () => ({ id }), clear: async () => {},
+    onChange(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
+    set(next) { id = next; for (const fn of [...listeners]) fn(next) },
+  }
+}
+
 /** What a case reads of one call: a synchronous throw, a rejection or a value, never rethrown. */
 export async function outcome(fn) {
   let pending
@@ -40,8 +54,9 @@ export const failure = (error) => ({ code: error?.code ?? null, name: error?.nam
 /**
  * One service world. `world.instance(id)` makes an Agent instance (a fiber) for session `id`;
  * `world.fixture(label)` a recording setup callback (calls, listeners reached, cleanups run).
+ * `port`: the bound session port (default: main is ROLE_SERVICE.mainId throughout).
  */
-export async function roleServiceWorld(t) {
+export async function roleServiceWorld(t, { port = sessionPort(R.mainId) } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), R.tempPrefix))
   t.after(() => rm(home, { recursive: true, force: true }))
   const host = await callerHost(t)
@@ -51,10 +66,7 @@ export async function roleServiceWorld(t) {
   const { createManagerService } = await coreModule(R.module)
   const service = createManagerService(host.ctx, { queue, turns })
   host.publish({ apiVersion: FISHBALL_HOST.apiVersion, manager: service.manager })
-  service.bind({
-    sessionId: () => R.mainId, ownsSession: (id) => id === R.mainId,
-    activate: async () => ({ id: R.mainId }), activateAttached: async () => ({ id: R.mainId }), clear: async () => {},
-  })
+  service.bind(port)
   await service.start()
   service.markReady()
   t.after(() => service.close())
