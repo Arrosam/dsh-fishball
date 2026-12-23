@@ -759,12 +759,12 @@ for (const lang of LANGS) {
 
 /** Who counts as a hidden child: the child's record fields, and whether its failed reply is repeated. */
 const WHO_ROWS = Object.freeze([
-  ['active', {}, true], ['starting', { projectSessionStatus: TREE.projectStatus.starting }, true], ['startfailed', { projectSessionStatus: TREE.projectStatus.failed }, false],
+  ['active', {}, true], ['starting', { projectSessionStatus: TREE.projectStatus.starting }, true], ['startfailed', { projectSessionStatus: TREE.projectStatus.failed }, true],
   ['nosession', { projectSessionId: null }, false], ['otherstatus', { projectSessionStatus: 'stopped' }, false], ['archived', { archived: true }, false], ['archivedabove', { archived: true }, false, 'below'],
   ['belowgroup', { projectSessionId: null }, true, 'below'], ['belowfailed', { projectSessionStatus: TREE.projectStatus.failed }, true, 'below'], ['unavailable', {}, true],
 ])
 for (const [label, collapsed] of [['folded', false], ['rail', true]]) {
-  caseTest('SSL-HIDE-DT-02', label, label + ': a failed reply counts for the row above when its Project is shown and has a session: active, starting, marked Unavailable by a refused open, below a grouping or a start-failed Project; not archived or below an archived one, without a session, of another status nor failed to start', async (c) => {
+  caseTest('SSL-HIDE-DT-02', label, label + ': a failed reply counts for the row above when its Project is shown and has a session: active, starting, failed to start (changed 2026-12-23, the code review: it did not count), marked Unavailable by a refused open, below a grouping or a start-failed Project; not archived or below an archived one, without a session nor of another status', async (c) => {
     // Every parent also has a plain child, so each has something to fold; x is the child, y the one below it.
     const ps = forest(WHO_ROWS.map(([k, fields]) => node(k, {}, [node(k + 'x', fields, [node(k + 'y')]), node(k + 'z')])))
     const p = await page(c, ps, { activity: quiet(ps), listed: [TREE.main, ...ps.map((r) => r.projectSessionId).filter((id) => id && id !== sid('unavailablex'))] })
@@ -783,12 +783,16 @@ for (const [label, collapsed] of [['folded', false], ['rail', true]]) {
   })
 }
 
-caseTest('SSL-HIDE-DT-03', 'one session per card', 'a card lights one session\u2019s light, repeated by the one folded row above it: a task\u2019s card of a starting child is main\u2019s and is repeated nowhere', async (c) => {
-  const ps = forest([node('p', {}, [node('k', { projectSessionStatus: TREE.projectStatus.starting }), node('j')]), node('o', {}, [node('ok')])])
+caseTest('SSL-HIDE-DT-03', 'one session per card', 'a card lights one session\u2019s light, repeated by the one folded row above it: a task\u2019s card of a starting child or of one that failed to start is main\u2019s and is repeated nowhere', async (c) => {
+  const ps = forest([node('p', {}, [node('k', { projectSessionStatus: TREE.projectStatus.starting }), node('f', { projectSessionStatus: TREE.projectStatus.failed }), node('j')]), node('o', {}, [node('ok')])])
   const p = await page(c, ps, { activity: quiet(ps) })
   if (!p) return
-  await p.asks([taskCard(pid('k'))])
-  await assertRows(p, { [MAIN]: ['answer'], p: [], o: [] }, 'the starting child\u2019s')
+  for (const [key, what] of [['k', 'the starting child\u2019s'], ['f', 'the one\u2019s that failed to start']]) {
+    for (const one of [taskCard(pid(key)), ownCard(key)]) {
+      await p.asks([one])
+      await assertRows(p, { [MAIN]: ['answer'], p: [], o: [] }, what)
+    }
+  }
   await p.asks([taskCard(pid('j'))])
   await assertRows(p, { [MAIN]: [], p: [], o: [] }, 'the active child\u2019s', { kids: { p: { j: ['answer'] } } })
 })

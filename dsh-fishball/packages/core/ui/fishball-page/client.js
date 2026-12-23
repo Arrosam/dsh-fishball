@@ -3198,10 +3198,9 @@ window.__ModuleLoader__.load({
     /**
      * The lights of every session below a Project, in TREE.light's order, each `{light, names}` with the names
      * of the Projects that show it: what an ancestor repeats for the rows it hides (a folded row, a rail icon).
-     * A Project that failed to start has no usable session, so it does not count (its cards are main's).
      */
     function childLights(tree, id) {
-      const records = recordsOf(tree, id).filter(record => sessionStateOf(record) !== SIDEBAR.status.startFailed)
+      const records = recordsOf(tree, id)
       return TREE.light.order.map(light => ({ light, names: records.filter(record => tree.facts(record.id).lights.includes(light)).map(nameOf) })).filter(({ names }) => names.length > 0)
     }
     /** Where a row's own content starts at `level` (after the lane and the level's indent), px. */
