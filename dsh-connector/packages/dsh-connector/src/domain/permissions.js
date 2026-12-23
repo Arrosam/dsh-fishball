@@ -157,8 +157,10 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     const offerId = formatOfferId(id, OFFER_ID.firstRevision)
     Object.assign(request, { id, offerId })
     live.set(id, request)
+    // As offered now: while the title is read, another change may offer the same request again under a newer id.
+    const asOffered = { ...request }
     try {
-      const offered = await routing.offer(request.sessionId, EVENT_TYPE.permission, descriptorOf(request, await titleOf(request.sessionId)))
+      const offered = await routing.offer(request.sessionId, EVENT_TYPE.permission, descriptorOf(asOffered, await titleOf(request.sessionId)))
       // Released between the check and the commit: the router named nobody (NoRecipient's
       // `recipient: null`), or the mailbox refused it; either way it is the user's.
       if (typeof offered.recipient !== 'string') end(id, { toUser: true })
