@@ -13,8 +13,13 @@
  * DSH restart core lists main's cards but names no main, and the lookup answers with no session); the lookup wins once
  * it answers with one.
  *
+ * R14-R17 (the owner's side, relayed 2026-12-23; they override R8 and R10 in part): a folded row repeats a hidden failed
+ * reply and a hidden waiting question left of its unchanged spinner and count, a rail icon without an own light shows its
+ * descendants' highest, and both name the child Projects concerned. The slot stays the session's own.
+ *
  * Techniques:
- * - decision tables: the page's lookup of main x the session the asks frame names; all 16 combinations of the four facts (wide en / zh, main, rail); completionFailed x the failed
+ * - decision tables: a rail icon's own facts x its descendants' (against staging's roll-up too); who counts as a child;
+ *   the page's lookup of main x the session the asks frame names; all 16 combinations of the four facts (wide en / zh, main, rail); completionFailed x the failed
  *   projection x unread; which cards count; every routing row of a card with "no other row is lit"; which sessions get
  *   a cold projection read; what a folded parent shows of its hidden sessions; the shape of each light;
  * - state transitions: each priority pair in both arrival orders; all 20 directed changes among the five displays; the
@@ -28,7 +33,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
-import { FACTS, LIGHT, STATUS, TREE, ago, defaultProject, forest, node, openTree, pid, rowLabel, sameColour, sid, treePage } from './support/tree-page.mjs'
+import { FACTS, FACT_WORDS, LIGHT, STATUS, TREE, ago, defaultProject, forest, node, openTree, pid, rowLabel, sameColour, sid, treePage } from './support/tree-page.mjs'
 
 after(stopFrameEnvironment)
 
@@ -36,7 +41,8 @@ const S = TREE.signal
 const MAIN = TREE.kind.main
 const OLD = 72
 const BOLD = 600
-const PX = Object.freeze({ epsilon: 0.5, lane: 12 })
+/** Sizes in CSS px: the tolerance, the slot, and the least a whole mark measures (the design's square is 10). */
+const PX = Object.freeze({ epsilon: 0.5, lane: 12, mark: 10 })
 const LANGS = Object.freeze(['en', 'zh'])
 const show = (v) => JSON.stringify(v)
 const byKey = (rows) => Object.fromEntries(rows.map((r) => [r.key, r]))
@@ -102,25 +108,34 @@ function feeder(p, via = VIA.native) {
 }
 
 // ------------------------------------------------------------------------------------------------ expectations
-/** What a wide row must show for its facts: one mark at most, the weight's fact apart, one name for all. */
-function expectedRow(facts, label) {
+/** What a wide row must show for its facts: one mark at most, the lights it repeats, the weight's fact apart, one name for all. */
+function expectedRow(facts, label, repeated = []) {
   const light = lightOf(facts)
-  return { signal: light, dot: light, marks: light ? 1 : 0, laneHidden: 'true', svg: light === S.error, unread: facts.includes('unread'), label, tip: label, title: null, doubled: [], waiting: null }
+  return { signal: light, dot: light, marks: light ? 1 : 0, laneHidden: 'true', svg: light === S.error, repeated: repeated.map((r) => ({ light: r, dot: r, svg: r === S.error })), unread: facts.includes('unread'), label, tip: label, title: null, doubled: [], waiting: null }
 }
 const seenRow = (r) => r && {
-  signal: r.signal, dot: r.lane?.dot ?? null, marks: r.lane?.marks ?? null, laneHidden: r.lane?.hidden ?? null, svg: r.signal === S.error && Boolean(r.lane?.svg),
+  signal: r.signal, dot: r.lane?.dot ?? null, marks: r.lane?.marks ?? null, laneHidden: r.lane?.hidden ?? null, svg: r.signal === S.error && Boolean(r.lane?.svg), repeated: r.heldLights.map((l) => ({ ...l, svg: l.light === S.error && l.svg })),
   unread: r.unread, label: r.label, tip: r.tip, title: r.title, doubled: r.doubled, waiting: r.waiting,
 }
-/** A rail icon: its corner badge and its seat's hook are the light; no text. */
-const expectedIcon = (facts, label) => ({ badge: lightOf(facts), badges: lightOf(facts) ? 1 : 0, seat: lightOf(facts), label, tip: label, title: null, text: '' })
-const seenIcon = (r) => r && { badge: r.badge, badges: r.badges, seat: r.seatBadge, label: r.label, tip: r.tip, title: r.title, text: r.text }
+/** A rail icon: its corner badge and its seat's hook are its own light, else its children's highest; its signal is its own; no text. */
+const expectedIcon = (facts, label, kids = []) => { const badge = lightOf(facts) ?? lightOf(kids); return { signal: lightOf(facts), badge, badges: badge ? 1 : 0, seat: badge, label, tip: label, title: null, text: '' } }
+const seenIcon = (r) => r && { signal: r.signal, badge: r.badge, badges: r.badges, seat: r.seatBadge, label: r.label, tip: r.tip, title: r.title, text: r.text }
 const pathOf = (key, lang = 'en') => (key === MAIN ? TREE.copy[lang].main : 'Project ' + key)
-/** Each row of rowFacts (row key -> facts; an own path in paths) shows exactly its facts. */
-async function assertRows(p, rowFacts, what, { lang = 'en', paths = {}, held = {} } = {}) {
+/** The facts a folded row repeats for its hidden sessions. */
+const REPEATED = Object.freeze(['failed', 'answer'])
+const childName = (key) => 'Project ' + key
+/** `facts` {row key: facts} of child Projects in board order -> {fact: [their names]}. */
+const kidsOf = (facts, wanted = FACTS) => Object.fromEntries(wanted.map((f) => [f, Object.keys(facts).filter((k) => facts[k].includes(f)).map(childName)]))
+/**
+ * Each row of rowFacts (row key -> facts; an own path in paths) shows exactly its facts; `kids` {row key: {hidden
+ * child's key: facts}} what a folded row hides, `held` {row key: {count, running}} its trailing summary.
+ */
+async function assertRows(p, rowFacts, what, { lang = 'en', paths = {}, held = {}, kids = {} } = {}) {
   const rows = await visible(p)
   const keys = Object.keys(rowFacts)
-  const label = (k) => rowLabel(paths[k] ?? pathOf(k, lang), { facts: rowFacts[k], held: held[k] }, lang)
-  assert.deepEqual(keys.map((k) => [k, seenRow(rows[rowKey(k)])]), keys.map((k) => [k, expectedRow(rowFacts[k], label(k))]), what)
+  const hidden = (k) => kidsOf(kids[k] ?? {}, REPEATED)
+  const label = (k) => rowLabel(paths[k] ?? pathOf(k, lang), { facts: rowFacts[k], kids: hidden(k), held: held[k] }, lang)
+  assert.deepEqual(keys.map((k) => [k, seenRow(rows[rowKey(k)])]), keys.map((k) => [k, expectedRow(rowFacts[k], label(k), REPEATED.filter((f) => hidden(k)[f].length).map((f) => LIGHT[f]))]), what)
   return rows
 }
 /** The lit rows (visible), as [row key, light], main first, then in key order. */
@@ -307,7 +322,7 @@ caseTest('SSL-COLD-DT-01', 'which sessions are read', 'the page calls ctx.sessio
   await noErrors(p)
 })
 
-caseTest('SSL-COLD-ST-01', 'what the reads find', 'cold sessions light up from their one read: a failed reply below a folded parent is read while hidden and shows when unfolded; a read that ends in an error or needs a migration is asked once, and shows what it returned', async (c) => {
+caseTest('SSL-COLD-ST-01', 'what the reads find', 'cold sessions light up from their one read: a failed reply below a folded parent is read while hidden, shows on the parent (changed for R14, 2026-12-23: it showed nowhere) and on its own row when unfolded; a read that ends in an error or needs a migration is asked once, and shows what it returned', async (c) => {
   const p = await page(c, forest([node('par', {}, [node('kid')]), node('hot'), node('err'), node('mig')]), {
     activity: { [sid('par')]: ago(OLD) },
     stored: {
@@ -317,7 +332,7 @@ caseTest('SSL-COLD-ST-01', 'what the reads find', 'cold sessions light up from t
   })
   if (!p) return
   assert.equal((await p.row(pid('par'))).expanded, 'false', 'precondition: par is folded')
-  await assertRows(p, { par: [], hot: ['failed'], err: [], mig: ['failed'] }, 'after the reads')
+  await assertRows(p, { par: [], hot: ['failed'], err: [], mig: ['failed'] }, 'after the reads', { kids: { par: { kid: ['failed'] } } })
   await p.click(pid('par'), 'twistie')
   await assertRows(p, { par: [], kid: ['failed'] }, 'unfolded', { paths: { kid: 'Project par/Project kid' } })
   const seen = await p.refreshes()
@@ -434,8 +449,10 @@ const ROUTES = Object.freeze([
   ['a starting Project\u2019s own card', ownCard('start'), MAIN],
   ['the own card of a Project\u2019s earlier session', ownCard('kid', { sessionId: 'session-fbtest-earlier' }), MAIN],
 ])
+/** The first-level Project above a target of ROUTES (main: itself). */
+const rootOf = (key) => ({ kid: 'par', deep: 'par', grpkid: 'grp' })[key] ?? key
 for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
-  caseTest('SSL-ROUTE-DT-01', label, label + ': each card lights exactly one session and no other row, parent, ancestor or viewer: main\u2019s card main; a Project\u2019s own card that Project; a task\u2019s card its Project now; everything without a usable Project row main' + (collapsed ? ' (a deeper Project has no icon: nothing is lit in its place)' : ''), async (c) => {
+  caseTest('SSL-ROUTE-DT-01', label, label + ': each card lights exactly one session and no other row, parent, ancestor or viewer: main\u2019s card main; a Project\u2019s own card that Project; a task\u2019s card its Project now; everything without a usable Project row main' + (collapsed ? ' (a deeper Project has no icon: its first-level one shows the light for it, changed for R15, 2026-12-23: nothing did)' : ''), async (c) => {
     const p = await routePage(c, { collapsed })
     if (!p) return
     const seen = []
@@ -443,8 +460,7 @@ for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
     for (const [what, one, target] of ROUTES) {
       await p.asks([one])
       seen.push([what, await lit(p, collapsed ? 'badge' : 'signal')])
-      const inRail = target === MAIN || ROUTE_TREE.some((r) => r.id === pid(target) && r.parent_project_id === null)
-      expected.push([what, collapsed && !inRail ? [] : [[rowKey(target), S.warning]]])
+      expected.push([what, [[rowKey(collapsed ? rootOf(target) : target), S.warning]]])
     }
     assert.deepEqual(seen, expected)
     await noErrors(p)
@@ -505,7 +521,7 @@ caseTest('SSL-ROUTE-ST-02', 'not the viewer', 'the shown session decides nothing
   }
 })
 
-caseTest('SSL-ROUTE-ST-03', 'folded target', 'a card of a Project hidden in a folded branch lights no visible row (not its parent, its root nor main) and appears on its own row when unfolded', async (c) => {
+caseTest('SSL-ROUTE-ST-03', 'folded target', 'a card of a Project hidden in a folded branch lights no visible row\u2019s own slot (not its parent\u2019s, its root\u2019s nor main\u2019s; the root repeats it apart, SSL-HIDE-*) and appears on its own row when unfolded', async (c) => {
   const p = await routePage(c)
   if (!p) return
   await p.asks([ownCard('deep'), taskCard(pid('kid'))])
@@ -573,10 +589,10 @@ const FOLD_ROWS = Object.freeze([
   Object.freeze({ key: 'fall', own: ['failed', 'answer'], kids: { k: { status: STATUS.running }, kg: { status: STATUS.unread }, kgg: { status: STATUS.waiting() } }, held: { running: true, count: '2', state: S.warning } }),
 ])
 for (const lang of LANGS) {
-  caseTest('SSL-FOLD-DT-01', lang, '(' + lang + ') a folded parent shows its own session\u2019s light only; its trailing spinner, count and tone stay as before (native waits, unread and running below); a failed reply or a Fishball card below changes neither them nor the folding, and is not said anywhere on the parent; the name adds the existing hidden-session sentences after the own facts', async (c) => {
-    const kidsOf = (row) => node(row.key, {}, [node(row.key + 'k', {}, [node(row.key + 'kg', {}, [node(row.key + 'kgg')])])])
+  caseTest('SSL-FOLD-DT-01', lang, '(' + lang + ') a folded parent shows its own session\u2019s light only; its trailing spinner, count and tone stay as before (native waits, unread and running below); a failed reply or a waiting question below changes neither them nor the folding, but is repeated beside them and named before the existing hidden-session sentences (changed for R14 / R16, 2026-12-23: it was not said anywhere on the parent); running, unread and DSH\u2019s completionFailed below are not repeated', async (c) => {
+    const branchOf = (row) => node(row.key, {}, [node(row.key + 'k', {}, [node(row.key + 'kg', {}, [node(row.key + 'kgg')])])])
     const each = (pick) => Object.fromEntries(FOLD_ROWS.flatMap((row) => Object.entries(row.kids).filter(([, kid]) => pick(kid) !== undefined).map(([k, kid]) => [sid(row.key + k), pick(kid)])))
-    const ps = forest(FOLD_ROWS.map(kidsOf))
+    const ps = forest(FOLD_ROWS.map(branchOf))
     const withOwn = FOLD_ROWS.filter((row) => row.own)
     const p = await page(c, ps, {
       lang, activity: Object.fromEntries(ps.map((r) => [r.projectSessionId, ago(OLD)])),
@@ -588,7 +604,9 @@ for (const lang of LANGS) {
     assert.deepEqual(FOLD_ROWS.map((row) => [row.key, auto[pid(row.key)].expanded]), FOLD_ROWS.map((row) => [row.key, String(row.held !== null)]), 'only the existing facts below open a branch')
     for (const row of FOLD_ROWS.filter((r) => r.held)) await p.click(pid(row.key), 'twistie')
     const facts = Object.fromEntries(FOLD_ROWS.map((row) => [row.key, row.own ?? []]))
-    const rows = await assertRows(p, facts, 'folded parents', { lang, held: Object.fromEntries(FOLD_ROWS.map((row) => [row.key, row.held ?? {}])) })
+    const hiddenFacts = ({ failed, card: asked, status }) => [...(failed ? ['failed'] : []), ...(asked || status?.pending ? ['answer'] : [])]
+    const kids = Object.fromEntries(FOLD_ROWS.map((row) => [row.key, Object.fromEntries(Object.entries(row.kids).map(([k, kid]) => [row.key + k, hiddenFacts(kid)]))]))
+    const rows = await assertRows(p, facts, 'folded parents', { lang, kids, held: Object.fromEntries(FOLD_ROWS.map((row) => [row.key, row.held ?? {}])) })
     assert.deepEqual(FOLD_ROWS.map((row) => { const h = rows[pid(row.key)].held; return [row.key, rows[pid(row.key)].expanded, h && { running: h.running, count: h.count, state: h.state }] }), FOLD_ROWS.map((row) => [row.key, 'false', row.held]), 'trailing parts')
     assert.deepEqual(seenRow(rows[MAIN]), expectedRow([], TREE.copy[lang].main), 'main')
     await p.click(pid('fall'), 'twistie')
@@ -609,17 +627,333 @@ caseTest('SSL-FOLD-ST-01', 'no reorder', 'a failed reply, a card and their end r
   }
 })
 
-// ------------------------------------------------------------------------------------------------ 9. rail
-caseTest('SSL-RAIL-DT-01', 'no roll-up', 'rail: a session\u2019s facts below an icon (each of the four, and all together) put no badge on it or on main; a grouping icon has none; the icon\u2019s own fact shows whatever is below', async (c) => {
-  const below = [...FACTS.map((f) => [f]), [...FACTS]]
-  const ps = forest([...below.map((_f, i) => node('r' + i, {}, [node('r' + i + 'k', {}, [node('r' + i + 'kk')])])), node('own', {}, [node('ownk')]), node('g', { projectSessionId: null }, [node('gk')])])
-  const p = await page(c, ps, { collapsed: true })
+/** Folds each row of `keys` that is open. */
+async function fold(p, ...keys) {
+  for (const k of keys) if ((await p.row(pid(k))).expanded === 'true') await p.click(pid(k), 'twistie')
+}
+const unfold = (p, key) => p.click(pid(key), 'twistie')
+const quiet = (records) => Object.fromEntries(records.map((r) => [r.projectSessionId, ago(OLD)]).filter(([id]) => typeof id === 'string'))
+/** The sentences of a row's name about its child Projects. */
+const childSentences = (row) => row.label.split(' \u00b7 ').filter((s) => /^(Child Project|\u5b50\u9879\u76ee)/.test(s))
+
+// ------------------------------------------------------------------------------------------------ 8b. what a folded row repeats (R14, R16)
+for (const lang of LANGS) {
+  caseTest('SSL-HIDE-BVA-01', lang, '(' + lang + ') 1, 2, 3, 4 and 5 hidden children in one state: one mark whatever their number; the name lists them all up to three, then three and how many more (en) or how many in all (zh)', async (c) => {
+    const counts = [1, 2, 3, 4, 5]
+    const kidKeys = (prefix, n) => Array.from({ length: n }, (_x, i) => prefix + n + '_' + (i + 1))
+    const ps = forest([...counts.map((n) => node('f' + n, {}, kidKeys('f', n).map((k) => node(k)))), ...counts.map((n) => node('w' + n, {}, kidKeys('w', n).map((k) => node(k))))])
+    const p = await page(c, ps, { lang, activity: quiet(ps) })
+    if (!p) return
+    const facts = Object.fromEntries(counts.flatMap((n) => [...kidKeys('f', n).map((k) => [k, ['failed']]), ...kidKeys('w', n).map((k) => [k, ['answer']])]))
+    await feeder(p, VIA.card).set(facts)
+    const parents = counts.flatMap((n) => ['f' + n, 'w' + n])
+    await assertRows(p, Object.fromEntries(parents.map((k) => [k, []])), 'folded', { lang, kids: Object.fromEntries(parents.map((k) => [k, Object.fromEntries(kidKeys(k[0], Number(k.slice(1))).map((kid) => [kid, facts[kid]]))])) })
+    const words = { en: ['Child Projects Project f3_1, Project f3_2, Project f3_3: Reply failed', 'Child Projects Project f4_1, Project f4_2, Project f4_3 and 1 more: Reply failed'], zh: ['子项目「Project f3_1」、「Project f3_2」、「Project f3_3」：回复失败', '子项目「Project f4_1」、「Project f4_2」、「Project f4_3」等 4 个：回复失败'] }[lang]
+    const rows = await visible(p)
+    assert.deepEqual(['f3', 'f4'].map((k) => childSentences(rows[pid(k)])), words.map((w) => [w]), 'the requirement\u2019s own words at three and four')
+    await noErrors(p)
+  })
+}
+
+caseTest('SSL-HIDE-EP-01', 'board order', 'the names come in the board\u2019s order, depth first, not in the sidebar\u2019s newest-first order nor in the order the frame lists parents and children', async (c) => {
+  const tree = forest([node('p', {}, [node('a', {}, [node('a1'), node('a2')]), node('b', {}, [node('b1')])])])
+  const order = ['b1', 'p', 'a2', 'a', 'b', 'a1']
+  const ps = order.map((k) => tree.find((r) => r.id === pid(k)))
+  const p = await page(c, ps, { activity: { ...quiet(ps), [sid('b')]: ago(OLD - 20), [sid('a1')]: ago(OLD - 10) } })
   if (!p) return
-  const kids = { ...Object.fromEntries(below.flatMap((facts, i) => [['r' + i + 'k', facts], ['r' + i + 'kk', facts]])), ownk: [...FACTS], gk: [...FACTS] }
-  await feeder(p, VIA.card).set({ ...kids, own: ['unread'] })
+  const facts = Object.fromEntries(['a', 'a2', 'a1', 'b', 'b1'].map((k) => [k, ['failed']]))
+  await feeder(p).set(facts)
+  await assertRows(p, { p: [] }, 'folded', { kids: { p: facts } })
+})
+
+/** r > m > l, and beside m its sibling s. */
+const NEST = Object.freeze({ r: [], m: ['answer'], l: ['failed', 'answer'], s: ['failed'] })
+caseTest('SSL-HIDE-ST-01', 'nested folds', 'only the visible folded ancestor repeats a hidden state: folded at the root it shows there alone; unfolding the root moves it to the next folded row and to the rows themselves; unfolding that one leaves each light on its own row; folding back reverses it', async (c) => {
+  const ps = forest([node('r', {}, [node('m', {}, [node('l')]), node('s')]), node('o')])
+  const p = await page(c, ps, { activity: quiet(ps) })
+  if (!p) return
+  await feeder(p, VIA.card).set(NEST)
+  const paths = { m: 'Project r/Project m', l: 'Project r/Project m/Project l', s: 'Project r/Project s' }
+  const { m, l, s } = NEST
+  const atRoot = () => assertRows(p, { r: [], o: [], [MAIN]: [] }, 'folded at the root', { kids: { r: { m, l, s } } })
+  const atMiddle = () => assertRows(p, { r: [], m, s, o: [], [MAIN]: [] }, 'folded at the middle', { paths, kids: { m: { l } } })
+  const rows = await atRoot()
+  assert.equal(rows[pid('m')], undefined, 'precondition: m is hidden')
+  await unfold(p, 'r')
+  assert.equal((await atMiddle())[pid('l')], undefined, 'precondition: l is hidden')
+  await unfold(p, 'm')
+  await assertRows(p, { r: [], m, l, s, o: [], [MAIN]: [] }, 'nothing folded', { paths })
+  await fold(p, 'm')
+  await atMiddle()
+  await fold(p, 'r')
+  await atRoot()
+  await noErrors(p)
+})
+
+caseTest('SSL-HIDE-ST-02', 'cleared while folded', 'each repeated mark goes at once when its last hidden cause does (a reply succeeds, a card is answered, a native request ends, a card moves elsewhere, the child is archived or moved away) and comes back with a new one, the other mark untouched', async (c) => {
+  const ps = forest([node('p', {}, [node('k1'), node('k2')]), node('o')])
+  const p = await page(c, ps, { activity: quiet(ps) })
+  if (!p) return
+  const feed = feeder(p, VIA.card)
+  const shows = (what, kids, o = []) => assertRows(p, { p: [], o }, what, { kids: { p: kids } })
+  for (const [what, k1, k2] of [['both failed, one asks', ['failed', 'answer'], ['failed']], ['one recovers', ['answer'], ['failed']], ['the other too', ['answer'], []], ['answered', [], []], ['failed again', [], ['failed']], ['asks again', ['answer'], ['failed']]]) {
+    await feed.set({ k1, k2 })
+    await shows(what, { k1, k2 })
+  }
+  await p.asks([taskCard(pid('k2'))])
+  await shows('the card is k2\u2019s now', { k2: ['failed', 'answer'] })
+  await p.asks([taskCard(pid('o'))])
+  await shows('the card left the branch', { k2: ['failed'] }, ['answer'])
+  await p.deliver(ps.map((r) => (r.id === pid('k2') ? { ...r, archived: true } : r)))
+  await shows('k2 archived', {}, ['answer'])
+  await p.deliver(ps.map((r) => (r.id === pid('k2') ? { ...r, parent_project_id: pid('o') } : r)))
+  await assertRows(p, { p: [], o: ['answer'] }, 'k2 moved below o', { kids: { o: { k2: ['failed'] } } })
+  await noErrors(p)
+})
+
+caseTest('SSL-HIDE-ST-03', 'native request', 'DSH\u2019s own request below a folded row (each kind) is repeated as needs an answer once, with a card of the same session too, and goes with the last of them; the existing count stands beside it', async (c) => {
+  const ps = forest([node('p', {}, [node('k')])])
+  const p = await page(c, ps, { activity: quiet(ps), status: { [sid('k')]: STATUS.waiting() } })
+  if (!p) return
+  await fold(p, 'p')
+  for (const kind of Object.values(TREE.pending)) {
+    await p.status({ [sid('k')]: STATUS.waiting(kind) })
+    await assertRows(p, { p: [] }, kind, { kids: { p: { k: ['answer'] } }, held: { p: { count: '1' } } })
+  }
+  await p.asks([ownCard('k')])
+  await assertRows(p, { p: [] }, 'and a card', { kids: { p: { k: ['answer'] } }, held: { p: { count: '1' } } })
+  await p.status({ [sid('k')]: STATUS.idle })
+  await assertRows(p, { p: [] }, 'the card alone', { kids: { p: { k: ['answer'] } } })
+  await p.asks([])
+  await assertRows(p, { p: [] }, 'neither')
+})
+
+/** Folded rows with a state word, and a grouping row: each hides one failed and one asking child. */
+for (const lang of LANGS) {
+  caseTest('SSL-HIDE-DT-01', lang, '(' + lang + ') a folded row with a state word (Unavailable, Start failed, Starting) and a folded grouping row repeat them too: red then yellow before the word, no spinner or count beside a state word; named after the word', async (c) => {
+    const words = { ...TREE.copy[lang], gone: { en: 'Unavailable', zh: '不可用' }[lang] }
+    const S_ = TREE.projectStatus
+    const states = { start: [{ projectSessionStatus: S_.starting }, words.starting], fail: [{ projectSessionStatus: S_.failed }, words.failed], gone: [{}, words.gone], grp: [{ projectSessionId: null }, undefined] }
+    const ps = forest(Object.entries(states).map(([k, [fields]]) => node(k, fields, [node(k + 'f'), node(k + 'w')])))
+    const p = await page(c, ps, { lang, activity: quiet(ps), listed: [TREE.main, ...ps.map((r) => r.projectSessionId).filter((id) => id && id !== sid('gone'))] })
+    if (!p) return
+    await feeder(p, VIA.card).set(Object.fromEntries(Object.keys(states).flatMap((k) => [[k + 'f', ['failed']], [k + 'w', ['answer']]])))
+    await p.click(pid('gone'))
+    await fold(p, ...Object.keys(states))
+    const rows = await visible(p)
+    const g = await p.call('geometry', Object.keys(states).map(pid))
+    for (const [k, [, word]] of Object.entries(states)) {
+      const row = rows[pid(k)]
+      const label = rowLabel('Project ' + k, { state: word, kids: { failed: [childName(k + 'f')], answer: [childName(k + 'w')] } }, lang)
+      assert.deepEqual({ lights: row.heldLights.map((l) => [l.light, l.dot]), held: row.held, label: row.label, tip: row.tip }, { lights: [[S.error, S.error], [S.warning, S.warning]], held: null, label, tip: label }, k)
+      const [red, yellow] = g[pid(k)].heldLights
+      assert.ok(red.right <= yellow.x + PX.epsilon, k + ': red before yellow')
+      if (word === undefined) continue
+      const shown = g[pid(k)].words.find((w) => w.text === word)
+      assert.ok(shown, k + ': the word is shown: ' + show(g[pid(k)].words))
+      assert.ok(yellow.right <= shown.rect.x + PX.epsilon, k + ': the marks stand before the word: ' + show([yellow, shown.rect]))
+    }
+    await noErrors(p)
+  })
+}
+
+/** Who counts as a hidden child: the child's record fields, and whether its failed reply is repeated. */
+const WHO_ROWS = Object.freeze([
+  ['active', {}, true], ['starting', { projectSessionStatus: TREE.projectStatus.starting }, true], ['startfailed', { projectSessionStatus: TREE.projectStatus.failed }, false],
+  ['nosession', { projectSessionId: null }, false], ['otherstatus', { projectSessionStatus: 'stopped' }, false], ['archived', { archived: true }, false], ['archivedabove', { archived: true }, false, 'below'],
+  ['belowgroup', { projectSessionId: null }, true, 'below'], ['belowfailed', { projectSessionStatus: TREE.projectStatus.failed }, true, 'below'], ['unavailable', {}, true],
+])
+for (const [label, collapsed] of [['folded', false], ['rail', true]]) {
+  caseTest('SSL-HIDE-DT-02', label, label + ': a failed reply counts for the row above when its Project is shown and has a session: active, starting, marked Unavailable by a refused open, below a grouping or a start-failed Project; not archived or below an archived one, without a session, of another status nor failed to start', async (c) => {
+    // Every parent also has a plain child, so each has something to fold; x is the child, y the one below it.
+    const ps = forest(WHO_ROWS.map(([k, fields]) => node(k, {}, [node(k + 'x', fields, [node(k + 'y')]), node(k + 'z')])))
+    const p = await page(c, ps, { activity: quiet(ps), listed: [TREE.main, ...ps.map((r) => r.projectSessionId).filter((id) => id && id !== sid('unavailablex'))] })
+    if (!p) return
+    const culprit = ([k, , , below]) => k + (below ? 'y' : 'x')
+    await p.failed(Object.fromEntries(WHO_ROWS.map((row) => [sid(culprit(row)), true])))
+    await unfold(p, 'unavailable')
+    await p.click(pid('unavailablex'))
+    assert.equal((await p.row(pid('unavailablex'))).state, 'unavailable', 'precondition: the open was refused')
+    await fold(p, ...WHO_ROWS.map(([k]) => k))
+    if (collapsed) await p.toggleSidebar()
+    const rows = await visible(p)
+    const seen = WHO_ROWS.map(([k]) => { const r = rows[pid(k)]; return [k, collapsed ? r.badge : r.heldLights.map((l) => l.light).join() || null, childSentences(r)] })
+    assert.deepEqual(seen, WHO_ROWS.map((row) => [row[0], row[2] ? S.error : null, row[2] ? ['Child Project ' + childName(culprit(row)) + ': Reply failed'] : []]))
+    await noErrors(p)
+  })
+}
+
+caseTest('SSL-HIDE-DT-03', 'one session per card', 'a card lights one session\u2019s light, repeated by the one folded row above it: a task\u2019s card of a starting child is main\u2019s and is repeated nowhere', async (c) => {
+  const ps = forest([node('p', {}, [node('k', { projectSessionStatus: TREE.projectStatus.starting }), node('j')]), node('o', {}, [node('ok')])])
+  const p = await page(c, ps, { activity: quiet(ps) })
+  if (!p) return
+  await p.asks([taskCard(pid('k'))])
+  await assertRows(p, { [MAIN]: ['answer'], p: [], o: [] }, 'the starting child\u2019s')
+  await p.asks([taskCard(pid('j'))])
+  await assertRows(p, { [MAIN]: [], p: [], o: [] }, 'the active child\u2019s', { kids: { p: { j: ['answer'] } } })
+})
+
+// ------------------------------------------------------------------------------------------------ 8c. where the marks stand
+const LONG = 'A Project name long enough to be cut in every sidebar width there is'
+/** One folded parent per trailing part the marks may stand beside, with its hidden sessions' statuses. */
+const PLACE_ROWS = Object.freeze([['time', {}], ['spin', { k1: STATUS.running }], ['count', { k1: STATUS.unread }], ['both', { k1: STATUS.running, k2: STATUS.unread }]])
+async function placePage(c) {
+  const ps = forest(PLACE_ROWS.map(([k]) => node(k, { name: LONG }, [node(k + 'k1'), node(k + 'k2')])))
+  const p = await page(c, ps, { activity: quiet(ps), status: Object.fromEntries(PLACE_ROWS.flatMap(([k, st]) => Object.entries(st).map(([kid, one]) => [sid(k + kid), one]))) })
+  if (!p) return null
+  await fold(p, ...PLACE_ROWS.map(([k]) => k))
+  return p
+}
+const placed = async (p) => { await p.tick(); return p.call('geometry', PLACE_ROWS.map(([k]) => pid(k))) }
+/** The hidden sessions' failures and cards, in each combination a folded row can repeat. */
+const REPEATS = Object.freeze([['red', ['failed']], ['yellow', ['answer']], ['red and yellow', ['failed', 'answer']]])
+const repeat = async (p, facts) => {
+  await p.failed(Object.fromEntries(PLACE_ROWS.map(([k]) => [sid(k + 'k2'), facts.includes('failed')])))
+  await p.asks(facts.includes('answer') ? PLACE_ROWS.map(([k]) => ownCard(k + 'k2')) : [])
+}
+const TRAILING = Object.freeze(['time', 'held', 'heldRun', 'heldCount'])
+const sameBox = (x, y) => (x === null || y === null ? x === y : ['x', 'y', 'w', 'h'].every((side) => Math.abs(x[side] - y[side]) <= PX.epsilon))
+
+caseTest('SSL-PLACE-ST-01', 'nothing moves', 'showing red, yellow or both on a folded row (beside the time alone, a spinner, a count, both) moves and resizes none of the time, the spinner and the count, whose markup stays the same; the marks stand left of all of them in one line, red first, inside the row; only the name gives up the room; without them everything is as it was', async (c) => {
+  const p = await placePage(c)
+  if (!p) return
+  const before = await placed(p)
+  const markup = async () => { const rows = await visible(p); return PLACE_ROWS.map(([k]) => [k, rows[pid(k)].held?.markup ?? null, rows[pid(k)].time]) }
+  const heldBefore = await markup()
+  assert.deepEqual(PLACE_ROWS.map(([k]) => TRAILING.map((t) => before[pid(k)][t] !== null)), [[true, false, false, false], [true, true, true, false], [true, true, false, true], [true, true, true, true]], 'precondition: the trailing parts')
+  for (const [what, facts] of REPEATS) {
+    await repeat(p, facts)
+    const now = await placed(p)
+    for (const [k] of PLACE_ROWS) {
+      const [was, is] = [before[pid(k)], now[pid(k)]]
+      for (const t of TRAILING) assert.ok(sameBox(was[t], is[t]), what + ', ' + k + ': the ' + t + ' moved: ' + show([was[t], is[t]]))
+      assert.equal(is.heldLights.length, facts.length, what + ', ' + k + ': marks')
+      const line = [is.name, ...is.heldLights, is.held ?? is.time]
+      for (let i = 1; i < line.length; i += 1) assert.ok(line[i - 1].right <= line[i].x + PX.epsilon, what + ', ' + k + ': part ' + i + ' overlaps the one before: ' + show(line))
+      for (const m of is.heldLights) {
+        assert.ok(m.w > 0 && Math.abs(m.y + m.h / 2 - (is.time.y + is.time.h / 2)) <= 2 * PX.epsilon + 0.5, what + ', ' + k + ': on the time\u2019s line: ' + show([m, is.time]))
+      }
+      assert.ok(is.name.w < was.name.w && is.name.w > 0, what + ', ' + k + ': the name gives the room: ' + was.name.w + ' -> ' + is.name.w)
+      assert.ok(sameBox(was.row, is.row) && sameBox(was.lane, is.lane) && sameBox(was.icon, is.icon), what + ', ' + k + ': the row, slot or icon moved')
+    }
+    assert.deepEqual(await markup(), heldBefore, what + ': the summary\u2019s markup and the time')
+  }
+  await repeat(p, [])
+  const after_ = await placed(p)
+  for (const [k] of PLACE_ROWS) for (const part of [...TRAILING, 'name']) assert.ok(sameBox(before[pid(k)][part], after_[pid(k)][part]), k + ': the ' + part + ' is back')
+  await noErrors(p)
+})
+
+/** Container width -> which rows still show their time, by the existing rule (230: not beside a spinner or count; 200: none). */
+const WIDTHS = Object.freeze([[231, (_held) => true], [230, (held) => !held], [201, (held) => !held], [200, (_held) => false]])
+for (const [width, shows] of WIDTHS) {
+  caseTest('SSL-PLACE-BVA-01', width + 'px', 'a list ' + width + 'px wide gives up times by the existing rule alone (at 230px on a row with a spinner or count, at 200px on every row), the same with the marks and without; the marks stay whole inside the row, overlapping nothing', async (c) => {
+    const p = await placePage(c)
+    if (!p) return
+    assert.ok(Math.abs(await p.call('setTreeWidth', width) - width) < 0.01, 'precondition: the width')
+    const times = (g) => PLACE_ROWS.map(([k]) => [k, (g[pid(k)].time?.w ?? 0) > 0])
+    const expected = PLACE_ROWS.map(([k]) => [k, shows(k !== 'time')])
+    const before = await placed(p)
+    assert.deepEqual(times(before), expected, 'without marks')
+    for (const [what, facts] of REPEATS) {
+      await repeat(p, facts)
+      const now = await placed(p)
+      assert.deepEqual(times(now), expected, what)
+      for (const [k] of PLACE_ROWS) {
+        const g = now[pid(k)]
+        assert.equal(g.heldLights.length, facts.length, what + ', ' + k + ': marks')
+        for (const t of TRAILING) if ((before[pid(k)][t]?.w ?? 0) > 0) assert.ok(sameBox(before[pid(k)][t], g[t]), what + ', ' + k + ': the ' + t + ' moved')
+        const line = [g.icon, ...g.heldLights, ...[g.heldRun, g.heldCount, g.time].filter((r) => (r?.w ?? 0) > 0)]
+        for (let i = 1; i < line.length; i += 1) assert.ok(line[i - 1].right <= line[i].x + PX.epsilon, what + ', ' + k + ': part ' + i + ' overlaps the one before: ' + show(line))
+        assert.ok(line.at(-1).right <= g.row.right + PX.epsilon, what + ', ' + k + ': inside the row')
+        for (const m of g.heldLights) assert.ok(m.w >= PX.mark && m.h >= PX.mark, what + ', ' + k + ': the mark is whole: ' + show(m))
+      }
+    }
+  })
+}
+
+for (const [fact, light] of [['failed', S.error], ['answer', S.warning]]) {
+  caseTest('SSL-PLACE-EP-01', fact, 'the repeated ' + fact + ' mark is drawn as in the slot: the same size, shape and colours, light and dark', async (c) => {
+    const ps = forest([node('own'), node('p', {}, [node('k')])])
+    const p = await page(c, ps, { activity: quiet(ps) })
+    if (!p) return
+    await feeder(p, VIA.card).set({ own: [fact], k: [fact] })
+    for (const dark of [false, true]) {
+      await p.call('darkTheme', dark)
+      const [slot, repeated] = [await p.mark(pid('own')), await p.mark(pid('p'), light)]
+      assert.ok(slot && repeated, 'both are drawn')
+      assert.deepEqual({ outer: repeated.outer, inner: repeated.inner, centre: repeated.centre }, { outer: slot.outer, inner: slot.inner, centre: slot.centre }, 'shape: ' + show({ slot, repeated }))
+      assert.ok(Math.abs(slot.w - repeated.w) <= PX.epsilon && Math.abs(slot.h - repeated.h) <= PX.epsilon, 'size: ' + show({ slot, repeated }))
+      assert.ok(sameColour(slot.colour, repeated.colour, 3), 'colour: ' + show({ slot, repeated }))
+    }
+  })
+}
+
+// ------------------------------------------------------------------------------------------------ 9. rail (R15, R16)
+/** Own facts (none, or one of the four) x every combination below. */
+const RAIL_COMBOS = Object.freeze([[], ...FACTS.map((f) => [f])].flatMap((own, i) => COMBOS.map((below, j) => Object.freeze({ key: 'r' + i + '_' + String(j).padStart(2, '0'), own, below }))))
+/**
+ * Staging's badge before the lights: the most urgent of the whole branch by DSH's own facts (waiting, then unread, then
+ * running); its red was an unread failure, which is the failed reply now.
+ */
+const stagingState = (facts) => ['answer', 'failed', 'unread', 'running'].find((f) => facts.includes(f)) ?? null
+for (const [lang, via] of [['en', VIA.card], ['zh', VIA.native]]) {
+  caseTest('SSL-RAIL-DT-01', lang, '(' + lang + ') rail: own light (none or each of the four) x all 16 combinations below: the badge is the own light, else the highest below (changed for R15, 2026-12-23: nothing below showed); data-fishball-session-signal is the own light only; the name says the own facts, then each of the four states below with the child\u2019s name, also when the own light is the one shown; whatever staging\u2019s roll-up showed is still the badge or in the name', async (c) => {
+    const ps = forest(RAIL_COMBOS.map(({ key }) => node(key, {}, [node(key + 'x', {}, [node(key + 'k')])])))
+    const p = await page(c, ps, { lang, collapsed: true, activity: quiet(ps) })
+    if (!p) return
+    await feeder(p, via).set(Object.fromEntries(RAIL_COMBOS.flatMap(({ key, own, below }) => [[key, own], [key + 'k', below]])))
+    const rows = await visible(p)
+    const labelOf = ({ key, own, below }) => rowLabel(pathOf(key), { facts: own, kids: kidsOf({ [key + 'k']: below }) }, lang)
+    assert.deepEqual(RAIL_COMBOS.map(({ key }) => [key, seenIcon(rows[pid(key)])]), RAIL_COMBOS.map((row) => [row.key, expectedIcon(row.own, labelOf(row), row.below)]))
+    for (const { key, own, below } of RAIL_COMBOS) {
+      const was = stagingState([...own, ...below])
+      if (was === null) continue
+      const row = rows[pid(key)]
+      assert.ok(row.badge !== null, key + ': staging showed a badge')
+      assert.ok(row.badge === LIGHT[was] || row.label.includes(FACT_WORDS[lang][was]), key + ': staging showed ' + was + ', now ' + row.badge + ', ' + row.label)
+    }
+    assert.deepEqual(seenIcon(rows[MAIN]), expectedIcon([], TREE.copy[lang].main), 'main: its own only')
+    await noErrors(p)
+  })
+}
+
+caseTest('SSL-RAIL-DT-02', 'grouping and disabled icons', 'rail: a grouping icon and a disabled one (starting, start failed) show the highest light below them and name it, without a signal of their own (changed for R15, 2026-12-23: a grouping icon had none); main shows its own only, and none for its Projects', async (c) => {
+  const kinds = { grp: [{ projectSessionId: null }], start: [{ projectSessionStatus: TREE.projectStatus.starting }, TREE.copy.en.starting], fail: [{ projectSessionStatus: TREE.projectStatus.failed }, TREE.copy.en.failed] }
+  const below = [...FACTS.map((f) => [f]), [...FACTS]]
+  const icons = Object.entries(kinds).flatMap(([k, [fields, state]]) => below.map((facts, i) => ({ key: k + i, fields, state, facts })))
+  const ps = [defaultProject(), ...forest([...icons.map(({ key, fields }) => node(key, fields, [node(key + 'k')])), node('dflt', { parent_project_id: TREE.defaultProject })])]
+  const p = await page(c, ps, { collapsed: true, activity: quiet(ps) })
+  if (!p) return
+  const feed = feeder(p, VIA.card)
+  await feed.set({ ...Object.fromEntries(icons.map(({ key, facts }) => [key + 'k', facts])), dflt: [...FACTS] })
   const rows = await visible(p)
-  assert.ok(rows[pid('g')], 'precondition: the grouping icon is drawn')
-  assert.deepEqual(Object.values(rows).filter((r) => r.badge !== null || r.badges > 0 || r.seatBadge !== null).map((r) => [r.key, r.badge]), [[pid('own'), S.done]])
+  const labelOf = ({ key, state, facts }) => rowLabel(pathOf(key), { state, kids: kidsOf({ [key + 'k']: facts }) })
+  assert.deepEqual(icons.map(({ key }) => [key, seenIcon(rows[pid(key)])]), icons.map((one) => [one.key, expectedIcon([], labelOf(one), one.facts)]))
+  assert.deepEqual(seenIcon(rows[MAIN]), expectedIcon([], TREE.copy.en.main), 'main')
+  await feed.set({ [MAIN]: ['unread'] })
+  assert.deepEqual(seenIcon((await visible(p))[MAIN]), expectedIcon(['unread'], rowLabel(TREE.copy.en.main, { facts: ['unread'] })), 'main, own')
+  await noErrors(p)
+})
+
+caseTest('SSL-RAIL-ST-01', 'own and below, live', 'rail: the badge steps down through what is below (running, failed, needs an answer, unread, nothing) as each clears on several descendants, an own light takes over and gives back; the names list every child in board order; the wide list then shows only failed and needs an answer on the folded row', async (c) => {
+  const ps = forest([node('p', {}, [node('k1', {}, [node('k11')]), node('k2'), node('k3')])])
+  const p = await page(c, ps, { collapsed: true, activity: quiet(ps) })
+  if (!p) return
+  const feed = feeder(p, VIA.card)
+  const all = { k1: ['running', 'failed'], k11: ['failed', 'answer'], k2: ['failed', 'answer', 'unread'], k3: ['failed', 'unread'] }
+  const icon = async (what, own, kids) => assert.deepEqual(seenIcon(await p.row(pid('p'))), expectedIcon(own, rowLabel(pathOf('p'), { facts: own, kids: kidsOf(kids) }), Object.values(kids).flat()), what)
+  for (let cleared = 0; cleared <= FACTS.length; cleared += 1) {
+    const kids = Object.fromEntries(Object.entries(all).map(([k, facts]) => [k, facts.filter((f) => FACTS.indexOf(f) >= cleared)]))
+    await feed.set({ p: [], ...kids })
+    await icon(cleared + ' cleared', [], kids)
+    await feed.set({ p: ['unread'] })
+    await icon(cleared + ' cleared, own unread', ['unread'], kids)
+  }
+  await feed.set({ p: [], ...all })
+  await p.toggleSidebar()
+  await fold(p, 'p')
+  await assertRows(p, { p: [] }, 'the wide list', { kids: { p: all }, held: { p: { count: '2', running: true } } })
   await noErrors(p)
 })
 

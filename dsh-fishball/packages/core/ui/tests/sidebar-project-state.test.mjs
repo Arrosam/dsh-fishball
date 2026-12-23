@@ -9,12 +9,12 @@
  * Changed for the status lights (owner requirements, 2026-12-23; their own rows are sidebar-status-lights.test.mjs):
  * running now beats waiting; the red light is the session's own failed reply, no longer completionFailed; the compact
  * waiting word is gone (the time stays); the spinner's ink is the approved design's reply ink; a rail badge is the
- * icon's own light, no longer its branch's. A folded row's trailing summary is unchanged.
+ * icon's own light, else the highest below it. A folded row's trailing summary is unchanged.
  *
  * Techniques:
  * - decision tables: a session's {running, pendingInteraction kind, completionUnread, completionFailed, list
  *   fallback} -> its signal; hidden descendants -> the folded row's spinner / count / colour; own and descendant
- *   states -> the rail badge (own only); p_default.iconColor -> the theme colour;
+ *   states -> the rail badge (own first); p_default.iconColor -> the theme colour;
  * - EP: waiting kinds x en / zh; the lane x at every level; the running spinner's stroke and tone; the hover rule
  *   and the hovered colour (normal and current rows, two themes); visible text pieces;
  * - BVA: the viewport at 769 / 768 (DSH's rail) and 767 / 481 / 480 / 390 px (drawer; bottom bar from 480) closed
@@ -177,18 +177,18 @@ caseTest('HELD-DT-01', 'folded summary', 'a folded row shows, before its time, a
 })
 
 // ------------------------------------------------------------------------------------------------ 3. rail
-/** First-level branches: own status, descendants and their statuses, the expected corner badge (the own light only). */
+/** First-level branches: own status, descendants and their statuses, the expected corner badge (the own light, else the highest below). */
 const RAIL_ROWS = Object.freeze([
   Object.freeze({ key: 'r1', own: STATUS.waiting(), kids: { k: STATUS.running }, badge: S.warning }),
-  Object.freeze({ key: 'r2', kids: { k: STATUS.failed, kg: STATUS.unread }, badge: null }),
-  Object.freeze({ key: 'r3', kids: { kg: STATUS.unread }, badge: null }),
-  Object.freeze({ key: 'r4', kids: { k: STATUS.running }, badge: null }),
+  Object.freeze({ key: 'r2', kids: { k: STATUS.failed, kg: STATUS.unread }, badge: S.done }),
+  Object.freeze({ key: 'r3', kids: { kg: STATUS.unread }, badge: S.done }),
+  Object.freeze({ key: 'r4', kids: { k: STATUS.running }, badge: S.ongoing }),
   Object.freeze({ key: 'r5', kids: {}, badge: null }),
   Object.freeze({ key: 'r6', own: STATUS.running, kids: { kgg: STATUS.waiting(TREE.pending.question) }, badge: S.ongoing }),
   Object.freeze({ key: 'r7', own: STATUS.unread, kids: { k: STATUS.running }, badge: S.done }),
   Object.freeze({ key: 'r8', own: STATUS.failed, kids: {}, badge: S.done, underDefault: true }),
 ])
-caseTest('RAIL-DT-01', 'badges', 'collapsed sidebar (rail): buttons for main and first-level Projects only (p_default children included, no deeper rows); each icon carries in its seat a corner badge of its OWN session\u2019s light (changed for the status lights, 2026-12-23: no longer the most urgent state of its whole branch), none when its own session has none; main\u2019s from its own state', async (c) => {
+caseTest('RAIL-DT-01', 'badges', 'collapsed sidebar (rail): buttons for main and first-level Projects only (p_default children included, no deeper rows); each icon carries in its seat a corner badge of its own session\u2019s light, else the highest of its descendants\u2019 (running > failed > waiting > unread; changed for the status lights R15, 2026-12-23: it was the most urgent state of the whole branch, own and below alike), none when the branch is idle; main\u2019s from its own state', async (c) => {
   const ps = [defaultProject(), ...forest(RAIL_ROWS.map((r) => node(r.key, r.underDefault ? { parent_project_id: TREE.defaultProject } : {}, [node(r.key + 'k', {}, [node(r.key + 'kg', {}, [node(r.key + 'kgg')])])])))]
   const status = { [TREE.main]: STATUS.waiting() }
   for (const r of RAIL_ROWS) {

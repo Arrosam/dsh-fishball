@@ -41,7 +41,7 @@ export const TREE = Object.freeze({
     state: 'data-fishball-session-state', level: 'data-fishball-session-level', signal: 'data-fishball-session-signal',
     unread: 'data-fishball-session-unread', lane: 'data-fishball-session-lane', twistie: 'data-fishball-twistie',
     time: 'data-fishball-session-time', waiting: 'data-fishball-session-waiting', held: 'data-fishball-session-held',
-    heldRunning: 'data-fishball-held-running', heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside',
+    heldLight: 'data-fishball-held-light', heldRunning: 'data-fishball-held-running', heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside',
     lines: 'data-fishball-tree-lines', line: 'data-fishball-tree-line', hook: 'data-fishball-tree-hook', step: 'data-fishball-tree-step',
     icon: 'data-fishball-session-icon', preset: 'data-fishball-preset', tile: 'data-fishball-drawn-tile', badge: 'data-fishball-session-badge',
     nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
@@ -100,6 +100,13 @@ export const FACT_WORDS = Object.freeze({
   en: Object.freeze({ running: 'Replying', failed: 'Reply failed', answer: 'Needs an answer', unread: 'Unread' }),
   zh: Object.freeze({ running: '回复中', failed: '回复失败', answer: '待答复', unread: '未读' }),
 })
+/** The sentence naming the child Projects in one state, by how many there are: up to `listed` names, then how many more. */
+const CHILD_NAMES = Object.freeze({ listed: 3 })
+const CHILD_SENTENCE = Object.freeze({
+  en: (names, word) => (names.length === 1 ? 'Child Project ' + names[0]
+    : 'Child Projects ' + names.slice(0, CHILD_NAMES.listed).join(', ') + (names.length > CHILD_NAMES.listed ? ' and ' + (names.length - CHILD_NAMES.listed) + ' more' : '')) + ': ' + word,
+  zh: (names, word) => '子项目' + names.slice(0, CHILD_NAMES.listed).map((name) => '「' + name + '」').join('、') + (names.length > CHILD_NAMES.listed ? '等 ' + names.length + ' 个' : '') + '：' + word,
+})
 /** The sentences a folded parent's name already had for its hidden sessions. */
 const HELD_WORDS = Object.freeze({
   en: Object.freeze({ count: (n) => n + ' to check in folded Projects', running: 'A session is running in folded Projects' }),
@@ -107,10 +114,12 @@ const HELD_WORDS = Object.freeze({
 })
 /**
  * A row's accessible name (and its tooltip): the full path, the state word if any, every true fact of its own session
- * in priority order, then a folded parent's hidden-session sentences, joined by ' · '.
+ * in priority order, then one sentence per state it repeats for child Projects (`kids` {fact: [names]}, status lights
+ * R16), then a folded parent's hidden-session sentences, joined by ' · '.
  */
-export const rowLabel = (path, { state, facts = [], held = {} } = {}, lang = 'en') => [
+export const rowLabel = (path, { state, facts = [], kids = {}, held = {} } = {}, lang = 'en') => [
   path, state, ...FACTS.filter((f) => facts.includes(f)).map((f) => FACT_WORDS[lang][f]),
+  ...FACTS.filter((f) => kids[f]?.length).map((f) => CHILD_SENTENCE[lang](kids[f], FACT_WORDS[lang][f])),
   held.count ? HELD_WORDS[lang].count(held.count) : null, held.running ? HELD_WORDS[lang].running : null,
 ].filter(Boolean).join(' · ')
 
@@ -380,7 +389,9 @@ function prepareTree(args, spec, createReact) {
       held: held ? {
         running: Boolean(held.querySelector('[' + H.heldRunning + ']')), count: count ? count.textContent.trim() : null, state: attr(count, 'data-state'),
         beforeTime: time ? Boolean(held.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING) : null,
+        markup: held.outerHTML,
       } : null,
+      heldLights: own(row, '[' + H.heldLight + ']').map((el) => ({ light: attr(el, H.heldLight), dot: attr(el.querySelector('[data-state]'), 'data-state'), svg: Boolean(el.querySelector('svg')) })),
       badge: attr(badge, H.badge), badges: own(row, '[' + H.badge + ']').length,
       seatBadge: attr(row.hasAttribute(H.seatBadge) ? row : one(row, '[' + H.seatBadge + ']'), H.seatBadge),
       badgeInSeat: badge && iconSeat ? iconSeat.parentElement.contains(badge) : null,
@@ -465,6 +476,10 @@ function prepareTree(args, spec, createReact) {
         const parts = lines ? [...lines.querySelectorAll('[' + H.line + '],[' + H.hook + ']')] : []
         return [key, {
           row: rect(row), lane: rect(one(row, '[' + H.lane + ']')), twistie: rect(one(row, '[' + H.twistie + ']')), icon: rect(one(row, '[' + H.icon + ']')),
+          name: rect(one(row, '.' + H.name)), time: rect(one(row, '[' + H.time + ']')), held: rect(one(row, '[' + H.held + ']')), heldRun: rect(one(row, '[' + H.heldRunning + ']')), heldCount: rect(one(row, '[' + H.heldCount + ']')),
+          heldLights: own(row, '[' + H.heldLight + ']').map(rect),
+          /** Seen text outside the name: the time, a count, a state word. */
+          words: readableTexts(row).filter(({ el }) => !el.closest('.' + H.name) && shown(el) && !unseen(el)).map(({ text, el }) => ({ text, rect: rect(el) })),
           lines: lines ? { hidden: attr(lines, 'aria-hidden'), parts: parts.map((p) => ({ kind: p.hasAttribute(H.hook) ? 'hook' : 'line', rect: rect(p), colors: lineColors(p) })) } : null,
         }]
       }))
@@ -507,12 +522,22 @@ function prepareTree(args, spec, createReact) {
       const s = getComputedStyle(dot)
       return { color: s.color, stroke: s.getPropertyValue('--dsh-state-dot-stroke').trim() }
     },
-    /** Show only the lane's mark of a row (null: all again) and answer the lane's box, for a picture of the mark. */
-    isolate(key) {
+    /** The tree's inline size (its container queries' width) in CSS px. */
+    setTreeWidth(px) {
+      const ul = tree()
+      // What the container queries measure, read as they read it.
+      const inner = () => { const probe = document.createElement('li'); Object.assign(probe.style, { position: 'absolute', width: '100cqi' }); ul.appendChild(probe); const w = probe.getBoundingClientRect().width; probe.remove(); return w }
+      Object.assign(ul.style, { boxSizing: 'content-box', alignSelf: 'flex-start', minWidth: '0', width: px + 'px' })
+      ul.style.width = 2 * px - inner() + 'px'
+      return inner()
+    },
+    /** Show only one mark of a row (null: all again), its lane's or the one it repeats for `light`, and answer its box. */
+    isolate(key, light) {
       for (const el of document.querySelectorAll('[data-fbtest-isolated]')) { el.style.visibility = ''; el.removeAttribute('data-fbtest-isolated') }
       if (key === null) return null
       const row = rowOf(key)
-      const lane = one(row, '[' + H.lane + ']')
+      const lane = one(row, light ? '[' + H.heldLight + '="' + light + '"]' : '[' + H.lane + ']')
+      if (!lane) return null
       const set = (el, value) => { el.style.visibility = value; el.setAttribute('data-fbtest-isolated', '') }
       set(row, 'hidden')
       for (const el of row.querySelectorAll('*')) if (el.style.visibility !== '' || getComputedStyle(el).visibility === 'visible') set(el, 'hidden')
@@ -648,9 +673,10 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async projections(map) { await call('setProjections', map); await handle.tick() },
     refreshes: () => call('refreshes'),
     topics: () => call('topics'),
-    /** A picture of a row's lane mark alone, read back as MARK_PROBE answers it. */
-    async mark(key) {
-      const lane = await call('isolate', key)
+    /** A picture of a row's lane mark alone, or of the one it repeats for `light`, read back as MARK_PROBE answers it. */
+    async mark(key, light) {
+      const lane = await call('isolate', key, light)
+      if (lane === null) return null
       try {
         const clip = { x: lane.x - MARK.marginPx, y: lane.y - MARK.marginPx, width: lane.w + 2 * MARK.marginPx, height: lane.h + 2 * MARK.marginPx, scale: MARK.scale }
         const { data } = await live.send('Page.captureScreenshot', { format: 'png', clip })
