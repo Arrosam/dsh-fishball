@@ -416,7 +416,7 @@ window.__ModuleLoader__.load({
         // PS1 Project header, icons, lifecycle and Home archived list.
         projectSession: 'Project session', openProjectSession: 'Open Project session', openProjectSessionOf: 'Open Project session: {name}',
         changeProjectIcon: 'Change Project icon (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
-        enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started. Retry start, then open it.',
+        enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started{reason}. Retry start, then open it.', startReason: ' (reason: {code})',
         enterUnavailable: 'Not done: {name} has no Project session to open.',
         'projectIcon.folder': 'Folder', 'projectIcon.flag': 'Flag', 'projectIcon.rocket': 'Rocket', 'projectIcon.book': 'Book', 'projectIcon.wrench': 'Wrench', 'projectIcon.flask': 'Flask', 'projectIcon.drawn': 'Self-drawn',
         projectStartError: 'Reason: {code}.',
@@ -516,7 +516,7 @@ window.__ModuleLoader__.load({
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
         projectSession: '项目会话', openProjectSession: '打开项目会话', openProjectSessionOf: '打开项目会话：{name}',
         changeProjectIcon: '更改项目图标（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
-        enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动，请重试启动后再进入。',
+        enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动{reason}，请重试启动后再进入。', startReason: '（原因：{code}）',
         enterUnavailable: '未完成：{name} 没有可打开的项目会话。',
         'projectIcon.folder': '文件夹', 'projectIcon.flag': '旗帜', 'projectIcon.rocket': '火箭', 'projectIcon.book': '书本', 'projectIcon.wrench': '扳手', 'projectIcon.flask': '烧瓶', 'projectIcon.drawn': '自绘',
         projectStartError: '原因：{code}。',

@@ -448,7 +448,7 @@ window.__ModuleLoader__.load({
          */
         const entryRefusal = {
           [BOARD.projectState.starting]: (project) => ({ text: t('enterStarting', { name: project.name }) }),
-          [BOARD.projectState.startFailed]: (project) => ({ text: t('enterStartFailed', { name: project.name }), error: true, ...retryStartOutcome(entry, project.id) }),
+          [BOARD.projectState.startFailed]: (project) => ({ text: t('enterStartFailed', { name: project.name, reason: project.startError ? t('startReason', { code: project.startError }) : '' }), error: true, ...retryStartOutcome(entry, project.id) }),
         }
         /**
          * A top tile's press: an archived Project opens its read-only board place; Default is main's own root, where
