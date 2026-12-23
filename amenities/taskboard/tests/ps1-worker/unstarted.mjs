@@ -90,3 +90,15 @@ export async function readsFire(w, manager, armId) {
   assert.doesNotMatch(got[0].text, /taskboard_watch_own/, got[0].text)
 }
 
+/** The deletion of Project id held at core's archive, to be refused there. */
+export async function heldDeletion(w, id) {
+  const gate = Promise.withResolvers()
+  const entered = Promise.withResolvers()
+  const member = w.core.instance.projectSessions
+  const { archive } = member
+  member.archive = async () => { entered.resolve(); await gate.promise; return { ok: false, code: 'fbtest-archive-refused' } }
+  const preview = accepted(await w.ownerPost(ROUTE.remove, { id }), 'preview')
+  const deleting = w.ownerPost(ROUTE.remove, { id, confirm_token: preview.preview.confirm_token })
+  await entered.promise
+  return { deleting, fail: async () => { gate.resolve(); const out = await deleting; member.archive = archive; await w.settle(12); return out } }
+}

@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts, projectRecord } from './tb2a/world.mjs'
-import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, unstarted } from './ps1-worker/unstarted.mjs'
+import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, heldDeletion, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, unstarted } from './ps1-worker/unstarted.mjs'
 import { P, T1, TARGET, W1, accepted, clone, fixture, json, next, until, world } from './ps1-worker/world.mjs'
 
 const A = W1.action
@@ -193,23 +193,10 @@ for (const read of [false, true]) {
 
 // --------------------------------------------------------------------------------- S10: while it is being deleted
 
-/** The deletion of Project id held at core's archive, to be refused there. */
-async function heldDeletion(t, w, id) {
-  const gate = Promise.withResolvers()
-  const entered = Promise.withResolvers()
-  const member = w.core.instance.projectSessions
-  const { archive } = member
-  member.archive = async () => { entered.resolve(); await gate.promise; return { ok: false, code: 'fbtest-archive-refused' } }
-  const preview = accepted(await w.ownerPost(ROUTE.remove, { id }), 'preview')
-  const deleting = w.ownerPost(ROUTE.remove, { id, confirm_token: preview.preview.confirm_token })
-  await entered.promise
-  return { deleting, fail: async () => { gate.resolve(); const out = await deleting; member.archive = archive; await w.settle(12); return out } }
-}
-
 test('S10a a first turn that completes while its Project\'s deletion is running, which then fails: the Project counts as started, a later error is no failed start', async (t) => {
   const w = await led(t)
   const id = await created(w, { admitted: true })
-  const held = await heldDeletion(t, w, id)
+  const held = await heldDeletion(w, id)
   await w.projectTurn(id)
   await w.settle(12)
   assert.equal((await held.fail()).ok, false, 'precondition: the deletion failed')
@@ -223,7 +210,7 @@ test('S10a a first turn that completes while its Project\'s deletion is running,
 test('S10b a first turn that ends with an error then: start-failed afterwards, with its code, told once', async (t) => {
   const w = await led(t)
   const id = await created(w, { admitted: true })
-  const held = await heldDeletion(t, w, id)
+  const held = await heldDeletion(w, id)
   await failFirst(w, id)
   assert.equal((await held.fail()).ok, false)
   await stir(w)
@@ -235,7 +222,7 @@ test('S10c the rest of the write such a turn end makes is not lost: what another
   const w = await led(t)
   const id = await created(w, { admitted: true })
   const { id: request, question } = await w.ask(T1.own)
-  const held = await heldDeletion(t, w, id)
+  const held = await heldDeletion(w, id)
   await w.projectTurn(id)
   await w.taskTurn(T1.own2)
   const read = (await w.projectTurn(P.own)).filter((r) => r.text.includes(question))
@@ -285,7 +272,7 @@ for (const [label, payload, cut, words] of ENDS) for (const own of [true, false]
 test('F2b after Fishball restarted, the follow-up that recovers a task session says at each idle work session that a turn running then was interrupted and did not finish; not at a running one, nor in the follow-ups of its later turns', async (t) => {
   const first = await led(t)
   await first.worker(T1.own, WORKER, 'idle')
-  await first.taskTurn(T1.own)
+  // The first reminder is the one the restart cuts, so that two of the three are left.
   const [record] = first.deliverable(first.io.task, (r) => r.delivery.taskId === T1.own && r.wake)
   record.handed = 'admitted'
   await first.io.view().settle(record, 'admitted')

@@ -62,13 +62,13 @@ export async function until(check, label, timeoutMs = 4000) {
 /**
  * One booted board. taskSessions is the row's setting (off here: the default, on since the owner's 2026-12-22 decision, is
  * ps1-worker-default-on's), config the whole row config when a case gives one; member(instance) may drop or
- * replace members before the instance is published.
+ * replace members before the instance is published; workers are the sessions its DSH has from the start ([id, state]).
  */
-export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance } = {}) {
-  const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(), stopPlan: new Map(), order: [], stopActivity: [], epoch: TARGET.endpointEpoch, seq: 100, turns: new Map() }
+export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance, workers = [] } = {}) {
+  const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(workers), connected: true, stopPlan: new Map(), order: [], stopActivity: [], epoch: TARGET.endpointEpoch, seq: 100, turns: new Map() }
   const subscribe = (set) => (fn) => { set.add(fn); return () => set.delete(fn) }
   const summary = ([sessionId, state]) => ({ sessionId, title: 'fbtest worker', workspaceId: null, running: state === 'running', runningSubagents: 0, pendingInteraction: state === 'waiting' })
-  const targets = () => ({ version: 1, targets: [{ ...TARGET, endpointEpoch: io.epoch, kind: 'remote', state: 'connected', runningSessions: [...io.workers].filter(([, s]) => s !== 'idle').map(([sessionId, state]) => ({ sessionId, title: 'fbtest worker', state })) }] })
+  const targets = () => ({ version: 1, targets: [{ ...TARGET, endpointEpoch: io.epoch, kind: 'remote', state: io.connected ? 'connected' : 'failed', runningSessions: [...io.workers].filter(([, s]) => s !== 'idle').map(([sessionId, state]) => ({ sessionId, title: 'fbtest worker', state })) }] })
   function extend(instance, state) {
     const port = () => state.registeredPorts.at(-1)
     const view = () => state.queueCalls.setSource.at(-1)
@@ -137,6 +137,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
         supports: (op) => (operations ?? []).includes(op) && target?.targetId === TARGET.targetId,
         async call(op, payload) {
           state.bridgeCalls.push({ method: op, payload: clone(payload), context: clone(target) })
+          if (!io.connected) throw Object.assign(new Error('fbtest target is away'), { code: 'fbtest-disconnected' })
           if (op === 'sessions_list') return { ok: true, sessions: [...io.workers].map(summary) }
           if (op !== 'session_stop') return { ok: true }
           io.order.push(['session_stop', payload?.sessionId])
@@ -259,6 +260,8 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     /** Core goes away and comes back over the same board: the row attaches again. */
     async leave() { base.provide(undefined); infos.clear(); taskInfos.clear(); await settle() },
     async comeBack() { base.provide(base.instance); await settle(12) },
+    /** The connection to that DSH is lost or back. */
+    async connect(connected) { io.connected = connected; await w.observe() },
     /** The same DSH at another address: a new endpoint epoch. */
     async repoint(epoch) { io.epoch = epoch; await w.observe() },
     /** One owner route of the page. */
