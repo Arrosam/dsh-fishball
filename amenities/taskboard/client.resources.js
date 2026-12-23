@@ -272,6 +272,8 @@ window.__ModuleLoader__.load({
         quoteBoxPx: 20,
         /** What a click on a card's plain parts leaves to the control it landed on, or to an open confirmation (it never quotes then). */
         interactive: 'button,a,input,textarea,select,summary,label,[data-fishball-confirm]',
+        /** What an opened Drop or Reopen puts the focus on: Reopen's line, Drop's button. */
+        confirmFocus: 'input,button',
         styleId: 'fishball-taskboard-style',
         /** Log lines of the board's own failures (never shown to the owner). */
         log: Object.freeze({ entryOpen: 'fishball-taskboard: open on entry failed' }),

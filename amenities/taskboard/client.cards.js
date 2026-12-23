@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
     function part({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
       vocabText, statusText, plural, reducedMotion, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
-      codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
+      codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, pageFocused, marked,
       FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
       WatchCard, watchViewOf,
     }) {
@@ -179,7 +179,7 @@ window.__ModuleLoader__.load({
         const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
         return h('div', { className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.reopen.name },
           h('input', {
-            type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text, autoFocus: true,
+            type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text,
             placeholder: view.t('reopenPlaceholder'), 'aria-label': view.t('reopenPlaceholder'), disabled: view.busy,
             onChange: (event) => setText(event.target.value), onKeyDown,
           }),
@@ -355,7 +355,8 @@ window.__ModuleLoader__.load({
 
       /**
        * Delete project here: `ask` reads the server's preview, whose dialog confirms with its token. An answer asked
-       * for at one place is dropped once the owner moved on (even back), so a slow preview never opens at another folder.
+       * for at one place is dropped once the owner moved on (even back) or is outside the page, so a slow preview never opens
+       * at another folder nor under what they do next: they press Delete again.
        */
       function useProjectDelete({ t, write, forest, places, titleId }) {
         const [preview, setPreview] = React.useState(undefined)
@@ -363,7 +364,7 @@ window.__ModuleLoader__.load({
           const asked = places.moves.current
           const { status, body } = await request(BOARD.route.projectDelete, { id: places.here })
           if (places.moves.current !== asked) return
-          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setPreview(body.preview) } else write.say(() => outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
+          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); if (pageFocused()) setPreview(body.preview) } else write.say(() => outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
         }
         const confirm = async () => {
           const shown = preview

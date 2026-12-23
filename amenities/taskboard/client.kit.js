@@ -311,24 +311,54 @@ window.__ModuleLoader__.load({
         h('span', { className: S.grow }, h('strong', null, name), h('span', { className: S.tally }, line)),
         h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon }))))
 
+      /** Whether the page has the keyboard: not while the owner is in another window, or in the main DSH whose frame this page is. */
+      const pageFocused = () => document.hasFocus?.() !== false
+      /** Whether the focus has no place of its own: on nothing, on the board's heading (its fallback) or on a control `going` (a selector) names. */
+      const focusLost = (going) => {
+        const focused = document.activeElement
+        return !focused || focused === document.body || focused.classList?.contains(S.heading) === true || Boolean(going && focused.closest?.(going))
+      }
+      let callOffMove = () => {}
       /**
-       * Whether the page has the keyboard. Not while it is a frame of the main DSH whose owner is typing outside it: a focus
-       * call here that no press here asked for would take the keyboard from there.
+       * The board's one way to move the focus after a write, a live frame or a move between places: a lost focus (focusLost) goes to
+       * what `target` answers, now or once the owner is back in the page. It never takes the keyboard from where they are meanwhile,
+       * and where they come back to stands, so `going` (the controls that may lose the focus) counts only now. A newer move replaces
+       * one that still waits.
        */
-      const pageFocused = (doc) => doc?.hasFocus?.() !== false
+      const moveFocus = (target, going) => {
+        callOffMove()
+        const losing = pageFocused() ? going : undefined
+        let timer
+        const attempt = () => {
+          if (!pageFocused()) document.defaultView.addEventListener('focus', later, { once: true })
+          else if (focusLost(losing)) target()?.focus?.({ preventScroll: true })
+        }
+        // The press that brings the owner back puts the focus where it landed only after this event.
+        const later = () => { timer = setTimeout(attempt) }
+        callOffMove = () => { clearTimeout(timer); document.defaultView?.removeEventListener('focus', later) }
+        attempt()
+      }
+      /** `going` of a move the owner made: whatever has the focus gives it up. */
+      const ANY_CONTROL = '*'
       /**
-       * Shared modal dialog shell: showModal where offered, focus its first action, and return focus to the
-       * trigger on unmount when that trigger is still on the page (a completed delete may have removed it).
+       * Shared modal dialog shell: showModal where offered, focus its first action, and on unmount return a lost focus to the
+       * trigger, or to the screen's heading when the trigger is gone or still disabled by a running write.
        */
       function useDialogFocus(ref) {
         const previousFocus = React.useRef(null)
         React.useLayoutEffect(() => {
           const dialog = ref.current
-          previousFocus.current = dialog?.ownerDocument?.activeElement ?? null
+          const root = dialog?.closest(marked(HOOK.root))
+          previousFocus.current = document.activeElement
           // Modal where the browser offers it (focus stays inside, the board stays put underneath).
           if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
           dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
-          return () => { const previous = previousFocus.current; if (previous?.isConnected && pageFocused(previous.ownerDocument)) previous.focus?.({ preventScroll: true }) }
+          return () => {
+            const previous = previousFocus.current
+            // Once React is done: until then the open modal keeps the rest of the page from taking focus, and the trigger may still
+            // be disabled by the write that just ended.
+            queueMicrotask(() => moveFocus(() => (previous?.isConnected && previous !== document.body && !previous.disabled ? previous : root?.querySelector('.' + S.heading))))
+          }
         }, [ref])
       }
 
@@ -442,7 +472,7 @@ window.__ModuleLoader__.load({
         projectIconKey, projectIconLabel, seatAttrs, ProjectSeat,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
-        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, useDialogFocus, marked, attr, Root,
+        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, moveFocus, ANY_CONTROL, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,
       }
     }
