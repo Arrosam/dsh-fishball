@@ -443,7 +443,7 @@ function areData(text, spans, { programs, simple }) {
     const word = holding(words, span)
     const index = words.indexOf(word)
     if (index < main) return index >= 0
-    if (place.url && /:\/\//.test(word.text)) return text[span.end] === '@' || /\?|hooks\.slack\.com\/services\/$/i.test(text.slice(word.start, span.start))
+    if (place.url && /:\/\//.test(word.text)) return text[span.end] === '@' || (place === ASSESS.places.curl ? /\?|hooks\.slack\.com\/services\/$/i : /\?/).test(text.slice(word.start, span.start))
     const own = place.option?.exec(word.text)?.[0]
     const before = words[index - 1].text
     const taken = own !== undefined && own.length < word.text.length ? own : place.option?.exec(before)?.[0].length === before.length ? before : undefined
