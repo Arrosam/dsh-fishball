@@ -521,7 +521,7 @@ window.__ModuleLoader__.load({
         'leadFailure.turn': 'The task session’s last turn ended with an error{code}. Message it in the task’s view to retry; if it fails again, check the task session model in Settings.',
         sessionsOf: 'Sessions attached to {title}', untitledSession: 'Untitled session',
         'session.running': 'running', 'session.waiting': 'waiting for you', 'session.idle': 'idle', 'session.unknown': 'unknown', unassigned: 'Unassigned sessions',
-        'wake.due': 'Wakes Fishball', 'wake.next': 'Next check {time}', 'wake.waiting': 'Waiting for the next opportunity',
+        'wake.due': 'Wakes Fishball', 'wake.next': 'Next check {time}', 'wake.waiting': 'Waiting for the next opportunity', 'wake.answer': 'Waiting for your answer',
         'wake.unknown': 'State unknown', 'wake.waiting-for-owner': 'Waiting for you', 'wake.paused': 'Paused by your Stop',
         // The owner's Drop, Approve and Reopen.
         cancel: 'Cancel',
@@ -621,7 +621,7 @@ window.__ModuleLoader__.load({
         'leadFailure.turn': '任务会话的上一轮以错误结束{code}。在任务视图里给它发消息即可重试；如果仍然失败，请检查设置里的任务会话模型。',
         sessionsOf: '{title} 的关联会话', untitledSession: '无标题会话',
         'session.running': '运行中', 'session.waiting': '等待你处理', 'session.idle': '空闲', 'session.unknown': '未知', unassigned: '未分配的会话',
-        'wake.due': '唤醒 Fishball', 'wake.next': '下次检查 {time}', 'wake.waiting': '等待下一次时机',
+        'wake.due': '唤醒 Fishball', 'wake.next': '下次检查 {time}', 'wake.waiting': '等待下一次时机', 'wake.answer': '等待你回答',
         'wake.unknown': '状态未知', 'wake.waiting-for-owner': '等待你处理', 'wake.paused': '已因你的停止而暂停',
         cancel: '取消',
         dropTask: '放弃任务', dropConfirm: '放弃此任务？它的会话会被停止并交还给你。任务记录会保留。', confirmDrop: '放弃',
