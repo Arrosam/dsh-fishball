@@ -39,9 +39,9 @@ export function createTaskWakes({ port, recipients, grants }) {
   function current({ source, payloadRef: { taskId, projectId } }, target) {
     const held = port()
     if (held.taskProjectId(taskId) !== projectId || !grantsOf(source, taskId).some((grant) => grant.projectId === projectId)) return false
-    const sessionId = held.taskSessionIdFor(taskId)
-    if (sessionId === null ? target.kind === 'task' : target.sessionId !== sessionId) return false
-    return held.taskHeld(taskId) === false ? true : undefined
+    const { taskSessionId, stopped } = held.taskStanding(taskId)
+    if (taskSessionId === null ? target.kind === 'task' : target.sessionId !== taskSessionId) return false
+    return stopped !== true && held.taskHeld(taskId) === false ? true : undefined
   }
   return Object.freeze({
     /** `caller`, `member`, `assertLive`: notices.js callerOf; `closed()`: whether core closed. Every check reads one board state. */
