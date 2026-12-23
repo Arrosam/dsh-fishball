@@ -62,14 +62,14 @@ window.__ModuleLoader__.load({
       const PF = V.project
       /**
        * PS1-WORKER (owner, 2026-12-20: 「这里要显示 Project 名和头像，不要显示 ID … 其他非当前浏览的 Project 发来的请求，要可以按一下这个
-       * 头像+名称的按钮跳转到对应会话」): the Project a Project-issued card names, read from the frame's `projects` entry:
-       * `{id, name, icon, sessionId, here, openable}`, or null for a card a task or main issued. `name`/`icon` are null while
+       * 头像+名称的按钮跳转到对应会话」): the Project a card names that a Project's session or one of its tasks' issued, read from the frame's `projects` entry:
+       * `{id, name, icon, sessionId, here, openable}`, or null for a card main issued. A Default task's names Default, which has no session of its own to open. `name`/`icon` are null while
        * the frame does not name them (the card then shows a generic label, never the id). `here`: the viewing conversation
        * is that very Project's. `openable`: not here, and its bound session is active and not archived, so the chip may ask
        * the page to open it (the page validates the session again before showing it).
        */
       function issuerProjectOf(frame, card, scope) {
-        if (typeof card?.taskId === 'string' || !isText(card?.projectId)) return null
+        if (!isText(card?.projectId)) return null
         const projects = isRecord(frame) && Array.isArray(frame[F.projects]) ? frame[F.projects] : NO_LIST
         const record = projects.find((project) => isRecord(project) && project[FIELD.id] === card.projectId)
         const sessionId = isText(record?.[FIELD.projectSessionId]) ? record[FIELD.projectSessionId] : null

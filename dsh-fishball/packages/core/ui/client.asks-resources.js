@@ -291,7 +291,7 @@ window.__ModuleLoader__.load({
         approves: 'Approves the high-risk action',
         ...queueCopy,
         review: 'Task review',
-        task: (taskId) => 'Task ' + taskId,
+        task: 'Task',
         // PS1-WORKER (owner, 2026-12-20): a Project is named by its name, never its id; `projectUnnamed` only while the
         // frame has not named it yet. `openProject` is the accessible name of the chip that opens its Project session.
         projectUnnamed: 'Project',
@@ -312,7 +312,7 @@ window.__ModuleLoader__.load({
         approves: '选择此项即批准该高风险操作',
         ...queueCopy,
         review: '任务复核',
-        task: (taskId) => '任务 ' + taskId,
+        task: '任务',
         projectUnnamed: '项目',
         openProject: (name) => '打开项目「' + name + '」的会话',
         posting: '正在发送回答…',

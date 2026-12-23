@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * PS1-WORKER (owner, 2026-12-20): a Project-issued card names its Project by its live name and icon, never its id.
+       * PS1-WORKER (owner, 2026-12-20): a card of a Project's session or of one of its tasks names its Project by its live name and icon, never its id.
        * From another conversation than that Project's own (main, or a parent Project) the chip is a button that asks the
        * page to open that Project's session (`projects`, the deck's projectPort); in the Project's own conversation, or
        * while its session cannot be opened, it is the plain chip.
@@ -85,10 +85,10 @@ window.__ModuleLoader__.load({
         const approval = entry.kind === ASKS_UI.kinds.approval
         const askedAt = card?.askedAt
         const chips = [
-          // A task's card names its task (C03): the one deck draws every issuer's cards, so the owner can tell whose it is.
-          ...(card?.taskId ? [h('span', { key: 'task', className: C.chip, [HOOK.task]: card.taskId }, copy.task(card.taskId))] : []),
-          // A Project-issued card (no taskId) names its Project; main-issued cards carry neither issuer chip.
+          // Whose card it is: its Project (the owner, 2026-12-20/21 and 12-23: a task's card too, by icon and name, never an id),
+          // then that one of its tasks asks. Main's own cards carry neither.
           ...(entry.project ? [h(ProjectChip, { key: 'project', project: entry.project, copy, projects })] : []),
+          ...(card?.taskId ? [h('span', { key: 'task', className: C.chip, [HOOK.task]: card.taskId }, copy.task)] : []),
           ...(approval ? [h('span', { key: 'risk', className: C.chip + ' ' + C.shield }, h(Shield), copy.highRisk)] : []),
           ...(entry.kind === ASKS_UI.kinds.review ? [h('span', { key: 'review', className: C.chip }, copy.review)] : []),
         ]
