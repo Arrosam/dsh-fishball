@@ -20,6 +20,8 @@
  * The owner (2026-12-23): a session that waits on DSH's own request is not replying, though DSH says it runs
  * (SSL-WAIT-*; the combinations and priorities with a native request show it as shownOf says).
  *
+ * Whatever its status, a shown Project with a session has its stored facts read once (R18, SSL-COLD-DT-02 / ST-02).
+ *
  * The code review's changes (2026-12-23): the name and tooltip also say the time the row shows (SSL-TIME-*),
  * with every Project name isolated and child names quoted (SSL-BIDI-*; support/tree-page.mjs rowLabel builds them all).
  *
@@ -350,6 +352,60 @@ caseTest('SSL-COLD-ST-01', 'what the reads find', 'cold sessions light up from t
   await assertRows(p, { par: [], kid: ['failed'] }, 'unfolded', { paths: { kid: 'Project par/Project kid' } })
   const seen = await p.refreshes()
   for (const k of ['par', 'kid', 'hot', 'err', 'mig']) assert.equal(seen.filter((id) => id === sid(k)).length, 1, k + ' was asked once')
+  await noErrors(p)
+})
+
+const { active: ACTIVE, starting: STARTING, failed: START_FAILED } = TREE.projectStatus
+/**
+ * Each kind of Project below a folded parent -> whether the page reads its session's stored facts (R18), with what that
+ * read finds. DSH's session list brings each session's saved values; LISTED says which rows it already has some for.
+ */
+const READ_ROWS = Object.freeze([
+  ['active', { projectSessionStatus: ACTIVE }, true], ['starting', { projectSessionStatus: STARTING }, true], ['startfailed', { projectSessionStatus: START_FAILED }, true],
+  ['enderror', { projectSessionStatus: START_FAILED }, true, { state: TREE.load.error }], ['endmigration', { projectSessionStatus: START_FAILED }, true, { state: TREE.load.migration }],
+  ['carried', { projectSessionStatus: START_FAILED }, false],
+  ['unknown', { projectSessionStatus: 'stopped' }, false], ['nostatus', { projectSessionStatus: null }, false], ['archived', { archived: true }, false],
+  ['archivedfailed', { archived: true, projectSessionStatus: START_FAILED }, false], ['belowarchived', { projectSessionStatus: START_FAILED }, false, undefined, 'archivedabove'],
+])
+/** Saved values without fishballReplyFailed (saved before that projection existed), and with both; the other rows have no entry. */
+const LISTED = Object.freeze({ active: { values: { [AT]: 5 } }, starting: { values: { [AT]: 5 } }, startfailed: { values: { [AT]: 5 } }, carried: { values: { [AT]: 5, [FAILED]: true } } })
+caseTest('SSL-COLD-DT-02', 'which Projects are read', 'every shown Project whose session\u2019s saved values in DSH\u2019s list lack fishballReplyFailed (an idle entry without the key, or no entry) is read exactly once, whatever its status (active, starting, start-failed), hidden below a folded parent too; one whose saved values already have it is not read and shows it; not read either: one of another status or none, archived, or inside an archived subtree, or without a session id; no later list, status, cards or board change and no remount asks again, whether the read ended ready, in an error or needing a migration', async (c) => {
+  const under = Object.groupBy(READ_ROWS, ([, , , , above]) => above ?? 'par')
+  const nodes = (rows) => rows.map(([k, fields]) => node(k, fields))
+  const ps = forest([node('par', {}, [...nodes(under.par), node('nosession', { projectSessionId: null }), node('blank', { projectSessionId: '  ', projectSessionStatus: START_FAILED }), node('archivedabove', { archived: true }, nodes(under.archivedabove))]), node('top', { projectSessionStatus: START_FAILED })])
+  const p = await page(c, ps, { projections: Object.fromEntries(Object.entries(LISTED).map(([k, entry]) => [sid(k), entry])), stored: Object.fromEntries(READ_ROWS.filter(([, , , found]) => found).map(([k, , , found]) => [sid(k), found])) })
+  if (!p) return
+  const expected = [TREE.main, sid('par'), sid('top'), ...READ_ROWS.filter(([, , read]) => read).map(([k]) => sid(k))].sort()
+  const reads = async () => (await p.refreshes()).sort()
+  assert.equal((await p.row(pid('par'))).expanded, 'false', 'precondition: the parent is folded')
+  assert.deepEqual(await reads(), expected, 'one read each')
+  await assertRows(p, { par: [] }, 'the saved failure', { kids: { par: { carried: ['failed'] } } })
+  await p.status(Object.fromEntries(['startfailed', 'enderror', 'active'].map((k) => [sid(k), STATUS.unread])))
+  await p.running({ [sid('starting')]: true })
+  await p.activity({ [sid('active')]: ago(1) })
+  await p.asks([ownCard('active'), taskCard(pid('startfailed'))])
+  await p.deliver(ps.map((r) => ({ ...r, icon: 'flag' })))
+  await p.toggleSidebar()
+  await p.toggleSidebar()
+  assert.deepEqual(await reads(), expected, 'nothing read again')
+  await noErrors(p)
+})
+
+caseTest('SSL-COLD-ST-02', 'a failure the list does not carry', 'a start-failed Project\u2019s failed reply that only its log knows (its saved values in the list have a time but no fishballReplyFailed, as when it failed before that projection existed) lights its folded parent\u2019s red mark and its parent\u2019s rail icon, and their names, once the one read answers; its own row stays disabled without a light, and its cards are main\u2019s', async (c) => {
+  const ps = forest([node('par', {}, [node('kid', { projectSessionStatus: START_FAILED })])])
+  const p = await page(c, ps, { projections: { [sid('kid')]: { values: { [AT]: 5 } } }, stored: { [sid('kid')]: { values: { [AT]: 5, [FAILED]: true } } } })
+  if (!p) return
+  const kids = { kid: ['failed'] }
+  await assertRows(p, { par: [], [MAIN]: [] }, 'the read answered', { kids: { par: kids } })
+  await p.toggleSidebar()
+  assert.deepEqual(seenIcon(await p.row(pid('par'))), expectedIcon([], rowLabel(pathOf('par'), { kids: kidsOf(kids) }), ['failed']), 'the rail icon')
+  await p.toggleSidebar()
+  await p.asks([taskCard(pid('kid'))])
+  await assertRows(p, { par: [], [MAIN]: ['answer'] }, 'its card', { kids: { par: kids } })
+  await unfold(p, 'par')
+  const kid = await p.row(pid('kid'))
+  assert.deepEqual([kid.ariaDisabled, kid.signal, kid.lane, kid.state], ['true', null, null, START_FAILED], 'its own row')
+  assert.equal((await p.refreshes()).filter((id) => id === sid('kid')).length, 1, 'read once')
   await noErrors(p)
 })
 

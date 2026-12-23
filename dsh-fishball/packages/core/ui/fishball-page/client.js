@@ -4104,13 +4104,15 @@ window.__ModuleLoader__.load({
           // DSH restart), its lights are still true, so the one core named last (asksReader) stands in.
           const cardsMain = asks?.managerSessionId ?? managerId
           const mainId = filled(managerId) ? managerId : cardsMain
-          const openable = recordsOf(forest).filter(record => sessionStateOf(record) === SIDEBAR.status.active)
+          const withSession = recordsOf(forest).filter(record => sessionStateOf(record) !== null)
+          const openable = withSession.filter(record => sessionStateOf(record) === SIDEBAR.status.active)
           const read = { list, statuses, asked: askedSessions(asks?.cards ?? [], cardsMain, projects === null ? null : openable), now, shown }
           const tree = projectTree(forest, read)
           const top = tree.children(TREE.home)
-          const dated = [mainId, ...openable.map(record => record.projectSessionId)].filter(filled)
+          const dated = [mainId, ...withSession.map(record => record.projectSessionId)].filter(filled)
           // A session's time and reply outcome come with DSH's live projection frames once it is in memory;
-          // a cold one is read once (DSH keeps the read and its live frames from then on).
+          // a cold one is read once (DSH keeps the read and its live frames from then on), also one that cannot
+          // be opened: a Project that failed to start still shows its failed reply on its ancestors (childLights).
           React.useEffect(() => {
             for (const sessionId of dated) {
               if (![SIDEBAR.activityKey, SIDEBAR.failedKey].every(key => projectionKnown(list, sessionId, key)) && SIDEBAR.unread.includes(list?.projectionsBySession?.[sessionId]?.state)) {
