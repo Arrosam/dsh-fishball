@@ -758,9 +758,11 @@ function projection(doc, { stateOf, held, stopping }, available) {
 const isContext = ({ class: wakeClass, wake }) => wakeClass === WAKE_CLASS.context || wake === false
 
 /** Only a confirmed admission changes presentation history. A replay cannot move it backwards. */
-function settleFact(doc, record, outcome, at) {
+function settleFact(doc, record, outcome, at, failed = false) {
   const { key, seq, payloadRef, timeMs } = record
-  if (payloadRef?.needsStart !== undefined) return outcome === FACT.admitted ? {} : { doc: startUnread(doc, payloadRef.needsStart, key) }
+  // A fact whose turn ended in an error is dropped for good, read or not (owner, 2026-12-24): like a read one it is not sent again.
+  const over = outcome === FACT.admitted || failed
+  if (payloadRef?.needsStart !== undefined) return over ? {} : { doc: startUnread(doc, payloadRef.needsStart, key) }
   // Only merged legacy records carry a wake bit per cause. New queue records store the
   // derived class; a context such as step approval may still name its task.
   const legacy = doc.legacy?.[key]
@@ -773,11 +775,11 @@ function settleFact(doc, record, outcome, at) {
   }
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
-    if (outcome !== FACT.admitted && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
+    if (!over && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
-    if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, outcome === FACT.admitted)
-    if (outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
+    if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, over)
+    if (!over && outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
     // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
     if (ref.outcome === STATUS.dropped) continue
     const prior = next.wakes[taskId]
@@ -785,7 +787,7 @@ function settleFact(doc, record, outcome, at) {
       const { approval: _approval, ...rest } = prior
       next = { ...next, wakes: { ...next.wakes, [taskId]: rest } }
     }
-    next = outcome === FACT.admitted ? failureRead(next, taskId, key) : failureUnread(next, taskId, key)
+    next = over ? failureRead(next, taskId, key) : failureUnread(next, taskId, key)
     for (const { id } of ref.units ?? [{ id: ref.stepId ?? taskId }]) {
       const current = next.wakes[id]
       if (current?.pendingKey !== key) continue
@@ -975,9 +977,9 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
     isCurrent: (record) => view?.isCurrent(record) ?? false,
     isObsolete: (record) => view?.isObsolete(record) ?? false,
     present: (record, siblings) => view.present(record, now(), siblings),
-    settle: (record, outcome) => store.change((doc) => {
+    settle: (record, outcome, failed) => store.change((doc) => {
       if (closed) throw refusal(CODE.unavailable)
-      return settleFact(doc, record, outcome, now())
+      return settleFact(doc, record, outcome, now(), failed)
     }),
   })
   function refresh(doc) {

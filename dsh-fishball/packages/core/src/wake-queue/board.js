@@ -125,10 +125,10 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => currentView()?.isCurrent(record) === true,
     present: (record, siblings) => currentView()?.present(record, siblings),
-    settle(record, outcome) {
+    settle(record, outcome, _reason, failed) {
       const view = currentView()
       if (!view) throw wakeRefusal(WAKE_REFUSAL.unavailable)
-      return view.settle(record, outcome)
+      return view.settle(record, outcome, failed)
     },
   })
   /**
@@ -152,7 +152,7 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
     // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
     const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
     if (obsolete.length && registration === next && next.isLive()) void withdraw(obsolete).catch(warn)
-    // A fact already handed over may wait in an idle Session's inbox, whatever its lane, because the turn that took it failed first.
+    // A fact already handed over may wait in an idle Session's inbox, behind other input whose turn failed.
     for (const target of queue.targets?.() ?? []) void Promise.resolve(driver.withdrawIdle?.(target, (record) => board(record) && view.isObsolete(record))).catch(warn)
   }
   const service = Object.freeze({
