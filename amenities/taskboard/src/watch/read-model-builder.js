@@ -147,7 +147,7 @@ function legacySummary(task) {
     id: arm.id, ...(arm.hookId === undefined ? {} : { hookId: arm.hookId }), title: arm.title, kind: arm.kind, state: arm.state,
     ...(arm.dueAt === undefined ? {} : { dueAt: arm.dueAt }), ...(arm.firedAt === undefined ? {} : { firedAt: arm.firedAt }),
     ...(arm.armedAt === undefined ? {} : { armedAt: arm.armedAt }), ...(arm.taskId === undefined ? {} : { taskId: arm.taskId }),
-    ...(arm.evidence === undefined ? {} : { evidence: arm.evidence }), ...(arm.retiredAt === undefined ? {} : { retiredAt: arm.retiredAt }),
+    ...(arm.evidence === undefined ? {} : { evidence: arm.evidence }),
   }
   return {
     ...armFields,

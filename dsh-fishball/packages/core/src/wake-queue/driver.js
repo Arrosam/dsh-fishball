@@ -547,7 +547,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       await track(lane, lane.queue.finishRequest(request.messageId))
       if (!stillCurrent(lane, standing, agent)) return
     }
-    const pending = lane.queue.pending().filter(deliverable(standing))
+    // By the lane alone: a record's own rule (`vet`) may say wait or no by now, but what was admitted stays admitted.
+    const pending = lane.queue.pending().filter(deliverable({ ...standing, vet: undefined }))
     if (pending.length > 0) {
       const bySeq = new Map(pending.map((record) => [record.seq, record]))
       for (const event of events) {

@@ -175,9 +175,11 @@ window.__ModuleLoader__.load({
         if (check.state === W.runStates.error) return OUTCOME.error
         return Object.values(OUTCOME).includes(check.outcome) ? check.outcome : OUTCOME.none
       }
+      /** What stands for an old trigger's text on a script watch, which no longer runs; undefined for any other. */
+      const scriptText = (t, watch) => (watch.statusChip === STATUS.retired ? t('watchRetiredSub')
+        : watch.legacy?.hookKind === HOOK_KIND.poll ? t('watchScriptGone') : undefined)
       function lastCheckText(t, watch, clock) {
-        if (watch.statusChip === STATUS.retired) return t('watchRetiredSub')
-        if (watch.model === W.models.legacy) return t('watchLegacyKeep')
+        if (watch.model === W.models.legacy) return scriptText(t, watch) ?? t('watchLegacyKeep')
         if (!watch.lastCheck) return t('watchNoChecksYet')
         const time = Number.isFinite(watch.lastCheck.at) ? (clock(watch.lastCheck.at) ?? t('watchNone')) : t('watchNone')
         return t('watchLastCheck', { time, result: resultLabel(t, effectiveOutcome(watch.lastCheck)) })
@@ -192,8 +194,7 @@ window.__ModuleLoader__.load({
         return lines.length > 0 ? h(React.Fragment, null, lines) : null
       }
       function detailSubtitle(t, watch) {
-        if (watch.statusChip === STATUS.retired) return t('watchRetiredSub')
-        if (watch.model === W.models.legacy) return t('watchLegacySubtitle')
+        if (watch.model === W.models.legacy) return scriptText(t, watch) ?? t('watchLegacySubtitle')
         if (watch.statusChip === STATUS.stopped) {
           if (watch.statusReason === W.reasons.dropped) return t('watchDetail.dropped')
           const reason = reasonLabel(t, watch.statusReason)

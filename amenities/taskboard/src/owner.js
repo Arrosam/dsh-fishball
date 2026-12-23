@@ -39,7 +39,7 @@ const reopenedChange = (task, advanceGeneration = false) => ({
  * The part of a reopen's notice that makes it the owner's instruction, repeated until `task` is handled. A retired script
  * watch is never urged, so its Session or manager is told the words once.
  */
-const reopenInstruction = (task, instruction) => (retiredWatch(task) ? { retiredArmId: retiredWatch(task).id }
+const reopenInstruction = (task, instruction) => (retiredWatch(task) ? { retiredArmId: retiredWatch(task).id, reopened: true }
   : { instruction: true, repeatText: OWNER_TEXT.reopenInstruction(instruction), ownerWords: instruction })
 /** L08: one stable owner-operation identity per task at the version the owner saw, so a replay cannot queue twice. */
 const reopenNoticeId = (taskId, expectedVersion) => [SCHEDULE.notice.reopen + taskId, expectedVersion].join(SCHEDULE.notice.separator)

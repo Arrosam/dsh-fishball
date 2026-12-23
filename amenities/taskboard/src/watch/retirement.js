@@ -26,16 +26,28 @@ export function checkNoRetiredWaiters(doc, task) {
   if (retiredWatch(task) && waitersOn(doc, task.id).length > 0) throw refusal(CODE.scriptWatchRetired, undefined, undefined, { hint: SCRIPT_WATCH.hint })
 }
 
-/** Whether a retirement notice still holds: the card, or the one the named block of `task` waits on, has that retired arm. */
-export function retiredNoticeCurrent(doc, task, { retiredArmId, blockId }) {
-  if (isClosed(task)) return false
-  const cards = blockId === undefined ? [task] : unitsOf(task).filter((unit) => unit.block?.id === blockId)
-    .map((unit) => doc.tasks.find(({ id }) => id === pendingHook(unit)?.taskId))
-  return cards.some((card) => retiredWatch(card)?.id === retiredArmId)
+/** The unit of `task` a notice names by its block, and the card that unit waits on. */
+function waitOf(doc, task, blockId) {
+  const unit = unitsOf(task).find(({ block }) => block?.id === blockId)
+  return { unit, card: doc.tasks.find(({ id }) => id === (unit && pendingHook(unit)?.taskId)) }
 }
 
-const noticeOf = (task, armId, key, text, extra) => ({
-  noticeId: SCRIPT_WATCH.notice(task.id, key), taskIds: [task.id], retiredArmId: armId, ...extra, wake: true, text, ...factAddress(task),
+/** Whether a retirement notice still holds: the card, or the one the named block of `task` waits on, has that retired arm. */
+export function retiredNoticeCurrent(doc, task, { retiredArmId, blockId }) {
+  if (task === undefined || isClosed(task)) return false
+  return retiredWatch(blockId === undefined ? task : waitOf(doc, task, blockId).card)?.id === retiredArmId
+}
+
+/** The notice as it is when read: what waits, and in which Project, may have changed since. */
+export function retiredNoticeText(doc, task, { blockId }) {
+  if (blockId === undefined) return SCRIPT_WATCH.text.card(task, retiredWatch(task), waitersOn(doc, task.id))
+  const { unit, card } = waitOf(doc, task, blockId)
+  return SCRIPT_WATCH.text.waiter(task, unit, card)
+}
+
+const tell = (doc, task, retiredArmId, blockId) => withNotice(doc, {
+  noticeId: SCRIPT_WATCH.notice(task.id, blockId ?? retiredArmId), taskIds: [task.id], retiredArmId, ...(blockId === undefined ? {} : { blockId }),
+  wake: true, text: retiredNoticeText(doc, task, { blockId }), ...factAddress(task),
 })
 
 /** `doc` without script watches (the same object when it has none), its cards marked and whoever is responsible told. */
@@ -57,11 +69,7 @@ export function withoutScriptWatches(doc, at, backup) {
     next = withActivity(next, card.id, ACTIVITY.status, SCRIPT_WATCH.activity(scripts.size, backup), at)
     const arm = retiredWatch(card)
     if (arm === undefined || isClosed(card)) continue
-    const waiters = waitersOn(next, card.id)
-    next = withNotice(next, noticeOf(card, arm.id, arm.id, SCRIPT_WATCH.text.card(card, arm, waiters)))
-    for (const { task, unit } of waiters) {
-      next = withNotice(next, noticeOf(task, arm.id, unit.block.id, SCRIPT_WATCH.text.waiter(task, unit, card), { blockId: unit.block.id }))
-    }
+    next = waitersOn(next, card.id).reduce((told, { task, unit }) => tell(told, task, arm.id, unit.block.id), tell(next, card, arm.id))
   }
   return next
 }
