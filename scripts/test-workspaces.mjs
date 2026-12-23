@@ -3,9 +3,9 @@ import path from 'node:path'
 
 export const ROOT = path.resolve(import.meta.dirname, '..')
 export const MANIFEST = 'package.json'
-const TESTS = 'tests'
+export const TESTS = 'tests'
 const MODULES = 'node_modules'
-const SUITE = '.test.mjs'
+export const SUITE = '.test.mjs'
 const DEPENDENCIES = ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies']
 const HELPERS = new Set(['dsh-test-support', 'fishball-test-helpers', 'dsh-connector-test-helpers', '@dsh-instance/test-helpers'])
 const RELEASE_PATH = /(?:^|\/)integration\/[^/]+$|(?:^|\/)packages\/integration-[^/]+$/

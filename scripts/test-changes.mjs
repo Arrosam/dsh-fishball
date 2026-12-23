@@ -13,7 +13,7 @@ export function git(root, args) {
   catch (error) { throw new Error('git ' + args.join(' ') + ': ' + (error.stderr?.trim() || error.message)) }
 }
 
-function changedFiles(root, base) {
+export function changedFiles(root, base) {
   const ref = base === undefined
     ? git(root, ['merge-base', 'HEAD', 'refs/heads/staging']).trim()
     : git(root, ['rev-parse', '--verify', '--end-of-options', base + '^{commit}']).trim()
@@ -24,7 +24,7 @@ function changedFiles(root, base) {
   return [...new Set(args.flatMap((a) => git(root, a).split('\0')).filter(Boolean))].sort()
 }
 
-function consumers(catalog, pkg) {
+export function consumers(catalog, pkg) {
   const reached = new Set([pkg.name])
   for (let size; reached.size !== size;) {
     size = reached.size
