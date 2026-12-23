@@ -32,7 +32,7 @@ import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
-import { retried, startFailed, tellNeedsStart, unarchived, withStarted } from './project-start.js'
+import { retried, startFailed, tellNeedsStart, tellUnarchived, unarchiving, withStarted } from './project-start.js'
 import { serialQueue } from './store.js'
 import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
@@ -546,10 +546,15 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const pss = projectSessionsCapability()
     const method = unarchive ? 'unarchive' : 'archive'
     if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
+    const changed = (change) => board.write((doc) => {
+      const next = change(doc)
+      return next === doc ? {} : { doc: next }
+    })
     let result
     let failure
     archiving.add(sessionIds)
     try {
+      if (unarchive) await changed((doc) => unarchiving(doc, wereArchived, target.instruction === undefined ? undefined : target.project.id))
       result = unarchive
         ? await pss.unarchive({
           projectId: target.project.id, projectSessionIds: sessionIds,
@@ -562,10 +567,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     publishFrame()
     if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
-    if (unarchive) await board.write((doc) => {
-      const next = unarchived(doc, wereArchived, target.instruction === undefined ? undefined : target.project.id)
-      return next === doc ? {} : { doc: next }
-    })
+    if (unarchive) await changed((doc) => tellUnarchived(doc, wereArchived))
     return { ...result, ok: true, projectId: result.projectId ?? target.project.id, sessions: Array.isArray(result.sessions) ? result.sessions : sessionIds }
   }
 

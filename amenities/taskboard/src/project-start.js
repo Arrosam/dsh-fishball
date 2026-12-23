@@ -129,16 +129,24 @@ export function projectTurnEnded(doc, { projectId, sessionId, outcome, error, er
     const { firstTurn: _done, startTold: _told, goOn: _goOn, ...rest } = project
     return withProject(doc, project, rest.projectSessionStatus === STATUS.startFailed ? started(rest, project.projectHandoff.state) : rest)
   }
-  return error !== true || project.firstTurn === FIRST_TURN.failed ? doc : firstTurnLost(doc, project, errorCode ?? START.firstTurnCode)
+  return error !== true || project.firstTurn === FIRST_TURN.failed ? doc
+    : tellNeedsStart(firstTurnLost(doc, project, errorCode ?? START.firstTurnCode), projectId)
 }
-const firstTurnLost = (doc, project, code) => tellNeedsStart(withProject(doc, project,
-  { ...startFailed(project, project.projectHandoff.state, code), firstTurn: FIRST_TURN.failed }), project.id)
+const firstTurnLost = (doc, project, code) => withProject(doc, project,
+  { ...startFailed(project, project.projectHandoff.state, code), firstTurn: FIRST_TURN.failed })
 
 /**
- * The Projects of `sessionIds` are active again after an archive. Archiving ends a running turn, and nothing runs a first turn
- * again by itself, so one that has not completed its first turn has failed to start: its page offers Retry start and main is
- * told. `instructed`: the Project the owner gave a new instruction, which runs its session.
+ * The archived Projects of `sessionIds` are about to be active again. Archiving ends a running turn, and nothing runs a first
+ * turn again by itself, so one that has not completed its first turn has failed to start: its page offers Retry start.
+ * Recorded before core unarchives, so no stop in between leaves it active for good; main is told afterwards (`tellUnarchived`),
+ * since a notice about an archived Project is withdrawn. `instructed`: the Project whose session the owner's instruction runs; an
+ * earlier unarchive that did not go through may have recorded it as failed already.
  */
-export const unarchived = (doc, sessionIds, instructed) => doc.projects
+export const unarchiving = (doc, sessionIds, instructed) => doc.projects
   .filter((project) => project.id !== instructed && project.firstTurn !== undefined && project.projectSessionStatus === STATUS.active && sessionIds.includes(project.projectSessionId))
-  .reduce((next, project) => firstTurnLost(next, project, START.archivedCode), doc)
+  .reduce((next, project) => firstTurnLost(next, project, START.archivedCode), runsAgain(doc, projectIn(doc, instructed), sessionIds))
+const runsAgain = (doc, project, sessionIds) => (sessionIds.includes(project?.projectSessionId) && project.firstTurn === FIRST_TURN.failed && project.projectHandoff.lastError === START.archivedCode
+  ? withProject(doc, project, started({ ...project, firstTurn: FIRST_TURN.awaited }, project.projectHandoff.state)) : doc)
+export const tellUnarchived = (doc, sessionIds) => doc.projects
+  .filter((project) => project.projectHandoff?.lastError === START.archivedCode && sessionIds.includes(project.projectSessionId))
+  .reduce((next, project) => tellNeedsStart(next, project.id), doc)
