@@ -264,12 +264,13 @@ const grantDeletes = (x, options = {}) => x.seam.fail({ ...RX.grantsDomain, op: 
 
 // ------------------------------------------------------------------------------------------------
 // F01 — the domain over real storage
+// (the grants of these rows are of read-only commands: only a call assessed low is granted, approval cards SPEC A9)
 
 function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (a, b) revoke with a failed delete', 'revoke of A\'s active grant whose durable delete fails → never success (rejects / operation-failed); from then on the grant covers no call and is not listed', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const failing = grantDeletes(x)
     const end = await ended(x.d.interactions.revokeGrant({ grantId: g.grantId, reason: RX.reason, principalKey: x.A }))
     assert.ok(failing.count() > 0, 'harness: the revoke never tried to delete the record')
@@ -280,7 +281,7 @@ function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (c) retry after a failed delete', 'a later revoke of the same id, the delete now working → success ({ok: true}); the record is gone from storage; still covers nothing', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const failing = grantDeletes(x)
     assertFailed(await ended(x.d.interactions.revokeGrant({ grantId: g.grantId, reason: RX.reason, principalKey: x.A })), 'the first revoke')
     failing.stop()
@@ -291,7 +292,7 @@ function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (d) the successful path', 'revoke with a working delete → {ok: true}; the call is offered again; a second revoke → ended', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     assert.deepEqual(await x.d.interactions.revokeGrant({ grantId: g.grantId, reason: RX.reason, principalKey: x.A }), { ok: true })
     assert.equal(await fateOf(x, S.s, g.command), 'offered')
     assert.ok(!(await listed(x)).includes(g.grantId))
@@ -300,7 +301,7 @@ function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (e) end of management with a failed delete', 'Take back sweeps A\'s grant while its delete fails; S handed back to A → the grant still covers nothing and is not listed (never revived)', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const failing = grantDeletes(x)
     assert.deepEqual(await x.w.handover.takeBack(S.s), { ok: true })
     await until(() => failing.count() > 0, 'the sweep to try the grant\'s delete')
@@ -474,7 +475,7 @@ function f04(sdk) {
   row(sdk, 'RX-F04', 'DT (principal grant while settlement commits fail)', 'every settlement commit rejects; the principal\'s grant → accepted; the grant is listed and covers a later matching call', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const r = await asked(x, S.s, RX.command(1))
+    const r = await asked(x, S.s, RX.lowCommand(1))
     x.switches.failSettlement = true
     const reply = await answer(x, r, exactGrant())
     x.switches.failSettlement = false
@@ -506,7 +507,7 @@ function f05(sdk) {
   row(sdk, 'RX-F05', 'DT (stage fails)', 'A → B succession fails at the mailbox staging step → S managed by A again; A\'s grant still stored as A\'s, listed, covering', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     x.switches.failStage = true
     assert.ok((await ended(x.w.routing.succeedPrincipal(x.A, x.B, committed))).error !== undefined, 'the succession did not fail')
     x.switches.failStage = false
@@ -515,7 +516,7 @@ function f05(sdk) {
   row(sdk, 'RX-F05', 'DT (caller commit fails)', 'the caller\'s commit rejects → S managed by A again; the grant kept, covering A\'s call', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     assert.ok((await ended(x.w.routing.succeedPrincipal(x.A, x.B, async () => { throw injected() }))).error !== undefined, 'the succession did not fail')
     await assertKept(x, [S.s], [g])
   })
@@ -523,7 +524,7 @@ function f05(sdk) {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
     await manage(x, S.t, x.A)
-    const gs = [await grantFor(x, S.s, RX.command(1)), await grantFor(x, S.t, RX.command(2))]
+    const gs = [await grantFor(x, S.s, RX.lowCommand(1)), await grantFor(x, S.t, RX.lowCommand(2))]
     const failing = x.seam.fail({ ...RX.managedDomain, op: 'put', skip: 1, times: 1 })
     const end = await ended(x.w.routing.succeedPrincipal(x.A, x.B, committed))
     failing.stop()
@@ -534,7 +535,7 @@ function f05(sdk) {
   row(sdk, 'RX-F05', 'UC (succession succeeds)', 'A → B succeeds → S managed by B; the grant is B\'s (stored as B\'s, listed) and covers the call under B\'s management; no grant ends', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const result = await x.w.routing.succeedPrincipal(x.A, x.B, committed)
     assert.equal(result?.ok, true, JSON.stringify(result))
     await x.w.routing.afterChanges?.(async () => {})
@@ -564,7 +565,7 @@ function f08(sdk) {
   row(sdk, 'RX-F08', 'DT (approval refusal matrix)', 'invalid answers do not resolve a managed offer', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const r = await asked(x, S.s, RX.command(1))
+    const r = await asked(x, S.s, RX.lowCommand(1))
     for (const [label, a, code] of [
       ['reject, no reason, no risk', { decision: APPROVAL_DECISION.reject }, REFUSAL.reasonRequired],
       ['reject, blank reason, no risk', { decision: APPROVAL_DECISION.reject, reason: ' \t ' }, REFUSAL.reasonRequired],
@@ -709,7 +710,7 @@ function highRisk(sdk) {
   row(sdk, 'HR-03', 'DT (grant + low + reason)', 'accepted as before; the settlement records risk low and the reason; no high-risk record', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const { grantId } = await grantFor(x, S.s, RX.command(1))
+    const { grantId } = await grantFor(x, S.s, RX.lowCommand(1))
     assert.deepEqual(await listed(x), [grantId])
     assert.deepEqual(x.settlements.map((s) => [s.by, s.risk, s.reason]), [[SETTLED_BY.principal, RISK.low, RX.allowReason]])
     assert.deepEqual(highRiskLines(x), [])
@@ -724,7 +725,7 @@ function highRisk(sdk) {
       assert.deepEqual(await answer(x, r, allowHigh()), { ok: true })
       assert.equal(await r.outcome, D.outcome.allowed)
       assert.equal(highRiskLines(x).length, 1)
-      const low = await asked(x, S.s, RX.command(2))
+      const low = await asked(x, S.s, RX.lowCommand(2))
       assert.deepEqual(await answer(x, low, allow()), { ok: true })
       assert.equal(await low.outcome, D.outcome.allowed)
       assert.equal(highRiskLines(x).length, 1)
@@ -753,7 +754,7 @@ function highRisk(sdk) {
   row(sdk, 'HR-06', 'EP (allow + low; reject + high)', 'accepted; each settlement records its risk and reason; neither writes a high-risk record', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const a = await asked(x, S.s, RX.command(1))
+    const a = await asked(x, S.s, RX.lowCommand(1))
     assert.deepEqual(await answer(x, a, allow()), { ok: true })
     const b = await asked(x, S.s, RX.command(2))
     assert.deepEqual(await answer(x, b, { decision: APPROVAL_DECISION.reject, risk: RISK.high, reason: RX.reason }), { ok: true })

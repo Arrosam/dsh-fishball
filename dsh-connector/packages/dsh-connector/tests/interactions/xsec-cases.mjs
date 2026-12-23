@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto'
 import { FIXTURE, IX, REFUSAL, RELAYED, RETIREMENT_REASON, SURFACE, TOOL, XSEC } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
-  A, answer, asked, assertCovered, assertOffered, call, cardOf, cid, connect, decided, eventually, free, fresh, handOver, managed, okCall, prefixGrant,
+  A, answer, asked, assertCovered, assertOffered, call, cardOf, cid, connect, decided, eventually, free, fresh, handOver, lowCommand, managed, okCall, prefixGrant,
   principal, qAnswer, questioned, quiet, resultOf, retirement, sleep, step, stockFor, takeBack, tok, untilStock, userClicks, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
@@ -109,7 +109,7 @@ export function registerXsecInteractionCases(sdk) {
       const a = await principal(t, w, FIXTURE.label.p)
       const b = await principal(t, w, FIXTURE.label.q)
       const sid = await managed(w, a)
-      const base = tok('x08')
+      const base = lowCommand('x08')
       const r = await asked(w, a, sid, { tool: SHELL, text: base + ' a' })
       const granted = await answer(a, r, A.grant(prefixGrant(base)))
       assert.equal(granted.ok, true, JSON.stringify(granted))
@@ -128,7 +128,7 @@ export function registerXsecInteractionCases(sdk) {
     const a = await principal(t, w, FIXTURE.label.p)
     const b = await principal(t, w, FIXTURE.label.q)
     const sid = await managed(w, a)
-    const base = tok('x08o')
+    const base = lowCommand('x08o')
     const r = await asked(w, a, sid, { tool: SHELL, text: base + ' a' })
     const granted = await answer(a, r, A.grant(prefixGrant(base)))
     await decided(w, base + ' a', sid)
@@ -152,7 +152,7 @@ export function registerXsecInteractionCases(sdk) {
     }
     const eo = await hosted()
     const sid = await managed(w, eo)
-    const base = tok('x08s')
+    const base = lowCommand('x08s')
     const r = await asked(w, eo, sid, { tool: SHELL, text: base + ' a' })
     const granted = await answer(eo, r, A.grant(prefixGrant(base)))
     assert.equal(granted.ok, true, JSON.stringify(granted))

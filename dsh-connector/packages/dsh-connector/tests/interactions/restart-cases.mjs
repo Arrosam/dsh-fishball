@@ -9,7 +9,7 @@ import { DECISION_TEXT, EVENT_TYPE, FIXTURE, IX, REFUSAL, RELAYED, SURFACE, TOOL
 import { row } from 'dsh-connector-test-helpers/connector-world/rows'
 import { PHONE_SETTINGS } from '../phone/constants.mjs'
 import {
-  A, answer, asked, assertCovered, decided, managed, ofType, okCall, pending, prefixGrant, principal, qAnswer, questioned, quiet, reconnect, tok, turn,
+  A, answer, asked, assertCovered, decided, lowCommand, managed, ofType, okCall, pending, prefixGrant, principal, qAnswer, questioned, quiet, reconnect, tok, turn,
   world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
@@ -28,7 +28,7 @@ export function registerRestartCases(sdk) {
     const w = await restartWorld(sdk)
     const p = await principal(t, w)
     const sid = await managed(w, p)
-    const base = tok('rst')
+    const base = lowCommand('rst')
     const r = await asked(w, p, sid, { tool: 'bash', text: base + ' a' })
     const granted = await answer(p, r, A.grant(prefixGrant(base, FIXTURE.yearMs)))
     assert.equal(granted.ok, true, JSON.stringify(granted))
