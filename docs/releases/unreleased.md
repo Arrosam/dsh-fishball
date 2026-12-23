@@ -42,6 +42,11 @@ released, and update the links to this file.
 
 ## Upgrade notes
 
+- **After an upgrade from 1.3.1, a model you chose only in Fishball's own setting is no longer used.** Fishball follows the
+  default model of the DSH it runs in, which is `deepseek-flash` unless you changed it. To keep your earlier model, open
+  Fishball, go to **Settings → Fishball → General** and choose it once under **DSH default model → Model** (in Chinese:
+  **设置 → Fishball → 常规**, **DSH 默认模型 → 模型**).
+
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
