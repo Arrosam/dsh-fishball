@@ -44,7 +44,7 @@ export const TREE = Object.freeze({
     heldRunning: 'data-fishball-held-running', heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside',
     lines: 'data-fishball-tree-lines', line: 'data-fishball-tree-line', hook: 'data-fishball-tree-hook', step: 'data-fishball-tree-step',
     icon: 'data-fishball-session-icon', preset: 'data-fishball-preset', tile: 'data-fishball-drawn-tile', badge: 'data-fishball-session-badge',
-    nav: 'data-fishball-nav', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
+    nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
   }),
   view: Object.freeze({ list: 'list', rail: 'rail' }),
   kind: Object.freeze({ main: 'main', project: 'project', group: 'group' }),
@@ -68,6 +68,9 @@ export const TREE = Object.freeze({
   /** The page stream's health words and a projection read's states (DSH SessionProjectionSnapshot). */
   health: Object.freeze({ live: 'live', stale: 'stale', closed: 'closed' }),
   load: Object.freeze({ idle: 'idle', loading: 'loading', ready: 'ready', error: 'error', migration: 'migration-required' }),
+  /** The page's own lookup of main (GET / POST /api/fishball/session): answered, answered with
+   *  no session (a restarted DSH that has not opened main yet), refused, unreachable, unanswered. */
+  lookup: Object.freeze({ route: '/api/fishball/session', ok: 'ok', none: 'none', refused: 'refused', unreachable: 'unreachable', held: 'held', refusedStatus: 503, refusedCode: 'MANAGER_UNAVAILABLE' }),
   slots: Object.freeze({ workspaces: 'sidebar.workspaces', footer: 'sidebar.footer.action', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
   frame: Object.freeze({ sidebar: '[data-slot=sidebar]', collapsed: 'data-sidebar-collapsed', drawer: 'data-sidebar-drawer' }),
   primitives: '@deepseek-ai/dsh-client-ui-primitives',
@@ -243,6 +246,18 @@ function prepareTree(args, spec, createReact) {
       return world.reads[id]
     },
   }
+  // The page's lookup of main: LITE answers it (ok) unless the case says otherwise; a held one waits for the next word.
+  const answerLookup = window.fetch.bind(window)
+  world.lookup = spec.lookupAtStart
+  world.heldLookups = []
+  window.fetch = async (input, init) => {
+    if (new URL(String(input?.url ?? input), document.baseURI).pathname !== spec.lookup.route) return answerLookup(input, init)
+    if (world.lookup === spec.lookup.held) await new Promise((resolve) => world.heldLookups.push(resolve))
+    if (world.lookup === spec.lookup.none) return new Response(JSON.stringify({ sessionId: null }), { status: 200, headers: { 'content-type': 'application/json' } })
+    if (world.lookup === spec.lookup.unreachable) throw new TypeError('Failed to fetch')
+    if (world.lookup === spec.lookup.refused) return new Response(JSON.stringify({ code: spec.lookup.refusedCode }), { status: spec.lookup.refusedStatus, headers: { 'content-type': 'application/json' } })
+    return answerLookup(input, init)
+  }
   ctx.uiSession = { adapter: { current }, sessionStatus }
   ctx.uiWorkspace = {
     async openSession(id) { world.opens.push(id); if (!world.listed.includes(id)) throw new Error('unknown session'); current.set({ key: id }) },
@@ -359,7 +374,7 @@ function prepareTree(args, spec, createReact) {
       text: row.textContent.trim(),
       twistie: attr(one(row, '[' + H.twistie + ']'), H.twistie),
       lane: lane ? { dot: attr(lane.querySelector('[data-state]'), 'data-state'), marks: lane.querySelectorAll('[data-state]').length, svg: Boolean(lane.querySelector('[data-state] svg')), hidden: attr(lane, 'aria-hidden') } : null,
-      tip: tipOf(row), doubled: readableTexts(row).filter((t) => unseen(t.el)).map((t) => t.text),
+      tip: tipOf(row), doubled: readableTexts(row).filter((t) => unseen(t.el) && t.el !== name).map((t) => t.text),
       time: time ? { text: time.textContent.trim(), kind: attr(time, H.time) } : null,
       waiting: waiting ? { kind: attr(waiting, H.waiting), text: waiting.textContent.trim() } : null,
       held: held ? {
@@ -403,6 +418,10 @@ function prepareTree(args, spec, createReact) {
   window.__tree = {
     world,
     ready: () => attr(allRows().find((el) => el.getAttribute(H.kind) === spec.kind.main), H.session) === spec.main,
+    /** The lookup's next answers; the page reads again as it does when its window gets focus. */
+    setLookup(word) { world.lookup = word; for (const go of world.heldLookups.splice(0)) go(); lite.focusWindow(); return true },
+    /** The main row's status word (starting, unavailable ...), or null while the page is healthy. */
+    mainStatus: () => attr(section()?.querySelector('[' + H.navStatus + ']'), H.navStatus),
     deliver(frameValue) { sendFrame(spec.service.topic, frameValue); return true },
     send: sendFrame,
     tellHealth(word) { world.health = word; for (const s of world.subs) if (s.live) s.member.health(word); return true },
@@ -578,14 +597,15 @@ const FRAMES = 'new Promise((resolve) => requestAnimationFrame(() => requestAnim
 
 /**
  * One live tree page, ready (main known). Options: `width` (viewport), `collapsed` (start in the rail; default as
- * DSH opens at that width), `lang` ('en' | 'zh'), `keepStorage` (a reload of the same origin: storage kept).
+ * DSH opens at that width), `lang` ('en' | 'zh'), `keepStorage` (a reload of the same origin: storage kept), `lookup`
+ * (how the page's own lookup of main answers, TREE.lookup; other than ok, ready means its status is shown).
  * Null when no Chromium exists.
  */
-export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 'en', keepStorage = false } = {}) {
+export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 'en', keepStorage = false, lookup = TREE.lookup.ok } = {}) {
   const live = await liveFrame(t, {
     width, ...(collapsed === undefined ? {} : { collapsed }),
     start: { locale: lang, dicts: DICTS, keepStorage, session: { sessionId: TREE.main } },
-    prepareShell: shellFor(TREE),
+    prepareShell: shellFor({ ...TREE, lookupAtStart: lookup }),
   })
   if (!live) return null
   const call = (name, ...args) => live.tab.evaluate('__tree.' + name + '(' + args.map((a) => JSON.stringify(a) ?? 'undefined').join(',') + ')')
@@ -611,6 +631,14 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async send(topic, frame) { const out = await call('send', topic, frame); await handle.tick(); return out },
     /** The 'asks' topic's frame with `cards` (and other members in `extra`); answers as send(). */
     asks: (cards, extra = {}) => handle.send(TREE.service.asks, { managerSessionId: TREE.main, cards, ...extra }),
+    /** The page's lookup of main answers so from now on, and is asked again; waits for the row to say it (or be healthy). */
+    async lookup(word) {
+      await call('setLookup', word)
+      const healthy = word === TREE.lookup.ok
+      if (!await until(async () => ((await call('mainStatus')) === null) === healthy, TREE.budgetMs)) throw new Error('the main row never followed the lookup ' + word + ': ' + (await call('mainStatus')))
+      await handle.tick()
+    },
+    mainStatus: () => call('mainStatus'),
     async health(word) { await call('tellHealth', word); await handle.tick() },
     /** {sessionId: epoch ms | null (an entry without the value)}. */
     async activity(map) { await value(TREE.activityKey, map, null) },
@@ -647,8 +675,9 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async toggleSidebar() { await call('toggleSidebar'); await live.settle(); await handle.tick() },
     errors: () => live.tab.evaluate('__lite.log.errors'),
   }
-  const ready = await until(() => call('ready').catch(() => false), TREE.budgetMs)
-  if (!ready) throw new Error('the page never knew main: ' + JSON.stringify(await call('describe').catch((e) => String(e))))
+  const isReady = () => (lookup === TREE.lookup.ok ? call('ready') : call('mainStatus').then((word) => word !== null)).catch(() => false)
+  const ready = await until(isReady, TREE.budgetMs)
+  if (!ready) throw new Error('the page never ' + (lookup === TREE.lookup.ok ? 'knew main' : 'showed the lookup ' + lookup) + ': ' + JSON.stringify(await call('describe').catch((e) => String(e))))
   return handle
 }
 

@@ -8,14 +8,19 @@
  * pendingInteraction or from a card of the page stream's 'asks' topic. The projection itself is fishball-core's
  * session-activity.test.mjs, and on a real DSH its status-lights-system.test.mjs.
  *
+ * R13 (the lead's relay, 2026-12-23): while the page's own lookup of main fails or has not answered, main's lights,
+ * weight, name, cold read and card routing follow the session named by the last asks frame that named one (after a
+ * DSH restart core lists main's cards but names no main, and the lookup answers with no session); the lookup wins once
+ * it answers with one.
+ *
  * Techniques:
- * - decision tables: all 16 combinations of the four facts (wide en / zh, main, rail); completionFailed x the failed
+ * - decision tables: the page's lookup of main x the session the asks frame names; all 16 combinations of the four facts (wide en / zh, main, rail); completionFailed x the failed
  *   projection x unread; which cards count; every routing row of a card with "no other row is lit"; which sessions get
  *   a cold projection read; what a folded parent shows of its hidden sessions; the shape of each light;
  * - state transitions: each priority pair in both arrival orders; all 20 directed changes among the five displays; the
  *   four facts cleared in all 24 orders; a failed reply over open, run, stop and recovery; cards 0-1-2-1-0; a card's
  *   questions one by one; moves, archive and restore; the asks frame before the board; replaced, refused and stale
- *   frames; remount, reload and two windows;
+ *   frames; remount, reload and two windows; main's lookup failing and recovering;
  * - EP: malformed projection values, malformed frames, card sources, state words in the accessible name;
  * - BVA: the lane's 12 px slot, empty and lit, main and levels 1-5; 0 / 1 / 2 cards.
  */
@@ -79,6 +84,8 @@ function feeder(p, via = VIA.native) {
   const changed = (now, before) => Object.fromEntries(Object.entries(now).filter(([k, v]) => show(v) !== show(before[k])))
   return {
     facts,
+    /** Other members of the asks frames from now on (e.g. no manager's name). */
+    frame: {},
     async set(patch) {
       Object.assign(facts, patch)
       const rows = Object.entries(facts)
@@ -88,7 +95,7 @@ function feeder(p, via = VIA.native) {
       const next = [changed(status, sent.status), changed(failed, sent.failed)]
       if (Object.keys(next[0]).length) await p.status(next[0])
       if (Object.keys(next[1]).length) await p.failed(next[1])
-      if (show(cards) !== show(sent.cards)) await p.asks(cards)
+      if (show(cards) !== show(sent.cards)) await p.asks(cards, this.frame)
       Object.assign(sent, { status, failed, cards })
     },
   }
@@ -678,7 +685,177 @@ caseTest('SSL-WIN-ST-01', 'two windows', 'two windows fed the same facts show th
   await same('two reloaded')
 })
 
-// ------------------------------------------------------------------------------------------------ 11. name and tooltip
+// ------------------------------------------------------------------------------------------------ 11. main while its lookup fails (R13)
+const OTHER = 'session-fbtest-other-main'
+const LOOKUP = TREE.lookup
+/** Main's facts, and another session's: whichever the row shows says whose they are. */
+const MAIN_FACTS = Object.freeze(['failed', 'unread'])
+const OTHER_FACTS = Object.freeze(['answer'])
+/** The page's first asks frame's name for the main session (undefined: no frame at all). */
+const NAMES = Object.freeze({ main: { managerSessionId: TREE.main }, other: { managerSessionId: OTHER }, 'no frame': undefined, 'no name': { managerSessionId: undefined }, 'null name': { managerSessionId: null }, 'blank name': { managerSessionId: '' } })
+/** The page's lookup of main x the frame's name -> whose facts the main row shows. */
+const MAIN_ROWS = Object.freeze([
+  ...Object.keys(NAMES).map((name) => [LOOKUP.ok, name, MAIN_FACTS]),
+  ...[LOOKUP.none, LOOKUP.refused, LOOKUP.unreachable, LOOKUP.held].flatMap((lookup) => Object.keys(NAMES).map((name) => [lookup, name, { main: MAIN_FACTS, other: OTHER_FACTS }[name] ?? []])),
+])
+/** The main row: its light, hooks, weight's fact, name and tooltip. */
+async function assertMain(p, facts, what) {
+  const row = await p.row(MAIN)
+  if ((await p.describe()).view === TREE.view.rail) return assert.deepEqual(seenIcon(row), expectedIcon(facts, rowLabel(TREE.copy.en.main, { facts })), what)
+  return assert.deepEqual(seenRow(row), expectedRow(facts, rowLabel(TREE.copy.en.main, { facts })), what)
+}
+/** A page (row a is as old as main) whose lookup of main answers `lookup` from its start, with both sessions' facts known. */
+async function mainPage(c, lookup, options = {}) {
+  return page(c, forest([node('a')]), {
+    ...options, lookup, listed: [TREE.main, OTHER, sid('a')], activity: { [TREE.main]: ago(OLD), [sid('a')]: ago(OLD), [OTHER]: ago(OLD * 2) },
+    status: { [TREE.main]: STATUS.unread, [OTHER]: STATUS.waiting() }, failed: { [TREE.main]: true, [OTHER]: false },
+  })
+}
+for (const lookup of [LOOKUP.ok, LOOKUP.none, LOOKUP.refused, LOOKUP.unreachable, LOOKUP.held]) {
+  caseTest('SSL-MAIN-DT-01', lookup, 'the page\u2019s own lookup of main ' + ({ ok: 'answered', none: 'answered with no session', refused: 'refused (503)', unreachable: 'unreachable', held: 'not answered yet' })[lookup] + ' x the session the asks frame names (main, another one, no frame, no usable name): ' + (lookup === LOOKUP.ok ? 'the lookup\u2019s session decides the main row' : 'the frame\u2019s session decides light, weight, name and tooltip; when no frame ever named one there is no light') + '; the frame changes neither aria-current nor what is opened', async (c) => {
+    for (const [, name, facts] of MAIN_ROWS.filter(([word]) => word === lookup)) {
+      const p = await mainPage(c, lookup)
+      if (!p) return
+      assert.equal(await p.mainStatus(), { ok: null, none: 'unavailable', refused: 'unavailable', unreachable: 'unavailable', held: 'starting' }[lookup], 'precondition: the row state')
+      const before = [(await p.row(MAIN)).current, await p.opens(), await p.current()]
+      if (NAMES[name] !== undefined) assert.ok(!(await p.asks([], NAMES[name])).includes(false), name + ': the frame is taken')
+      await assertMain(p, facts, lookup + ' x ' + name)
+      assert.deepEqual([(await p.row(MAIN)).current, await p.opens(), await p.current()], before, lookup + ' x ' + name + ': the shown session')
+      await noErrors(p)
+    }
+  })
+}
+caseTest('SSL-MAIN-DT-02', 'time', 'a state word stands in place of main\u2019s last-message time (as before the lights) while the lookup finds no session, is refused, unreachable or not answered, whether a frame names main, no longer names it or names another one; the time returns on recovery', async (c) => {
+  const seen = []
+  const expected = []
+  for (const lookup of [LOOKUP.none, LOOKUP.refused, LOOKUP.unreachable, LOOKUP.held]) {
+    const p = await mainPage(c, lookup)
+    if (!p) return
+    const note = async (what, time) => { seen.push([lookup, what, (await p.row(MAIN)).time?.text ?? null]); expected.push([lookup, what, time]) }
+    await note('no frame', null)
+    for (const name of ['main', 'null name', 'other']) {
+      await p.asks([], NAMES[name])
+      await note(name, null)
+    }
+    await p.lookup(LOOKUP.ok)
+    // Row a's last message is as old as main's.
+    await note('recovered', (await p.row(pid('a'))).time.text)
+  }
+  assert.deepEqual(seen, expected)
+})
+
+for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
+  caseTest('SSL-MAIN-ST-01', label, label + ', a page left open across a DSH restart: main keeps its lights when the page\u2019s lookup of it starts failing and then finds no session, follows every change of its facts (each alone, all four, none) meanwhile, while the frames still name it and, still listing its cards, once they no longer do, also after a refused frame and a lost stream, and shows the same once the lookup answers again', async (c) => {
+    const p = await page(c, forest([node('a')]), { collapsed, activity: { [TREE.main]: ago(OLD), [sid('a')]: ago(OLD) } })
+    if (!p) return
+    const feed = feeder(p, VIA.card)
+    const shows = async (facts, what) => { await assertMain(p, facts, what); assert.equal((await p.row(pid('a')))[collapsed ? 'badge' : 'signal'], null, what + ': a stays dark') }
+    await feed.set({ [MAIN]: ['failed', 'answer'] })
+    await shows(['failed', 'answer'], 'healthy')
+    await p.lookup(LOOKUP.refused)
+    await shows(['failed', 'answer'], 'the lookup fails')
+    for (const [lookup, name] of [[LOOKUP.refused, 'main'], [LOOKUP.none, 'null name'], [LOOKUP.none, 'no name']]) {
+      await p.lookup(lookup)
+      feed.frame = NAMES[name]
+      for (const facts of [...FACTS.map((f) => [f]), [], [...FACTS]]) {
+        await feed.set({ [MAIN]: facts })
+        await shows(facts, lookup + ', ' + name + ', ' + show(facts))
+      }
+    }
+    assert.deepEqual([...new Set(await p.send(TREE.service.asks, { managerSessionId: OTHER }))], [false], 'precondition: a refused frame')
+    await p.health(TREE.health.stale)
+    await shows([...FACTS], 'refused and stale')
+    await p.lookup(LOOKUP.ok)
+    await shows([...FACTS], 'recovered')
+    await feed.set({ [MAIN]: ['unread'] })
+    await shows(['unread'], 'recovered, changed')
+    await noErrors(p)
+  })
+}
+
+caseTest('SSL-MAIN-ST-02', 'no name, then recovered', 'without an asks frame main goes dark when its lookup fails, and lights again once the lookup answers', async (c) => {
+  const p = await mainPage(c, LOOKUP.ok)
+  if (!p) return
+  await assertMain(p, MAIN_FACTS, 'healthy')
+  await p.lookup(LOOKUP.refused)
+  await assertMain(p, [], 'the lookup fails')
+  await p.lookup(LOOKUP.ok)
+  await assertMain(p, MAIN_FACTS, 'recovered')
+})
+
+caseTest('SSL-MAIN-ST-03', 'the lookup wins', 'while the lookup fails the row shows the session the frame names; once it answers with another one, that one\u2019s', async (c) => {
+  const p = await mainPage(c, LOOKUP.refused)
+  if (!p) return
+  await p.asks([], NAMES.other)
+  await assertMain(p, OTHER_FACTS, 'the frame\u2019s')
+  await p.lookup(LOOKUP.ok)
+  await assertMain(p, MAIN_FACTS, 'the lookup\u2019s')
+})
+
+caseTest('SSL-MAIN-ST-04', 'cold read and opening', 'while the lookup fails, a cold main named by the frame is read once and shows what the read finds, also after the recovery; a frame that names none keeps it without another read; pressing the main row never opens the session only the frame names', async (c) => {
+  const p = await page(c, forest([node('a')]), { lookup: LOOKUP.refused, listed: [TREE.main, OTHER, sid('a')], stored: { [TREE.main]: { values: { [AT]: null, [FAILED]: true } } } })
+  if (!p) return
+  const reads = async (id) => (await p.refreshes()).filter((x) => x === id).length
+  assert.equal(await reads(TREE.main), 0, 'no name yet: main is not read')
+  await p.asks([])
+  await assertMain(p, ['failed'], 'read')
+  await p.asks([], NAMES['null name'])
+  await assertMain(p, ['failed'], 'no longer named')
+  assert.equal(await reads(TREE.main), 1, 'read once')
+  await p.asks([], NAMES.other)
+  await p.click(MAIN)
+  assert.ok(!(await p.opens()).includes(OTHER), 'the frame\u2019s session was opened')
+  await p.asks([])
+  await p.lookup(LOOKUP.ok)
+  await assertMain(p, ['failed'], 'recovered')
+  assert.equal(await reads(TREE.main), 1, 'not read again')
+  await noErrors(p)
+})
+
+for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
+  caseTest('SSL-MAIN-ST-05', label, label + ', frames after a restart name no main: main\u2019s own card and every card without a usable Project row still light main, a Project\u2019s its own row; so it stays over a remount (rail and wide) and later frames; a frame naming another main session replaces it at once and is kept in turn', async (c) => {
+    const p = await routePage(c, { collapsed, lookup: LOOKUP.none })
+    if (!p) return
+    const nameless = NAMES['null name']
+    const shows = async (keys, what) => assert.deepEqual(await lit(p, (await p.describe()).view === TREE.view.rail ? 'badge' : 'signal'), keys.map((k) => [rowKey(k), S.warning]), what)
+    const mains = [['main\u2019s own card', ownCard(MAIN)], ['the default Project\u2019s', taskCard(TREE.defaultProject)], ['no Project', taskCard(undefined)], ['an archived one\u2019s', taskCard(pid('arch'))], ['a starting one\u2019s', ownCard('start')]]
+    await p.asks([ownCard(MAIN)], nameless)
+    await shows([], 'no frame ever named main')
+    await p.asks([])
+    await shows([], 'named, no card')
+    for (const [what, one] of mains) {
+      await p.asks([one], nameless)
+      await shows([MAIN], what)
+    }
+    await p.asks([ownCard('par'), taskCard(pid('sib'))], nameless)
+    await shows(['par', 'sib'], 'Projects\u2019 cards')
+    await p.asks([ownCard(MAIN), taskCard(pid('sib'))], nameless)
+    for (const what of ['before a remount', 'remounted', 'remounted back']) {
+      await shows([MAIN, 'sib'], what)
+      await p.toggleSidebar()
+    }
+    await p.asks([], nameless)
+    await shows([], 'no card left')
+    await p.status({ [OTHER]: STATUS.waiting() })
+    await p.asks([], NAMES.other)
+    await shows([MAIN], 'another main session is named: its own waiting')
+    await p.asks([card({ sessionId: OTHER })], nameless)
+    await p.status({ [OTHER]: STATUS.idle })
+    await shows([MAIN], 'its card, no longer named')
+    await noErrors(p)
+  })
+}
+
+caseTest('SSL-MAIN-ST-06', 'only the lookup knows', 'while no frame ever named main but the page\u2019s lookup answers with it, main\u2019s own card and a card without a usable Project row light main', async (c) => {
+  const p = await routePage(c)
+  if (!p) return
+  for (const [what, one] of [['main\u2019s own card', ownCard(MAIN)], ['the default Project\u2019s', taskCard(TREE.defaultProject)]]) {
+    await p.asks([one], NAMES['null name'])
+    assert.deepEqual(await lit(p), [[MAIN, S.warning]], what)
+  }
+})
+
+// ------------------------------------------------------------------------------------------------ 12. name and tooltip
 for (const lang of LANGS) {
   for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
     caseTest('SSL-NAME-DT-01', lang + ' ' + label, '(' + lang + ', ' + label + ') the name and tooltip start with project_path, or the name without one; then the state word (Starting, Start failed, Unavailable), then the facts', async (c) => {
@@ -713,7 +890,7 @@ caseTest('SSL-NAME-EP-01', 'nothing else is said', 'with every light on, the lis
   assert.deepEqual(extra.map((t) => t.text), [])
 })
 
-// ------------------------------------------------------------------------------------------------ 12. the slot and its shapes
+// ------------------------------------------------------------------------------------------------ 13. the slot and its shapes
 caseTest('SSL-LANE-BVA-01', 'one slot', 'the lane is 12 px wide at one x for main and levels 1 to 5, empty or lit by any light; a starting or start-failed row has none', async (c) => {
   const levels = ['s1', 's2', 's3', 's4', 's5']
   const ps = forest([node('s1', {}, [node('s2', {}, [node('s3', {}, [node('s4', {}, [node('s5')])])])]), node('start', { projectSessionStatus: TREE.projectStatus.starting }), node('fail', { projectSessionStatus: TREE.projectStatus.failed })])
@@ -739,7 +916,7 @@ caseTest('SSL-LANE-BVA-01', 'one slot', 'the lane is 12 px wide at one x for mai
 const SHAPES = Object.freeze([
   ['failed', 'a rounded square', { outer: true, inner: true }, { light: '#B51C36', dark: '#FF858E' }],
   ['answer', 'a diamond', { outer: false, inner: false }, { light: '#FFCD32', dark: '#FFD455' }],
-  ['unread', 'a circle', { outer: false, inner: true }, { light: '#007443', dark: '#4DDF99' }],
+  ['unread', 'a circle', { outer: false, inner: true }, { light: '#006F40', dark: '#4DDF99' }],
 ])
 for (const [fact, shape, corners, inks] of SHAPES) {
   caseTest('SSL-SHAPE-DT-01', fact, fact + ' is drawn as ' + shape + ' (told apart without its colour), whole and centred inside the 12 px slot, in the design\u2019s ink in the light and dark themes', async (c) => {
