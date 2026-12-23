@@ -66,6 +66,11 @@ export function approvalPort() {
       return port.now.get(approval.requestId)
     },
     stateOf: (approval) => port.listed.get(approval.requestId),
+    /**
+     * SPEC-3 C3's re-read after a rejection that did not arrive: whether the request is over (unreadable is not). The contract names no
+     * such member: core calls it, and its answer here (a Promise of a boolean) is assumed from C3's words.
+     */
+    async over(approval) { return [CARD.gone.ended, CARD.gone.changed, CARD.gone.moved].includes(port.now.get(approval.requestId)) },
     async reject(approval, text) { port.rejects.push({ approval: structuredClone(approval), text }); return port.rejecting() },
   }
   return port

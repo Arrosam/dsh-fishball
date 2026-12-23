@@ -285,7 +285,7 @@ test('AC-SYS-REJECT-ST the rejected request named with another session id (a sub
 /** [row, the request, before the call, the code] what no switch lets through. */
 const NEVER = Object.freeze([
   ['ended', ASSESSED.low, (r) => w.fake.live.end(r.requestId)], ['offered anew', ASSESSED.low, (r) => { w.fake.live.rows.get(r.requestId).row.offerId = r.requestId + '.r2' }],
-  ['unreadable', ASSESSED.low, () => { w.fake.live.broken = true }], ['incomplete', ASSESSED.incomplete, () => {}], ['without an assessment', null, () => {}],
+  ['unreadable', ASSESSED.low, () => { w.fake.live.broken = true }], ['incomplete', ASSESSED.incomplete, () => {}], ['hidden', ASSESSED.hidden, () => {}], ['without an assessment', null, () => {}],
 ])
 for (const [who, asker] of Object.entries(ASKERS)) {
   test('AC-SYS-GATE-DT ' + who + ', on: the assessed risk decides, not the named one: high and unknown need the card, low passes as low; only a low request is granted', TIMED, async () => {
