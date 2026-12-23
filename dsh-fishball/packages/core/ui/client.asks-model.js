@@ -471,18 +471,20 @@ window.__ModuleLoader__.load({
         /**
          * A returned reply as a draft, or null. A returned reply is a draft, not permission to resubmit: only choices that
          * still belong to this question are recovered, and custom text is never reinterpreted as approval. The draft is
-         * read back the way a send of this card is (wireAnswerOf) and kept only when it answers the same.
+         * read back the way a send of this card is (wireAnswerOf) and kept only when it answers the same. An option is found
+         * again by its label alone, and the card may ask about another request by now, so one that approves is never
+         * recovered: the owner clicks it again. Where a choice is not recovered, an approval's or a review's text comes back
+         * with the selection mark and no pick, which reads as no choice; without the mark it would read as the rejection.
          */
         returnedDraft({ selected, custom }) {
           const options = this.question.options ?? []
           const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
-          if (indexes.some((index) => index < 0)) return null
-          // An earlier build could make this very answer from typed text alone (rejects), so its pick is not taken as a click.
-          if (indexes.some((index) => options[index][ASKS_UI.approveFlag] === true && needsNote(this.question, index))) return null
+          const unpicked = custom && this.rule === MARK_PICK ? draftOf({ text: custom + MARK }) : null
+          if (indexes.some((index) => index < 0 || options[index][ASKS_UI.approveFlag] === true)) return unpicked
           const { text, picks } = this.rule.returned(this.question, indexes, selected, custom)
           if (!text) return null
           const recovered = this.wireAnswerOf(text, { text, picks })
-          return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : null
+          return keyOf(recovered.selected, recovered.custom) === keyOf(selected, custom) ? draftOf({ text, picks }) : unpicked
         }
       }
       /**
