@@ -407,6 +407,8 @@ window.__ModuleLoader__.load({
        */
       const refusalOf = (entry) => entry.card?.returnedAnswers?.find((item) => item.id === entry.question?.id)?.[ASKS_UI.refusedReason]
       const HELD = ASKS_UI.held
+      /** The hold of a send that names none of `question`'s options: the card lists them. */
+      const choiceHeldOf = (question) => Object.freeze({ reason: HELD.choice, labels: (question.options ?? []).map((option) => option.label) })
       /**
        * One question of a deck card, read by the rules of its card's kind (kindOf). Abstract: cardOf constructs a kind, and
        * every kind extends this class directly. `rule` is how a pick reaches DSH's composer and how its text is read back:
@@ -459,14 +461,16 @@ window.__ModuleLoader__.load({
         }
         /**
          * Why a send of the composer `text` as the question's answer is held back, or null when it may go (the deck posts
-         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.blank}` with no option and no text.
+         * nothing then and keeps the draft; the card shows the reason): `{reason: HELD.blank}` with no option and no text, or
+         * HELD.choice where the selection mark is left without its pick (follow): it alone keeps DSH's Send lit, so the card says why.
          * Every kind's holds. The choice and note holds are an approval's and a review's only (decisionHeldOf; the owner's
          * ruling): on a question card, choiceRequired text with no option goes as selected [] plus that text, and a
          * needsNote option goes without text.
          */
         heldOf(text, chosen) {
           const { picks, rest } = this.selectionOf(text, chosen)
-          return picks.length === 0 && !rest.some(Boolean) ? Object.freeze({ reason: HELD.blank }) : null
+          if (picks.length > 0 || rest.some(Boolean)) return null
+          return text.includes(MARK) && (this.question.options ?? []).length > 0 ? choiceHeldOf(this.question) : Object.freeze({ reason: HELD.blank })
         }
         /**
          * A returned reply as a draft, or null. A returned reply is a draft, not permission to resubmit: only choices that
@@ -497,7 +501,7 @@ window.__ModuleLoader__.load({
         const options = card.question.options ?? []
         const { picks, rest } = card.selectionOf(text, chosen)
         if (rest.some(Boolean)) {
-          return picks.length === 0 && card.question[ASKS_UI.choiceRequiredFlag] === true ? Object.freeze({ reason: HELD.choice, labels: options.map((option) => option.label) }) : null
+          return picks.length === 0 && card.question[ASKS_UI.choiceRequiredFlag] === true ? choiceHeldOf(card.question) : null
         }
         const needing = picks.map((index) => options[index]).find((option) => option[ASKS_UI.needsNoteFlag] === true)
         return needing ? Object.freeze({ reason: HELD.note, label: needing.label }) : null
