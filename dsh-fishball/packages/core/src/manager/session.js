@@ -51,6 +51,8 @@ const MANAGER_SESSION = Object.freeze({
     recordChars: 4096,
     // Bounds the unexpected-error detail a failed workspace attach or model apply logs.
     detailChars: 300,
+    // DSH's own providers give up a model listing after 5 s; any other may never answer, and main waits for the check.
+    routeCheckMs: 8000,
   }),
   services: Object.freeze({
     agents: 'agents',
@@ -93,6 +95,7 @@ const MANAGER_SESSION = Object.freeze({
   ellipsis: '…',
   /** Background log lines (printf format); never a model selection's text, a token or a message. */
   log: Object.freeze({
+    routeCheckLate: 'a provider did not answer its model lookup within %d ms; Fishball goes on without the answer',
     effortDropped: 'a configured model names an effort it does not support; the model\'s default effort is used (%s)',
     recordUnreadable: 'the manager session record could not be read (%s)',
     recordTooLarge: 'the manager session record is too large; it is ignored',
@@ -340,6 +343,16 @@ export function createManagerSession(ctx, options) {
     }
   }
 
+  /** The answer of `check`, or `otherwise` when a provider does not answer in time: main waits for it. */
+  async function inTime(check, otherwise) {
+    const late = Promise.withResolvers()
+    const timer = setTimeout(() => {
+      logger?.warn(MANAGER_SESSION.log.routeCheckLate, limits.routeCheckMs)
+      late.resolve(otherwise)
+    }, limits.routeCheckMs)
+    try { return await Promise.race([check, late.promise]) } finally { clearTimeout(timer) }
+  }
+
   /** Log `code` (with its `line`) once per distinct selection; never the selection's text. */
   function reportOnce(selection, line, code) {
     const key = JSON.stringify([code, selection.provider, selection.model, selection.reasoningEffort ?? null])
@@ -359,9 +372,7 @@ export function createManagerSession(ctx, options) {
     if (selection === undefined || selection.reasoningEffort === undefined) return selection
     if (await routable(selection)) return selection
     const route = { provider: selection.provider, model: selection.model }
-    if (!await routable(route)) return selection
-    reportOnce(selection, MANAGER_SESSION.log.effortDropped, MANAGER_SESSION.effortDropped)
-    return route
+    return await routable(route) ? route : selection
   }
 
   /**
@@ -379,7 +390,13 @@ export function createManagerSession(ctx, options) {
     /** Begins one read of the source and its effort; it becomes the newest read. */
     function begin() {
       const read = ++reads
-      const promise = (strict() ? Promise.resolve(source()) : effectiveSelection(source())).then((selection) => ({ read, selection }))
+      const chosen = source()
+      // One limit for the whole check: an effort is dropped only on an answer, never because the answer is late.
+      const promise = (strict() ? Promise.resolve(chosen) : inTime(effectiveSelection(chosen), chosen)).then((selection) => {
+        // Said here, of the choice in use: an answer that comes too late drops nothing.
+        if (selection !== chosen) reportOnce(chosen, MANAGER_SESSION.log.effortDropped, MANAGER_SESSION.effortDropped)
+        return { read, selection }
+      })
       newest = { read, promise }
       return promise
     }

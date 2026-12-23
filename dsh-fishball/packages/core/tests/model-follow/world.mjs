@@ -168,6 +168,8 @@ export function ops(input) {
     },
     /** Arms (ms > 0) or disarms the provider's slow lookups (./effort-llm.mjs). */
     s07Slow({ ms }) { model.s07.slowMs = ms; model.s07.listDelayArmed = ms > 0; return true },
+    /** Waits for the first answer of a provider that started cold; `now` lets it come at once. */
+    async s07Answer({ now }) { if (now) model.s07.answer?.(); await model.s07.warm; return true },
     s07LogMark: () => world.logs.length,
     /** Error and warning log lines from index `from`. */
     s07Problems: ({ from }) => world.logs.slice(from).filter((l) => W.logTypes.includes(l.type)).map((l) => ({ name: l.name ?? null, type: l.type, text: String(l.text ?? '') })),
