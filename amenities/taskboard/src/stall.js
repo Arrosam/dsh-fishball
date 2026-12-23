@@ -59,19 +59,8 @@ export function judged(wake, mark, at) {
  * a binding or its report, the task's own report), and the last exchange with its manager, whose words are new input.
  */
 export const leadMark = (doc, task) => JSON.stringify([handlingMark(doc, task), task.exchanges?.at(-1)?.id ?? null, task.exchanges?.at(-1)?.state ?? null])
-/**
- * A task Session's reminder is judged when the turn that took it in is over, however it ended: one cut by a restart or an
- * error was given too, and left uncounted such turns would let the reminders go on without end. Unchanged since it was
- * handed over: one more in vain; undefined otherwise. `told`: the manager heard of this run of them.
- */
-export const remindedAgain = (wake, mark) => (wake.admittedMark === mark
-  ? { count: (wake.stall?.count ?? 0) + 1, seq: wake.admission, mark, ...(wake.stall?.told === true ? { told: true } : {}) } : undefined)
-/** `wake` with its unjudged reminder judged so. */
-export function reminderJudged(wake, mark) {
-  const { stall: _before, ...rest } = { ...wake, judgedSeq: wake.admission }
-  const stall = remindedAgain(wake, mark)
-  return stall === undefined ? rest : { ...rest, stall }
-}
+/** The unit's stall after its task Session's completed turn judged its unjudged admission: one more reminder in vain, or undefined. */
+export const remindedAgain = (wake, mark) => (wake.admittedMark === mark ? { count: (wake.stall?.count ?? 0) + 1, seq: wake.admission, mark } : undefined)
 /** Whether a task Session has been reminded of the unit as often as it is. */
 export const remindedOut = (stall) => (stall?.count ?? 0) >= STALL.taskReminders
 

@@ -20,7 +20,7 @@ import { followsSteps } from './rules.js'
 import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, unitOf, unitSessions, unitsOf, withWakeActivity, workersOf, boundTask, withNotice, withTaskWake } from './tasks.js'
 import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
-import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, reminderJudged, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
+import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 
@@ -369,21 +369,21 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
           }
           quiet = blocking || backingOff(wake.stall, at)
         } else {
-          // One inherited from before a restart was given in a turn that is over: the restart cut it, if nothing else ended it.
-          const judging = unjudged(wake) && (ownTurn !== undefined || restart.get(id) === wake.admission)
+          if (restart.get(id) === wake.admission) Object.assign(wake, consumed(wake))
+          const judging = ownTurn !== undefined && unjudged(wake)
           const mark = wake.stall !== undefined || judging ? leadMark(doc, task) : undefined
           if (!stands(wake.stall, mark)) delete wake.stall
           if (judging) {
-            const next = reminderJudged(wake, mark)
-            if (next.stall === undefined) delete wake.stall
-            Object.assign(wake, next)
-          }
-          if (remindedOut(wake.stall) && wake.stall.told !== true) {
-            wake.stall = { ...wake.stall, told: true }
-            const known = inVain.find((entry) => entry.task === task) ?? { task, count: 0, steps: [] }
-            if (!inVain.includes(known)) inVain.push(known)
-            known.count = Math.max(known.count, wake.stall.count)
-            if (unit !== task) known.steps.push({ id: unit.id, title: unit.name })
+            const stall = remindedAgain(wake, mark)
+            wake.judgedSeq = wake.admission
+            if (stall === undefined) delete wake.stall
+            else wake.stall = stall
+            if (remindedOut(stall)) {
+              const known = inVain.find((entry) => entry.task === task) ?? { task, count: 0, steps: [] }
+              if (!inVain.includes(known)) inVain.push(known)
+              known.count = Math.max(known.count, stall.count)
+              if (unit !== task) known.steps.push({ id: unit.id, title: unit.name })
+            }
           }
           quiet = remindedOut(wake.stall)
         }
@@ -469,9 +469,7 @@ function withConsumedTurn(doc, end) {
     for (const unit of taskUnits(task)) {
       const wake = wakes[unit.id]
       if (wake === undefined || toTaskOnly(wake) !== (end.taskId !== undefined) || !unjudged(wake)) continue
-      // A stop is asked for, so it judges nothing; a task Session's turn that failed or was cut had its reminder all the same.
-      const counted = end.taskId !== undefined && [TURN_OUTCOME.interrupted, TURN_OUTCOME.teardown].includes(end.outcome) && !isStopped(doc, task.id)
-      wakes = { ...wakes, [unit.id]: counted ? reminderJudged(wake, leadMark(doc, task)) : consumed(wake) }
+      wakes = { ...wakes, [unit.id]: consumed(wake) }
     }
   }
   return wakes === doc.wakes ? doc : { ...doc, wakes }

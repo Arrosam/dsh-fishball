@@ -51,10 +51,6 @@ export const triedAgain = (doc, taskId) => (incidentOf(doc, taskId) === undefine
 export function tellFailure(doc, task, noticeId, incident) {
   const standing = incidentOf(doc, task.id)
   if (standing?.projectId === task.project_id && (standing.cause === CAUSE.giveUp || sameFailure(standing, incident))) return doc
-  // Reminders in vain must not take the place of a failure the manager still has to deal with either: they are told once it is over.
-  if (incident.cause === CAUSE.unhandled && standing?.projectId === task.project_id && standing.cause !== CAUSE.unhandled && standing.cause !== CAUSE.giveUp) {
-    return withTaskWake(doc, task.id, (record) => ({ ...record, failed: { ...standing, before: { ...incident, noticeId, projectId: task.project_id } } }))
-  }
   // A passing error must not hide that the Session acts on no reminder: that stands again once a turn completes (`turnCompleted`).
   const before = incident.cause === CAUSE.unhandled || incident.cause === CAUSE.giveUp ? undefined : standing?.cause === CAUSE.unhandled ? standing : standing?.before
   const marked = withTaskWake(doc, task.id, (record) => ({ ...record, failed: { ...incident, ...(before === undefined ? {} : { before }), noticeId, projectId: task.project_id } }))
