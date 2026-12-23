@@ -279,9 +279,9 @@ window.__ModuleLoader__.load({
        * headed by Default's name), or the Project whose own Project session shows it.
        * `arrivals` (`createArrivals`) keeps the board open on the session a Back leads to; `arrival` numbers this
        * session's entries that show the board, each of which puts it back at `root`. `onLeave` calls back when the
-       * board's session goes off screen.
+       * board's session goes off screen; `visible`: whether DSH displays the board's tab.
        */
-      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
+      function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, visible, onLeave }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
         // One navigation at a time: a later choice (a report, a tile, the header's Open, Back, Archive or Delete), a board move, leaving the session
@@ -366,6 +366,9 @@ window.__ModuleLoader__.load({
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
         const { quote, quoteProject, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
+        // This body also stays mounted behind the column's other tabs, where a modal shows nothing yet blocks the page: a deletion
+        // preview, asked for or open, goes once the board is not displayed.
+        React.useLayoutEffect(() => { if (!visible) { places.moves.current += 1; deletion.cancel() } }, [visible])
         const lines = [lost ? { text: closed ? t('closed') : t('lost') } : null, write.outcome ? { text: write.outcome.text, error: write.outcome.error } : null]
         // The procedure screens' location, kept while it is in this board's scope (`inScope`); a deleted Project, or one
         // a live update moved under another root, falls back to the board's root (Home's library on main, the root
@@ -561,7 +564,7 @@ window.__ModuleLoader__.load({
         if (root === undefined) return note({ text: t('foreign'), extra: { [HOOK.foreign]: true } })
         // Keyed by its root: another root's board starts at its own top, never at a place the last one left.
         return h(ManagerBoard, {
-          key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals, arrival,
+          key: root, t, board, lost, closed, recovered, language, inputActions, page: ctx, root, arrivals, arrival, visible,
           onLeave: (leave) => arrivals.onLeave(sessionId, leave),
         })
       }

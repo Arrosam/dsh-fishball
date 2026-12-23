@@ -317,25 +317,40 @@ window.__ModuleLoader__.load({
       const pageFocused = (doc) => doc?.hasFocus?.() !== false
       /** Focus `node` unless the page has no keyboard to move (pageFocused): for a move that may follow an answer, not only a press. */
       const focusIfHere = (node) => { if (pageFocused(node?.ownerDocument)) node?.focus?.({ preventScroll: true }) }
+      /** Run `move` once the page has the keyboard (pageFocused): now, or when the owner is back in it. Answers what calls it off. */
+      const onceHere = (doc, move) => {
+        let timer
+        const attempt = () => { if (pageFocused(doc)) move(); else doc.defaultView.addEventListener('focus', later, { once: true }) }
+        // The press that brings the owner back puts the focus where it landed only after this event.
+        const later = () => { timer = setTimeout(attempt) }
+        attempt()
+        return () => { clearTimeout(timer); doc?.defaultView?.removeEventListener('focus', later) }
+      }
       /**
-       * Shared modal dialog shell: showModal where offered, focus its first action, and return focus to the
-       * trigger on unmount when that trigger is still on the page (a completed delete may have removed it).
+       * Shared modal dialog shell: showModal where offered, focus its first action, and on unmount return a lost focus to the
+       * trigger, or to the screen's heading when the trigger is gone. A dialog that an answer opens (Delete project's preview) waits
+       * unseen while the owner is outside the page: showModal() itself takes the keyboard.
        */
       function useDialogFocus(ref) {
         const previousFocus = React.useRef(null)
         React.useLayoutEffect(() => {
           const dialog = ref.current
-          previousFocus.current = dialog?.ownerDocument?.activeElement ?? null
-          // Modal where the browser offers it (focus stays inside, the board stays put underneath).
-          if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
-          dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+          const doc = dialog?.ownerDocument
+          const root = dialog?.closest(marked(HOOK.root))
+          previousFocus.current = doc?.activeElement ?? null
+          const callOff = onceHere(doc, () => {
+            // Modal where the browser offers it (focus stays inside, the board stays put underneath).
+            if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
+            dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
+          })
           return () => {
+            callOff()
             const previous = previousFocus.current
-            if (!previous?.isConnected || !pageFocused(previous.ownerDocument)) return
-            // React removes the dialog only after this, and an open modal keeps the rest of the page from taking focus.
-            // Not closed above without the page's focus: close() itself focuses the trigger.
-            dialog?.close?.()
-            previous.focus?.({ preventScroll: true })
+            // Once React is done: until then the open modal keeps the rest of the page from taking focus, and the trigger may still
+            // be disabled by the write that just ended.
+            queueMicrotask(() => {
+              if (doc?.activeElement === doc?.body) focusIfHere(previous?.isConnected ? previous : root?.querySelector('.' + S.heading))
+            })
           }
         }, [ref])
       }
