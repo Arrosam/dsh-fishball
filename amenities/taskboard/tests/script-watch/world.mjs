@@ -85,11 +85,39 @@ export async function restarted(t, w, disk) { w.stopRow(); await w.settle(2); re
 
 /** Every record of either lane the board queued about a retirement; `id`: one task's (the card's or a waiting task's). */
 export const notices = (w, id = '') => [...w.io.task, ...w.io.project].filter((r) => r.key.startsWith(NOTICE + id))
-/** A record that left core's queue without its session having read it. */
-export async function lose(w, record, outcome = 'dismissed') {
+/** A record that left core's queue without its session having read it; failed: its turn ended in an error. */
+export async function lose(w, record, outcome = 'dismissed', failed) {
   record.handed = outcome
-  await w.io.view().settle(record, outcome)
+  await w.io.view().settle(record, outcome, failed)
   await w.settle(12)
+}
+/** The id of the notice about task `id`: `what` was retired (the arm) or waits (the block), and when the card's arm was retired. */
+export const noticeId = (w, id, what, cardId = at(1)) => NOTICE + [id, what, w.task(cardId).watch.retiredAt].join(':')
+/** The notices of `id` still stored by the board, not yet taken by core. */
+export const unsent = (doc, id = '') => Object.values(doc.facts ?? {}).filter((fact) => fact.noticeId.startsWith(NOTICE + id))
+/** The notices a session would read at its next turn. */
+export const holding = (w, id) => notices(w, id).filter((r) => r.handed === null && w.io.view().isCurrent(r) && !w.io.view().isObsolete(r))
+/** Core whose queue takes nothing for `lanes` while `gate.away`. */
+export const awayFrom = (lanes, gate = { away: true }) => (core) => ({ ...core, boardQueue: { ...core.boardQueue, ...Object.fromEntries(lanes.map((name) => [name, async (...args) => {
+  if (gate.away) throw Object.assign(new Error('fbtest queue away'), { code: 'wake-unavailable' })
+  return core.boardQueue[name](...args)
+}])) } })
+/**
+ * Core that remembers `records` of an earlier start, as its queue does by lane and key: the same event again is taken as
+ * told already, another one under its key is refused.
+ */
+export const remembering = (records) => (core) => {
+  const known = (name, id, event) => records.find((r) => r.key === event.key && (name === 'enqueueForTask' ? r.target.kind === 'task' && r.delivery.taskId === id : r.target.kind !== 'task' && r.delivery.projectId === id))
+  const taking = (name) => async (id, input, ...rest) => {
+    const fresh = []
+    for (const event of [input].flat()) {
+      const old = known(name, id, event)
+      if (old === undefined) fresh.push(event)
+      else if (json([old.summary, old.payloadRef]) !== json([event.summary, event.payloadRef])) throw Object.assign(new Error('fbtest another event under its key'), { code: 'wake-conflict' })
+    }
+    if (fresh.length > 0) await core.boardQueue[name](id, fresh, ...rest)
+  }
+  return { ...core, boardQueue: { ...core.boardQueue, enqueueForTask: taking('enqueueForTask'), enqueueForProject: taking('enqueueForProject') } }
 }
 /** What its session reads of a record, now or when it was handed to it. */
 export const textOf = (w, r) => r.text ?? w.io.view().present(r, [r]).map((part) => part.text ?? '').join('\n')

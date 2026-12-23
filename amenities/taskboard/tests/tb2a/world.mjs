@@ -152,7 +152,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
   const state = {
     doc: disk ? disk.read() : { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
-    writes: [], warnings: [], callSeq: 0,
+    writes: [], warnings: [], logs: [], callSeq: 0,
     mainSessionId,
     mainSetups: [], taskSetups: [], projectSetups: [],
     routes: new Map(), registeredPorts: [], intercepts: [], mainWakes: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
@@ -317,8 +317,13 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   const listeners = []
   const effects = []
   let provided = instance
+  /** Every line the row logs, with how many board writes stood by then; `warnings` holds the warnings and errors alone. */
+  const log = (level) => (...line) => {
+    state.logs.push({ level, line, writes: state.writes.length })
+    if (level === 'warn' || level === 'error') state.warnings.push(line)
+  }
   const ctx = {
-    logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
+    logger: () => ({ warn: log('warn'), error: log('error'), info: log('info'), debug: log('debug') }),
     storage: { domain: { open: async () => openDomain() } },
     connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
     get: (name) => (name === FISHBALL_HOST.service ? provided : name === 'profileContext' && disk ? { home: disk.home } : undefined),
