@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts, projectRecord } from './tb2a/world.mjs'
 import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, heldDeletion, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, unstarted } from './ps1-worker/unstarted.mjs'
-import { P, T1, TARGET, W1, accepted, clone, fixture, json, next, until, world } from './ps1-worker/world.mjs'
+import { P, T1, W1, accepted, clone, fixture, json, next, until, workerReturns, world } from './ps1-worker/world.mjs'
 
 const A = W1.action
 const S = TB2A.status
@@ -242,13 +242,7 @@ const ENDS = Object.freeze([
   ['failed', { outcome: 'stopped', stop: { kind: 'error', message: 'QUOTA: fbtest used up' } }, false, 'QUOTA: fbtest used up'],
   ['completed', { outcome: 'completed', finalMessage: { text: 'fbtest all done', truncated: false } }, false, 'fbtest all done'],
 ])
-async function returns(w, payload) {
-  const source = { targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, serverName: TARGET.serverName, name: TARGET.name }
-  const event = { source, eventId: next('event'), mailboxGeneration: 'fbtest-mailbox', sequence: 1, type: 'turn-finished', at: Date.now(), sourceSessionId: WORKER, correlationId: null, payload: { sessionId: WORKER, ...payload }, payloadDigest: 'fbtest-digest' }
-  const { handler } = w.state.intercepts.filter(({ registration }) => registration.types.includes(event.type) && (registration.filter?.(event) ?? true))[0]
-  await handler(event, { accept: async () => true, commit: async (send) => send(), release: async () => true })
-  await w.settle(12)
-}
+const returns = (w, payload) => workerReturns(w, WORKER, payload)
 for (const [label, payload, cut, words] of ENDS) for (const own of [true, false]) {
   test('F2 a worker\'s turn ' + label + ': what ' + (own ? 'its task session\'s follow-up' : 'the manager\'s notice') + ' says of it ' + (cut ? 'is that the last turn was interrupted and did not finish' : 'keeps its words and claims no interruption'), async (t) => {
     const w = own ? await led(t) : await world(t)

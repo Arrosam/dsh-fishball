@@ -52,6 +52,8 @@ export function fixture({ led = [], tasks = [], patch = {}, ...extra } = {}) {
   })
 }
 
+/** Core's queue numbers grow over restarts too: no world of a test starts them again. */
+let queueSeq = 100
 export const settle = async (rounds = 6) => { for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 6)) }
 export async function until(check, label, timeoutMs = 4000) {
   const end = Date.now() + timeoutMs
@@ -65,7 +67,7 @@ export async function until(check, label, timeoutMs = 4000) {
  * replace members before the instance is published; workers are the sessions its DSH has from the start ([id, state]).
  */
 export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance, workers = [] } = {}) {
-  const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(workers), connected: true, stopPlan: new Map(), order: [], stopActivity: [], epoch: TARGET.endpointEpoch, seq: 100, turns: new Map() }
+  const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(workers), connected: true, stopPlan: new Map(), order: [], stopActivity: [], epoch: TARGET.endpointEpoch, get seq() { return queueSeq }, set seq(value) { queueSeq = value }, turns: new Map() }
   const subscribe = (set) => (fn) => { set.add(fn); return () => set.delete(fn) }
   const summary = ([sessionId, state]) => ({ sessionId, title: 'fbtest worker', workspaceId: null, running: state === 'running', runningSubagents: 0, pendingInteraction: state === 'waiting' })
   const targets = () => ({ version: 1, targets: [{ ...TARGET, endpointEpoch: io.epoch, kind: 'remote', state: io.connected ? 'connected' : 'failed', runningSessions: [...io.workers].filter(([, s]) => s !== 'idle').map(([sessionId, state]) => ({ sessionId, title: 'fbtest worker', state })) }] })
@@ -250,6 +252,14 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
       base.hostEmit('session/event', agent.session, event)
       await settle()
     },
+    /**
+     * Core drops records it had handed to a turn: that turn ended in an error (failed, their last settlement), or was stopped
+     * before its session read them.
+     */
+    async drop(records, { failed = false } = {}) {
+      for (const record of records) { record.handed = 'dismissed'; await (failed ? io.view().settle(record, 'dismissed', true) : io.view().settle(record, 'dismissed')) }
+      await settle(12)
+    },
     /** Core took these waking records of the task's lane into a turn that was stopped before the session read them. */
     async dismiss(taskId) {
       const taken = io.task.filter((r) => r.handed === null && r.wake && r.delivery.taskId === taskId && !io.held(r) && io.view().isCurrent(r))
@@ -341,3 +351,12 @@ export function refused(out, code, field, label = '') {
 export function accepted(out, label = '') { assert.equal(out?.ok, true, label + ' accepted: ' + json(out)); return out }
 /** The records among got whose shown text carries words. */
 export const withWords = (got, words) => got.filter((r) => r.text.includes(words))
+
+/** The turn-finished event of worker session workerId, offered to the board as core does. */
+export async function workerReturns(w, workerId, payload) {
+  const source = { targetId: TARGET.targetId, endpointEpoch: TARGET.endpointEpoch, serverName: TARGET.serverName, name: TARGET.name }
+  const event = { source, eventId: next('event'), mailboxGeneration: 'fbtest-mailbox', sequence: 1, type: 'turn-finished', at: Date.now(), sourceSessionId: workerId, correlationId: null, payload: { sessionId: workerId, ...payload }, payloadDigest: 'fbtest-digest' }
+  const { handler } = w.state.intercepts.filter(({ registration }) => registration.types.includes(event.type) && (registration.filter?.(event) ?? true))[0]
+  await handler(event, { accept: async () => true, commit: async (send) => send(), release: async () => true })
+  await w.settle(12)
+}
