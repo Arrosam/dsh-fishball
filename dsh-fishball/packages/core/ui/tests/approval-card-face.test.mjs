@@ -278,10 +278,26 @@ const LOOKALIKES = Object.freeze([
 deckCase('APPR-D5-EP-01', 'words of look-alikes alone', 'D5 EP: ' + LOOKALIKES.map(([row]) => row).join('; ') + ' → each letter of a word made only of Cyrillic or Greek letters that all look Latin is followed by its code point; an ordinary word has none', async (t) => {
   compare(await namedRows(await pageOf(t), LOOKALIKES))
 })
-deckCase('APPR-D5-EP-02', 'in every place', 'D5 EP: such a word as the DSH name, session id, tool, directory, reason, a path and an added argument\'s name and value → its four letters are named in each', async (t) => {
+deckCase('APPR-D5-EP-02', 'in every place', 'D5 EP: such a word as the DSH name, session id, tool, directory, a path, an added argument\'s name and value, and in the reason → its four letters are named in each but the reason, where it is an ordinary word', async (t) => {
   const d = await pageOf(t)
   const face = await showCard(d, approvalCard({ target: C_COCO, sessionId: C_COCO, toolName: C_COCO, reason: C_COCO, assessment: { workdir: '/' + C_COCO, fields: [field('path', '/' + C_COCO), extraField(C_COCO, C_COCO)] } }))
-  assert.equal((face.approval.match(/U\+04(41|3E)/g) ?? []).length, 8 * C_COCO.length, squash(face.approval))
+  const named = (text) => (text.match(/U\+04(41|3E)/g) ?? []).length
+  assert.deepEqual([named(face.approval), named(face.reason)], [7 * C_COCO.length, 0], squash(face.approval))
+})
+/** [row, the session's reason, the letters that must be followed by their code point there]. */
+const REASONS = Object.freeze([
+  ['Russian look-alike words', '\u0441 \u0432\u0441\u0435 \u041D\u0415\u0422 ' + C_COCO, []], ['a Greek look-alike word', '\u03BA\u03B1\u03B9 ' + G_CAP, []],
+  ['a word mixing Latin with Cyrillic', '\u0432\u0441\u0435 p\u0430ypal', ['\u0430']], ['a word mixing Latin with Greek', '\u03BA\u03B1\u03B9 g\u03BFogle', ['\u03BF']],
+])
+deckCase('APPR-D5-EP-03', 'the reason', 'D5 EP: ' + REASONS.map(([row]) => row).join('; ') + ' in the session\'s reason → only a word that mixes scripts is named there; the look-alike words \u0441 and \u041D\u0415\u0422 in the command beside it are', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (const [row, reason, letters] of REASONS) {
+    const face = await showCard(d, approvalCard({ reason, assessment: { fields: [field('command', 'echo \u0441 \u041D\u0415\u0422')] } }))
+    const codes = (text) => text.match(/U\+[0-9A-F]{4}/g) ?? []
+    rows.push([row, [codes(face.reason), codes(fieldOf(face).text)], [letters.map((letter) => codeOf(letter.codePointAt(0))), ['U+0441', 'U+041D', 'U+0415', 'U+0422']]])
+  }
+  compare(rows)
 })
 /** [row, the command, the host whose ASCII form shows (null: none does)]. */
 const HOSTS = Object.freeze([
