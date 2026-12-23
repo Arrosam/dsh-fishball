@@ -6,6 +6,12 @@
 const CJK_END = '，。；：、！？（）「」『』《》【】“”‘’…'
 /** What a path goes on with. */
 const IN_PATH = `[^\\s"'\`<>|;,()${CJK_END}]`
+/** A credential's name in English, alone or in another one (DB_PASSWORD). `pass` only so (DB_PASS): a test result says "pass: 12". */
+const NAME = 'password|passwd|passphrase|passcode|pwd|(?<=[_-])pass|secret|token|api[ _-]?key|access[_-]?key|private[_-]?key|authorization|credential'
+/** The next word has a digit, as a secret has and "required", "expired" or "JWT" has not. */
+const WITH_DIGIT = '(?=[!-~]{0,80}\\d)'
+/** Where a machine's own files are: such a path is hidden even where an API's ("GET /api/v1/orders") is not. */
+const HOST_ROOTS = 'Users|home|root|Volumes|private|var|tmp|etc|opt|usr|mnt|srv|Library|Applications'
 /** An unquoted value after a credential's name. */
 const VALUE = `[^\\s"',;${CJK_END}]`
 /** A value after the words 是 / 为, which go on in Chinese far more often than they name one: ASCII, three characters or more. */
@@ -42,14 +48,15 @@ export const FAILURE = Object.freeze({
     Object.freeze({ pattern: /\b(?:bearer|basic)\s{1,8}[\w.~+/=-]{8,}/gi, text: '[credential]' }),
     Object.freeze({ pattern: new RegExp(`\\bcookie["']?\\s{0,8}[:=：]\\s{0,8}[^\\n${CJK_END}]+`, 'gi'), text: '[credential]' }),
     // name = value, whatever is around the name (DB_PASSWORD, access_token, x-api-key), quoted or not.
-    Object.freeze({ pattern: new RegExp(`(?:password|passwd|passphrase|secret|token|api[ _-]?key|access[_-]?key|private[_-]?key|authorization|credential)[\\w-]{0,40}["']?\\s{0,8}[:=：]\\s{0,8}(?:${QUOTED}|${VALUE}+)`, 'gi'), text: '[credential]' }),
-    Object.freeze({ pattern: new RegExp(`(?:password|passwd|passphrase)\\s{1,8}is\\s{1,8}${VALUE}+`, 'gi'), text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`(?:${NAME})[\\w-]{0,40}["']?\\s{0,8}[:=：]\\s{0,8}(?:(?:token|apikey|digest|negotiate)\\s{1,8})?(?:${QUOTED}|${VALUE}+)`, 'gi'), text: '[credential]' }),
+    Object.freeze({ pattern: new RegExp(`(?:${NAME})[\\w-]{0,40}["'\`]?(?:\\s{1,8}is\\s{1,8}|\\s{0,8}[是为]\\s{0,8})["'\`]?${WITH_DIGIT}${VALUE}+`, 'gi'), text: '[credential]' }),
     Object.freeze({ pattern: new RegExp(`(?:密码|口令|令牌|密钥|私钥|凭据|凭证)\\s{0,8}(?:(?:是|为)?\\s{0,8}[:：=]\\s{0,8}(?:${QUOTED}|${VALUE}+)|(?:是|为)\\s{0,8}(?:${QUOTED}|${ASCII_VALUE}))`, 'g'), text: '[credential]' }),
     Object.freeze({ pattern: new RegExp(`(?<!\\S)--[\\w-]{0,40}(?:password|passwd|token|secret|key)[\\s=]{1,8}${VALUE}+`, 'gi'), text: '[credential]' }),
     Object.freeze({ pattern: /\b(?:(?:sk|pk|rk)[-_]|gh[opsu]_|github_pat_|xox[abprs]-|glpat-|AKIA|AIza|eyJ)[\w-]{12,}(?:\.[\w-]+)*/g, text: '[credential]' }),
-    Object.freeze({ pattern: /\b[A-Za-z0-9+_]{40,}={0,2}/g, text: '[credential]' }),
+    // Not a long name: snake_case, CONSTANT_CASE, or letters alone (a test, a constant, a method).
+    Object.freeze({ pattern: /\b(?![a-z0-9]+(?:_[a-z0-9]+){2})(?![A-Z0-9]+(?:_[A-Z0-9]+){2})(?=[A-Za-z0-9+_]{0,60}\d)[A-Za-z0-9+_]{40,}={0,2}/g, text: '[credential]' }),
     Object.freeze({ pattern: new RegExp(`(?<![\\w/.~$}-])(?:~[\\w.-]{0,40}|\\$HOME|\\$\\{HOME\\})/${IN_PATH}*`, 'g'), text: '[path]' }),
-    Object.freeze({ pattern: new RegExp(`(?<![\\w/.~$}-])/(?!/)${IN_PATH}*/${IN_PATH}*`, 'g'), text: '[path]' }),
+    Object.freeze({ pattern: new RegExp(`(?<![\\w/.~$}-])(?:(?=/(?:${HOST_ROOTS})/)|(?<!(?:接口|路由|GET|POST|PUT|PATCH|DELETE|HEAD)\\s{0,3}))/(?!/)${IN_PATH}*/${IN_PATH}*`, 'g'), text: '[path]' }),
     Object.freeze({ pattern: new RegExp(`\\b[A-Za-z]:[\\\\/](?!/)${IN_PATH}+|\\\\\\\\${IN_PATH}+`, 'g'), text: '[path]' }),
   ]),
 })
