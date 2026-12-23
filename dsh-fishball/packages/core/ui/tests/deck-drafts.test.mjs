@@ -647,7 +647,9 @@ deckCase('DECK-DRAFT-ST-12', 'stored binding', 'M2/H3: two single-choice cards; 
   await assertDraft(d, DR.labels[0], 'the pick written')
   await d.setAttachments([ID.a1])
   await switchFor(d, B, '')
-  assert.deepEqual(await bindingOf(d), { draftKey: entryKey(B), drafts: { [entryKey(A)]: keptDraft(DR.labels[0], { picks: [0] }) }, home: null }, 'A\'s draft kept with its pick')
+  // The binding also says which options a pick was made on (review leftovers R2), in a form this contract leaves open.
+  const { draftKey, drafts, home } = await bindingOf(d)
+  assert.deepEqual({ draftKey, drafts, home }, { draftKey: entryKey(B), drafts: { [entryKey(A)]: keptDraft(DR.labels[0], { picks: [0] }) }, home: null }, 'A\'s draft kept with its pick')
   assert.equal((await d.local(STORE.drafts(MANAGER))).includes(ID.a1), false, 'no attachment id stored')
   for (const key of RETIRED_STORE) assert.equal(await d.stored(key), null, 'nothing in sessionStorage ' + key)
   assert.equal(await d.stored(STORE.open), '1', 'the open state stays in sessionStorage')
