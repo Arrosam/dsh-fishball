@@ -685,7 +685,7 @@ window.__ModuleLoader__.load({
         return draftOf({ text: value.text, ...storedChipsOf(value.text, value.references, value.command), picks })
       }
       const HOME = ASKS_UI.home
-      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null })
+      const NO_BINDING = Object.freeze({ draftKey: HOME, drafts: Object.freeze({}), home: null, chosen: null, shapes: Object.freeze({}) })
       /**
        * The draft binding of conversation `scope` (M2): kept per conversation in localStorage, the scope DSH keeps
        * that conversation's composer draft in (dsh-client-ui-conversation stores.ts), so the binding and the draft
@@ -697,7 +697,8 @@ window.__ModuleLoader__.load({
         const drafts = isRecord(stored.drafts) ? Object.entries(stored.drafts).map(([key, value]) => [key, storedDraftOf(value)]).filter(([, draft]) => draft) : []
         // Legacy null meant ordinary chat. Only a new binding can be between a taken answer and its next slot.
         const draftKey = typeof stored.draftKey === 'string' || (stored.draftKey === null && 'home' in stored) ? stored.draftKey : HOME
-        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null, chosen: storedChosenOf(draftKey, stored.chosen) })
+        return Object.freeze({ draftKey, drafts: Object.freeze(Object.fromEntries(drafts)), home: storedDraftOf(stored.home) ?? null, chosen: storedChosenOf(draftKey, stored.chosen),
+          shapes: Object.freeze(isRecord(stored.shapes) ? { ...stored.shapes } : {}) })
       }
       /**
        * The active slot's pick as stored with its binding (`{text, picks}`, its key the binding's draftKey), or null. DSH
@@ -709,12 +710,15 @@ window.__ModuleLoader__.load({
         ? Object.freeze({ key, text: value.text, picks: Object.freeze([...value.picks]) }) : null)
       // Like DSH's own stored draft, never persist browser object ids.
       const persistent = ({ attachmentIds, ...kept }) => kept
-      function writeBinding(scope, { draftKey, drafts, home, chosen = null }) {
+      function writeBinding(scope, { draftKey, drafts, home, chosen = null, shapes }) {
         const stored = Object.entries(drafts).map(([key, draft]) => [key, persistent(draft)])
         // Only the active slot's pick is kept (an inactive slot keeps its own with its draft, rebind).
         const active = chosen?.key === draftKey ? { chosen: { text: chosen.text, picks: chosen.picks } } : {}
+        // With each pick, the shape of the question it was made on: options changed while the page was away drop it too (follow).
+        const picked = Object.entries(shapes).filter(([key]) => drafts[key]?.picks || (active.chosen && key === draftKey))
+        const pickedOn = picked.length ? { shapes: Object.fromEntries(picked) } : {}
         write(S.draftsOf(scope), draftKey === HOME && !stored.length && !active.chosen ? null
-          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active }), draftArea)
+          : JSON.stringify({ draftKey, drafts: Object.fromEntries(stored), home: home && persistent(home), ...active, ...pickedOn }), draftArea)
       }
 
       const isId = (value) => typeof value === 'string' && value !== ''
@@ -828,7 +832,9 @@ window.__ModuleLoader__.load({
             })
           },
           /**
-           * Follows a live frame: the order keeps its places; sent keys, refusals and kept drafts of gone entries go.
+           * Follows a live frame: the order keeps its places; sent keys, refusals and kept drafts of gone entries go. A pick is an
+           * option's index, so it goes for good once its question's answer shape (`shapes`, as last followed) changes in place:
+           * the index may name another option by now, even the approving one. The text stays.
            * Returns the attachment ids of the drafts that went, for the caller to release (their card is answered or
            * withdrawn: an answer carried its attachments already serialized).
            */
@@ -840,10 +846,16 @@ window.__ModuleLoader__.load({
             if (state.sending.some((key) => !live.has(key))) patch.sending = Object.freeze(state.sending.filter((key) => live.has(key)))
             const gone = Object.keys(state.refused).filter((key) => !live.has(key))
             if (gone.length) patch.refused = Object.freeze(without(state.refused, gone))
+            const shapes = Object.fromEntries(entries.filter((entry) => entry.answerable).map((entry) => [entry.key, answerShapeOf(entry.question)]))
+            // A card gone for a frame, or a pick an earlier build stored without its shape, has none to match: that pick goes too.
+            const reshaped = (key) => shapes[key] !== state.shapes[key]
+            if (JSON.stringify(shapes) !== JSON.stringify(state.shapes)) patch.shapes = Object.freeze(shapes)
+            if (reshaped(state.chosen?.key)) patch.chosen = null
+            const unpicked = Object.entries(state.drafts).filter(([key, draft]) => draft.picks && reshaped(key)).map(([key, draft]) => [key, draftOf({ ...draft, picks: null })])
             const goneDrafts = Object.keys(state.drafts).filter((key) => !live.has(key))
             // Read before `set` replaces the state that still holds them.
             const goneIds = goneDrafts.flatMap((key) => state.drafts[key].attachmentIds)
-            if (goneDrafts.length) patch.drafts = Object.freeze(without(state.drafts, goneDrafts))
+            if (goneDrafts.length || unpicked.length) patch.drafts = Object.freeze({ ...without(state.drafts, goneDrafts), ...Object.fromEntries(unpicked) })
             if (Object.keys(patch).length) set(patch)
             return goneIds
           },
