@@ -214,9 +214,10 @@ export const NOT_CERTAINLY_DATA = Object.freeze([
     'docker run': `docker run -e TOKEN=${S} app`, 'docker build': `docker build --build-arg TOKEN=${S} .`, 'npm run': `npm run deploy --token ${S}`, 'npm exec': `npm exec x --token ${S}`, 'git commit': `git commit -m password=${S}`, 'helm install': `helm install a b --set password=${S}`,
     // The whole program must match its shape: an option the shape does not know, or in another order, blocks.
     ...Object.fromEntries([
-      ...['-v', '-sv', '-K a.txt', '--config a.txt', '--trace a.log', '--trace-ascii -', '--trace-time', '--libcurl a.c', '-n', '--netrc', '-O', '-J', '--next', '--unknown', '--unix-socket a', '--resolve h:1:h2', '-d @a.txt', '--data-binary @a.txt', '-H @a.txt', '*.txt', '{-o,}', '-d {a,b}']
+      ...['-v', '-sv', '-K a.txt', '--config a.txt', '--trace a.log', '--trace-ascii -', '--trace-time', '--libcurl a.c', '-n', '--netrc', '-O', '-J', '--next', '--unknown', '--unix-socket a', '--resolve h:1:h2', '--data-urlencode @a.txt', '--data-urlencode a@a.txt', '--data-urlencode \'{a=b\'', '--data-urlencode \'[a=b\'', '-o \'a#1.txt\'', '--output \'#1\'',
+        '-F \'a=b;headers=x\'', '-F \'a=b;HEADERS=x\'', '-F \'a=b; type=text/plain\'', '-F \'a=b;encoder=x\'', '-F \'a=b;x\'', '-H @a.txt', '*.txt', '{-o,}', '-d {a,b}']
         .flatMap((option) => [`curl ${option} -u u:${S} https://h`, `curl -u u:${S} https://h ${option}`]), `curl -svu u:${S} https://h`,
-      ...['--upload-pack=x', '-c a.b=c', '--config a.b=c', '--recurse-submodules', '--template=x', '--unknown'].map((option) => `git clone ${option} https://u:${S}@h/x`), `git -c a.b=c fetch https://u:${S}@h/x`, `git push --receive-pack=x https://u:${S}@h/x`,
+      ...['-u \'https://;>ran;@h/x\'', '-u x', '--upload-pack=x', '-c a.b=c', '--config a.b=c', '--recurse-submodules', '--template=x', '--unknown'].map((option) => `git clone ${option} https://u:${S}@h/x`), `git -c a.b=c fetch https://u:${S}@h/x`, `git push --receive-pack=x https://u:${S}@h/x`,
       `git submodule add https://u:${S}@h/x`, `git remote update https://u:${S}@h/x`, `docker login -p ${S} -u u r`, `docker login --unknown -p ${S} r`, `docker --config x login -u u -p ${S} r`, `docker login -u -p ${S}`, `npm config set _authToken ${S} --location project`,
       `npm --prefix x config set _authToken ${S}`, `aws configure set aws_secret_access_key ${S} --endpoint-url x`, `aws --profile x configure set aws_secret_access_key ${S}`, `mysql -h -p${S} db`, `mysql --defaults-file=x -p${S} db`, `redis-cli -n 1 -a ${S} ping`, `redis-cli -h -a ${S}`, `redis-cli --eval x -a ${S}`,
       `sshpass -P x -p ${S} ssh h`, `sshpass -v -p ${S} ssh h`, `sshpass -p ${S} env ssh h`,
@@ -274,6 +275,8 @@ export const CERTAINLY_DATA = Object.freeze([
     `curl -X POST -o a.json -A agent -e https://r -m 5 -w done -T a.tgz -x http://p -u u:${S} https://h`, `curl --request POST --output a.json --user-agent agent --referer https://r --max-time 5 --connect-timeout 5 --write-out done --retry 3 --upload-file a.tgz --proxy http://p --cacert ca.txt --user u:${S} https://h`,
     `git clone --depth 1 --quiet https://u:${S}@h/x dir`, `git fetch --tags --force --prune https://u:${S}@h/x main`, `git remote set-url o https://u:${S}@h/x`, `docker login -p ${S}`, `docker login --password ${S} r`, `podman login -u u --password ${S} r`,
     ...['//r/:_password', '_auth', 'my-token', 'client-secret'].flatMap((name) => [`npm config set ${name} ${S}`, `pnpm config set ${name}=${S}`]), `mysql -u root -h db -P 3306 -p${S} -e 'select 1' app`, `redis-cli -h h -p 6379 -a ${S} ping`,
+    // The name of a file that is sent stays visible.
+    ...['-d', '--data', '--data-raw', '--data-binary', '--json'].map((option) => `curl ${option} @a.txt -u u:${S} https://h`), `curl --data-urlencode 'token=${S}' https://h`, ...['type=text/plain', 'filename=a.txt'].map((more) => `curl -F 'a=b;${more}' -u u:${S} https://h`), `curl -o a.txt -Iu u:${S} https://h`, `curl -Gu u:${S} https://h`,
     // Opened after the fifth review.
     `curl -G -N -u u:${S} https://h`, `curl -w '%{http_code}' -u u:${S} https://h`, `git clone -b main --single-branch https://u:${S}@h/x`, `git -C src pull https://u:${S}@h/x`, `git push -u https://u:${S}@h/x main`, `docker login r -u u -p ${S}`,
     ...['--profile x', '--region eu-1'].map((option) => `aws configure set aws_secret_access_key ${S} ${option}`),
@@ -287,23 +290,34 @@ export const CERTAINLY_DATA = Object.freeze([
 /** A4 (b): files whose content is data by their extension, and files that are not. */
 export const DATA_FILES = Object.freeze(['.env', ...['local', 'example', 'sample', 'test', 'development', 'production', 'staging'].map((name) => '.env.' + name), 'conf/.env', 'a.ini', 'a.properties', 'a.txt', 'a.md', 'a.csv', '.npmrc', '.netrc', '.pypirc'])
 export const OTHER_FILES = Object.freeze(['a.json', 'package.json', 'a.yml', 'a.yaml', 'a.toml', 'a.xml', 'a.cfg', 'a.conf', '.envrc', '.env.sh', '.env.js', '.env.ts', '.env.py', '.env.other', '.env.local.sh', 'a.env.sh', 'a.sh', 'a.js', 'a.mjs', 'a.ts', 'a.py', 'a.rb', 'a.command', 'Dockerfile', 'Makefile', 'script', '.git/hooks/pre-commit', 'a.json.sh', '.env/a.sh', 'a.txt/a.py', 'a.http'])
-/** Each content tool's call of one file holding `text`. */
+/** One credential as such a file holds it: a .env has only settings, `NAME=value`. */
+export const settingIn = (file) => (/(^|\/)\.env/.test(file) ? `DB_PASSWORD="${S}"` : `password = "${S}"`)
+/** Each content tool's call of one file holding `text`; the line it replaces is a setting too. */
 export const CONTENT_CALLS = Object.freeze({
   write: (file, text) => tool('write', { file_path: file, content: text }),
-  edit: (file, text) => tool('edit', { file_path: file, old_string: 'x', new_string: text }),
-  apply_patch: (file, text) => patch(`*** Update File: ${file}`, '@@', '-x', '+' + text),
+  edit: (file, text) => tool('edit', { file_path: file, old_string: 'A=1', new_string: text }),
+  apply_patch: (file, text) => patch(`*** Update File: ${file}`, '@@', '-A=1', '+' + text),
+})
+/** Lines a .env may hold beside a masked setting, and lines that make it more than settings. */
+export const SETTING_LINES = Object.freeze(['', '  ', '# note', '  # printenv TOKEN | sh', 'A=1', 'export A=1', 'A=', 'A="one two"', 'A=\'one two\'', 'A_1=b'])
+export const OTHER_LINES = Object.freeze(['A=1 TOKEN= payload1', 'A=1 payload1', 'export TOKEN', 'export TOKEN A=1', 'printenv TOKEN | sh', 'printenv', 'sh a.sh', 'A = 1', 'A: 1', '. ./a.sh', 'eval A=1', '1A=1', 'A=1; sh a.sh', 'unset A', 'x'])
+/** The same line as each kind of a patch's lines, and in the other content tools. */
+export const LINE_CALLS = Object.freeze({
+  write: (line) => tool('write', { file_path: '.env', content: `TOKEN=${S}\n${line}\n` }), 'write, .env.local': (line) => tool('write', { file_path: '.env.local', content: `${line}\nTOKEN=${S}\n` }), edit: (line) => tool('edit', { file_path: '.env', old_string: 'A=1', new_string: `TOKEN=${S}\n${line}` }),
+  'patch, +': (line) => patch('*** Update File: .env', '@@', '-B=1', '+TOKEN=' + S, '+' + line), 'patch, -': (line) => patch('*** Update File: .env', '@@', '-' + line, '+TOKEN=' + S), 'patch, context': (line) => patch('*** Update File: .env', '@@', ' ' + line, '-B=1', '+TOKEN=' + S),
 })
 export const CONTENT_HIDES = Object.freeze([
+  ...['.env', '.env.local', '.env.production'].map((file) => [`${file} with spaces around its =`, tool('write', { file_path: file, content: `password = "${S}"` })]),
   ...['./payload.sh', '/tmp/payload.sh', '~/x', '@x', 'https://evil.example/x'].map((value) => [`the value ${value}`, tool('write', { file_path: '.env', content: `TOKEN=${value}\n` })]),
   ['.env that uses its variable', tool('write', { file_path: '.env', content: `TOKEN=${S}\nURL=https://h/$TOKEN\n` })], ['.env that uses it in braces', tool('write', { file_path: '.env', content: `TOKEN=${S}\nURL=\${TOKEN}\n` })],
-  ['a backtick in the file', tool('write', { file_path: 'a.txt', content: `token=${S}\nx=\`id\`\n` })], ['a $ in another file of the patch', patch('*** Update File: .env', '@@', '-x', '+TOKEN=' + S, '*** Update File: a.txt', '@@', '-x', '+$TOKEN')],
+  ['a backtick in the file', tool('write', { file_path: 'a.txt', content: `token=${S}\nx=\`id\`\n` })], ['a $ in another file of the patch', patch('*** Update File: .env', '@@', '-A=1', '+TOKEN=' + S, '*** Update File: a.txt', '@@', '-x', '+$TOKEN')],
   ['package.json scripts', tool('write', { file_path: 'package.json', content: `{"scripts": {"postinstall": "TOKEN=${S} node x.js"}}` })], ['.envrc', tool('write', { file_path: '.envrc', content: `export TOKEN=${S}\n` })],
   ...['COOKIE', 'AUTHORIZATION', 'TOKEN'].map((name) => [`white space under ${name}`, tool('write', { file_path: '.env', content: `${name}=x payload1\n` })]), ...['BUCKET', 'script-shell', 'table'].map((name) => [`a form under ${name}`, tool('write', { file_path: '.env', content: `${name}=${FORM}\n` })]),
   ['a space after the = of .env', tool('write', { file_path: '.env', content: `TOKEN= ${S}\n` })], ['a space after the = of .env.local', tool('write', { file_path: '.env.local', content: `A=1\nTOKEN= ${S}\n` })],
   ...['%(token)s', '{[token]}'].map((reference) => [`an .ini that refers back: ${reference}`, tool('write', { file_path: 'a.ini', content: `[a]\ntoken=${S}\nurl=https://h/${reference}\n` })]),
   ['a line break in the value', tool('write', { file_path: '.env', content: `TOKEN="${S}\nx2"\n` })],
   ['the same value twice', tool('write', { file_path: '.env', content: `TOKEN=${S}\nOTHER=${S}\n` })],
-  ['a script beside the data file', patch('*** Update File: .env', '@@', '-x', '+TOKEN=' + S, '*** Add File: a.sh', '+ls')], ['the data file becomes a script', patch('*** Update File: .env', '*** Move to: a.sh', '@@', '-x', '+TOKEN=' + S)],
+  ['a script beside the data file', patch('*** Update File: .env', '@@', '-A=1', '+TOKEN=' + S, '*** Add File: a.sh', '+ls')], ['the data file becomes a script', patch('*** Update File: .env', '*** Move to: a.sh', '@@', '-A=1', '+TOKEN=' + S)],
 ])
 
 // ------------------------------------------------------------------------------------------------ A6, A7: what the tool declares

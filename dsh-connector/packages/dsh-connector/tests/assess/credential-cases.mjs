@@ -7,8 +7,8 @@ import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { bash, DECLARED, DIR, L, LOW, MARK, MODE, RISK, STATUS, tool } from './constants.mjs'
 import {
-  ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, CURL_OPTIONS, CURL_REPEATS, DATA_FILES, EXACT, HEAVY, KEY_VARIABLES, LOW_CALLS, NAME_FORMS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES,
-  PLACES, PLAIN_NAMES, REVIEWED, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, TIME, TOKEN_FORMS, WORDS,
+  ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, CURL_OPTIONS, CURL_REPEATS, DATA_FILES, EXACT, HEAVY, KEY_VARIABLES, LINE_CALLS, LOW_CALLS, NAME_FORMS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES, OTHER_LINES,
+  PLACES, PLAIN_NAMES, REVIEWED, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, SETTING_LINES, settingIn, TIME, TOKEN_FORMS, WORDS,
 } from './credential-constants.mjs'
 import { assertAbsent, assertHidden, assertPlain, assertShape, check, partsOf, plainParts, rowOf, show } from './oracle.mjs'
 
@@ -91,7 +91,12 @@ export function registerCredentialCases(sdk) {
   for (const [part, call] of CERTAINLY_DATA) row('ASSESS3-A4-DATA', part, 'every condition met: may be allowed', (assessCall) => assertData(check(assessCall, call), [S]))
   for (const [files, assertFile, title] of [[DATA_FILES, assertData, 'a data file: may be allowed'], [OTHER_FILES, assertHidden, 'no data file: blocked hidden']]) {
     for (const file of files) row('ASSESS3-A4-FILE', file, title, (assessCall) => {
-      for (const callOf of Object.values(CONTENT_CALLS)) assertFile(check(assessCall, callOf(file, `password = "${S}"`)), [S])
+      for (const callOf of Object.values(CONTENT_CALLS)) assertFile(check(assessCall, callOf(file, settingIn(file))), [S])
+    })
+  }
+  for (const [lines, assertLine, title] of [[SETTING_LINES, assertData, 'still only settings: may be allowed'], [OTHER_LINES, assertHidden, 'more than a setting: blocked hidden']]) {
+    for (const line of lines) row('ASSESS3-A4-ENV', JSON.stringify(line), title, (assessCall) => {
+      for (const callOf of Object.values(LINE_CALLS)) assertLine(check(assessCall, callOf(line)), [S])
     })
   }
   for (const [part, call] of CONTENT_HIDES) row('ASSESS3-A4-FILE', part, 'blocked hidden', (assessCall) => assertHidden(check(assessCall, call), [S, 'payload.sh', 'evil.example']))
