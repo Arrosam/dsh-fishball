@@ -109,17 +109,22 @@ row('GATE-DT', 'a malformed proof', 'B9: userApproval that is not {cardId, quest
 })
 
 // ============================================================================ the live read (B9)
-/** [row, what `inspect` does, the code (undefined: any)] */
+/** [row, what `inspect` answers]. A call without an assessment or with an incomplete one is the port's to refuse: ../approval-card-system.test.mjs. */
 const UNREADABLE = Object.freeze([
-  ...[...Object.values(CARD.gone)].map((reason) => [reason, async () => ({ ok: false, code: CARD.refusal.expired, reason }), CARD.refusal.expired]),
-  ['throws', async () => { throw new Error('fbtest: the list cannot be read') }], ['answers nothing', async () => undefined],
-  ['no assessment', found(undefined)], ['a null assessment', found(null)],
-  ['blocked incomplete', found(ASSESSED.incomplete)], ['assessed low yet blocked incomplete', found({ ...ASSESSED.low, blocked: 'incomplete' })],
+  ...[...Object.values(CARD.gone), CARD.blocked.incomplete].map((reason) => [reason, async () => ({ ok: false, code: CARD.refusal.expired, reason })]),
 ])
-for (const [label, inspect, code] of UNREADABLE) row('GATE-READ-EP', label, 'B9: the live read: ' + label + ' → allow and grant refused, on and off, with and without a valid proof, whatever risk is named; nothing sent, no approval spent', async () => {
+row('GATE-READ-EP', 'throws', 'B9 (fails closed): the live read throws → nothing is sent and no approval is spent, on and off', async () => {
+  for (const on of [true, false]) {
+    const g = gateOf({ on, inspect: async () => { throw new Error('fbtest: the list cannot be read') } })
+    const out = await g.call(OFFER, withProof(argsOf(OFFER, D.allow))).catch(() => ({ ok: false }))
+    assert.equal(out?.ok, false)
+    assert.deepEqual([g.sent, g.spent], [[], 0])
+  }
+})
+for (const [label, inspect] of UNREADABLE) row('GATE-READ-EP', label, 'B9: the live read: ' + label + ' → allow and grant refused, on and off, with and without a valid proof, whatever risk is named; nothing sent, no approval spent', async () => {
   for (const tool of [OFFER, PROMPT]) for (const decision of tool === OFFER ? [D.allow, D.grant] : [D.allow]) for (const on of [true, false]) for (const risk of [undefined, RISK.low]) for (const proof of decision === D.allow ? [false, true] : [false]) {
     const args = argsOf(tool, decision, risk)
-    await refused(gateOf({ on, inspect }), tool, proof ? withProof(args) : args, code, json([tool, decision, on, risk ?? null, proof]))
+    await refused(gateOf({ on, inspect }), tool, proof ? withProof(args) : args, undefined, json([tool, decision, on, risk ?? null, proof]))
   }
 })
 row('GATE-READ-EP', 'a risk word the SPEC does not have', 'B9/B10 (fails closed): assessed "LOW", "safe", "", true or nothing → never let through as low while the switch is on', async () => {

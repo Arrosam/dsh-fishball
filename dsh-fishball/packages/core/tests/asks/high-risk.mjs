@@ -28,6 +28,12 @@
  *   anywhere. prompt_answer keeps decision/risk at the top level: only its top-level userApproval counts. Calls that
  *   are not gated pass through with userApproval stripped from both places.
  *
+ * Changed by the approval cards (SPEC B1–B11, 2026-12-23): the card is ask_user's {approval: {requestRef, reason}} form over the
+ * request the connector lists (./approval-port.mjs), an `approve: true` option or a `request` on a question is refused, the risk is
+ * the connector's assessment and never the call's own word, a userApproval that is given is checked whatever the switch and the
+ * risk, a grant needs a request assessed low, and a reject carries no risk. In these rows a request is assessed as the call
+ * names it, so each keeps its own subject; ./approval-gate.test.mjs has the rows where the two differ.
+ *
  * Levels: integration (the real question cards over a real table with a stand-in live manager whose admissions the
  * case reports; the real gate; the real bridge over a fake link of K1 shapes, with the model's tool definitions
  * mounted into a recording registry).
@@ -45,8 +51,10 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { TOOL, TOOLS as K1_TOOLS, TARGET_STATE } from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { FIXTURE, SUBJECT } from './constants.mjs'
-import { AdmittingManager, json, row, sendAnswers, turns, worldFor } from './world.mjs'
+import { json, row, turns, worldFor } from './world.mjs'
+import { ASSESSED } from '../support/live-requests.mjs'
 import { connectorTools } from '../support/targets-oracle.mjs'
+import { CARD, REF, allowed, approvalWorld, mainCaller, rejected, requestOf } from './approval-port.mjs'
 
 /** The requirements' words. */
 const HR = Object.freeze({
@@ -60,26 +68,21 @@ const HR = Object.freeze({
   }),
   unchecked: 'The approval could not be checked; nothing was sent. Try again.',
   tools: Object.freeze([TOOL.approvalAnswer, TOOL.promptAnswer]),
-  problem: Object.freeze({
-    oneApprove: 'at most one option may have approve: true', multi: 'multi_select',
-    // B1 (the user, 2026-12-01): the problems name questions[1] (the second question of the call).
-    requestRequired: Object.freeze({ path: 'questions[1].request', rule: 'required on a question with an approve option' }),
-    requestShape: Object.freeze({ path: 'questions[1].request', rule: 'must be {sessionId, requestId}, both non-empty strings' }),
-    requestNoApprove: Object.freeze({ path: 'questions[1].options', rule: 'needs exactly one option with approve: true' }),
-  }),
   code2: Object.freeze({ otherRequest: 'user-approval-other-request' }),
   plugin: 'fbtest-high-risk-plugin',
   maybeSent: /may have reached the connector/i,
 })
 const D = Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject', high: 'high', low: 'low' })
 
-/** The request the question approves (B1: one approval is bound to one request) and the calls about it. */
-const REQ = Object.freeze({ sessionId: 'fbtest-s1', approvalId: 'apr_' + '1'.repeat(32), promptId: 'fbtest-prompt-1' })
-/** The request field of a question approving `tool`'s request: approval_answer → approvalId, prompt_answer → promptId. */
-const requestFor = (tool, over = {}) => ({ sessionId: REQ.sessionId, requestId: tool === TOOL.promptAnswer ? REQ.promptId : REQ.approvalId, ...over })
-/** One high-risk-gated question: Approve (approve: true) or Decline, bound to approval_answer's request by default. */
-const APPROVE_Q = Object.freeze({ id: 'fbtest-hr-q', question: 'FBTEST Allow the deploy?', choiceRequired: true, request: requestFor(TOOL.approvalAnswer), options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) })
-const approveQ = (tool, over) => ({ ...APPROVE_Q, request: requestFor(tool, over) })
+/** The live requests of the port (an offer and a prompt of one session) and the calls about them. */
+const LIVE = Object.freeze({ [TOOL.approvalAnswer]: requestOf(REF.offer), [TOOL.promptAnswer]: requestOf(REF.prompt) })
+const REF_OF = Object.freeze({ [TOOL.approvalAnswer]: REF.offer, [TOOL.promptAnswer]: REF.prompt })
+const REQ = Object.freeze({ sessionId: LIVE[TOOL.approvalAnswer].sessionId, approvalId: LIVE[TOOL.approvalAnswer].requestId, promptId: LIVE[TOOL.promptAnswer].requestId })
+const CALLER = mainCaller(LIVE[TOOL.approvalAnswer])
+/** What the gate names of `tool`'s request. */
+const requestFor = (tool) => (tool === TOOL.promptAnswer ? { sessionId: REQ.sessionId, requestId: REQ.promptId } : { sessionId: REQ.sessionId, requestId: REQ.approvalId, offerId: REF.offer })
+/** The approval question the model wrote itself until the approval cards: ask_user refuses it now. */
+const APPROVE_Q = Object.freeze({ id: 'fbtest-hr-q', question: 'FBTEST Allow the deploy?', choiceRequired: true, request: { sessionId: REQ.sessionId, requestId: REQ.approvalId }, options: Object.freeze([{ label: 'Approve', approve: true }, { label: 'Decline' }]) })
 const OTHER_Q = Object.freeze({ id: 'fbtest-hr-other', question: 'FBTEST Anything else?' })
 
 /** The connector calls' arguments: approval_answer's {…, answer: {decision, risk, reason}} or prompt_answer's top-level. */
@@ -91,39 +94,44 @@ function argsOf(tool, { decision, risk, ref, sessionId = REQ.sessionId, requestI
   return ref === undefined ? base : { ...base, [HR.argument]: ref }
 }
 
-/**
- * A world: the cards with an admitting manager; `send(cards, {admit})` sends and, by default, has DSH admit it;
- * `gate(options)` is the real gate over these cards' `useApproval`.
- */
+/** The cards over the stand-in port, and `gate(options)`: the real gate over their `useApproval`. */
 async function cardWorld(t) {
-  const agent = new AdmittingManager()
-  const w = await worldFor(t, { agent })
-  return Object.assign(w, {
-    gate: (options) => gateFor({ useApproval: (ref, request, give) => w.questions.useApproval(ref, request, give), ...options }),
-    agent,
-    send: (cards, options) => sendAnswers(w, agent, cards, options),
-  })
+  const w = await approvalWorld(t)
+  return Object.assign(w, { gate: (options) => gateFor({ useApproval: (...args) => w.questions.useApproval(...args), ...options }) })
 }
 
 let mod
 const gateModule = async () => (mod ??= await importBound(HR.entry))
+/** The assessment of the request a call is about: as the call names it (the header). */
+const assessedAs = (args) => ((args.answer?.risk ?? args.risk) === D.low ? ASSESSED.low : ASSESSED.high)
 /**
  * The real gate over `useApproval` (the cards', or a case's stand-in) and `enabled`, with a recording `send`
  * that answers `reply` (or throws it when it is an Error).
  */
 async function gateFor({ useApproval, enabled = () => true, reply = () => ({ ok: true, accepted: true }) }) {
   const { createHighRiskGate } = await gateModule()
-  const gate = createHighRiskGate({ enabled, useApproval })
+  let assessment
+  const gate = createHighRiskGate({ enabled, useApproval, inspect: async () => ({ ok: true, assessment }), declined: () => false })
   const sent = []
-  const call = (tool, args) => gate.guard(tool, args, async (actual) => { sent.push({ tool, args: structuredClone(actual) }); return reply(actual) })
+  const call = (tool, args) => {
+    assessment = assessedAs(args)
+    return gate.guard(tool, args, async (actual) => { sent.push({ tool, args: structuredClone(actual) }); return reply(actual) }, CALLER)
+  }
   return { gate, sent, call }
 }
-/** An approval recorded for real: Fishball asks the question bound to `tool`'s request, the user picks Approve, DSH admits the reply. */
+/** An approval recorded for real: Fishball files the card of `tool`'s request, the user clicks Allow once, DSH admits the reply. */
 async function approvedCard(w, tool = TOOL.approvalAnswer) {
-  const cardId = await w.ask(approveQ(tool))
-  await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'], clicked: true }] }])
-  return { cardId, questionId: APPROVE_Q.id }
+  const { cardId, questionId } = await w.approved(REF_OF[tool])
+  return { cardId, questionId }
 }
+/** A card of `tool`'s request the user rejected. */
+async function declinedCard(w, tool) {
+  const cardId = await w.approve(REF_OF[tool])
+  await w.send([{ cardId, answers: [rejected('FBTEST not now')] }])
+  return { cardId, questionId: CARD.questionId }
+}
+/** The answer as the connector gets it: a reject carries no risk (B10). */
+const sentOf = ({ risk, ...answer }) => ({ ...answer, ...(answer.decision === D.reject || risk === undefined ? {} : { risk }) })
 const refusalOf = (result) => ({ ok: result?.ok, code: result?.code })
 /**
  * P1: argsOf with `nested` (when given) inside the call's `answer` object, beside decision / risk for approval_answer;
@@ -143,85 +151,58 @@ const MALFORMED = Object.freeze([
 ])
 
 export function registerHighRiskCases() {
-  // ============================================================== ask_user's approve flag
-  row('HR-SHAPE-EP-01', 'approve kept', 'ask_user with approve: true on one option and approve: false on another files the card; the card keeps approve only on the true one', async (t) => {
-    const w = await worldFor(t)
-    const cardId = await w.ask({ ...APPROVE_Q, options: [{ label: 'Approve', approve: true }, { label: 'Decline', approve: false }] })
-    const [card] = w.questions.list().filter((c) => c.cardId === cardId)
-    // The owner's second ruling (2026-12-15): core reads the non-approving option as needsNote (a rejection needs text).
-    assert.deepEqual(card.questions[0].options, [{ label: 'Approve', approve: true }, { label: 'Decline', needsNote: true }])
-    // B1: the request is kept with only its two fields.
-    assert.deepEqual(card.questions[0].request, APPROVE_Q.request)
-  })
-  for (const [label, question, problem] of [
-    ['two approve options', { ...APPROVE_Q, options: [{ label: 'A', approve: true }, { label: 'B', approve: true }] }, HR.problem.oneApprove],
-    ['approve on multi_select', { ...APPROVE_Q, multi_select: true }, HR.problem.multi],
+  // ============================================================== ask_user takes no approval the caller wrote (B3)
+  const { request: _request, ...withoutRequest } = APPROVE_Q
+  for (const [id, label, question] of [
+    ['HR-SHAPE-EP-01', 'one approve option', { ...APPROVE_Q, options: [{ label: 'Approve', approve: true }, { label: 'Decline', approve: false }] }],
+    ['HR-SHAPE-EP-01', 'two approve options', { ...APPROVE_Q, options: [{ label: 'A', approve: true }, { label: 'B', approve: true }] }],
+    ['HR-SHAPE-EP-01', 'approve on multi_select', { ...APPROVE_Q, multi_select: true }],
+    ['HR-SHAPE-EP-01', 'approve not a boolean', { ...APPROVE_Q, options: [{ label: 'A', approve: 'yes' }] }],
+    ['HR-BIND-EP-01', 'request missing', withoutRequest],
+    ['HR-BIND-EP-01', 'request a string', { ...APPROVE_Q, request: 'fbtest' }],
+    ['HR-BIND-EP-01', 'sessionId empty', { ...APPROVE_Q, request: { sessionId: '', requestId: REQ.approvalId } }],
+    ['HR-BIND-EP-01', 'request without an approve option', { ...OTHER_Q, options: [{ label: 'Yes' }, { label: 'No' }], request: APPROVE_Q.request }],
+    ['HR-BIND-EP-01', 'extra request fields', { ...APPROVE_Q, request: { ...APPROVE_Q.request, note: 'fbtest', toolName: 'bash' } }],
   ]) {
-    row('HR-SHAPE-EP-01', label, `ask_user with ${label} → refused naming "${problem}"; nothing is filed`, async (t) => {
+    row(id, label, `ask_user with ${label} on its second question → refused; nothing is filed`, async (t) => {
       const w = await worldFor(t)
-      await assert.rejects(w.questions.toolFor(FIXTURE.managerSession).execute({ questions: [question] }), (error) => error.message.includes(problem))
+      await assert.rejects(w.questions.toolFor(FIXTURE.managerSession).execute({ questions: [OTHER_Q, question] }))
       assert.deepEqual(w.questions.list(), [])
     })
   }
-  // ============================================================== B1: an approve question names its request
-  for (const [label, question, problem] of [
-    ['request missing', (() => { const { request, ...q } = APPROVE_Q; return q })(), HR.problem.requestRequired],
-    ['request a string', { ...APPROVE_Q, request: 'fbtest' }, HR.problem.requestShape],
-    ['sessionId empty', { ...APPROVE_Q, request: { sessionId: '', requestId: REQ.approvalId } }, HR.problem.requestShape],
-    ['request without an approve option', { ...OTHER_Q, options: [{ label: 'Yes' }, { label: 'No' }], request: APPROVE_Q.request }, HR.problem.requestNoApprove],
-  ]) {
-    row('HR-BIND-EP-01', label, `ask_user with ${label} → refused naming "${problem.path}: ${problem.rule}…"; nothing is filed`, async (t) => {
-      const w = await worldFor(t)
-      await assert.rejects(w.questions.toolFor(FIXTURE.managerSession).execute({ questions: [OTHER_Q, question] }),
-        (error) => error.message.includes(problem.path + ': ' + problem.rule) || assert.fail('message: ' + error.message))
-      assert.deepEqual(w.questions.list(), [])
-    })
-  }
-  row('HR-BIND-EP-01', 'extra request fields dropped', 'a request carrying extra fields files the card; the kept request holds only sessionId and requestId', async (t) => {
-    const w = await worldFor(t)
-    const cardId = await w.ask({ ...APPROVE_Q, request: { ...APPROVE_Q.request, note: 'fbtest', toolName: 'bash' } })
-    const [card] = w.questions.list().filter((c) => c.cardId === cardId)
-    assert.deepEqual(card.questions[0].request, APPROVE_Q.request)
-  })
-  row('HR-SHAPE-EP-01', 'approve not a boolean', 'an approve that is not true / false is refused; nothing is filed', async (t) => {
-    const w = await worldFor(t)
-    await assert.rejects(w.questions.toolFor(FIXTURE.managerSession).execute({ questions: [{ ...APPROVE_Q, options: [{ label: 'A', approve: 'yes' }] }] }))
-    assert.deepEqual(w.questions.list(), [])
-  })
 
   // ============================================================== what records an approval
   for (const [label, answer, admit, approved] of [
-    ['Approve picked, admitted', { selected: ['Approve'], clicked: true }, true, true],
-    ['Approve picked, not admitted yet', { selected: ['Approve'], clicked: true }, false, false],
-    // The owner's second ruling (2026-12-15): a rejection always carries text (core reads Decline as needsNote).
-    ['the other option', { selected: ['Decline'], custom: 'FBTEST not now' }, true, false],
+    ['Allow once picked, admitted', allowed(), true, true],
+    ['Allow once picked, not admitted yet', allowed(), false, false],
+    // The owner's second ruling (2026-12-15): a rejection always carries text.
+    ['the other option', rejected('FBTEST not now'), true, false],
   ]) {
     row('HR-APPROVE-DT-01', label, `a reply (${label}) → useApproval ${approved ? 'ok' : HR.code.notGiven}`, async (t) => {
       const w = await cardWorld(t)
-      const cardId = await w.ask(APPROVE_Q)
-      await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, ...answer }] }], { admit })
-      const result = await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)
+      const cardId = await w.approve()
+      await w.send([{ cardId, answers: [answer] }], { admit })
+      const result = await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))
       assert.deepEqual(refusalOf(result), approved ? { ok: true, code: undefined } : { ok: false, code: HR.code.notGiven })
     })
   }
   row('HR-APPROVE-DT-01', 'returned, not delivered', 'the Approve reply DSH discards (given back, never admitted) approves nothing', async (t) => {
     const w = await cardWorld(t)
-    const cardId = await w.ask(APPROVE_Q)
-    const message = await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'], clicked: true }] }], { admit: false })
+    const cardId = await w.approve()
+    const message = await w.send([{ cardId, answers: [allowed()] }], { admit: false })
     await w.agent.discard(message)
     await turns()
-    assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.notGiven })
+    assert.deepEqual(refusalOf(await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))), { ok: false, code: HR.code.notGiven })
   })
-  row('HR-APPROVE-BVA-01', 'the approval names its own question', 'on a 2-question card answered in one admitted send, only the question whose Approve was picked is approved; the other is not', async (t) => {
+  row('HR-APPROVE-BVA-01', 'the approval names its own question', 'an approved card cited with the id of a question it does not have → ' + HR.code.notGiven + '; with its own → ok', async (t) => {
     const w = await cardWorld(t)
-    const cardId = await w.ask(APPROVE_Q, OTHER_Q)
-    await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Approve'], clicked: true }, { id: OTHER_Q.id, selected: [], custom: 'FBTEST' }] }])
-    assert.equal((await w.questions.useApproval({ cardId, questionId: APPROVE_Q.id }, APPROVE_Q.request)).ok, true)
-    assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId, questionId: OTHER_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.notGiven })
+    const { cardId } = await approvedCard(w)
+    assert.deepEqual(refusalOf(await w.use({ cardId, questionId: OTHER_Q.id }, requestOf(REF.offer))), { ok: false, code: HR.code.notGiven })
+    assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, true)
   })
   row('HR-APPROVE-BVA-01', 'unknown card', 'useApproval of a cardId never filed → user-approval-unknown', async (t) => {
     const w = await cardWorld(t)
-    assert.deepEqual(refusalOf(await w.questions.useApproval({ cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id }, APPROVE_Q.request)), { ok: false, code: HR.code.unknown })
+    assert.deepEqual(refusalOf(await w.use({ cardId: FIXTURE.unknownCard, questionId: CARD.questionId }, requestOf(REF.offer))), { ok: false, code: HR.code.unknown })
   })
 
   // ============================================================== the gate, setting ON
@@ -245,11 +226,9 @@ export function registerHighRiskCases() {
     }
     row('HR-GATE-EP-01', tool + ' unknown card / not given', `ON: userApproval naming no card → ${HR.code.unknown}; a card whose question was declined → ${HR.code.notGiven}; nothing is sent`, async (t) => {
       const w = await cardWorld(t)
-      const cardId = await w.ask(approveQ(tool))
-      // A rejection carries text (the owner's second ruling, 2026-12-15).
-      await w.send([{ cardId, answers: [{ id: APPROVE_Q.id, selected: ['Decline'], custom: 'FBTEST not now' }] }])
+      const declined = await declinedCard(w, tool)
       const g = await w.gate()
-      for (const [ref, code] of [[{ cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id }, HR.code.unknown], [{ cardId, questionId: APPROVE_Q.id }, HR.code.notGiven]]) {
+      for (const [ref, code] of [[{ cardId: FIXTURE.unknownCard, questionId: CARD.questionId }, HR.code.unknown], [declined, HR.code.notGiven]]) {
         assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref }))), { ok: false, code })
       }
       assert.deepEqual(g.sent, [])
@@ -308,32 +287,39 @@ export function registerHighRiskCases() {
 
   // ============================================================== DT: setting × decision × risk
   for (const tool of HR.tools) {
+    // [label, the answer, whether a given userApproval is checked]. The SPEC does not say what one beside a grant does, so no row has it.
     const cases = [
-      ['allow low', { decision: D.allow, risk: D.low }],
-      ['reject high', { decision: D.reject, risk: D.high }],
-      ['reject no risk', { decision: D.reject }],
-      ...(tool === TOOL.approvalAnswer ? [['grant low', { decision: D.grant, risk: D.low }], ['grant high', { decision: D.grant, risk: D.high }]] : []),
+      ['allow low', { decision: D.allow, risk: D.low }, true],
+      ['reject high', { decision: D.reject, risk: D.high }, false],
+      ['reject no risk', { decision: D.reject }, false],
+      ...(tool === TOOL.approvalAnswer ? [['grant low', { decision: D.grant, risk: D.low }]] : []),
     ]
-    for (const [label, answer] of cases) {
-      for (const withRef of [false, true]) {
-        row('HR-GATE-DT-01', `${tool} ON ${label}${withRef ? ' + userApproval' : ''}`, `ON: ${label} is never gated: sent once, ${withRef ? 'userApproval stripped' : 'unchanged'}; no approval is used`, async (t) => {
+    for (const [label, answer, checked] of cases) {
+      for (const withRef of checked === undefined ? [false] : [false, true]) {
+        row('HR-GATE-DT-01', `${tool} ON ${label}${withRef ? ' + userApproval' : ''}`, `ON: ${label} needs no approval: sent once, ${answer.decision === D.reject ? 'without a risk' : 'with its risk'}${withRef ? ', userApproval stripped' + (checked ? ' and spent' : '') : ''}`, async (t) => {
           let checks = 0
           const g = await gateFor({ useApproval: async () => { checks += 1; return { ok: true } } })
           const args = argsOf(tool, { ...answer, ...(withRef ? { ref: { cardId: 'x', questionId: 'y' } } : {}) })
           assert.equal((await g.call(tool, args)).ok, true)
-          assert.deepEqual(g.sent, [{ tool, args: argsOf(tool, answer) }])
-          assert.equal(checks, 0)
+          assert.deepEqual(g.sent, [{ tool, args: argsOf(tool, sentOf(answer)) }])
+          assert.equal(checks, withRef && checked ? 1 : 0)
         })
       }
     }
+    if (tool === TOOL.approvalAnswer) row('HR-GATE-DT-01', tool + ' grant high', 'ON and OFF: a grant of a request assessed high → ' + CARD.grantNeedsLow + ', nothing sent', async () => {
+      for (const on of [true, false]) {
+        const g = await gateFor({ enabled: () => on, useApproval: async () => ({ ok: true }) })
+        assert.deepEqual(refusalOf(await g.call(tool, argsOf(tool, { decision: D.grant, risk: D.high }))), { ok: false, code: CARD.grantNeedsLow })
+        assert.deepEqual(g.sent, [])
+      }
+    })
     for (const withRef of [false, true]) {
-      row('HR-GATE-DT-01', `${tool} OFF allow high${withRef ? ' + userApproval' : ''}`, `OFF: allow + high is sent with no approval, ${withRef ? 'userApproval stripped' : 'unchanged'}; no approval is checked`, async (t) => {
-        let checks = 0
-        const g = await gateFor({ enabled: () => false, useApproval: async () => { checks += 1; return { ok: false, code: HR.code.notGiven } } })
-        const args = argsOf(tool, { decision: D.allow, risk: D.high, ...(withRef ? { ref: { cardId: 'x', questionId: 'y' } } : {}) })
-        assert.equal((await g.call(tool, args)).ok, true)
-        assert.deepEqual(g.sent, [{ tool, args: argsOf(tool, { decision: D.allow, risk: D.high }) }])
-        assert.equal(checks, 0)
+      row('HR-GATE-DT-01', `${tool} OFF allow high${withRef ? ' + userApproval' : ''}`, `OFF: allow + high ${withRef ? 'citing an approval that was not given → ' + HR.code.notGiven + ', nothing sent' : 'without one is sent once'}`, async () => {
+        const g = await gateFor({ enabled: () => false, useApproval: async () => ({ ok: false, code: HR.code.notGiven }) })
+        const result = await g.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ...(withRef ? { ref: { cardId: 'x', questionId: 'y' } } : {}) }))
+        if (withRef) assert.deepEqual(refusalOf(result), { ok: false, code: HR.code.notGiven })
+        else assert.equal(result.ok, true)
+        assert.deepEqual(g.sent, withRef ? [] : [{ tool, args: argsOf(tool, { decision: D.allow, risk: D.high }) }])
       })
     }
     row('HR-GATE-DT-01', `${tool} ON → OFF live`, 'the setting is read at each call: required while on; sent once switched off; required again once back on', async () => {
@@ -375,14 +361,14 @@ export function registerHighRiskCases() {
       assert.deepEqual(g.sent, [])
     })
   }
-  row('HR-BIND-EP-02', 'request passed per tool', 'the gate asks useApproval with the call\'s own request: approval_answer → {sessionId, requestId: approvalId}; prompt_answer → {sessionId, requestId: promptId}; a give-back repeats the same ref and request', async () => {
+  row('HR-BIND-EP-02', 'request passed per tool', 'the gate asks useApproval with the call\'s own request: approval_answer → {sessionId, requestId: approvalId, offerId}; prompt_answer → {sessionId, requestId: promptId}; a give-back repeats the same ref and request', async () => {
     const seen = []
     let first = true
     const g = await gateFor({
       useApproval: async (ref, request, give) => { seen.push({ ref, request, give: give === true }); return { ok: true } },
       reply: () => (first ? (first = false, { ok: false, code: 'expired' }) : { ok: true }),
     })
-    const ref = { cardId: 'fbtest-card', questionId: APPROVE_Q.id }
+    const ref = { cardId: 'fbtest-card', questionId: CARD.questionId }
     await g.call(TOOL.approvalAnswer, argsOf(TOOL.approvalAnswer, { decision: D.allow, risk: D.high, ref }))
     await g.call(TOOL.promptAnswer, argsOf(TOOL.promptAnswer, { decision: D.allow, risk: D.high, ref }))
     assert.deepEqual(seen, [
@@ -402,11 +388,11 @@ export function registerHighRiskCases() {
   })
 
   // ============================================================== through the real bridge
-  row('HR-BRIDGE-EP-01', 'schemas and plugin client', 'with the gate wired: both façade tools\' schemas expose an optional userApproval {cardId, questionId}; a plugin\'s scoped bridge client is gated too (allow + high without approval → required, nothing reaches the link) and strips userApproval when off', async (t) => {
+  row('HR-BRIDGE-EP-01', 'schemas and plugin client', 'with the gate wired: both façade tools\' schemas expose an optional userApproval {cardId, questionId}; a plugin\'s scoped bridge client is gated too (allow + high without approval → required, nothing reaches the link) and passes when off', async (t) => {
     const w = await cardWorld(t)
     let on = true
     const { createHighRiskGate } = await gateModule()
-    const guard = createHighRiskGate({ enabled: () => on, useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+    const guard = createHighRiskGate({ enabled: () => on, useApproval: (...args) => w.questions.useApproval(...args), inspect: async () => ({ ok: true, assessment: ASSESSED.high }), declined: () => false })
     const calls = []
     const tools = connectorTools(K1_TOOLS)
     const link = {
@@ -434,7 +420,7 @@ export function registerHighRiskCases() {
     assert.deepEqual(calls, [], 'a gated plugin call reached the link')
     on = false
     for (const tool of HR.tools) {
-      assert.equal((await client.call(tool, argsOf(tool, { decision: D.allow, risk: D.high, ref: { cardId: 'x', questionId: 'y' } }))).ok, true)
+      assert.equal((await client.call(tool, argsOf(tool, { decision: D.allow, risk: D.high }))).ok, true)
     }
     assert.deepEqual(calls.map((c) => [c.name, Object.hasOwn(c.args, HR.argument)]), HR.tools.map((tool) => [tool, false]))
   })
@@ -463,14 +449,12 @@ export function registerHighRiskCases() {
   }
   row('HR-NEST-EP-03', 'nested refusals', 'P1 ON: inside answer, a ref naming no card → ' + HR.code.unknown + '; a declined card → ' + HR.code.notGiven + '; an approval of another request → ' + HR.code2.otherRequest + '; nothing is sent', async (t) => {
     const w = await cardWorld(t)
-    const declined = await w.ask(approveQ(AA))
-    // A rejection carries text (the owner's second ruling, 2026-12-15).
-    await w.send([{ cardId: declined, answers: [{ id: APPROVE_Q.id, selected: ['Decline'], custom: 'FBTEST not now' }] }])
+    const declined = await declinedCard(w, AA)
     const elsewhere = await approvedCard(w, TOOL.promptAnswer)
     const g = await w.gate()
     for (const [ref, code] of [
-      [{ cardId: FIXTURE.unknownCard, questionId: APPROVE_Q.id }, HR.code.unknown],
-      [{ cardId: declined, questionId: APPROVE_Q.id }, HR.code.notGiven],
+      [{ cardId: FIXTURE.unknownCard, questionId: CARD.questionId }, HR.code.unknown],
+      [declined, HR.code.notGiven],
       [elsewhere, HR.code2.otherRequest],
     ]) assert.deepEqual(refusalOf(await g.call(AA, argsWith(AA, { ...highAllow, nested: ref }))), { ok: false, code }, json(ref))
     assert.deepEqual(g.sent, [])
@@ -519,20 +503,19 @@ export function registerHighRiskCases() {
     assert.equal((await g.call(PA, argsOf(PA, { ...highAllow, ref }))).ok, true)
     assert.deepEqual(g.sent, [{ tool: PA, args: argsOf(PA, highAllow) }])
   })
-  for (const [label, answer, enabled] of [
-    ['ON allow low', { decision: D.allow, risk: D.low }, true],
-    ['ON reject high', { decision: D.reject, risk: D.high }, true],
-    ['ON grant high', { decision: D.grant, risk: D.high }, true],
-    ['OFF allow high', highAllow, false],
+  for (const [label, answer, enabled, checked] of [
+    ['ON allow low', { decision: D.allow, risk: D.low }, true, 1],
+    ['ON reject high', { decision: D.reject, risk: D.high }, true, 0],
+    ['OFF allow high', highAllow, false, 1],
   ]) {
     for (const [where, place] of [['inside answer', { nested: { cardId: 'x', questionId: 'y' } }], ['at both', { ref: { cardId: 'x', questionId: 'y' }, nested: { cardId: 'x2', questionId: 'y2' } }]]) {
-      row('HR-NEST-DT-03', label + ', userApproval ' + where, 'P1: approval_answer ' + label + ' is not gated: sent once with userApproval stripped from both places; no approval is checked', async () => {
+      row('HR-NEST-DT-03', label + ', userApproval ' + where, 'P1: approval_answer ' + label + ' → sent once with userApproval stripped from both places; ' + (checked ? 'one approval is checked and spent' : 'no approval is checked'), async () => {
         let checks = 0
         const g = await gateFor({ enabled: () => enabled, useApproval: async () => { checks += 1; return { ok: true } } })
         assert.equal((await g.call(AA, argsWith(AA, { ...answer, ...place }))).ok, true)
-        assert.deepEqual(g.sent, [{ tool: AA, args: argsOf(AA, answer) }])
+        assert.deepEqual(g.sent, [{ tool: AA, args: argsOf(AA, sentOf(answer)) }])
         assert.equal(holdsApproval(g.sent[0].args), false)
-        assert.equal(checks, 0)
+        assert.equal(checks, checked)
       })
     }
   }
@@ -552,7 +535,7 @@ export function registerHighRiskCases() {
     const w = await cardWorld(t)
     const ref = await approvedCard(w, AA)
     const { createHighRiskGate } = await gateModule()
-    const guard = createHighRiskGate({ enabled: () => true, useApproval: (r, request, give) => w.questions.useApproval(r, request, give) })
+    const guard = createHighRiskGate({ enabled: () => true, useApproval: (...args) => w.questions.useApproval(...args), inspect: async () => ({ ok: true, assessment: ASSESSED.high }), declined: () => false })
     const calls = []
     const tools = connectorTools(K1_TOOLS)
     const link = {
@@ -560,7 +543,8 @@ export function registerHighRiskCases() {
       tools: () => structuredClone(tools), onTools: () => () => {},
       async callTool(name, args) { calls.push({ name, args: structuredClone(args) }); return { ok: true, accepted: true } },
     }
-    const bridge = (await importBound(HR.bridge)).createBridge({ link, guard })
+    // The façade names its own target epoch to the gate; the approval is good on that one only (B11).
+    const bridge = (await importBound(HR.bridge)).createBridge({ link, guard, target: CALLER })
     t.after(() => bridge.close?.())
     bridge.mount({ register() { return () => {} } })
     const client = bridge.bridge(HR.plugin, [...HR.tools])

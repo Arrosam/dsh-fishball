@@ -27,6 +27,7 @@ import { importBound } from 'fishball-test-helpers/bind'
 import { WAKE_ORIGIN, WAKE_SOURCE, decodeWakeSource } from 'fishball-shared/wake-source'
 import { FIXTURE, SUBJECT } from './asks/constants.mjs'
 import { answerWorld, cardOf, projectedCard, wire } from './asks/composer.mjs'
+import { CARD, approvalWorld, picked } from './asks/approval-port.mjs'
 import { contextBlock } from './asks/submission.mjs'
 import { row, subject } from './asks/world.mjs'
 import { C08, LONG_ANSWER, REPEATED_ANSWER, countOf, envelopeOf, summaryOf } from './c08/data.mjs'
@@ -130,10 +131,10 @@ row('C08-3', 'answersOf choice-required rules', 'a projected review or an approv
 })
 
 row('C08-3', 'answer route choice-required refusal', 'an approval card given only an overlong text is refused invalid-arguments and stays pending, while an ordinary card still accepts the same long text', async (t) => {
-  const w = await answerWorld(t)
-  const approvalCard = await w.ask(APPROVAL)
-  assert.deepEqual(await w.submit([cardOf(approvalCard, wire(APPROVAL.id, [], LONG_ANSWER))]), REFUSED)
-  assert.deepEqual(w.pending(approvalCard), [APPROVAL.id], 'the approval stays pending')
+  const w = await approvalWorld(t)
+  const approvalCard = await w.approve()
+  assert.deepEqual(await w.submit([cardOf(approvalCard, picked([], LONG_ANSWER))]), REFUSED)
+  assert.deepEqual(w.pending(approvalCard), [CARD.questionId], 'the approval stays pending')
   const freeCard = await w.ask(FREE)
   const message = await w.send([cardOf(freeCard, wire(FREE.id, [], LONG_ANSWER))])
   assert.equal(envelopeOf(answerMember(message).answerBlock.text).cards[0].answers[0].custom, LONG_ANSWER)

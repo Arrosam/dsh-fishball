@@ -23,7 +23,7 @@ export async function raise(w, worker, lane, { assessment = ASSESSED.high, revis
   fake.enqueue(event)
   if (lane) await recordedWhere(w.h, event.eventId, lane, 'the request')
   if (lane === w.on.main) {
-    // Main's scripted tool calls (managerCall) must not meet the turn this request wakes.
+    // A call main's model makes (`decide` with `model`) must not meet the turn this request wakes.
     await admittedAll(w.h, w.main, [event.eventId], 'main is handed the request')
     await waitIdle(w.h, w.main, 'the request')
   }
@@ -51,8 +51,10 @@ export async function notFiled(w, asker, { ref }, note) {
   assert.equal(out.threw, true, note + ': the call throws: ' + json(out))
   assert.deepEqual(await cards(), before, note + ': no card')
 }
-/** The owner's one answer to a card of `asker`; answers the route's body. */
-export const send = async (w, { sessionId }, cardId, answer) => (await answerRoute(w.h, { sessionId, cardId, answers: [answer] })).json
+/** The owner's one answer to a card of `asker` through the real route; answers {status, json}. */
+export const post = (w, { sessionId }, cardId, answer) => answerRoute(w.h, { sessionId, cardId, answers: [answer], asSent: true })
+/** post's body only. */
+export const send = async (w, asker, cardId, answer) => (await post(w, asker, cardId, answer)).json
 /** The owner allows the card and its issuer has taken the answer in; answers the proof. */
 export async function allow(w, asker, cardId, note) {
   const out = await send(w, asker, cardId, allowed(note))
@@ -76,13 +78,17 @@ export function argsOf(request, decision, risk, reason = 'FBTEST why') {
     : { sessionId: request.sessionId, approvalId: request.requestId, offerId: request.offerId, answer }
 }
 const toolOf = (request) => (request.offerId === undefined ? PROMPT : OFFER)
-/** `asker`'s own answer tool on `view`; answers {value, sent}: its answer and what reached any of `fakes`. */
-export async function decide(w, asker, request, args, { view = w.x, fakes = [w.fake] } = {}) {
+/**
+ * `asker`'s own answer tool on `view`; answers {value, sent}: its answer and what reached any of `fakes`. `model`: main's model
+ * calls it in a turn of its own, through DSH's own argument checks; otherwise the tool's definition is called, which no other turn
+ * of that Session (a reminder, say) can get in the way of.
+ */
+export async function decide(w, asker, request, args, { view = w.x, fakes = [w.fake], model = false } = {}) {
   const name = nameOf(view, toolOf(request))
-  const { result, calls } = await observed(fakes, () => (asker.taskId === undefined ? w.h.call('managerCall', { tool: name, args })
-    : w.h.call('call', { sessionId: asker.sessionId, name, via: 'definition', args: { ...args, taskId: asker.taskId } })))
+  const { result, calls } = await observed(fakes, () => (model ? w.h.call('managerCall', { tool: name, args })
+    : w.h.call('call', { sessionId: asker.sessionId, name, via: 'definition', args: { ...args, ...(asker.taskId === undefined ? {} : { taskId: asker.taskId }) } })))
   let value
-  try { value = asker.taskId === undefined ? JSON.parse(result.result.text) : result.value } catch { value = undefined }
+  try { value = model ? JSON.parse(result.result.text) : result.value } catch { value = undefined }
   assert.ok(value, 'harness: answered: ' + json(result))
   return { value, sent: answersIn(calls) }
 }

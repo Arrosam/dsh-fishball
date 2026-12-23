@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdmittingManager, sendAnswers, worldFor } from './asks/world.mjs'
+import { CARD, REF, allowed, approvalPort, calling, form, mainCaller, requestOf } from './asks/approval-port.mjs'
 import { importBound } from 'fishball-test-helpers/bind'
 import { fileURLToPath } from 'node:url'
 import { PERSONA_ROLE } from '../src/persona.js'
@@ -64,9 +65,9 @@ test('Persona promises grouped deck delivery', () => {
   assert.doesNotMatch(PERSONA_ROLE, /each answer arrives as its own/i)
 })
 
-async function interrupt(t, cause, { wrapTable, prepare = w => file(w, 'first', 'second') } = {}) {
+async function interrupt(t, cause, { wrapTable, cards, prepare = w => file(w, 'first', 'second') } = {}) {
   const agent = new AdmittingManager()
-  const w = await worldFor(t, { agent, wrapTable })
+  const w = await worldFor(t, { agent, wrapTable, cards })
   const { createWakeDriver } = await importBound(fileURLToPath(new URL('../src/wake-queue/driver.js', import.meta.url)))
   const driver = createWakeDriver({ queue: w.queue, now: Date.now })
   t.after(() => driver.close())
@@ -125,17 +126,15 @@ test('Teardown snapshots never expose a partial handoff', async t => {
 })
 
 test('Neither Stop nor teardown grants approval', async t => {
-  const request = { sessionId: 'managed', requestId: 'permission' }
-  const questionId = 'permission'
+  const live = requestOf(REF.offer)
   for (const cause of ['user', 'disposed']) {
     let cardId
     const prepare = async w => {
-      cardId = await w.ask({ id: questionId, question: 'Allow?', request, choiceRequired: true,
-        options: [{ label: 'Yes', approve: true }, { label: 'No' }] })
-      return { cardId, answers: [{ id: questionId, selected: ['Yes'], clicked: true }] }
+      cardId = (await w.file(form())).cardId
+      return { cardId, answers: [allowed()] }
     }
-    const w = await interrupt(t, cause, { prepare })
-    const denied = () => w.questions.useApproval({ cardId, questionId }, request)
+    const w = await interrupt(t, cause, { prepare, cards: { approvals: approvalPort().approvals } })
+    const denied = () => w.questions.useApproval({ cardId, questionId: CARD.questionId }, calling(live), false, mainCaller(live), live.assessment)
     const expected = { ok: false, code: 'user-approval-not-given' }
     assert.deepEqual(await denied(), expected)
     await w.restart()

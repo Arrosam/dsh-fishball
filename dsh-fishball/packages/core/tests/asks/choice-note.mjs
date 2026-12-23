@@ -10,8 +10,8 @@
  *     none); a plain question card takes it alone (FIX-CARDERR; the owner's ruling, 2026-12-16: only approval and review
  *     cards hold a send back for a choice or a note).
  *  R4 the deck's composer mark U+2060 never reaches a stored answer or the steered message: it is removed from the note.
- *  R5 an approval question (an approve option) offered without choiceRequired: true is refused, naming
- *     questions[i].choiceRequired; a record stored before the rule still loads. choiceRequired needs options.
+ *  R5 an approval question (an approve option) is refused when offered, with or without choiceRequired: only core makes an
+ *     approval card (SPEC B1/B3, 2026-12-23); a record stored earlier still loads. choiceRequired needs options.
  *  R6 the flags are booleans; questionsOf keeps each only when true.
  *  R7 an approval answered with its approving option plus a note approves, and Fishball's message carries both.
  *  R8 (the owner, 2026-12-15: only accepting is a bare choice; rejecting needs text) an approval question is read with
@@ -29,6 +29,7 @@ import path from 'node:path'
 import { importBound } from 'fishball-test-helpers/bind'
 import { FIXTURE, SUBJECT } from './constants.mjs'
 import { json, row } from './world.mjs'
+import { CARD, REF, allowed, approvalWorld, picked, rejected, requestOf } from './approval-port.mjs'
 import { answerWorld, cardOf, wire } from './composer.mjs'
 
 const SHAPE = path.join(SUBJECT.packageDir, 'src', 'asks', 'question-shape.js')
@@ -37,7 +38,7 @@ const MARK = '\u2060'
 const LABEL = Object.freeze({ accept: 'FBTEST Accept', back: 'FBTEST Send back', approve: 'FBTEST Approve', deny: 'FBTEST Deny' })
 const NOTE = 'FBTEST version 3.2.0, not 3.2'
 const REQUEST = Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '5'.repeat(32) })
-const RULE = Object.freeze({ approveChoice: 'questions[0].choiceRequired: must be true', choiceOptions: 'questions[0].choiceRequired: needs options', flag: 'must be true or false' })
+const RULE = Object.freeze({ choiceOptions: 'questions[0].choiceRequired: needs options', flag: 'must be true or false' })
 const review = (extra = {}) => ({ id: 'fbtest-choice-q', question: 'FBTEST Accept this task?', choiceRequired: true, options: [{ label: LABEL.accept }, { label: LABEL.back, needsNote: true }], ...extra })
 const plain = () => ({ id: 'fbtest-choice-q', question: 'FBTEST Which?', options: [{ label: LABEL.accept }, { label: LABEL.back }] })
 const approval = (extra = {}) => ({ id: 'fbtest-choice-a', question: 'FBTEST Allow?', request: REQUEST, options: [{ label: LABEL.approve, approve: true }, { label: LABEL.deny }], ...extra })
@@ -154,26 +155,22 @@ export function registerChoiceNoteCases() {
     assert.deepEqual(await w.settled(cardId, [q.id]), { answered: [q.id], skipped: [] })
   })
 
-  row('CHOICE-EP-01', 'approval needs choiceRequired (R5)', 'offerProblems refuses an approval question without choiceRequired: true (absent or false), naming questions[0].choiceRequired; with it the question is offered', async () => {
-    const { offerProblems } = await shape()
-    for (const extra of [{}, { choiceRequired: false }]) {
-      const problems = offerProblems([approval(extra)])
-      assert.ok(problems.some((p) => p.startsWith(RULE.approveChoice)), json(extra) + ': ' + json(problems))
-    }
-    assert.deepEqual(offerProblems([approval({ choiceRequired: true })]), [])
+  row('CHOICE-EP-01', 'an approval is not offered (R5)', 'ask_user refuses an approval question without choiceRequired, with false and with true; nothing is filed', async (t) => {
+    const w = await answerWorld(t)
+    for (const extra of [{}, { choiceRequired: false }, { choiceRequired: true }]) await assert.rejects(w.file({ questions: [approval(extra)] }), json(extra))
+    assert.deepEqual(w.questions.list(), [])
   })
   row('CHOICE-EP-01', 'stored approval loads (R5)', 'questionSchema.parse accepts a stored approval record without choiceRequired (filed before the rule)', async () => {
     const { questionSchema } = await shape()
     assert.doesNotThrow(() => questionSchema.parse({ cardId: 'fbtest-old', sessionId: FIXTURE.managerSession, askedAt: 1, questions: [approval()] }))
   })
-  row('CHOICE-EP-01', 'stored approval reads as choiceRequired (R5, upgrade)', 'questionSchema.parse reads a stored approval question without choiceRequired as choiceRequired: true (so the card holds typed text back and answersOf refuses a note alone), leaves a stored plain question without it, and offerProblems still refuses the same question offered without the flag', async () => {
-    const { questionSchema, answersOf, offerProblems } = await shape()
+  row('CHOICE-EP-01', 'stored approval reads as choiceRequired (R5, upgrade)', 'questionSchema.parse reads a stored approval question without choiceRequired as choiceRequired: true (so the card holds typed text back and answersOf refuses a note alone), and leaves a stored plain question without it', async () => {
+    const { questionSchema, answersOf } = await shape()
     const read = questionSchema.parse({ cardId: 'fbtest-old', sessionId: FIXTURE.managerSession, askedAt: 1, questions: [approval(), plain()] })
     assert.equal(read.questions[0].choiceRequired, true, json(read.questions[0]))
     assert.equal('choiceRequired' in read.questions[1], false, json(read.questions[1]))
     assert.equal(answersOf(read.questions, [{ id: approval().id, selected: [], custom: NOTE }]), undefined)
     assert.deepEqual(answersOf(read.questions, [{ id: approval().id, selected: [LABEL.approve], custom: NOTE }]), [{ id: approval().id, selected: [LABEL.approve], custom: NOTE }])
-    assert.ok(offerProblems([approval()]).some((p) => p.startsWith(RULE.approveChoice)))
   })
   row('CHOICE-EP-02', 'stored approval rejects need text (R8)', 'questionSchema.parse reads a stored approval question with each non-approving option as needsNote and the approving one without; a plain question is left as stored; answersOf then refuses the rejection alone (also with a blank or mark-only note) and takes it with text', async () => {
     const { questionSchema, answersOf } = await shape()
@@ -217,35 +214,31 @@ export function registerChoiceNoteCases() {
     assert.deepEqual(dropped.options, [{ label: LABEL.accept }])
   })
 
-  row('CHOICE-ST-01', 'approval with a note (R7, R4)', 'an approval filed with choiceRequired, answered through the route with its approving option and a note holding the mark → taken; the steered message names both and holds no U+2060; once admitted the question is approved (useApproval ok)', async (t) => {
-    const w = await answerWorld(t)
-    const q = approval({ choiceRequired: true })
-    const cardId = await w.ask(q)
-    const message = await w.send([cardOf(cardId, { ...wire(q.id, [LABEL.approve], MARK + 'FBTEST only this once' + MARK), clicked: true })])
+  row('CHOICE-ST-01', 'approval with a note (R7, R4)', 'an approval card answered through the route with a clicked "Allow once" and a note holding the mark → taken; the steered message names both and holds no U+2060; once admitted the request is approved (useApproval ok)', async (t) => {
+    const w = await approvalWorld(t)
+    const cardId = await w.approve()
+    const message = await w.send([cardOf(cardId, allowed(MARK + 'FBTEST only this once' + MARK))])
     const text = json(message.content)
-    assert.ok(text.includes(LABEL.approve) && text.includes('FBTEST only this once'), text)
+    assert.ok(text.includes(CARD.allow) && text.includes('FBTEST only this once'), text)
     assert.equal(text.includes(MARK) || text.includes('\\u2060'), false, 'the mark reached the message: ' + text)
     assert.deepEqual(w.pending(cardId), [])
-    assert.deepEqual(await w.questions.useApproval({ cardId, questionId: q.id }, REQUEST), { ok: true })
+    assert.deepEqual(await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer)), { ok: true })
   })
-  row('CHOICE-ST-01', 'approval rejection needs text (R8)', 'an approval filed by ask_user with a plain rejecting option, answered through the route with that option alone → invalid-arguments, still pending; with text → taken, the message carries the text, nothing approved', async (t) => {
-    const w = await answerWorld(t)
-    const q = approval({ choiceRequired: true })
-    const cardId = await w.ask(q)
-    assert.deepEqual(await w.questions.answer([cardOf(cardId, wire(q.id, [LABEL.deny]))]), { ok: false, code: 'invalid-arguments' })
-    assert.deepEqual(w.pending(cardId), [q.id])
-    const message = await w.send([cardOf(cardId, wire(q.id, [LABEL.deny], MARK + 'FBTEST not on Friday'))])
+  row('CHOICE-ST-01', 'approval rejection needs text (R8)', 'an approval card answered through the route with "Reject" alone → invalid-arguments, still pending; with text → taken, the message carries the text, nothing approved', async (t) => {
+    const w = await approvalWorld(t)
+    const cardId = await w.approve()
+    assert.deepEqual(await w.submit([cardOf(cardId, rejected())]), { ok: false, code: 'invalid-arguments' })
+    assert.deepEqual(w.pending(cardId), [CARD.questionId])
+    const message = await w.send([cardOf(cardId, rejected(MARK + 'FBTEST not on Friday'))])
     const text = json(message.content)
-    assert.ok(text.includes(LABEL.deny) && text.includes('FBTEST not on Friday') && !text.includes(MARK), text)
-    assert.equal((await w.questions.useApproval({ cardId, questionId: q.id }, REQUEST)).ok, false)
+    assert.ok(text.includes(CARD.reject) && text.includes('FBTEST not on Friday') && !text.includes(MARK), text)
+    assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false)
   })
-  row('CHOICE-ST-01', 'approval note alone refused (R2)', 'the same approval answered with a note and no option → answer() refuses invalid-arguments; the question stays pending and nothing is approved', async (t) => {
-    const w = await answerWorld(t)
-    const q = approval({ choiceRequired: true })
-    const cardId = await w.ask(q)
-    const result = await w.submit([cardOf(cardId, wire(q.id, [], 'FBTEST yes, go'))])
-    assert.deepEqual(result, { ok: false, code: 'invalid-arguments' })
-    assert.deepEqual(w.pending(cardId), [q.id])
-    assert.equal((await w.questions.useApproval({ cardId, questionId: q.id }, REQUEST)).ok, false)
+  row('CHOICE-ST-01', 'approval note alone refused (R2)', 'an approval card answered with a note and no option → answer() refuses invalid-arguments; the question stays pending and nothing is approved', async (t) => {
+    const w = await approvalWorld(t)
+    const cardId = await w.approve()
+    assert.deepEqual(await w.submit([cardOf(cardId, picked([], 'FBTEST yes, go'))]), { ok: false, code: 'invalid-arguments' })
+    assert.deepEqual(w.pending(cardId), [CARD.questionId])
+    assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false)
   })
 }

@@ -13,8 +13,9 @@ export const C06 = Object.freeze({
     operationFailed: 'operation-failed', expired: 'expired', alreadySettled: 'already-settled',
   }),
   task: Object.freeze({ A: 't_c06_A', B: 't_c06_B' }),
-  question: Object.freeze({ approve: 'c06-q-approve', second: 'c06-q-second', plain: 'c06-q-plain' }),
-  option: Object.freeze({ approve: 'Approve', decline: 'Decline' }),
+  question: Object.freeze({ approve: 'approval', second: 'c06-q-second', plain: 'c06-q-plain' }),
+  /** The approval card's own two options (SPEC B4). */
+  option: Object.freeze({ approve: 'Allow once', decline: 'Reject' }),
   decision: Object.freeze({ allow: 'allow', reject: 'reject', high: 'high', low: 'low' }),
   event: Object.freeze({ userMessage: 'user/message' }),
   tempPrefix: 'fbtest-c06-',

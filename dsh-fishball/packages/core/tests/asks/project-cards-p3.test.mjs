@@ -12,7 +12,7 @@
  *    never silently main), answering/settling on that issuer lane;
  *  - viewer scope: list(viewer) / deck(viewer) / waiting list|questions(viewer) (all/subtree/none/identity);
  *  - createAnswerCopies: of() pinning (legacy/p_default/non-Default/unbound), copyOf old/new, recover/sent/install;
- *  - C06 high risk: Project-issued proofs refused as projectCard; task (taskId+projectId) and main cards still approve;
+ *  - C06 high risk (SPEC B1–B12, 2026-12-23: only core makes an approval card, never a Project's): anything Project-issued cited as proof is refused as projectCard; task (taskId+projectId) and main approval cards still approve;
  *    switch off unchanged.
  * Techniques: EP / BVA / DT / ST, with old-card compatibility regression rows.
  */
@@ -24,6 +24,8 @@ import { WAKE_ORIGIN } from "fishball-shared/wake-source"
 import { importBound } from "fishball-test-helpers/bind"
 import { FIXTURE, ROUTE, SUBJECT, TOOL, WAIT } from "./constants.mjs"
 import { frames, json, request, routesFor, turns, worldFor } from "./world.mjs"
+import { CARD as APPROVAL, REF, approvalPort, calling, form, mainCaller, requestOf } from "./approval-port.mjs"
+import { ASSESSED } from "../support/live-requests.mjs"
 
 const OPTIONS = Object.freeze({ timeout: WAIT.testMs })
 const clone = (value) => (value === undefined ? undefined : JSON.parse(json(value)))
@@ -51,7 +53,10 @@ const Q = Object.freeze({
 })
 const PNG = Object.freeze({ type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" })
 const UNKNOWN_WITHDRAW = Object.freeze({ ok: false, code: "unknown-card" })
+/** An approval as a caller wrote it until the approval cards: refused from ask_user, not shown from a plugin. */
 const approveQuestion = (id, request) => ({ id, question: "FBTEST Allow this " + id + "?", choiceRequired: true, request, options: [{ label: "Approve", approve: true }, { label: "Decline" }] })
+/** What a Project can still ask: an ordinary question that only reads like an approval of `request`. */
+const lookAlike = (id, request) => ({ id, question: "FBTEST Allow this " + id + "?", about: request, options: [{ label: APPROVAL.allow }, { label: APPROVAL.reject }] })
 
 let cachedModules
 async function modules() {
@@ -127,6 +132,7 @@ async function p3World(t, options = {}) {
       state.taskEnqueues.push({ taskId, sessionId, events: clone(list) })
     },
   }
+  if (options.approvals !== undefined) cards.approvals = options.approvals
   if (options.omitTaskProjectOf) delete cards.taskProjectOf
   if (options.copies !== undefined) cards.copies = options.copies
   if (options.copiesHolder !== undefined) {
@@ -1220,108 +1226,82 @@ test("P3-COPY-4 install on a live Project session injects unconverted copies int
 
 // ============================================================================ C06 high-risk
 
-test("P3-HR-1 useApproval and the high-risk gate refuse any Project-issued proof (Project card or projected card with projectId and no taskId) with HIGH_RISK.refusal.projectCard and its message, even after an approving answer", OPTIONS, async (t) => {
+test("P3-HR-1 a Project files no approval of its own words, a plugin's for it is not shown, and useApproval and the gate refuse anything Project-issued cited as proof (an ordinary Project card, a projected card with projectId and no taskId) with HIGH_RISK.refusal.projectCard and its message", OPTIONS, async (t) => {
   const { highRisk } = await modules()
   const { HIGH_RISK, createHighRiskGate } = highRisk
-  assert.equal(typeof HIGH_RISK.refusal.projectCard, "string")
-  assert.ok(HIGH_RISK.refusal.projectCard.length > 0)
   const projectCode = HIGH_RISK.refusal.projectCard
-  assert.equal(typeof HIGH_RISK.text?.[projectCode], "string", "projectCard refusal has a message")
-  assert.ok(HIGH_RISK.text[projectCode].length > 0)
+  assert.equal(projectCode, APPROVAL.proof.project)
+  assert.ok(HIGH_RISK.text?.[projectCode]?.length > 0, "projectCard refusal has a message")
   const w = await p3World(t, { projectOf: { [SESSION.projA]: PROJECT.A }, projectSessionOf: { [PROJECT.A]: SESSION.projA } })
   const request = { sessionId: WORKER, requestId: "fbtest-p3-approval-1" }
-  const q = approveQuestion("p3-hr-project", request)
-  const cardId = await w.askProject(SESSION.projA, PROJECT.A, [q])
-  const answered = await w.submitLane(SESSION.projA, cardId, [{ id: q.id, selected: ["Approve"], clicked: true }])
-  assert.equal(answered.result?.ok, true, "project approve answer accepted: " + json(answered.result))
-  assert.ok(w.stored(cardId).value.approvedIds?.includes(q.id), "project card answered approve: " + json(w.stored(cardId)?.value))
-  const refused = await w.questions.useApproval({ cardId, questionId: q.id }, request)
-  assert.equal(refused?.ok, false, "project card proof refused: " + json(refused))
-  assert.equal(refused?.code, projectCode, "projectCard refusal code: " + json(refused))
-  const refusedGive = await w.questions.useApproval({ cardId, questionId: q.id }, request, true)
-  assert.equal(refusedGive?.ok, false, "project card proof refused on give: " + json(refusedGive))
-  assert.equal(refusedGive?.code, projectCode)
-  const gate = createHighRiskGate({ enabled: () => true, useApproval: (ref, req, give) => w.questions.useApproval(ref, req, give) })
+  assert.ok((await w.askProjectOutcome(SESSION.projA, PROJECT.A, [approveQuestion("p3-hr-project", request)])).error, "the model's own approval is refused")
+  await w.registerProvider("fbtest-p3-hr-approving", [], [PROJECT.A, PROJECT.DEFAULT].map((projectId, i) => ({ cardId: "fbtest-p3-hr-approving-" + i, projectId, askedAt: 9 + i, question: approveQuestion("p3-hr-approving-" + i, request) })))
+  assert.deepEqual(w.list(), [], "a plugin's approval is not shown")
+
+  const gate = createHighRiskGate({ enabled: () => true, inspect: async () => ({ ok: true, assessment: ASSESSED.high }), declined: () => false, useApproval: (...args) => w.questions.useApproval(...args) })
   const sent = []
-  const args = { sessionId: WORKER, approvalId: request.requestId, offerId: request.requestId + ".r1", answer: { decision: "allow", risk: "high", reason: "FBTEST reason" }, userApproval: { cardId, questionId: q.id } }
-  const gateOut = await gate.guard(TOOL.approvalAnswer, args, async (actual) => { sent.push(clone(actual)); return { ok: true, accepted: true } })
-  assert.equal(gateOut?.ok, false, "gate refuses project proof: " + json(gateOut))
-  assert.equal(gateOut?.code, projectCode)
-  assert.equal(gateOut?.message, HIGH_RISK.text[projectCode], "gate carries the projectCard message")
-  assert.deepEqual(sent, [], "nothing sent with a project proof")
-  const projectedQ = approveQuestion("p3-hr-projected", request)
-  const provider = await w.registerProvider("fbtest-p3-hr-provider", [], [{ cardId: "fbtest-p3-hr-projected-card", projectId: PROJECT.A, askedAt: 10, question: projectedQ }])
-  const projectedListed = w.listed("fbtest-p3-hr-projected-card")
-  assert.equal(projectedListed?.sessionId, SESSION.projA)
-  assert.equal(projectedListed?.projectId, PROJECT.A)
-  const projectedAnswered = await w.submitLane(SESSION.projA, "fbtest-p3-hr-projected-card", [{ id: projectedQ.id, selected: ["Approve"], clicked: true }])
-  assert.equal(projectedAnswered.result?.ok, true, json(projectedAnswered.result))
-  assert.ok(w.stored("fbtest-p3-hr-projected-card")?.value?.approvedIds?.includes(projectedQ.id), "projected card answered approve: " + json(w.stored("fbtest-p3-hr-projected-card")?.value))
-  const projectedRefused = await w.questions.useApproval({ cardId: "fbtest-p3-hr-projected-card", questionId: projectedQ.id }, request)
-  assert.equal(projectedRefused?.ok, false, "projected Project proof refused: " + json(projectedRefused))
-  assert.equal(projectedRefused?.code, projectCode)
-  assert.equal(provider.calls.length, 1, "projected provider received the answer")
-  const projectedGate = await gate.guard(TOOL.approvalAnswer, { sessionId: WORKER, approvalId: request.requestId, offerId: request.requestId + ".r1", answer: { decision: "allow", risk: "high", reason: "FBTEST reason" }, userApproval: { cardId: "fbtest-p3-hr-projected-card", questionId: projectedQ.id } }, async (actual) => { sent.push(clone(actual)); return { ok: true, accepted: true } })
-  assert.equal(projectedGate?.code, projectCode)
-  assert.deepEqual(sent, [])
-  const defQ = approveQuestion("p3-hr-def-projected", request)
-  await w.registerProvider("fbtest-p3-hr-def-provider", [], [{ cardId: "fbtest-p3-hr-def-card", projectId: PROJECT.DEFAULT, askedAt: 11, question: defQ }])
-  const defListed = w.listed("fbtest-p3-hr-def-card")
-  assert.equal(defListed?.projectId, PROJECT.DEFAULT)
-  const defAnswered = await w.submitLane(w.state.main, "fbtest-p3-hr-def-card", [{ id: defQ.id, selected: ["Approve"], clicked: true }])
-  assert.equal(defAnswered.result?.ok, true, json(defAnswered.result))
-  assert.ok(w.stored("fbtest-p3-hr-def-card")?.value?.approvedIds?.includes(defQ.id), "p_default projected card answered approve")
-  const defRefused = await w.questions.useApproval({ cardId: "fbtest-p3-hr-def-card", questionId: defQ.id }, request)
-  assert.equal(defRefused?.ok, false, "p_default projected Project-issued proof refused: " + json(defRefused))
-  assert.equal(defRefused?.code, projectCode)
+  const refusedAsProof = async (cardId, questionId, where) => {
+    for (const give of [false, true]) {
+      const out = await w.questions.useApproval({ cardId, questionId }, request, give)
+      assert.deepEqual([out?.ok, out?.code], [false, projectCode], where + ", give " + give + ": " + json(out))
+    }
+    const args = { sessionId: WORKER, approvalId: request.requestId, offerId: request.requestId + ".r1", answer: { decision: "allow", reason: "FBTEST reason" }, userApproval: { cardId, questionId } }
+    const out = await gate.guard(TOOL.approvalAnswer, args, async (actual) => { sent.push(clone(actual)); return { ok: true, accepted: true } })
+    assert.deepEqual([out?.ok, out?.code, out?.message], [false, projectCode, HIGH_RISK.text[projectCode]], where + ": " + json(out))
+    assert.deepEqual(sent, [], where + ": nothing sent")
+  }
+  const allow = (id) => [{ id, selected: [APPROVAL.allow], clicked: true }]
+  const own = await w.askProject(SESSION.projA, PROJECT.A, [lookAlike("p3-hr-own", request)])
+  assert.equal((await w.submitLane(SESSION.projA, own, allow("p3-hr-own"))).result?.ok, true)
+  await refusedAsProof(own, "p3-hr-own", "a Project card")
+  for (const [projectId, sessionId] of [[PROJECT.A, SESSION.projA], [PROJECT.DEFAULT, w.state.main]]) {
+    const id = "p3-hr-projected-" + projectId
+    const provider = await w.registerProvider("fbtest-" + id, [], [{ cardId: "fbtest-card-" + id, projectId, askedAt: 11, question: lookAlike(id, request) }])
+    assert.equal((await w.submitLane(sessionId, "fbtest-card-" + id, allow(id))).result?.ok, true, projectId)
+    assert.equal(provider.calls.length, 1, "the provider got the answer")
+    await refusedAsProof("fbtest-card-" + id, id, "projected for " + projectId)
+  }
 })
 
-test("P3-HR-2 bound task cards (taskId + projectId) and main cards still approve; switch-off path still sends unchecked and stripped", OPTIONS, async (t) => {
+test("P3-HR-2 bound task approval cards (taskId + projectId) and main's still approve their request once; with the switch off a given proof is still checked and stripped", OPTIONS, async (t) => {
   const { highRisk } = await modules()
   const { HIGH_RISK, createHighRiskGate } = highRisk
+  const port = approvalPort()
   const w = await p3World(t, {
     taskOf: { [SESSION.taskA]: TASK.A },
     taskProjectOf: { [TASK.A]: PROJECT.A },
     projectOf: { [SESSION.projA]: PROJECT.A },
     projectSessionOf: { [PROJECT.A]: SESSION.projA },
+    approvals: port.approvals,
   })
-  const request = { sessionId: WORKER, requestId: "fbtest-p3-approval-task" }
-  const q = approveQuestion("p3-hr-task", request)
-  const taskCard = await w.askTask(SESSION.taskA, TASK.A, [q])
+  const allow = [{ id: APPROVAL.questionId, selected: [APPROVAL.allow], clicked: true }]
+  const taskAsk = w.questions.taskToolDefinitions().find((item) => item.name === "ask_user")
+  const { cardId: taskCard } = await taskAsk.execute({ taskId: TASK.A, ...form(REF.offer) }, { agent: { id: SESSION.taskA, session: { id: SESSION.taskA } }, signal: new AbortController().signal })
   const stored = w.stored(taskCard).value
   assert.deepEqual({ taskId: stored.taskId, projectId: stored.projectId }, { taskId: TASK.A, projectId: PROJECT.A })
-  await w.submitLane(SESSION.taskA, taskCard, [{ id: q.id, selected: ["Approve"], clicked: true }])
-  assert.ok(w.stored(taskCard).value.approvedIds?.includes(q.id), "task card approved: " + json(w.stored(taskCard)?.value))
-  const caller = { task: { taskId: TASK.A, bindingId: "fbtest-p3-binding" }, taskSessionId: SESSION.taskA, workerSessionId: WORKER, requestId: request.requestId, offerId: request.requestId + ".r1", targetId: "fbtest-p3-target", endpointEpoch: 1 }
-  const taskApproval = await w.questions.useApproval({ cardId: taskCard, questionId: q.id }, request, false, caller)
-  assert.equal(taskApproval?.ok, true, "task card with projectId still approves its bound task: " + json(taskApproval))
-  const taskReplay = await w.questions.useApproval({ cardId: taskCard, questionId: q.id }, request, false, caller)
-  assert.equal(taskReplay?.ok, false)
-  assert.equal(taskReplay?.code, HIGH_RISK.refusal.used)
-  const mainRequest = { sessionId: WORKER, requestId: "fbtest-p3-approval-main" }
-  const mainQ = approveQuestion("p3-hr-main", mainRequest)
-  const mainCard = await w.askMain([mainQ])
-  await w.submitLane(w.state.main, mainCard, [{ id: mainQ.id, selected: ["Approve"], clicked: true }])
-  assert.ok(w.stored(mainCard).value.approvedIds?.includes(mainQ.id))
-  const gate = createHighRiskGate({ enabled: () => true, useApproval: (ref, req, give) => w.questions.useApproval(ref, req, give) })
-  const sent = []
-  const args = { sessionId: WORKER, approvalId: mainRequest.requestId, offerId: mainRequest.requestId + ".r1", answer: { decision: "allow", risk: "high", reason: "FBTEST reason" }, userApproval: { cardId: mainCard, questionId: mainQ.id } }
-  const out = await gate.guard(TOOL.approvalAnswer, args, async (actual) => { sent.push(clone(actual)); return { ok: true, accepted: true } })
-  assert.equal(out?.ok, true, "main card approval still works: " + json(out))
-  assert.equal(sent.length, 1)
-  assert.equal(JSON.stringify(sent[0]).includes(HIGH_RISK.argument), false, "userApproval stripped")
-  assert.deepEqual(sent[0].answer, { decision: "allow", risk: "high", reason: "FBTEST reason" })
+  await w.submitLane(SESSION.taskA, taskCard, allow)
+  const live = requestOf(REF.offer)
+  const caller = { task: { taskId: TASK.A, bindingId: "fbtest-p3-binding" }, taskSessionId: SESSION.taskA, workerSessionId: live.sessionId, requestId: live.requestId, offerId: live.offerId, ...mainCaller(live) }
+  const use = () => w.questions.useApproval({ cardId: taskCard, questionId: APPROVAL.questionId }, calling(live), false, caller, live.assessment)
+  assert.deepEqual(await use(), { ok: true }, "task card with projectId still approves its bound task")
+  assert.equal((await use())?.code, HIGH_RISK.refusal.used)
+
+  const mainLive = requestOf(REF.other)
+  const { cardId: mainCard } = await w.questions.toolFor(w.state.main).execute(form(REF.other))
+  await w.submitLane(w.state.main, mainCard, allow)
+  const args = (proof) => ({ sessionId: mainLive.sessionId, approvalId: mainLive.requestId, offerId: mainLive.offerId, answer: { decision: "allow", reason: "FBTEST reason" }, userApproval: proof })
+  const inspect = async () => ({ ok: true, assessment: mainLive.assessment })
+  const passes = async (gate, proof, where) => {
+    const sent = []
+    const out = await gate.guard(TOOL.approvalAnswer, args(proof), async (actual) => { sent.push(clone(actual)); return { ok: true, accepted: true } }, mainCaller(mainLive))
+    assert.equal(out?.ok, true, where + ": " + json(out))
+    const { userApproval: _proof, ...plain } = args(proof)
+    assert.deepEqual(sent, [{ ...plain, answer: { ...plain.answer, risk: "high" } }], where + ": sent once, userApproval stripped")
+  }
+  await passes(createHighRiskGate({ enabled: () => true, inspect, declined: () => false, useApproval: (...given) => w.questions.useApproval(...given) }), { cardId: mainCard, questionId: APPROVAL.questionId }, "main's card")
   let checks = 0
-  const offGate = createHighRiskGate({ enabled: () => false, useApproval: async () => { checks += 1; return { ok: true } } })
-  const offSent = []
-  const offArgs = { sessionId: WORKER, approvalId: "fbtest-p3-off", offerId: "fbtest-p3-off.r1", answer: { decision: "allow", risk: "high", reason: "FBTEST reason" }, userApproval: { cardId: "fbtest-p3-any", questionId: "any-q" } }
-  const offOut = await offGate.guard(TOOL.approvalAnswer, offArgs, async (actual) => { offSent.push(clone(actual)); return { ok: true, accepted: true } })
-  assert.equal(offOut?.ok, true)
-  assert.equal(checks, 0, "switch off never checks the approval")
-  assert.equal(offSent.length, 1)
-  assert.equal(Object.hasOwn(offSent[0], HIGH_RISK.argument), false)
-  assert.equal(Object.hasOwn(offSent[0].answer, HIGH_RISK.argument), false)
-  assert.deepEqual(offSent[0].answer, { decision: "allow", risk: "high", reason: "FBTEST reason" })
+  await passes(createHighRiskGate({ enabled: () => false, inspect, declined: () => false, useApproval: async () => { checks += 1; return { ok: true } } }), { cardId: "fbtest-p3-any", questionId: "any-q" }, "switch off")
+  assert.equal(checks, 1, "switch off still checks a given approval")
 })
 
 // ==================================================================== RV-C9: a direct projected question
@@ -1498,13 +1478,14 @@ async function answersTruly(w, sessionId, cardId, answers, where) {
   if (now !== null) assert.equal(sent.result.closed, now !== sent.body.deckId, where + ": closed says whether the round ended: " + json([sent.result, sent.body.deckId, roundOf(w, sessionId)]))
   return sent
 }
-const HIGH_RISK = Object.freeze({ id: "rv2-approve", question: "FBTEST Allow the high-risk request?", options: [{ label: "Approve", approve: true }, { label: "Decline" }], choiceRequired: true, request: { sessionId: "fbtest-rv2-worker", requestId: "apr_fbtest_rv2" } })
+/** A later card of the same session. It was a high-risk approval until only core makes those (SPEC B1); the round rules are the same. */
+const LATER = Object.freeze({ id: "rv2-later", question: "FBTEST Another question?", options: [{ label: "Yes" }, { label: "No" }], choiceRequired: true })
 
 for (const [who, projectId, sessionOf, ask] of [
   ["main's", PROJECT.DEFAULT, (w) => w.state.main, (w, questions) => w.askMain(questions)],
   ["a Project's", PROJECT.A, () => SESSION.projA, (w, questions) => w.askProject(SESSION.projA, PROJECT.A, questions)],
 ]) {
-  test("RV2-R2-ST " + who + " deck: a direct card answered as the only open one, exactly retried, then later cards of that session (a question, a high-risk approval) in the same tab: none is in a round the page was told is closed, each is answered", OPTIONS, async (t) => {
+  test("RV2-R2-ST " + who + " deck: a direct card answered as the only open one, exactly retried, then later cards of that session (a question, another that requires a choice) in the same tab: none is in a round the page was told is closed, each is answered", OPTIONS, async (t) => {
     const w = await c9World(t)
     const card = directCard("only", projectId)
     const provider = await w.registerProvider(DIRECT.source, [], [card])
@@ -1516,10 +1497,10 @@ for (const [who, projectId, sessionOf, ask] of [
     assert.equal(first.result.closed, false, "nothing of that session was sent, so its round goes on")
     assert.deepEqual(await w.questions.answer(clone(first.body)), first.result, "an exact retry answers the same")
     assert.equal(provider.calls.length, 1)
-    for (const question of [Q.one, HIGH_RISK]) {
+    for (const question of [Q.one, LATER]) {
       const later = await ask(w, [question])
       assert.equal(told.has(roundOf(w, sessionId)), false, question.id + ": its round was not told closed")
-      const sent = await answersTruly(w, sessionId, later, [{ id: question.id, selected: [question.options[0].label], ...(question.options[0].approve ? { clicked: true } : {}) }], question.id)
+      const sent = await answersTruly(w, sessionId, later, [{ id: question.id, selected: [question.options[0].label] }], question.id)
       note(sent)
       assert.equal(sent.result.closed, true, question.id + ": the only card of its round closes it")
       await w.settleLane(sessionId)
@@ -1534,12 +1515,12 @@ for (const [who, projectId, sessionOf, ask] of [
     for (const [i, open] of [[0, false], [1, true]]) {
       const provider = await w.registerProvider(DIRECT.source + i, [], [cards[i]])
       const own = await ask(w, [Q.one])
-      const other = open ? await ask(w, [HIGH_RISK]) : null
+      const other = open ? await ask(w, [LATER]) : null
       const held = await answersTruly(w, sessionId, own, [{ id: Q.one.id, selected: ["One"] }], "the own card")
       assert.equal(held.result.closed, false, "held while others are open")
       const direct = await answersTruly(w, sessionId, cards[i].cardId, yes(cards[i]), "the direct card")
       assert.equal(direct.result.closed, !open, open ? "another card is open" : "the last one")
-      if (open) assert.equal((await answersTruly(w, sessionId, other, [{ id: HIGH_RISK.id, selected: ["Approve"], clicked: true }], "the last own card")).result.closed, true)
+      if (open) assert.equal((await answersTruly(w, sessionId, other, [{ id: LATER.id, selected: ["Yes"] }], "the last own card")).result.closed, true)
       await w.settleLane(sessionId)
       for (const cardId of [own, other].filter(Boolean)) assert.ok(w.stored(cardId).value.answeredIds?.length > 0, "the held answer went with the close")
       provider.dispose()
@@ -1555,10 +1536,10 @@ test("RV2-R2-ST a Task's deck beside a direct card in main's: each answer says w
   await answersTruly(w, w.state.main, card.cardId, yes(card), "main's direct card")
   const first = await answersTruly(w, SESSION.taskA, own, [{ id: Q.one.id, selected: ["One"] }], "the Task's card")
   await w.settleLane(SESSION.taskA)
-  const later = await w.askTask(SESSION.taskA, TASK.A, [HIGH_RISK])
+  const later = await w.askTask(SESSION.taskA, TASK.A, [LATER])
   assert.equal(first.result.closed, true, "its only card")
   assert.notEqual(roundOf(w, SESSION.taskA), first.body.deckId, "a new round")
-  await answersTruly(w, SESSION.taskA, later, [{ id: HIGH_RISK.id, selected: ["Approve"], clicked: true }], "the Task's later card")
+  await answersTruly(w, SESSION.taskA, later, [{ id: LATER.id, selected: ["Yes"] }], "the Task's later card")
 })
 
 // ==================================================================== C-R8: a card that comes while a direct answer is delivered

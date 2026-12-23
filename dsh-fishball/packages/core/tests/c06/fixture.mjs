@@ -108,12 +108,12 @@ export async function ensureTarget(h, fake, previousView) {
   return connect(h, fake)
 }
 
-/** One high-risk allow/reject call's arguments for `raw` (the connector's own fields). */
+/** One allow/reject call's arguments for `raw` (the connector's own fields); `risk` null leaves it out. */
 export function answerArgs(raw, { worker, request, offerId, decision = C06.decision.allow, risk = C06.decision.high, reason = marker('reason'), ref } = {}) {
   const base = raw === RAW.approval
-    ? { sessionId: worker, approvalId: request, offerId: offerId ?? offerOf(request), answer: { decision, ...(risk === undefined ? {} : { risk }), reason } }
+    ? { sessionId: worker, approvalId: request, offerId: offerId ?? offerOf(request), answer: { decision, ...(risk === null ? {} : { risk }), reason } }
     : raw === RAW.prompt
-      ? { sessionId: worker, promptId: request, decision, ...(risk === undefined ? {} : { risk }), reason }
+      ? { sessionId: worker, promptId: request, decision, ...(risk === null ? {} : { risk }), reason }
       : { sessionId: worker, questionId: request, offerId: offerId ?? offerOf(request), answers: [] }
   return ref === undefined ? base : { ...base, [C06.argument]: ref }
 }
@@ -132,10 +132,8 @@ export function valueOf(out, where) {
 }
 export const refusalOf = (value) => Object.freeze({ ok: value?.ok, code: value?.code })
 
-/** One question whose explicit Approve option approves `request`. */
-export function approveQuestion(id, question, request, more = {}) {
-  return { id, question, choiceRequired: true, request, options: [{ label: C06.option.approve, approve: true }, { label: C06.option.decline }], ...more }
-}
+/** ask_user's approval form for the live request or prompt `requestRef` (SPEC B1). */
+export const approvalForm = (requestRef) => ({ approval: { requestRef, reason: 'FBTEST-C06 needed for the task' } })
 
 /** The first frame of core's asks events route. */
 export async function frame(h) {
@@ -146,32 +144,31 @@ export async function frame(h) {
   } finally { await probe.close() }
 }
 
-/** Task `taskId`'s Session files a card through its guarded ask_user; answers its cardId. */
+/** Task `taskId`'s Session files a card through its guarded ask_user (`questions`, or a whole form); answers its cardId. */
 export async function taskAsk(h, sessionId, taskId, questions) {
-  const out = await h.call('call', { sessionId, name: 'ask_user', via: 'definition', args: { taskId, questions } })
+  const out = await h.call('call', { sessionId, name: 'ask_user', via: 'definition', args: { taskId, ...(Array.isArray(questions) ? { questions } : questions) } })
   assert.equal(out.threw, false, 'harness: task files a card: ' + json(out))
   assert.equal(typeof out.value?.cardId, 'string', 'harness: task cardId: ' + json(out))
   return out.value.cardId
 }
-/** Main files a card through its own ask_user (native execution path); answers its cardId. */
-export async function mainAsk(h, managerId, questions) {
-  const out = await h.call('call', { sessionId: managerId, name: 'ask_user', via: 'native', args: { questions } })
+/** Main files the approval card of `requestRef` through its own ask_user (native execution path); answers its cardId. */
+export async function mainApproval(h, managerId, requestRef) {
+  const out = await h.call('call', { sessionId: managerId, name: 'ask_user', via: 'native', args: approvalForm(requestRef) })
   assert.equal(out.isError, false, 'harness: main files a card: ' + json(out))
-  if (typeof out.value?.cardId === 'string') return out.value.cardId
-  const card = (await frame(h)).cards.find((c) => (c.questions ?? []).some((q) => q.question === questions[0].question))
+  const card = (await frame(h)).cards.find((c) => c.cardId === out.value?.cardId || c.approval?.requestId === requestRef)
   assert.ok(card, 'harness: main\'s card is listed')
   return card.cardId
 }
 
 /** POST one owner answer body for `sessionId`'s current round; optionally closes the round (explicit deck-close) when the answer did not. */
-export async function answerRoute(h, { sessionId, cardId, answers, close = true, version, deckId }) {
+export async function answerRoute(h, { sessionId, cardId, answers, close = true, version, deckId, asSent = false }) {
   const f = await frame(h)
   const v = version ?? f.cards.find((c) => c.cardId === cardId)?.version
   assert.ok(v !== undefined, 'harness: the card is listed: ' + json(f.cards.map((c) => c.cardId)))
   const d = deckId ?? (f.decks ?? []).find((x) => x.sessionId === sessionId)?.deckId ?? (sessionId === f.managerSessionId ? f.deckId : undefined)
   assert.ok(typeof d === 'string' && d !== '', 'harness: the round exists for ' + sessionId + ': ' + json(f.decks))
-  // The owner clicks the approving option: the wire answer then says so (clicked: true).
-  const sent = answers.map((answer) => (answer.selected.includes(C06.option.approve) ? { ...answer, clicked: true } : answer))
+  // The owner clicks the approving option: the wire answer then says so (clicked: true); `asSent` posts exactly `answers`.
+  const sent = asSent ? answers : answers.map((answer) => (answer.selected.includes(C06.option.approve) ? { ...answer, clicked: true } : answer))
   const body = { sessionId, deckId: d, submissionId: randomUUID(), cards: [{ cardId, version: v, answers: sent }] }
   const out = await h.request(ANSWER_ROUTE, { method: 'POST', body })
   let closed = out.json?.closed

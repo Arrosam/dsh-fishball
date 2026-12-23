@@ -16,11 +16,11 @@
  *     once), before and after delivery; a new submission for the already-answered question → 409 already-settled and
  *     nothing delivered.
  *  E4 unchanged: a text-only answer and a skip go; one send answering several questions is all-or-nothing (one bad answer
- *     → 400 invalid-arguments, nothing written); an approval's rejecting option without text → 400 invalid-arguments and
- *     the card stays pending; a Task Board review's Send back without a reason → 400 invalid-arguments, still pending.
+ *     → 400 invalid-arguments, nothing written); (an approval card's Reject without text: ../approval-card-system.test.mjs, since only core
+ *     makes one) a Task Board review's Send back without a reason → 400 invalid-arguments, still pending.
  * Techniques: ST CARDERR-ROUTE-ST-01/02 (filed → bare pick → retry → refused new submission → note answer → delivered →
- * retry), EP/BVA (issuer main / Project; note length 501 and 10,001), DT CARDERR-ROUTE-DT-01 (card kind approval / review
- * × the needing option without text → refused), CARDERR-ROUTE-REG-01 (all-or-nothing, text alone, skip).
+ * retry), EP/BVA (issuer main / Project; note length 501 and 10,001), DT CARDERR-ROUTE-DT-01 (a review's
+ * needing option without text → refused), CARDERR-ROUTE-REG-01 (all-or-nothing, text alone, skip).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -36,7 +36,7 @@ const CARDERR = Object.freeze({
   status: Object.freeze({ ok: 200, badRequest: 400, conflict: 409 }),
   code: Object.freeze({ invalid: 'invalid-arguments', settled: 'already-settled' }),
   accepted: Object.freeze({ open: Object.freeze({ ok: true, queued: true, closed: false }), closed: Object.freeze({ ok: true, queued: true, closed: true }) }),
-  label: Object.freeze({ go: 'FBTEST Go ahead', hold: 'FBTEST Hold, I will explain', approve: 'FBTEST Approve', decline: 'FBTEST Decline' }),
+  label: Object.freeze({ go: 'FBTEST Go ahead', hold: 'FBTEST Hold, I will explain' }),
   /** BVA of the note's length: just past the old 500-character cap, and the relaxed 10,001. */
   lengths: Object.freeze([501, 10_001]),
   wakeKind: 'fishball-wake',
@@ -204,25 +204,6 @@ test('CARDERR-ROUTE-REG-01 Project card: one send is all-or-nothing (one bad ans
       await waitIdle(agent, 'Project idle')
       assert.deepEqual(delivered, [text, skip], 'E4: delivered as sent, once')
     }, { board })
-  })
-})
-
-test('CARDERR-ROUTE-DT-01 approval card (main): the rejecting option without text is still refused 400 invalid-arguments and stays pending; with text it goes', { timeout: 180000 }, async (t) => {
-  await withP4(t, async (api) => {
-    await api.boot(async (w) => {
-      const mainId = (await w.http('POST', P4.route)).json.sessionId
-      const agent = await waitFor(() => w.ctx.agents.get(mainId), { label: 'live main agent' })
-      await waitIdle(agent, 'main idle')
-      const q = { id: 'fbtest-carderr-approval', question: 'FBTEST-CARDERR allow the deploy?', choiceRequired: true, request: { sessionId: 'fbtest-carderr-worker', requestId: 'apr_' + '3'.repeat(32) }, options: [{ label: CARDERR.label.approve, approve: true }, { label: CARDERR.label.decline }] }
-      const cardId = await ask(agent, [q])
-      for (const custom of [undefined, '  ', '\u2060']) {
-        const refused = await post(w, await bodyFor(w, cardId, mainId, [{ id: q.id, selected: [CARDERR.label.decline], ...(custom === undefined ? {} : { custom }) }]))
-        assert.deepEqual([refused.status, refused.json], [STATUS.badRequest, { ok: false, code: CARDERR.code.invalid }], 'E4: a rejection without text ' + json(custom) + ': ' + refused.text)
-        assert.deepEqual(await pendingOf(w, cardId), [q.id], 'E4: the approval stays pending')
-      }
-      const taken = await post(w, await bodyFor(w, cardId, mainId, [{ id: q.id, selected: [CARDERR.label.decline], custom: 'FBTEST-CARDERR not on Friday' }]))
-      assert.deepEqual([taken.status, taken.json], [STATUS.ok, CARDERR.accepted.closed], 'E4: the rejection with text: ' + taken.text)
-    })
   })
 })
 
