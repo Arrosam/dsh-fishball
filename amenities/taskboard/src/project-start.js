@@ -129,7 +129,16 @@ export function projectTurnEnded(doc, { projectId, sessionId, outcome, error, er
     const { firstTurn: _done, startTold: _told, goOn: _goOn, ...rest } = project
     return withProject(doc, project, rest.projectSessionStatus === STATUS.startFailed ? started(rest, project.projectHandoff.state) : rest)
   }
-  if (error !== true || project.firstTurn === FIRST_TURN.failed) return doc
-  const failed = { ...startFailed(project, project.projectHandoff.state, errorCode ?? START.firstTurnCode), firstTurn: FIRST_TURN.failed }
-  return tellNeedsStart(withProject(doc, project, failed), projectId)
+  return error !== true || project.firstTurn === FIRST_TURN.failed ? doc : firstTurnLost(doc, project, errorCode ?? START.firstTurnCode)
 }
+const firstTurnLost = (doc, project, code) => tellNeedsStart(withProject(doc, project,
+  { ...startFailed(project, project.projectHandoff.state, code), firstTurn: FIRST_TURN.failed }), project.id)
+
+/**
+ * The Projects of `sessionIds` are active again after an archive. Archiving ends a running turn, and nothing runs a first turn
+ * again by itself, so one that has not completed its first turn has failed to start: its page offers Retry start and main is
+ * told. `instructed`: the Project the owner gave a new instruction, which runs its session.
+ */
+export const unarchived = (doc, sessionIds, instructed) => doc.projects
+  .filter((project) => project.id !== instructed && project.firstTurn !== undefined && project.projectSessionStatus === STATUS.active && sessionIds.includes(project.projectSessionId))
+  .reduce((next, project) => firstTurnLost(next, project, START.archivedCode), doc)

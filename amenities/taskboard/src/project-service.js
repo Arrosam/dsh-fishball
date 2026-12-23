@@ -32,7 +32,7 @@ import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
-import { retried, startFailed, tellNeedsStart, withStarted } from './project-start.js'
+import { retried, startFailed, tellNeedsStart, unarchived, withStarted } from './project-start.js'
 import { serialQueue } from './store.js'
 import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
@@ -541,6 +541,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const target = archiveTarget(body, unarchive)
     refuseWhileStarting(target.doc, target.project, target.field)
     const sessionIds = subtreeProjectSessionIds(target.doc, target.project, target.field)
+    // Core answers ok for a session that is not archived too, whose first turn may well run.
+    const wereArchived = target.doc.projects.filter((project) => sessionIds.includes(project.projectSessionId) && archivedProject(project)).map(({ projectSessionId }) => projectSessionId)
     const pss = projectSessionsCapability()
     const method = unarchive ? 'unarchive' : 'archive'
     if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
@@ -560,6 +562,10 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     publishFrame()
     if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
+    if (unarchive) await board.write((doc) => {
+      const next = unarchived(doc, wereArchived, target.instruction === undefined ? undefined : target.project.id)
+      return next === doc ? {} : { doc: next }
+    })
     return { ...result, ok: true, projectId: result.projectId ?? target.project.id, sessions: Array.isArray(result.sessions) ? result.sessions : sessionIds }
   }
 

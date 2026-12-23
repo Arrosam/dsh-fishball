@@ -127,9 +127,11 @@ export const PROJECT = Object.freeze({
     notice: 'project-start:', again: 'project-again:', separator: ':',
     /** The code of a first turn that ended in an error without one. */
     firstTurnCode: 'project-first-turn-failed',
+    /** The code of a first turn that archiving the Project ended. */
+    archivedCode: 'project-first-turn-archived',
     failed: ({ id, name }, code) => `Project ${JSON.stringify(name)} (${id}) needs to be started: its session could not be started (${code}), so what comes for it waits there. Start it again with ${TOOL.project} {action: "start", id: "${id}"}, or, when the cause is not yours to fix (such as an unavailable model or used-up quota), tell the owner. Do not retry again and again. You cannot answer or decide what waits: its own session does once it runs.`,
     never: ({ id, name }) => `Project ${JSON.stringify(name)} (${id}) needs to be started: it is from before Projects had sessions of their own, and something now waits for it. Start it with ${TOOL.project} {action: "start", id: "${id}", goal, criteria, background}: a complete brief from what the board and the owner say; ask the owner if you do not know. You cannot answer or decide what waits: its own session does once it runs.`,
-    goOn: 'Your first turn ended with an error, and you were started again. Your brief is above: check what is already there, then carry it out.',
+    goOn: 'Your first turn did not finish, and you were started again. Your brief is above: check what is already there, then carry it out.',
   }),
   run: Object.freeze({
     /** A Project session start failure without a core typed code. */
