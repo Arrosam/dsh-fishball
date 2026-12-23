@@ -1,8 +1,7 @@
 /**
  * A seeded watch arm (split task A02, the lead's requirements of 2026-12-19): only a watching card's own task Session
- * may arm it (taskboard_watch_own), so neither main's taskboard_update {status watching, watch {hookId}} nor
- * taskboard_write_watch_hook {taskId} can arm a fixture's card any more, and poll or taskDone watches have no arming
- * tool at all. Rows whose subject is NOT arming (fires, wakes, caps, dependencies, owner moves) seed the persisted
+ * may arm it (taskboard_watch_own), so main's taskboard_update {status watching, watch {hookId}} cannot arm a fixture's
+ * card any more, and taskDone watches have no arming tool at all. Rows whose subject is NOT arming (fires, wakes, caps, dependencies, owner moves) seed the persisted
  * armed state instead: the stored card carries the arm a write would have stored. The arm is built by the board's own
  * pure definitions (src/watches.js saveWatch and armWatch, src/input.js revisedTask), so the seeded card passes the
  * store's strict reader; the card is left unbound, as the rows' wakes to main expect. The arming rule itself is

@@ -28,11 +28,11 @@ import { taskEntries } from './src/task-entries.js'
 import { projectEntries, projectScopeOf } from './src/project-entries.js'
 import { registerProjectPrompt } from './src/project-prompt.js'
 import { ownerWordsOf } from './src/owner-words.js'
-import { createWatchRunner } from './src/watch-runner.js'
 import { createReturns, returnRegistration } from './src/updater.js'
 import { registerRoutes } from './src/routes.js'
 import { registerWatchRoutes } from './src/watch-routes.js'
 import { migrateWatchBoard, attachWatchCoordinator } from './src/watch/coordinator-hook.js'
+import { retireScriptWatches } from './src/watch/retirement.js'
 import { provideWatchHost } from './src/watch/host-port.js'
 import { registerPrompt } from './src/prompt.js'
 import { activeBindings, closeBindings } from './src/tasks.js'
@@ -128,8 +128,9 @@ export async function apply(ctx, config) {
   async function attach(instance, current, disposers) {
     const { manager } = instance
     if (typeof manager?.enqueueWake !== 'function' || typeof manager.onTurnEnd !== 'function') throw refusal(CODE.unavailable)
-    let pollContext
-    const managerScope = () => current() && pollContext && manager.sessionId?.() === pollContext.agent.session.id ? pollContext : undefined
+    /** The setup of main's present Agent; a setup of an earlier one no longer speaks for main. */
+    let mainScope
+    const managerScope = () => current() && mainScope && manager.sessionId?.() === mainScope.agent.session.id ? mainScope : undefined
     const sessionsChanged = () => {
       if (!current()) return
       notifyChanged()
@@ -161,6 +162,9 @@ export async function apply(ctx, config) {
     if (!ports) throw refusal(CODE.unavailable)
     await importBoardFacts(store, { ...ports, stateOf })
     if (!current()) return
+    // Before anything can be scheduled: a stored script watch is never run again. A failure leaves the board unbound.
+    await retireScriptWatches({ ctx, store, now, logger })
+    if (!current()) return
 
     const sourceChanged = (view) => instance[BOARD_QUEUE.member].setSource(view)
     const boardQueue = instance[BOARD_QUEUE.member]
@@ -175,7 +179,6 @@ export async function apply(ctx, config) {
     const scheduler = createScheduler({
       store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, changed: sourceChanged, now, newId, logger,
       taskRecovery: typeof ports.taskRecoverable === 'function' ? (taskId) => ports.taskRecoverable(taskId) : undefined,
-      runPoll: createWatchRunner({ newId, context: managerScope }),
       // The wake-loop guard's owner question card is worded in the owner's language (FIX-WAKELOOP, src/stall.js).
       language,
     })
@@ -288,24 +291,22 @@ export async function apply(ctx, config) {
       if (identity?.role !== HOST.role.main) return void logger.warn(LOG.roleSetupMissing)
       // Frames carry the manager session id (above); the board itself is instance-scoped.
       notifyChanged()
-      const pollLifetime = new AbortController()
-      const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
-      pollContext = pollScope
-      const isManager = (exec) => exec?.agent === agent && managerScope() === pollScope
+      const scope = { agent }
+      mainScope = scope
+      const isManager = (exec) => exec?.agent === agent && managerScope() === scope
       const ownerWords = (exec) => ownerWordsOf(manager, exec)
       // Main's coordinator tools (read index, Project create/start, project message, memos) plus its own-Project
       // entries pinned to Default Project p_default (the same guarded operations a Project session gets for its own
-      // Project). No write-watch-hook tool and no Project list/rename/delete tool: those are removed or owner routes.
+      // Project). No Project list/rename/delete tool: those are removed or owner routes.
       const splitTaskSessions = taskSessions()
       const caller = Object.freeze({ scope: projectScopeOf(identity), sessionId: agent.session?.id })
       for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords, caller })) agentCtx.tools.register(tool)
       for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store, splitTaskSessions)
-      onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })
+      onResume(agentCtx, agent, () => { if (managerScope() === scope) lift(unpaused) })
       watch?.onManagerSetup?.(agentCtx, { agent, identity })
       agentCtx.effect(() => () => {
-        pollLifetime.abort()
-        if (pollContext === pollScope) pollContext = undefined
+        if (mainScope === scope) mainScope = undefined
         notifyChanged()
       })
     }))

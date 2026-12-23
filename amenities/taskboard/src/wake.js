@@ -13,7 +13,7 @@ import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
 import { REVIEW } from './reviews.js'
 import { allowedTargets, transitionRefusal } from './rules.js'
-import { firedWatch, unarmedWatching } from './watches.js'
+import { firedWatch, retiredWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
 import { currentSteps, isComplete, runOf } from './procedures.js'
 import { blockable, strengthened } from './stall.js'
@@ -85,6 +85,7 @@ export const WAKE_TEXT = Object.freeze({
   why: 'Why: ',
   /** A watching task's Why (the owner, 2026-12-09): what it watched for and fired on, then its reaction (its note). */
   watchFired: (watch, now) => `its watch ${JSON.stringify(watch.title)} (${watch.kind}) fired${ago(watch.firedAt, now)}${watch.evidence ? ': ' + watch.evidence : ''}.`,
+  watchRetired: 'its script watch was retired: the board runs no scripts, and nothing shows that its condition was met.',
   watchUnarmed: 'it has no armed watch (it is new, or the owner reopened it).',
   reaction: (note) => (note ? ` Your reaction when it fires (quoted): ${JSON.stringify(note)}` : ' It has no reaction note: react as its title says.'),
   /** A task migrated from v3.2's todo (docs/design/taskboard-v4 §6) says so until its first status change. */
@@ -148,7 +149,7 @@ const OPTION = Object.freeze({
 
 /**
  * The task role's options: only calls a task session can make on its own card. No owner decisions or
- * main-only tools (taskboard_add/update/attach/write_watch_hook, drop/reopen) are offered; a task asks
+ * main-only tools (taskboard_add/update/attach, drop/reopen) are offered; a task asks
  * with ask_user and blocks with its own entries, starts work sessions with session_start, and re-arms
  * its own watch with taskboard_watch_own.
  */
@@ -184,6 +185,8 @@ const KIND = Object.freeze({
   unlocked: { why: WAKE_TEXT.lifted, options: [OPTION.resume, OPTION.review, OPTION.done, OPTION.reblock, OPTION.drop] },
   /** Main's view of a watching task without a task session: main cannot arm or re-arm it, only react with a worker or drop it. */
   watching: { why: (task, now) => (firedWatch(task) ? WAKE_TEXT.watchFired(task.watch, now) : WAKE_TEXT.watchUnarmed) + WAKE_TEXT.reaction(task.note), options: [OPTION.react, OPTION.drop] },
+  /** A retired script watch the owner reopened (owner.js); by itself it is never woken for. */
+  retired: { why: WAKE_TEXT.watchRetired, options: [OPTION.drop] },
   /** "Needs a session": a step that no session has worked on yet. */
   stepUnstaffed: { why: 'the step is due and no session works on it.', options: [OPTION.stepAttach, OPTION.stepSkip, OPTION.dropTask] },
   stepAttended: { why: 'its session stopped and the step is not finished.', options: [OPTION.stepDone, OPTION.stepPrompt, OPTION.stepRedo, OPTION.stepAsk, OPTION.dropTask] },
@@ -204,6 +207,7 @@ const OWN_KIND = Object.freeze({
   procedureComplete: { why: 'every procedure step is done; the task waits for you to file its review.', options: [OWN_OPTION.fileReview, OWN_OPTION.ask] },
   unlocked: { why: WAKE_TEXT.lifted, options: [OWN_OPTION.resume, OWN_OPTION.submit, OWN_OPTION.reblock] },
   watching: { why: (task, now) => (firedWatch(task) ? WAKE_TEXT.watchFired(task.watch, now) : WAKE_TEXT.watchUnarmed) + WAKE_TEXT.reaction(task.note), options: [OWN_OPTION.react, OWN_OPTION.rearm] },
+  retired: { why: WAKE_TEXT.watchRetired, options: [OWN_OPTION.rearm] },
   stepUnstaffed: { why: 'the step is due and no session works on it.', options: [OWN_OPTION.stepAttach, OWN_OPTION.stepSkip] },
   stepAttended: { why: 'its session stopped and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepPrompt, OWN_OPTION.stepRedo, OWN_OPTION.askProject, OWN_OPTION.stepAsk] },
   stepUnattended: { why: 'no session is attached and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepAttach, OWN_OPTION.stepRedo, OWN_OPTION.askProject, OWN_OPTION.stepAsk] },
@@ -303,6 +307,7 @@ function kindOf(task, unit, own, role) {
   const attended = own.length > 0
   const kinds = role === HOST.role.task ? OWN_KIND : KIND
   if (unit === task) {
+    if (retiredWatch(task)) return kinds.retired
     if (isWatching(task)) return kinds.watching
     if (isUnlocked(task)) return kinds.unlocked
     if (task.procedure && isComplete(task.procedure)) return kinds.procedureComplete

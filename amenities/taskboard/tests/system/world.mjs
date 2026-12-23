@@ -165,10 +165,9 @@ export class Taskboard {
   /** v4: a quiet work task: created blocked on a pending time hook (AUTHORED.block; `extra.block` replaces it). */
   addBlocked(title, extra = {}, project) { return this.addOne(title, { status: STATUS.blocked, block: AUTHORED.block, ...extra }, project) }
   /**
-   * An armed watching task. Updated, A01 (create the watching task before its trigger): taskboard_write_watch_hook no
-   * longer creates tasks, so the card (fields `task`: title, note?, procedure?, project?) is created by taskboard_add
+   * An armed watching task. Updated, A01 (create the watching task before its trigger): the card (fields `task`: title, note?, procedure?, project?) is created by taskboard_add
    * with kind and status watching (unarmed). Updated, A02: only the card's own task Session may arm it (main's
-   * write_watch_hook {taskId} and update are refused), so the arm of `output` (default WATCH.armedOutput: a far timer
+   * update is refused), so the arm of `output` (default WATCH.armedOutput: a far timer
    * that stays armed; `sourceTaskId`: a taskDone source) is seeded in the stored board (rearmByHook). Answers the
    * seed's result {ok, revision, hook, task} (task: the armed card) and `id`.
    */

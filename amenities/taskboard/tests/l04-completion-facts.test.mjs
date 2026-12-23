@@ -29,7 +29,7 @@ const DATA = Object.freeze({
   /** Public follow-up wording/tool names that a completion fact must not carry. */
   followUp: Object.freeze([
     'Why now:', 'Clears when:', 'If nothing applies yet:', 'ending the turn',
-    'taskboard_read', 'taskboard_attach', 'taskboard_write_watch_hook', 'taskboard_step', 'session_start', 'session_message',
+    'taskboard_read', 'taskboard_attach', 'taskboard_step', 'session_start', 'session_message',
   ]),
   retryMs: SCHEDULE.notifyRetry.firstMs,
 })
@@ -55,7 +55,7 @@ async function boardWorld(t, { archive = undefined, refusePublish = () => false,
   const host = Object.freeze({ ...base, changed(current) { view = current; base.changed(current) } })
   await importFacts(store, stateOf, base.manager)
   let stops = 0
-  const scheduler = createScheduler({ store, now: () => at, newId, stateOf, ...host, logger: { warn: () => {} }, runPoll: async () => false })
+  const scheduler = createScheduler({ store, now: () => at, newId, stateOf, ...host, logger: { warn: () => {} } })
   t.after(() => scheduler.dispose())
   const archiveCalls = []
   const titles = { ...workerTitles }

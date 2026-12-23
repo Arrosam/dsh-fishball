@@ -25,7 +25,6 @@ export const WATCH_TOOL = Object.freeze({
   add: TOOL.add,
   update: TOOL.update,
   watchOwn: TOOL.watchOwn,
-  writeWatchHook: TOOL.writeWatchHook,
   pause: 'taskboard_watch_pause',
   resume: 'taskboard_watch_resume',
   convert: 'taskboard_watch_convert',

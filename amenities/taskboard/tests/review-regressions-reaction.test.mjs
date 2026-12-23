@@ -4,7 +4,7 @@
 // and its first stage opens again (run 2, a first-stage step accepts an attach), while a reaction still in flight at the
 // fire is preserved. Covered: finishing between the re-arm and the fire by step done, step skip and the owner's Approve
 // of a review step, each re-armed by the watching task's own Session (taskboard_watch_own; updated, A02 2026-12-19: main's
-// taskboard_update (watching + watch) and taskboard_write_watch_hook {taskId} no longer arm, so the card is bound to its
+// taskboard_update (watching + watch) no longer arms, so the card is bound to its
 // own task Session and re-arms itself; its first arm is seeded, ./watch-seed.mjs);
 // the already-working path (finished before the re-arm); a reaction still in flight at the fire. Unit-integration rows
 // over the board's own services (v4-support.mjs). Techniques: state transitions (armed → fired → in flight → re-armed →

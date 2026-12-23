@@ -85,7 +85,7 @@ export const TASK_OPERATIONS = Object.freeze([
    */
   Object.freeze({
     name: TOOL.watchOwn,
-    description: 'Arm your own watching task with the trigger you choose, or replace its current trigger: it is saved and armed in one step, and your task stays watching with exactly this one arm. When the watch fires, check the external state yourself with your own workspace tools (write a check script and run the command tool if needed), carry out the reaction in your note, then arm your next watch here; you cannot drop your own watching task. A refusal changes nothing, and your previous arm stays in effect. It changes only your own watching task; a work task is refused.',
+    description: 'Arm your own watching task with the trigger you choose, or replace its current trigger: it is saved and armed in one step, and your task stays watching with exactly this one arm. When the watch fires, check the external state yourself with your own workspace tools, carry out the reaction in your note, then arm your next watch here; you cannot drop your own watching task. A refusal changes nothing, and your previous arm stays in effect. It changes only your own watching task; a work task is refused.',
     fields: Object.freeze({
       hook: `Required: {title, kind: "timer", delayMs} (fires delayMs milliseconds from now, a whole number above 0) or {title, kind: "time", at} (fires at a future instant: ISO with time zone, or epoch milliseconds). title: what it waits for, 1–${LIMITS.titleChars.max} characters.`,
       expectedVersion: OWN_FIELD.expectedVersion,

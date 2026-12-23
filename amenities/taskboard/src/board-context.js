@@ -23,6 +23,7 @@ import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completio
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
+import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
 
 export const newId = (prefix) => prefix + randomUUID()
 export const taskIn = (doc, taskId) => {
@@ -535,7 +536,7 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
     // request or failure filed after the move, before this observer ran, is already addressed to the new manager; older
     // ones are told again below (readdressFailure, readdressRequests).
     const own = (fact.exchangeId !== undefined || fact.failure !== undefined) && fact.projectId === task.project_id
-    if ((fact.instruction === true || fact.wake === false || own) && !fact.closed) {
+    if ((fact.instruction === true || fact.wake === false || fact.retiredArmId !== undefined || own) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
       if (!isDeepStrictEqual(moved, fact)) changed = true
@@ -625,6 +626,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
     // moves, the old Project's queued fact is stale (never delivered there); for live tasks a closed or closing task
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
     if (ref.projectId !== undefined && task.project_id !== ref.projectId) return undefined
+    // Kept while a close is in flight, unlike what follows: that close may be refused.
+    if (ref.retiredArmId) return retiredNoticeCurrent(doc, ref) ? { ref, task, ready: open } : undefined
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
     // PS1: an owner Drop notice stays deliverable only while its task is still dropped in that same Project.
     if (ref.outcome === STATUS.dropped) return task.status === STATUS.dropped ? { ref, task, ready: open } : undefined
@@ -693,6 +696,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
       // L04: a final approval is rendered as the completion fact alone, never grouped into follow-up instructions.
       if (ref.closed) return completionFact(task)
       if (ref.failure !== undefined) return failureText(doc, task)
+      if (ref.retiredArmId !== undefined) return retiredNoticeText(doc, task, ref)
       if (ref.needsStart !== undefined) return startText(doc.projects.find(({ id }) => id === ref.needsStart))
       if (!units) {
         const watched = grouped && ref.watchId ? tasks.get(ref.taskIds[0]) : undefined
@@ -774,6 +778,8 @@ function settleFact(doc, record, outcome, at, failed = false) {
     const { [key]: _done, ...remaining } = doc.legacy
     next = { ...doc, legacy: remaining }
   }
+  // Withdrawn for a move or a close that was tried, or its turn was stopped: told again, a bounded number of times.
+  if (!over && payloadRef?.retiredArmId !== undefined && retiredNoticeCurrent(next, payloadRef)) next = redeliver(next, record)
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
     if (!over && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
@@ -897,11 +903,14 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
+      if (item.retiredArmId !== undefined && !retiredNoticeCurrent(doc, item)) { stale.push(item.noticeId); continue }
+      // Core withdraws a retirement notice of a task being closed; it is still owed if that close is refused.
+      if (item.retiredArmId !== undefined && isWholeTaskClosing(doc, item.taskIds[0])) continue
       // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
       // after a later move/deletion sink: it follows the task to its current owning Project (Default resolves to
-      // main at call time).
+      // main at call time). So does a retirement notice whose move was committed just before a restart.
       let effective = item
-      if (item.recipient === FACT_RECIPIENT.project && terminalProjectFact(item) && item.taskIds?.length) {
+      if (item.recipient === FACT_RECIPIENT.project && (terminalProjectFact(item) || item.retiredArmId !== undefined) && item.taskIds?.length) {
         const task = doc.tasks.find((candidate) => candidate.id === item.taskIds[0])
         if (task !== undefined && task.project_id !== item.projectId) effective = { ...item, projectId: task.project_id }
       }
@@ -934,7 +943,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         const fact = facts[id]
         if (!fact) continue
         const task = current.tasks.find((item) => item.id === fact.taskIds?.[0])
-        if (task !== undefined && task.project_id !== fact.projectId) {
+        if (fact.retiredArmId !== undefined ? !retiredNoticeCurrent(current, fact) : task !== undefined && task.project_id !== fact.projectId) {
           delete facts[id]
           removed = true
         }

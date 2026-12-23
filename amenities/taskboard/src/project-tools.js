@@ -106,9 +106,4 @@ export const PROJECT_REFUSED_TOOLS = Object.freeze([
     description: `Not available in a Project session. ${PROJECT.createHint}`,
     fields: Object.freeze(Object.fromEntries(CREATE_ARGS.map((name) => [name, NOT_HERE]))),
   }),
-  Object.freeze({
-    name: TOOL.writeWatchHook,
-    description: 'Not available in a Project session (project-not-allowed): a task that already has a bound task session arms its own watch through it (taskboard_watch_own); the Project session does not write watch hooks.',
-    fields: Object.freeze({ instruction: NOT_HERE, taskId: NOT_HERE, sourceTaskId: NOT_HERE }),
-  }),
 ])

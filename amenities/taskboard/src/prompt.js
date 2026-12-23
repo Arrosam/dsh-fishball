@@ -8,7 +8,7 @@ import { GUIDE, HOST, NAMESPACE, TOOL } from './constants/host.js'
 import { LOG, MEMO_CONTEXT } from './constants/presentation.js'
 import { PROJECT } from './constants/projects.js'
 import { PROJECT_MESSAGE_TOOL } from './project-tools.js'
-import { STATUS } from './constants/statuses.js'
+import { isClosed, STATUS } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
 import { requestsView } from './exchanges.js'
 import { startsNeeded } from './project-start.js'
@@ -19,7 +19,8 @@ import { codePoints } from './input.js'
 import { dependencyStatus, HOOK } from './blocks.js'
 import { projection } from './projects.js'
 import { unitsOf } from './tasks.js'
-import { armedWatch } from './watches.js'
+import { armedWatch, retiredWatch } from './watches.js'
+import { SCRIPT_WATCH } from './constants/script-watch.js'
 import { HOLD_OFF_RULE } from './stall.js'
 import { WATCH_TOOL } from './watch/constants.js'
 
@@ -39,7 +40,7 @@ function guideText(taskSessions) {
   `- The board queues a wake for unattended ${STATUS.inProgress} work, a ${STATUS.blocked} task whose hook resolved, or a watching task that fired or has no armed watch. After a completed turn, the board normally queues one ordinary follow-up per unhandled task, including all its due steps and outstanding instructions (the persistent wake). The one exception is backoff: when a turn after the wake of a task ends with nothing about that task changed, its next follow-up waits for a growing delay instead, and if that keeps happening the board blocks it itself on a question card to the owner (a task it cannot block stops being followed up until it changes). Ending a turn without acting does not clear the work. A running or waiting session, a status change or re-arming a watch clears the corresponding follow-up. ${automatic ? 'A task with its own task session receives these follow-ups on its own lane. ' : 'A task without a task session has its follow-ups sent to you; one with a task session receives them on its own lane. '}Manager-level facts for a task (such as final approval completion, a task moved in or out, or a task needing your attention) go only to its owning Project session: for ${PROJECT.defaultName} that is you (main as root Project session), while a non-Default Project’s facts wake that Project’s Project session, never main. If you cannot decide yet about a task you manage, set ${STATUS.blocked} with a hook. ${HOLD_OFF_RULE}`,
   `- Look for several tasks and other events in one combined wake message, including when it accompanies a direct message. Check each task's reason and available options. Board items labeled "recorded without waking you" accompany a wake as context and require no action on their own. Examples include step approvals and dependency changes that leave a block in place. For board work, message the owner only when something actually changed (a new report, a status change).`,
   `- When setting ${STATUS.blocked}, give block: {reason, hook}. Choose exactly one hook: time (a future timestamp with zone), dependency (a task that must complete, or a watching task that must fire), or userFeedback (a question with optional labeled choices). When a hook resolves, the task stays ${STATUS.blocked}, with the resolution recorded. Read the task and decide what status to set or what work to resume; if the wait continues, set ${STATUS.blocked} again with a new block: it replaces the resolved one and the task needs no follow-up until the new hook resolves.`,
-  `- A watching task keeps monitoring something that keeps happening. A new watching task is a scheduled Watch: create it with ${TOOL.add} (kind and status "${STATUS.watching}", title, optional note, and a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}). A scheduled Watch has no task session, no brief and no procedure; the host creates a Host schedule whose fresh-session runs search only the selected read-only sources and call watch_finish. The prompt marker watch_id=w_… is authoritative; never invent run/watch ids. Cadence/window/timeZone are explicit (window local [start,end), start<end, whole hours, alignment) and stop conditions combine with OR. A new watching task without a schema:2 watch is refused. Edit a scheduled Watch's title, note or watch with ${TOOL.update}: note edits update the next Host prompt without changing cadence; cadence/window/timezone/stop-date edits replace Host timing with a pinned revision, and a failed Host edit leaves the board definition unchanged. Pause or resume with ${WATCH_TOOL.pause} {id} or ${WATCH_TOOL.resume} {id}; Resume is refused when a stop condition is met or the task is dropped. Drop pauses the Host schedule; Reopen preserves the v2 definition stopped/paused until an explicit Resume. A verified new reply creates one durable report on the owning manager lane (Default -> you/main; a non-Default Project -> that Project session) to post to the owner with message_user; none/duplicate/error runs stay silent. The first verified reply unlocks a dependency on the watching task. Legacy watching tasks keep their old arm/hook, task session and runner untouched until the owner explicitly converts one with ${WATCH_TOOL.convert} {id, watch} (or ${TOOL.update} with schema:2 watch); a legacy arm is never accepted as v2 and is never converted implicitly. A legacy watching task that already has a bound task session still arms its own watch with ${TOOL.watchOwn}; you cannot arm or re-arm a watching task yourself. Work that waits for the event blocks on the watching task with a dependency hook.`,
+  `- A watching task keeps monitoring something that keeps happening. A new watching task is a scheduled Watch: create it with ${TOOL.add} (kind and status "${STATUS.watching}", title, optional note, and a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}). A scheduled Watch has no task session, no brief and no procedure; the host creates a Host schedule whose fresh-session runs search only the selected read-only sources and call watch_finish. The prompt marker watch_id=w_… is authoritative; never invent run/watch ids. Cadence/window/timeZone are explicit (window local [start,end), start<end, whole hours, alignment) and stop conditions combine with OR. A new watching task without a schema:2 watch is refused. Edit a scheduled Watch's title, note or watch with ${TOOL.update}: note edits update the next Host prompt without changing cadence; cadence/window/timezone/stop-date edits replace Host timing with a pinned revision, and a failed Host edit leaves the board definition unchanged. Pause or resume with ${WATCH_TOOL.pause} {id} or ${WATCH_TOOL.resume} {id}; Resume is refused when a stop condition is met or the task is dropped. Drop pauses the Host schedule; Reopen preserves the v2 definition stopped/paused until an explicit Resume. A verified new reply creates one durable report on the owning manager lane (Default -> you/main; a non-Default Project -> that Project session) to post to the owner with message_user; none/duplicate/error runs stay silent. The first verified reply unlocks a dependency on the watching task. Legacy watching tasks keep their old timer, time or task-done trigger and task session untouched until the owner explicitly converts one with ${WATCH_TOOL.convert} {id, watch} (or ${TOOL.update} with schema:2 watch); a legacy arm is never accepted as v2 and is never converted implicitly. ${SCRIPT_WATCH.rule} A legacy watching task that already has a bound task session still arms its own watch with ${TOOL.watchOwn}; you cannot arm or re-arm a watching task yourself. Work that waits for the event blocks on the watching task with a dependency hook.`,
   '- A refused status change says why and which statuses are allowed; follow its hint instead of retrying.',
   `- Besides drop and reopen (below), the user can approve a task that is ${STATUS.awaitingReview} from the board: it becomes ${STATUS.done} and the board queues the decision. That notice is information only; do not start more work on the task because of it.`,
   `- For a completed or dropped task, its board record is the only source: ${TOOL.read} (taskIds) returns its brief, note, latest report, activity and, for an approved task, approvedReview {whatToReview, howToVerify}. That record does not carry the task session's transcript; a requested detail it does not record (for example raw tool output or command output the task did not record) is missing. Answer the owner's questions about finished work from the record and say plainly when a requested detail is not recorded; do not guess. Do not read, list or search session history, unarchive or resume the task session, reopen the task, or send its session a message to recover the missing detail: asking is read-only and never reopens, unarchives or wakes the task. Only the owner's Reopen action resumes it.`,
@@ -86,6 +87,7 @@ function renderLiveBoard(board) {
   const statuses = new Map(board.tasks.map((task) => [task.id, dependencyStatus(task)]))
   const projects = projection(board)
   const watching = []
+  const retired = []
   const dependencies = []
   const feedback = []
   for (const task of board.tasks) {
@@ -94,6 +96,7 @@ function renderLiveBoard(board) {
     if (watch) {
       watching.push({ id: task.id, title: task.title, project_path: projects.path(task.project_id), hook: watch.kind, ...(watch.dueAt === undefined ? {} : { dueAt: watch.dueAt }) })
     }
+    if (!isClosed(task) && retiredWatch(task)) retired.push({ id: task.id, title: task.title, project_path: projects.path(task.project_id), watch: SCRIPT_WATCH.mark })
     // A blocked step carries its own block (a step is an internal task); `id` names it.
     for (const unit of unitsOf(task)) {
       if (unit.status !== STATUS.blocked) continue
@@ -112,8 +115,8 @@ function renderLiveBoard(board) {
   })
   // Projects that wait for a start (project-start.js); the notice of one may have been withdrawn, or read by an earlier main session.
   const projectsToStart = startsNeeded(board)
-  return watching.length || dependencies.length || feedback.length || openRequests.length || leadFailures.length || projectsToStart.length
-    ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, dependencies, feedback, openRequests, ...(leadFailures.length === 0 ? {} : { leadFailures }), ...(projectsToStart.length === 0 ? {} : { projectsToStart }) }) : MEMO_CONTEXT.absent
+  return watching.length || retired.length || dependencies.length || feedback.length || openRequests.length || leadFailures.length || projectsToStart.length
+    ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, ...(retired.length === 0 ? {} : { retired }), dependencies, feedback, openRequests, ...(leadFailures.length === 0 ? {} : { leadFailures }), ...(projectsToStart.length === 0 ? {} : { projectsToStart }) }) : MEMO_CONTEXT.absent
 }
 
 /**

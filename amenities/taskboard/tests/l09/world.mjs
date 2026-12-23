@@ -200,7 +200,7 @@ export async function openL09(t, { doc = emptyDoc(), state = createCoreState(), 
   const scheduler = createScheduler({
     store, now: () => at, newId, stateOf,
     manager: host.manager, enqueueForTask: host.enqueueForTask, changed: host.changed,
-    taskRecovery: (taskId) => taskRecovery(taskId), logger: { warn: () => {} }, runPoll: async () => false,
+    taskRecovery: (taskId) => taskRecovery(taskId), logger: { warn: () => {} },
   })
   const core = createFakeCore(state, options)
   const sessions = Object.freeze({

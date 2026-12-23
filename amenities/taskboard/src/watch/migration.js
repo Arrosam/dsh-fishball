@@ -20,10 +20,26 @@ export const watchBackupName = (at) => WATCH_MIGRATION.backup(STORE.domain, at)
 export const classifyWatchModel = (task) => (task?.kind === 'watching' && task?.watch?.schema === WATCH_SCHEMA_VERSION
   ? WATCH_DOMAIN.scheduledModel : WATCH_DOMAIN.legacyModel)
 
+/** Copies `source`, whose bytes the caller read, to a new file; a copy that does not read back identical is refused. */
+export async function copyVerified(source, backup, bytes) {
+  // Never over an earlier backup.
+  await copyFile(source, backup, fsConstants.COPYFILE_EXCL)
+  if (!(await readFile(backup)).equals(bytes)) throw unavailable()
+}
+
 const profileHome = (ctx) => {
   const context = typeof ctx?.get === 'function' ? ctx.get(HOST.profileContext) : ctx?.[HOST.profileContext]
   const home = context?.home
   return typeof home === 'string' && path.isAbsolute(home) ? home : undefined
+}
+
+const boardFile = (home) => path.join(home, STORE.directory, STORE.domain + STORE.extension)
+/** The stored board copied beside itself as `name`; it throws when that cannot be done. */
+export async function backUpBoard(ctx, name) {
+  const home = profileHome(ctx)
+  if (home === undefined) throw unavailable()
+  const source = boardFile(home)
+  await copyVerified(source, path.join(path.dirname(source), name), await readFile(source))
 }
 
 /**
@@ -37,8 +53,7 @@ export async function migrateWatchBoard({ ctx, store, now = Date.now, logger } =
   const home = profileHome(ctx)
   // No host profile home is available in a bare/in-memory harness: there is no stored v1 board file to back up.
   if (home === undefined) return
-  const root = path.join(home, STORE.directory)
-  const source = path.join(root, STORE.domain + STORE.extension)
+  const source = boardFile(home)
   let bytes
   try { bytes = await readFile(source) } catch (error) {
     if (error?.code === 'ENOENT') return
@@ -52,10 +67,9 @@ export async function migrateWatchBoard({ ctx, store, now = Date.now, logger } =
   if (version >= WATCH_DOMAIN.schemaVersion) return
   if (version !== WATCH_DOMAIN.previousVersion) throw unavailable()
   const at = now()
-  const backup = path.join(root, watchBackupName(at))
+  const backup = path.join(path.dirname(source), watchBackupName(at))
   try {
-    await copyFile(source, backup, fsConstants.COPYFILE_EXCL)
-    if (!(await readFile(backup)).equals(bytes)) throw unavailable()
+    await copyVerified(source, backup, bytes)
     if (typeof store?.restamp === 'function') await store.restamp()
     else await store.change(() => ({ doc: { ...store.read() }, restamp: true }))
   } catch (error) {

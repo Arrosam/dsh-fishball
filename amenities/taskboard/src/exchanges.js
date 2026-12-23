@@ -18,7 +18,7 @@ import { CODE } from './constants/transitions.js'
 import { checkNoOwnerQuestion, HOOK, normalizeBlock, unlockBlock } from './blocks.js'
 import { nonblank, refusal, taskText } from './input.js'
 import {
-  hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, unitsOf, withActivity, withExchange, withNotice, withTask, withTasks,
+  factAddress, hasTaskSession, managerAddress, revisedUnit, runsProcedure, settleProcedure, unitOf, unitsOf, withActivity, withExchange, withNotice, withTask, withTasks,
 } from './tasks.js'
 import { handled } from './failures.js'
 import { isOwnerStopped } from './wake.js'
@@ -184,15 +184,16 @@ export const withdrawStranded = (doc) => doc.tasks.reduce((next, task) => (task.
 /**
  * The manager's words (an exchange or a requirement addition) that a turn of the Task took but ended before reading, the
  * owner's Stop above all: DSH drops such a message. They are queued again under a new key, a bounded number of times; the
- * Stop's latch then holds them until the owner continues the task.
+ * Stop's latch then holds them until the owner continues the task. A retired script watch's notice (watch/retirement.js),
+ * which may be its manager's, is too; it goes to whoever is responsible by now.
  */
-export function redeliver(doc, { key, summary, payloadRef }) {
-  const { redelivery = 0, taskIds: [taskId] } = payloadRef
+export function redeliver(doc, { key, summary, payloadRef: { redelivery = 0, projectId: _past, ...ref } }) {
+  const { taskIds: [taskId] } = ref
   const task = doc.tasks.find((item) => item.id === taskId)
   if (task === undefined || isClosed(task) || redelivery >= EXCHANGE_LIMIT.redeliveries) return doc
   return withNotice(doc, {
-    ...payloadRef, noticeId: [key, redelivery + 1].join(SCHEDULE.notice.separator), text: summary, wake: true,
-    recipient: FACT_RECIPIENT.task, redelivery: redelivery + 1,
+    ...ref, noticeId: [key, redelivery + 1].join(SCHEDULE.notice.separator), text: summary, wake: true,
+    ...factAddress(task), redelivery: redelivery + 1,
   })
 }
 

@@ -22,7 +22,7 @@ const P01 = Object.freeze({
   task: 't_p01_rem_A',
   workerTitle: 'fbtest p01 worker',
   answerWith: 'Answer with: ',
-  taskForbidden: Object.freeze(['ask_user_withdraw', 'session_release', 'taskboard_update', 'taskboard_add', 'taskboard_write_watch_hook', 'message_user']),
+  taskForbidden: Object.freeze(['ask_user_withdraw', 'session_release', 'taskboard_update', 'taskboard_add', 'message_user']),
   mainForbidden: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own']),
   option: /^\s*[A-Z]\. /,
   timeout: 300_000,
