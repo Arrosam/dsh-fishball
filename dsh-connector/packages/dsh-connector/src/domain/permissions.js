@@ -83,9 +83,9 @@ export function decisionRuleBroken(decision, risk, reason, argumentsStatus, asse
   if (decision !== APPROVAL_DECISION.reject && risk === undefined) return REFUSAL.riskRequired
   if (trimmed(reason).length === 0) return REFUSAL.reasonRequired
   if (decision === APPROVAL_DECISION.reject) return undefined
-  if ((risk !== RISK.low || riskOf(assessment) !== RISK.low) && decision === APPROVAL_DECISION.grant) return REFUSAL.grantNeedsLowRisk
   // Also a call whose target a mask hides (the owner, 2026-12-24): nobody allows what cannot be shown.
   if (argumentsIncomplete(argumentsStatus) || assessment.blocked !== undefined) return REFUSAL.argumentsIncomplete
+  if ((risk !== RISK.low || riskOf(assessment) !== RISK.low) && decision === APPROVAL_DECISION.grant) return REFUSAL.grantNeedsLowRisk
   return undefined
 }
 
