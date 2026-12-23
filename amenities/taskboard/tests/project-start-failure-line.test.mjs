@@ -8,6 +8,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
 import { DIR, HOME } from './view/constants.mjs'
+import { SUG } from './suggestions/names.mjs'
 import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
@@ -54,6 +55,11 @@ const PSF = Object.freeze({
   brief: Object.freeze({ goal: 'fbtest ship release', criteria: 'fbtest all checks pass', background: 'fbtest legacy context' }),
 })
 const LANGS = Object.freeze(['en', 'zh'])
+/**
+ * How many requests the page sent, but for its reads of the next steps: with no open task Home reads those again on every
+ * board frame and language change (suggestions-view TBNS-V), whatever the failure line does.
+ */
+const requestCount = (tab) => tab.fetches().filter((call) => call.path !== SUG.route).length
 
 // ------------------------------------------------------------------------------- the fixture (test data)
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true })
@@ -582,12 +588,12 @@ export function registerProjectStartFailureLine() {
   for (const [label, p, open, copy] of RENAMED) {
     caseTest('PSF-NAME-ST-03', label, 'N1 ST (' + label + '): the name is live: a frame renaming the failed Project updates its text and title, twice; renaming a neighbour does not; no request', async (c) => {
       const tab = await open(c)
-      const from = tab.fetches().length
+      const from = requestCount(tab)
       for (const [id, renamed, name] of [[p.id, 'Renamed once', 'Renamed once'], [other.id, 'Renamed neighbour', 'Renamed once'], [p.id, 'Renamed twice', 'Renamed twice']]) {
         await tab.deliver(patchedFrame(tab, id, { name: renamed, project_path: renamed }))
         assertNotice(tab, onTile(p), copy, { name, label: 'after a frame naming ' + id + ' ' + show(renamed) })
       }
-      assert.equal(tab.fetches().length, from, 'no request')
+      assert.equal(requestCount(tab), from, 'no request')
     })
   }
   const NAMES = [
@@ -648,14 +654,14 @@ export function registerProjectStartFailureLine() {
   async function assertFollowsLanguage(tab, place, route, copyOf, lang = 'en') {
     const sentCalls = () => callsTo(tab, route).map(callShape)
     tab.elementOf(assertLine(tab, place, copyOf(lang), { lang })).focus()
-    const [focused, requests] = [tab.activeElement(), tab.fetches().length]
+    const [focused, requests] = [tab.activeElement(), requestCount(tab)]
     for (const next of LANG_PATH[lang]) {
       tab.world.setLang(next)
       await tab.settle()
       const label = place.name + ', switched to ' + next
       const button = assertLine(tab, place, copyOf(next), { lang: next, label })
       assert.ok(tab.activeElement() === focused && tab.elementOf(button) === focused, label + ': focus stays on the retry button')
-      assert.equal(tab.fetches().length, requests, label + ': no request')
+      assert.equal(requestCount(tab), requests, label + ': no request')
     }
     const now = LANG_PATH[lang].at(-1)
     const [first] = sentCalls()
