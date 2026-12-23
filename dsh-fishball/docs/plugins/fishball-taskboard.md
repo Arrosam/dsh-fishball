@@ -103,7 +103,7 @@ Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null
             projectSessionStatus?: 'starting' | 'active' | 'start-failed',
             firstTurn?: 'awaited' | 'failed' | 'retried',   // until the session completed a turn (DESIGN §42.11)
             startTold?: number, goOn?: string,   // notices in a row; the newest "go on" fact
-            startNotice?: { noticeId, again? },   // main was told that it needs a start (DESIGN §42.11)
+            startNotice?: { noticeId, again?, unread? },   // main was told that it needs a start (DESIGN §42.11); `unread` until it took the notice in: main's live board lists the Project only then
             brief?: { goal, criteria, background, ownerWords: ContentBlock[], messageId, createdAt, attachments?: [] },
             projectHandoff?: { requestId, state: 'reserved'|'bound'|'queued'|'admitted'|'failed', lastError? } }
             // p_default never stores the session group above: main is its root Project session.

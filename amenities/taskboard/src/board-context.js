@@ -13,7 +13,7 @@ import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
 import { FAILURE } from './constants/failures.js'
 import { failureRead, failureText, failureUnread, tellAgain, gaveUp, handled, readdressFailure, tellFailure, turnCompleted } from './failures.js'
-import { notStarted, projectTurnEnded, startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
+import { notStarted, projectTurnEnded, startFactCurrent, startRead, startText, startUnread, tellWaitingStarts } from './project-start.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -763,7 +763,7 @@ function settleFact(doc, record, outcome, at, failed = false) {
   const { key, seq, payloadRef, timeMs } = record
   // A fact whose turn ended in an error is dropped for good, read or not (owner, 2026-12-24): like a read one it is not sent again.
   const over = outcome === FACT.admitted || failed
-  if (payloadRef?.needsStart !== undefined) return over ? {} : { doc: startUnread(doc, payloadRef.needsStart, key) }
+  if (payloadRef?.needsStart !== undefined) return { doc: (over ? startRead : startUnread)(doc, payloadRef.needsStart, key) }
   // Only merged legacy records carry a wake bit per cause. New queue records store the
   // derived class; a context such as step approval may still name its task.
   const legacy = doc.legacy?.[key]

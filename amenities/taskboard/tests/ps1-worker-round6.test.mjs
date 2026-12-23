@@ -6,8 +6,8 @@
 // Techniques: BVA (3 notices), state transition, decision table (who starts x what fails), EP (how a worker's turn ended).
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { TB2A, evaluateContexts, projectRecord } from './tb2a/world.mjs'
-import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, heldDeletion, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, unstarted } from './ps1-worker/unstarted.mjs'
+import { TB2A, projectRecord } from './tb2a/world.mjs'
+import { BRIEF, CODE, ERROR, ROUTE, SEEDED, UNSTARTED, WATCH_TITLE, X, XT, X_NAME, armed, base, created, deliverable, failFirst, fired, fires, heldDeletion, led, project, reread, shown, standing, start, startArgs, stir, toMain, toProject, toStart, unstarted } from './ps1-worker/unstarted.mjs'
 import { P, T1, W1, accepted, clone, fixture, json, next, until, workerReturns, world } from './ps1-worker/world.mjs'
 
 const A = W1.action
@@ -142,8 +142,6 @@ test('S5 of several "go on" notices only the newest is current; the Project read
 
 // ------------------------------------------------------------------------------------- S6: the Projects to start
 
-const toStart = async (w) => { const text = evaluateContexts(await w.infoOf(P.default)).map((c) => c.text).join('\n'); const found = text.match(/\{"watching".*\}/); return found ? JSON.parse(found[0]).projectsToStart : undefined }
-
 test('S6 main\'s live board lists a Project that failed to start, with its code, and a never started one once main was told of it; it wakes nobody, and they are gone when started, archived or deleted', async (t) => {
   let archivedNow = false
   const w = await world(t, { doc: unstarted(PS.startFailed, { waiting: false }), member: (core) => ({ ...core, projectSessions: { ...core.projectSessions, archived: (id) => archivedNow && id === X } }) })
@@ -151,20 +149,20 @@ test('S6 main\'s live board lists a Project that failed to start, with its code,
   assert.deepEqual(await toStart(w), [{ projectId: X, name: X_NAME, code: SEEDED }])
   assert.equal(toMain(w).length, 0, 'no wake')
   archivedNow = true
-  assert.deepEqual((await toStart(w)) ?? [], [], 'archived')
+  assert.deepEqual(await toStart(w), [], 'archived')
   archivedNow = false
   accepted(await start(w))
-  assert.deepEqual((await toStart(w)) ?? [], [], 'started')
+  assert.deepEqual(await toStart(w), [], 'started')
   const never = await world(t, { doc: unstarted('legacy', { waiting: false }) })
   await stir(never)
-  assert.deepEqual((await toStart(never)) ?? [], [], 'never started, main not told')
+  assert.deepEqual(await toStart(never), [], 'never started, main not told')
   await never.port().projectWaiting({ projectId: X })
   await stir(never)
   await never.projectTurn(P.default)
   assert.deepEqual(await toStart(never), [{ projectId: X, name: X_NAME }], 'told, and read')
   const preview = accepted(await never.ownerPost(ROUTE.remove, { id: X }))
   accepted(await never.ownerPost(ROUTE.remove, { id: X, confirm_token: preview.preview.confirm_token }))
-  assert.deepEqual((await toStart(never)) ?? [], [], 'deleted')
+  assert.deepEqual(await toStart(never), [], 'deleted')
 })
 
 for (const read of [false, true]) {

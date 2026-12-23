@@ -7,8 +7,8 @@
 // it was unarchived), EP (root, descendant, never archived), BVA (three notices).
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { TB2A, evaluateContexts } from './tb2a/world.mjs'
-import { BRIEF, CODE, ROUTE, created, deliverable, ensures, failFirst, led, occurrences, pageEntry, project, reread, shown, standing, start, stir, toMain, toProject } from './ps1-worker/unstarted.mjs'
+import { TB2A } from './tb2a/world.mjs'
+import { BRIEF, CODE, ROUTE, created, deliverable, ensures, failFirst, led, occurrences, pageEntry, project, reread, shown, standing, start, stir, toMain, toProject, toStart } from './ps1-worker/unstarted.mjs'
 import { P, W1, accepted, clone, json, next, world } from './ps1-worker/world.mjs'
 
 const PS = TB2A.session.status
@@ -183,10 +183,6 @@ test('AF-8 a Project that was not archived is not taken for one whose first turn
 
 // --------------------------------------------------------- Fishball stops, or the board cannot write, on the way
 
-const toStart = async (w) => {
-  const found = evaluateContexts(await w.infoOf(P.default)).map((c) => c.text).join('\n').match(/\{"watching".*\}/)
-  return (found ? JSON.parse(found[0]).projectsToStart : undefined) ?? []
-}
 /** Fishball started again over doc; archived: whether core still has Project id archived then. */
 async function restarted(t, doc, id, archived) {
   let now = archived
@@ -245,7 +241,8 @@ test('AF-11 Fishball stops before core unarchived it: still archived, and nobody
   assert.deepEqual([standing(later, id), (await pageEntry(later, id)).archived, occurrences([later], id), await toStart(later)], [FAILED, true, 0, []])
   accepted(await unarchive(later, id))
   await reread(later)
-  assert.equal(occurrences([later], id), 1)
+  assert.deepEqual([occurrences([later], id), await toStart(later)], [1, []], 'told; not on main\'s live board as well while that notice waits')
+  await later.projectTurn(P.default)
   await recovers(later, id, was)
 })
 

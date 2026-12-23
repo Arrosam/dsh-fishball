@@ -44,21 +44,36 @@ export function tellNeedsStart(doc, projectId) {
 function told(doc, project, again) {
   const noticeId = START.notice + project.id + START.separator + randomUUID()
   const marked = withProject(doc, project, {
-    ...project, startNotice: { noticeId, ...(again === 0 ? {} : { again }) },
+    ...project, startNotice: { noticeId, unread: true, ...(again === 0 ? {} : { again }) },
     // Told again because it was not read is the same notice.
     startTold: (project.startTold ?? 0) + (again === 0 ? 1 : 0),
   })
   return withNotice(marked, { noticeId, taskIds: [], wake: true, needsStart: project.id, text: startText(project), recipient: FACT_RECIPIENT.project, projectId: PROJECT.defaultId })
 }
 
-/** The Projects main's live board lists as not running for want of a start: each that failed, and one never started once main was told. */
-export const startsNeeded = (doc) => doc.projects.filter((project) => needsStart(doc, project) && (!isLegacyProject(project) || project.startNotice !== undefined))
+/** The Projects main's live board lists as not running for want of a start: each that failed, and one never started once main was told; not
+ * while its notice still waits to be read, or main would report it twice. */
+export const startsNeeded = (doc) => doc.projects.filter((project) => needsStart(doc, project) && project.startNotice?.unread !== true && (!isLegacyProject(project) || project.startNotice !== undefined))
   .map(({ id, name, projectHandoff }) => ({ projectId: id, name, ...(projectHandoff?.lastError === undefined ? {} : { code: projectHandoff.lastError }) }))
 
 /** `doc` with main told of every Project that needs a start and has a waking fact of the board waiting. */
 export const tellWaitingStarts = (doc) => [...new Set(Object.values(doc.facts ?? {})
   .filter((fact) => fact.wake === true && fact.recipient === FACT_RECIPIENT.project && fact.projectId !== PROJECT.defaultId)
   .map(({ projectId }) => projectId))].reduce(tellNeedsStart, doc)
+
+/** The notice `key` is over: main read it, or it was dropped with a failed turn. */
+export function startRead(doc, projectId, key) {
+  const project = projectIn(doc, projectId)
+  // A Project being deleted takes no write; `deletionReleased` settles it if it stays.
+  if (project?.startNotice?.noticeId !== key || claimOf(doc)?.projects.has(projectId)) return doc
+  const { unread: _read, ...startNotice } = project.startNotice
+  return withProject(doc, project, { ...project, startNotice })
+}
+/** The claimed Projects stay after all: a start notice withdrawn meanwhile hides none of them from main's live board. */
+export const deletionReleased = (doc) => [...claimOf(doc)?.projects ?? []].reduce((next, id) => {
+  const { noticeId } = projectIn(next, id)?.startNotice ?? {}
+  return noticeId === undefined ? next : startRead(next, id, noticeId)
+}, { ...doc, deletion: null })
 
 /** The notice `key` left the queue unread (main was stopped first): told again, a bounded number of times. */
 export function startUnread(doc, projectId, key) {
@@ -69,7 +84,7 @@ export function startUnread(doc, projectId, key) {
     return withProject(doc, project, { ...rest, startTold: startTold - 1 })
   }
   const again = (project?.startNotice?.again ?? 0) + 1
-  return needsStart(doc, project) && project.startNotice?.noticeId === key && again <= EXCHANGE_LIMIT.redeliveries ? told(doc, project, again) : doc
+  return needsStart(doc, project) && project.startNotice?.noticeId === key && again <= EXCHANGE_LIMIT.redeliveries ? told(doc, project, again) : startRead(doc, projectId, key)
 }
 
 /** Whether the board's queued fact `ref` about a Project's start (`needsStart`, `startedAgain`) still holds. */

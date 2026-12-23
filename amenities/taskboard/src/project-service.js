@@ -32,7 +32,7 @@ import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, withProjectHandoff,
 } from './project-handoff.js'
-import { retried, startFailed, tellNeedsStart, tellUnarchived, unarchiving, withStarted } from './project-start.js'
+import { deletionReleased, retried, startFailed, tellNeedsStart, tellUnarchived, unarchiving, withStarted } from './project-start.js'
 import { serialQueue } from './store.js'
 import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
@@ -669,7 +669,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   async function releaseDeletionClaim(claim) {
     await closes.enqueue(() => board.change((doc) => {
       if (doc.deletion?.operation_id !== claim.operation_id) return {}
-      return { doc: { ...doc, deletion: null }, operationId: claim.operation_id }
+      return { doc: deletionReleased(doc), operationId: claim.operation_id }
     }))
     // What a Project's turn ended as meanwhile was kept for now (board-context.js turnEnds).
     void scheduler.evaluate()
