@@ -130,7 +130,7 @@ export const ASSESS = Object.freeze({
   /** What lets a data file use a masked value: a reference to it. */
   refers: /[$`]|%\(|\{\[/,
   /** An .env file is sourced: with a masked value it holds nothing but settings, or another line or word could run that value. */
-  envFile: /\.env[^\\/]*$/, envLine: /^\s*(?:#.*|(?:export\s+)?\w+=(?:"[^"]*"|'[^']*'|[^\s"']*)\s*(?:#.*)?)?$/,
+  envFile: /\.env[^\\/]*$/, envLine: /^\s*(?:#.*|(?:export\s+)?[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s*(?:#.*)?)?$/,
   /** What the shell fills in or runs; beside a mask it could reach the masked value. */
   fillsIn: /[$`]/,
   /** A value that cannot be a path, a file reference, an address or a command line. */
