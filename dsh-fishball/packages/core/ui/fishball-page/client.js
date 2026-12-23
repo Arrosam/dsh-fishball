@@ -436,6 +436,16 @@ window.__ModuleLoader__.load({
       answerRow: 'data-fishball-answer', noticeBody: 'data-fishball-wake-text',
     })
     /**
+     * One question between two Projects, one collapsed row in each conversation: the asking one from its tool result's
+     * `meta` field, the asked one from the wake item that carries the same field. Restates fishball-taskboard's
+     * src/constants/project-exchange.js EXCHANGE.meta and host.js ROUTE.projectExchange. `main`: Default Project, whose
+     * session is main.
+     */
+    const EXCHANGE = Object.freeze({
+      kind: 'fishball-project-exchange', meta: 'fishballExchange', main: 'p_default',
+      route: id => `/api/fishball-taskboard/project-exchange?id=${encodeURIComponent(id)}`,
+    })
+    /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
      * replyText; the user, 2026-11-28: the chat must show the readable summary, Fishball still gets
      * {cards: [{cardId, answers}]}, or {cardId, answers} from older builds). This classic module can import no package module, so `separator` and `prefix`
@@ -1020,6 +1030,7 @@ window.__ModuleLoader__.load({
       en: {
         settings: 'Settings',
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
+        asked: (from, to) => `${from} asked ${to}`,
         sessions: 'Project sessions', main: 'Main session', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
         // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
         inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects',
@@ -1032,6 +1043,7 @@ window.__ModuleLoader__.load({
         starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenStillRunning: 'Not reopened, and the message was not sent: what this session was doing before the task was closed has not ended yet. Try again in a while. If it never ends, restart DSH.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
       zh: {
         settings: '设置',
+        asked: (from, to) => `${from}询问了${to}`,
         sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
         inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话',
         lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
@@ -1801,6 +1813,8 @@ window.__ModuleLoader__.load({
         const [start, next] = item.blocks
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(next) || start < end || next < start || next > content.length) return HIDDEN_INPUT.state
         end = next
+        const exchange = item.ref?.[EXCHANGE.meta]
+        if (exchange) rows.push({ seq: item.seq, exchange })
         if (!visibleWakeItem(item)) continue
         const blocks = content.slice(start, end)
         if (item.class === WAKE_INPUT.context && blocks[0]?.text === WAKE_INPUT.header) blocks.shift()
@@ -1819,7 +1833,7 @@ window.__ModuleLoader__.load({
         }
       }
       if (answers) answers.text = summaries.join(MESSAGE.paragraph)
-      return { rows: rows.filter(row => row.text || row.attachments?.length) }
+      return { rows: rows.filter(row => row.text || row.attachments?.length || row.exchange) }
     }
 
     // DSH's UserContent factory needs only the answer's own admitted attachments.
@@ -1840,8 +1854,39 @@ window.__ModuleLoader__.load({
         h('div', { [WAKE_INPUT.noticeBody]: '' }, row.text))
     }
 
-    function WakeInputView({ node, t, renderFactorySlot, loadImage }) {
-      return node.data.rows.map(row => row.origin === WAKE_INPUT.answer
+    /** The asking conversation's row, at the result of the tool call that asked. */
+    function exchangeDefinition() {
+      const match = ({ data }) => (data?.meta?.[EXCHANGE.meta] ? { id: data.meta[EXCHANGE.meta].id, role: MESSAGE.role.start } : null)
+      return {
+        kind: EXCHANGE.kind,
+        target: MESSAGE.target,
+        match: { [MESSAGE.event.result]: match, [MESSAGE.event.programResult]: match },
+        start: (_context, { event }) => event.data.meta[EXCHANGE.meta],
+        buildViewNode: ({ key, id, start, state }) => ({
+          key, id, kind: EXCHANGE.kind, target: MESSAGE.target, anchorSeq: start.event.seq,
+          location: start.location, visibility: MESSAGE.visibility.visible, groupTree: MESSAGE.groupTree, data: state,
+        }),
+      }
+    }
+
+    /** Who asked whom; opened, the question and its answer as the board has them now. */
+    function ExchangeRow({ exchange: { id, from, to }, text }) {
+      const [open, setOpen] = React.useState(false)
+      const [exchange, setExchange] = React.useState(null)
+      const nameOf = project => (project.id === EXCHANGE.main ? text.main : project.name)
+      React.useEffect(() => {
+        if (!open) return
+        void fetch(new URL(EXCHANGE.route(id), document.baseURI), { credentials: 'same-origin', cache: 'no-store' })
+          .then(response => response.json()).then(body => setExchange(body.exchange ?? null))
+      }, [open, id])
+      const said = (project, words) => words === undefined ? null
+        : h('div', { [WAKE_INPUT.noticeBody]: '' }, h('strong', null, nameOf(project)), '\n' + words)
+      return h(DisclosureRow, { title: text.asked(nameOf(from), nameOf(to)), open, expandable: true, expandOnRowClick: true, onToggle: () => setOpen(value => !value) },
+        exchange && said(from, exchange.question), exchange && said(to, exchange.answer))
+    }
+
+    function WakeInputView({ node, t, text, renderFactorySlot, loadImage }) {
+      return node.data.rows.map(row => row.exchange ? h(ExchangeRow, { key: row.seq, exchange: row.exchange, text }) : row.origin === WAKE_INPUT.answer
         ? h('div', { key: row.seq, [WAKE_INPUT.answerRow]: '' }, renderFactorySlot(WAKE_INPUT.userContent, {
           content: { text: row.text, attachments: row.attachments, extraBlocks: [] }, facts: {}, interactive: true, loadImage,
         }))
@@ -3849,8 +3894,13 @@ window.__ModuleLoader__.load({
         own(viewKind.clear)
         own(entrance.dispose)
         own(ctx.uiConversation.events.register(messageDefinition()))
+        // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
+        const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
         own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: WAKE_INPUT.kind,
-          locale: MESSAGE.locale }, WakeInputView)))
+          locale: MESSAGE.locale }, props => h(WakeInputView, { ...props, text: useText(locale) }))))
+        own(ctx.slots.inject(MESSAGE.slot, () => ctx.slots.register({ name: MESSAGE.slot, key: EXCHANGE.kind },
+          ({ node }) => h(ExchangeRow, { exchange: node.data, text: useText(locale) }))))
+        own(ctx.uiConversation.events.register(exchangeDefinition()))
         own(ctx.uiConversation.events.register(hiddenInputDefinition()))
         own(ctx.uiConversation.events.register(wakeInputDefinition()))
         function ManagerMessage(props) {
@@ -3883,8 +3933,6 @@ window.__ModuleLoader__.load({
         own(shortcuts.dispose)
         const session = mountSession(ctx, manager, gate, shortcuts, boundaries, approvedProject, entrance, viewKind)
         own(session.dispose)
-        // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
-        const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
         // The task board's report entry asks the page for the verified target it may show (U13); the
         // page remains the only owner of DSH selection and of the approved-view projection. U13a adds
         // the live target sync and the closed-task first-send interception dock.
