@@ -3,7 +3,7 @@
  * for one host-row world (its URL carries the world's tag). It plays only the runtime's documented
  * surface (index.js JSDoc and exports): `RUNTIME_LIMITS` and `createNativeRuntime(options)` with
  * `start`, `stop`, `shutdown`, `parentExit`, `health`, `mintTicket`, `childOrigin`, `hostId`,
- * `limits`, `onCredentialTransport`, `onProviderSyncTransport` and `onExposureTransport`, plus
+ * `limits`, `childGeneration` (the attached launch's id, a new one per start), `onCredentialTransport`, `onProviderSyncTransport` and `onExposureTransport`, plus
  * `launchPorts` (the world's `ports`, else automatic) and `saveExposure` (recorded in the world's
  * `saved`; each launch notes the newest one kept by then); the other members are runtime-surface.mjs's. No child process is launched.
  *
@@ -36,6 +36,7 @@ class FakeRuntime extends RuntimeSurface {
   #wire
   #exposureWire
   #receiver
+  #generation
   #pending = Promise.resolve()
   #abort
   #ready = false
@@ -48,7 +49,7 @@ class FakeRuntime extends RuntimeSurface {
   }
   onCredentialTransport(listener) {
     this.#credentialListeners.add(listener)
-    if (this.#wire?.open) listener(this.#wire.host, { instanceId: this.#ctl.generation })
+    if (this.#wire?.open) listener(this.#wire.host, { instanceId: this.#generation })
     return () => this.#credentialListeners.delete(listener)
   }
   onProviderSyncTransport(listener) {
@@ -57,12 +58,13 @@ class FakeRuntime extends RuntimeSurface {
   }
   onExposureTransport(listener) {
     this.#exposureListeners.add(listener)
-    if (this.#exposureWire?.open) listener(this.#exposureWire.host, { instanceId: this.#ctl.generation })
+    if (this.#exposureWire?.open) listener(this.#exposureWire.host, { instanceId: this.#generation })
     return () => this.#exposureListeners.delete(listener)
   }
   launchPorts() { return this.#ctl.ports === undefined ? super.launchPorts() : { ...this.#ctl.ports } }
   async saveExposure(exposure) { this.#ctl.saved.push(exposure) }
   childOrigin() { return this.#ready ? this.#ctl.childOrigin : undefined }
+  childGeneration() { return this.#generation }
   async mintTicket(claims) { this.#ctl.minted.push(claims); return this.#ctl.launchToken }
   async health() { return { state: this.#ready ? ROW.state.ready : ROW.state.stopped, warnings: [] } }
   #serial(action) {
@@ -76,6 +78,7 @@ class FakeRuntime extends RuntimeSurface {
     // The launch is prepared at once (the overlay's child-side setting, and the exposure kept by
     // then, which a real launch reads), even while queued.
     ctl.launches.push({ child: this.options.child?.(), exposure: ctl.saved?.at(-1) })
+    const generation = `${ctl.generation}-${ctl.launches.length}`
     let aborted
     const abort = new Promise((resolve) => { aborted = resolve })
     this.#abort = aborted
@@ -89,30 +92,33 @@ class FakeRuntime extends RuntimeSurface {
         const outcome = await Promise.race([ctl.startGate.promise.then(() => 'go'), abort.then(() => 'abort')])
         if (outcome === 'abort') { await ctl.cleanupGate.promise; throw interrupted() }
       }
-      this.#publish()
+      this.#publish(generation)
       this.#ready = true
       return { state: ROW.state.ready, hostId: this.hostId, warnings: [] }
     })
   }
-  #publish() {
+  #publish(generation) {
     this.#drop()
     const ctl = this.#ctl
+    // Attached before the channels come up, as the real runtime is.
+    this.#generation = generation
     if (ctl.syncTransport !== undefined) for (const listener of [...this.#syncListeners]) listener(ctl.syncTransport, { instanceId: this.hostId })
     const exposure = memoryWire()
     this.#exposureWire = exposure
     ctl.exposureWires.push(exposure)
     ctl.onExposureWire?.(exposure)
-    for (const listener of [...this.#exposureListeners]) listener(exposure.host, { instanceId: ctl.generation })
+    for (const listener of [...this.#exposureListeners]) listener(exposure.host, { instanceId: generation })
     if (ctl.credentials === undefined) return
     const wire = memoryWire()
     this.#receiver = ctl.createCredentialReceiver({ credentials: ctl.credentials })
     this.#receiver.attach(wire.child)
     this.#wire = wire
     ctl.wires.push(wire)
-    for (const listener of [...this.#credentialListeners]) listener(wire.host, { instanceId: ctl.generation })
+    for (const listener of [...this.#credentialListeners]) listener(wire.host, { instanceId: generation })
   }
   #drop() {
     this.#ready = false
+    this.#generation = undefined
     this.#receiver?.close()
     this.#wire?.lose()
     this.#exposureWire?.lose()

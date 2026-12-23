@@ -201,17 +201,17 @@ async function ps1WorldOf(raw, taskSessions) {
   return world
 }
 
-async function bootPs1(t, api, { taskSessions = false, wakeQuietSeconds } = {}, scenario) {
+async function bootPs1(t, api, { taskSessions = false, wakeQuietSeconds, ...hostOptions } = {}, scenario) {
   let result
   await api.boot(async (raw) => {
     await mountRealTaskboard(t, raw, { taskSessions })
     const world = await ps1WorldOf(raw, taskSessions)
     result = await scenario(world)
-  }, wakeQuietSeconds === undefined ? {} : { mainConfig: { wake: { quietWindowSeconds: wakeQuietSeconds } } })
+  }, { ...hostOptions, ...(wakeQuietSeconds === undefined ? {} : { mainConfig: { wake: { quietWindowSeconds: wakeQuietSeconds } } }) })
   return result
 }
 
-/** One booted real core+taskboard world; `taskSessions` is the taskboard row's opt-in config (default off). */
+/** One booted real core+taskboard world; `taskSessions` is the taskboard row's opt-in config (default off); `executor` and `scriptedRuntime` are ../manager/ptc-host.mjs's. */
 export async function withPs1World(t, options = {}, scenario) {
   return withP4(t, async (api) => {
     // The taskboard's reset check expects the profile's storages directory to exist before its first open.
@@ -232,13 +232,13 @@ export async function withPs1Restart(t, options = {}, first, second) {
   })
 }
 
-/** Waits until a Project's committed real-taskboard record has settled active and admitted. */
+/** Waits until a Project's committed real-taskboard record has settled: active, admitted and its first turn completed (`firstTurn` gone), the last of the start's writes. */
 export async function waitProjectSettled(w, projectId) {
   return waitFor(async () => {
     const storage = w.raw.ctx.storage ?? w.raw.ctx.get?.('storage')
     const domain = storage?.domain?.get?.('fishball_task_scopes_v4')
     const record = domain?.global?.get?.().projects?.find((project) => project.id === projectId)
-    return record?.projectSessionStatus === 'active' && record?.projectHandoff?.state === 'admitted' ? record : null
+    return record?.projectSessionStatus === 'active' && record?.projectHandoff?.state === 'admitted' && record.firstTurn === undefined ? record : null
   }, { label: 'Project handoff admitted and board writes settled' })
 }
 

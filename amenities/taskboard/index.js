@@ -241,8 +241,9 @@ export async function apply(ctx, config) {
     void service.recoverHandoffs()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })
-    // PS1: retry every non-settled Project handoff from its committed record under the same reserved id
-    // (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op).
+    // PS1: finish every Project handoff an interruption left open, from its committed record under the same reserved
+    // id (reentrant ensure; concurrent coalescing makes the later deletion sweep's recovery call a no-op). A start
+    // recorded as failed is never retried here (owner, 2026-12-22; project-service.js recoverProjects).
     void service.recoverProjects()
       .catch((error) => logger.warn(LOG.handoffRecoveryFailed, error?.code ?? error?.name ?? error))
       .then(() => { if (current()) return scheduler.evaluate() })
@@ -274,13 +275,18 @@ export async function apply(ctx, config) {
     returnsReady.resolve(returns)
     disposers.push(instance.events.observeTurnFinished((event) => returns.observe(event)))
 
+    // Every frame names main's session, and the tab recognises main by it. Core names it once main is attached, after
+    // the setup below has run, so a page opened first (any restart) holds a frame without it and refuses main until
+    // this sends the next one. An older core without the member gives only the setup's own notice.
+    if (typeof manager.onSessionChange === 'function') disposers.push(manager.onSessionChange(() => { if (current()) notifyChanged() }))
+
     // Board authority by role (split task B01, PS1): the role is the identity core initialised the Session with, never a
     // tool argument. Main gets the coordinator surface plus Default-pinned own-Project entries; a callback for any other
     // identity mounts nothing (Project has its own setup below; task has the guarded setup below that).
     disposers.push(manager.registerSetup(NAMESPACE, (agentCtx, agent, identity) => {
       // Fail closed: mounting is refused rather than guessed, and logged so an outdated core is visible.
       if (identity?.role !== HOST.role.main) return void logger.warn(LOG.roleSetupMissing)
-      // Frames carry the manager session id; the board itself is instance-scoped.
+      // Frames carry the manager session id (above); the board itself is instance-scoped.
       notifyChanged()
       const pollLifetime = new AbortController()
       const pollScope = { ctx: agentCtx, agent, signal: pollLifetime.signal }
@@ -291,7 +297,8 @@ export async function apply(ctx, config) {
       // entries pinned to Default Project p_default (the same guarded operations a Project session gets for its own
       // Project). No write-watch-hook tool and no Project list/rename/delete tool: those are removed or owner routes.
       const splitTaskSessions = taskSessions()
-      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords })) agentCtx.tools.register(tool)
+      const caller = Object.freeze({ scope: projectScopeOf(identity), sessionId: agent.session?.id })
+      for (const tool of createTools({ service, isManager, notManager: { ok: false, code: CODE.notManager }, ownerWords, caller })) agentCtx.tools.register(tool)
       for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
       registerPrompt(agentCtx, agent, store, splitTaskSessions)
       onResume(agentCtx, agent, () => { if (managerScope() === pollScope) lift(unpaused) })

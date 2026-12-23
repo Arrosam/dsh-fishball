@@ -162,28 +162,37 @@ export function memoryWire() {
   }
 }
 
-/** The child lifecycle states the fake moves through (K3 ChildStatus). */
-const LIFECYCLE = Object.freeze({ ready: 'ready', failed: 'failed', starting: 'starting' })
+/** The child lifecycle states the fake moves through (K3 ChildStatus), and those in which a child is attached. */
+const LIFECYCLE = Object.freeze({ ready: 'ready', failed: 'failed', starting: 'starting', attached: Object.freeze(['starting', 'ready', 'stopping']) })
 
 /**
  * The child lifecycle as the locator takes it: `retry` restarts a failed child only (K3), `set`
  * drives a transition; `origin()` is the child's own `http://127.0.0.1:<port>` while ready.
+ * `generation()` is the attached launch's id, a new one for each start on the same port, or undefined with
+ * none attached. As in the real host a child is attached a little before and after it is `ready`.
  * `initial` is the first status (default ready).
  */
 export function fakeLifecycle({ initial = { state: LIFECYCLE.ready, code: null }, port }) {
   let status = { ...initial }
+  let launches = 1
   const listeners = new Set()
   const calls = { retry: 0 }
-  const emit = () => { for (const fn of [...listeners]) fn() }
+  const attached = () => LIFECYCLE.attached.includes(status.state)
+  const set = (next) => {
+    if (next.state === LIFECYCLE.starting || (next.state === LIFECYCLE.ready && !attached())) launches += 1
+    status = { ...next }
+    for (const fn of [...listeners]) fn()
+  }
   return {
     calls,
     status: () => ({ ...status }),
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     async retry() {
       calls.retry += 1
-      if (status.state === LIFECYCLE.failed) { status = { state: LIFECYCLE.starting, code: null }; emit() }
+      if (status.state === LIFECYCLE.failed) set({ state: LIFECYCLE.starting, code: null })
     },
-    set(next) { status = { ...next }; emit() },
+    set,
     origin: () => (status.state === LIFECYCLE.ready ? `http://127.0.0.1:${port}` : undefined),
+    generation: () => (attached() ? FAKE.launch + launches : undefined),
   }
 }

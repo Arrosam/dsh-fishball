@@ -99,6 +99,8 @@ export const CODE = Object.freeze({
   projectNotOwned: 'project-not-owned',
   taskNotInProject: 'task-not-in-project',
   projectNotAllowed: 'project-not-allowed',
+  /** A Project create by anyone but the live main session (owner, 2026-12-23). */
+  projectCreateMainOnly: 'project-create-main-only',
   notManager: 'not-manager',
   /**
    * set_project_icon (docs/project-icon.md): the owner-approved snake_case codes of the self-drawn icon tool. A refusal

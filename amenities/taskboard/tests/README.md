@@ -34,7 +34,9 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
 - **View**: the published `./client` alone in `fishball-test-helpers/scripted-page` ([view/page.mjs](<view/page.mjs>)), fed
   page-stream frames `{managerSessionId, board}`; the card rows' readers are [view/board-readers.mjs](<view/board-readers.mjs>). Home draws no task card, so `boardTab` opens the Default Project (or
   `open`) through its folder rows after the first frame; the v3 rows find folders, breadcrumb, toggle and delete dialog by
-  the hooks in `view/constants.mjs` `V3`. Rendered rows skip without Chromium.
+  the hooks in `view/constants.mjs` `V3`. Rendered rows skip without Chromium. Where the board's tab stands in the right
+  column matters (`taskboard-entry-sidebar`), the page gets DSH's own served sidebar client instead of the double
+  ([view/dsh-sidebar.mjs](<view/dsh-sidebar.mjs>), which also says what it does not prove).
 
 Waits are harness timing only (`WAIT`); no oracle depends on them. There is no wait derived from an oracle any more:
 the wake idle trigger (the owner, 2026-12-10) evaluates a stop as soon as Fishball is idle after its latest turn, so

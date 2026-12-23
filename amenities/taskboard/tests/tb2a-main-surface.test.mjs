@@ -371,8 +371,8 @@ test('TB2A-MESSAGE-EP/BVA/DT: taskboard_project_message validates args (exact te
     projectRecord({ id: archivedId, name: 'fbtest Archived' }),
   ]
   const w = await indexWorld(t, { doc: makeDoc({ projects }) })
-  // Startup recovery retried the seeded unfinished handoffs with the fake core's default success;
-  // restore the intended starting/start-failed fixture states before testing the message guard.
+  // Startup recovery continued the seeded interrupted start with the fake core's default success (a failed start is left
+  // alone; owner, 2026-12-22); set both the starting and start-failed fixture states before testing the message guard.
   w.seed((d) => {
     const starting = d.projects.find((p) => p.id === startingId)
     const failed = d.projects.find((p) => p.id === failedId)

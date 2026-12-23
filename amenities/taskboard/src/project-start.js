@@ -1,7 +1,7 @@
 /**
  * A Project whose session does not run: its start or its first turn failed, or it was never started (it comes from a release
  * before Project sessions). What waits for it reaches nobody, so the one session that can start a Project hears of it once
- * per situation. That is main: a Project session may create a child but not start one (project-entries.js), so a parent
+ * per situation. That is main: a Project session neither creates nor starts one (project-entries.js), so a parent
  * Project is not told. The notice names the Project and the failure's code, never what waits, and main may not answer that.
  *
  * On the Project record: `startNotice` `{noticeId, again?}`, this situation's notice; `firstTurn` (PROJECT.firstTurn), kept from
@@ -108,8 +108,6 @@ export function withStarted(doc, project, state) {
 
 /** An explicit start of a Project whose first turn failed. It stays failed on the record until the start has settled. */
 export const retried = (project) => (project.firstTurn === FIRST_TURN.failed ? { ...project, firstTurn: FIRST_TURN.retried } : project)
-/** Whether the Project's first turn failed, so that no recovery runs its session again: only an explicit start does. */
-export const firstTurnFailed = (project) => project.projectSessionStatus === STATUS.startFailed && (project.firstTurn === FIRST_TURN.failed || project.firstTurn === FIRST_TURN.retried)
 function tellStartedAgain(doc, projectId) {
   const project = projectIn(doc, projectId)
   const noticeId = START.again + projectId + START.separator + randomUUID()

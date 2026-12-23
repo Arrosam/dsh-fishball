@@ -7,7 +7,7 @@ import { CODE, DEFAULT_DESTINATION, FIXTURE, PROJECT, ROUTE, STATUS, TOOL } from
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { openTask } from './system/owner.mjs'
 import { json, sharedWorld } from './system/world.mjs'
-import { createSettledProject, ps1Calls, ps1Wait, refusedRoute, resetPs1, sessionCalls, setPs1, sorted, storedProject, storedProjects } from './ps1/system-helpers.mjs'
+import { BOUND_STATES, EXPLICIT_STARTS, archiveFacts, archiveRoute, createSettledProject, ps1Calls, ps1Wait, refusedRoute, resetPs1, seedFailedStart, sessionCalls, setPs1, sorted, storedProject, storedProjects, unarchiveRoute } from './ps1/system-helpers.mjs'
 
 const world = sharedWorld('tb-ps1-project-delete')
 const { code, field } = PROJECT
@@ -26,7 +26,8 @@ async function makeSubtree(tb, label) {
   const outside = await createSettledProject(tb, FIXTURE.name(label + ' outside'))
   const legacyId = legacyIdOf(label)
   await tb.call('boardSeedProject', { project: { id: legacyId, name: FIXTURE.name(label + ' legacy'), parent_project_id: root.id } })
-  // Persistent reject: automatic Project recovery triggered by openTask's attach must leave this descendant failed/unbound.
+  // A failed start is never retried by itself (owner, 2026-12-22): it stays failed/unbound until the row starts it. The
+  // persistent reject makes any unexpected ensure fail too.
   await setPs1(tb, UNBOUND)
   const failed = (await tb.project({ action: PROJECT.action.create, name: FIXTURE.name(label + ' failed'), parent_project_id: child.id, goal: 'g', criteria: 'c', background: 'b' })).project
   assert.equal(failed.projectSessionStatus, PROJECT.status.startFailed)
@@ -172,3 +173,78 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
     assert.deepEqual([task.status, task.project_id, task.sessions], [STATUS.dropped, PROJECT.defaultId, []])
   } finally { await resetPs1(tb) }
 })
+
+const confirmRoute = (tb, id, preview) => tb.post(PROJECT.route, { id, confirm_token: preview.confirm_token })
+/** Preview and confirm delete the Project, archiving exactly `sessions` before the record goes. */
+async function assertDeletes(tb, project, sessions) {
+  const preview = await previewViaRoute(tb, project.id)
+  assert.deepEqual(preview.project_session_ids, sessions, 'the preview names the bound session')
+  const from = (await ps1Calls(tb)).archive.length
+  const done = await confirmRoute(tb, project.id, preview)
+  assert.equal(done.status, ROUTE.status.ok, 'delete: ' + done.text)
+  assert.equal(done.json.deleted?.id, project.id, done.text)
+  if (sessions.length) {
+    assert.deepEqual((await ps1Calls(tb)).archive.slice(from).map((call) => call.request), [{ projectId: project.id, projectSessionIds: sessions, skipLost: true }], 'one core archive, skipping a lost session')
+    assert.ok((await tb.call('corePs1ArchivedIds')).includes(project.projectSessionId), 'its session is archived')
+  }
+  assert.equal(await storedProject(tb, project.id), null, 'the Project is gone')
+  assert.equal((await tb.storedBoard()).deletion ?? null, null, 'the claim is finished')
+}
+for (const state of BOUND_STATES) {
+  row(world, 'PS1-DEL-FAILED-DT-01-' + state, 'delete a failed start that is ' + state, 'a Project at start-failed+' + state + ': core refusing the archive reaches the caller, releases the claim and changes nothing; then the delete archives the session (skipLost) while the Project is still stored, and removes the Project', async (tb) => {
+    try {
+      const project = await seedFailedStart(tb, state)
+      const before = await tb.storedBoard()
+      const preview = await previewViaRoute(tb, project.id)
+      await setPs1(tb, { archive: [{ action: 'refuse', code: 'fbtest-del-core-refused' }] })
+      refusedRoute(await confirmRoute(tb, project.id, preview), ROUTE.status.conflict, 'fbtest-del-core-refused')
+      const after = await tb.storedBoard()
+      assert.deepEqual([after.deletion ?? null, after.projects, after.tasks, after.deletions ?? []], [null, before.projects, before.tasks, before.deletions ?? []], 'claim released, nothing changed, no receipt')
+      await setPs1(tb, { archive: [{ action: 'wait' }] })
+      const deleting = assertDeletes(tb, project, [project.projectSessionId])
+      deleting.catch(() => {})
+      await ps1Wait(tb, async () => (await tb.call('corePs1Held')) === 1, 'core holds the archive')
+      assert.deepEqual(await storedProject(tb, project.id), project, 'the session is archived first: the Project is still stored')
+      await tb.call('corePs1Release', {})
+      await deleting
+    } finally { await resetPs1(tb) }
+  })
+}
+row(world, 'PS1-DEL-FAILED-DT-01-unbound', 'delete a start that failed before binding', 'a Project at start-failed+failed is deleted by preview and confirm; it has no session to archive', async (tb) => {
+  await assertDeletes(tb, await seedFailedStart(tb, PROJECT.handoff.failed), [])
+})
+
+/** How the start that is in flight ends. */
+const ENDS = Object.freeze([
+  { ends: 'succeeds', plan: { action: 'waitAfterBind' }, status: PROJECT.status.active },
+  { ends: 'fails', plan: { action: 'reject', hold: true, afterBind: true, code: 'fbtest-del-retry-failed' }, status: PROJECT.status.startFailed },
+])
+for (const { by, id, start } of EXPLICIT_STARTS) for (const { ends, plan, status } of ENDS) {
+  row(world, 'PS1-FAILED-INFLIGHT-ST-01-' + id + '-' + ends, 'archive, unarchive and delete during ' + by, 'while ' + by + ' of a start-failed+bound Project runs, archive, unarchive and the delete confirm are refused project-session-unavailable with no core archive/unarchive call, no claim and no board write; once it ' + ends + ' all three work', async (tb) => {
+    try {
+      const project = await seedFailedStart(tb, PROJECT.handoff.bound)
+      const preview = await previewViaRoute(tb, project.id)
+      await setPs1(tb, { ensure: [plan] })
+      const running = start(tb, project.id)
+      running.catch(() => {})
+      await ps1Wait(tb, async () => (await tb.call('corePs1Held')) === 1, 'the start is held in ensure')
+      const before = await archiveFacts(tb)
+      for (const [label, attempt] of [
+        ['archive', () => archiveRoute(tb, { projectId: project.id })], ['unarchive', () => unarchiveRoute(tb, { projectId: project.id })],
+        ['delete confirm', () => confirmRoute(tb, project.id, preview)],
+      ]) {
+        const answer = await attempt()
+        assert.deepEqual([label, answer.status, answer.json?.code], [label, ROUTE.status.conflict, code.sessionUnavailable], answer.text)
+        assert.deepEqual(await archiveFacts(tb), before, label + ': no core call, no claim, no write')
+      }
+      await tb.call('corePs1Release', {})
+      await running
+      assert.equal((await storedProject(tb, project.id)).projectSessionStatus, status, 'the start ' + ends)
+      for (const route of [archiveRoute, unarchiveRoute]) {
+        const answer = await route(tb, { projectId: project.id })
+        assert.equal(answer.status, ROUTE.status.ok, 'after it settled: ' + answer.text)
+      }
+      await assertDeletes(tb, project, [project.projectSessionId])
+    } finally { await resetPs1(tb) }
+  })
+}

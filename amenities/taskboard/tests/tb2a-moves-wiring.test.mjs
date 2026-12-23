@@ -4,6 +4,8 @@
 // port/frame/turn-end wiring, startup recovery and the lowercase/legacy code table.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
+import { until } from 'fishball-test-helpers/wait'
 import { CODE, LEGACY_PROJECT_CODES, canonicalProjectCode } from '../src/constants/transitions.js'
 import {
   TB2A, bid, clone, frameProjectSessions, frameProjects, indexWorld, json, makeDoc, pid, projectRecord,
@@ -54,8 +56,8 @@ function moveFixture() {
 test('TB2A-MOVE-DT: only the source manager can move its own task; destination must exist, be an ID, active (bound non-archived session) and not deleting; archived -> project-archived, legacy/starting/start-failed -> project-session-unavailable; active destination and Default moves succeed', async (t) => {
   const { ids, doc } = moveFixture()
   const w = await indexWorld(t, { doc })
-  // Startup recovery retried the seeded unfinished handoffs with the fake core's default success;
-  // restore the intended starting/start-failed destination states before testing move guards.
+  // Startup recovery continued the seeded interrupted start with the fake core's default success (a failed start is left
+  // alone; owner, 2026-12-22); set both the starting and start-failed destination states before testing move guards.
   w.seed((d) => {
     const starting = d.projects.find((p) => p.id === ids.starting)
     const failed = d.projects.find((p) => p.id === ids.failed)
@@ -332,6 +334,110 @@ test('TB2A-RECOVERY-ST: startup recovery resumes a committed Project handoff, re
   assert.equal(w.doc().projects.some((project) => project.id === deletingId), false, 'removed Project gone')
   assert.deepEqual(w.warnings, [], 'recovery emitted no warnings')
 })
+
+/** Harness timing and how many target refreshes the row lives through. */
+const REFRESH = Object.freeze({ times: 3, untilMs: 3_000, pollMs: 5 })
+test('TB2A-RECOVERY-ST-02 (owner, 2026-12-22): the row\'s startup and repeated target refreshes never re-ensure a Project whose start is recorded failed (before or after binding), while an interrupted one is; the manager\'s taskboard_project start still starts both with their stored session id, request id and brief', async (t) => {
+  const { status, handoff } = TB2A.session
+  const beforeBind = projectRecord({ id: pid(11), name: 'fbtest failed before binding', status: status.startFailed })
+  const failedOther = projectRecord({ id: pid(12), name: 'fbtest failed after binding', status: status.startFailed })
+  const afterBind = { ...failedOther, projectHandoff: { ...failedOther.projectHandoff, state: handoff.bound } }
+  // The control stays active+queued under the fake core's default answer, so every recovery pass ensures it again.
+  const control = projectRecord({ id: pid(13), name: 'fbtest interrupted queued' })
+  const w = await indexWorld(t, { doc: makeDoc({ projects: [beforeBind, afterBind, control] }) })
+  const ensuresOf = (id) => w.projectCalls.ensure.filter((call) => call.request.projectId === id)
+  const stored = (id) => w.doc().projects.find((project) => project.id === id)
+  const passed = async (count, label) => assert.ok(await until(() => ensuresOf(control.id).length > count, REFRESH.untilMs, REFRESH.pollMs), label + ': a recovery pass reached the interrupted control Project')
+  await passed(0, 'startup')
+  for (let n = 1; n <= REFRESH.times; n += 1) {
+    const count = ensuresOf(control.id).length
+    assert.ok(w.refreshTargets() > 0, 'precondition: the row listens for target changes')
+    await passed(count, 'refresh ' + n)
+  }
+  for (const record of [beforeBind, afterBind]) {
+    assert.equal(ensuresOf(record.id).length, 0, record.name + ': never ensured by startup or refresh')
+    assert.deepEqual(stored(record.id), record, record.name + ': record unchanged')
+    const out = await w.callMain(T.project, { action: 'start', id: record.id }, { callId: 'call-recovery-start-' + record.id })
+    assert.equal(out?.ok, true, record.name + ': start: ' + json(out))
+    assert.deepEqual(ensuresOf(record.id).map(({ request }) => [request.sessionId, request.requestId]), [[record.projectSessionId, record.projectHandoff.requestId]], record.name + ': one ensure with the stored pair')
+    assert.deepEqual(stored(record.id), { ...record, projectSessionStatus: status.active, projectHandoff: { requestId: record.projectHandoff.requestId, state: handoff.queued } }, record.name + ': active, lastError cleared, brief kept')
+  }
+})
+
+const CUT_CODE = 'fbtest-core-gone'
+const CUT_BRIEF = Object.freeze({ goal: 'fbtest cut goal', criteria: 'fbtest cut criteria', background: 'fbtest cut background' })
+/** Hold the next Project ensure (after binding when `bound`); answers a function that makes it reject. */
+function holdEnsure(w, bound) {
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  w.planEnsure(() => (bound ? { waitAfterBind: held, afterBindReject: CUT_CODE } : { wait: held, reject: CUT_CODE }))
+  return release
+}
+const eventually = async (predicate, label) => assert.ok(await until(predicate, REFRESH.untilMs, REFRESH.pollMs), label)
+/** How core goes away while ensure runs, and what brings a core back for the next recovery. */
+const GOES_AWAY = Object.freeze([
+  { how: 'core\'s row unloads', go: (w) => w.removeCore(), back: async (t, w) => { w.reloadCore(); return w } },
+  { how: 'Fishball stops', go: (w) => w.stopRow(), back: (t, w) => indexWorld(t, { doc: w.doc() }) },
+])
+/** Core goes away, then the held ensure rejects: the board is not written. */
+async function cutOff(w, go, reject, pending) {
+  const before = { doc: clone(w.doc()), writes: w.writes().length }
+  go(w)
+  reject()
+  await Promise.allSettled([pending])
+  assert.deepEqual({ doc: clone(w.doc()), writes: w.writes().length }, before, 'no board write after core went away')
+}
+/** A create through main's tool, held in ensure. */
+async function heldCreate(t, bound) {
+  const w = await indexWorld(t)
+  const reject = holdEnsure(w, bound)
+  const pending = w.callMain(T.project, { action: 'create', name: 'fbtest cut create', ...CUT_BRIEF }, { callId: 'call-cut-create' })
+  const state = bound ? TB2A.session.handoff.bound : TB2A.session.handoff.reserved
+  await eventually(() => w.projectCalls.ensure.length === 1 && w.doc().projects.at(-1).projectHandoff?.state === state, 'precondition: the first start is held at ' + state)
+  w.planEnsure(null)
+  return { w, reject, pending, state, record: clone(w.doc().projects.at(-1)), request: w.projectCalls.ensure[0].request }
+}
+/** The last Project settles as `record` made active+queued: same session, request and brief, no lastError. */
+const settlesActive = (w, record, label) => eventually(() => isDeepStrictEqual(w.doc().projects.at(-1), activeRecord(record)), label)
+const activeRecord = (record) => ({ ...record, projectSessionStatus: TB2A.session.status.active, projectHandoff: { requestId: record.projectHandoff.requestId, state: TB2A.session.handoff.queued } })
+for (const bound of [false, true]) {
+  const progress = bound ? 'bound' : 'reserved'
+  for (const { how, go, back } of GOES_AWAY) {
+    test('TB2A-RECOVERY-CUT-ST-01 a first start (starting+' + progress + ') whose ensure rejects after ' + how + ' is an interruption: no start-failed, no lastError, no write; the next attach recovers it with the same session id, request id and brief', async (t) => {
+      const { w, reject, pending, state, record, request } = await heldCreate(t, bound)
+      await cutOff(w, go, reject, pending)
+      assert.deepEqual([record.projectSessionStatus, record.projectHandoff], [TB2A.session.status.starting, { requestId: 'call-cut-create', state }])
+      const from = w.projectCalls.ensure.length
+      const next = await back(t, w)
+      const ensures = () => next.projectCalls.ensure.slice(next === w ? from : 0).map((call) => call.request)
+      await settlesActive(next, record, 'the next attach settles the same record')
+      assert.ok(ensures().length > 0 && ensures().every((made) => isDeepStrictEqual(made, request)), 'recovered by the original request: ' + json(ensures()))
+    })
+  }
+  test('TB2A-RECOVERY-CUT-ST-02 core reloaded while a first start (starting+' + progress + ') is still in ensure: the new core recovers it, and the old core\'s late rejection records nothing', async (t) => {
+    const { w, reject, pending, record, request } = await heldCreate(t, bound)
+    w.removeCore()
+    w.reloadCore()
+    await settlesActive(w, record, 'the new core\'s attach settles the same record')
+    assert.deepEqual(w.projectCalls.ensure.at(-1).request, request, 'with the original request')
+    reject()
+    await Promise.allSettled([pending])
+    assert.deepEqual(w.doc().projects.at(-1), activeRecord(record), 'the late rejection does not mark it failed')
+  })
+}
+// The owner's decision of 2026-12-22: a cut-off Retry stays start-failed and is not continued by itself (the recovery and
+// the next explicit start after it are PS1-RECOVER-CUT-RETRY-01).
+for (const { how, go } of GOES_AWAY) {
+  test('TB2A-RECOVERY-CUT-RETRY a start-failed Project whose Retry is still in ensure when ' + how + ' keeps its record unchanged', async (t) => {
+    const failed = projectRecord({ id: pid(14), name: 'fbtest cut retry', status: TB2A.session.status.startFailed })
+    const w = await indexWorld(t, { doc: makeDoc({ projects: [failed] }) })
+    const reject = holdEnsure(w, false)
+    const pending = w.callMain(T.project, { action: 'start', id: failed.id }, { callId: 'call-cut-retry' })
+    await eventually(() => w.projectCalls.ensure.length === 1, 'precondition: the Retry is held in ensure')
+    await cutOff(w, go, reject, pending)
+    assert.deepEqual(w.doc().projects.find((project) => project.id === failed.id), failed, 'the record is the one before Retry')
+  })
+}
 
 test('TB2A-CODES-EP: refusal codes are lowercase canonical with the legacy uppercase alias map preserved', () => {
   const aliases = {

@@ -62,6 +62,8 @@ export const FAKE = Object.freeze({
   retireRejected: 'dshi-test retire rejected',
   readOnly: 'dshi-test credential store is read-only',
   wireClosed: 'dshi-test wire closed',
+  /** A launch's id, before the launch's number (fakeLifecycle). */
+  launch: 'dshi-test-launch-',
 })
 
 /**

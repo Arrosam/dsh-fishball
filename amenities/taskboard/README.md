@@ -32,7 +32,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `taskboard_attach`, `taskboard_detach`, `taskboard_procedure`, `taskboard_step`, `taskboard_task`). Main has no
   `taskboard_write_watch_hook` and no owner-decision tool. A non-Default Project session gets the same
   own-Project entries restricted to its own Project (direct tasks writable, subtree read-only), plus
-  a create-only `taskboard_project`, a refusal-only `taskboard_write_watch_hook` (`project-not-allowed`) and
+  refusal-only `taskboard_project`/`taskboard_write_watch_hook` entries (only main creates Projects:
+  `project-create-main-only`, owner 2026-12-23; otherwise `project-not-allowed`) and
   core's Project cards/message/final replies; no memo, no project message, no owner routes, read-only
   files (`read`/`read_image`). Task sessions get only their own-card
   operations: `taskboard_read_own`, `taskboard_block_own`, `taskboard_submit_own`, `taskboard_watch_own`,
@@ -43,7 +44,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   preset `fishball-project` (dedicated read-only project tool root, read/read_image only, built-in
   compaction, model follows main) and the trusted `{role:'project', projectId}` identity. The first
   brief (goal, criteria, background, host owner words) is sent once as the first ordinary message,
-  never rewritten or resent; failures leave `start-failed` with the same reserved id for retry.
+  never rewritten or resent; failures leave `start-failed` with the same reserved id for an explicit
+  Retry start or `start`; a restart finishes only interrupted starts and never retries a failed one (owner,
+  2026-12-22).
   `taskboard_project_message {project, text}` delivers one coordinator message to a non-Default
   Project session (`fishball-project-message` source, not owner words, no board revision). Project
   archive/unarchive suspend/resume the bound Project sessions of the Project and its descendants via
@@ -152,7 +155,16 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `GET project-session` lookup then `openProjectSession`, using `uiWorkspace.openSession`), Archive
   project primary action with a short confirmation on active non-archived Projects, More overflow with
   Delete, and when archived a banner with optional unarchive instruction (omitted when blank) and
-  danger-area Delete; archived pages hide task owner writes and the procedures entry. Default
+  danger-area Delete; archived pages hide task owner writes and the procedures entry. On a Project's own
+  Project session (docs/design/taskboard-child-persistence, Scheme B) every entry opens the board rooted at
+  that Project once, whatever place in it was last browsed (coming back from DSH's Plugins or Scheduled tasks panel is
+  an entry too; unsent text at the place left is lost, an open procedure draft stays, over that root), in the split or
+  floating pane it already has, so a board the owner collapses stays collapsed until the next entry; there the strip
+  shows no Open of itself but, for a Project with a parent, **‹ Back to <parent>** in its place (one fixed-width seat, long names
+  ellipsized with the whole in the title), which
+  opens the direct parent's session through the same lookup (a Default parent returns to main through
+  `fishballPageView.back`, with the board kept open there) one level per press, and a parent that cannot
+  be opened keeps the session with an inline reason. Default
   Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
   form for goal, criteria and background and POSTs the flat fields; both use the registered owner

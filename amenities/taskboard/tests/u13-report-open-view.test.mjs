@@ -20,20 +20,17 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { DISCLOSE, FIXTURE, HARNESS, HOOK, Q } from './view/constants.mjs'
+import { DISCLOSE, FIXTURE, HARNESS, HOOK, Q, TASKBOARD } from './view/constants.mjs'
 import { P, clickBubbling, id, norm, onBoard, openCompleted, parentsOf, quoteOf, rowOf, show } from './view/board-readers.mjs'
-import { boardTab, board } from './view/page.mjs'
+import { board, boardTab, mountHeader } from './view/page.mjs'
 
 const U13 = Object.freeze({
   report: 'data-fishball-report',
   reportTask: 'data-fishball-report-task',
   route: Object.freeze({ taskSession: '/api/fishball-taskboard/task-session', pathname: '/api/fishball-taskboard/task-session', param: 'taskId' }),
   pageService: 'fishballPageView',
-  headerSlot: 'conversation.session.header.actions',
-  headerId: 'fishball-taskboard',
   copy: Object.freeze({
     unavailable: 'Not done: this task session is not available right now.',
-    foreign: 'The task board belongs to Fishball.',
     quoted: /^Quoted$/,
   }),
   session: Object.freeze({ a: 'session-fbtest-u13-task-a', b: 'session-fbtest-u13-task-b', c: 'session-fbtest-u13-task-c' }),
@@ -119,17 +116,6 @@ async function activateReportByKey(tab, node, key) {
   if (key === ' ' || key === 'Space') node.props.onKeyUp?.(event)
   await tab.settle()
   assert.ok(handled, 'semantic report control handles ' + key)
-}
-
-function mountHeader(tab, sessionId) {
-  const entry = tab.world.entries(U13.headerSlot).find((e) => e.options.id === U13.headerId || e.options.key === U13.headerId)
-  assert.ok(entry, 'the task board registers its header entry: ' + show(tab.world.entries(U13.headerSlot).map((e) => e.options)))
-  const key = 'u13-header-' + sessionId
-  tab.world.shim.mount(key, () => tab.world.renderEntry(entry, { sessionId }))
-  return {
-    nodes: () => tab.world.shim.treeOf(key) ?? [],
-    async unmount() { tab.world.shim.unmountRoot(key); await tab.settle() },
-  }
 }
 
 caseTest('U13-V-1', 'report entry and click', 'the report is its own keyboard-activatable native/semantic control outside the quote button; clicking it with bubbling asks GET task-session by task id only (never title/report/session text), then opens the verified {taskId, sessionId} through fishballPageView and never quotes the card', async (c) => {
@@ -477,7 +463,7 @@ caseTest('U13-V-7', 'main-only tab and header', 'the task board tab and its conv
   assert.deepEqual(reportsIn(taskTab.tree()), [], 'task session sees no report entry')
   assert.equal(taskTab.byAttr(Q.hook.quote).length, 0, 'task session sees no quote button')
   assert.deepEqual(taskTab.byAttr(HOOK.action), [], 'task session sees no board action controls')
-  assert.ok(norm(taskTab.text()).includes(norm(U13.copy.foreign)), 'task session shows the foreign-board notice: ' + show(norm(taskTab.text()).slice(0, 200)))
+  assert.ok(norm(taskTab.text()).includes(norm(TASKBOARD.foreign)), 'task session shows the foreign-board notice: ' + show(norm(taskTab.text()).slice(0, 200)))
   assert.ok(!norm(taskTab.text()).includes(norm(U13.marker.a)), 'task session shows no report text from main board data')
   const headerTask = mountHeader(taskTab, U13.session.a)
   await taskTab.settle()

@@ -1232,7 +1232,7 @@ test("P3-HR-1 useApproval and the high-risk gate refuse any Project-issued proof
   const request = { sessionId: WORKER, requestId: "fbtest-p3-approval-1" }
   const q = approveQuestion("p3-hr-project", request)
   const cardId = await w.askProject(SESSION.projA, PROJECT.A, [q])
-  const answered = await w.submitLane(SESSION.projA, cardId, [{ id: q.id, selected: ["Approve"] }])
+  const answered = await w.submitLane(SESSION.projA, cardId, [{ id: q.id, selected: ["Approve"], clicked: true }])
   assert.equal(answered.result?.ok, true, "project approve answer accepted: " + json(answered.result))
   assert.ok(w.stored(cardId).value.approvedIds?.includes(q.id), "project card answered approve: " + json(w.stored(cardId)?.value))
   const refused = await w.questions.useApproval({ cardId, questionId: q.id }, request)
@@ -1254,7 +1254,7 @@ test("P3-HR-1 useApproval and the high-risk gate refuse any Project-issued proof
   const projectedListed = w.listed("fbtest-p3-hr-projected-card")
   assert.equal(projectedListed?.sessionId, SESSION.projA)
   assert.equal(projectedListed?.projectId, PROJECT.A)
-  const projectedAnswered = await w.submitLane(SESSION.projA, "fbtest-p3-hr-projected-card", [{ id: projectedQ.id, selected: ["Approve"] }])
+  const projectedAnswered = await w.submitLane(SESSION.projA, "fbtest-p3-hr-projected-card", [{ id: projectedQ.id, selected: ["Approve"], clicked: true }])
   assert.equal(projectedAnswered.result?.ok, true, json(projectedAnswered.result))
   assert.ok(w.stored("fbtest-p3-hr-projected-card")?.value?.approvedIds?.includes(projectedQ.id), "projected card answered approve: " + json(w.stored("fbtest-p3-hr-projected-card")?.value))
   const projectedRefused = await w.questions.useApproval({ cardId: "fbtest-p3-hr-projected-card", questionId: projectedQ.id }, request)
@@ -1268,7 +1268,7 @@ test("P3-HR-1 useApproval and the high-risk gate refuse any Project-issued proof
   await w.registerProvider("fbtest-p3-hr-def-provider", [], [{ cardId: "fbtest-p3-hr-def-card", projectId: PROJECT.DEFAULT, askedAt: 11, question: defQ }])
   const defListed = w.listed("fbtest-p3-hr-def-card")
   assert.equal(defListed?.projectId, PROJECT.DEFAULT)
-  const defAnswered = await w.submitLane(w.state.main, "fbtest-p3-hr-def-card", [{ id: defQ.id, selected: ["Approve"] }])
+  const defAnswered = await w.submitLane(w.state.main, "fbtest-p3-hr-def-card", [{ id: defQ.id, selected: ["Approve"], clicked: true }])
   assert.equal(defAnswered.result?.ok, true, json(defAnswered.result))
   assert.ok(w.stored("fbtest-p3-hr-def-card")?.value?.approvedIds?.includes(defQ.id), "p_default projected card answered approve")
   const defRefused = await w.questions.useApproval({ cardId: "fbtest-p3-hr-def-card", questionId: defQ.id }, request)
@@ -1290,7 +1290,7 @@ test("P3-HR-2 bound task cards (taskId + projectId) and main cards still approve
   const taskCard = await w.askTask(SESSION.taskA, TASK.A, [q])
   const stored = w.stored(taskCard).value
   assert.deepEqual({ taskId: stored.taskId, projectId: stored.projectId }, { taskId: TASK.A, projectId: PROJECT.A })
-  await w.submitLane(SESSION.taskA, taskCard, [{ id: q.id, selected: ["Approve"] }])
+  await w.submitLane(SESSION.taskA, taskCard, [{ id: q.id, selected: ["Approve"], clicked: true }])
   assert.ok(w.stored(taskCard).value.approvedIds?.includes(q.id), "task card approved: " + json(w.stored(taskCard)?.value))
   const caller = { task: { taskId: TASK.A, bindingId: "fbtest-p3-binding" }, taskSessionId: SESSION.taskA, workerSessionId: WORKER, requestId: request.requestId, offerId: request.requestId + ".r1", targetId: "fbtest-p3-target", endpointEpoch: 1 }
   const taskApproval = await w.questions.useApproval({ cardId: taskCard, questionId: q.id }, request, false, caller)
@@ -1301,7 +1301,7 @@ test("P3-HR-2 bound task cards (taskId + projectId) and main cards still approve
   const mainRequest = { sessionId: WORKER, requestId: "fbtest-p3-approval-main" }
   const mainQ = approveQuestion("p3-hr-main", mainRequest)
   const mainCard = await w.askMain([mainQ])
-  await w.submitLane(w.state.main, mainCard, [{ id: mainQ.id, selected: ["Approve"] }])
+  await w.submitLane(w.state.main, mainCard, [{ id: mainQ.id, selected: ["Approve"], clicked: true }])
   assert.ok(w.stored(mainCard).value.approvedIds?.includes(mainQ.id))
   const gate = createHighRiskGate({ enabled: () => true, useApproval: (ref, req, give) => w.questions.useApproval(ref, req, give) })
   const sent = []
@@ -1519,7 +1519,7 @@ for (const [who, projectId, sessionOf, ask] of [
     for (const question of [Q.one, HIGH_RISK]) {
       const later = await ask(w, [question])
       assert.equal(told.has(roundOf(w, sessionId)), false, question.id + ": its round was not told closed")
-      const sent = await answersTruly(w, sessionId, later, [{ id: question.id, selected: [question.options[0].label] }], question.id)
+      const sent = await answersTruly(w, sessionId, later, [{ id: question.id, selected: [question.options[0].label], ...(question.options[0].approve ? { clicked: true } : {}) }], question.id)
       note(sent)
       assert.equal(sent.result.closed, true, question.id + ": the only card of its round closes it")
       await w.settleLane(sessionId)
@@ -1539,7 +1539,7 @@ for (const [who, projectId, sessionOf, ask] of [
       assert.equal(held.result.closed, false, "held while others are open")
       const direct = await answersTruly(w, sessionId, cards[i].cardId, yes(cards[i]), "the direct card")
       assert.equal(direct.result.closed, !open, open ? "another card is open" : "the last one")
-      if (open) assert.equal((await answersTruly(w, sessionId, other, [{ id: HIGH_RISK.id, selected: ["Approve"] }], "the last own card")).result.closed, true)
+      if (open) assert.equal((await answersTruly(w, sessionId, other, [{ id: HIGH_RISK.id, selected: ["Approve"], clicked: true }], "the last own card")).result.closed, true)
       await w.settleLane(sessionId)
       for (const cardId of [own, other].filter(Boolean)) assert.ok(w.stored(cardId).value.answeredIds?.length > 0, "the held answer went with the close")
       provider.dispose()
@@ -1558,7 +1558,7 @@ test("RV2-R2-ST a Task's deck beside a direct card in main's: each answer says w
   const later = await w.askTask(SESSION.taskA, TASK.A, [HIGH_RISK])
   assert.equal(first.result.closed, true, "its only card")
   assert.notEqual(roundOf(w, SESSION.taskA), first.body.deckId, "a new round")
-  await answersTruly(w, SESSION.taskA, later, [{ id: HIGH_RISK.id, selected: ["Approve"] }], "the Task's later card")
+  await answersTruly(w, SESSION.taskA, later, [{ id: HIGH_RISK.id, selected: ["Approve"], clicked: true }], "the Task's later card")
 })
 
 // ==================================================================== C-R8: a card that comes while a direct answer is delivered

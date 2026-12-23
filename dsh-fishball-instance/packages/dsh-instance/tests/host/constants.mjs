@@ -42,8 +42,8 @@ export const RECORD = Object.freeze({ ...HOSTED_RECORD, mode: 0o600, format: 1, 
 export const K3 = Object.freeze({
   service: 'dshInstanceChild',
   apiVersion: 1,
-  members: Object.freeze(['status', 'onChange', 'origin', 'admit', 'retry', 'reconnect', 'targetStatus', 'agentEntry']),
-  state: Object.freeze({ starting: 'starting', ready: 'ready', failed: 'failed', stopped: 'stopped', disabled: 'disabled' }),
+  members: Object.freeze(['status', 'onChange', 'origin', 'admit', 'retry', 'reconnect', 'targetStatus', 'agentEntry', 'generation']),
+  state: Object.freeze({ starting: 'starting', ready: 'ready', failed: 'failed', stopped: 'stopped', disabled: 'disabled', waiting: 'waiting', stopping: 'stopping' }),
   code: Object.freeze({ incompatible: 'PROFILE_INCOMPATIBLE', exited: 'NATIVE_CHILD_EXITED', revoked: 'token-revoked' }),
   withdrawnCode: 'fishball-off',
   views: Object.freeze(['chat', 'settings']),
@@ -154,6 +154,8 @@ export const ROW = Object.freeze({
 export const SESSION_LIKE = /session|approval|question|prompt|^agents?$/i
 /** R-HOST-05 / R1: no token or credential-reference setting in the instance's config. */
 export const SECRET_LIKE = /token|credential|secret|tokenRef|key/i
+/** The shape of a launch's id (a random UUID: no port, address, ticket or secret has it). */
+export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** The 64-hex shape of a lifecycle secret or admission key. */
 export const HEX64 = /\b[0-9a-f]{64}\b/i
 

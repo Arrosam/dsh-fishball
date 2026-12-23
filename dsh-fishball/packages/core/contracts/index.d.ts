@@ -560,7 +560,7 @@ export type TaskPortWork = { readonly ok: true; readonly bindingId: string; read
 export type ProjectRefusalCode =
   | 'default-project' | 'project-deleting' | 'project-not-found' | 'project-name-taken'
   | 'project-session-unavailable' | 'project-archived' | 'project-not-owned'
-  | 'task-not-in-project' | 'project-not-allowed' | 'invalid-input'
+  | 'task-not-in-project' | 'project-not-allowed' | 'project-create-main-only' | 'invalid-input'
 
 /** Legacy uppercase board spellings accepted through PROJECT_REFUSAL.legacy (mapped to ProjectRefusalCode). */
 export type LegacyProjectRefusalCode = 'DEFAULT_PROJECT' | 'PROJECT_DELETING' | 'PROJECT_NOT_FOUND' | 'PROJECT_NAME_TAKEN'
@@ -693,7 +693,7 @@ export type ProjectMessageResult =
  * with the Project prefix); `ensure` is the reentrant fail-closed handoff under the committed
  * reserved id and brief; `standing`/`archived` read the committed binding and DSH's
  * `archivedSessionIds`; `archive`/`unarchive` act only on the given non-Default Project sessions
- * (Default refuses `default-project`); `message` is main's guarded communication to a non-Default
+ * (Default refuses `default-project`), of an active Project or one whose start failed after binding; `message` is main's guarded communication to a non-Default
  * Project session (exact source `fishball-project-message`, never a board write).
  */
 export interface FishballProjectSessions {
@@ -705,7 +705,8 @@ export interface FishballProjectSessions {
     readonly position: number
     readonly brief: readonly ProjectBriefBlock[]
   }): Promise<{ readonly sessionId: string; readonly admitted: boolean; readonly state: 'admitted' | 'queued' }>
-  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[] }): Promise<ProjectArchiveResult>
+  /** `skipLost` (Project deletion): leave out a failed start's session DSH does not know, instead of `archive-failed`. */
+  archive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly skipLost?: boolean }): Promise<ProjectArchiveResult>
   unarchive(request: { readonly projectId: string; readonly projectSessionIds: readonly string[]; readonly instruction?: string }): Promise<ProjectArchiveResult>
   standing(projectId: string): ProjectStanding | null
   archived(projectId: string): boolean
@@ -827,7 +828,7 @@ export interface ManagerTurnEnd {
 }
 
 /**
- * The wake members of `fishballInstance.manager` (the X10 surface is otherwise not restated).
+ * The wake members of `fishballInstance.manager`, and its session notice (the X10 surface is otherwise not restated).
  * - `enqueueWake`: resolves once every given occurrence is durably recorded (an idempotent replay
  *   included), never "activated", "delivered" or "seen". An array is recorded in one storage update,
  *   all or none, in its order. Rejects with a `WakeRefusal` `code`; after an uncertain failure,
@@ -835,10 +836,16 @@ export interface ManagerTurnEnd {
  * - `onTurnEnd`: calls `listener` off the event-publication stack for every turn end of the current
  *   manager session, while subscribed. Facts are not replayed across a restart; a listener must be
  *   idempotent by `(sessionId, seq)`. Returns the unsubscribe.
+ * - `onSessionChange` (additive in v2): calls `listener` with what `manager.sessionId()` now answers: main's id once
+ *   main is attached (after every `registerSetup` callback), `undefined` when a clear replaces it. The value held at
+ *   subscription is not reported. Core closing is not reported, nor is the host disposing main's Agent until main is
+ *   opened again (`undefined`, then the id). Returns the unsubscribe. Refused `closed` once core has closed. Absent on
+ *   an older core: skip it.
  */
 export interface FishballWakeManager {
   enqueueWake(events: WakeEventInput | readonly WakeEventInput[]): Promise<void>
   onTurnEnd(listener: (fact: ManagerTurnEnd) => void): () => void
+  onSessionChange?(listener: (sessionId: string | undefined) => void): () => void
 }
 
 /**

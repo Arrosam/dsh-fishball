@@ -129,7 +129,7 @@ export function registerLabelCases() {
       assert.ok(listed, 'the stored card is listed after a restart: ' + json(w.questions.list()))
       assert.deepEqual(listed.questions[0].options.map((o) => o.label), w.labels, 'listed with the labels as stored')
       // The non-approving option carries text: a rejection needs it (the owner's second ruling, 2026-12-15).
-      await w.send([cardOf(w.cardId, wire(qid, [selected], approved ? undefined : 'FBTEST not this one'))])
+      await w.send([cardOf(w.cardId, approved ? { ...wire(qid, [selected]), clicked: true } : wire(qid, [selected], 'FBTEST not this one'))])
       assert.deepEqual(w.pending(w.cardId), [], 'the answered question left the pile')
       const assertApproval = (note) => {
         const record = w.table().get(w.cardId)

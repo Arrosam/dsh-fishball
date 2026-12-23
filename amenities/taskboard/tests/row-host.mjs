@@ -15,10 +15,12 @@ const STAMP = Object.freeze({ at: 1 })
 /** The members of core's instance this row reads (core contracts index.d.ts), restated as the oracle. */
 export const CORE = Object.freeze({ boardQueue: 'boardQueue', taskPort: 'taskPort', taskTools: 'taskTools', registerTaskSetup: 'registerTaskSetup' })
 
-/** A Cordis context of one row: one service slot, service events, effects and a log of warnings. */
+/** A Cordis context of one row: one service slot, service events, effects, its registered routes, board writes and a log of warnings. */
 export function fakeHost() {
   let doc = { ...emptyDoc(), reset: STAMP, migration: { from: null, ...STAMP } }
-  const domain = { global: { get: () => doc, set: async (next) => { doc = next } }, close: () => {} }
+  const writes = []
+  const domain = { global: { get: () => doc, set: async (next) => { doc = next; writes.push(next) } }, close: () => {} }
+  const routes = new Map()
   const listeners = []
   const effects = []
   const warnings = []
@@ -26,13 +28,13 @@ export function fakeHost() {
   const ctx = {
     logger: () => ({ warn: (...line) => warnings.push(line), error: (...line) => warnings.push(line), info: () => {}, debug: () => {} }),
     storage: { domain: { open: async () => domain } },
-    connection: { fetch: { register: () => () => {} } },
+    connection: { fetch: { register: (route) => { routes.set(route.path, route); return () => {} } } },
     get: (name) => (name === FISHBALL_HOST.service ? instance : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
   return {
-    ctx, warnings,
+    ctx, warnings, writes, routes,
     /** Core publishes `next` (undefined: core is gone), as Cordis tells it: one service event. */
     provide(next) {
       instance = next

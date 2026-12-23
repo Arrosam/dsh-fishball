@@ -8,16 +8,17 @@ import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { constantOf, sourceOf } from './support/source-constants.mjs'
+import { blankComments, constantOf, sourceOf } from './support/source-constants.mjs'
 
 const REPO = path.join(import.meta.dirname, '..')
 const TASKBOARD = 'amenities/taskboard'
 const EXPECTED_ICONS = ['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']
 
+/** Code only: an apostrophe in a comment would shift every later string, and a list in a comment restates nothing. */
 function browserSources() {
   const files = readdirSync(path.join(REPO, TASKBOARD)).filter((name) => /^client(\.[A-Za-z0-9_-]+)?\.js$/.test(name)).sort()
   assert.ok(files.includes('client.js'), 'taskboard client.js present')
-  return files.map((name) => ({ name, source: sourceOf(TASKBOARD + '/' + name) }))
+  return files.map((name) => ({ name, source: blankComments(sourceOf(TASKBOARD + '/' + name)) }))
 }
 
 /** The string literals of `source` in order. Comments are matched first and skipped: an apostrophe in prose opens no string. */

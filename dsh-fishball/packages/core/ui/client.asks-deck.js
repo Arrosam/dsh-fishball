@@ -386,7 +386,7 @@ window.__ModuleLoader__.load({
           return post(EXIT.answer, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
-            return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen, entry.kind), attachments)
+            return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen, entry.kind), attachments, sent.sessionId)
           }, sent)
         }
         function skip() {

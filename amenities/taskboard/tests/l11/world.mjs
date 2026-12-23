@@ -10,6 +10,7 @@ import { WAKE_ORIGIN, wakeClassOf } from 'fishball-shared/wake-source'
 import { createScheduler } from '../../src/scheduler.js'
 import { createService } from '../../src/service.js'
 import { bindProjectRuntime } from '../../src/project-handoff.js'
+import { asMain } from '../main-caller.mjs'
 import { WORK_BRIEF } from '../work-brief.mjs'
 import { projectSessionsDouble, projectSessionsState } from '../ps1/fake-project-sessions.mjs'
 import { SESSION_STATE, START, STATUS, answer, json, memoryBoardStore } from '../v4-support.mjs'
@@ -204,6 +205,7 @@ export async function boardWorld(t, { stop = 'ok', release = 'ok', doc } = {}) {
     handoversOf(mark, key) {
       return w.handedSince(mark).filter((batch) => batch.keys.includes(key))
     },
+    project: (args) => service.project(args, asMain(coreDouble.instance, args)),
     async add(title, extra = {}, project) {
       const out = await answer(() => service.add({
         ...(project === undefined ? {} : { project }),

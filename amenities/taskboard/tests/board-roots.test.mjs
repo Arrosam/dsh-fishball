@@ -109,7 +109,8 @@ for (const [label, root, children, numbers, hidden] of PROJECT_TABS) {
     assert.deepEqual(folders.toSorted(), children.map((p) => p.id).toSorted())
     const text = visibleText(tab)
     assert.ok(text.includes(root.name))
-    for (const p of hidden) assert.ok(!text.includes(p.name), p.name + ' is shown')
+    // The direct parent alone is named, on the way back to its session (docs/design/taskboard-child-persistence).
+    for (const p of hidden) assert.equal(text.includes(p.name), p.id === root.parent?.id, p.name)
     assert.ok(visibleText(tab, summary(tab)).includes(tally(TASKS.filter((_, at) => numbers.includes(at + 1)))), visibleText(tab, summary(tab)))
     assert.deepEqual([tab.action('back').length, tab.byAttr(V3.hook.breadcrumb).length, zoneOf(tab, HOME.zone.projects)], [0, 0, undefined])
   })

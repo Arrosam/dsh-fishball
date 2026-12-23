@@ -610,6 +610,8 @@ export const PROJECT_REFUSAL = Object.freeze({
   projectNotOwned: 'project-not-owned',
   taskNotInProject: 'task-not-in-project',
   projectNotAllowed: 'project-not-allowed',
+  /** A Project create by anyone but the live main session (owner, 2026-12-23). */
+  projectCreateMainOnly: 'project-create-main-only',
   invalidInput: 'invalid-input',
   legacy: Object.freeze({
     DEFAULT_PROJECT: 'default-project',

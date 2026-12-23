@@ -4,10 +4,10 @@
 // brief and runs the handoff (R1); the same call id with the same arguments returns the committed Project and retries an
 // unfinished handoff for the same reserved session id (R2); the same call id with ANY changed argument is refused
 // invalid-input naming the changed field, returns no Project, continues no handoff and writes nothing (R3). A Project
-// session's own create checks its parent rule before any replay lookup (R4). A missing or whitespace-only call id is no
+// session cannot create, so it cannot replay either (R4, owner 2026-12-23). A missing or whitespace-only call id is no
 // replay identity (R5).
 // Level: the real board row over tb2a/world.mjs's fake core and host. Techniques: decision table (one changed field at a
-// time x original handoff unfinished/finished), EP of creators (main / Project session), state transitions (create ->
+// time x original handoff unfinished/finished), EP of callers (main / Project session), state transitions (create ->
 // start-failed -> replay), BVA of the call id (missing / whitespace).
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -155,42 +155,22 @@ for (const handoff of Object.values(HANDOFF)) {
   }
 }
 
-test('RPL-R3 Project-session creator same call id, changed goal / changed parent to the other allowed parent (p_default), original unfinished: invalid-input naming the field; nothing written; same arguments still replay', async (t) => {
-  const w = await world(t)
-  const info = await w.projectInfo(OWN)
-  const call = viaProject(w, info)
-  const id = callId('scoped')
-  const a = args({ parent_project_id: OWN })
-  const stored = await original(w, call, a, id, HANDOFF.unfinished)
-  for (const [label, more, field] of [['goal', { goal: 'fbtest RPL goal CHANGED' }, FIELD.goal], ['parent OWN -> p_default', { parent_project_id: TB2A.defaultProjectId }, FIELD.parent], ['icon omitted -> non-default', { icon: ICON.a }, FIELD.icon]]) {
-    const before = snapshot(w, stored.id)
-    refusedAndNothingWritten(w, await call(args({ parent_project_id: OWN, ...more }), id), before, stored.id, C.invalidInput, field, 'scoped ' + label)
-  }
-  const replay = await call(a, id)
-  assert.equal(replay?.ok, true, 'same arguments replay: ' + json(replay))
-  assert.equal(replay.project?.id, stored.id)
-})
-
-// R4: main commits a Project under a parent outside OWN's allowed parents; OWN's session replays that call id.
-// [label, main's original parent, scoped replay parent (undefined = omitted), expected code].
-const SCOPED_PARENT_ROWS = Object.freeze([
-  ['main under SIB, replay under SIB', SIB, SIB, C.projectNotOwned],
-  ['main under ROOT, replay under ROOT', ROOT, ROOT, C.projectNotOwned],
-  ['main under SIB, replay with parent omitted', SIB, undefined, C.invalidInput],
-  ['main under SIB, replay with parent null', SIB, null, C.invalidInput],
-  ['main with no parent, replay with parent omitted', undefined, undefined, C.invalidInput],
+// R4 (owner, 2026-12-23: only main creates Projects; it replaces the Project session's own parent rule and replay): a
+// Project session repeating main's call id is refused as any other create of its own, before the replay lookup.
+// [label, the replay's overrides of main's original arguments].
+const PROJECT_REPLAYS = Object.freeze([
+  ['the same arguments', {}], ['a changed goal', { goal: 'fbtest RPL goal CHANGED' }],
+  ['its own Project as parent', { parent_project_id: OWN }], ['the parent omitted', { parent_project_id: undefined }], ['parent null', { parent_project_id: null }],
 ])
-for (const [label, mainParent, replayParent, code] of SCOPED_PARENT_ROWS) {
-  test('RPL-R4 scoped parent rule before replay lookup: ' + label + ' -> ' + code + ' on parent_project_id; the unfinished handoff is not continued; nothing written', async (t) => {
+for (const [label, more] of PROJECT_REPLAYS) {
+  test('RPL-R4 a Project session repeats main\'s call id with ' + label + ': project-create-main-only; no Project returned, the unfinished handoff is not continued, nothing written', async (t) => {
     const w = await world(t)
     const id = callId('r4')
-    const stored = await original(w, viaMain(w), args({ parent_project_id: mainParent }), id, HANDOFF.unfinished)
+    const from = { parent_project_id: SIB }
+    const stored = await original(w, viaMain(w), args(from), id, HANDOFF.unfinished)
     const info = await w.projectInfo(OWN)
     const before = snapshot(w, stored.id)
-    const replayArgs = args({ parent_project_id: replayParent })
-    if (replayParent === null) replayArgs.parent_project_id = null
-    const out = await viaProject(w, info)(replayArgs, id)
-    refusedAndNothingWritten(w, out, before, stored.id, code, FIELD.parent, label)
+    refusedAndNothingWritten(w, await viaProject(w, info)(args({ ...from, ...more }), id), before, stored.id, C.projectCreateMainOnly, undefined, label)
   })
 }
 

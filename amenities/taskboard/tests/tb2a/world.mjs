@@ -22,7 +22,7 @@ export const TB2A = Object.freeze({
   code: Object.freeze({
     invalidInput: 'invalid-input', projectNotFound: 'project-not-found',
     defaultProject: 'default-project', projectSessionUnavailable: 'project-session-unavailable',
-    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned',
+    projectArchived: 'project-archived', projectNotOwned: 'project-not-owned', projectCreateMainOnly: 'project-create-main-only',
     taskNotInProject: 'task-not-in-project', projectNotAllowed: 'project-not-allowed',
     notFound: 'not-found', projectDeleting: 'project-deleting',
   }),
@@ -160,7 +160,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     projectCalls: { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [], message: [] },
     taskCalls: { reserve: [], ensure: [], create: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
     queueCalls: { setSource: [], enqueueForTask: [], enqueueForProject: [], withdrawProjectTask: [] },
-    listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [] },
+    listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [], targetsChange: [] },
     ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
     archivedProjects: new Set(), runningProjects: new Set(), page: undefined,
   }
@@ -249,6 +249,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
           call.bound = clone(bound)
           if (bound?.ok !== true) throw Object.assign(new Error('fbtest project bind refused'), { code: bound?.code ?? 'project-session-unavailable' })
         }
+        if (spec.waitAfterBind) await spec.waitAfterBind
         if (spec.afterBindReject) throw Object.assign(new Error('fbtest project ensure rejected after bind'), { code: spec.afterBindReject })
         if (spec.briefAdmitted && typeof port?.projectBriefAdmitted === 'function') {
           call.briefAdmitted = clone(await port.projectBriefAdmitted({ projectId: request.projectId, sessionId: request.sessionId, messageId: TB2A.briefPrefix + request.projectId }))
@@ -291,7 +292,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     ui: {
       targets: {
         list: () => ({ targets: state.targets.map((target) => ({ ...target, state: target.state ?? 'connected' })) }),
-        onChange: () => () => {},
+        onChange: (fn) => { state.listeners.targetsChange.push(fn); return () => {} },
       },
     },
     bridge: (_namespace, bridgeArgs, bridgeContext) => ({
@@ -306,16 +307,21 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   const instance = extend(base, state)
   const listeners = []
   const effects = []
-  let published = instance
+  let provided = instance
   const ctx = {
     logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
     storage: { domain: { open: async () => domain } },
     connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
-    get: (name) => (name === FISHBALL_HOST.service ? published : undefined),
+    get: (name) => (name === FISHBALL_HOST.service ? provided : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
-  t.after(() => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } })
+  const stopRow = () => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } }
+  const provideCore = (next) => {
+    provided = next
+    for (const { name, fn } of [...listeners]) if (name === FISHBALL_HOST.serviceEvent) fn(FISHBALL_HOST.service)
+  }
+  t.after(stopRow)
   const applyPromise = row.apply(ctx, config)
   await applyPromise
   await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
@@ -326,7 +332,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   const w = {
     row, state, core, instance, domain, hostEmit,
     /** Core publishes next (undefined: core is gone, as when Fishball stops or reloads). */
-    provide(next) { published = next; w._mainInfo = undefined; hostEmit(FISHBALL_HOST.serviceEvent, FISHBALL_HOST.service) }, warnings: state.warnings,
+    provide(next) { w._mainInfo = undefined; provideCore(next) }, warnings: state.warnings,
     doc: () => state.doc,
     revision: () => state.doc.revision,
     writes: () => state.writes,
@@ -344,7 +350,15 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     planMessage(fn) { state.messagePlan = fn; return true },
     archiveProject(id) { state.archivedProjects.add(id); return true },
     runningProject(id, value = true) { if (value) state.runningProjects.add(id); else state.runningProjects.delete(id); return true },
+    /** Core's row unloads: the fishballInstance service disappears (Cordis announces it). */
+    removeCore() { provideCore(undefined) },
+    /** Core's row loads again: a new fishballInstance over the same fake core. */
+    reloadCore() { provideCore({ ...instance }) },
+    /** Fishball stops: the board row is disposed. */
+    stopRow,
     addTarget(target) { state.targets.push(clone(target)); return target },
+    /** Core's connected-targets change notification (the board refreshes its targets on it). */
+    refreshTargets() { for (const fn of state.listeners.targetsChange) fn(); return state.listeners.targetsChange.length },
     listSession(targetId, session) { state.listed.set(targetId, [...(state.listed.get(targetId) ?? []), clone(session)]); return session },
     makeExec(agent, { callId, rootCallId, turn, ownerWords, signal = new AbortController().signal } = {}) {
       const omitCallId = callId === null

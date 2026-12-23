@@ -17,7 +17,7 @@ const TEXT = Object.freeze({
   read: `Read the read-only all-Project index of your task board: Projects with their paths, icons, Project session ids/status/archive/running state and task counts; tasks with project_id/project_path, status, note, attached sessions, wake state, allowed status changes and recent activity; your memos; the procedures; connected DSH targets; and unassigned managed sessions. Pass taskIds to read only those tasks; pass project (an ID or exact path) to read only the tasks directly in that Project, with its counts. A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript. Answer questions about completed or dropped work from this record alone; never unarchive, resume, reopen or message a task session to find out. Main cannot write tasks in a non-Default Project: use taskboard_project_message to steer that Project's Project session.`,
   taskIds: 'Optional: a JSON array of task ids (t_…) to read; omit for the whole board.',
   project: 'Optional: a Project ID (p_…) or exact path such as "Work/Fishball".',
-  projectTool: `Manage Projects from main: action "create" {name, parent_project_id?, icon?, goal, criteria, background} creates one Project with a reserved Project session and one immutable brief, starts its Project session and returns its path and session; main replies to the owner with the Project/path and tells them to open its Project session from the Project page or Home. action "start" {id, icon?, goal?, criteria?, background?} retries an existing Project's reserved handoff, or migrates a legacy non-Default Project by supplying a complete brief (never silently minting a session). ${PROJECT.defaultName} has no separate Project session and refuses create/start. Listing Projects is part of ${TOOL.read}; rename, icon, archive, unarchive and delete are owner routes on the Project page/UI, not main tools.`,
+  projectTool: `Manage Projects from main: action "create" {name, parent_project_id?, icon?, goal, criteria, background} creates one Project with a reserved Project session and one immutable brief, starts its Project session and returns its path and session. Only main creates Projects, so create every level the owner asked for yourself: the outer Project first, then pass its ID as parent_project_id. Main replies to the owner with the Project/path and tells them to open its Project session from the Project page or Home. action "start" {id, icon?, goal?, criteria?, background?} retries an existing Project's reserved handoff, or migrates a legacy non-Default Project by supplying a complete brief (never silently minting a session). ${PROJECT.defaultName} has no separate Project session and refuses create/start. Listing Projects is part of ${TOOL.read}; rename, icon, archive, unarchive and delete are owner routes on the Project page/UI, not main tools.`,
   action: 'create | start.',
   name: `The Project name: 1–${LIMITS.titleChars.max} characters, no "/", unique among its siblings.`,
   parentProjectId: 'Optional for create: the parent Project ID; omit for Home.',
@@ -77,8 +77,11 @@ export const hostRequestId = (exec) => {
 /** Project lifecycle actions removed from main's tool (owner routes own them); an explicit refusal names the boundary. */
 const REMOVED_PROJECT_ACTIONS = Object.freeze([PROJECT.action.rename, PROJECT.action.list, PROJECT.action.delete])
 
-/** `ownerWords(exec)`: the host's snapshot of the owner's words for this call's turn (owner-words.js). */
-export function createTools({ service, isManager, notManager, ownerWords }) {
+/**
+ * `ownerWords(exec)`: the host's snapshot of the owner's words for this call's turn (owner-words.js). `caller`: this
+ * setup's trusted `{scope, sessionId}`, which the service requires to be main's for a Project create.
+ */
+export function createTools({ service, isManager, notManager, ownerWords, caller }) {
   // The caller is checked before the work starts, so a refused call reaches no close, session query or write.
   const tool = (name, description, parameters, execute) => boardTool(name, description, parameters, (args, exec) => (isManager(exec) ? execute(args, exec) : notManager))
   const fields = (names) => fieldsOf(Object.fromEntries(names.map((name) => [name, TEXT[name]])))
@@ -89,7 +92,7 @@ export function createTools({ service, isManager, notManager, ownerWords }) {
       goal: FIELD(TEXT.goal), criteria: FIELD(TEXT.criteria), background: FIELD(TEXT.background), id: FIELD(TEXT.projectId),
     }, async (args, exec) => {
       if (isRecord(args) && REMOVED_PROJECT_ACTIONS.includes(args.action)) throw refusal(CODE.projectNotAllowed, 'action')
-      return service.project(args, { ownerWords: await ownerWords(exec), requestId: hostRequestId(exec), byMain: true })
+      return service.project(args, { ...caller, ownerWords: await ownerWords(exec), requestId: hostRequestId(exec), byMain: true })
     }),
     tool(PROJECT_MESSAGE_TOOL.name, PROJECT_MESSAGE_TOOL.description, fieldsOf(PROJECT_MESSAGE_TOOL.fields), async (args, exec) => service.projectMessage(args, { messageId: hostRequestId(exec) })),
     tool(TOOL.memo, TEXT.memo, { id: FIELD(TEXT.memoId), text: FIELD(TEXT.memoText), delete: FIELD(TEXT.memoDelete) }, service.memo),

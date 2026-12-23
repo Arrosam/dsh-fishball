@@ -34,14 +34,15 @@ async function world(t, ready = true, beforeCore) {
   const queue = { enqueue: async (events) => { enqueued.push(events) } }
   const recheck = t.mock.fn()
   const listeners = new Set()
-  const turns = { recheck, onTurnEnd(fn) { listeners.add(fn); return () => listeners.delete(fn) } }
+  const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn) }
+  const turns = { recheck, onTurnEnd: subscribe }
   const service = createManagerService(host.ctx, { queue, turns })
   host.publish({ apiVersion: FISHBALL_HOST.apiVersion, manager: service.manager })
   await service.start()
   if (ready) service.markReady()
   t.after(() => service.close())
   const producer = async (name) => (await host.load(name)).instance.manager
-  return { host, service, manager: service.manager, producer, enqueued, queue, recheck, listeners }
+  return { host, service, manager: service.manager, producer, enqueued, queue, recheck, listeners, subscribe }
 }
 
 const ENABLED = Object.freeze({ intervalSeconds: 60, maxConsecutive: 1 })
@@ -151,24 +152,46 @@ for (const [method, name, input] of [
 
 const integrity = 'ING integrity among trusted plugins: '
 
-test(integrity + 'onTurnEnd follows the live loader activation', async (t) => {
-  const { manager, host, listeners } = await world(t)
+const MAIN = 'manager'
+/** The listener members: what tells them (`listeners` stands for the turn driver, or for the bound session port) and one value told. */
+const LISTENER_MEMBERS = Object.freeze([
+  ['onTurnEnd', () => {}, { sessionId: MAIN }],
+  ['onSessionChange', ({ service, subscribe }) => service.bind({ sessionId: () => MAIN, onChange: subscribe }), MAIN],
+])
+for (const [member, connect, value] of LISTENER_MEMBERS) test(integrity + member + ' refuses an unidentified caller or one without effects, registering nothing', async (t) => {
+  const w = await world(t)
+  connect(w)
+  const { manager, host, listeners } = w
+  const tell = () => { for (const fn of [...listeners]) fn(value) }
   const listener = t.mock.fn()
-  const calls = await rejectedCalls(t, host, OTHER, 'manager', manager, 'onTurnEnd', listener)
+  const registered = listeners.size
+  const calls = await rejectedCalls(t, host, OTHER, 'manager', manager, member, listener)
   for (const [label, call] of Object.entries(calls)) assert.throws(call, { code: INVALID }, label)
   const row = await host.load(OTHER)
-  const subscribe = () => row.instance.manager.onTurnEnd(listener)
+  const register = () => row.instance.manager[member](listener)
   Object.defineProperty(row.ctx, 'effect', { configurable: true, value: () => undefined })
-  assert.throws(subscribe, { code: INVALID })
+  assert.throws(register, { code: INVALID })
   delete row.ctx.effect
-  assert.equal(listeners.size, 0)
+  assert.equal(listeners.size, registered)
+  tell()
+  assert.equal(listener.mock.callCount(), 0, 'no refused registration is told')
+  register()
+  tell()
+  assert.deepEqual(listener.mock.calls.map(({ arguments: args }) => args), [[value]], 'control: the live row registers')
+})
+
+test(integrity + 'onTurnEnd follows the live loader activation', async (t) => {
+  const { host, listeners } = await world(t)
+  const listener = t.mock.fn()
+  const row = await host.load(OTHER)
+  const subscribe = () => row.instance.manager.onTurnEnd(listener)
   const dispose = subscribe()
   assert.equal(listeners.size, 1)
   dispose()
   assert.equal(listeners.size, 0)
   subscribe()
   const [saved] = listeners
-  const fact = { sessionId: 'manager' }
+  const fact = { sessionId: MAIN }
   saved(fact)
   await row.unload()
   assert.equal(listeners.size, 0)

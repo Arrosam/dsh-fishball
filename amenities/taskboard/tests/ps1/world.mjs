@@ -4,6 +4,8 @@
 // port contract, brief/ownerWords storage, legacy migration, and restart recovery/delete rows.
 import { answer, json } from '../v4-support.mjs'
 import { memoryDomain, openBoard } from '../s04a/world.mjs'
+import { asMain } from '../main-caller.mjs'
+import { projectRecord } from '../tb2a/world.mjs'
 import { emptyDoc } from '../../src/store.js'
 import { bindProjectRuntime } from '../../src/project-handoff.js'
 import { projectSessionsDouble, projectSessionsState, reservedProjectSessionId } from './fake-project-sessions.mjs'
@@ -27,6 +29,13 @@ export const PS1_DEFAULTS = Object.freeze({
   status: Object.freeze({ starting: 'starting', active: 'active', startFailed: 'start-failed' }),
   handoff: Object.freeze({ reserved: 'reserved', bound: 'bound', queued: 'queued', admitted: 'admitted', failed: 'failed' }),
 })
+
+/** One stored Project whose start stands at status+state (lastError only on a recorded failure). */
+export function standingRecord({ id, status, state, parent = null }) {
+  const requestId = 'fbtest-ps1-standing-' + id
+  const record = projectRecord({ id, name: 'fbtest ' + id, parent, status, requestId, sessionId: reservedProjectSessionId(requestId, 0) })
+  return { ...record, projectHandoff: { requestId, state, ...(status === PS1_DEFAULTS.status.startFailed ? { lastError: 'fbtest-recorded-' + state } : {}) } }
+}
 
 export function ps1FakeCore({ main = PS1_MAIN } = {}) {
   const ps1 = projectSessionsState()
@@ -52,6 +61,11 @@ export function ps1FakeCore({ main = PS1_MAIN } = {}) {
   return core
 }
 
+/** A call whose refusal carries core's own code (`answer` maps codes the board does not know to board-unavailable). */
+export async function coreAnswer(call) {
+  try { return await call() } catch (error) { return { ok: false, code: error?.code ?? error?.message ?? String(error) } }
+}
+
 /** Open one PS1 board over `domain` with `core`; exposes service/project/start/view/port/recovery helpers. */
 export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain(), clock = { at: 1_000 } } = {}) {
   const board = await openBoard(t, domain, core, clock)
@@ -67,9 +81,13 @@ export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain()
   const w = {
     ...board, core, domain, service, store,
     port: () => service.taskPort,
-    project: (args, options) => answer(() => service.project(args, options)),
+    /** As main's tool calls it; a case about another caller uses `service.project` itself. */
+    project: (args, options) => answer(() => service.project(args, asMain(core.instance, args, options))),
     start: (args, options) => answer(() => service.project({ action: 'start', ...args }, options)),
-    create: (name, extra = {}, options) => answer(() => service.project({ action: 'create', name, ...PS1_BRIEF, ...extra }, options)),
+    archive: (projectId) => coreAnswer(() => service.archiveProject({ projectId })),
+    unarchive: (projectId) => coreAnswer(() => service.unarchiveProject({ projectId })),
+    startRoute: (body) => answer(() => service.startProjectRoute(body)),
+    create: (name, extra = {}, options) => w.project({ action: 'create', name, ...PS1_BRIEF, ...extra }, options),
     view: () => service.view(),
     entry: (projectId) => service.view().projects.find((project) => project.id === projectId) ?? null,
     stored: (projectId) => store.read().projects.find((project) => project.id === projectId) ?? null,
@@ -80,6 +98,17 @@ export async function openPs1(t, { core = ps1FakeCore(), domain = memoryDomain()
     calls: () => core.calls,
   }
   return w
+}
+
+/** Hold the board's next writes (as if others were queued before them) until release(). */
+export function gateWrites(domain) {
+  const store = domain.domain.global
+  const set = store.set
+  let release
+  const gate = { waiting: false, release: () => { store.set = set; release() } }
+  const opened = new Promise((resolve) => { release = resolve })
+  store.set = async (next) => { gate.waiting = true; await opened; return set(next) }
+  return gate
 }
 
 /** Deep clone through JSON (test values only). */

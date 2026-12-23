@@ -590,12 +590,12 @@ async function waitFor(tp, predicate, what) {
 }
 
 // ============================================================================ 1. fishballPageView and openProjectSession
-caseTest('CUI2-SERVICE-01', 'service face', 'fishballPageView exposes openTask, syncTasks, openProjectSession, syncProjects and viewTarget; on main viewTarget is null and target-less syncs change nothing', async (c) => {
+caseTest('CUI2-SERVICE-01', 'service face', 'fishballPageView exposes openTask, syncTasks, openProjectSession, syncProjects, back and viewTarget; on main viewTarget is null and target-less syncs change nothing', async (c) => {
   const tp = await createPage(c)
   await settled(tp)
   const service = tp.view()
   assert.ok(service && typeof service === 'object', 'fishballPageView is provided on mount')
-  for (const name of ['openTask', 'syncTasks', 'openProjectSession', 'syncProjects']) assert.equal(typeof service[name], 'function', 'fishballPageView.' + name + ' is a function')
+  for (const name of ['openTask', 'syncTasks', 'openProjectSession', 'syncProjects', 'back']) assert.equal(typeof service[name], 'function', 'fishballPageView.' + name + ' is a function')
   assert.ok('viewTarget' in service, 'fishballPageView exposes viewTarget')
   assert.equal(tp.target(), null, 'viewTarget null on main')
   assertMain(tp, 'initial')
@@ -634,6 +634,26 @@ caseTest('CUI2-OPEN-VALID-01', 'valid listed Project target', 'openProjectSessio
   await tp.returnToMain()
   await settled(tp)
   assert.deepEqual(tp.state.opens, opens, 'returning while main is shown does not open again')
+})
+
+// taskboard-child-persistence (t_e9a1064b): back() is the main row's explicit return to main, offered on the service so a
+// Project board whose parent is Default can go back to main.
+caseTest('CUI2-BACK-01', 'back() returns to main', 'fishballPageView.back() from an approved Project view selects main (openSession(main) once), shows main and clears the Project target; called again while main is shown it opens nothing', async (c) => {
+  const tp = await createPage(c)
+  await settled(tp)
+  const target = { projectId: 'p_cui2_a', sessionId: PROJECT.a, name: 'Alpha', icon: 'rocket' }
+  assert.equal(await tp.openProject(target), true, 'precondition: Project A open')
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.a, 'precondition')
+  await tp.view().back()
+  await settled(tp)
+  assert.deepEqual(tp.state.opens, [MAIN, PROJECT.a, MAIN], 'back() selects main once')
+  assertMain(tp, 'after back()')
+  assert.equal(tp.target(), null, 'back() clears the approved Project target')
+  await tp.view().back()
+  await settled(tp)
+  assert.deepEqual(tp.state.opens, [MAIN, PROJECT.a, MAIN], 'back() while main is shown opens nothing')
+  assertMain(tp, 'after a second back()')
 })
 
 caseTest('CUI2-OPEN-ASYNC-01', 'sync and promise openSession doubles', 'openProjectSession supports a promise-returning openSession that shows the session on resolve (page unready while pending), a synchronous openSession returning a resolved promise, and an openSession that resolves without showing the target (false, prior target restored)', async (c) => {

@@ -101,6 +101,7 @@ test('PS1 contracts PROJECT_BRIEF/PROJECT_REFUSAL/PROJECT_MESSAGE/PROJECT_CARD: 
     projectNameTaken: 'project-name-taken', projectSessionUnavailable: 'project-session-unavailable',
     projectArchived: 'project-archived', projectNotOwned: 'project-not-owned', taskNotInProject: 'task-not-in-project',
     projectNotAllowed: 'project-not-allowed', invalidInput: 'invalid-input',
+    projectCreateMainOnly: 'project-create-main-only',
   }
   for (const [key, value] of Object.entries(expectedRefusal)) {
     assert.equal(PROJECT_REFUSAL[key], value, 'PROJECT_REFUSAL.' + key)
@@ -175,6 +176,8 @@ test('PS1 static contracts/index.d.ts: project identity, registerProjectSetup, p
   ]) {
     assert.ok(new RegExp('export (interface|type) ' + name + '\\b').test(dts), 'index.d.ts declares ' + name)
   }
+  const refusalType = dts.match(/export type ProjectRefusalCode\s*=([\s\S]*?)\n\s*\n/)?.[1] ?? ''
+  assert.match(refusalType, /'project-create-main-only'/, 'ProjectRefusalCode has the main-only creation refusal')
   for (const method of ['projectHandoffState', 'bindProjectSession', 'projectBriefAdmitted']) {
     assert.ok(dts.includes(method), 'index.d.ts port method ' + method)
   }
