@@ -39,11 +39,13 @@ export function createTaskWakes({ port, recipients, queue, grants }) {
     return Array.isArray(list) ? list.filter((grant) => grant?.package === source && grant.taskId === taskId) : []
   }
   /** Whether `record`'s source still may wake its task in its Project there; undefined: it waits, or moves to the task's own Session. */
-  function current(record) {
+  function current(record, opened) {
     const { source, target, payloadRef: { taskId, projectId } } = record
     const held = port()
     if (held.taskProjectId(taskId) !== projectId || !grantsOf(source, taskId).some((grant) => grant.projectId === projectId)) return false
     const { taskSessionId, generation, stopped, closing } = held.taskStanding(taskId)
+    // What the lane's Session took in before a crash is looked at first: one that is not live is opened for it, but not into a close.
+    if (taskSessionId !== null && target.kind !== 'task' && opened !== true) return opened === undefined && closing !== true ? true : undefined
     // A binding never changes, so only a record that waits with the Project or main can find another recipient.
     if (taskSessionId !== null && target.kind !== 'task') return void queue.readdress(record, taskTarget(taskSessionId), { taskId, generation }).catch(() => {})
     return stopped !== true && closing !== true && held.taskHeld(taskId) === false ? true : undefined
@@ -82,6 +84,6 @@ export function createTaskWakes({ port, recipients, queue, grants }) {
       await (own ? recipients.enqueueForTask(taskId, event) : recipients.enqueueForProject(projectId, event, taskId))
     },
     /** `lane` (recipients.js standing) which also checks each such record again (driver.js recordVerdict). */
-    guard: (lane) => Object.freeze({ ...lane, vet: (record) => !isTaskWake(record) || current(record) }),
+    guard: (lane) => Object.freeze({ ...lane, vet: (record, opened) => !isTaskWake(record) || current(record, opened) }),
   })
 }

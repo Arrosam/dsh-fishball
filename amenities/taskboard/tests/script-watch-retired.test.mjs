@@ -786,3 +786,21 @@ caseTest('SW-SYS-1', 'hosted upgrade', 'a real DSH started twice on a stored boa
   assert.deepEqual(f.second.backups, f.first.backups)
   assert.equal(fs.existsSync(f.mark), false)
 })
+
+test('SW-C12 a dropped task whose step waited for the retired card is reopened while that card is converted: the conversion is refused and the step stays blocked', async (t) => {
+  // From the second review of 2026-12-24 (N2): the task is still dropped when the conversion starts and open when it is saved.
+  let h
+  let reopening
+  h = await coordinatorHarness(t, {
+    doc: boardOf({ tasks: [card(1, markerOf(1), { led: true, projectId: P.default }), waiter(2, at(1), { step: true, projectId: P.default, status: 'dropped', closedAt: 1 })] }),
+    async catalog(entries) {
+      reopening ??= h.reopen(at(2), 'go on')
+      while (h.task(at(2)).status === 'dropped') await new Promise((resolve) => setTimeout(resolve, 5))
+      return entries
+    },
+  })
+  const out = await h.convert({ id: at(1), watch: makeWatchInput() })
+  accepted(await reopening, 'the reopen')
+  assert.equal(out.code, 'SCRIPT_WATCH_RETIRED', json(out))
+  assert.equal(h.task(at(1)).watch.state, 'retired', 'the card stays retired')
+})
