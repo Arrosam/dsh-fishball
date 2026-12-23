@@ -114,6 +114,7 @@ export function createBoard({ projects = {}, tasks = {} } = {}) {
       return {
         taskSessionId: row.taskSessionId ?? null, generation: row.generation ?? 1,
         open: row.open !== false, closing: row.closing === true,
+        ...(row.stopped === undefined ? {} : { stopped: row.stopped }),
       }
     },
     taskProjectId(taskId) {
@@ -261,8 +262,16 @@ export class P4World extends ManagerHostWorld {
       isAttachmentError: () => false,
     })
     await installLoader(ctx)
-    const mainRow = ctx.plugin(this.main, options.mainConfig ?? {})
-    await mainRow.await()
+    let mainRow
+    if (options.loaderRow === true) {
+      // As a profile row, so a config edit goes through DSH's own volatile update (`mainRow.update({config})`).
+      const id = await ctx.loader.create({ name: new URL('../../src/main/index.js', import.meta.url).href, config: options.mainConfig ?? {} })
+      await ctx.loader.await()
+      mainRow = ctx.loader.resolve(id)
+    } else {
+      mainRow = ctx.plugin(this.main, options.mainConfig ?? {})
+      await mainRow.await()
+    }
     const routeFile = path.join(import.meta.dirname, '..', '..', 'src', 'session', 'route.js')
     const routeId = await ctx.loader.create({ name: pathToFileURL(routeFile).href })
     await ctx.loader.await()
@@ -395,4 +404,41 @@ export const expectedProjectMessageId = (projectSessionId, callerMessageId) => {
   const sha = (value) => createHash('sha256').update(value).digest('hex')
   const prefix = 'fbw_' + sha(projectSessionId).slice(0, 24) + '_'
   return prefix + sha(JSON.stringify(['project-message', callerMessageId])).slice(0, 24)
+}
+
+export const textBlock = (text) => ({ type: P4.textBlock, text })
+export const turnsEnded = (agent) => agent.session.snapshotEvents().filter((event) => event.type === 'turn/end').length
+export const wakeEvents = (events) => events.filter((event) => event.type === 'user/message' && event.data?.source?.kind === 'fishball-wake')
+
+/** Main's Session, a Project's and a task's, each opened as the page and the board open it, first turn ended. */
+export async function postMain(w) {
+  const response = await w.http('POST', P4.route)
+  assert.equal(response.status, 200, 'POST /api/fishball/session: ' + response.text)
+  assert.equal(typeof response.json?.sessionId, 'string', 'POST answers the manager session: ' + response.text)
+  return response.json
+}
+
+export async function ensureProject(w, board, projectId, { requestId = 'req-' + projectId, position = 0, brief = briefBlocks(projectId), wait = true } = {}) {
+  const row = board.state.projects.get(projectId)
+  assert.ok(row, 'harness: seeded project ' + projectId)
+  const ps = w.boardCaller.instance.projectSessions
+  const result = await ps.ensure({ projectId, sessionId: row.sessionId, requestId, position, brief })
+  const sessionId = row.sessionId
+  if (wait) {
+    const agent = await waitFor(() => w.ctx.agents.get(sessionId), { label: 'live Project agent ' + projectId })
+    const before = turnsEnded(agent)
+    await waitFor(() => briefEvents(agent.session.snapshotEvents()).some((event) => event.data?.id === P4.briefPrefix + projectId), { label: 'brief admitted ' + projectId })
+    await waitFor(() => turnsEnded(agent) > before, { label: 'brief turn end ' + projectId })
+    await waitIdle(agent, 'brief turn idle ' + projectId)
+    await waitFor(() => board.state.projects.get(projectId)?.handoff?.state === 'admitted', { label: 'projectBriefAdmitted ' + projectId })
+  }
+  return { sessionId, result }
+}
+
+export async function createTask(w, taskId, text = 'P4 task brief ' + taskId) {
+  const out = await w.boardCaller.instance.taskSessions.create({ taskId, brief: [textBlock(text)] })
+  const agent = await waitFor(() => w.ctx.agents.get(out.sessionId), { label: 'live task agent ' + taskId })
+  await waitFor(() => agent.session.snapshotEvents().some((event) => event.type === 'turn/end'), { label: 'task brief turn end ' + taskId })
+  await waitIdle(agent, 'task brief idle ' + taskId)
+  return { sessionId: out.sessionId, agent }
 }
