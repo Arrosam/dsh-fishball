@@ -154,7 +154,7 @@ export const WATCH_WAKE = Object.freeze({
   liftedBy: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
   /**
    * A work task's option for an outside event (it replaced the watching option). Updated, A01 (the lead, 2026-12-19):
-   * the watching task is created by taskboard_add, no longer by taskboard_write_watch_hook {task}.
+   * the watching task is created by taskboard_add.
    */
   workWaitOption: 'Must wait for an outside event → taskboard_add a watching task (kind and status "watching"), then status "blocked" with a "dependency" hook on it',
   /** The Why of a task migrated from todo begins with this. */

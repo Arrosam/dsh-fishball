@@ -1,8 +1,7 @@
 /**
  * Adapter for the cap rows (R1-R3): every ASSUMED name (stage 1, from the requirements alone) lives here so stage 2 changes
  * one file. Drives the pure board functions the scheduler fixture already uses (addTasks, updateTask, saveWatch, and,
- * updated for A01, addArmedWatching: a watching card created by addTasks, since taskboard_write_watch_hook no longer
- * creates tasks; updated for A02, its arms are seeded by ../watch-seed.mjs, since only the card's own task Session may arm).
+ * updated for A01, addArmedWatching: a watching card created by addTasks; updated for A02, its arms are seeded by ../watch-seed.mjs, since only the card's own task Session may arm).
  * ASSUMED: the three caps are config fields `maxOpenTasks`, `maxClosedTasks`, `maxWatchHooks`, passed as `limits` in the
  * last options argument; a refused write throws an error with `code: 'limit-reached'` (a returned `{ok:false, code}` also counts).
  */

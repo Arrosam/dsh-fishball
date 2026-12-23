@@ -199,7 +199,7 @@ export async function openTb2b(t, { projects, doc, withProjectCallback = true, h
     store, stateOf, manager: base.manager, enqueueForTask: base.enqueueForTask,
     ...(withProjectCallback ? { enqueueForProject } : {}),
     withdrawProjectTask, changed(current) { view = current; base.changed(current); scheduleDrain() },
-    now: () => at, newId, logger: { warn: () => {} }, runPoll: async () => false,
+    now: () => at, newId, logger: { warn: () => {} },
     ...(taskRecovery === undefined ? {} : { taskRecovery }),
   }
   let scheduler = createScheduler(schedulerOptions)

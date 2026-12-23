@@ -30,7 +30,6 @@ export const TB2A = Object.freeze({
     read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', append: 'taskboard_append',
     attach: 'taskboard_attach', detach: 'taskboard_detach', procedure: 'taskboard_procedure', step: 'taskboard_step',
     project: 'taskboard_project', projectMessage: 'taskboard_project_message', task: 'taskboard_task', memo: 'taskboard_memo',
-    writeWatchHook: 'taskboard_write_watch_hook',
     watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
     setProjectIcon: 'set_project_icon',
   }),
@@ -141,17 +140,18 @@ async function waitFor(predicate, label, timeoutMs = 4000) {
 
 /**
  * Boot the row over a fake host and fake core (`extend(instance, state)` answers the instance to publish, with a case's
- * own core members). Exposes:
+ * own core members). `disk` (../script-watch/world.mjs storedBoard) keeps the board in a real profile home instead of
+ * memory; `attaches` false does not wait for a board that is expected to stay unavailable. Exposes:
  *  - doc(), revision(), writes (domain snapshots), warnings
  *  - core.calls: projectSessions/taskSessions/bridge/queue records
  *  - mainInfo/projectInfo(projectId): registered tools, prompt sections/contexts
  *  - callMain/callProject: execute registered tools as the setup agent with a host exec
  *  - planEnsure/planTaskEnsure/planMessage, archiveProject, runningProject, addTarget/listSession
  */
-export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true }, extend = (base) => base } = {}) {
+export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true }, extend = (base) => base, disk, attaches = true } = {}) {
   const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
   const state = {
-    doc: { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
+    doc: disk ? disk.read() : { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
     writes: [], warnings: [], callSeq: 0,
     mainSessionId,
     mainSetups: [], taskSetups: [], projectSetups: [],
@@ -165,7 +165,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     archivedProjects: new Set(), runningProjects: new Set(), page: undefined,
   }
   const domain = {
-    global: { get: () => state.doc, set: async (next) => { state.doc = next; state.writes.push(next) } },
+    global: { get: () => state.doc, set: async (next) => { disk?.write(next); state.doc = next; state.writes.push(next) } },
     close() {},
   }
   const mainAgent = {
@@ -312,7 +312,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
     storage: { domain: { open: async () => domain } },
     connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
-    get: (name) => (name === FISHBALL_HOST.service ? provided : undefined),
+    get: (name) => (name === FISHBALL_HOST.service ? provided : name === 'profileContext' && disk ? { home: disk.home } : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
@@ -324,7 +324,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   t.after(stopRow)
   const applyPromise = row.apply(ctx, config)
   await applyPromise
-  await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
+  if (attaches) await waitFor(() => state.mainSetups.length > 0 && state.page !== undefined, 'the board attach (main setup + page topic)')
   core.instance = instance
   /** A host event, as Cordis tells the row. */
   const hostEmit = (name, ...args) => { for (const item of [...listeners]) if (item.name === name) item.fn(...args) }

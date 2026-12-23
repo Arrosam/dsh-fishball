@@ -164,13 +164,13 @@ const OPTION = WATCH_WAKE.option
 /** v4 §5.2: a work task's way to wait for an outside event (no watching option on work). */
 const WAIT_FOR_EVENT = WATCH_WAKE.workWaitOption
 
-test('TBWN-DT-01 (updated, A04): a watching task bound to its own task Session whose poll watch fired keeps status watching and no arm; the fire notice goes only to that task Session\'s lane (its one sentence: watch, kind, evidence, task, no note), never to main; a later stop wakes main for nothing and adds no lane record', async (t) => {
+test('TBWN-DT-01 (updated, A04): a watching task bound to its own task Session whose watch fired keeps status watching and no arm; the fire notice goes only to that task Session\'s lane (its one sentence: watch, kind, evidence, task, no note), never to main; a later stop wakes main for nothing and adds no lane record', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
-  const fixture = schedulerFixture(t, { run: async () => true })
+  const fixture = schedulerFixture(t)
   const taskId = fixture.taskIds[0]
   const SESSION = 'session-fbtest-task-watcher'
   await fixture.bind(taskId, SESSION)
-  fixture.advance(WATCH.intervalMs)
+  fixture.advance(WATCH.delayMs)
   await fixture.evaluate('s1')
   const task = fixture.read()
   assert.deepEqual([task.kind, task.status, task.watch?.state], ['watching', STATUS.watching, 'fired'], 'precondition: the watch fired: ' + json(task))
@@ -179,7 +179,7 @@ test('TBWN-DT-01 (updated, A04): a watching task bound to its own task Session w
   assert.equal(lane.length, 1, 'one fire notice on the card\'s own task lane: ' + json(lane))
   const [notice] = lane
   assert.deepEqual([notice.wake, notice.target.sessionId, notice.delivery.taskId, fixture.isCurrent(notice)], [true, SESSION, taskId, true], 'directed to the card\'s own Session by card id: ' + json(notice))
-  assert.equal(fixture.present(notice), WATCH_WAKE.notice({ hookTitle: WATCH.title, hookKind: WATCH.kind, evidence: WATCH_TEXT.evidence.poll, id: task.id, title: task.title }), 'the fire notice alone: its one sentence')
+  assert.equal(fixture.present(notice), WATCH_WAKE.notice({ hookTitle: WATCH.title, hookKind: WATCH.kind, evidence: WATCH_TEXT.evidence.timer, id: task.id, title: task.title }), 'the fire notice alone: its one sentence')
   assert.deepEqual([fixture.laneCalls.length, fixture.laneCalls[0].taskId], [1, taskId], 'one enqueueForTask by card id')
   fixture.advance(TEST_INTERVAL_MS)
   await fixture.evaluate('s2')
@@ -199,9 +199,9 @@ test('TBWN-DT-02 (updated, A04): one fire, two tasks: the watching task bound to
   const added = addTasks(doc, { tasks: [{ ...WORK_BRIEF, title: 'fbtest publish', status: STATUS.blocked, block: { reason: 'fbtest waits for the notice', hook: { kind: 'dependency', taskId: watcherId } } }] }, START, newId)
   doc = added.doc
   const dependentId = added.created[0].id
-  const f = boardScheduler(t, doc, { newId, runPoll: async () => true })
+  const f = boardScheduler(t, doc, { newId })
   assert.equal(f.store.read().tasks.find((x) => x.id === watcherId).status, STATUS.watching, 'precondition: an idle task Session leaves the armed task watching')
-  f.advance(WATCH.intervalMs)
+  f.advance(WATCH.delayMs)
   await f.evaluate('s1')
   const [watcher, dependent] = [taskOf(f, watcherId), taskOf(f, dependentId)]
   assert.deepEqual([watcher.status, watcher.watch?.state], [STATUS.watching, 'fired'], 'the watch fired: ' + json(watcher))
@@ -212,7 +212,7 @@ test('TBWN-DT-02 (updated, A04): one fire, two tasks: the watching task bound to
   assert.equal(lane.length, 1, 'one fire notice on the watching task\'s lane: ' + json(lane))
   const [notice] = lane
   assert.deepEqual([notice.wake, notice.target.sessionId, notice.delivery.taskId, f.isCurrent(notice)], [true, WATCHER_SESSION, watcherId, true])
-  assert.ok(f.present(notice).includes(WATCH_TEXT.evidence.poll) && f.present(notice).includes(FIRED.note) && f.present(notice).includes('fbtest release notice'), f.present(notice))
+  assert.ok(f.present(notice).includes(WATCH_TEXT.evidence.timer) && f.present(notice).includes(FIRED.note) && f.present(notice).includes('fbtest release notice'), f.present(notice))
   // The dependent (no own task Session) wakes main alone in its own entry naming the fire; no watching-task entry.
   const wakes = f.notices.filter((n) => n.wake)
   assert.equal(wakes.length, 1, 'one main wake: ' + json(f.notices))

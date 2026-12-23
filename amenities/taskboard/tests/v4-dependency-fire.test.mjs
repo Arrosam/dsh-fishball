@@ -1,5 +1,5 @@
 // A dependency on a watching task (README "Decisions taken in the build", §2.4; LEAD): it resolves when the watch
-// fires (timer, time, taskDone, poll), in the fire's own commit and wake; blocking on a fired (not re-armed) watch is
+// fires (timer, time, taskDone), in the fire's own commit and wake; blocking on a fired (not re-armed) watch is
 // refused like blocking on a done task; a re-arm does not block unlocked dependents again; a dropped watching task
 // leaves them pending. Unit rows over the scheduler and the service. Updated, A02: the arms and re-arms these rows
 // need are seeded (./watch-seed.mjs), since only a watching card's own task Session may arm it. Updated, A04
@@ -99,22 +99,16 @@ test('TB4-DF-ST-02: a taskDone watch fires when its source is marked done ("task
   assertOneCause(w, f.armId, f, { ...hook, evidence: EVIDENCE.done(source) }, mark)
 })
 
-test('TB4-DF-ST-03: a time watch at an explicit instant and a poll watch whose check matches fire the same way and unlock their dependents', async (t) => {
-  for (const [label, hook, evidence] of [
-    ['time', HOOK_DEF.time('fbtest df time', START + 2 * TEST_INTERVAL_MS), EVIDENCE.timer],
-    ['poll', HOOK_DEF.poll('fbtest df poll', 60_000), EVIDENCE.poll],
-  ]) {
-    await t.test(label, async (t) => {
-      const w = await v4World(t, { runPoll: async () => true })
-      const f = await watched(w, hook)
-      const mark = w.notices.length
-      for (let i = 0; i < 4 && w.task(f.watchId).watch.state !== WATCH_STATE.fired; i += 1) await w.stop()
-      assertFiredWithDependents(w, f, evidence)
-      await w.stop()
-      assertOneWake(w, f, mark)
-      assertOneCause(w, f.armId, f, { ...hook, evidence }, mark)
-    })
-  }
+test('TB4-DF-ST-03: a time watch at an explicit instant fires the same way and unlocks its dependents', async (t) => {
+  const hook = HOOK_DEF.time('fbtest df time', START + 2 * TEST_INTERVAL_MS)
+  const w = await v4World(t)
+  const f = await watched(w, hook)
+  const mark = w.notices.length
+  for (let i = 0; i < 4 && w.task(f.watchId).watch.state !== WATCH_STATE.fired; i += 1) await w.stop()
+  assertFiredWithDependents(w, f, EVIDENCE.timer)
+  await w.stop()
+  assertOneWake(w, f, mark)
+  assertOneCause(w, f.armId, f, { ...hook, evidence: EVIDENCE.timer }, mark)
 })
 
 test('TB4-DF-EP-01: blocking on a watching task: armed is accepted; fired and not re-armed is refused invalid-input block.hook.taskId (taskboard_update and taskboard_add, like a done work task); re-armed it is accepted again', async (t) => {
@@ -188,16 +182,9 @@ test('TB4-DF-EP-02: a taskDone watch cannot take a watching task as its source (
   const other = await w.watching('fbtest df source watching')
   const id = await w.watching('fbtest df rearm target')
   const hook = await w.saveHook(HOOK_DEF.taskDone('fbtest df bad source'))
-  // Updated, A01: creation is taskboard_add of an unarmed card; its first arm by write_watch_hook {taskId} stands for
-  // the creation path the old {task} argument had.
   const created = await w.watching('fbtest df bad')
-  // Updated, A02: main may arm no watching card, so main's paths are refused task-not-owned before the source is looked
+  // Updated, A02: main may arm no watching card, so its update is refused task-not-owned before the source is looked
   // at; no tool arms a taskDone watch any more, so the source rule is shown on the board's own arm (the seeded arm).
-  for (const args of [{ taskId: created, sourceTaskId: other }, { taskId: id, sourceTaskId: other }]) {
-    const before = w.doc()
-    refused(await w.writeWatch(args, HOOK_DEF.taskDone('fbtest df bad source 2')), CODE.taskNotOwned)
-    assert.equal(w.doc(), before, json(args))
-  }
   refused(await w.update({ id, status: STATUS.watching, watch: { hookId: hook.id, taskId: other } }), CODE.taskNotOwned)
   for (const target of [created, id]) {
     const before = w.doc()

@@ -73,7 +73,7 @@ export async function s05World(t, { tasks = [{}], taskRecovery = () => true } = 
   }
   const make = () => createScheduler({
     store, now: () => at, newId, stateOf, manager: host.manager, enqueueForTask, changed: host.changed,
-    taskRecovery: (taskId) => gate.recovery(taskId), logger: { warn: () => {} }, runPoll: async () => false,
+    taskRecovery: (taskId) => gate.recovery(taskId), logger: { warn: () => {} },
   })
   scheduler = make()
   t.after(() => scheduler.dispose())
