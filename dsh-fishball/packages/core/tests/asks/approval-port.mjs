@@ -110,14 +110,20 @@ export async function approvalWorld(t, { port = approvalPort(), cards = {} } = {
       assert.equal(json(w.questions.list()), before, note + ': no card is stored')
       return error
     },
-    /** One send of `answer` to the card, refused as {ok: false, …expected}; nothing is queued and the card stays as it was. */
-    async refusedSend(cardId, answer, expected, note) {
-      const before = json(cardOfId(cardId))
+    /**
+     * One send of `answer` to the card, refused as {ok: false, …expected}; nothing is queued and the card stays as it was, but for
+     * `unavailable` when the send is what core learns that from (its version may then change too).
+     */
+    async refusedSend(cardId, answer, expected, note, unavailable) {
+      const before = structuredClone(cardOfId(cardId))
       const queued = w.queue.pending().length
       const out = await w.submit([cardOf(cardId, answer)])
       assert.deepEqual({ ok: out.ok, ...Object.fromEntries(Object.keys(expected).map((key) => [key, out[key]])) }, { ok: false, ...expected }, note + ': ' + json(out))
       assert.equal(w.queue.pending().length, queued, note + ': nothing is queued')
-      assert.equal(json(cardOfId(cardId)), before, note + ': the card is as it was')
+      if (unavailable === undefined) return assert.equal(json(cardOfId(cardId)), json(before), note + ': the card is as it was')
+      const { version: _now, ...after } = cardOfId(cardId)
+      const { version: _then, ...kept } = before
+      assert.deepEqual(after, { ...kept, approval: { ...kept.approval, unavailable } }, note + ': the card is ' + unavailable)
     },
     /** Files, answers and has DSH admit one allow; answers {cardId, questionId, request}. */
     async approved(ref = REF.offer, custom) {

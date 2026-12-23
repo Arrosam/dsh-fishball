@@ -195,7 +195,7 @@ const AT_SEND = Object.freeze([
   ['the list cannot be read', ASSESSED.high, () => { w.fake.live.broken = true }, [CARD.gone.unreadable], undefined],
   ['its content hidden', ASSESSED.hidden, () => {}, [CARD.blocked.hidden], true], ['its content incomplete', ASSESSED.incomplete, () => {}, [CARD.blocked.incomplete], true],
 ])
-for (const [label, assessment, happen, reasons, rejectTaken] of AT_SEND) test('AC-SYS-SEND-DT ' + label + ': an allow is refused expired (' + (reasons === KNOWN ? 'a known reason' : reasons[0]) + ') and approves nothing' + (rejectTaken === undefined ? '' : rejectTaken ? '; a reject is taken and reaches the connector' : '; so is a reject'), TIMED, async () => {
+for (const [label, assessment, happen, reasons, rejectTaken] of AT_SEND) test('AC-SYS-SEND-DT ' + label + ': an allow is refused expired (' + (reasons === KNOWN ? 'a known reason' : reasons[0]) + ') and approves nothing' + (rejectTaken === undefined ? '' : rejectTaken ? '; a reject is taken and reaches the connector' : '; so is a reject') + (reasons[0] === CARD.gone.ended && reasons !== KNOWN ? '; the card is ended from then on' : '; the card says nothing of it'), TIMED, async () => {
   const request = await raisedFor(main, { assessment })
   const cardId = await file(w, main, request)
   happen(request)
@@ -205,8 +205,14 @@ for (const [label, assessment, happen, reasons, rejectTaken] of AT_SEND) test('A
     assert.ok(reasons.includes(out.reason), json(out))
   } finally { w.fake.live.broken = false }
   assert.equal((await inputText(w.h, w.main)).includes(cardId), false, 'main got no answer')
+  if (reasons !== KNOWN && reasons[0] === CARD.gone.ended) await unavailable(w, cardId, CARD.gone.ended, label)
+  else assert.equal(Object.hasOwn((await listed(w, cardId)).approval, 'unavailable'), false, 'only an ended request is remembered')
   if (rejectTaken === true) assert.equal((await reject(w, main, cardId, WHY)).length, 1)
-  if (rejectTaken === false) assert.equal((await send(w, main, cardId, rejected(WHY)))?.ok, false)
+  if (rejectTaken === false) {
+    const out = await send(w, main, cardId, rejected(WHY))
+    assert.equal(out?.ok, false, json(out))
+    if (reasons[0] === CARD.gone.ended) assert.deepEqual([out.code, out.reason], [CARD.refusal.expired, reasons[0]], json(out))
+  }
 })
 test('AC-SYS-SEND-DT a prompt whose assessment changed (its session\'s mode) or is blocked since: an allow is refused expired; a reject is taken and reaches the connector once', TIMED, async () => {
   for (const assessment of [{ ...ASSESSED.high, mode: 'danger-full-access' }, ASSESSED.hidden, ASSESSED.incomplete]) {

@@ -6,7 +6,8 @@
  * Techniques: EP AC-FORM-EP (forms of the call), BVA AC-REASON-BVA (0/1/160/161 code points before and after NFC, the ends of every
  * refused range), EP AC-ORDINARY-EP (no approval on an ordinary or a plugin's question), EP AC-CARD-EP (the listed card), DT AC-DUP-DT
  * (a second card), EP AC-STATE-EP (unavailable), DT AC-ANSWER-DT (option x text x click x version), DT AC-LIVE-DT (live state x
- * decision), ST AC-REJECT-ST, DT AC-USE-DT (which allow an approval is for), ST AC-UPG-ST (records of earlier builds).
+ * decision), ST AC-ENDED-ST (ended without a word → refused → restarted → skipped), ST AC-REJECT-ST,
+ * DT AC-USE-DT (which allow an approval is for), ST AC-UPG-ST (records of earlier builds).
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -295,19 +296,30 @@ row('AC-ANSWER-DT', 'skipped', 'B7: a skipped card → approves nothing and reje
 
 // ============================================================================ B7 the live check (DT)
 const REJECT_TAKEN = Object.freeze([undefined, CARD.gone.unreadable, CARD.blocked.incomplete, CARD.blocked.hidden])
-for (const reason of [...Object.values(CARD.gone), ...Object.values(CARD.blocked)]) row('AC-LIVE-DT', reason, 'B7: found ' + reason + ' at the send, after the card was filed → allow refused {code: expired, reason}, nothing queued; a reject ' + (REJECT_TAKEN.includes(reason) ? 'is taken' : 'is refused, nothing sent'), async (t) => {
+for (const reason of [...Object.values(CARD.gone), ...Object.values(CARD.blocked)]) row('AC-LIVE-DT', reason, 'B7: found ' + reason + ' at the send, after the card was filed → allow refused {code: expired, reason}, nothing queued; a reject ' + (REJECT_TAKEN.includes(reason) ? 'is taken' : 'is refused, nothing sent') + (reason === CARD.gone.ended ? '; the card is ' + reason + ' from then on' : '; the card stays as it was'), async (t) => {
   const w = await approvalWorld(t)
   const cardId = await w.approve()
+  const kept = reason === CARD.gone.ended ? reason : undefined
   w.port.now.set(requestOf(REF.offer).requestId, reason)
-  await w.refusedSend(cardId, allowed(NOTE), { code: CARD.refusal.expired, reason }, 'allow')
+  await w.refusedSend(cardId, allowed(NOTE), { code: CARD.refusal.expired, reason }, 'allow', kept)
   assert.ok(w.port.checks.length > 0, 'the request was read at the send')
   if (REJECT_TAKEN.includes(reason)) {
     assert.equal((await w.submit([cardOf(cardId, rejected(WHY))])).ok, true)
     assert.equal(w.port.rejects.length, 1)
   } else {
-    await w.refusedSend(cardId, rejected(WHY), {}, 'reject')
+    await w.refusedSend(cardId, rejected(WHY), kept ? { code: CARD.refusal.expired, reason } : {}, 'reject', kept)
     assert.deepEqual(w.port.rejects, [])
   }
+})
+for (const reason of [CARD.gone.unreadable, CARD.gone.changed, CARD.gone.moved, ...Object.values(CARD.blocked)]) row('AC-LIVE-DT', reason + ', then live again', 'joint review 5: only an ended request is remembered: an allow refused as ' + reason + ' leaves no `unavailable`, also after a restart, and is taken once the read finds the request as it was', async (t) => {
+  const w = await approvalWorld(t)
+  const cardId = await w.approve()
+  w.port.now.set(requestOf(REF.offer).requestId, reason)
+  await w.refusedSend(cardId, allowed(), { code: CARD.refusal.expired, reason }, 'allow')
+  await w.restart()
+  assert.equal(Object.hasOwn(w.card(cardId).approval, 'unavailable'), false, 'restarted')
+  w.port.now.clear()
+  assert.deepEqual(await w.submit([cardOf(cardId, allowed())]), CARD.accepted)
 })
 row('AC-LIVE-DT', 'the check fails', 'B7 (fails closed): the live read throws → an allow is not taken, nothing is queued', async (t) => {
   const w = await approvalWorld(t)
@@ -316,15 +328,49 @@ row('AC-LIVE-DT', 'the check fails', 'B7 (fails closed): the live read throws �
   const out = await w.submit([cardOf(cardId, allowed())]).catch((error) => ({ ok: false, thrown: String(error) }))
   assert.equal(out.ok, false, json(out))
   assert.deepEqual(w.queue.pending(), [])
+  w.port.failing = false
+  assert.equal(Object.hasOwn(w.card(cardId).approval, 'unavailable'), false, 'nothing is remembered')
+  assert.deepEqual(await w.submit([cardOf(cardId, allowed())]), CARD.accepted)
 })
-row('AC-LIVE-DT', 'one of two cards', 'B7 (all or nothing): two cards allowed in one send, one request ended → refused, neither is queued', async (t) => {
+row('AC-LIVE-DT', 'one of two cards', 'B7 (all or nothing): two cards allowed in one send, one request ended → refused, neither is queued; only that one\'s card is ended, the other can be allowed', async (t) => {
   const w = await approvalWorld(t)
   const [first, second] = [await w.approve(), await w.approve(REF.other)]
   w.port.now.set(requestOf(REF.other).requestId, CARD.gone.ended)
   const out = await w.submit([cardOf(first, allowed()), cardOf(second, allowed())])
   assert.deepEqual([out.ok, out.code, out.reason], [false, CARD.refusal.expired, CARD.gone.ended])
   assert.deepEqual(w.queue.pending(), [])
+  assert.deepEqual([first, second].map((cardId) => w.card(cardId).approval.unavailable), [undefined, CARD.gone.ended])
+  assert.equal((await w.submit([cardOf(first, allowed())])).ok, true)
 })
+
+// ============================================================================ a request over at its DSH that core heard no end of (ST)
+const ENDED = Object.freeze({ code: CARD.refusal.expired, reason: CARD.gone.ended })
+for (const [label, ref] of [['an offer', REF.offer], ['a prompt', REF.prompt]]) for (const [decision, first, second, heldBefore] of [['allow', allowed(NOTE), rejected(WHY), true], ['reject', rejected(WHY), allowed(), false]]) {
+  row('AC-ENDED-ST', label + ', ' + decision + ' first', 'joint review 5: ' + label + ' is gone from the live list, core\'s own records say nothing (its DSH restarted) → the first send (' + decision + ') is refused ' + CARD.gone.ended + ' and the card is so from then on, also after a restart and were the request listed again; it holds the answer given ' + (heldBefore ? 'before' : 'after') + ' that send, until a skip sends the round once', async (t) => {
+    const w = await approvalWorld(t)
+    const cardId = await w.approve(ref)
+    const other = await w.ask(PLAIN)
+    const hold = async () => { const out = await w.submit([cardOf(other, wire(PLAIN.id, ['Left']))]); assert.deepEqual([out.ok, out.closed], [true, false], 'held by the approval card: ' + json(out)) }
+    if (heldBefore) await hold()
+    w.port.now.set(requestOf(ref).requestId, CARD.gone.ended)
+    await w.refusedSend(cardId, first, ENDED, 'first', CARD.gone.ended)
+    if (!heldBefore) await hold()
+    for (const when of ['then', 'restarted']) {
+      for (const answer of [second, first]) await w.refusedSend(cardId, answer, ENDED, when + ', ' + json(answer.selected))
+      await w.restart()
+      assert.equal(w.card(cardId)?.approval.unavailable, CARD.gone.ended, 'restarted after ' + when)
+    }
+    w.port.now.clear()
+    await w.refusedSend(cardId, allowed(), ENDED, 'listed again')
+    assert.deepEqual(w.port.rejects, [], 'no reject was sent')
+    assert.deepEqual(await w.submit([cardOf(cardId, picked([]))]), CARD.accepted, 'the skip itself ends the round')
+    const message = w.take()
+    await w.admit(message)
+    assert.ok(json(message.content).includes('Left'), 'with the held answer: ' + json(message.content))
+    assert.deepEqual(w.questions.list(), [])
+    assert.ok(!w.queue.take(), 'sent once')
+  })
+}
 
 // ============================================================================ SPEC-3 C2 the live read is outside the shared queue (ST)
 /** `w` with one approval card whose live read waits: `sending(answer)` posts it and resolves once the read runs; `release()` ends it. */
@@ -402,6 +448,17 @@ for (const [decision, answer] of [['allow', allowed()], ['reject', rejected(WHY)
     assert.deepEqual([w.queue.pending(), w.port.rejects], [[], []])
   })
 }
+row('AC-READ-ST', 'found ended, withdrawn meanwhile', 'C2, joint review 5: the read finds the request ended while its card is withdrawn → the send is refused and the card does not come back, also after a restart', async (t) => {
+  const w = await reading(t)
+  w.port.now.set(requestOf(REF.offer).requestId, CARD.gone.ended)
+  const { sent } = await w.sending(allowed())
+  await unhindered(w.withdraw(w.cardId), 'withdrawing')
+  w.release()
+  assert.equal((await sent).ok, false)
+  assert.deepEqual(w.questions.list(), [])
+  await w.restart()
+  assert.deepEqual(w.questions.list(), [], 'restarted')
+})
 
 // ============================================================================ B8 a reject (ST)
 row('AC-REJECT-ST', 'final at once', 'B8: a reject taken while the round is still open → sent for that very request with the text before the answer reaches the issuer, once; the issuer then reads the text; nothing is approved', async (t) => {
@@ -434,15 +491,22 @@ for (const [label, rejecting] of [['answers a refusal', async () => ({ ok: false
     await w.restart()
   }
 })
-for (const reason of [undefined, CARD.gone.ended]) row('AC-REJECT-ST', 'given back undelivered, the request ' + (reason ?? 'live'), 'B8: DSH gives the reject back undelivered → the card is shown again without `unavailable` and takes a reject, never an allow; the reject then reaches the issuer', async (t) => {
+/** [row, what became of the request meanwhile] */
+const BACK = Object.freeze([
+  ['live', () => {}], [CARD.gone.ended, (port) => port.gone(REF.offer, CARD.gone.ended)],
+  [CARD.gone.ended + ', only its DSH knows', (port) => port.now.set(requestOf(REF.offer).requestId, CARD.gone.ended)],
+])
+for (const [label, happen] of BACK) row('AC-REJECT-ST', 'given back undelivered, the request ' + label, 'B8: DSH gives the reject back undelivered → the card is shown again without `unavailable`, also after a refused allow and a restart, and takes a reject, never an allow; the reject then reaches the issuer', async (t) => {
   const w = await approvalWorld(t)
   const cardId = await w.approve()
   const message = await w.send([cardOf(cardId, rejected(WHY))], { admit: false })
-  if (reason) w.port.gone(REF.offer, reason)
+  happen(w.port)
   await w.agent.discard(message)
   assert.ok(await until(() => w.card(cardId), WAIT.settleMs, WAIT.pollMs), 'shown again')
   assert.equal(Object.hasOwn(w.card(cardId).approval, 'unavailable'), false, json(w.card(cardId).approval))
   await w.refusedSend(cardId, allowed(), {}, 'an allow after a reject')
+  await w.restart()
+  assert.equal(Object.hasOwn(w.card(cardId).approval, 'unavailable'), false, 'restarted')
   const again = await w.send([cardOf(cardId, rejected(NOTE))])
   assert.ok(json(again.content).includes(NOTE))
   assert.equal((await w.use({ cardId, questionId: CARD.questionId }, requestOf(REF.offer))).ok, false)
