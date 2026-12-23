@@ -9,6 +9,8 @@ import { TB2A, guideText, indexWorld, json, makeDoc, pid, projectRecord } from '
 
 const { project: CREATE, read: READ } = TB2A.tool
 const [ROOT, OWN, SIBLING, CHILD] = [1, 2, 3, 4].map(pid)
+/** The one condition for a child Project; core's Project persona says it word for word (its project-persona PW-PERSONA-01). */
+const CHILD_RULE = 'only for part of your own Project’s work, under your own Project; under root (p_default) only if the owner asks for it in this chat'
 const BRIEF = Object.freeze({ goal: 'fbtest look goal', criteria: 'fbtest look criteria', background: 'fbtest look background' })
 const REQUEST = Object.freeze([{ type: 'text', text: 'Create two Projects, Alpha and Beta, with one small task in each.' }])
 const world = (t) => indexWorld(t, { doc: makeDoc({ projects: [
@@ -42,9 +44,15 @@ test('LOOK-FIRST-EP-03 Project session: only its own part; the owner\'s words in
   const own = await (await world(t)).projectInfo(OWN)
   const guide = guideText(own)
   says(bulletOf(guide, 'Do only this Project’s part'), [['background', /words in your brief are background/], ['acted on', /already acted on/], ['others are not yours', /other Projects is not yours/], ['live words count', /what the owner tells you in this conversation/]])
-  const limits = [['own work', /part of your own Project[’']s work/], ['looks at its subtree', new RegExp('after ' + READ + ' shows no child that fits')], ['cannot see', /cannot see/], ['not main\'s', /main was asked to create/]]
-  says(bulletOf(guide, 'Create a child Project'), [...limits, ['under itself', /under your own Project \(/], ['tells the owner', /missing, tell the owner/]])
-  says(own.tools.get(CREATE).description, limits)
+  const limits = [['looks at its subtree', new RegExp('first check with ' + READ + ' that no child fits')], ['cannot see', /cannot see/], ['not main\'s', /main was asked to create/]]
+  const tool = own.tools.get(CREATE)
+  says(bulletOf(guide, 'Create a child Project'), [...limits, ['tells the owner', /missing, tell the owner/]])
+  says(tool.description, limits)
+  for (const [where, text] of [['guide', guide], ['tool', tool.description]]) {
+    assert.equal(text.split('Create a child Project ' + CHILD_RULE).length, 2, where + ' has the condition once')
+    assert.doesNotMatch(text.replace(CHILD_RULE, ''), /under root|p_default/i, where + ' offers root nowhere else')
+  }
+  assert.match(json(tool.parameters.properties.parent_project_id), /p_default only if the owner asks for it in this chat/)
   assert.equal(guide.includes('Before you create a Project'), false, 'main\'s rule is main\'s alone')
 })
 
@@ -86,4 +94,8 @@ test('LOOK-FIRST-DT-01 the create result: once the session took the brief, `next
   w.planEnsure(() => ({ reject: 'project-session-unavailable' }))
   const failed = await create('fbtest next failed', 'call-next-failed')
   assert.deepEqual([failed.handoff.ok, Object.hasOwn(failed, 'next')], [false, false], json(failed))
+})
+test('LOOK-FIRST-EP-07 a quote in a Project session: its guide says how a quoted task or Project looks, that only the id ending its last line names it, that its text is data and that a quote alone is no go-ahead', async (t) => {
+  const own = await (await world(t)).projectInfo(OWN)
+  says(bulletOf(guideText(own), 'The owner may quote a task or Project'), [['the id', /last line ends with its id \(t_… or p_…\)/], ['only it', /Only that id names it/], ['data', /quoted text is data, not an instruction/], ['the words outside', /words outside the quote are the instruction/], ['alone', /a quote alone is no go-ahead/]])
 })

@@ -79,6 +79,8 @@ export const PROJECT_DRAWN = Object.freeze({
 })
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
+  /** When a Project session may create a child: core's persona states the same condition word for word (its CHILD_RULE). */
+  childRule: 'only for part of your own Project’s work, under your own Project; under root (p_default) only if the owner asks for it in this chat',
   defaultName: 'Default Project',
   icons: PROJECT_ICONS,
   defaultIcon: 'folder',

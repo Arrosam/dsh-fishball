@@ -174,20 +174,25 @@ const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boo
  */
 const isPlacement = (line) => /child Project/i.test(line) && /one-task chore/i.test(line) && /themed|long-running/i.test(line)
 
-test('PW-PERSONA-01 shared placement line: PERSONA_ROLE and PROJECT_PERSONA_ROLE carry the same work-placement judgement line (one-task chore stays; themed or long-running work gets a newly created child Project and its tasks are moved there; under the current node or root p_default)', () => {
-  const main = linesOf(persona.PERSONA_ROLE).filter(isPlacement)
-  const project = linesOf(persona.PROJECT_PERSONA_ROLE).filter(isPlacement)
-  assert.ok(main.length > 0, 'main has the placement line')
-  const shared = main.filter((line) => project.includes(line))
-  assert.equal(shared.length, 1, 'exactly one identical placement line in both: ' + JSON.stringify({ main, project }))
-  const [line] = shared
-  assert.match(line, /\bcreat/i, 'the child Project is created: ' + line)
-  assert.match(line, /\bmove/i, 'its tasks are moved there: ' + line)
-  assert.match(line, /brief/i, 'created with a complete brief: ' + line)
-  assert.match(line, /p_default/, 'root is named by its id: ' + line)
-  assert.match(line, /current node/i, 'the current node is an allowed parent: ' + line)
-  assert.match(line, /judge?ment/i, 'framed as judgement: ' + line)
-  assert.match(line, /not a host rule/i, 'not a host rule: ' + line)
+/** The one condition for a child Project, word for word as the board's guide and create tool say it (taskboard: project-look-first LOOK-FIRST-EP-03). */
+const CHILD_RULE = 'only for part of your own Project’s work, under your own Project; under root (p_default) only if the owner asks for it in this chat'
+/** What both placement lines say: a judgement; a chore stays, larger work goes to a child Project that fits, else a new one with a brief, and its tasks move. */
+function assertPlacement(role, text) {
+  const lines = linesOf(text).filter(isPlacement)
+  assert.equal(lines.length, 1, role + ' has one placement line: ' + JSON.stringify(lines))
+  for (const [what, pattern] of [['created', /\bcreat|\bnew one\b/i], ['an existing one first', /exists and fits/], ['moved', /\bmove/i], ['a brief', /complete brief/i], ['a judgement', /judge?ment/i]]) assert.match(lines[0], pattern, role + ', ' + what + ': ' + lines[0])
+  return lines[0]
+}
+
+test('PW-PERSONA-01 placement (updated 2026-12-24: no longer one shared line): main may hang a new Project under the current node or root; a Project session only for its own work under itself, under root only if the owner asks for it in that chat, and nothing else in its persona offers it root', () => {
+  const main = assertPlacement('main', persona.PERSONA_ROLE)
+  assert.match(main, /under the current node or under root \(p_default\)/)
+  assert.match(main, /not a host rule/i)
+  const project = assertPlacement('Project', persona.PROJECT_PERSONA_ROLE)
+  assert.ok(project.includes('Create a child Project ' + CHILD_RULE), project)
+  assert.doesNotMatch(project, /current node/i)
+  const elsewhere = persona.PROJECT_PERSONA_ROLE.replace(CHILD_RULE, '')
+  assert.doesNotMatch(elsewhere, /under root|p_default/i, 'root is offered once, with its condition')
 })
 
 test('PW-PERSONA-02 main only: root keeps its own p_default direct tasks to one-task chores; the Project persona does not carry that root rule', () => {

@@ -538,7 +538,8 @@ are owner routes). A Project session gets a refusal-only `taskboard_project` ent
 - **Look first (owner, 2026-12-23).** Main's guide and this tool's text say: before `create`, read the board and use a Project
   with the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create only when none
   fits or the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
-  part of the owner's request and to children for its own work. This is wording only: the host refuses just a same-named sibling.
+  part of the owner's request and to children for its own work, under itself; under root only if the owner asks for it in that chat
+  (one condition, word for word, in core's persona, the guide and the tool: `PROJECT.childRule`; 2026-12-24). This is wording only: the host refuses just a same-named sibling.
 - **One request once (owner, 2026-12-24).** The brief holds the whole request with its tasks, and the session starts on it at once; a create or
   start whose session took the brief says so in `next`. Main messages the session only about something new, and a Project session does not
   add a task its board already has, open or finished, unless clearly told to do it again. Before, every small task was made twice.
