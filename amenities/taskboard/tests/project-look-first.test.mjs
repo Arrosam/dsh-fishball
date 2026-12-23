@@ -65,7 +65,7 @@ test('LOOK-FIRST-EP-04 brief: the owner\'s words follow, unchanged, a line sayin
     const blocks = w.projectCalls.ensure.at(-1).request.brief
     const at = blocks.findIndex((block) => /background, for reference only/.test(block.text))
     if (words.length === 0) { assert.equal(at, -1, json(blocks)); continue }
-    says(blocks[at].text, [['whose', /^Owner's words this Project was created from/], ['acted on', /already acted on/], ['own goal only', /do only this Project's own goal above/], ['others', /other Projects is not yours/], ['creates none', /do not create this or another Project/]])
+    says(blocks[at].text, [['whose', /^Owner's words this Project was created from/], ['acted on', /already acted on/], ['own goal only', /do only this Project's own goal above/], ['missing in the goal', /If they ask something of this Project that its goal lacks, ask about it instead of dropping it/], ['others', /other Projects is not yours/], ['creates none', /do not create this or another Project/]])
     assert.deepEqual(blocks.slice(at + 1), words, 'the words themselves')
     assert.ok(blocks.slice(0, at).some((block) => block.text.includes(BRIEF.goal)), 'after the goal')
   }
@@ -74,18 +74,20 @@ test('LOOK-FIRST-EP-04 brief: the owner\'s words follow, unchanged, a line sayin
 // Duplicate tasks (the owner, 2026-12-24): a new Project's session makes the tasks of its brief at once; main then sent it the
 // same request and it made them again. Both ends are told, and main once more in the create's own result.
 const SAME = /same request/
+/** The way out when the work is to be done again. */
+const AGAIN = /(?:unless|when) the owner wants (?:it|work) done again; then say so plainly/
 test('LOOK-FIRST-EP-05 one request, main: guide, create tool and message tool say the brief holds the whole request with its tasks, that its session starts at once, and to send only something new', async (t) => {
   const main = await (await world(t)).mainInfo()
-  const both = [['whole request', /whole request/], ['tasks included', /tasks included/], ['starts at once', /starts on it at once/], ['not again', SAME]]
+  const both = [['whole request', /whole request/], ['tasks included', /tasks included/], ['starts at once', /starts on it at once/], ['not again', SAME], ['unless again', AGAIN]]
   says(bulletOf(guideText(main), 'As main you are'), [...both, ['only something new', /only something new/]])
   says(main.tools.get(CREATE).description, both)
-  assert.match(main.tools.get(TB2A.tool.projectMessage).description, /for something its brief does not already ask/)
+  says(main.tools.get(TB2A.tool.projectMessage).description, [['something new', /for something its brief does not already ask/], ['interrupted', /to go on with interrupted work/], ['again', AGAIN]])
 })
 test('LOOK-FIRST-EP-06 one request, Project session: before a task it reads its board, uses one that covers the request, finished ones too, knows main may repeat its brief, and repeats work only when clearly told; the add tool says the first of it, task sessions on and off', async (t) => {
   for (const taskSessions of [true, false]) {
     const own = await (await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest own' })] }), config: { taskSessions } })).projectInfo(OWN)
     says(bulletOf(guideText(own), 'Before you add a task'), [['reads first', /read your board/], ['finished too', /open or finished/], ['uses it', /use that one, going on with it if it is open/], ['main repeats the brief', /what your brief already asked[^.]*same request/], ['clearly told', /only when you are clearly told to do it again/]])
-    assert.match(own.tools.get(TB2A.tool.add).description, /First check that no task there, open or finished, already covers the request/, 'taskSessions ' + taskSessions)
+    assert.match(own.tools.get(TB2A.tool.add).description, /First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task\./, 'taskSessions ' + taskSessions)
   }
 })
 /** `next` when the call handed the brief over, and when the session had it before. */

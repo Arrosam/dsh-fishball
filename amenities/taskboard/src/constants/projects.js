@@ -128,7 +128,7 @@ export const PROJECT = Object.freeze({
      * The request a Project came from often names other Projects too. Its session cannot see those and once took the words
      * as its own order and made a second copy (2026-12-23), so they are marked as the background they are.
      */
-    ownerWords: "Owner's words this Project was created from (background, for reference only). They were already acted on: do only this Project's own goal above. What they ask for other Projects is not yours, and do not create this or another Project because of them:",
+    ownerWords: "Owner's words this Project was created from (background, for reference only). They were already acted on: do only this Project's own goal above. If they ask something of this Project that its goal lacks, ask about it instead of dropping it. What they ask for other Projects is not yours, and do not create this or another Project because of them:",
     /** The line of a brief stored before each kept its own (2026-12-24): it may be in its session's history already, and must be sent again as it was. */
     ownerWordsBefore: "Owner's words:",
     textBlock: 'text',

@@ -75,14 +75,18 @@ window.__ModuleLoader__.load({
           h(WakeLine, { wake: task.wake, text: wake }))
       }
 
+      /** Again until nothing goes: what one leaves behind may no longer belong (src/constants/unseen.js withoutUnseen). */
+      const withoutUnseen = (text) => {
+        const cleaned = text.replace(BOARD.quote.unseen, (_match, belongs) => belongs ?? '')
+        return cleaned === text ? text : withoutUnseen(cleaned)
+      }
       /**
        * What the board quotes into Fishball's composer, as DSH shows it once sent (the message's own text, never a summary):
        * `words` (a title or name) on the first line, on the second its source, the kind in the page's language and last the
        * id. One line each whatever they hold, without what nobody sees, so neither can add a line, hide words or pose as the source: the id that ends the quote is
        * the board's own (src/prompt.js tells main so).
        */
-      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)]
-        .map((line) => line.replace(BOARD.quote.lineBreaks, ' ').replace(BOARD.quote.unseen, (_match, belongs) => belongs ?? '')).join('\n')
+      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)].map((line) => withoutUnseen(line.replace(BOARD.quote.lineBreaks, ' '))).join('\n')
       /**
        * DSH's user-text rule for a sent quote of quoteTextOf's form: DSH draws a quote as one cut line, so after a short name
        * the start of an id would show (2026-12-24). The message keeps its text; any other quote stays DSH's.

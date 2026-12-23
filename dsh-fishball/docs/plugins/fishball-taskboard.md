@@ -104,7 +104,8 @@ Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null
             icon?: 'folder'|'flag'|'rocket'|'book'|'wrench'|'flask',  // legacy records without one resolve to 'folder' on read
             projectSessionId?: 'session-fishball-project-<digest>',   // reserved on creation, bound once; absent for legacy/Default
             projectSessionStatus?: 'starting' | 'active' | 'start-failed',
-            brief?: { goal, criteria, background, ownerWords: ContentBlock[], messageId, createdAt, attachments?: [] },
+            brief?: { goal, criteria, background, ownerWords: ContentBlock[], ownerWordsLine?: string,
+                      messageId, createdAt, attachments?: [] },  // the line sent above ownerWords; absent before 2026-12-24: the old one
             projectHandoff?: { requestId, state: 'reserved'|'bound'|'queued'|'admitted'|'failed', lastError? } }
             // p_default never stores the session group above: main is its root Project session.
             // Project view entries add live fields icon (resolved), projectSessionId, projectSessionStatus,
@@ -521,30 +522,31 @@ tools, no session-control/subagent tools and no MCP target tools.
 Main's `taskboard_project` takes only the keys of its action (any other is `invalid-input`), and
 only `create` and `start` are accepted there; `rename`, `list` and `delete` are refused
 `project-not-allowed` (Project listing is part of `taskboard_read`; rename/archive/unarchive/icon/delete
-are owner routes). A Project session gets a refusal-only `taskboard_project` entry answering
-`project-not-allowed`.
+are owner routes). A Project session's `taskboard_project` accepts only `create`, under its own Project or
+`p_default`, through the same path; any other action is `project-not-allowed`.
 
 - `create {name, parent_project_id?, icon?, goal, criteria, background}` commits one Project with a
   reserved Project session id, `projectSessionStatus: 'starting'`, immutable brief (`goal`,
   `criteria`, `background`, host-extracted `ownerWords`, `messageId`, `createdAt`) and one
   `projectHandoff` record in one write, then hands off through core (Project sessions below). A
   missing/foreign parent is `project-not-found` (field `parent_project_id`), a sibling collision
-  `project-name-taken`, an unknown/non-built-in icon or bad name (since 2026-12-23 also a bidi, zero-width or tag character that does not belong, `src/constants/unseen.js`; the owner's rename leaves it out instead; a Project that already has one keeps working), one that shows nothing (both with a `hint`; names are compared as they look) `invalid-input`, and a blank/missing
+  `project-name-taken`, an unknown/non-built-in icon or bad name (since 2026-12-23 also a bidi, zero-width or tag character or variation selector that does not belong, `src/constants/unseen.js`; the owner's rename leaves it out instead; a Project that already has one keeps working), one that shows nothing (both with a `hint`; names are compared as they look) `invalid-input`, and a blank/missing
   brief field `invalid-input` naming `goal`, `criteria` or `background` — atomically, creating zero
   Projects and reserving zero sessions. The action answers `{ok, revision, project:<entry>,
   session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; the same host tool call
   id replays the committed Project and retries only its handoff (never a second Project, session id or
   brief).
-- **Look first (owner, 2026-12-23).** Main's guide and this tool's text say: before `create`, read the board and use a Project
-  with the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create only when none
-  fits or the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
+- **Look first.** The owner (2026-12-23): look for an existing Project first, create one only if none fits. As written in main's guide and this
+  tool's text: read the board before `create` and use a Project with the same or a clearly matching purpose, under any parent; ask the owner
+  about an archived one; create only when none fits or the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
   part of the owner's request and to children for its own work, under itself; under root only if the owner asks for it in that chat
   (one condition, word for word, in core's persona, the guide and the tool: `PROJECT.childRule`; 2026-12-24). This is wording only: the host refuses just a same-named sibling.
-- **One request once (owner, 2026-12-24).** The brief holds the whole request with its tasks, and the session starts on it at once. A create, its replay
+- **One request once (2026-12-24).** The brief holds the whole request with its tasks, and the session starts on it at once. A create, its replay
   or a start that hands the brief over says so in `next`; a start whose session had the brief before (a running or finished Project, an interrupted
   first turn) sends nothing and says that, naming `taskboard_project_message`. A parent adds and moves no task for a child it just created, only
   tasks it had before. Main messages the session only about something new, and a Project session does not
-  add a task its board already has, open or finished, unless clearly told to do it again. Before, every small task was made twice.
+  add a task its board already has, open or finished, unless clearly told to do it again; main says so plainly when the owner wants that. What the owner's words ask of a Project
+  beyond its goal, its session asks about. Before, every small task was made twice.
 - `start {id, icon?, goal?, criteria?, background?}` retries an existing non-Default Project's handoff
   under its stored reserved id and stored brief; for a legacy non-Default Project with no session group
   it is an explicit migration and requires all three brief fields (`invalid-input` naming the field),
@@ -1272,7 +1274,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   text is two plain lines, the title and `— Task · <id>` (the kind in the page's language; line breaks become spaces), the
   summary `{label: "Task", title, detail: id, body: title}`. A Project's is its name and `— Project · <id>`, its summary labelled
   `Project` (DSH restores no draft with an unlabelled quote; until 2026-12-24 a reload lost it all). DSH keeps and copies a sent quote as this text, and the board's
-  user-text rule (`BOARD.quote.sent`) draws the chip by its words alone, the source on hover (owner, 2026-12-23; before, `{id, title}` as JSON, which main still reads).
+  user-text rule (`BOARD.quote.sent`) draws the chip by its words alone, the source on hover (plain words: the owner, 2026-12-23; before, `{id, title}` as JSON, which main still reads).
   DSH owns the draft (several removable quotes, undo, persistence) and serializes each quote's text
   as a Markdown blockquote of the sent message. A click never sends, never navigates and never
   changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide

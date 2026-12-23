@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
         /**
          * A quote's second line, its source, opens with `sourceMark`; what would break either of its two lines becomes a space.
          * `unseen` (src/constants/unseen.js UNSEEN, restated): a joiner or tag where it belongs, captured and kept, or a bidi,
-         * zero-width or tag character that could hide words from the owner, left out.
+         * zero-width or tag character or variation selector that could hide words from the owner, left out.
          */
         quote: Object.freeze({
           /** How a sent one is drawn: this rule claims it before DSH's own quote rule (order -10) does, and this slot draws it. */
@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
             block: /^(?: {0,3}>[^\n]*(?:\n|$))+/gmu, mark: /^ {0,3}> ?/, source: / · [tmp]_[\w-]+$/,
           }),
           sourceMark: '— ', lineBreaks: /[\p{Cc}\p{Zl}\p{Zp}]+/gu,
-          unseen: /(\u{1F3F4}(?:\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}|\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}|\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073})\u{E007F}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*|[0-9#*]\uFE0F\u20E3|(?<=[\p{L}\p{N}\p{M}])\u200C(?=\p{Script=Arabic})|(?<=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])[\u200C\u200D]|(?<=\p{L})\u200D(?=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca]))|[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/gu,
+          unseen: /(\u{1F3F4}(?:\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}|\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}|\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073})\u{E007F}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*|[0-9#*]\uFE0F\u20E3|(?<=[\p{L}\p{N}\p{M}])\u200C(?=\p{Script=Arabic})|(?<=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])[\u200C\u200D]|(?<=\p{L})\u200D(?=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])|\p{Unified_Ideograph}[\uFE00-\uFE02\u{E0100}-\u{E01EF}]|(?<=\p{Script=Mongolian})[\u180B-\u180D\u180F])|[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}\p{Variation_Selector}]/gu,
         }),
         pageView: Object.freeze({ client: 'fishballPageView' }),
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */

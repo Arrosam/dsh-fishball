@@ -566,6 +566,8 @@ export interface ProjectBrief {
   readonly criteria: string
   readonly background: string
   readonly ownerWords: readonly ProjectBriefBlock[]
+  /** The line sent above `ownerWords`; absent in a brief stored before 2026-12-24, which is sent with the line of then. */
+  readonly ownerWordsLine?: string
   readonly attachments?: readonly unknown[]
   readonly messageId: string
   readonly createdAt: number

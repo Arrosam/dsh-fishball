@@ -44,7 +44,7 @@ const WORK_PLACEMENT = `- Where work belongs is your judgement, not a host rule:
 
 /**
  * A Project session's own: it cannot see other Projects and once copied one main had made, so root is no free choice
- * (owner, 2026-12-24). CHILD_RULE is one condition everywhere; the board's guide and tool restate it (PROJECT.childRule).
+ * (2026-12-24). CHILD_RULE is one condition everywhere; the board's guide and tool restate it (PROJECT.childRule).
  */
 const CHILD_RULE = `only for part of your own Project’s work, under your own Project; under root (${PROJECT_SESSION.defaultProjectId}) only if the owner asks for it in this chat`
 const PROJECT_PLACEMENT = `- Where work belongs is your judgement: a one-task chore stays a task here; a themed or long-running part may go to a child Project that exists and fits, else to a new one with a complete brief, its tasks included; only tasks you had before are moved there. Create a child Project ${CHILD_RULE}.`
