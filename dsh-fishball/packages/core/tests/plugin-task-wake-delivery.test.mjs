@@ -10,13 +10,16 @@
  * | closed, the record on the task's own lane | held there, since a refused close changes back; withdrawn once reopened |
  * | board paused, task stopped, port gone | waits, and is delivered once after that ends |
  * | core restarts, also with its admission not yet recorded | delivered once |
+ * | DSH killed between the hand-over and the reading, its own Session gained by the next start | delivered once, to that Session |
  * Level: end to end through core's composed main row (./task-wake/world.mjs): real main, Project and task Sessions, queue,
  * driver and logs, a scripted model, a stand-in board; the quiet window is 1 s. The call's contract: plugin-task-wake.test.mjs.
  */
 import assert from 'node:assert/strict'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { test } from 'node:test'
 import { WAKE_ORIGIN, isWorkItem } from 'fishball-shared/wake-source'
-import { createTask, ensureProject, postMain, readLog, textBlock, waitIdle } from './project/p4-world.mjs'
+import { P4, createTask, ensureProject, logDirOf, postMain, readLog, textBlock, waitIdle } from './project/p4-world.mjs'
 import { R, TW, bootTaskWake, grant, internalKey, json, oldForm, refused, sleep, taskWakeBoard, waitFor, withP4, withTaskWake } from './task-wake/world.mjs'
 
 /** Opens main, Project P and a Session for each of `own`, each idle after its first turn: {main, P, [taskId]: sessionId}. */
@@ -34,12 +37,16 @@ async function outcomeOf(w, id, key) {
   await waitFor(() => w.pending(id, key).length === 0 && w.entries(id, key).length === 1, { label: id + ' is finished' })
   return w.entries(id, key)[0].outcome
 }
+/** Harness: from now on nothing this core writes reaches the durable queue; answers the write it had. */
+function stopWrites(t, w) {
+  const write = w.queueGlobal.set.bind(w.queueGlobal)
+  t.mock.method(w.queueGlobal, 'set', async () => { throw new Error('fbtest: the process has stopped') })
+  return write
+}
 /** Harness: the durable queue as a stop of the process left it, with the `records` still waiting; this core writes no more. */
 async function stopWith(t, w, records) {
   const keys = new Set(records.map(({ key }) => key))
-  const write = w.queueGlobal.set.bind(w.queueGlobal)
-  t.mock.method(w.queueGlobal, 'set', async () => { throw new Error('fbtest: the process has stopped') })
-  await write({ ...w.state(), pending: records, terminal: w.state().terminal.filter(({ key }) => !keys.has(key)), settled: [], awaitingRequests: [] })
+  await stopWrites(t, w)({ ...w.state(), pending: records, terminal: w.state().terminal.filter(({ key }) => !keys.has(key)), settled: [], awaitingRequests: [] })
 }
 /** Finished without being delivered; whether core discards it or takes it back at admission (dismissed) is its own. */
 const withdrawn = async (w, id, key) => assert.notEqual(await outcomeOf(w, id, key), TW.outcome.admitted, id + ': withdrawn, not delivered')
@@ -462,6 +469,90 @@ test('D ST the process stops after the notice was admitted but before that was r
       await w.windowPassed(sessions.main)
       for (const id of ids) assert.deepEqual(await w.places(sessions, internalKey(id, 'k')), { [tasks[id]]: 1 }, id + ': read once in all')
       await Promise.all(ids.map((id) => waitFor(() => w.pending(id, 'k').length === 0, { label: id + ' is settled at last' })))
+    })
+  })
+})
+
+// ------------------------------------------------------- E: killed between the hand-over and the record of the reading
+
+/** The next turn of `agent` that takes a wake message stops in its preparation: `taken` resolves then, `release` lets it go on. */
+function holdWakeTurn(agent) {
+  const taken = Promise.withResolvers()
+  const go = Promise.withResolvers()
+  agent.ctx.on('agent/pre-step', async (payload, next) => {
+    if (payload.messages.some(({ source }) => source?.kind === 'fishball-wake')) {
+      taken.resolve()
+      payload.signal.addEventListener('abort', go.resolve, { once: true })
+      await go.promise
+    }
+    return next()
+  })
+  return { taken: taken.promise, release: go.resolve }
+}
+/** Harness: the Session log in `dir` as a kill left it: it ends where a turn took the message out of the inbox. */
+async function cutAtClaim(dir) {
+  const file = path.join(dir, (await readdir(dir)).find((name) => name.endsWith('.jsonl')))
+  const lines = (await readFile(file, 'utf8')).split('\n').filter(Boolean)
+  const claim = lines.map((line) => JSON.parse(line)).map((line) => line.event ?? line)
+    .findLastIndex(({ type, data }) => type === 'agent/inbox/spliced' && data.removedCount === 1)
+  assert.ok(claim >= 0, 'harness: the log holds the claim')
+  await writeFile(file, lines.slice(0, claim + 1).join('\n') + '\n')
+}
+/** Main is open and `lane`'s Session has run a turn, so whatever a restart left in their inboxes was dealt with. */
+async function lanesRan(w, sessions, lane) {
+  await postMain(w.raw)
+  if (lane === 'P') {
+    const key = 'fbtest-lane-control'
+    await w.raw.instance.boardQueue.enqueueForProject(TW.P, oldForm(key, { source: P4.board }))
+    await waitFor(async () => (await w.delivered(sessions.P, key)).length === 1, { label: 'the control fact reached the Project' })
+  }
+  await w.windowPassed(sessions.main)
+}
+
+const KILLED = [
+  { row: 'main\'s turn had taken it', lane: 'main', places: { t: 1 } },
+  { row: 'the Project\'s turn had taken it', lane: 'P', places: { t: 1 } },
+  { row: 'main had read it and only the record of that was lost', lane: 'main', read: true, places: { main: 1 } },
+  { row: 'main\'s turn had taken it, a close is in flight at the next start and is then refused', lane: 'main', closeEnds: { closing: false, open: true }, places: { t: 1 } },
+  { row: 'main\'s turn had taken it, a close is in flight at the next start and then completes', lane: 'main', closeEnds: { closing: false, open: false }, places: {} },
+]
+for (const { row, lane, read = false, closeEnds, places } of KILLED) test('E ST DSH is killed and the task has its own Session at the next start; ' + row + ': read in all ' + json(places), TW.options, async (t) => {
+  const projectId = lane === 'P' ? TW.P : TW.default
+  const board = taskWakeBoard()
+  const options = { board, quiet: TW.deliver, grants: [grant('t', projectId)] }
+  await withP4(t, async (api) => {
+    const { dir, ...sessions } = await bootTaskWake(api, options, async (w) => {
+      w.seed('t', { projectId })
+      const opened = await openSessions(w)
+      const turn = holdWakeTurn(await waitIdle(w.raw.ctx.agents.get(opened[lane])))
+      await w.wake('t', 'k')
+      await turn.taken
+      if (read) {
+        stopWrites(t, w)
+        turn.release()
+        await deliveredOnce(w, opened, 't', 'k', lane)
+      }
+      const { sessionId: own } = await createTask(w.raw, 't')
+      if (!read) stopWrites(t, w)
+      assert.equal(w.pending('t', 'k').length, 1, 'harness: the durable queue still holds it')
+      return { ...opened, t: own, dir: await logDirOf(w.raw, opened[lane]) }
+    })
+    if (!read) await cutAtClaim(dir)
+    if (closeEnds !== undefined) Object.assign(board.state.tasks.get('t'), { closing: true, open: false })
+    await bootTaskWake(api, options, async (w) => {
+      const settled = () => waitFor(() => w.pending('t', 'k').length === 0, { label: 'settled' })
+      if (closeEnds !== undefined) {
+        await lanesRan(w, sessions, lane)
+        assert.equal(w.pending('t', 'k').length, 1, 'not withdrawn while the close is in flight')
+        assert.deepEqual(await w.places(sessions, internalKey('t', 'k')), {}, 'read by nobody while the close is in flight')
+        w.patch('t', closeEnds)
+        w.boardChanged()
+      }
+      if (places.t === 1) await waitFor(async () => (await w.places(sessions, internalKey('t', 'k'))).t === 1, { label: 'its own Session read it' })
+      await lanesRan(w, sessions, lane)
+      if (closeEnds?.open !== false) await settled()
+      await sleep(P4.wait.quietMs)
+      assert.deepEqual(await w.places(sessions, internalKey('t', 'k')), places)
     })
   })
 })
