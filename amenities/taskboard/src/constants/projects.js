@@ -106,6 +106,8 @@ export const PROJECT = Object.freeze({
   }),
   /** The immutable first brief's stored shape and the ordinary text blocks handed to core's ensure. */
   brief: Object.freeze({
+    /** What a create or start whose session took the brief tells its caller, who else sends the same request again (2026-12-24). */
+    taken: 'The Project session has this brief and starts on it now. Do not send it the same request again.',
     fields: Object.freeze(['goal', 'criteria', 'background']),
     head: (projectId) => `Fishball project ${projectId}`,
     section: (heading, text) => `${heading}:\n${text}`,

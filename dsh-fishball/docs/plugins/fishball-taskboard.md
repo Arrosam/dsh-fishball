@@ -539,6 +539,9 @@ are owner routes). A Project session gets a refusal-only `taskboard_project` ent
   with the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create only when none
   fits or the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
   part of the owner's request and to children for its own work. This is wording only: the host refuses just a same-named sibling.
+- **One request once (owner, 2026-12-24).** The brief holds the whole request with its tasks, and the session starts on it at once; a create or
+  start whose session took the brief says so in `next`. Main messages the session only about something new, and a Project session does not
+  add a task its board already has, open or finished, unless clearly told to do it again. Before, every small task was made twice.
 - `start {id, icon?, goal?, criteria?, background?}` retries an existing non-Default Project's handoff
   under its stored reserved id and stored brief; for a legacy non-Default Project with no session group
   it is an explicit migration and requires all three brief fields (`invalid-input` naming the field),

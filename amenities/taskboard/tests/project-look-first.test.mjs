@@ -61,3 +61,29 @@ test('LOOK-FIRST-EP-04 brief: the owner\'s words follow, unchanged, a line sayin
     assert.ok(blocks.slice(0, at).some((block) => block.text.includes(BRIEF.goal)), 'after the goal')
   }
 })
+
+// Duplicate tasks (the owner, 2026-12-24): a new Project's session makes the tasks of its brief at once; main then sent it the
+// same request and it made them again. Both ends are told, and main once more in the create's own result.
+const SAME = /same request/
+test('LOOK-FIRST-EP-05 one request, main: guide, create tool and message tool say the brief holds the whole request with its tasks, that its session starts at once, and to send only something new', async (t) => {
+  const main = await (await world(t)).mainInfo()
+  const both = [['whole request', /whole request/], ['tasks included', /tasks included/], ['starts at once', /starts on it at once/], ['not again', SAME]]
+  says(bulletOf(guideText(main), 'As main you are'), [...both, ['only something new', /only something new/]])
+  says(main.tools.get(CREATE).description, both)
+  assert.match(main.tools.get(TB2A.tool.projectMessage).description, /for something its brief does not already ask/)
+})
+test('LOOK-FIRST-EP-06 one request, Project session: before a task it reads its board, uses one that covers the request, finished ones too, knows main may repeat its brief, and repeats work only when clearly told; the add tool says the first of it, task sessions on and off', async (t) => {
+  for (const taskSessions of [true, false]) {
+    const own = await (await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest own' })] }), config: { taskSessions } })).projectInfo(OWN)
+    says(bulletOf(guideText(own), 'Before you add a task'), [['reads first', /read your board/], ['finished too', /open or finished/], ['uses it', /use that one/], ['main repeats the brief', /what your brief already asked[^.]*same request/], ['clearly told', /only when you are clearly told to do it again/]])
+    assert.match(own.tools.get(TB2A.tool.add).description, /First check that no task there, open or finished, already covers the request/, 'taskSessions ' + taskSessions)
+  }
+})
+test('LOOK-FIRST-DT-01 the create result: once the session took the brief, `next` says it has it, starts now and needs no second message (a replay too); a start that failed says nothing of it', async (t) => {
+  const w = await world(t)
+  const create = (name, id) => w.callMain(CREATE, { action: 'create', name, ...BRIEF }, { callId: id, turn: 1 })
+  for (const label of ['created', 'replayed']) says((await create('fbtest next', 'call-next')).next ?? '', [[label + ': has it', /has this brief/], [label + ': now', /starts on it now/], [label + ': not again', SAME]])
+  w.planEnsure(() => ({ reject: 'project-session-unavailable' }))
+  const failed = await create('fbtest next failed', 'call-next-failed')
+  assert.deepEqual([failed.handoff.ok, Object.hasOwn(failed, 'next')], [false, false], json(failed))
+})

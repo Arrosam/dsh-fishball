@@ -371,3 +371,5 @@ These rows pin what each role sees and is told; whether a model obeys only a rea
 | LOOK-FIRST-EP-02 | project-look-first | EP | main's guide and create tool: look first under any parent and among archived ones, use what fits, an archived match goes to the owner, a separate one only when clearly wanted |
 | LOOK-FIRST-EP-03 | project-look-first | EP | a Project session: only its own part, the brief's owner words are background, children only for its own work after its subtree |
 | LOOK-FIRST-EP-04 | project-look-first | EP | the brief marks the owner's words as background already acted on, the words unchanged after it; no words, no line |
+| LOOK-FIRST-EP-05, EP-06 | project-look-first | EP | one request once: main puts all of it in the brief and sends only something new; a Project session reads its board first and repeats nothing, finished work too, unless clearly told |
+| LOOK-FIRST-DT-01 | project-look-first | DT | the create result's `next` once the session took the brief, also on a replay; none after a failed start |

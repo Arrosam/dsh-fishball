@@ -555,11 +555,14 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return { project }
   })
 
-  function project(args, options = {}) {
+  /** A manager tool's create or start answer: once the session has the brief, says so (`next`). */
+  const withNext = (answer) => (answer.handoff.ok ? { ...answer, next: PROJECT.brief.taken } : answer)
+
+  async function project(args, options = {}) {
     projectArgs(args)
     switch (args.action) {
-      case PROJECT.action.create: return createProjectWithBrief(args, options)
-      case PROJECT.action.start: return startProject(args, options)
+      case PROJECT.action.create: return withNext(await createProjectWithBrief(args, options))
+      case PROJECT.action.start: return withNext(await startProject(args, options))
       case PROJECT.action.rename: return projectWrite((doc) => {
         if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
         return renameProject(doc, args)
