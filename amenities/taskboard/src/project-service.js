@@ -663,6 +663,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       if (doc.deletion?.operation_id !== claim.operation_id) return {}
       return { doc: { ...doc, deletion: null }, operationId: claim.operation_id }
     }))
+    // What a Project's turn ended as meanwhile was kept for now (board-context.js turnEnds).
+    void scheduler.evaluate()
   }
 
   /**

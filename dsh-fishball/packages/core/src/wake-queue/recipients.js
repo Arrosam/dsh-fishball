@@ -416,10 +416,16 @@ export function createWakeRecipients({ driver, queue, port, activateMain, activa
      */
     async projectWaits(projectId) {
       const held = port()
-      if (waitingProjects.has(projectId) || typeof held?.projectWaiting !== 'function') return
+      if (typeof held?.projectWaiting !== 'function') return
       // Read as it is: one that was never started has no session record to check (null status).
       let status
-      try { status = held.projectHandoffState?.(projectId)?.status } catch { return }
+      try {
+        const record = held.projectHandoffState?.(projectId)
+        status = record?.status
+        // The board takes back a notice main had not read when the Project was archived, so it is told anew once the Project is back.
+        if (typeof record?.sessionId === 'string' && archived(record.sessionId) === true) { waitingProjects.delete(projectId); return }
+      } catch { return }
+      if (waitingProjects.has(projectId)) return
       if (projectId === DEFAULT_PROJECT || (status !== null && status !== PROJECT_SESSION.status.startFailed)) return
       waitingProjects.add(projectId)
       try { if ((await held.projectWaiting({ projectId }))?.ok !== true) waitingProjects.delete(projectId) } catch (error) {

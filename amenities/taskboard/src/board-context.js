@@ -906,7 +906,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         continue
       }
       // That Project cannot take it before it is started (project-start.js): not tried, so no retry delay holds it back once it runs.
-      if (effective.recipient === FACT_RECIPIENT.project && notStarted(doc, doc.projects.find(({ id }) => id === effective.projectId))) continue
+      if (effective.recipient === FACT_RECIPIENT.project && notStarted(doc.projects.find(({ id }) => id === effective.projectId))) continue
       busy.add(effective.noticeId)
       // Project facts are grouped per record stamp (projectId + taskId) so one stamped taskId is never applied to
       // another task's event on a shared Project turn end. Main/legacy grouping is unchanged.

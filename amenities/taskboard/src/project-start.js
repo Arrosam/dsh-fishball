@@ -28,8 +28,9 @@ export const needsStart = (doc, project) => project !== undefined && project.id 
   && (isLegacyProject(project) || project.projectSessionStatus === STATUS.startFailed)
   && !claimOf(doc)?.projects.has(project.id) && !projectSessionArchived(project)
 
-/** Whether `project`'s session cannot take anything yet: it needs a start, or its start has not settled. */
-export const notStarted = (doc, project) => needsStart(doc, project) || project?.projectSessionStatus === STATUS.starting
+/** Whether `project`'s session cannot take anything yet: it was never started, failed to start or is starting; archived or not. */
+export const notStarted = (project) => project !== undefined && project.id !== PROJECT.defaultId
+  && (isLegacyProject(project) || project.projectSessionStatus === STATUS.startFailed || project.projectSessionStatus === STATUS.starting)
 
 /** The notice as it is when read. */
 export const startText = (project) => (isLegacyProject(project) ? START.never(project) : START.failed(project, project.projectHandoff?.lastError ?? PROJECT.run.failedCode))
