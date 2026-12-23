@@ -7,9 +7,10 @@
  * fallback while running is undefined.
  *
  * Changed for the status lights (owner requirements, 2026-12-23; their own rows are sidebar-status-lights.test.mjs):
- * running now beats waiting; the red light is the session's own failed reply, no longer completionFailed; the compact
- * waiting word is gone (the time stays); the spinner's ink is the approved design's reply ink; a rail badge is the
- * icon's own light, else the highest below it. A folded row's trailing summary is unchanged.
+ * the red light is the session's own failed reply, no longer completionFailed; the compact waiting word is gone (the
+ * time stays); the spinner's ink is the approved design's reply ink; a rail badge is the icon's own light, else the
+ * highest below it. A folded row's trailing summary is unchanged, but for this: a running session that waits on DSH's
+ * own request is waiting, not replying (the owner, 2026-12-23), so it lights yellow and spins nowhere.
  *
  * Techniques:
  * - decision tables: a session's {running, pendingInteraction kind, completionUnread, completionFailed, list
@@ -64,11 +65,11 @@ const OWN_ROWS = Object.freeze([
   ['unread', STATUS.unread, false, S.done, true],
   ['failed', STATUS.failed, false, S.done, true],
   ['failedread', { failed: true }, false, null, false],
-  ['all', { running: true, pending: TREE.pending.question, unread: true, failed: true }, false, S.ongoing, true],
+  ['all', { running: true, pending: TREE.pending.question, unread: true, failed: true }, false, S.warning, true],
   ['waitunread', { pending: TREE.pending.question, unread: true }, false, S.warning, true],
   ['rununread', { running: true, unread: true }, false, S.ongoing, true],
 ])
-caseTest('STATE-DOT-DT-01', 'own signal', 'a row\u2019s own state: running -> ongoing over waiting (approval / plan-review / question) -> warning over unread -> done (changed for the status lights, 2026-12-23: running beats waiting, and completionFailed alone is an ordinary unread); idle, other pending kinds, a read failure -> nothing; running undefined falls back to the sessions list, an explicit false does not; the lane holds DSH StateDot with the same state; unread rows carry data-fishball-session-unread and a bold name; main has the same hooks', async (c) => {
+caseTest('STATE-DOT-DT-01', 'own signal', 'a row\u2019s own state: running -> ongoing over waiting (approval / plan-review / question) -> warning over unread -> done (changed for the status lights, 2026-12-23: completionFailed alone is an ordinary unread), a running session that waits on such a request -> warning, as it is not replying (the owner, 2026-12-23); idle, other pending kinds, a read failure -> nothing; running undefined falls back to the sessions list, an explicit false does not; the lane holds DSH StateDot with the same state; unread rows carry data-fishball-session-unread and a bold name; main has the same hooks', async (c) => {
   const ps = forest(OWN_ROWS.map(([k]) => node(k)))
   const status = { [TREE.main]: STATUS.unread }
   const running = {}
@@ -85,10 +86,10 @@ caseTest('STATE-DOT-DT-01', 'own signal', 'a row\u2019s own state: running -> on
   assert.equal(main.unread, true, 'main unread hook')
 })
 
-caseTest('STATE-DOT-ST-01', 'live', 'a row\u2019s signal follows the status table live: idle -> running (ongoing) -> running and waiting (still ongoing; changed for the status lights, 2026-12-23) -> waiting (warning) -> unread (done) -> read (nothing)', async (c) => {
+caseTest('STATE-DOT-ST-01', 'live', 'a row\u2019s signal follows the status table live: idle -> running (ongoing) -> running and waiting on DSH\u2019s own request (warning; the owner, 2026-12-23) -> waiting (warning) -> unread (done) -> read (nothing)', async (c) => {
   const p = await page(c, forest([node('a')]), { activity: { [sid('a')]: ago(OLD) } })
   if (!p) return
-  for (const [st, signal] of [[STATUS.idle, null], [STATUS.running, S.ongoing], [{ running: true, pending: TREE.pending.approval }, S.ongoing], [STATUS.waiting(), S.warning], [STATUS.unread, S.done], [null, null]]) {
+  for (const [st, signal] of [[STATUS.idle, null], [STATUS.running, S.ongoing], [{ running: true, pending: TREE.pending.approval }, S.warning], [STATUS.waiting(), S.warning], [STATUS.unread, S.done], [null, null]]) {
     await p.status({ [sid('a')]: st })
     const r = await p.row(pid('a'))
     assert.equal(r.signal, signal, show(st))
@@ -145,7 +146,7 @@ caseTest('STATE-SPIN-EP-01', 'spinner', 'the running StateDot in the lane is dra
 const HELD_ROWS = Object.freeze([
   Object.freeze({ key: 'hrun', tree: ['k1'], status: { k1: STATUS.running }, held: { running: true, count: null, state: null } }),
   Object.freeze({ key: 'hwait', tree: ['k1'], status: { k1: STATUS.waiting() }, held: { running: false, count: '1', state: S.warning } }),
-  Object.freeze({ key: 'hrunwait', tree: ['k1'], status: { k1: { running: true, pending: TREE.pending.question } }, held: { running: true, count: '1', state: S.warning } }),
+  Object.freeze({ key: 'hrunwait', tree: ['k1'], status: { k1: { running: true, pending: TREE.pending.question } }, held: { running: false, count: '1', state: S.warning } }),
   Object.freeze({ key: 'hdone', tree: ['k1', 'k2'], status: { k1: STATUS.unread, k2: STATUS.unread }, held: { running: false, count: '2', state: S.done } }),
   Object.freeze({ key: 'herr', tree: ['k1', 'k2'], status: { k1: STATUS.failed, k2: STATUS.unread }, held: { running: false, count: '2', state: S.error } }),
   Object.freeze({ key: 'hmix', tree: ['k1', 'k2', 'k3', 'k1g'], status: { k1: STATUS.running, k2: STATUS.waiting(TREE.pending.planReview), k3: STATUS.failed, k1g: STATUS.unread }, held: { running: true, count: '3', state: S.warning } }),
@@ -154,7 +155,7 @@ const HELD_ROWS = Object.freeze([
 ])
 /** The parent's children: k1 (with k1g below when listed), k2, k3. */
 const heldNode = (row) => node(row.key, {}, row.tree.filter((k) => !k.endsWith('g')).map((k) => node(row.key + k, {}, row.tree.includes(k + 'g') ? [node(row.key + k + 'g')] : [])))
-caseTest('HELD-DT-01', 'folded summary', 'a folded row shows, before its time, a spinner while a hidden descendant runs and a count of hidden waiting or unread sessions coloured by the most urgent (warning > error > done); nothing when no hidden session runs or asks; an expanded row shows none', async (c) => {
+caseTest('HELD-DT-01', 'folded summary', 'a folded row shows, before its time, a spinner while a hidden descendant runs (one that waits on DSH\u2019s own request does not, the owner, 2026-12-23) and a count of hidden waiting or unread sessions coloured by the most urgent (warning > error > done); nothing when no hidden session runs or asks; an expanded row shows none', async (c) => {
   const ps = forest(HELD_ROWS.map(heldNode))
   const status = {}
   const activity = {}

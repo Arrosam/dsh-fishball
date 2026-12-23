@@ -64,11 +64,17 @@ const cardsOf = (doc) => questionsOf(doc).map((found) => ({
   projectId: found.task.project_id,
 }))
 
+/**
+ * What the deck shows of a board: its cards, and the Project each task is in. Core places a task Session's own
+ * card by that Project too, and hears of a move only here.
+ */
+const deckView = (doc) => JSON.stringify([cardsOf(doc), doc.tasks.map(({ id, project_id }) => [id, project_id])])
+
 function feedbackProvider(store, now) {
   return {
     list: () => [],
     onChange: (fn) => store.onChange((after, before) => {
-      if (after.tasks !== before.tasks && JSON.stringify(cardsOf(after)) !== JSON.stringify(cardsOf(before))) fn()
+      if (after.tasks !== before.tasks && deckView(after) !== deckView(before)) fn()
     }),
     questions: {
       list: () => cardsOf(store.read()),

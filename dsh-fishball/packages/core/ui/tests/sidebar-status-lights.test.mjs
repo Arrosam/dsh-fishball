@@ -479,7 +479,7 @@ caseTest('SSL-ROUTE-DT-02', 'together', 'all those cards in one frame light the 
   assert.deepEqual(await lit(p), [])
 })
 
-caseTest('SSL-ROUTE-ST-01', 'moves', 'the light follows at once: a task moved to another Project, to the default Project and back; its Project archived (main), its parent archived (main), both restored, its Project\u2019s session replaced; an own card stays with its session until that is no longer the Project\u2019s', async (c) => {
+caseTest('SSL-ROUTE-ST-01', 'moves', 'the light follows at once: a task moved to another Project, to the default Project and back; its Project archived (main), its parent archived (main), both restored, its Project\u2019s session replaced; an own card stays with its session until that is no longer the Project\u2019s. The page only, over frames given here: that core resends the cards on a move is fishball-core\u2019s PS1-W10-LIVE-MOVE-01', async (c) => {
   const p = await routePage(c)
   if (!p) return
   const boardWith = (key, fields) => ROUTE_TREE.map((r) => (r.id === pid(key) ? { ...r, ...fields } : r))

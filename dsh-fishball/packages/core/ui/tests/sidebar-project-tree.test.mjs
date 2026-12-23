@@ -21,7 +21,7 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
 import { SEED } from './project-icon/constants.mjs'
-import { STATUS, TREE, ago, chain, channels, defaultProject, forest, node, pid, sid, treePage } from './support/tree-page.mjs'
+import { STATUS, TREE, ago, chain, channels, defaultProject, forest, node, pid, rowLabel, sid, treePage } from './support/tree-page.mjs'
 
 after(stopFrameEnvironment)
 
@@ -48,7 +48,7 @@ const keys = (...names) => names.map(pid)
 async function noErrors(p) { assert.deepEqual(await p.errors(), [], 'page errors') }
 
 // ------------------------------------------------------------------------------------------------ 1. structure
-caseTest('TREE-STRUCT-EP-01', 'levels', 'rows nest by parent_project_id in place at every depth: preorder rows with aria-level (1 = first level) and data-fishball-session-level (0-based); Home roots and p_default children are both first level; p_default has no row; main is a button (data-fishball-nav=fishball) before and outside ul[role=tree]; project rows are li[role=treeitem] inside it; name is the bare name, the accessible name the full project_path (changed for the status lights, 2026-12-23: aria-label, no title)', async (c) => {
+caseTest('TREE-STRUCT-EP-01', 'levels', 'rows nest by parent_project_id in place at every depth: preorder rows with aria-level (1 = first level) and data-fishball-session-level (0-based); Home roots and p_default children are both first level; p_default has no row; main is a button (data-fishball-nav=fishball) before and outside ul[role=tree]; project rows are li[role=treeitem] inside it; name is the bare name, the accessible name the full project_path and the time shown (changed for the status lights, 2026-12-23: aria-label, no title; the time by the code review)', async (c) => {
   const ps = [defaultProject(), ...forest([
     node('a', { name: 'Alpha' }, [node('a1', { name: 'Alpha one' }, [node('a11', { name: 'Alpha deep' })]), node('a2', { name: 'Alpha two' })]),
     node('h', { name: 'Home child' }),
@@ -74,7 +74,7 @@ caseTest('TREE-STRUCT-EP-01', 'levels', 'rows nest by parent_project_id in place
     assert.equal(r.level, String(levels[k]), k + ' aria-level')
     assert.equal(r.depth, String(levels[k] - 1), k + ' data-fishball-session-level')
     assert.equal(r.name, record.name, k + ' shows the bare name')
-    assert.equal(r.label, record.project_path, k + ' aria-label is the full path')
+    assert.equal(r.label, rowLabel(record.project_path, { time: r.time?.text }), k + ' aria-label is the full path and the time')
     assert.equal(r.title, null, k + ' carries no title')
     assert.equal(r.kind, K.project, k + ' kind')
     assert.equal(r.session, record.projectSessionId, k + ' session')
@@ -176,7 +176,7 @@ caseTest('TREE-NAME-BVA-01', 'long name, 9 levels', 'a 120-character name is the
   const rows = await visible(p)
   const long = rows[pid('long')]
   assert.equal(long.name, LONG_NAME, 'the full name is kept')
-  assert.equal(long.label, LONG_NAME, 'the full name is the accessible name (changed for the status lights, 2026-12-23: no title)')
+  assert.equal(long.label, rowLabel(LONG_NAME, { time: long.time?.text }), 'the full name is in the accessible name (changed for the status lights, 2026-12-23: no title)')
   assert.ok(!long.name.includes('…'), 'no ellipsis character')
   assert.ok(long.nameCut.scroll > long.nameCut.client && long.nameCut.overflow !== 'visible', 'the name is clipped by CSS: ' + show(long.nameCut))
   for (let level = 1; level <= 9; level += 1) {
