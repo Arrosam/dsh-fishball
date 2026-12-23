@@ -62,9 +62,10 @@ export async function until(check, label, timeoutMs = 4000) {
 /**
  * One booted board. taskSessions is the row's setting (off here: the default, on since the owner's 2026-12-22 decision, is
  * ps1-worker-default-on's), config the whole row config when a case gives one; member(instance) may drop or
- * replace members before the instance is published; workers are the sessions its DSH has from the start ([id, state]).
+ * replace members before the instance is published; workers are the sessions its DSH has from the start ([id, state]);
+ * disk: a stored board (../script-watch/world.mjs) to start from instead of doc.
  */
-export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance, workers = [] } = {}) {
+export async function world(t, { doc = fixture(), taskSessions = false, config = { taskSessions }, member = (instance) => instance, workers = [], disk } = {}) {
   const io = { task: [], project: [], waiting: new Map(), taskEnds: new Set(), projectEnds: new Set(), mainEnds: new Set(), targetListeners: new Set(), workers: new Map(workers), connected: true, stopPlan: new Map(), order: [], stopActivity: [], epoch: TARGET.endpointEpoch, seq: 100, turns: new Map() }
   const subscribe = (set) => (fn) => { set.add(fn); return () => set.delete(fn) }
   const summary = ([sessionId, state]) => ({ sessionId, title: 'fbtest worker', workspaceId: null, running: state === 'running', runningSubagents: 0, pendingInteraction: state === 'waiting' })
@@ -151,7 +152,7 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
       }),
     })
   }
-  const base = await indexWorld(t, { doc, config, extend })
+  const base = await indexWorld(t, { doc, config, extend, disk })
   const infos = new Map()
   const infoOf = async (manager) => {
     if (manager === P.default) return base.mainInfo()
