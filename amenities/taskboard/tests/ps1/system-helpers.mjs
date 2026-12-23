@@ -23,6 +23,13 @@ export async function createSettledProject(tb, name, parent) {
   await setPs1(tb, { ensure: [{ admitted: true, briefAdmitted: true }] })
   return tb.createProject(name, parent)
 }
+/** Puts these Projects past their first turn: one archived before that is a failed start afterwards (ps1-worker-archived-first-turn). */
+export async function firstTurnsDone(tb, projects) {
+  const ids = projects.map((project) => project.id)
+  await tb.quiet() // no write of the board may be under way: the seed goes past its queue
+  await tb.call('boardFirstTurnsDone', { ids })
+  assert.ok((await storedProjects(tb)).every((project) => !ids.includes(project.id) || project.firstTurn === undefined), 'precondition: past their first turn')
+}
 /** The handoff states in which a Project session is bound: a failed start in one of them still has its session. */
 export const BOUND_STATES = Object.freeze([PROJECT.handoff.bound, PROJECT.handoff.queued, PROJECT.handoff.admitted])
 /** A stored root Project whose start is recorded failed at the handoff `state` (never retried by itself). */
