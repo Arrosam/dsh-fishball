@@ -120,6 +120,7 @@ async function bootBoard({ sessionId, frame }, board) {
     /** The place on screen, as its section is named, and whether a dialog is open there. */
     place: () => document.querySelector('#board section[aria-label]')?.getAttribute('aria-label') ?? null,
     dialogOpen: () => document.querySelector('dialog')?.matches(':modal') === true,
+    dialogTitles: () => [...document.querySelectorAll('dialog[open] h3')].map((node) => node.textContent),
     /** The centre of the first drawn `selector`, scrolled into view. */
     centre(selector) { const el = [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] },
   }

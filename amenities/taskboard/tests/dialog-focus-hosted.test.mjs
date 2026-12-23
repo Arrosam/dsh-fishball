@@ -173,48 +173,68 @@ for (const [label, frame, focus, there, take] of GOING) {
 }
 
 // ================================================================ a dialog that an answer opens (Delete project's preview)
-/** The boards a Project is deleted on: [label, the session, the presses that ask for its preview, the Project, the control that has the focus after Escape]. */
+/** The boards a Project is deleted on: [label, the session, the way to its page, the press that asks for its preview, the Project, the control that has the focus after Escape]. */
 const ASKED = Object.freeze([
-  ['a Project from its menu', release.projectSessionId, async (b) => { await b.click(action(ACTION.more)); await b.click(action(ACTION.deleteProject)) }, release, ACTION.more],
-  ['an archived Project', FIXTURE.manager, async (b) => { await toShelf(b); await b.click(action(ACTION.deleteProject)) }, shelf, ACTION.deleteProject],
+  ['a Project from its menu', release.projectSessionId, async () => {}, async (b) => { await b.click(action(ACTION.more)); await b.click(action(ACTION.deleteProject)) }, release, ACTION.more],
+  ['an archived Project', FIXTURE.manager, toShelf, (b) => b.click(action(ACTION.deleteProject)), shelf, ACTION.deleteProject],
 ])
 const BACK = Object.freeze([['a click', (b) => b.goCompose()], ['Tab', (b) => b.tab()]])
-for (const [label, sessionId, ask, project, trigger] of ASKED) {
-  const asked = async (c) => {
-    const b = await board(c, sessionId)
-    await ask(b)
-    assert.equal(await b.ask('waiting', ROUTE.project), 1, 'precondition: the preview is asked for')
-    return b
-  }
+const asked = async (c, sessionId, arrive, ask) => {
+  const b = await board(c, sessionId)
+  await arrive(b)
+  await ask(b)
+  assert.equal(await b.ask('waiting', ROUTE.project), 1, 'precondition: the preview is asked for')
+  return b
+}
+for (const [label, sessionId, arrive, ask, project, trigger] of ASKED) {
   for (const [way, back] of BACK) {
-    caseTest('DFH-ST-05', label + ', back with ' + way, 'Delete of ' + label + ' pressed, then the owner types in the main DSH before the preview arrives → the outer box keeps the focus and every key and no dialog opens; back with ' + way + ' the dialog is open with the focus on Cancel; Escape returns the focus', async (c) => {
+    caseTest('DFH-ST-05', label + ', back with ' + way, 'Delete of ' + label + ' pressed, then the owner types in the main DSH before the preview arrives → the outer box keeps the focus and every key and the confirmation is dropped, also back with ' + way + '; Delete pressed again opens it with the focus on Cancel; Escape returns the focus', async (c) => {
       if (noBrowser(c)) return
-      const b = await asked(c)
+      const b = await asked(c, sessionId, arrive, ask)
       await b.goOut()
       await b.type('a')
       await b.ask('answer', ROUTE.project, previewOf(project))
       await b.type('b')
       assert.deepEqual({ open: await b.ask('dialogOpen'), takenAway: await b.ask('takenAway'), outer: await b.outer() }, { open: false, takenAway: [], outer: { text: 'ab', focused: true } })
       await back(b)
+      assert.equal(await b.ask('dialogOpen'), false, 'back')
+      await ask(b)
+      await b.ask('answer', ROUTE.project, previewOf(project))
       assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: true, focus: ACTION.cancel })
       await b.escape()
       assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: false, focus: trigger })
     })
   }
-  for (const outside of [false, true]) {
-    caseTest('DFH-ST-06', label + ', another tab of the column' + (outside ? ', owner in the main DSH' : ''), 'Delete of ' + label + ' pressed' + (outside ? ', the preview waiting for the owner, who is in the main DSH' : '') + '; the column shows another tab → no dialog opens, the page still takes clicks and keys, and showing the board again opens nothing', async (c) => {
-      if (noBrowser(c)) return
-      const b = await asked(c)
-      if (outside) { await b.goOut(); await b.ask('answer', ROUTE.project, previewOf(project)) }
-      await b.ask('display', false)
-      if (!outside) await b.ask('answer', ROUTE.project, previewOf(project))
-      await b.goCompose()
-      await b.type('a')
-      assert.deepEqual({ open: await b.ask('dialogOpen'), composer: await b.composer() }, { open: false, composer: { text: 'a', focused: true } })
-      await b.ask('display', true)
-      assert.equal(await b.ask('dialogOpen'), false)
-    })
-  }
+  caseTest('DFH-ST-06', label + ', another tab of the column', 'Delete of ' + label + ' pressed; the column shows another tab → no dialog opens, the page still takes clicks and keys, and showing the board again opens nothing', async (c) => {
+    if (noBrowser(c)) return
+    const b = await asked(c, sessionId, arrive, ask)
+    await b.ask('display', false)
+    await b.ask('answer', ROUTE.project, previewOf(project))
+    await b.goCompose()
+    await b.type('a')
+    assert.deepEqual({ open: await b.ask('dialogOpen'), composer: await b.composer() }, { open: false, composer: { text: 'a', focused: true } })
+    await b.ask('display', true)
+    assert.equal(await b.ask('dialogOpen'), false)
+  })
+}
+/** The click that brings the owner back does something else: [label, what is clicked, the title of the dialog open then]. */
+for (const [label, target, dialog] of [
+  ['another Project', opens(V3.hook.project, docs.id), null],
+  ['Procedures', action(ACTION.procedures), null],
+  ['Archive', action(ACTION.archive), 'Archive'],
+]) {
+  caseTest('DFH-ST-09', label, 'Delete of a Project pressed, its preview arrives while the owner is in the main DSH; the click that brings them back is on ' + label + ' → no Delete confirmation, there or later', async (c) => {
+    if (noBrowser(c)) return
+    const [, sessionId, arrive, ask, project] = ASKED[0]
+    const b = await asked(c, sessionId, arrive, ask)
+    await b.goOut()
+    await b.ask('answer', ROUTE.project, previewOf(project))
+    await b.click(target)
+    const titles = await b.ask('dialogTitles')
+    assert.equal(titles.length, dialog ? 1 : 0, JSON.stringify(titles))
+    if (dialog) { assert.ok(titles[0].startsWith(dialog), titles[0]); await b.escape() } else await b.click(action('back'))
+    assert.deepEqual(await b.ask('dialogTitles'), [], 'back on the page')
+  })
 }
 
 // ================================================================ a dialog closed by a refusal, or after its button went
@@ -240,5 +260,35 @@ for (const [way, leave] of [WAYS.cancel, WAYS.escape]) {
     await b.ask('deliver', frameOf(2, PROJECTS.map((p) => (p === release ? { ...p, archived: true } : p))))
     await leave(b)
     assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: false, focus: heading(release.name) })
+  })
+}
+
+// ================================================================ a dialog closed while its write runs, or behind a hidden board
+for (const [label, sessionId, open, confirm, title] of [
+  ['Archive', release.projectSessionId, openArchive, ACTION.confirmArchive, release.name],
+  ['Delete of a procedure', FIXTURE.manager, openProcedureDelete, ACTION.confirmDeleteProcedure, null],
+]) {
+  caseTest('DFH-ST-10', label, label + ' confirmed, then Cancel while it runs: the button that opened the dialog is disabled → the focus is on the heading, not on nothing', async (c) => {
+    if (noBrowser(c)) return
+    const b = await board(c, sessionId)
+    await open(b)
+    await b.click(action(confirm))
+    await b.click('dialog ' + action(ACTION.cancel))
+    const focus = await b.ask('focusName')
+    assert.equal(await b.ask('dialogOpen'), false)
+    if (title) assert.equal(focus, heading(title))
+    else assert.match(focus, /^h2 /)
+  })
+  caseTest('DFH-ST-11', label, 'the ' + label + ' dialog is open and the board goes out of sight (the column collapsed by its shortcut) → the dialog closes, the page takes clicks and keys at once, and showing the board again opens nothing', async (c) => {
+    if (noBrowser(c)) return
+    const b = await board(c, sessionId)
+    await open(b)
+    await b.ask('display', false)
+    assert.equal(await b.ask('dialogOpen'), false)
+    await b.goCompose()
+    await b.type('a')
+    assert.deepEqual(await b.composer(), { text: 'a', focused: true })
+    await b.ask('display', true)
+    assert.equal(await b.ask('dialogOpen'), false)
   })
 }
