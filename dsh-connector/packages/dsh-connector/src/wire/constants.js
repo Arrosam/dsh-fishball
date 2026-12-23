@@ -37,6 +37,8 @@ export const TURN_END_REASON = Object.freeze({
   completedKinds: Object.freeze(['completed', 'max-tokens']),
   aborted: 'aborted',
   error: 'error',
+  /** How DSH closes, when the session is next opened, a turn that has no end in its log. */
+  interrupted: 'interrupted',
 })
 
 /** `stop.message` of a turn-finished `stopped` (English; data for the agent, never shown as UI). */
