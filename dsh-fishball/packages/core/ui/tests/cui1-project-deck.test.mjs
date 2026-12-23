@@ -16,7 +16,7 @@
  * - contributed rows (answerable:false, kind review) filtered to the viewer's Project subtree and drawn by the row slot;
  * - the Project chip on Project-issued cards (hook data-fishball-deck-project, value projectId; PS1-WORKER, owner
  *   2026-12-20: it shows the Project's name, never its id, so these nameless frame entries read the generic en/zh word),
- *   the task chip kept on task cards, and neither on main cards;
+ *   a task card has its Project's chip and a task chip that reads only "Task" (RV6-F4), and main cards neither;
  * - per-viewing-session draft bindings in localStorage (fishball-asks:drafts.<viewing session>), composer isolation and
  *   restoration, and no binding for a task viewing session;
  * - per-viewing-session pending answer: a held answer in a Project conversation does not block main's own answer, each
@@ -250,7 +250,7 @@ const frontHooks = (d, attr) => d.run('(() => { const f = document.querySelector
 /** PS1-WORKER (owner, 2026-12-20): a chip names its Project, never its id; these frame entries carry no name. */
 const GENERIC = Object.freeze({ en: 'Project', zh: '项目' })
 const noId = (hooks) => hooks.every((h) => !h.text.includes(P.root))
-deckCase('CUI1-DECK-CHIP-DT-01', 'project / task / main × en / zh', 'CUI1 + PS1-WORKER: main, Project-issued and task cards in one deck → the Project-issued card shows the project chip [' + PROJECT_HOOK + '="p_root"]; its frame entry has no name, so it reads the generic "Project" in en and "项目" in zh after a live language switch, never the id p_root (no task chip); the task card keeps its task chip [' + TASK_HOOK + '="' + TASK.grand + '"] and shows no project chip; the main card shows neither chip', async (t) => {
+deckCase('CUI1-DECK-CHIP-DT-01', 'project / task / main × en / zh', 'CUI1 + PS1-WORKER: main, Project-issued and task cards in one deck → the Project-issued card shows the project chip [' + PROJECT_HOOK + '="p_root"]; its frame entry has no name, so it reads the generic "Project" in en and "项目" in zh after a live language switch, never the id p_root (no task chip); the task card has a task chip [' + TASK_HOOK + '="' + TASK.grand + '"] reading "Task" and its Project\'s chip (RV6-F4); the main card shows neither chip', async (t) => {
   const d = await pageWith(t, frameOf([CARDS.main, CARDS.root, CARDS.grandTask], { deckId: ROUND.main }), { session: MANAGER })
   await d.openDeck()
   assert.equal((await d.state()).deck?.front?.key, entryKey(CARDS.main), 'precondition: main card in front')
@@ -267,8 +267,11 @@ deckCase('CUI1-DECK-CHIP-DT-01', 'project / task / main × en / zh', 'CUI1 + PS1
   const task = await frontHooks(d, TASK_HOOK)
   assert.ok(task.length > 0, 'task card: keeps a task chip')
   assert.deepEqual([...new Set(task.map((h) => h.value))], [TASK.grand], 'task chip value is the card\'s taskId')
-  assert.ok(task.some((h) => h.shown && h.text.includes(TASK.grand)), 'task chip text: ' + show(task))
-  assert.deepEqual(await frontHooks(d, PROJECT_HOOK), [], 'task card: no project chip')
+  assert.ok(task.some((h) => h.shown && h.text === 'Task'), 'task chip text (RV6-F4): ' + show(task))
+  assert.equal(task.some((h) => h.text.includes(TASK.grand)), false, 'never the task id: ' + show(task))
+  const its = await frontHooks(d, PROJECT_HOOK)
+  assert.deepEqual([...new Set(its.map((h) => h.value))], [P.grand], 'task card: its Project\'s chip')
+  assert.ok(its.some((h) => h.shown && h.text === GENERIC.en), 'its Project has no name in the frame: ' + show(its))
   await switchTo(d, entryKey(CARDS.root))
   await d.setLang('zh')
   const zh = await untilValue(() => frontHooks(d, PROJECT_HOOK), (hooks) => hooks.some((h) => h.text === GENERIC.zh))

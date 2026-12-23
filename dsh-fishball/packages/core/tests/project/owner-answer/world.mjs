@@ -37,6 +37,16 @@ export function ops(input) {
       }
     },
     oaFailProjects({ code }) { projectFailure = code; return true },
+    /** The owner's own words in a session, as DSH's page sends them: DSH opens a session that is not live. `hold`: its next request waits. */
+    async oaOwnerSays({ sessionId, text, hold = false }) {
+      if (hold) (model.holdNth ??= new Map()).set(sessionId, { at: 1, seen: 0 })
+      await ctx.sessionController.prompt({ sessionId, requestId: crypto.randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
+      return true
+    },
+    oaModel({ sessionId }) { return JSON.parse(JSON.stringify(ctx.agents.get(sessionId).model.current())) },
+    oaSelectModel({ sessionId, ...selection }) { ctx.agents.get(sessionId).model.select(selection); return true },
+    /** The queue keys of the board facts a session took in, one per telling. */
+    async oaTaken({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === 'user/message').flatMap((e) => decodeWakeSource(e.data).map((item) => item.key)) },
     oaHeld: ({ sessionId }) => typeof model.holds?.get(sessionId) === 'function',
     oaRelease({ sessionId }) { const resolve = model.holds?.get(sessionId); model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
   }

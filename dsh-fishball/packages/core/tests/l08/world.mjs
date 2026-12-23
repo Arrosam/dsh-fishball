@@ -320,6 +320,14 @@ export function ops(input) {
         text: textOf(event.data?.content),
       }))
     },
+    /** The owner's words through DSH's own page channel: DSH opens a session that is not live. */
+    async l08OwnerSays({ sessionId, text }) { await ctx.sessionController.prompt({ sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal); return true },
+    /** A live session of DSH under `sessionId` that is no task's (another folder, no brief), which the board's card names as its own. */
+    async l08ForeignLive({ taskId, sessionId }) {
+      const { agent } = await ctx.agents.create({ sessionId, meta: { cwd: home() } })
+      state.rows.set(taskId, { taskSessionId: sessionId, generation: L08_CORE.generation.first, open: false, closing: false })
+      return agent.id
+    },
     l08HoldNextModel({ sessionId, at = 1 } = {}) {
       (model.holdNth ??= new Map()).set(sessionId, { at, seen: 0 })
       return true

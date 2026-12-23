@@ -34,8 +34,10 @@ export const DSH = Object.freeze({
     blocked: () => ({ kind: 'blocked' }),
     interrupted: () => ({ kind: 'interrupted' }),
   }),
-  cause: Object.freeze({ user: () => ({ kind: 'user' }), parent: () => ({ kind: 'parent' }), hook: (reason) => ({ kind: 'hook', reason }) }),
+  cause: Object.freeze({ user: () => ({ kind: 'user' }), parent: () => ({ kind: 'parent' }), disposed: () => ({ kind: 'disposed' }), hook: (reason) => ({ kind: 'hook', reason }) }),
   kinds: Object.freeze({ error: 'error', aborted: 'aborted', blocked: 'blocked', interrupted: 'interrupted' }),
+  /** What the manager reads of a turn DSH itself cut (the live run of c2168c123, F2). */
+  cut: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish',
   causeWords: Object.freeze({ user: 'user', hook: 'hook' }),
   /** A subagent session's header (origin 'subagent' + parentSession). */
   subagentHeader: (parent) => ({ origin: 'subagent', parentSession: parent }),

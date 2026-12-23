@@ -506,3 +506,105 @@ test('C-R1-BVA at most STARTS.kept unmatched starts, the oldest dropped first, s
   assert.equal(live.rows.has('s0'), false, 'live: the oldest is dropped once more start')
   assert.equal(running.lostTask(source, 'worker-live', 'live b', () => false)?.task?.taskId, 'live-b', 'the newest is kept')
 })
+
+// ------------------------------------------------------------------------------------------- RV6 (the review of c2168c123)
+
+test('RV6-S3-ST a lost start\'s session, claimed for the Project, then handed over to Fishball, then its DSH removed and added again: still main\'s, who answers and messages it, also after a restart', OPTIONS, async () => {
+  const target = await w.target('s3')
+  const { worker, title } = await lostStart(await w.led('s3'), target)
+  await lands(target, offer(target, worker, title), w.on.P, 'claimed')
+  await lands(target, handoverEvent(target.fake, worker), w.on.main, 'handed over')
+  const again = await w.readd(target.fake, target.view)
+  await mainAnswers(again, worker, title, 'added again')
+  await sentByMain(again, RAW.sessionMessage, argsFor(RAW.sessionMessage, worker), 'added again')
+  await w.restart()
+  await reconnected(again)
+  await mainAnswers(again, worker, title, 'after the restart')
+})
+
+/** Sessions of `target` nobody knew are main's: one with `title`, one with another, and one that raised nothing yet. */
+async function strangersAreMains(target, title, where) {
+  await mainAnswers(target, stranger(target, title), title, where + ', that title')
+  await mainAnswers(target, stranger(target, 'fbtest unrelated'), 'fbtest unrelated', where + ', another title')
+  await sentByMain(target, RAW.sessionMessage, argsFor(RAW.sessionMessage, stranger(target, title)), where + ', silent, that title')
+}
+
+test('RV6-S7-ST a DSH with a lost start is removed: another DSH, listed since before that start, gets none of it (main\'s sessions there, of that title too, are answered and messaged), also after a restart; the removed one added again after it: the worker is the Project\'s, also after one more restart', OPTIONS, async () => {
+  const other = await w.target('s7known')
+  const gone = await w.target('s7gone')
+  const spoken = await lostStart(await w.led('s7a'), gone)
+  const silent = await lostStart(await w.led('s7b'), gone)
+  await w.remove(gone.view)
+  await strangersAreMains(other, spoken.title, 'removed')
+  await w.restart()
+  await reconnected(other)
+  await strangersAreMains(other, spoken.title, 'after the restart')
+  const again = await w.readd(gone.fake, gone.view, { removed: true })
+  await lands(again, offer(again, spoken.worker, spoken.title), w.on.P, 'added again')
+  await strangersAreMains(other, silent.title, 'the other one, now that it is back')
+  await w.restart()
+  await reconnected(again)
+  await lands(again, offer(again, silent.worker, silent.title), w.on.P, 'added again, after a restart')
+})
+
+test('RV6-S7-EP a listed DSH whose record tells no time of adding (an older version\'s) is not taken for the removed one: the session with the lost start\'s title is main\'s', OPTIONS, async () => {
+  const gone = await w.target('s7old')
+  const { title } = await lostStart(await w.led('s7old'), gone)
+  const again = await w.readd(gone.fake, gone.view)
+  let stripped = 0
+  const strip = (value) => {
+    if (value === null || typeof value !== 'object') return
+    if (value.targetId === again.view.targetId && Object.hasOwn(value, 'addedAt')) { delete value.addedAt; stripped += 1 }
+    for (const [key, item] of Object.entries(value)) {
+      if (key === again.view.targetId && item !== null && typeof item === 'object' && Object.hasOwn(item, 'addedAt')) { delete item.addedAt; stripped += 1 }
+      strip(item)
+    }
+  }
+  const { home } = w.h
+  await w.restart(() => {
+    for (const entry of fs.readdirSync(home, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      const file = path.join(entry.parentPath, entry.name)
+      const text = fs.readFileSync(file, 'utf8')
+      if (!text.includes('addedAt') || !text.includes(again.view.targetId)) continue
+      const stored = JSON.parse(text)
+      const before = stripped
+      strip(stored)
+      if (stripped > before) fs.writeFileSync(file, JSON.stringify(stored))
+    }
+  })
+  assert.ok(stripped > 0, 'its stored record tells when it was added (addedAt)')
+  await reconnected(again)
+  await mainAnswers(again, stranger(again, title), title, 'no time of adding')
+})
+
+test('RV6-MUT-C08 a worker that spoke before its DSH was removed and added again, then a restart: still the Project\'s, main refused', OPTIONS, async () => {
+  const target = await w.target('c08')
+  const { worker, title } = await lostStart(await w.led('c08'), target)
+  await lands(target, offer(target, worker, title), w.on.P, 'spoke')
+  const again = await w.readd(target.fake, target.view)
+  await w.restart()
+  await reconnected(again)
+  const request = requestId('c08')
+  await lands(again, offer(again, worker, title, request), w.on.P, 'after the restart')
+  await refusedToMain(again, worker, request, 'after the restart')
+})
+
+test('RV6-MUT-C05 a started worker whose attach the board refused, silent until its DSH was removed and added again: its first event is the Project\'s, and so is one after a restart; main refused', OPTIONS, async () => {
+  const target = await w.target('c05')
+  const task = await w.led('c05')
+  const title = marker('undone')
+  const name = nameOf(target.view, RAW.sessionStart)
+  await waitTools(w.h, task.sessionId, [name], 'the start tool')
+  await w.h.call('ps1wScript', { attach: [{ ok: false, code: 'TASK_STOPPED', field: 'taskId' }] })
+  const out = await w.h.call('call', { sessionId: task.sessionId, name, via: 'definition', args: { folder: '/tmp/fbtest-lost', title, message: 'fbtest-lost', attachments: [], taskId: task.taskId } })
+  assert.notEqual(out.value?.ok, true, 'harness: refused: ' + json(out))
+  const worker = target.fake.box.lastStarted
+  const again = await w.readd(target.fake, target.view)
+  const request = requestId('c05')
+  await lands(again, offer(again, worker, title, request), w.on.P, 'its first event')
+  await refusedToMain(again, worker, request, 'its first event')
+  await w.restart()
+  await reconnected(again)
+  await lands(again, report(again, worker), w.on.P, 'after a restart')
+})

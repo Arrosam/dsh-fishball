@@ -235,7 +235,7 @@ for (const [row, session, draws] of ACCESS) {
 }
 
 // ============================================================================ R2 task identification
-deckCase('C03-R2-TASK-DT-01', 'main, task A, task B', 'R2: the front of task A\'s question carries an element [' + TASK_HOOK + '="' + TASK.a + '"] whose text contains ' + TASK.a + ' (likewise B with ' + TASK.b + '); main\'s card in front has no such element', async (t) => {
+deckCase('C03-R2-TASK-DT-01', 'main, task A, task B', 'R2: the front of task A\'s question carries an element [' + TASK_HOOK + '="' + TASK.a + '"] that reads "Task" (likewise B with ' + TASK.b + '); main\'s card in front has no such element', async (t) => {
   const A = cardOf(WHO.a, 1, [freeQ(Q, 'FBTEST-C03 which task A?')])
   const M = cardOf(WHO.main, 2, [freeQ(Q, 'FBTEST-C03 which task main?')])
   const B = cardOf(WHO.b, 3, [freeQ(Q, 'FBTEST-C03 which task B?')])
@@ -246,7 +246,7 @@ deckCase('C03-R2-TASK-DT-01', 'main, task A, task B', 'R2: the front of task A\'
     if (task === null) { assert.deepEqual(hooks, [], 'main\'s card: no task element'); continue }
     assert.ok(hooks.length > 0, task + ': a task element on the front card')
     assert.deepEqual([...new Set(hooks.map((h) => h.value))], [task], task + ': its value is the card\'s taskId: ' + show(hooks))
-    assert.ok(hooks.some((h) => h.shown && h.text.includes(task)), task + ': its text shows the taskId: ' + show(hooks))
+    assert.ok(hooks.some((h) => h.shown && h.text === 'Task'), task + ': it reads "Task", never the id (RV6-F4): ' + show(hooks))
   }
 })
 

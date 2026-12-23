@@ -99,7 +99,6 @@ function projectCard(key, sessionId = ENTRY[key].projectSessionId ?? S.orphan) {
 }
 const CARD = Object.freeze(Object.fromEntries(Object.keys(ENTRY).map((key) => [key, projectCard(key)])))
 const MAIN_CARD = qCard([free('q1', 'FBTEST-PS1CHIP main question?')], { cardId: 'fbtest-ps1chip-main', askedAt: AT, sessionId: MANAGER })
-const TASK_CARD = qCard([free('q1', 'FBTEST-PS1CHIP task question?')], { cardId: 'fbtest-ps1chip-task', askedAt: AT + 999 * 60_000, sessionId: S.task, taskId: 'T-PS1CHIP', projectId: P.kid })
 
 const roundOf = (sessionId) => 'fbtest-ps1chip-round-' + sessionId + '.1'
 function frameOf(cards, projects = Object.values(ENTRY)) {
@@ -287,14 +286,59 @@ deckCase('PS1-CHIP-LANG-ST-01', 'en → zh → en', 'PS1-WORKER U2/U3: a named P
 })
 
 // ============================================================================ U2 task and main cards
-deckCase('PS1-CHIP-KIND-EP-01', 'task card / main card', 'PS1-WORKER U2: a task-issued card (taskId set, projectId of a named Project) keeps its task chip and has no Project chip; a main-issued card has no Project chip', async (t) => {
-  const d = await pageWith(t, frameOf([MAIN_CARD, TASK_CARD]))
+// RV6-F4 (the lead, 2026-12-23; the live run of c2168c123): a card a task session filed names its Project just as a card of that
+// Project's own session does; its task chip reads only "Task", and no id shows anywhere on it.
+const DEFAULT = entry('p_default', null, { name: 'Default Project', icon: 'book', status: null })
+const TASK_WORD = Object.freeze({ en: 'Task', zh: '任务' })
+const taskCard = (key, project, question = free('q1', 'FBTEST-PS1CHIP ' + key + ' task question?')) =>
+  qCard([question], { cardId: 'fbtest-ps1chip-task-' + key, askedAt: AT + 900 * 60_000, sessionId: 'fbtest-ps1chip-task-session-' + key, taskId: 'T-PS1CHIP-' + key, projectId: project.id })
+const TASKS = Object.freeze({
+  kid: taskCard('kid', ENTRY.kid), parent: taskCard('parent', ENTRY.parent), archived: taskCard('archived', ENTRY.archived), pending: taskCard('pending', ENTRY.pending),
+  live: taskCard('live', ENTRY.live), ofDefault: taskCard('default', DEFAULT),
+  risk: taskCard('risk', ENTRY.kid, { id: 'q1', question: 'FBTEST-PS1CHIP allow it?', options: [{ label: 'Approve', approve: true }, { label: 'Decline' }], choiceRequired: true, request: { sessionId: 'fbtest-ps1chip-worker', requestId: 'apr_fbtest_chip' } }),
+})
+const WITH_DEFAULT = [...Object.values(ENTRY), DEFAULT]
+/** Every word the front card shows or names itself by (text, title, aria-label). */
+const frontWords = (d) => d.run('(() => { const f = document.querySelector(' + JSON.stringify(HOOK.front) + '); return [f.innerText, ...[f, ...f.querySelectorAll("*")].flatMap((el) => [el.getAttribute("title"), el.getAttribute("aria-label")])].filter(Boolean).join("\\n") })()')
+/** A task's card in front: its Project's chip as `expected`, a task chip of the generic word, and no id in any word. */
+async function assertTaskCard(d, card, expected, note, lang = 'en') {
+  assertChip(await chipAt(d, card), { projectId: card.projectId, lang, ...expected }, note)
+  const chips = await chipsOf(d, CHIP.task)
+  assert.deepEqual(chips.map(({ value, text, shown }) => [value, text, shown]), [[card.taskId, TASK_WORD[lang], true]], note + ': the task chip')
+  const words = await frontWords(d)
+  for (const id of [card.taskId, card.projectId, card.sessionId]) assert.equal(words.includes(id), false, note + ': ' + id + ' shows nowhere: ' + words)
+}
+deckCase('RV6-F4-DT-01', 'viewer × task\'s Project', 'a task\'s card (an ordinary and a high-risk one) in main\'s conversation and in its parent Project\'s → its Project\'s icon and name as a button; in that Project\'s own conversation, or while its Project is archived or pending → the same without a link; a Default task\'s card in main → Default\'s icon and name without a link; the live record\'s name wins; no id in any word; a main card has neither chip', async (t) => {
+  const d = await pageWith(t, frameOf([MAIN_CARD, ...Object.values(TASKS)], WITH_DEFAULT))
+  const kid = { text: NAME.kid, icon: 'rocket', button: true }
+  await assertTaskCard(d, TASKS.kid, kid, 'main')
+  await assertTaskCard(d, TASKS.risk, kid, 'main, high risk')
+  await assertTaskCard(d, TASKS.live, { text: NAME.live, icon: 'book', button: true }, 'main, live record')
+  await assertTaskCard(d, TASKS.archived, { text: NAME.archived, icon: 'folder', button: false }, 'main, archived')
+  await assertTaskCard(d, TASKS.pending, { text: NAME.pending, icon: 'book', button: false }, 'main, pending')
+  await assertTaskCard(d, TASKS.ofDefault, { text: DEFAULT.name, icon: 'book', button: false }, 'main, Default')
   await switchTo(d, entryKey(MAIN_CARD))
-  assert.deepEqual(await chipsOf(d), [], 'main card: no Project chip')
-  await switchTo(d, entryKey(TASK_CARD))
-  assert.deepEqual(await chipsOf(d), [], 'task card: no Project chip')
-  const task = await chipsOf(d, CHIP.task)
-  assert.ok(task.some((chip) => chip.value === 'T-PS1CHIP' && chip.shown), 'task card keeps its task chip: ' + show(task))
+  assert.deepEqual([await chipsOf(d), await chipsOf(d, CHIP.task)], [[], []], 'a main card')
+  for (const [viewer, button] of [[S.parent, true], [S.kid, false]]) {
+    await d.showSession(viewer)
+    if (!(await d.state()).deck) await d.openDeck()
+    await assertTaskCard(d, TASKS.kid, { ...kid, button }, viewer)
+  }
+  await assertTaskCard(d, TASKS.risk, { ...kid, button: false }, 'its own Project, high risk')
+  assert.deepEqual((await probeOf(d)).opens, [], 'nothing opened')
+})
+deckCase('RV6-F4-ST-01', 'renamed, moved on, archived; en → zh', 'a task\'s card while its Project is renamed and gets another icon, then archived → the chip follows, a button then plain; in zh the button and the task chip are Chinese', async (t) => {
+  const d = await pageWith(t, frameOf([TASKS.kid], WITH_DEFAULT))
+  const renamed = { ...ENTRY.kid, name: 'New Garden', icon: 'flag' }
+  await d.deliver(frameOf([TASKS.kid], [ENTRY.parent, renamed]))
+  await untilValue(() => chipsOf(d), (chips) => chips?.[0]?.text === renamed.name)
+  await assertTaskCard(d, TASKS.kid, { text: renamed.name, icon: 'flag', button: true }, 'renamed')
+  await d.setLang('zh')
+  await untilValue(() => chipsOf(d, CHIP.task), (chips) => chips?.[0]?.text === TASK_WORD.zh)
+  await assertTaskCard(d, TASKS.kid, { text: renamed.name, icon: 'flag', button: true }, 'zh', 'zh')
+  await d.deliver(frameOf([TASKS.kid], [ENTRY.parent, { ...renamed, archived: true }]))
+  await untilValue(() => chipsOf(d), (chips) => chips?.[0]?.open === false)
+  await assertTaskCard(d, TASKS.kid, { text: renamed.name, icon: 'flag', button: false }, 'archived', 'zh')
 })
 
 // ============================================================================ U3 state transitions
@@ -341,6 +385,16 @@ async function assertNothingElse(d, card, { before, fetches }, note) {
   assert.deepEqual(await d.dsh(), [], note + ': DSH\'s own composer saw no gesture')
   assert.equal(await d.submits(), 0, note + ': DSH\'s submit never called')
 }
+deckCase('RV6-F4-CLICK-01', 'main and parent Project viewers', 'clicking the Project chip of a task\'s card opens that Project\'s own session (never the task\'s) once and does nothing else', async (t) => {
+  const d = await pageWith(t, frameOf([TASKS.kid], WITH_DEFAULT))
+  for (const viewer of [MANAGER, S.parent]) {
+    await d.showSession(viewer)
+    if (!(await d.state()).deck) await d.openDeck()
+    const click = await clickOpen(d, TASKS.kid)
+    assert.deepEqual(click.opens, [{ projectId: P.kid, sessionId: S.kid, name: NAME.kid, icon: 'rocket' }], viewer + ': ' + show(click.opens))
+    await assertNothingElse(d, TASKS.kid, click, viewer)
+  }
+})
 deckCase('PS1-CHIP-CLICK-01', 'main and parent Project viewers', 'PS1-WORKER U4: clicking the kid Project\'s chip button in main\'s conversation calls fishballPageView.openProjectSession exactly once with {projectId, sessionId: the entry\'s projectSessionId, name, icon} and does nothing else (no answer, no deck-close, no other request, no navigation, the card stays in front, DSH\'s composer untouched); the same from the parent Project\'s conversation; a live record\'s name and icon are the ones passed', async (t) => {
   const d = await pageWith(t, frameOf([CARD.parent, CARD.kid, CARD.live]))
   const fromMain = await clickOpen(d, CARD.kid)

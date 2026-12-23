@@ -72,10 +72,14 @@ export async function lanesWorld(label, { profileConfig } = {}) {
     if (from === w.fake) Object.assign(w, { fake, x: now })
     return { fake, view: now }
   }
-  /** The owner removes `view`'s DSH in the settings and adds the same one again: a new target id. Answers {fake, view}; kept as w.fake / w.x too. */
-  w.readd = async (from = w.fake, view = w.x) => {
+  /** The owner removes `view`'s DSH in the settings. */
+  w.remove = async (view) => {
     const removed = await h.call('targetAction', { op: 'remove', args: [view.targetId, { confirmed: true }] })
     assert.equal(removed?.ok, true, 'harness: removed: ' + json(removed))
+  }
+  /** The DSH of `view` removed (when it still is listed) and added again: a new target id. Answers {fake, view}; kept as w.fake / w.x too. */
+  w.readd = async (from = w.fake, view = w.x, { removed = false } = {}) => {
+    if (!removed) await w.remove(view)
     const again = await w.target(from.label.split('-').at(-1))
     for (const id of from.box.workers) again.fake.box.workers.add(id)
     for (const [id, title] of from.box.titles) again.fake.box.titles.set(id, title)

@@ -30,6 +30,20 @@ before(async () => {
 after(async () => { await h?.stop(); await fake?.stop().catch(() => {}) })
 
 const projectOf = async (id) => (await board()).projects.find((project) => project.id === id)
+/** The board's "go on" facts a Project session took in. */
+const goOns = async (session) => (await h.call('oaTaken', { sessionId: session })).filter((key) => key.startsWith('project-again:'))
+const retry = (id) => h.request(START_ROUTE, { method: 'POST', body: { projectId: id } })
+/** A new Project whose first turn failed; answers its record. */
+async function failing() {
+  const name = next('Failing')
+  await h.call('oaFailProjects', { code: CODE })
+  await call(main, 'taskboard_project', { action: 'create', name, ...brief() })
+  const row = await when(async () => { const found = (await board()).projects.find((project) => project.name === name); return found?.projectSessionStatus === 'start-failed' ? found : undefined }, 'start-failed')
+  await idle(row.projectSessionId)
+  await quiet(main)
+  await h.call('oaFailProjects', { code: null })
+  return row
+}
 /** Main's waking messages that name the Project; its live board context is none. */
 const heard = async (id) => (await carrying(main, id)).filter((message) => message.wakes.length > 0 && !message.text.includes('Task Board snapshot'))
 async function heardOnce(id, where) {
@@ -114,4 +128,80 @@ for (const by of ['the owner', 'main']) test('RV5-B-REAL a new Project whose fir
   assert.equal(now.started, 2, 'one new turn')
   assert.equal(now.messages.filter((message) => message.text.includes(words.goal)).length, 1, 'the brief is there once: ' + json(now.messages))
   assert.equal((await heard(failed.id)).length, 1, 'main is told nothing more')
+  assert.equal((await goOns(session)).length, 1, 'told to go on once, however often core reports its brief as read (MUT P14)')
+})
+
+test('RV6-S5-ST three retries fail before DSH takes the message into the history (a model it does not know), then one succeeds: one turn, told to go on once, not once per retry', OPTIONS, async () => {
+  const { id, projectSessionId: session } = await failing()
+  const good = await h.call('oaModel', { sessionId: session })
+  await h.call('oaSelectModel', { sessionId: session, provider: good.provider, model: 'fbtest-no-such-model' })
+  for (let i = 0; i < 3; i += 1) {
+    await retry(id)
+    await sleep(2_500)
+    await idle(session)
+    await when(async () => (await projectOf(id)).projectSessionStatus === 'start-failed', 'retry ' + i + ' failed')
+  }
+  assert.deepEqual(await goOns(session), [], 'harness: no retry reached the history')
+  const before = await history(session)
+  await h.call('oaSelectModel', { sessionId: session, ...good })
+  assert.equal((await retry(id)).json?.ok, true)
+  await when(async () => (await goOns(session)).length > 0, 'told to go on')
+  await sleep(BUDGET.quietMs)
+  await idle(session)
+  assert.equal((await history(session)).started - before.started, 1, 'one turn')
+  assert.equal((await goOns(session)).length, 1, 'once')
+  assert.equal((await projectOf(id)).projectSessionStatus, 'active')
+})
+
+test('RV6-S5-EP what else waits in that session\'s inbox is not lost: the owner\'s words from between two failed retries are read once after the one that succeeds, and it is told to go on at most once', OPTIONS, async () => {
+  const { id, projectSessionId: session } = await failing()
+  const good = await h.call('oaModel', { sessionId: session })
+  const words = next('the owner says')
+  await h.call('oaSelectModel', { sessionId: session, provider: good.provider, model: 'fbtest-no-such-model' })
+  for (const act of [() => retry(id), () => h.call('oaOwnerSays', { sessionId: session, text: words }), () => retry(id)]) {
+    await act()
+    await sleep(2_500)
+    await idle(session)
+  }
+  await h.call('oaSelectModel', { sessionId: session, ...good })
+  await retry(id)
+  await when(async () => (await carrying(session, words)).length > 0, 'the owner\'s words are read')
+  await sleep(BUDGET.quietMs)
+  await idle(session)
+  assert.equal((await carrying(session, words)).length, 1, 'once')
+  assert.ok((await goOns(session)).length <= 1, 'go on at most once')
+  assert.equal((await projectOf(id)).projectSessionStatus, 'active')
+})
+
+test('RV6-MUT-P08 a retry while the owner\'s own turn runs in that session: that turn completes, so the Project is started and the waiting "go on" is not delivered any more', OPTIONS, async () => {
+  const { id, projectSessionId: session } = await failing()
+  await h.call('oaOwnerSays', { sessionId: session, text: next('carry on'), hold: true })
+  await when(() => h.call('oaHeld', { sessionId: session }), 'the owner\'s turn runs')
+  try {
+    assert.equal((await retry(id)).json?.ok, true)
+    await when(async () => (await h.call('w03Queue')).some((record) => record.key.startsWith('project-again:' + id)), 'the "go on" waits')
+    assert.deepEqual(await goOns(session), [], 'harness: not read yet')
+  } finally { await h.call('oaRelease', { sessionId: session }) }
+  await sleep(BUDGET.quietMs)
+  await idle(session)
+  assert.deepEqual(await goOns(session), [], 'not delivered')
+  assert.equal((await projectOf(id)).projectSessionStatus, 'active')
+})
+
+test('RV6-MUT-P12 an ordinary failed start (its first turn never failed, its brief already read) that then succeeds is not told to go on', OPTIONS, async () => {
+  const project = await createProject()
+  await quiet(main, project.session)
+  ;({ h, main } = await restart(async (home) => {
+    const [file] = await Array.fromAsync(fs.promises.glob('**/fishball_task_scopes_v4.json', { cwd: home }))
+    const stored = JSON.parse(fs.readFileSync(path.join(home, file), 'utf8'))
+    const row = (stored.global?.value ?? stored.global ?? stored.value ?? stored).projects.find((item) => item.id === project.id)
+    Object.assign(row, { projectSessionStatus: 'start-failed', projectHandoff: { ...row.projectHandoff, state: 'failed', lastError: 'fbtest-start-failed' } })
+    fs.writeFileSync(path.join(home, file), JSON.stringify(stored))
+  }))
+  await quiet(main)
+  if ((await projectOf(project.id)).projectSessionStatus === 'start-failed') assert.equal((await retry(project.id)).json?.ok, true)
+  await when(async () => (await projectOf(project.id)).projectSessionStatus === 'active', 'started')
+  await sleep(BUDGET.quietMs)
+  assert.equal((await h.call('w03Queue')).some((record) => record.key.startsWith('project-again:' + project.id)), false, 'no such fact')
+  assert.deepEqual(await goOns(project.session), [])
 })

@@ -630,3 +630,48 @@ test('C-R4-ST reopening a task whose old turn does not end is refused task-reope
   assert.equal(await call('l08Live', { sessionId: stuck.sessionId }), true)
   assert.deepEqual((await call('sessions')).filter((id) => !sessions.includes(id) && id !== other.sessionId), [], 'no other Session was made')
 })
+
+// ================================================================================ RV6-F1: a Session DSH opened, not Fishball
+// The live run of c2168c123: the owner spoke in it first after a restart. The idle case, end to end: project/ps1-worker-owner-first.
+/** The task's Session, opened by the owner's words in DSH's page and still in that turn. */
+async function openedByOwner(task, text) {
+  await disposeIfLive(task.sessionId)
+  await call('l08HoldNextModel', { sessionId: task.sessionId })
+  await call('l08OwnerSays', { sessionId: task.sessionId, text })
+  assert.ok(await until(() => call('held', { sessionId: task.sessionId }), B.applyMs, 100), 'harness: its turn runs')
+  await call('l08SetStanding', { taskId: task.taskId, open: false, generation: L08_CORE.generation.first, closing: false })
+}
+
+test('RV6-F1-ST a task\'s Session opened by DSH still runs its turn at the reopen: refused task-reopen-still-running after 30 s; the turn ended, it reopens under that Session', OPTIONS, async () => {
+  const task = await newTask('ownerruns')
+  await openedByOwner(task, marker('owner-first'))
+  const from = Date.now()
+  let refused
+  try { refused = await call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first }) } finally { await call('release', { sessionId: task.sessionId }) }
+  const seconds = (Date.now() - from) / 1000
+  assert.equal((refused.value ?? refused.error)?.code, 'task-reopen-still-running', json(refused))
+  assert.ok(seconds >= 28 && seconds <= 40, 'after about 30 s: ' + seconds)
+  let last
+  assert.ok(await until(async () => { last = await call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first }); return last.value?.ok === true }, B.applyMs, 500), 'reopens afterwards: ' + json(last))
+  assert.deepEqual([last.value.sessionId, await call('l08Live', { sessionId: task.sessionId })], [task.sessionId, true])
+})
+
+test('RV6-F1-ST the same, its turn ends within the 30 s: that reopen succeeds', OPTIONS, async () => {
+  const task = await newTask('ownerends')
+  await openedByOwner(task, marker('owner-short'))
+  const reopening = call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first })
+  await new Promise((resolve) => setTimeout(resolve, 3_000))
+  await call('release', { sessionId: task.sessionId })
+  const out = await reopening
+  assert.equal(out.value?.ok, true, json(out))
+  assert.equal(out.value.sessionId, task.sessionId)
+})
+
+test('RV6-F1-EP a live Session under the card\'s id that is not the task\'s own (another folder, no brief) is refused and left alone', OPTIONS, async () => {
+  const [taskId, sessionId] = ['t_l08_foreign_' + short(), 'session-fishball-task-' + short()]
+  assert.equal(await call('l08ForeignLive', { taskId, sessionId }), sessionId, 'harness')
+  const out = await call('l08Reopen', { taskId, sessionId, generation: L08_CORE.generation.first })
+  assert.equal(out.value?.ok ?? false, false, json(out))
+  assert.match(String((out.value ?? out.error)?.code), /^task-reopen-/)
+  assert.equal(await call('l08Live', { sessionId }), true, 'still open')
+})

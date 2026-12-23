@@ -330,3 +330,26 @@ test('RV2-N17-EP never mixed: a session of a second DSH that still exists beside
   w.fake.enqueue(event)
   await recordedWhere(w.h, event.eventId, w.on.main, 'Default')
 })
+
+test('RV6-S3-ST a session the owner handed over to Fishball (once a Project task\'s worker), then its DSH removed and added again: still main\'s, who answers and messages it; the Project gets nothing', OPTIONS, async () => {
+  const one = await w.worker(await w.card('s3'))
+  const before = permission(w.fake, one.sessionId)
+  w.fake.enqueue(before)
+  await recordedWhere(w.h, before.eventId, w.on.P, 'the Project\'s first')
+  await w.detach(one)
+  const handover = handoverEvent(w.fake, one.sessionId)
+  w.fake.enqueue(handover)
+  await recordedWhere(w.h, handover.eventId, w.on.main, 'handed over')
+  await w.readd()
+  const request = requestId('s3')
+  const events = [permission(w.fake, one.sessionId, request), resultEvent(w.fake, { worker: one.sessionId })]
+  w.fake.enqueue(...events)
+  for (const event of events) await recordedWhere(w.h, event.eventId, w.on.main, event.type + ' after it was added again')
+  await w.settle()
+  for (const event of events) await w.onlyOn(event.eventId, w.on.main, event.type)
+  for (const raw of [RAW.approvalAnswer, RAW.sessionMessage]) {
+    const args = argsFor(raw, one.sessionId, request)
+    const { value, sent } = await mainCall(raw, args)
+    assert.deepEqual([value.ok, sent], [true, [args]], raw + ': ' + json(value))
+  }
+})
