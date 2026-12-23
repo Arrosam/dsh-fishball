@@ -42,8 +42,8 @@ export function settings(saved, loading) {
   }
 }
 
-/** One child document of `tab` (its address and history, `browserTab`) over the saved setting `pref`. */
-export async function openChild(t, tab, pref) {
+/** One child document of `tab` (its address and history, `browserTab`) over the saved setting `pref`; `languages`: the browser's own, when given. */
+export async function openChild(t, tab, pref, languages) {
   let locale
   const logged = []
   const page = await navPage(t, { lang: en, prepare(page, ctx) {
@@ -54,6 +54,7 @@ export async function openChild(t, tab, pref) {
     Object.defineProperty(page.document, 'baseURI', { get: () => tab.base })
     page.sandbox.console = new Proxy(console, { get: (own, level) => (typeof own[level] === 'function' ? (...args) => { logged.push(args.map(String).join(' ')) } : own[level]) })
     for (const target of [sandbox, window]) Object.assign(target, { self: window, parent, top: parent, location, history })
+    tab.hashChanged = () => page.dispatchWindow('hashchange')
 
     const events = new EventEmitter()
     ctx.on = (event, fn) => { events.on(event, fn); return () => events.off(event, fn) }
@@ -63,7 +64,7 @@ export async function openChild(t, tab, pref) {
     page.run(fs.readFileSync(file, 'utf8'), file)
     // LocaleRuntime itself does not need the Language settings row's rendering modules.
     const { LocaleRuntime } = page.registrations.find((r) => r.id === SDK_LOCALE.id).factory(() => ({}))
-    locale = ctx.locale = new LocaleRuntime(ctx, pref.form)
+    locale = ctx.locale = new LocaleRuntime(ctx, pref.form, languages && { languages })
     // The SDK's locale plugin keeps the rendered document's language in sync with its runtime.
     const sync = () => { page.document.documentElement.lang = locale.getLocale().active }
     ctx.effect(() => locale.subscribe(sync)); sync()
@@ -76,13 +77,14 @@ export async function openChild(t, tab, pref) {
     assert.deepEqual(page.log.errors, [])
   }
   /** The owner refreshes: this document goes, a new one opens at the address as it is now, over the same saved setting. */
-  async function refresh() { await page.unmount(); pref.closed(); return openChild(t, tab, pref) }
-  return { displays, locale, logged, settle: page.settle, replace: page.replace, refresh }
+  async function refresh() { await page.unmount(); pref.closed(); return openChild(t, tab, pref, languages) }
+  return { displays, locale, logged, settle: page.settle, replace: page.replace, unmount: page.unmount, refresh }
 }
 
 /**
  * A tab at `href`, as a browser keeps one: `location` (WHATWG URL) and `history`, whose relative URLs resolve against the document's
- * base as in a browser, not against the address. `entries` counts the history entries; a write to `location` adds one, or loads.
+ * base as in a browser, not against the address. `entries` counts the history entries; a write to `location` adds one, or loads. One
+ * that changes the fragment alone tells the open document (`hashChanged`), as opening a link in the tab that shows its page does.
  */
 export function browserTab(href, state = null) {
   let url = new URL(href)
@@ -96,6 +98,7 @@ export function browserTab(href, state = null) {
     state = null
     if (adds) tab.entries += 1
     if (was !== now) tab.loads += 1
+    else tab.hashChanged?.()
   }
   const parts = Object.fromEntries(['origin', 'protocol', 'host', 'hostname', 'port'].map((part) => [part, { get: () => url[part], enumerable: true }]))
   const written = Object.fromEntries(['pathname', 'search', 'hash'].map((part) => [part, { get: () => url[part], set(value) { const next = new URL(url); next[part] = value; go(next, true) }, enumerable: true }]))

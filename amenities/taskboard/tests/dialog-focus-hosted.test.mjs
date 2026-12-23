@@ -171,3 +171,74 @@ for (const [label, frame, focus, there, take] of GOING) {
     })
   }
 }
+
+// ================================================================ a dialog that an answer opens (Delete project's preview)
+/** The boards a Project is deleted on: [label, the session, the presses that ask for its preview, the Project, the control that has the focus after Escape]. */
+const ASKED = Object.freeze([
+  ['a Project from its menu', release.projectSessionId, async (b) => { await b.click(action(ACTION.more)); await b.click(action(ACTION.deleteProject)) }, release, ACTION.more],
+  ['an archived Project', FIXTURE.manager, async (b) => { await toShelf(b); await b.click(action(ACTION.deleteProject)) }, shelf, ACTION.deleteProject],
+])
+const BACK = Object.freeze([['a click', (b) => b.goCompose()], ['Tab', (b) => b.tab()]])
+for (const [label, sessionId, ask, project, trigger] of ASKED) {
+  const asked = async (c) => {
+    const b = await board(c, sessionId)
+    await ask(b)
+    assert.equal(await b.ask('waiting', ROUTE.project), 1, 'precondition: the preview is asked for')
+    return b
+  }
+  for (const [way, back] of BACK) {
+    caseTest('DFH-ST-05', label + ', back with ' + way, 'Delete of ' + label + ' pressed, then the owner types in the main DSH before the preview arrives → the outer box keeps the focus and every key and no dialog opens; back with ' + way + ' the dialog is open with the focus on Cancel; Escape returns the focus', async (c) => {
+      if (noBrowser(c)) return
+      const b = await asked(c)
+      await b.goOut()
+      await b.type('a')
+      await b.ask('answer', ROUTE.project, previewOf(project))
+      await b.type('b')
+      assert.deepEqual({ open: await b.ask('dialogOpen'), takenAway: await b.ask('takenAway'), outer: await b.outer() }, { open: false, takenAway: [], outer: { text: 'ab', focused: true } })
+      await back(b)
+      assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: true, focus: ACTION.cancel })
+      await b.escape()
+      assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: false, focus: trigger })
+    })
+  }
+  for (const outside of [false, true]) {
+    caseTest('DFH-ST-06', label + ', another tab of the column' + (outside ? ', owner in the main DSH' : ''), 'Delete of ' + label + ' pressed' + (outside ? ', the preview waiting for the owner, who is in the main DSH' : '') + '; the column shows another tab → no dialog opens, the page still takes clicks and keys, and showing the board again opens nothing', async (c) => {
+      if (noBrowser(c)) return
+      const b = await asked(c)
+      if (outside) { await b.goOut(); await b.ask('answer', ROUTE.project, previewOf(project)) }
+      await b.ask('display', false)
+      if (!outside) await b.ask('answer', ROUTE.project, previewOf(project))
+      await b.goCompose()
+      await b.type('a')
+      assert.deepEqual({ open: await b.ask('dialogOpen'), composer: await b.composer() }, { open: false, composer: { text: 'a', focused: true } })
+      await b.ask('display', true)
+      assert.equal(await b.ask('dialogOpen'), false)
+    })
+  }
+}
+
+// ================================================================ a dialog closed by a refusal, or after its button went
+const refusedWrite = Object.freeze({ status: 409, json: { ok: false, code: 'fbtest-refused' } })
+for (const [label, sessionId, send, route, trigger] of [
+  ['Archive', release.projectSessionId, async (b) => { await openArchive(b); await b.click(action(ACTION.confirmArchive)) }, ROUTE.archive, ACTION.archive],
+  ['Delete of a procedure', FIXTURE.manager, async (b) => { await openProcedureDelete(b); await b.click(action(ACTION.confirmDeleteProcedure)) }, ROUTE.procedure, ACTION.deleteProcedure],
+  ['Delete of a Project', release.projectSessionId, async (b) => { await deleteFromMenu(b, release); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project, ACTION.more],
+]) {
+  caseTest('DFH-ST-07', label + ', refused', label + ' confirmed and refused with the page focused → the dialog is gone and the focus is on ' + trigger, async (c) => {
+    if (noBrowser(c)) return
+    const b = await board(c, sessionId)
+    await send(b)
+    await b.ask('answer', route, refusedWrite)
+    assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: false, focus: trigger })
+  })
+}
+for (const [way, leave] of [WAYS.cancel, WAYS.escape]) {
+  caseTest('DFH-ST-08', 'Archive, archived elsewhere, ' + way, 'the Archive dialog is open and the Project is archived in another tab, so its button goes; ' + way + ' → the focus is on the board\'s heading', async (c) => {
+    if (noBrowser(c)) return
+    const b = await board(c, release.projectSessionId)
+    await openArchive(b)
+    await b.ask('deliver', frameOf(2, PROJECTS.map((p) => (p === release ? { ...p, archived: true } : p))))
+    await leave(b)
+    assert.deepEqual({ open: await b.ask('dialogOpen'), focus: await b.ask('focusName') }, { open: false, focus: heading(release.name) })
+  })
+}

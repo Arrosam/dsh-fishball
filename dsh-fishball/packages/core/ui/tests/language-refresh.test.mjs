@@ -75,6 +75,103 @@ caseTest('LRF-ST-03', 'the main DSH changes its language', 'ST: each new documen
   }
 })
 
+// ---------------------------------------------------------------- a pick before the saved preference is read
+/** [label, the link's language, the saved preference, the owner's pick before the read]. */
+const EARLY = Object.freeze([
+  ['back to the saved language', en, zh, zh],
+  ['away from the saved language', en, en, zh],
+  ['a Chinese link', zh, en, en],
+])
+for (const [label, link, saved, pick] of EARLY) {
+  for (const refreshed of [false, true]) {
+    caseTest('LRF-ST-04', label + (refreshed ? ', refreshed before the read' : ''), 'ST (link ' + link + ', saved ' + saved + '): the owner picks ' + pick + ' before the settings are read' + (refreshed ? ' and refreshes' : '') + ' → the pick is newer than the link: lang leaves the address at once, and the read and a later refresh keep the pick, the last thing written', async (t) => {
+      const pref = settings(saved, true)
+      const tab = framedTab(link)
+      let child = await openChild(t, tab, pref)
+      await child.settle()
+      child.locale.setLocale(pick)
+      await child.settle()
+      assert.equal(tab.location.hash, '#view=chat', 'the pick takes the link\'s language away')
+      if (refreshed) child = await child.refresh()
+      pref.loaded()
+      await child.settle()
+      await child.displays(pick)
+      assert.equal(pref.writes.at(-1), pick)
+      const written = pref.writes.length
+      child = await child.refresh()
+      await child.settle()
+      await child.displays(pick)
+      assert.equal(pref.writes.length, written, 'nothing is written again')
+    })
+  }
+}
+caseTest('LRF-ST-05', 'a language added before the read', 'ST control: a language plugin that starts before the read moves the page to the browser\'s own first language; nobody picked it, so the link still applies once the settings are read', async (t) => {
+  const pref = settings(zh, true)
+  const tab = framedTab(en)
+  const child = await openChild(t, tab, pref, ['fr', 'en'])
+  await child.settle()
+  child.locale.addLanguage({ id: 'fr', label: 'Français', fallback: en })
+  child.locale.register('fbtest', { en: {} })
+  await child.settle()
+  assert.equal(child.locale.getLocale().active, 'fr', 'precondition: the browser\'s language is shown')
+  assert.equal(tab.location.hash, '#view=chat&lang=en', 'still provisional')
+  pref.loaded()
+  await child.settle()
+  await child.displays(en)
+  assert.equal(tab.location.hash, '#view=chat')
+})
+
+// ---------------------------------------------------------------- a link opened again in the tab that shows the page
+for (const [label, again, shows] of [['the same link', en, en], ['a link in the other language', zh, zh]]) {
+  caseTest('LRF-ST-06', label, 'ST: the owner picked after the first link; ' + label + ' opened again in the same tab loads no document, yet applies ' + shows + ' and leaves the address; a refresh writes nothing', async (t) => {
+    const pref = settings(zh, false)
+    const tab = browserTab(at('view=chat&lang=en&' + LOGIN))
+    const child = await openChild(t, tab, pref)
+    await child.settle()
+    child.locale.setLocale(again === en ? zh : en)
+    await child.settle()
+    tab.location.href = at('view=chat&lang=' + again + '&' + LOGIN)
+    await child.settle()
+    await child.displays(shows)
+    assert.deepEqual({ address: tab.href(), loads: tab.loads }, { address: at('view=chat&' + LOGIN), loads: 0 })
+    const written = pref.writes.length
+    const next = await child.refresh()
+    await next.settle()
+    await next.displays(shows)
+    assert.equal(pref.writes.length, written)
+  })
+}
+caseTest('LRF-ST-07', 'a second link before the read', 'ST: English link, then a Chinese one before the settings are read → provisional still, then Chinese', async (t) => {
+  const pref = settings(en, true)
+  const tab = framedTab(en)
+  const child = await openChild(t, tab, pref)
+  await child.settle()
+  tab.location.hash = '#view=chat&lang=zh'
+  await child.settle()
+  assert.equal(tab.location.hash, '#view=chat&lang=zh', 'provisional: the address is whole')
+  pref.loaded()
+  await child.settle()
+  await child.displays(zh)
+  assert.equal(tab.location.hash, '#view=chat')
+})
+caseTest('LRF-EP-04', 'a fragment without a language', 'EP control: another fragment, an unsupported language, or a link after the page is gone → language, saved setting and address stay', async (t) => {
+  const pref = settings(zh, false)
+  const tab = browserTab(at('view=chat&lang=en'))
+  const child = await openChild(t, tab, pref)
+  await child.settle()
+  child.locale.setLocale(zh)
+  await child.settle()
+  const written = pref.writes.length
+  const stays = async (fragment) => {
+    tab.location.href = at(fragment)
+    await child.settle()
+    assert.deepEqual({ address: tab.href(), shown: child.locale.getLocale().active, written: pref.writes.length }, { address: at(fragment), shown: zh, written }, '#' + fragment)
+  }
+  for (const fragment of ['view=settings', 'view=chat&lang=fr', '']) await stays(fragment)
+  await child.unmount()
+  await stays('view=chat&lang=en')
+})
+
 // ---------------------------------------------------------------- what is left of the address
 /** [label, the fragment, what is left of it]; the link's language is English over a saved Chinese. */
 const LEFT = Object.freeze([
@@ -125,4 +222,12 @@ caseTest('LRF-SYS-01', 'Chromium', 'ST: the late read of a saved Chinese applies
   await live.evaluate('u05.loadForm(), true')
   await live.collect()
   assert.deepEqual(await read(), { ...before, hash: '#view=chat&' + OTHERS, state: STATE, lang: 'en' })
+})
+caseTest('LRF-SYS-02', 'Chromium, the link opened again', 'ST: the owner picked Chinese; the English link opened again in the same tab loads no document, applies at once and leaves the real address', async (t) => {
+  if (!chromeBinary()) { t.skip(BROWSER.skipNoChrome); return }
+  const live = await openU05(t, { browser: ['en'], saved: 'zh', lateForm: false, hash: '#view=chat&lang=en' })
+  await live.evaluate('u05.locale.setLocale("zh"), window.fbtestSame = true')
+  await live.evaluate('location.hash = "view=chat&lang=en", true')
+  await live.collect()
+  assert.deepEqual(await live.evaluate('({ hash: location.hash, lang: u05.locale.getLocale().active, same: window.fbtestSame })'), { hash: '#view=chat', lang: 'en', same: true })
 })

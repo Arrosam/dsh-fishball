@@ -87,7 +87,9 @@ async function bootBoard({ sessionId, frame }, board) {
   hostRequire(board.module).apply(ctx)
   while (!slots.has(board.slot)) await new Promise((resolve) => setTimeout(resolve, 5))
   const Body = slots.get(board.slot)
-  createRoot(document.getElementById('board')).render(React.createElement(Body, { sessionId, inputActions: { insertQuote: () => true }, useTabInfo: () => ({ tab: { visible: true } }) }))
+  const displayed = hostStore(true)
+  const useTabInfo = () => ({ tab: { visible: React.useSyncExternalStore(displayed.subscribe, displayed.getSnapshot) } })
+  createRoot(document.getElementById('board')).render(React.createElement(Body, { sessionId, inputActions: { insertQuote: () => true }, useTabInfo }))
   await new Promise((resolve) => setTimeout(resolve, 50))
   for (const sink of sinks) sink.frame({ managerSessionId: frame.managerSessionId, board: frame })
   const waiting = (path) => calls.filter((call) => call.path === path && !call.done)
@@ -95,6 +97,8 @@ async function bootBoard({ sessionId, frame }, board) {
     ready: () => Boolean(document.querySelector('#board h2')),
     answer(path, value) { const [call] = waiting(path); if (!call) throw new Error('nothing waits at ' + path); call.done = true; call.answer(value); return true },
     deliver(next) { frame = next; for (const sink of sinks) sink.frame({ managerSessionId: next.managerSessionId, board: next }); return true },
+    /** The owner shows another tab of the column, or this one again: DSH keeps the body mounted, undrawn. */
+    display(on) { document.getElementById('board').style.display = on ? 'flex' : 'none'; displayed.set(on); return true },
     waiting: (path) => waiting(path).length, sent: () => calls.length, count: (path) => calls.filter((call) => call.path === path).length,
     /** A text box's text and whether it has the focus. */
     textOf: (selector) => { const el = document.querySelector(selector); return { text: el.textContent.replaceAll('\u00a0', ' '), focused: document.activeElement === el } },
