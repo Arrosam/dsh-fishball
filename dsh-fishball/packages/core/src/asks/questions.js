@@ -606,7 +606,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     rejecting.add(key)
     const told = records().find((other) => other.undelivered === true && !other.settled && sameRequest(other.approval, approval))
       ?? await storeCard(issuerOf(record), { questions: [approvalQuestionOf(approval)], approval, undelivered: true }).catch(warnFailed)
-    void approvals.reject(approval, text).then(() => true, (error) => { warnFailed(error); return approvals.over(approval) }).then((over) => run(async () => {
+    // Not taken, yet over: answered or withdrawn elsewhere, so there is nothing to tell.
+    const isOver = async () => [APPROVAL_CARD.unavailable.ended, APPROVAL_CARD.unavailable.changed].includes(await approvals.check(approval, issuerOf(record), false))
+    void approvals.reject(approval, text).then(() => true, (error) => { warnFailed(error); return isOver().catch(() => false) }).then((over) => run(async () => {
       const card = told?.cardId === undefined ? undefined : table.get(told.cardId)
       const { next } = over && card !== undefined && !card.settled ? withdrawalFrom(card) : {}
       if (next !== undefined) await save(card, next)

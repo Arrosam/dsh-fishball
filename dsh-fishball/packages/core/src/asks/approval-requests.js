@@ -178,12 +178,6 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
       return found.ok ? found : { ...found, code: HIGH_RISK.unavailableCode[found.reason] ?? MCP.refusal.expired }
     },
 
-    /** Whether the request is known to wait no longer (read live), or not under this offer: then an unconfirmed rejection needs no word. */
-    async over(approval) {
-      const found = await read(approval)
-      return !found.ok && APPROVAL_CARD.over.includes(found.reason)
-    },
-
     /** Rejects the request with the owner's words. It throws when the connector did not take it; nothing can allow the request any more either way. */
     async reject(approval, text) {
       const channel = channelOf(approval)
