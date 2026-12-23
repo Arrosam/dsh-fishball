@@ -42,8 +42,10 @@ released, and update the links to this file.
   main chat for a Default task) is told once and decides whether to start it again or ask you.
 - **New approval cards.** The system writes the card from the real request: what runs, where, with which access, and why it is
   risky; the session adds only its reason. "Allow once" stands above "Reject", and text without a choice is a rejection.
-- **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git commit -m …` and a few more, alone and
-  in the session's own folder, count as low risk. A script or git hook they run can still do more.
+- **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git add` with
+  paths inside the session's own folder, `git commit -m …` and a few more count as low risk when they run alone in that
+  folder. `git add -A`, `--all` or `-u` and `git commit -a` still ask: they reach the whole repository. A script or git
+  hook can still do more.
 - **Task sessions lead the work and approve it.** They allow low-risk, reversible requests that serve the task's goal on
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.

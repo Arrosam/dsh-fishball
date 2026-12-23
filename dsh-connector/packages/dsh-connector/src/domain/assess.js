@@ -84,11 +84,12 @@ export const ASSESS = Object.freeze({
    * Tests, builds and local commits: low risk by the owner's choice (2026-12-24, question-32569257), although a script or a git
    * hook may do more. The whole command, alone, exactly so: another option, variable, program or redirect makes it unknown.
    * `paths` must lie in the session's directory, as written: git and node expand a pattern themselves. White space inside a word is ~ here.
+   * No `git add -A`, `--all` or `-u` and no `git commit -a`: from a subfolder they reach the whole repository.
    */
   everyday: Object.freeze([
     /^(?:npm|pnpm|yarn|bun)(?: run)? (?:test|build|lint|check|typecheck)$/, /^node --test(?<paths>(?: [^ @[-][^ []*)*)$/, /^tsc(?: --noEmit)?(?: -p(?<paths> [^ @-][^ ]*))?$/,
     /^(?:python3? -m )?pytest(?: -[qvx]+)*(?<paths>(?: [^ @-][^ ]*)*)$/, /^make(?: (?:all|build|test|check|lint))?$/, /^cargo (?:build|test|check|clippy)(?: --release)?$/, /^go (?:build|test|vet)(?: \.\/\.\.\.)?$/,
-    /^git add (?:-A|--all|-u|(?<paths>[^ :*?[\\-][^ *?[\\]*(?: [^ :*?[\\-][^ *?[\\]*)*))$/, /^git commit(?: -[aqs]+)*(?: (?:-a?m|--message) [^ ]+)+$/,
+    /^git add (?<paths>[^ :*?[\\-][^ *?[\\]*(?: [^ :*?[\\-][^ *?[\\]*)*)$/, /^git commit(?: -[qs]+)*(?: (?:-m|--message) [^ ]+)+$/,
   ]),
   /** Its words are printed, not opened. */
   prints: 'echo',
