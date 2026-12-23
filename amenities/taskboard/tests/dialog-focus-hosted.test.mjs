@@ -1,7 +1,7 @@
 /**
  * Where the keyboard goes when a dialog of the Task board closes or an owner's write moves the board to another place, from the
  * requirements alone, in a real Chromium with the board hosted in the main DSH's iframe (view/live-board.mjs). The browser's own
- * rules are what these rows are about, so none is modelled: everything outside an open modal dialog is inert and refuses focus(),
+ * rules are what these rows are about, so none is modelled but DFH-ST-04's activeElement (LEFT): everything outside an open modal dialog is inert and refuses focus(),
  * close() ends that and restores the focus natively, removing an open dialog restores nothing, and React runs a layout effect's
  * cleanup before it removes the nodes.
  * Techniques: decision table (which dialog x how it is closed), ST (press, go out, answer, frame), EP (which write and place).
@@ -10,8 +10,9 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { AUTO_JUDGE, FIXTURE, HOME, V3 } from './view/constants.mjs'
+import { AUTO_JUDGE, FIXTURE, HOME, Q, V3 } from './view/constants.mjs'
 import { hostedBoard, stopLiveBoard } from './view/live-board.mjs'
+import { task } from './view/page.mjs'
 import { DEFAULT, LIBRARY, docs, release, shelf } from './view/project-sessions.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { tbuiFrame } from './view/tbui-page.mjs'
@@ -125,4 +126,48 @@ for (const [label, sessionId, send, route, answer, next, place, inside] of WRITE
     await b.type('c')
     assert.deepEqual({ place: shown, takenAway: await b.ask('takenAway'), outer: await b.outer() }, { place, takenAway: [], outer: { text: 'abc', focused: true } })
   })
+}
+
+// ================================================================ the focused control goes with a delete or a live update
+const NOWHERE = 'body'
+const cards = (revision, ...tasks) => ({ ...tbuiFrame(tasks, PROJECTS, { revision }), managerSessionId: FIXTURE.manager })
+const card = (n, more) => task(n, { project: release, ...more })
+const quote = opens(Q.hook.quote, FIXTURE.id(1))
+const quoted = (b) => b.ask('textOf', quote)
+/** What goes under the focus: [label, the first frame, the presses that put the focus there, whether it is there, what takes it away]. */
+const GOING = Object.freeze([
+  ['Cancel, of a Project delete under way', frameOf(), async (b) => { await deleteFromMenu(b, release); await b.click(action(ACTION.confirmDelete)); await b.tab() },
+    async (b) => await b.ask('waiting', ROUTE.project) === 1 && await b.ask('focusName') === ACTION.cancel, (b) => b.ask('answer', ROUTE.project, deletedOf(release))],
+  ['a card\'s button, the card removed', cards(1, card(1), card(2)), (b) => b.click(quote), async (b) => (await quoted(b)).focused, (b) => b.ask('deliver', cards(2, card(2)))],
+  ['a card\'s button, the card moved', cards(1, card(1), card(2)), (b) => b.click(quote), async (b) => (await quoted(b)).focused, (b) => b.ask('deliver', cards(2, card(1, { status: 'blocked', version: 2 }), card(2)))],
+])
+/** What the frame's activeElement is once the owner has left it: Chromium's own body, or the control still (the HTML standard's, modelled). */
+const LEFT = Object.freeze([['activeElement forgotten', async () => {}, () => NOWHERE], ['activeElement kept', (b) => b.ask('keepActive'), (name) => name]])
+for (const [label, frame, focus, there, take] of GOING) {
+  const focused = async (c) => {
+    const b = await hostedBoard(c, { sessionId: release.projectSessionId, frame })
+    await focus(b)
+    assert.equal(await there(b), true, 'precondition: the focus is on ' + label)
+    return b
+  }
+  caseTest('DFH-ST-03', label + ', page focused', 'the page focused on ' + label + ' → the focus does not end on nothing', async (c) => {
+    if (noBrowser(c)) return
+    const b = await focused(c)
+    await take(b)
+    assert.notEqual(await b.ask('focusName'), NOWHERE)
+  })
+  for (const [left, prepare, activeIn] of LEFT) {
+    caseTest('DFH-ST-04', label + ', owner in the main DSH, ' + left, 'the page last focused on ' + label + ' (' + left + '), then the owner types in the main DSH → no focus() takes effect in the page and the outer box keeps the focus and every key', async (c) => {
+      if (noBrowser(c)) return
+      const b = await focused(c)
+      const name = await b.ask('focusName')
+      await prepare(b)
+      await b.goOut()
+      await b.type('a')
+      assert.equal(await b.ask('focusName'), activeIn(name), 'precondition: the frame\'s activeElement')
+      await take(b)
+      await b.type('b')
+      assert.deepEqual({ takenAway: await b.ask('takenAway'), outer: await b.outer() }, { takenAway: [], outer: { text: 'ab', focused: true } })
+    })
+  }
 }

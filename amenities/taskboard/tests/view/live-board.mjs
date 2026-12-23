@@ -55,7 +55,7 @@ async function bootBoard({ sessionId, frame }, board) {
   const React = hostRequire('react')
   const { createRoot } = hostRequire('react-dom/client')
   for (const entry of hostModules.values()) for (const sheet of Object.values(entry.meta?.().stylesheets ?? {})) document.head.append(Object.assign(document.createElement('style'), { textContent: typeof sheet.text === 'function' ? sheet.text({ asset: (x) => x }) : sheet.text }))
-  const nameOf = (at) => at.getAttribute('data-fishball-action') ?? (at.matches('h1,h2,h3') ? at.localName + ' "' + at.textContent.trim() + '"' : at.localName)
+  const nameOf = (at) => at.getAttribute('data-fishball-action') ?? (at.matches('h1,h2,h3,button') ? at.localName + ' "' + at.textContent.trim() + '"' : at.localName)
   // Every focus() that took effect while the page had no focus of its own, and what an Escape was heard as.
   const takenAway = []
   const heard = []
@@ -100,9 +100,19 @@ async function bootBoard({ sessionId, frame }, board) {
     textOf: (selector) => { const el = document.querySelector(selector); return { text: el.textContent.replaceAll('\u00a0', ' '), focused: document.activeElement === el } },
     /** The focused control's action name, else its tag. */
     focused: () => { const at = document.activeElement; return at.getAttribute('data-fishball-action') ?? at.localName },
-    /** The focused control's action name, else its tag, a heading's with its text. */
+    /** The focused control's action name, else its tag, a heading's or a button's with its text. */
     focusName: () => nameOf(document.activeElement),
     takenAway: () => takenAway, heard: () => heard, blur: () => document.activeElement.blur(),
+    /**
+     * A browser that follows the HTML standard: a frame's document keeps its own activeElement while the outer page has the focus, until
+     * that element goes. Chromium forgets it (body) as soon as the focus leaves the frame. Everything else stays the browser's.
+     */
+    keepActive() {
+      const kept = document.activeElement
+      const native = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get
+      Object.defineProperty(document, 'activeElement', { configurable: true, get() { const at = native.call(document); return at === document.body && kept.isConnected && !document.hasFocus() ? kept : at } })
+      return true
+    },
     /** The place on screen, as its section is named, and whether a dialog is open there. */
     place: () => document.querySelector('#board section[aria-label]')?.getAttribute('aria-label') ?? null,
     dialogOpen: () => document.querySelector('dialog')?.matches(':modal') === true,
@@ -153,6 +163,7 @@ export async function hostedBoard(c, { sessionId, frame }) {
     async type(text) { await tab.type(text); await settle() },
     async space() { await tab.press({ key: ' ', code: 'Space', keyCode: 32, text: ' ' }); await settle() },
     async enter() { await tab.press({ key: 'Enter', code: 'Enter', keyCode: 13, text: String.fromCharCode(13) }); await settle() },
+    async tab() { await tab.press({ key: 'Tab', code: 'Tab', keyCode: 9 }); await settle() },
     async escape() { await tab.press({ key: 'Escape', code: 'Escape', keyCode: 27 }); await settle() },
     /** The owner clicks into the hosted page's composer. */
     async goCompose() { await this.click('#' + COMPOSER) },
