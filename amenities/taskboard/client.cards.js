@@ -68,7 +68,7 @@ window.__ModuleLoader__.load({
       const WakeLine = ({ wake, text }) => (text ? h('span', { [HOOK.wake]: wake.state }, text) : null)
       function WakeMeta({ t, task, clock }) {
         const running = runningOf(task)
-        const wake = running === 0 || BESIDE_RUNNING.includes(task.wake?.state) ? wakeText(t, task.wake, clock) : null
+        const wake = running === 0 || BESIDE_RUNNING.includes(task.wake?.state) ? wakeText(t, task, clock) : null
         const failure = task.leadFailure
         // A failed turn's code is not always known, so it comes in its own brackets.
         const code = failure?.kind === 'turn' && failure.code ? ' (' + failure.code + ')' : failure?.code ?? ''
@@ -292,7 +292,7 @@ window.__ModuleLoader__.load({
             h('div', { className: S.cardStepHead },
               h('span', { className: S.stepName }, step.name), step.review ? h(LoopMark, { t }) : null, h(StepBadge, { t, state: step.status }),
               // Each step keeps its own wake line even when the task has a single follow-up.
-              step.wake ? h(WakeLine, { wake: step.wake, text: wakeText(t, step.wake, view.clock) }) : null,
+              step.wake ? h(WakeLine, { wake: step.wake, text: wakeText(t, step, view.clock) }) : null,
               isStepReview(step) && !view.readOnly ? h(Approve, { view, decision: REVIEW_DECISION.step(view, task, step) }) : null),
             h(StepSessions, { t, sessions: sessionsOfStep(task, step), step })))) : null)
       }

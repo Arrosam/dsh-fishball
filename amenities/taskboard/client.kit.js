@@ -285,14 +285,16 @@ window.__ModuleLoader__.load({
         ? h('ul', { className: S.sessions, 'aria-label': label }, sessions.map((session) => h(SessionRow, { key: session.bindingId ?? session.sessionId, t, session })))
         : null)
 
-      /** A task's wake line; nothing for a state without copy (running, not-actionable). */
-      const wakeText = (t, wake, clock) => (wake?.state === BOARD.wakeState.waiting && Number.isFinite(wake.nextAt)
-        ? t('wake.next', { time: clock(wake.nextAt) })
-        : vocabText(t, BOARD.vocab.wake, wake?.state, null))
+      /** The wake line of a task or step; nothing for a state without copy (running, not-actionable). */
+      const wakeText = (t, { wake, block }, clock) => {
+        if (wake?.state === BOARD.wakeState.waiting && Number.isFinite(wake.nextAt)) return t('wake.next', { time: clock(wake.nextAt) })
+        if (wake?.state === BOARD.wakeState.waiting && block?.hook?.kind === BOARD.feedbackHook) return t('wake.answer')
+        return vocabText(t, BOARD.vocab.wake, wake?.state, null)
+      }
       /** The attached sessions this snapshot confirms running (idle and unknown never count). */
       const runningOf = (task) => list(task.sessions).filter((session) => session.state === BOARD.running).length
       /** What keeps an open task going, or what it waits on, in one phrase. */
-      const liveState = (t, task, clock) => (runningOf(task) > 0 ? plural(t, 'running', runningOf(task)) : wakeText(t, task.wake, clock))
+      const liveState = (t, task, clock) => (runningOf(task) > 0 ? plural(t, 'running', runningOf(task)) : wakeText(t, task, clock))
       const countText = (t, status, n) => t('statusSection', { status: statusText(t, status), n })
       const tallyText = (t, counts) => plural(t, 'tally', sumOf(statuses, counts), { open: openOf(counts) })
 
