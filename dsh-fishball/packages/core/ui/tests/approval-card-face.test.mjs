@@ -85,7 +85,7 @@ const RISKS = Object.freeze([
 ])
 for (const lang of LANGS) {
   const words = FACE_WORDS[lang]
-  deckCase('APPR-C1-DT-03', 'risk banner ' + lang, 'C1.3 DT (' + lang + '): ' + RISKS.map(([row]) => row).join('; ') + '; unknown → the banner says ' + words.unknown + ', never ' + words.high + '; low has no banner and no word of safety', async (t) => {
+  deckCase('APPR-C1-DT-03', 'risk banner ' + lang, 'C1.3 DT (' + lang + '): ' + RISKS.map(([row]) => row).join('; ') + '; unknown is treated as high and says so: ' + words.high + ', then ' + words.unknown + '; low has no banner and no word of safety', async (t) => {
     const d = await pageOf(t, lang)
     const rows = []
     for (const [row, risk, labels, names] of RISKS) {
@@ -95,7 +95,7 @@ for (const lang of LANGS) {
       if (risk === 'low') assert.doesNotMatch(face.text, /\bsafe\b|low risk|安全|低风险|低危/i, 'no word of safety')
     }
     const { risk } = await showCard(d, approvalCard({ assessment: { risk: 'unknown', labels: ['unknown'] } }))
-    rows.push(['unknown', risk && [risk.value, risk.text.includes(words.unknown), risk.text.includes(words.high)], ['unknown', true, false]])
+    rows.push(['unknown', risk && [risk.value, squash(risk.text).startsWith(words.high), risk.text.includes(words.unknown)], ['unknown', true, true]])
     compare(rows)
   })
 }

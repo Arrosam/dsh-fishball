@@ -5,8 +5,8 @@
  * for kind 'approval'); what a click writes, and every way back into the editor, on the live deck page (./support/deck-live.mjs).
  * Techniques: DT (chosen × text × send way; mark's place × click; refusal reason), EP (invisible text; ways to bring a mark
  * in; ways to leave the card), ST (click → type → clear → click; mark lost → brought back), attack rows without a click.
- * Left out, the contract is open there: a note of invisible characters alone beside a chosen Allow once, and a rejection
- * whose only content is an attachment.
+ * A note of invisible characters alone is not sent with Allow once, and an attachment without text is no rejection (the lead,
+ * 2026-12-24).
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -14,7 +14,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { asksModel } from './support/asks-model.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, REVIEW, deckFrame, entryKey, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, REDO, SEND_WAYS, UNDO, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, gestureOn, pick, pickedLabels, show, sleep, switchTo, transferTo, until, untilDraft, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, REDO, SEND_WAYS, UNDO, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, gestureOn, pick, pickedLabels, show, sleep, switchTo, transferTo, until, untilDraft, untilValue } from './support/deck-steps.mjs'
 import { ASKED, FACE_WORDS, MARK, NOTE, PRESS, allow, allowBody, approvalCard, assertNeverAllows, assertNothingChosen, changedCard, faceOf, marksIn, nextCard, openApproval, optionOf, pressOn, reject, rejectBody, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
 
 const live = deckLive()
@@ -46,7 +46,7 @@ modelRows('APPR-C5-DT-01', 'text, nothing clicked', 'C5 row 2, EP: any text, "Al
 modelRows('APPR-C5-DT-01', 'text, Reject clicked', 'C5 row 4: the same with Reject clicked', TYPED.map((text) => [text, [REJECT], rejected(text.trim())]))
 /** [the draft, whether its one mark is in first place]: with Allow once clicked only those allow. */
 const PLACES = Object.freeze([
-  [MARK, allowed()], [MARK + ' \n', allowed()], [MARK + NOTE, allowed(NOTE)], [MARK + 'Reject', allowed('Reject')],
+  [MARK, allowed()], [MARK + ' \n', allowed()], [MARK + '\u200B', allowed()], [MARK + ' \u00AD\uFEFF ', allowed()], [MARK + NOTE, allowed(NOTE)], [MARK + 'Reject', allowed('Reject')],
   [NOTE + MARK, NOTHING], ['a' + MARK + 'b', NOTHING], [' ' + MARK, NOTHING], [' ' + MARK + NOTE, NOTHING], ['\u200B' + MARK, NOTHING], ['\n' + MARK + NOTE, NOTHING],
   [MARK + MARK, NOTHING], [MARK + MARK + NOTE, NOTHING], [MARK + NOTE + MARK, NOTHING], [MARK + 'a' + MARK + 'b', NOTHING],
   ['', NOTHING], [NOTE, rejected(NOTE)], ['Allow once', rejected('Allow once')],
@@ -62,18 +62,21 @@ caseTest('APPR-C6-EP-01', 'control: a review', 'Contract head control: a review\
 })
 
 // ============================================================================ C5 choosing and sending (the page)
+/** The note `text` is sent as: none when nobody can see any of it. */
+const noteOf = (text) => (/^[\s\p{Cf}]*$/u.test(text) ? undefined : text.trim())
+const IMAGE = Object.freeze({ id: 'fbtest-image', part: Object.freeze({ type: 'image', mediaType: 'image/png', data: 'ZmJ0ZXN0' }) })
 const step = { [ASKED.allow]: allow, [ASKED.reject]: reject }
 /** [chosen, text, the body posted (null: nothing), what the card asks for then]. */
 const SENDS = Object.freeze([
   [null, '', null], [null, ' \n ', null], [null, '\u200B\u00AD', null], [null, NOTE, rejectBody], [null, 'Allow once', rejectBody], [null, '允许一次', rejectBody],
   [ASKED.reject, '', null, 'noteNeeded'], [ASKED.reject, ' ', null, 'noteNeeded'], [ASKED.reject, NOTE, rejectBody], [ASKED.reject, 'Allow once', rejectBody],
-  [ASKED.allow, '', allowBody], [ASKED.allow, ' ', allowBody], [ASKED.allow, NOTE, allowBody], [ASKED.allow, 'Reject', allowBody],
+  [ASKED.allow, '', allowBody], [ASKED.allow, ' ', allowBody], [ASKED.allow, '\u200B\u00AD', allowBody], [ASKED.allow, NOTE, allowBody], [ASKED.allow, 'Reject', allowBody],
 ])
 for (const [way, send] of SEND_WAYS) {
   for (const [chosen, text, body, asks] of SENDS) {
     // DSH disables its Send button over a blank draft; the stand-in does not: such a draft is Enter's only.
     if (body === null && send !== SEND_WAYS[0][1]) continue
-    deckCase('APPR-C5-DT-02', (chosen ?? 'nothing') + ' × ' + show(text) + ', ' + way, 'C5 DT: ' + (chosen ?? 'nothing') + ' chosen, the text ' + show(text) + ', sent by ' + way + ' → ' + (body ? 'ONE POST {' + (body === allowBody ? 'Allow once, clicked' : 'Reject') + (text.trim() ? ', custom' : '') + '}' : 'nothing posted' + (asks ? ', the card asks for text' : '')), async (t) => {
+    deckCase('APPR-C5-DT-02', (chosen ?? 'nothing') + ' × ' + show(text) + ', ' + way, 'C5 DT: ' + (chosen ?? 'nothing') + ' chosen, the text ' + show(text) + ', sent by ' + way + ' → ' + (body ? 'ONE POST {' + (body === allowBody ? 'Allow once, clicked' : 'Reject') + (noteOf(text) ? ', custom' : '') + '}' : 'nothing posted' + (asks ? ', the card asks for text' : '')), async (t) => {
       const { d, card } = await openApproval(live, t)
       if (chosen) await step[chosen](d)
       if (text) await d.setDraft((await d.input()).draft + text)
@@ -82,7 +85,7 @@ for (const [way, send] of SEND_WAYS) {
       assert.deepEqual(pickedLabels(s), shown ? [shown] : [], 'selected')
       if (body) {
         await confirmBy(d, () => send(d))
-        await assertPosts(d, [body(card, text.trim() || undefined)], 'posted')
+        await assertPosts(d, [body(card, noteOf(text))], 'posted')
         return
       }
       await send(d)
@@ -92,6 +95,21 @@ for (const [way, send] of SEND_WAYS) {
       if (asks) assert.equal(front[asks].length, 1, 'the card asks for text: ' + show(front))
     })
   }
+}
+for (const chosen of [null, ASKED.reject]) {
+  deckCase('APPR-C5-EP-03', 'an image without text, ' + (chosen ?? 'nothing') + ' chosen', 'C5 EP: an image attached, no text, ' + (chosen ?? 'nothing') + ' chosen, sent by Enter and by the Send button → no rejection: nothing more is selected, nothing is posted nor sent as a chat message, the image stays; Send is DSH\'s own', async (t) => {
+    const { d, card } = await openApproval(live, t)
+    if (chosen) await step[chosen](d)
+    await d.setAttachmentParts({ [IMAGE.id]: IMAGE.part })
+    await d.setAttachments([IMAGE.id])
+    for (const [way, send] of SEND_WAYS) {
+      await send(d)
+      await assertNoPost(d, way)
+      const s = await d.state()
+      assert.deepEqual([s.deck.front.key, pickedLabels(s), (await d.input()).attachmentIds, (await sendOf(d)).attr], [entryKey(card), chosen ? [chosen] : [], [IMAGE.id], null], way)
+    }
+    assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'no chat message')
+  })
 }
 deckCase('APPR-C5-ST-01', 'implied and clicked Reject', 'C5 ST: text → Reject at once; the text cleared → nothing; Reject clicked, text typed and cleared → Reject stays, a send posts nothing', async (t) => {
   const { d } = await openApproval(live, t)
@@ -356,17 +374,16 @@ for (const [row, change] of MEANWHILE) {
   deckCase('APPR-C6-ST-08', row, 'C6 ST: Allow once with a note and an image sent, the image still being read; ' + row + ' → ' + (row.includes('control') ? 'ONE POST with the image' : 'nothing is posted'), async (t) => {
     const page = await openApproval(live, t)
     const { d, card } = page
-    const image = { type: 'image', mediaType: 'image/png', data: 'ZmJ0ZXN0' }
-    await d.setAttachmentParts({ 'fbtest-image': image })
+    await d.setAttachmentParts({ [IMAGE.id]: IMAGE.part })
     await d.setDraft(NOTE)
     await allow(d)
-    await d.setAttachments(['fbtest-image'])
+    await d.setAttachments([IMAGE.id])
     await d.holdSerialize(true)
     await d.enter()
     await untilValue(() => d.attachCalls(), ({ serialized }) => serialized.length > 0)
     await change(d, page)
     assert.equal(await d.settleSerialize(true), true, 'precondition: the send was still in hand')
-    if (row.includes('control')) await assertPosts(d, [{ ...allowBody(card, NOTE), attachments: [image] }], row)
+    if (row.includes('control')) await assertPosts(d, [{ ...allowBody(card, NOTE), attachments: [IMAGE.part] }], row)
     else await assertNoPost(d, row)
   })
 }

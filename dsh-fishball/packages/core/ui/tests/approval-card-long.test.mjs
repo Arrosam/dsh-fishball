@@ -1,11 +1,10 @@
 /**
  * Long approval cards (contract C3), from the contract alone, on the live deck page (./support/deck-live.mjs): what a
  * collapsed field shows and says it shows, Show all, and the checkbox without which Allow once stays shut.
- * Techniques: BVA (3 / 4 lines, 180 / 181 code points of one text, 177 / 181 of the three lines shown, astral letters, masked
- * parts, hidden characters), EP (danger parts across the cut, several fields), ST (collapsed → expanded → reviewed → each
+ * Line feeds count as characters in the 180, and a line feed at a text's end starts a line of its own (the lead, 2026-12-24).
+ * Techniques: BVA (3 / 4 lines, 180 / 181 code points of one text and of the three lines shown with the two line feeds between
+ * them, a line feed at the end, astral letters, masked parts, hidden characters), EP (danger parts across the cut, several fields), ST (collapsed → expanded → reviewed → each
  * event that takes the tick back).
- * Left out, the contract is open there: whether the line feeds count in "those three together" (178–180 letters), and a
- * line feed at a text's end as a line of its own.
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -24,20 +23,23 @@ const letters = (text) => text.replaceAll('\n', '')
 // ============================================================================ what a collapsed field shows (BVA)
 const FOUR = linesOf(5, 5, 5, 5)
 const SEVEN = linesOf(4, 4, 4, 4, 4, 4, 4)
-const FITS = linesOf(59, 59, 40, 59)
-const OVER = linesOf(61, 60, 40, 60)
+// The first two lines and the last, with the two line feeds between them: 180 and 181 characters.
+const FITS = linesOf(59, 59, 40, 60)
+const OVER = linesOf(60, 59, 40, 60)
+const ENDED = linesOf(5, 5, 5)
 const three = (last) => linesOf(60, 60, last).join('\n')
 /** [row, the command's text, the letters shown (null: all of it, no button), the heading's words]. */
 const CUTS = Object.freeze([
   ['1 line', glyphs(20), null], ['3 lines', linesOf(5, 5, 5).join('\n'), null],
   ['4 lines', FOUR.join('\n'), FOUR[0] + FOUR[1] + FOUR[3], (w) => w.lines(3, 4)],
+  ['2 lines and a line feed at the end', ENDED.slice(0, 2).join('\n') + '\n', null], ['3 lines and a line feed at the end', ENDED.join('\n') + '\n', ENDED[0] + ENDED[1], (w) => w.lines(3, 4)],
   ['7 lines', SEVEN.join('\n'), SEVEN[0] + SEVEN[1] + SEVEN[6], (w) => w.lines(3, 7)],
   ['180 code points', glyphs(180), null], ['181 code points', glyphs(181), cut(glyphs(181)), (w) => w.characters(180, 181)],
   ['900 code points', glyphs(900), cut(glyphs(900)), (w) => w.characters(180, 900)],
   ['3 lines of 180 code points', three(58), null], ['3 lines of 181 code points', three(59), letters(cut(three(59))), (w) => w.characters(180, 181)],
   ['180 astral letters (360 UTF-16 units)', astral(180), null], ['181 astral letters', astral(181), cut(astral(181)), (w) => w.characters(180, 181)],
-  ['4 lines, the three shown 177', FITS.join('\n'), FITS[0] + FITS[1] + FITS[3], (w) => w.lines(3, 4)],
-  ['4 lines, the three shown 181', OVER.join('\n'), letters(cut(OVER.join('\n'))), (w) => w.characters(180, [...OVER.join('\n')].length)],
+  ['4 lines, the three shown 180 with their line feeds', FITS.join('\n'), FITS[0] + FITS[1] + FITS[3], (w) => w.lines(3, 4)],
+  ['4 lines, the three shown 181 with their line feeds', OVER.join('\n'), letters(cut(OVER.join('\n'))), (w) => w.characters(180, [...OVER.join('\n')].length)],
   ['a hidden character makes 180', glyphs(100) + '\u202E' + glyphs(79, 100), null], ['a hidden character makes 181', glyphs(100) + '\u202E' + glyphs(80, 100), cut(glyphs(100) + '\u202E' + glyphs(80, 100)).replace('\u202E', ''), (w) => w.characters(180, 181)],
 ])
 for (const lang of ['en', 'zh']) {
