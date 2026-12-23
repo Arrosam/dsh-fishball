@@ -414,6 +414,52 @@ for (const [label, view, icon, button] of [['no page view service', { service: f
   assert.deepEqual((await d.errors()).filter((line) => /onProjects|is not a function/.test(line)), [], 'no failure')
 })
 
+// ============================================================================ the keyboard focus when the chip changes (final review, 16)
+/** The page has the keyboard or not, whatever window the test browser has in front. */
+const keyboard = (d, has) => d.run('(() => { Object.defineProperty(document, "hasFocus", { configurable: true, value: () => ' + has + ' }); return true })()')
+const focusOn = (d, selector) => d.run('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); el?.focus(); return !!el && document.activeElement === el })()')
+/** Where the focus is: 'button' or 'plain' chip, 'body', else 'elsewhere'. */
+const focusAt = (d) => d.run('(() => { const el = document.activeElement; if (!el || el === document.body) return "body"; if (!el.hasAttribute(' + JSON.stringify(CHIP.hook) + ')) return "elsewhere"; return el.hasAttribute(' + JSON.stringify(CHIP.open) + ') ? "button" : "plain" })()')
+/** The records archive or unarchive the card's Project; done when its chip shows it. */
+async function setArchived(d, archived) {
+  await syncRecords(d, { [P.kid]: { name: NAME.kid, icon: 'rocket', archived } })
+  const [chip] = await untilValue(() => chipsOf(d), ([one]) => one.open === !archived)
+  assert.equal(chip.open, !archived, 'harness: the chip changed')
+}
+const PROJECT_BUTTON = HOOK.front + ' [' + CHIP.open + ']'
+deckCase('W3-CHIP-FOCUS-ST-01', 'focus on the Project button', 'the keyboard focus is on a card\'s Project button and its Project is archived in the records: the focus is on the chip, now plain; unarchived: on the button again', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  await keyboard(d, true)
+  assert.equal(await focusOn(d, PROJECT_BUTTON), true, 'harness: focused')
+  await setArchived(d, true)
+  assert.equal(await focusAt(d), 'plain', 'archived')
+  await setArchived(d, false)
+  assert.equal(await focusAt(d), 'button', 'unarchived')
+})
+for (const [where, focus] of [
+  ['DSH\'s composer', (d) => d.focusEditor()],
+  ['another control of the card', (d) => focusOn(d, HOOK.front + ' button:not([' + CHIP.open + '])')],
+]) deckCase('W3-CHIP-FOCUS-EP-01', 'focus in ' + where, 'the focus is in ' + where + ' when the card\'s Project is archived, then unarchived: it stays there', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  await keyboard(d, true)
+  await focus(d)
+  assert.equal(await focusAt(d), 'elsewhere', 'harness: focused')
+  await d.run('(() => { window.__fbtestFocused = document.activeElement; return true })()')
+  for (const archived of [true, false]) {
+    await setArchived(d, archived)
+    assert.equal(await d.run('document.activeElement === window.__fbtestFocused'), true, 'archived: ' + archived)
+  }
+})
+deckCase('W3-CHIP-FOCUS-EP-02', 'the page does not have the keyboard', 'the Project button was the focused element, but the page does not have the keyboard (document.hasFocus() is false): when the chip changes, the page focuses nothing', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  assert.equal(await focusOn(d, PROJECT_BUTTON), true, 'harness: focused')
+  await keyboard(d, false)
+  for (const archived of [true, false]) {
+    await setArchived(d, archived)
+    assert.equal(await focusAt(d), 'body', 'archived: ' + archived)
+  }
+})
+
 // ============================================================================ U4 click
 const OPEN_SELECTOR = HOOK.front + ' [' + CHIP.open + ']'
 /** Clicks the front card's open button; answers what the click did besides openProjectSession. */

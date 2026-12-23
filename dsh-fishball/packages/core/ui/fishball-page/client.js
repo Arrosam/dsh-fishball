@@ -2347,6 +2347,8 @@ window.__ModuleLoader__.load({
        * and restores the prior approval if the open throws/rejects/does not show its session.
        */
       function openApprovedTarget({ mine, sessionId, isMine, restore }) {
+        // The owner's choice replaces a return to main that still waits (leaveProject).
+        selectedFor = manager.get()
         selectionGeneration += 1
         const generation = selectionGeneration
         ctx.layout.selectPanel(null)
@@ -2356,7 +2358,7 @@ window.__ModuleLoader__.load({
           if (opening === mine) opening = null
           mark()
           // DSH may have dropped its own selection on the way: with nothing shown, main is, never a blank center.
-          if (viewOf() === PAGE.view.none) select()
+          if (viewOf() === PAGE.view.none) { selectedFor = null; select() }
           return false
         }
         if (shows(sessionId)) {
@@ -2539,6 +2541,8 @@ window.__ModuleLoader__.load({
         if (current === null) return false
         approvedProject.set(null)
         if (opening !== null && opening.projectId === current.projectId) opening = null
+        // Main may not be selectable just now (shortcut check running, not listed): the next mark then selects it (selectOnce).
+        selectedFor = null
         select()
         return true
       }

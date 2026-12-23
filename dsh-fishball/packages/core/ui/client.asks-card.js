@@ -75,12 +75,24 @@ window.__ModuleLoader__.load({
       function ProjectChip({ project, copy, projects }) {
         const [, redraw] = React.useReducer((count) => count + 1, 0)
         React.useEffect(() => projects?.follow?.(redraw), [projects])
+        // An archive or unarchive swaps the element. If it had the keyboard focus, the new one takes it; no other focus is touched.
+        const shown = React.useRef({ node: null, focused: false })
+        const place = React.useCallback((node) => {
+          const last = shown.current
+          if (node === null) last.focused = document.hasFocus() && document.activeElement === last.node
+          else if (last.focused) {
+            last.focused = false
+            if (node.tabIndex < 0) node.tabIndex = -1
+            node.focus({ preventScroll: true })
+          }
+          last.node = node
+        }, [])
         const live = projects?.record(project.id)
         const name = live?.name || project.name || copy.projectUnnamed
         const iconId = live?.icon || project.icon
         const icon = iconId ? projects?.icon({ id: project.id, icon: iconId }) : null
         const face = [h(React.Fragment, { key: 'icon' }, icon), h('span', { key: 'name' }, name)]
-        const chip = { className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
+        const chip = { ref: place, className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
         if (!project.openable || live?.archived === true || projects?.canOpen() !== true) return h('span', chip, face)
         const label = copy.openProject(name)
         return h('button', { ...chip, type: 'button', [HOOK.projectOpen]: true, 'aria-label': label, title: label, onClick: () => projects.open(project, live?.name || project.name, iconId) }, face)
