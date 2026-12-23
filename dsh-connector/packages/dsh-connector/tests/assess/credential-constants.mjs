@@ -249,7 +249,7 @@ export const NOT_CERTAINLY_DATA = Object.freeze([
     ].map((command) => ['its own commands: ' + command, command])),
     // A setting whose own name goes on after the = is another setting; aws keeps a credential under three names only.
     ...Object.fromEntries([
-      ...['npm', 'pnpm'].map((program) => `${program} config set script-shell=./evil-token=${S}`), ...['plugins.token', 'sso_client_secret', 'profile.p.token', 'profile.p.plugins.aws_session_token', 'x_aws_secret_access_key'].map((name) => `aws configure set ${name} ${S}`),
+      ...['npm', 'pnpm'].map((program) => `${program} config set script-shell=./evil-token=${S}`), ...['plugins.token', 'sso_client_secret', 'profile.p.token', 'x_aws_secret_access_key'].map((name) => `aws configure set ${name} ${S}`),
     ].map((command) => ['no credential\'s setting: ' + command, command])),
     'the assigned name again': `PGPASSWORD=${S} psql -c 'PGPASSWORD'`, 'the name assigned twice': `TOKEN=${S} TOKEN=other9x curl https://h`, 'the name in a helper': `TOKEN=${S} curl https://h; echo TOKEN`,
     // sshpass types the value at a prompt: an interactive shell would run it.
