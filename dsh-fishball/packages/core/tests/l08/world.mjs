@@ -332,6 +332,13 @@ export function ops(input) {
       await ctx.sessionController.prompt({ sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
       return ctx.agents.get(sessionId) !== undefined && ctx.agents.get(sessionId) !== old
     },
+    /** DSH closes its own copy of the session (opened by l08OwnerSays), whose teardown takes `ms`; answers at once, l08Closed when it is gone. */
+    l08SlowClose({ sessionId, ms }) {
+      ctx.agents.get(sessionId).ctx.effect(() => () => new Promise((resolve) => setTimeout(resolve, ms)), 'fbtest: a slow teardown')
+      state.closing = state.resumed.get(sessionId).dispose()
+      return true
+    },
+    async l08Closed({ sessionId }) { await state.closing; return ctx.agents.get(sessionId) === undefined },
     /** A live session of DSH under `sessionId` that is no task's (another folder, no brief), which the board's card names as its own. */
     async l08ForeignLive({ taskId, sessionId }) {
       const { agent } = await ctx.agents.create({ sessionId, meta: { cwd: home() } })
