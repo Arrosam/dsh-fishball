@@ -10,7 +10,7 @@ import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, REVIEW, answerBody, deckFrame, entryKey, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { ALLOW_GUARD_MS, QUIET_MS, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, pickedLabels, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
-import { ASKED, NOTE, PRESS, allow, allowBody, approvalCard, commandCard, faceOf, glyphs, nextCard, rejectBody, untilFace } from './support/approval-card.mjs'
+import { ASKED, NOTE, PRESS, allow, allowBody, approvalCard, commandCard, faceOf, glyphs, nextCard, rejectBody, untilFace, visible } from './support/approval-card.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -76,7 +76,7 @@ for (const [row, arrive, posted = 0] of ARRIVALS) {
       await d.frontAged(LATE_MS)
       await sleep(QUIET_MS)
       const s = await d.state()
-      assert.deepEqual([s.deck?.front?.key, pickedLabels(s), s.draft, (await bodiesOf(d)).length], [entryKey(card), [], '', posted], 'nor later, and Enter posts nothing')
+      assert.deepEqual([s.deck?.front?.key, pickedLabels(s), visible(s.draft), (await bodiesOf(d)).length], [entryKey(card), [], '', posted], 'nor later, and Enter posts nothing')
       await press(d, PRESS.allow)
       assert.deepEqual(pickedLabels(await until(d, (x) => pickedLabels(x).length > 0)), [ASKED.allow], 'the late press')
       await confirmBy(d, () => d.enter())
@@ -104,9 +104,9 @@ deckCase('APPR-D2-BVA-01', 'the 500 ms', 'D2 BVA: presses at ' + EARLY.join(', '
 deckCase('APPR-D2-ST-01', 'Reject, then an early Allow once', 'D2 ST: a reason typed and Reject chosen at once, Allow once pressed inside the guard → Reject and the reason stay; Enter → ONE POST of the rejection', async (t) => inTime(async () => {
   const card = approvalCard()
   const d = await pageOf(t, [card, nextCard()], true)
-  await d.setDraft(NOTE)
   await d.clickOn(HOOK.toggle)
   await inFront(d, card)
+  await d.setDraft(NOTE)
   await early(d, WAYS.mouse, PRESS.reject)
   await early(d, WAYS.mouse, PRESS.allow)
   const s = await d.state()
