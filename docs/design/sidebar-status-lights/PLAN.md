@@ -40,7 +40,7 @@ Reuse the 12 × 12 px lane centred at (10,18) from the row start, before all ind
 | Replying | 12 px open ring, 2 px stroke | `--reply` | `#465264` | `#D1D7E0` |
 | Reply failed | 10 px rounded square with contrasting × | `--failed` | `#B51C36` | `#FF858E` |
 | Needs an answer | 12 px diamond, 1 px outline | `--answer` / `--edge` | `#FFCD32` / `#765000` | `#FFD455` / `#FFD455` |
-| Unread | 8 px solid circle | `--unread` | `#007443` | `#4DDF99` |
+| Unread | 8 px solid circle | `--unread` | `#006F40` | `#4DDF99` |
 
 Keep these inks on normal (transparent), current (`--dsw-alias-interactive-bg-active`) and hover, including hovered current. Mix main’s seed (fallback `#EC0A6E`) 30% into the row’s own fill, no hover decoration. Project colours identify icons only (`amenities/taskboard/docs/project-icon.md:59–70,82–90`; Page:3327–3331,4017–4018). Use one localized full path + ordered facts string for row name and hover/focus tooltip, including masked facts; preserve current/expanded semantics. Hide glyphs from assistive technology. No legend in the sidebar. Reduced motion freezes the open ring and twisties.
 

@@ -328,7 +328,7 @@ window.__ModuleLoader__.load({
         order: Object.freeze(['running', 'failed', 'waiting', 'unread']),
         px: 12, crossPx: 8, crossBox: '0 0 8 8', cross: 'M2 2l4 4m0-4L2 6', crossStroke: 1.6,
         var: (ink) => '--fishball-light-' + ink,
-        ink: Object.freeze({ running: '#465264', failed: '#B51C36', cross: '#FFFFFF', waiting: '#FFCD32', edge: '#765000', unread: '#007443' }),
+        ink: Object.freeze({ running: '#465264', failed: '#B51C36', cross: '#FFFFFF', waiting: '#FFCD32', edge: '#765000', unread: '#006F40' }),
         inkDark: Object.freeze({ running: '#D1D7E0', failed: '#FF858E', cross: '#360711', waiting: '#FFD455', edge: '#FFD455', unread: '#4DDF99' }),
       }),
       /** Which signal is most urgent in a branch (a folded row's count): what needs the owner first. */
@@ -3306,23 +3306,34 @@ window.__ModuleLoader__.load({
     }
     /** The board's Project records of a fishball-taskboard frame, or null. */
     const boardProjects = frame => (Array.isArray(frame?.[SIDEBAR.projects]) ? frame[SIDEBAR.projects] : null)
-    /** An asks frame, or null without its cards. */
-    const asksFrame = frame => (Array.isArray(frame?.cards) ? frame : null)
+    /**
+     * A reader of asks frames, null without their cards. After a DSH restart core names no main session until
+     * something opens it again, though its cards are still listed; a frame that names none therefore keeps the
+     * main session named last, so a page left open keeps main's lights.
+     */
+    function asksReader() {
+      let main = null
+      return (frame) => {
+        if (!Array.isArray(frame?.cards)) return null
+        if (filled(frame.managerSessionId)) main = frame.managerSessionId
+        return { ...frame, managerSessionId: main }
+      }
+    }
     /**
      * The sessions a Fishball card waits on (TREE.light `waiting`), each card naming exactly one: main's and a
      * Project's own cards the session that asked, a task's card the Project its task is in now (task sessions
      * have no row). A card whose Project has no openable row (archived, not started) is main's, which can
      * answer every card. A card with nothing but notices asks for nothing, and contributed `rows` only inform.
+     * `main` is the main session's id, or null while nothing names it.
      * `openable` are the active shown Project records, or null before the board's first frame: until then only
      * main's own cards can be placed.
      */
-    function askedSessions(asks, openable) {
+    function askedSessions(cards, main, openable) {
       const { open, question } = SIDEBAR.asks
-      const main = asks?.managerSessionId
       const asking = card => card?.state === open && card.kind === question && Array.isArray(card.questions) && card.questions.some(item => item?.notice !== true)
       const rowOf = card => openable.find(record => (typeof card.taskId === 'string' ? record.id === card.projectId : record.projectSessionId === card.sessionId))
       const sessionOf = card => (card.sessionId === main ? main : openable === null ? null : rowOf(card)?.projectSessionId ?? main)
-      return new Set((asks?.cards ?? []).filter(asking).map(sessionOf).filter(filled))
+      return new Set(cards.filter(asking).map(sessionOf).filter(filled))
     }
     /**
      * The sidebar's split while the foot holds the list (SIDEBAR `lowerShare`): the foot takes its
@@ -3846,6 +3857,8 @@ window.__ModuleLoader__.load({
           }
           Promise.resolve(result).then(opened => settle(opened === true), () => settle(false))
         }
+        // Held here, not in the list, so a remount (rail <-> wide column, drawer) keeps the main session it knows.
+        const readAsks = asksReader()
         /**
          * What `read` takes of a page-stream topic, followed live (topicFeed). Re-read when fishball-ui's
          * stream service comes or goes (the page can mount before it).
@@ -4026,7 +4039,7 @@ window.__ModuleLoader__.load({
           const list = React.useSyncExternalStore(sessionList.subscribe, sessionList.get)
           const statuses = React.useSyncExternalStore(sessionStatus.subscribe, sessionStatus.get)
           const projects = useProjects()
-          const asks = useTopic(SIDEBAR.asks.topic, asksFrame)
+          const asks = useTopic(SIDEBAR.asks.topic, readAsks)
           const managerId = useCell(manager)
           const view = useCell(viewKind)
           const projectTarget = useCell(approvedProject)
@@ -4040,11 +4053,15 @@ window.__ModuleLoader__.load({
           useLanguageSwap(root)
           const shown = view === PAGE.view.main ? managerId : view === PAGE.view.project ? projectTarget?.sessionId ?? null : null
           const forest = projectForest(projects)
+          // The main row's own session: while the page's lookup of it fails or finds none (a page left open over a
+          // DSH restart), its lights are still true, so the one core named last (asksReader) stands in.
+          const cardsMain = asks?.managerSessionId ?? managerId
+          const mainId = filled(managerId) ? managerId : cardsMain
           const openable = recordsOf(forest).filter(record => sessionStateOf(record) === SIDEBAR.status.active)
-          const read = { list, statuses, asked: askedSessions(asks, projects === null ? null : openable), now, shown }
+          const read = { list, statuses, asked: askedSessions(asks?.cards ?? [], cardsMain, projects === null ? null : openable), now, shown }
           const tree = projectTree(forest, read)
           const top = tree.children(TREE.home)
-          const dated = [managerId, ...openable.map(record => record.projectSessionId)].filter(filled)
+          const dated = [mainId, ...openable.map(record => record.projectSessionId)].filter(filled)
           // A session's time and reply outcome come with DSH's live projection frames once it is in memory;
           // a cold one is read once (DSH keeps the read and its live frames from then on).
           React.useEffect(() => {
@@ -4076,7 +4093,7 @@ window.__ModuleLoader__.load({
             style: { [TREE.var.theme]: theme },
           },
           wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
-          h(MainRow, { wide, text, current: view === PAGE.view.main, facts: sessionFacts(filled(managerId) ? managerId : null, read), now }),
+          h(MainRow, { wide, text, current: view === PAGE.view.main, facts: sessionFacts(mainId, read), now }),
           wide && projects !== null && top.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
           top.length === 0 ? null : wide
             ? h(TreeList, { tree, text, live, now, failed })
