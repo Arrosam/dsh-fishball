@@ -53,7 +53,9 @@ export const HOOK = Object.freeze({
 })
 /** The fish's eye path (tag v0.1.0 assets/icon.svg) and the glyph / tile sizes. */
 export const FISH_EYE = 'M14.6 7.4 h2 v2 h-2 Z'
-export const SIZE = Object.freeze({ tile: 24, glyph: 16 })
+/** `row`: the tile of the wide list's main row, the Project tiles' size (the owner, 2026-12-23), its glyph in the same proportion; every other tile, the icon rail's included, is `tile`. */
+export const SIZE = Object.freeze({ tile: 24, glyph: 16, row: 20 })
+export const ROW_GLYPH = SIZE.row * SIZE.glyph / SIZE.tile
 /** The longest a look that depends on main's drawing waits for the first strip frame, from the settings being known (2026-12-23). */
 export const STRIP_WAIT_MS = 2000
 /**

@@ -950,7 +950,7 @@ window.__ModuleLoader__.load({
      * palette tile (surface ground, ink glyph at 2/3; light/dark by DRAWN_ICON.dark).
      */
     const DrawnIcon = drawnIconView(h, { tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, tileAttr: DRAWN.tileAttr })
-    /** The main session row's icon: the appearance tile (24px, the glyph at 16px), as the sidebar mark draws it. */
+    /** The main session row's icon: the appearance tile the sidebar mark draws, at the row's icon seat size (TREE `seatPx` / `railSeatPx`), as the Project tiles. */
     const AppearanceTile = appearanceTileView(h, { tileClass: AVATAR.tile, vars: AVATAR.vars })
     /**
      * The narrow sheet's dismissal and focus (the user, 2026-11-18, choice 8A): pointer/key events,
@@ -4037,7 +4037,7 @@ window.__ModuleLoader__.load({
               // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
               navIcon: shown?.look.icon,
               // Its seat stays empty, at its size, until the look is certain (mountAppearance).
-              icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, shown ?? {})),
+              icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, { ...shown, size: wide ? TREE.seatPx : TREE.railSeatPx })),
               meta: status === null ? h(Activity, { hidden: null, time: timeOf(facts.at, time, false) }) : null,
               light: lightOf(facts), unread: facts.unread,
               onClick: () => session.back(),

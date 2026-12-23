@@ -63,11 +63,11 @@ export function registerUnansweredCases() {
     assert.equal(p.html.hasAttribute(MAIN_VIEW_HOOK), true, 'the main row did not return to main')
     assertNoLook(p, 'back in main')
   })
-  for (const [where, wide] of [['wide', true], ['rail', false]]) {
-    browserRow('MA-WAIT-EP-01', where, '(Chromium, ' + where + ') the empty icon seat is ' + SIZE.tile + 'px square, and the row, its seat and its name keep their boxes when the look arrives', async (c) => {
+  for (const [where, wide, side] of [['wide', true, SIZE.row], ['rail', false, SIZE.tile]]) {
+    browserRow('MA-WAIT-EP-01', where, '(Chromium, ' + where + ') the empty icon seat is ' + side + 'px square, and the row, its seat and its name keep their boxes when the look arrives', async (c) => {
       const { read, p } = await waitingPage(c, { wide })
       const waiting = await rowBoxes(p)
-      assert.deepEqual(waiting.seat.slice(2), [SIZE.tile, SIZE.tile], 'the seat: ' + show(waiting))
+      assert.deepEqual(waiting.seat.slice(2), [side, side], 'the seat: ' + show(waiting))
       assert.equal(waiting.name !== null, wide, 'the name: ' + show(waiting))
       read.answer(SETTINGS)
       await p.page.settle()

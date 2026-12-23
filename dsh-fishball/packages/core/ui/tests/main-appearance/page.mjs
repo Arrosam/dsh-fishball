@@ -5,8 +5,8 @@
  * data-fishball-main-icon = the shown icon key and the inline custom properties --fishball-theme = the accent,
  * --fishball-fish-eye = a data: URL of the fish eye filled with the accent, --fishball-main-avatar-light / -dark = data:
  * URLs of the 24px tile (that scheme's surface / ink) with the 16px glyph (the fish eye in the accent); all removed on
- * unmount. The main row of the Project sessions list ([data-fishball-session-kind="main"]) shows the 24px tile (wide and
- * rail) with the 16px glyph and carries data-fishball-nav-icon; other Project rows never change with the appearance.
+ * unmount. The main row of the Project sessions list ([data-fishball-session-kind="main"]) shows the tile (20px in the wide
+ * list, 24px in the rail) with the glyph at two thirds of it and carries data-fishball-nav-icon; other Project rows never change with the appearance.
  * data-fishball-page-brand and data-fishball-nav-drawn are no longer set.
  * The reply avatar per view (2026-12-22): only the main view draws main's appearance tile; a Project conversation draws
  * that Project's own icon and a task conversation Fishball's fish, whatever main's saved appearance is, light and dark.
@@ -25,7 +25,7 @@ import { hasChrome } from '../brand/motion.mjs'
 import { AVATAR, DSH_MARK, FOOTER_LOGO } from '../support/brand.mjs'
 import { PROJECT, appearancePage, openProject, projectRecord } from '../support/appearance-page.mjs'
 import { ICON } from '../project-icon/constants.mjs'
-import { COLOR_KEYS, DEEPSEEK_HEX, DRAWING, FISH_EYE, HOOK, ICONS, PALETTE, SCHEMES, SIZE, accentOf, dataText, holds, stored, tileOf } from './constants.mjs'
+import { COLOR_KEYS, DEEPSEEK_HEX, DRAWING, FISH_EYE, HOOK, ICONS, PALETTE, ROW_GLYPH, SCHEMES, SIZE, accentOf, dataText, holds, stored, tileOf } from './constants.mjs'
 
 const show = (v) => JSON.stringify(v)
 export const VARS = Object.freeze(Object.values(HOOK.vars))
@@ -53,14 +53,15 @@ function assertRoot(p, { icon, color }, why) {
     if (icon === 'fishball') assert.ok(svg.includes(FISH_EYE) && holds(svg, accent), why + ': ' + scheme + ' tile has no eye in ' + accent + ': ' + svg)
   }
 }
-/** The main row: data-fishball-nav-icon, a 16px glyph, no DSH mark, no nav-drawn; the fish eye in the accent. */
+/** The main row: data-fishball-nav-icon, a glyph at two thirds of its tile (20px in the wide list, where the row has a name; 24px in the rail), no DSH mark, no nav-drawn; the fish eye in the accent. */
 function assertRow(p, { icon, color }, why) {
   const row = p.mainRow()
   assert.equal(row.props[HOOK.navIcon], icon, why + ': ' + HOOK.navIcon)
   assert.equal(row.props[HOOK.navDrawn], undefined, why + ': ' + HOOK.navDrawn)
   const nodes = nodesOf(row)
-  const glyphs = nodes.filter((n) => n.tag === 'svg' && String(n.props.width) === String(SIZE.glyph) && String(n.props.height) === String(SIZE.glyph))
-  assert.equal(glyphs.length, 1, why + ': 16px glyph svgs in the main row: ' + show(nodes.filter((n) => n.tag === 'svg').map((n) => [n.props.width, n.props.height])))
+  const side = nodes.some((n) => String(n.props.className).includes('fishball-session-name')) ? ROW_GLYPH : SIZE.glyph
+  const glyphs = nodes.filter((n) => n.tag === 'svg' && [n.props.width, n.props.height].every((value) => Math.abs(Number(value) - side) < 0.01))
+  assert.equal(glyphs.length, 1, why + ': glyph svgs of ' + side + 'px in the main row: ' + show(nodes.filter((n) => n.tag === 'svg').map((n) => [n.props.width, n.props.height])))
   assert.deepEqual(nodes.filter((n) => n.props['data-primitive'] === DSH_MARK.primitive), [], why + ': DSH\'s mark drawn')
   if (icon === 'fishball') assert.deepEqual(nodes.filter((n) => n.tag === 'path' && n.props.d === FISH_EYE).map((n) => String(n.props.fill).toLowerCase()), [accentOf(color)], why + ': the main row\'s fish eye')
 }
@@ -128,7 +129,7 @@ export function registerPageAppearanceCases() {
     })
   }
   for (const [where, wide] of [['wide', true], ['rail', false]]) {
-    caseTest('MA-PAGE-BVA-01', where, '(' + where + ', owner prop wide ' + wide + ') the main row holds the 16px glyph of the shown icon; a live wide ↔ rail re-render keeps it', async (c) => {
+    caseTest('MA-PAGE-BVA-01', where, '(' + where + ', owner prop wide ' + wide + ') the main row holds the shown icon\'s glyph at the view\'s size (wide 20px tile, rail 24px); a live wide ↔ rail re-render keeps it', async (c) => {
       const p = await appearancePage(c, { settings: stored('wrench', 'coral'), wide })
       assertRow(p, { icon: 'wrench', color: 'coral' }, where)
       await p.page.setOwner(FOOTER_LOGO.slot, { wide: !wide })
