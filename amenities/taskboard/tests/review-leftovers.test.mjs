@@ -6,32 +6,35 @@
  *  R5 on a sub-Project's board, a failed Back lookup or Retry start of the PARENT names the parent; the page's own does not.
  *  R6 a line on screen follows the interface language, sentence and button, both ways; names, codes and hints stay.
  *  R7 a failed Retry leaves the keyboard focus on the new Retry (or where the owner put it), never on the Project title.
+ * The closing round (Q3-Q6, Q8, Q10; the hosted page is review-leftovers-hosted.test.mjs): a refused Back or tile, Archive and
+ * Delete are newer choices too; a tab never displayed can be closed; a start moves only a lost focus; a slow procedure write moves
+ * no board its owner has left.
  * Techniques: ST (leave / move / return, close / re-enter, failure after failure), DT (board × way out × answer), EP (the
  * kinds of failed answer, of line). Controls (behaviour that must stay) are marked "control". Already covered elsewhere and
  * not repeated: a column collapsed or untouched while loading (TES-06 / TES-07), the own start's nameless line (PSF-DT-01).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { textOf } from 'fishball-test-helpers/react-shim'
+import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
 import { AP, AUTO_JUDGE, DIR, FIXTURE, HARNESS, Q, V3 } from './view/constants.mjs'
 import { boardTab, quoteSpy, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { activeElementIs, briefFields, norm, openBrief, renameProject, show, submitBrief } from './view/tbui-readers.mjs'
+import { activeElementIs, briefFields, cancelIn, dialogs, ensurePicker, formFields, inputValue, norm, openBrief, optionForIcon, renameProject, show, submitBrief } from './view/tbui-readers.mjs'
 import { P, actionIn, onBoard, quoteOf, rowOf } from './view/board-readers.mjs'
 import { openOverflowDelete, previewAnswer } from './view/project-cases.mjs'
-import { dshSidebar } from './view/dsh-sidebar.mjs'
+import { dshSidebar, savedLayouts } from './view/dsh-sidebar.mjs'
 import {
-  DEFAULT, LIBRARY, TCP, api, assertClean, assertHome, bare, browse, docs, failBay, failKid, frameOf, inBoardBack, leaveAll, lineButton, lineText,
-  notes, openLibrary, opensOf, pressBack, projectLines, release, scene, startBay, startDraft, tileOf, verified, visit,
+  DEFAULT, LIBRARY, TCP, api, assertClean, assertHome, bare, bareKid, browse, docs, failBay, failKid, frameOf, heading, inBoardBack, leaveAll, lineButton, lineText, longParent,
+  notes, openLibrary, opensOf, orphan, pressBack, projectLines, release, scene, shelfKid, startBay, startDraft, startKid, tileOf, verified, visit,
 } from './view/project-sessions.mjs'
 
 /** The requirements' contract (hooks, routes, copy); test data, not read from the client. */
 const RVL = Object.freeze({
   hook: Object.freeze({ report: 'data-fishball-report-task', lineName: 'data-fishball-project-line-name' }),
   route: Object.freeze({ taskSession: '/api/fishball-taskboard/task-session' }),
-  action: Object.freeze({ retry: 'retry-project', title: 'rename-project', icon: 'change-icon', saveProcedure: 'save-procedure' }),
+  action: Object.freeze({ retry: 'retry-project', title: 'rename-project', icon: 'change-icon', saveProcedure: 'save-procedure', newProcedure: 'new-procedure' }),
   code: 'fbtest-refused', hint: 'fbtest hint stays as it is.', os: 'EACCES',
   taskSession: 'session-fbtest-rvl-task',
   brief: Object.freeze({ goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' }),
@@ -51,9 +54,9 @@ const ON_DOCS = Object.freeze({ label: 'a Project session\'s board', sid: D, pro
 const FOUND = (taskId) => () => ({ status: TBUI.http.ok, json: { ok: true, taskId, sessionId: RVL.taskSession } })
 const pressReport = (r) => r.s.tab.press(r.s.tab.byAttr(RVL.hook.report, r.id)[0], 'the report')
 /** The board `on` with a reported task in view and the page's openTask recorded in `opened`. */
-async function withReport(c, on) {
+async function withReport(c, on, procedures = [LIBRARY]) {
   const reported = reportedTask(9, on.project)
-  const s = await scene(c, { onScreen: on.sid, kept: true, frame: frameOf(1, { more: [reported], procedures: [LIBRARY] }) })
+  const s = await scene(c, { onScreen: on.sid, kept: true, frame: frameOf(1, { more: [reported], procedures }) })
   const r = { s, id: reported.id, opened: [], rest: linesOn(s.tab) }
   s.tab.world.services[TBUI.pageService].openTask = (target) => { r.opened.push({ ...target }); return true }
   await on.toReport(s)
@@ -192,6 +195,121 @@ for (const [label, on, act, winner] of CHOICES) {
   })
 }
 
+/** Both lookups' answers held: `answer.task()` finds r's task session, `answer.session()` the Project session asked for. */
+function holdLookups(r) {
+  const held = { task: deferred(), session: deferred() }
+  let asked
+  r.s.tab.answer(RVL.route.taskSession, () => held.task.promise)
+  r.s.tab.answer(TBUI.route.session, (call) => { asked = call; return held.session.promise })
+  const resolve = async (which, value) => { held[which].resolve(value); await r.s.tab.settle() }
+  return { task: () => resolve('task', FOUND(r.id)()), session: () => (asked ? resolve('session', verified('session-fbtest-rvl-project')(asked)) : undefined) }
+}
+const openedOn = (r) => ({ tasks: r.opened.length, sessions: r.s.pageView.openCalls.length })
+const NONE_OPENED = Object.freeze({ tasks: 0, sessions: 0 })
+/** A report pending on the page of a Project that is then deleted elsewhere: the board falls back to Home, the owner having pressed nothing. */
+async function homeUnderReport(c) {
+  const r = await withReport(c, { sid: M, project: orphan, toReport: (s) => s.tab.openProject(orphan.id) })
+  const answer = holdLookups(r)
+  await pressReport(r)
+  const frame = frameOf(2)
+  await r.s.tab.deliver({ ...frame, projects: frame.projects.filter((p) => p.id !== orphan.id) })
+  assertHome(r.s, 'the Project gone')
+  return { r, answer }
+}
+const REFUSING = Object.freeze({ starting: [startKid, startBay], 'start failed': [failKid, failBay], unavailable: [bareKid, bare], archived: [shelfKid, null] })
+caseTest('RVL-3-DT-05', 'a report, then a Back that cannot go', 'R3/Q3 DT: a report pending, Back pressed on a sub-Project whose parent is ' + Object.keys(REFUSING).join(' / ') + ': its line shows, and the late report answer opens nothing and keeps the line', async (c) => {
+  for (const [row, [kid]] of Object.entries(REFUSING)) {
+    const r = await withReport(c, { sid: kid.projectSessionId, project: kid, toReport: async () => {} })
+    const answer = holdLookups(r)
+    await pressReport(r)
+    await pressBack(r.s)
+    const line = lineText(r.s.tab)
+    assert.notEqual(line, '', row + ': Back\'s line')
+    await answer.task()
+    assert.deepEqual([openedOn(r), lineText(r.s.tab)], [NONE_OPENED, line], row + ': after the late answer')
+  }
+})
+caseTest('RVL-3-DT-06', 'a report, then a Home tile that cannot open', 'R3/Q3 DT: a report pending, the board fallen back to Home by itself, a starting / start-failed / session-less tile pressed: its line shows, and the late report answer opens nothing and keeps the line', async (c) => {
+  for (const [row, [, project]] of Object.entries(REFUSING).filter(([, [, p]]) => p)) {
+    const { r, answer } = await homeUnderReport(c)
+    await r.s.tab.press(tileOf(r.s, project), row + ' tile')
+    const line = lineText(r.s.tab)
+    assert.notEqual(line, '', row + ': the tile\'s line')
+    await answer.task()
+    assert.deepEqual([openedOn(r), lineText(r.s.tab)], [NONE_OPENED, line], row + ': after the late answer')
+  }
+})
+caseTest('RVL-3-ST-07', 'control: a report, then an openable Home tile', 'Q10b control ST: the same with an openable tile: only the tile opens', async (c) => {
+  const { r, answer } = await homeUnderReport(c)
+  await r.s.tab.press(tileOf(r.s, release), 'the tile')
+  await answer.task()
+  await answer.session()
+  assert.deepEqual([r.opened, r.s.pageView.openCalls.map((call) => call.projectId)], [[], [release.id]])
+})
+caseTest('RVL-3-ST-08', 'control: Home\'s line, a tile pending, the session left', 'Q10c control ST: a refused tile\'s line is on Home, another tile\'s lookup is pending and the owner leaves: on coming back the line is gone', async (c) => {
+  const s = await scene(c, { onScreen: M, kept: true })
+  s.tab.answer(TBUI.route.session, refusal)
+  await s.tab.press(tileOf(s, release), 'a tile')
+  assert.notEqual(lineText(s.tab), '', 'precondition: its line')
+  s.tab.answer(TBUI.route.session, () => deferred().promise)
+  await s.tab.press(tileOf(s, longParent), 'another tile')
+  await elsewhere(s)
+  await visit(s, M)
+  assert.equal(lineText(s.tab), '')
+})
+
+// ================================================================ Q4: a lookup and a dialog
+const deleteDialogs = (tab) => tab.byAttr(V3.hook.deleteDialog).length
+/** The lookups of a Project page: [what is pressed, the board it is pressed on, the press, what it opens once answered]. */
+const PRESSES = Object.freeze([
+  ['a report', ON_DOCS, (r) => pressReport(r), { tasks: 1, sessions: 0 }],
+  ['Back', ON_DOCS, (r) => pressBack(r.s), { tasks: 0, sessions: 1 }],
+  ['Open Project session', ON_API, (r) => pressOpen(r.s), { tasks: 0, sessions: 1 }],
+])
+/** The dialogs: [name, open it on r's page (its preview answered at once), whether it is on screen]. */
+const DIALOGS = Object.freeze([
+  ['Archive project', async (r) => { await r.s.tab.press(r.s.tab.action(TCP.strip.archive)[0], 'Archive project') }, (r) => dialogs(r.s.tab).length],
+  ['Delete project', async (r, on) => { r.s.tab.answer(TBUI.route.delete, () => previewAnswer(on.project)); await openOverflowDelete(r.s.tab) }, (r) => deleteDialogs(r.s.tab)],
+])
+for (const [name, open, count] of DIALOGS) {
+  caseTest('RVL-3-DT-09', PRESSES.map(([what]) => what).join(' / ') + ', then ' + name, 'Q4 DT: a lookup pending when ' + name + ' is pressed is dropped: its late answer opens nothing, the dialog stays and Cancel closes it', async (c) => {
+    const seen = {}
+    for (const [what, on, press] of PRESSES) {
+      const r = await withReport(c, on)
+      const answer = holdLookups(r)
+      await press(r)
+      await open(r, on)
+      assert.equal(count(r), 1, what + ': precondition: the dialog')
+      await answer.task()
+      await answer.session()
+      const after = { ...openedOn(r), dialog: count(r) }
+      await r.s.tab.press(cancelIn(r.s.tab, dialogs(r.s.tab)[0]), 'Cancel')
+      seen[what] = { ...after, cancelled: count(r) }
+    }
+    assert.deepEqual(seen, Object.fromEntries(PRESSES.map(([what]) => [what, { ...NONE_OPENED, dialog: 1, cancelled: 0 }])))
+  })
+}
+caseTest('RVL-3-DT-10', 'Delete project, then ' + PRESSES.map(([what]) => what).join(' / '), 'Q4 DT: a Delete preview pending when the owner makes a newer choice opens no dialog, whichever answer comes first; the newer choice opens', async (c) => {
+  const seen = {}
+  const expected = {}
+  for (const [what, on, press, opens] of PRESSES) {
+    for (const previewFirst of [true, false]) {
+      const row = what + (previewFirst ? ', the preview first' : ', the preview last')
+      const r = await withReport(c, on)
+      const answer = holdLookups(r)
+      const preview = deferred()
+      r.s.tab.answer(TBUI.route.delete, () => preview.promise)
+      await openOverflowDelete(r.s.tab)
+      await press(r)
+      const steps = [async () => { preview.resolve(previewAnswer(on.project)); await r.s.tab.settle() }, async () => { await answer.task(); await answer.session() }]
+      for (const step of previewFirst ? steps : steps.reverse()) await step()
+      seen[row] = { ...openedOn(r), dialogs: deleteDialogs(r.s.tab) }
+      expected[row] = { ...opens, dialogs: 0 }
+    }
+  }
+  assert.deepEqual(seen, expected)
+})
+
 // ================================================================ R4: the board closed while its data loads
 const boardsIn = (s) => s.sidebar.places(D).map(({ displayed }) => displayed)
 const reenter = async (s) => { await visit(s, notes.projectSessionId); await visit(s, D) }
@@ -233,6 +351,48 @@ caseTest('RVL-4-ST-02', 'control: a new entry before the data', 'R4 control ST: 
   await reenter(s)
   await s.tab.deliver(frameOf(1))
   assert.deepEqual(boardsIn(s), [true], 'the new entry\'s board')
+})
+
+/** docs' page reloaded: DSH restores its column, where the board is behind a file page and so was never displayed; its data is on the way. */
+async function restoredBehind(c, options = {}) {
+  const storage = savedLayouts()
+  const first = await scene(c, { onScreen: D, kept: true, sidebar: dshSidebar({ storage, ...options }) })
+  if (!boardsIn(first).length) { first.sidebar.owner.open(); await first.tab.settle() }
+  first.sidebar.owner.openOther()
+  await first.tab.settle()
+  const s = await scene(c, { onScreen: D, kept: true, deliver: false, sidebar: dshSidebar({ storage, ...options }) })
+  assert.deepEqual(boardsIn(s), [false], 'precondition: the board behind the file page')
+  return s
+}
+caseTest('RVL-4-ST-04', 'a board never displayed yet', 'Q5 ST: the page reloaded with the board behind a file page, its tab closed while the data loads: the data opens no board; the next entry does', async (c) => {
+  const s = await restoredBehind(c)
+  await closeBoard(s)
+  for (const revision of [1, 2]) {
+    await s.tab.deliver(frameOf(revision))
+    assert.deepEqual(boardsIn(s), [], 'data ' + revision)
+  }
+  await reenter(s)
+  assert.deepEqual(boardsIn(s), [true], 'the next entry')
+  assertClean(s.tab, 'never displayed')
+})
+for (const [row, options] of [['', {}], [', a sidebar without tabsIn', { tabsIn: false }]]) {
+  caseTest('RVL-4-EP-05', 'control: never displayed, not closed' + row, 'Q5 control' + row + ': the same page, the tab left alone: the data displays a board of the session', async (c) => {
+    const s = await restoredBehind(c, options)
+    await s.tab.deliver(frameOf(1))
+    assert.equal(boardsIn(s).filter(Boolean).length, 1, 'displayed: ' + show(boardsIn(s)))
+    assertClean(s.tab, 'not closed')
+  })
+}
+caseTest('RVL-4-ST-06', 'control: another session\'s board closed', 'Q5/Q10d control ST: docs is entered without data and the board of notes\' session is closed meanwhile: that is not docs\' entry\'s word: the data opens docs\' board, and none for notes', async (c) => {
+  const N = notes.projectSessionId
+  const s = await scene(c, { onScreen: N, kept: true, deliver: false, sidebar: dshSidebar() })
+  s.sidebar.owner.open()
+  await s.tab.settle()
+  await visit(s, D)
+  s.sidebar.controller.closeIn(N, s.sidebar.boards(N)[0].id)
+  await s.tab.settle()
+  await s.tab.deliver(frameOf(1))
+  assert.deepEqual([boardsIn(s), s.sidebar.boards(N).length], [[true], 0])
 })
 
 // ================================================================ R5: whose failure the header line tells
@@ -361,6 +521,75 @@ caseTest('RVL-6-EP-02', 'a saved procedure', 'R6 EP: the line of a saved procedu
     return s.tab
   }, linesOn, { english: 'aved' }))
 
+caseTest('RVL-6-EP-03', 'control: a refused Delete preview, a draft left behind', 'Q10e/f control EP: the line of a refused Delete preview, and of a procedure draft closed because its Project left this board, follow the language, both ways; code and hint stay', async (c) => {
+  await assertFollows('Delete preview', async (lang) => {
+    const s = await scene(c, { ...own(docs), lang })
+    s.tab.answer(TBUI.route.delete, refusal)
+    await openOverflowDelete(s.tab)
+    return s.tab
+  }, linesOn, { kept: [RVL.code, RVL.hint], english: 'Refused' })
+  await assertFollows('draft left', async (lang) => {
+    const s = await scene(c, { ...own(docs), lang })
+    await s.tab.press(s.tab.folder(api.id), 'the api row')
+    await s.tab.press(s.tab.action(DIR.action.procedures)[0], 'Procedures')
+    await s.tab.press(s.tab.action(RVL.action.newProcedure)[0], 'New procedure')
+    await s.tab.deliver(patchedFrame(s.tab, api.id, { parent_project_id: release.id }))
+    return s.tab
+  }, linesOn, { english: 'Not saved:' })
+})
+
+// ================================================================ Q8: a procedure saved or deleted slowly
+const OTHER_PROCEDURE = Object.freeze({ ...LIBRARY, id: 'pr_rvl_other', name: 'fbtest rvl other procedure' })
+/** The pending writes of the editor: [name, send it, the line of its success]. */
+const PROCEDURE_WRITES = Object.freeze([
+  ['Save', async (tab) => { await tab.press(tab.action(RVL.action.saveProcedure)[0], 'Save') }, /^Saved/],
+  ['Delete', async (tab) => { await tab.press(tab.action('delete-procedure')[0], 'Delete'); await tab.press(tab.action('confirm-delete-procedure')[0], 'confirm Delete') }, /deleted/i],
+])
+/** docs' board with LIBRARY's draft in the editor and its write pending; `answer` lets it succeed. */
+async function pendingWrite(c, write) {
+  const r = await withReport(c, ON_DOCS, [LIBRARY, OTHER_PROCEDURE])
+  await startDraft(r.s)
+  const held = deferred()
+  r.s.tab.answer(AUTO_JUDGE.route, () => held.promise)
+  await write(r.s.tab)
+  return { ...r, async answer() { held.resolve(okJson({ procedure: { ...LIBRARY, name: TCP.draftName, version: 2 } })); await r.s.tab.settle() } }
+}
+const editorName = (tab) => formFields(tab).map(inputValue)[0] ?? null
+for (const [name, write, said] of PROCEDURE_WRITES) {
+  caseTest('RVL-9-ST-01', name + ', the owner back on the board', 'Q8 ST: ' + name + ' pending, the owner goes back twice and presses a report; the write succeeds: the board stays, its line shows there, and the report opens its task', async (c) => {
+    const r = await pendingWrite(c, write)
+    const lookups = holdLookups(r)
+    await inBoardBack(r.s)
+    await inBoardBack(r.s)
+    assert.equal(heading(r.s.tab), docs.name, 'precondition: docs\' page')
+    await pressReport(r)
+    await r.answer()
+    assert.deepEqual([heading(r.s.tab), editorName(r.s.tab), linesOn(r.s.tab).filter((line) => said.test(line)).length], [docs.name, null, 1], 'the page and its line: ' + show(linesOn(r.s.tab)))
+    await lookups.task()
+    assert.deepEqual(openedOn(r), { tasks: 1, sessions: 0 }, 'the report')
+  })
+  caseTest('RVL-9-ST-02', name + ', another procedure in the editor', 'Q8 ST: ' + name + ' pending, the owner goes back to the library and opens another procedure; the write succeeds: that editor stays and the line shows', async (c) => {
+    const r = await pendingWrite(c, write)
+    await inBoardBack(r.s)
+    await r.s.tab.press(r.s.tab.byAttr(DIR.procedure, OTHER_PROCEDURE.id)[0], 'the other procedure')
+    assert.equal(editorName(r.s.tab), OTHER_PROCEDURE.name, 'precondition: its editor')
+    await r.answer()
+    assert.deepEqual([editorName(r.s.tab), linesOn(r.s.tab).filter((line) => said.test(line)).length], [OTHER_PROCEDURE.name, 1], show(linesOn(r.s.tab)))
+  })
+  caseTest('RVL-9-ST-03', 'control: ' + name + ', still in the editor', 'Q8 control ST: ' + name + ' succeeds while its editor is open, also after the session was left and entered again: the board returns to the library with the line', async (c) => {
+    for (const leaves of [false, true]) {
+      const r = await pendingWrite(c, write)
+      if (leaves) {
+        await elsewhere(r.s)
+        await visit(r.s, D)
+        assert.equal(editorName(r.s.tab), TCP.draftName, 'precondition: the editor is still open on return')
+      }
+      await r.answer()
+      assert.deepEqual([Boolean(r.s.tab.byAttr(DIR.procedure, OTHER_PROCEDURE.id)[0]), editorName(r.s.tab), linesOn(r.s.tab).filter((line) => said.test(line)).length], [true, null, 1], (leaves ? 'left and back: ' : 'stayed: ') + show(linesOn(r.s.tab)))
+    }
+  })
+}
+
 // ================================================================ R7: where the focus is after a failed Retry
 const legacy = tbuiProject('p_rvl_legacy', 'Legacy pier', { icon: 'flask', legacy: true })
 const plain = tbuiProject('p_rvl_plain', 'Plain pier', { icon: 'book' })
@@ -481,3 +710,75 @@ for (const [label, sid, press] of [['Back', api.projectSessionId, (s) => pressBa
     }
   })
 }
+
+// ================================================================ Q6: a start moves only a lost focus
+/** Where the focus is: the title, the line's Retry, the owner's place (`owner`), or whatever else. */
+function focusAt(tab, owner) {
+  const at = tab.activeElement()
+  if (onTitle(tab)) return 'title'
+  if (tab.action(RVL.action.retry).some((node) => tab.elementOf(node) === at)) return 'retry'
+  return at === owner ? 'owner' : at === tab.world.document.body ? 'body' : at.localName + '.' + at.className
+}
+const startOk = (p) => () => okJson({ project: { id: p.id, projectSessionStatus: 'active' }, session: {}, handoff: { ok: true } })
+/** Focus and press `action`, its request held; answers what lets it end. */
+async function heldPress(tab, action) {
+  const held = deferred()
+  tab.answer(TBUI.route.start, () => held.promise)
+  await pressFocused(tab, action)
+  return async (answer) => { held.resolve(answer()); await tab.settle() }
+}
+async function briefTyped(c) {
+  const tab = await pageOf(c, legacy)
+  await openBrief(tab)
+  for (const [name, value] of Object.entries(RVL.brief)) await tab.type(briefFields(tab)[name], value)
+  return tab
+}
+/** A start from the Project page: [what ends how, the page with it pending, its answer, where a lost focus goes, places only it has]. */
+const inForm = ['inside the form', (tab) => { tab.elementOf(briefFields(tab).goal).focus() }]
+const STARTS = Object.freeze([
+  ['Start with brief succeeds', async (c) => { const tab = await briefTyped(c); return [tab, await heldPress(tab, 'confirm-start-brief')] }, startOk(legacy), 'title', [inForm]],
+  ['Start with brief fails', async (c) => { const tab = await briefTyped(c); return [tab, await heldPress(tab, 'confirm-start-brief')] }, startFailed(legacy), 'title', [inForm]],
+  ['its Retry succeeds', async (c) => { const tab = await briefSent(c, startFailed(legacy)); return [tab, await heldPress(tab, RVL.action.retry)] }, startOk(legacy), 'title', []],
+  ['the header\'s Retry start succeeds', async (c) => { const { tab } = await scene(c, { ...own(failBay), dom: true }); return [tab, await heldPress(tab, TCP.action.retryStart)] }, startOk(failBay), 'title', []],
+  ['the header\'s Retry start fails', async (c) => { const { tab } = await scene(c, { ...own(failBay), dom: true }); return [tab, await heldPress(tab, TCP.action.retryStart)] }, startFailed(failBay), 'retry', []],
+])
+const LOST = Object.freeze([
+  // A browser takes the focus from a button that is disabled while its request runs.
+  ['on the pressed button', (tab) => { const at = tab.activeElement(); if (tab.buttons().some((node) => node.props.disabled && tab.elementOf(node) === at)) at.blur() }],
+  ['nowhere', (tab) => { tab.activeElement().blur() }],
+  ['on the board heading', (tab) => { tab.elementOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0]).focus() }],
+])
+const ELSEWHERE = Object.freeze([['in DSH\'s composer', focusComposer], ['on the icon button', (tab) => { focusOn(tab, RVL.action.icon) }]])
+for (const [label, press, answer, target, more] of STARTS) {
+  caseTest('RVL-7-DT-07', label, 'Q6 DT (' + label + '): a focus lost with what goes (' + [...LOST, ...more].map(([place]) => place).join(', ') + ') goes to ' + (target === 'title' ? 'the Project title' : 'the line\'s Retry') + '; an owner who is ' + ELSEWHERE.map(([place]) => place).join(' or ') + ' stays', async (c) => {
+    const seen = {}
+    const expected = {}
+    for (const [places, wanted] of [[[...LOST, ...more], target], [ELSEWHERE, 'owner']]) {
+      for (const [place, focus] of places) {
+        const [tab, end] = await press(c)
+        focus(tab)
+        const owner = tab.activeElement()
+        await end(answer)
+        seen[place] = focusAt(tab, owner)
+        expected[place] = wanted
+      }
+    }
+    assert.deepEqual(seen, expected)
+  })
+}
+caseTest('RVL-7-EP-08', 'control: a first failure that is no Retry', 'Q6/Q10g control EP: the first failure of a rename and of an icon write, the focus lost: the line shows and its Retry does not take the focus', async (c) => {
+  for (const [row, route, write] of [
+    ['rename', TBUI.route.rename, (tab, sent) => renameProject(tab, plain, 'fbtest new name', sent)],
+    ['icon', TBUI.route.icon, async (tab) => { await ensurePicker(tab); await tab.press(optionForIcon(tab, 'flag'), 'flag') }],
+  ]) {
+    const tab = await pageOf(c, plain)
+    const held = deferred()
+    tab.answer(route, () => held.promise)
+    await write(tab, () => callsTo(tab, route).length > 0)
+    tab.activeElement().blur?.()
+    held.resolve(refusal())
+    await tab.settle()
+    assert.equal(tab.action(RVL.action.retry).length, 1, row + ': the line\'s Retry')
+    assert.notEqual(focusAt(tab), 'retry', row + ': the focus')
+  }
+})
