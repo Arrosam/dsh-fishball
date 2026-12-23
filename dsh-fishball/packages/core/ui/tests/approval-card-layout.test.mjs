@@ -26,6 +26,8 @@ const STATES = Object.freeze([
   ['short', () => wide()], ['long, collapsed', long], ['long, expanded', long, (d) => pressOn(d, PRESS.expand)],
   ['blocked', () => wide({}, { blocked: 'incomplete' })], ['over', () => unavailableCard(wide(), 'request-ended')],
 ])
+/** Page-side: how far the page scrolls sideways (px). */
+const PAGE_OVERFLOW = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'
 /** Page-side: whatever of the front card reaches past its body or hides text sideways, and where the options are. */
 const LAYOUT = String(function layout(px) {
   const front = document.querySelector('[data-fishball-deck-front]')
@@ -39,21 +41,24 @@ const LAYOUT = String(function layout(px) {
   const options = [...front.querySelectorAll('[data-fishball-deck-option]')].map((el) => { const r = el.getBoundingClientRect(); return { label: el.getAttribute('data-fishball-deck-option'), left: Math.round(r.left), width: Math.round(r.width), top: r.top, bottom: r.bottom } })
   return {
     past: [...new Set(past)], sideways: [...new Set(seen.filter((el) => el.scrollWidth > el.clientWidth + px && el.clientWidth > 0 && getComputedStyle(el).display !== 'inline').map(name))],
-    area: area.scrollWidth - area.clientWidth, page: document.documentElement.scrollWidth - document.documentElement.clientWidth, options, text: area.textContent.length,
+    area: area.scrollWidth - area.clientWidth, options, text: area.textContent.length,
   }
 })
 for (const dark of [false, true]) {
   for (const [width, viewport] of WIDTHS) {
     deckCase('APPR-C8-EP-01', (dark ? 'dark ' : 'light ') + width + 'px', 'C8 EP: ' + STATES.map(([row]) => row).join('; ') + ', every id, name and path one long word → nothing reaches past the card or scrolls sideways; the options are one column, Allow once above Reject', async (t) => {
-      const { d } = await openApproval(live, t, approvalCard(), { width, viewport, lang: dark ? 'zh' : 'en' })
+      const d = await live.open(t, { width, viewport, lang: dark ? 'zh' : 'en' })
       if (dark) { await d.run('document.body.setAttribute("data-ds-dark-theme", ""), true'); await d.settle() }
+      // The harness's own page may already be wider than a narrow viewport: only what a card adds counts.
+      const before = await d.run(PAGE_OVERFLOW)
       for (const [row, make, act] of STATES) {
         const card = make()
         const face = await showCard(d, card)
         assert.ok(face.approval?.includes(word(120)), row + ': precondition: the approval block is drawn with its long ids')
         await act?.(d)
-        const { past, sideways, area, page, options } = await d.run('(' + LAYOUT + ')(' + PX + ')')
-        assert.deepEqual({ past, sideways, area: Math.max(area, 0), page: Math.max(page, 0) }, { past: [], sideways: [], area: 0, page: 0 }, row)
+        const { past, sideways, area, options } = await d.run('(' + LAYOUT + ')(' + PX + ')')
+        const page = await d.run(PAGE_OVERFLOW)
+        assert.deepEqual({ past, sideways, area: Math.max(area, 0), page }, { past: [], sideways: [], area: 0, page: before }, row)
         if (row === 'over') continue
         const [first, second] = options
         assert.deepEqual([options.map(({ label }) => label), first.left === second.left && first.width === second.width, first.bottom <= second.top], [[ASKED.allow, ASKED.reject], true, true], row + ': ' + show(options))
