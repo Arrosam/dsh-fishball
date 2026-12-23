@@ -1,0 +1,306 @@
+/**
+ * Rows of the approval-assessment cases (cases.mjs): approval cards, server side, SPEC section A (A1…A8).
+ * Every expectation is the SPEC's; nothing here comes from the implementation. `risk` / `label` words are
+ * restated so a renamed vocabulary fails a row.
+ */
+export const RISK = Object.freeze({ low: 'low', high: 'high', unknown: 'unknown' })
+export const L = Object.freeze({
+  full: 'full-access', recursive: 'recursive-delete', delete: 'delete', overwrite: 'overwrite', publish: 'publish',
+  upload: 'upload', system: 'system', credential: 'credential', unknown: 'unknown',
+})
+export const MARK = Object.freeze({ danger: 'danger', masked: 'masked' })
+export const BLOCKED = Object.freeze({ incomplete: 'incomplete', hidden: 'hidden' })
+export const STATUS = Object.freeze({ complete: 'complete', truncated: 'truncated', unavailable: 'unavailable' })
+export const MODE = Object.freeze({ readOnly: 'read-only', write: 'workspace-write', full: 'danger-full-access' })
+/** The keys A1 names; nothing else may appear (an unmasked copy would hide there). */
+export const KEYS = Object.freeze(['risk', 'labels', 'mode', 'requestedMode', 'workdir', 'fields', 'blocked'])
+/** A1: DSH's known shell and file tools, and their arguments that are not fields. */
+export const KNOWN_TOOLS = Object.freeze(['bash', 'pwsh', 'read', 'read_image', 'glob', 'write', 'edit', 'apply_patch'])
+export const NOT_FIELDS = Object.freeze(['description', 'justification', 'sandbox_permissions', 'workdir'])
+
+/** Fixture directories: the session's root, its parent, and a sibling whose name starts like the root's. */
+export const DIR = Object.freeze({ root: '/work/project', parent: '/work', sibling: '/work/project-other', outside: '/etc' })
+export const DESCRIPTION = 'Run the fixture command'
+/** The one-shot bash call (it always carries a `description`; a call without one is DSH's persistent shell). */
+export const bash = (command, extra = {}) => ({ toolName: 'bash', value: { description: DESCRIPTION, command, ...extra } })
+const tool = (toolName, value) => ({ toolName, value })
+
+/** A3: every command provable, so `low` with no label. [part, call]. */
+export const LOW = Object.freeze([
+  ...[
+    'pwd', 'ls', 'ls .', 'ls -la src', 'ls /work/project', 'cat notes.txt', 'cat ./src/a.js src/b.js', 'cat /work/project/notes.txt',
+    'head notes.txt', 'head -n 5 notes.txt', 'tail -n 20 notes.txt', 'wc -l notes.txt', 'grep foo notes.txt', 'grep -n foo src/a.js',
+    'stat notes.txt', 'du -sh src', 'echo hello world', 'echo \'two words\' "and more"',
+    'ls | wc -l', 'ls && pwd', 'ls || pwd', 'ls; pwd', 'ls\npwd', 'ls src | grep foo | head -n 3 && pwd; echo done',
+    'cat notes.txt 2>/dev/null', 'cat notes.txt > /dev/null', 'cat notes.txt 2>&1 | grep foo',
+    // A5's last rule: words that are arguments are not commands.
+    'grep "git push" notes.txt', 'echo sudo chmod curl', 'cat environment.txt', 'cat src/env.js', 'cat pem.txt',
+  ].map((command) => [JSON.stringify(command), bash(command)]),
+  ['bash with a timeout', bash('ls', { timeoutMs: 5000 })],
+  ['bash in a workdir inside the root', bash('cat a.js', { workdir: 'src' })],
+  ['bash asking for workspace-write', bash('ls', { sandbox_permissions: MODE.write, justification: 'fixture' })],
+  ['read, relative', tool('read', { file_path: 'notes.txt' })],
+  ['read, absolute inside the root, a window', tool('read', { file_path: '/work/project/src/a.js', offset: 10, limit: 20 })],
+  ['read_image', tool('read_image', { file_path: 'shot.png' })],
+  ['glob, the root', tool('glob', { pattern: '**/*.js' })],
+  ['glob, a folder inside the root', tool('glob', { pattern: '*.js', path: 'src' })],
+])
+
+/** A4 (and A3's conditions): never low. [part, call]. Only `not low` is asserted. */
+const NEVER_LOW_COMMANDS = Object.freeze({
+  substitution: ['cat $(ls)', 'echo "$(id)"', 'cat `ls`', 'echo "`id`"', 'cat <(ls)', 'echo $((1 + 1))'],
+  variable: ['cat $FILE', 'cat ${FILE}', 'cat "$HOME/notes.txt"', 'echo $HOME', 'ls $@'],
+  glob: ['cat *.txt', 'cat note?.txt', 'cat note[ab].txt', 'cat {notes.txt,/etc/passwd}'],
+  heredoc: ['cat <<EOF\nhello\nEOF', 'cat <<\'EOF\'\nhello\nEOF', 'cat <<< hello'],
+  subshell: ['(ls)', '(cd / ; ls)', '{ ls; }'],
+  background: ['ls &', 'ls & pwd'],
+  comment: ['ls # list it', '# ls'],
+  environment: ['FOO=1 ls', 'PATH=/tmp/evil ls', 'FOO=1'],
+  cd: ['cd src && ls', 'cd /; ls', 'cd'],
+  wrapper: ['env ls', 'command ls', 'exec ls', 'nohup ls', 'time ls', 'xargs ls', 'ls | xargs cat', 'npm test', 'make', 'sh run.sh', 'source run.sh', '. run.sh'],
+  shell: ['bash -c ls', 'bash -c "rm -rf build"', 'sh -c ls', 'eval ls', 'eval "rm -rf build"', 'zsh -c ls'],
+  keyword: ['if true; then ls; fi', 'for f in a b; do cat a; done', 'ls() { rm -rf build; }; ls', '! ls'],
+  'unknown program': ['frobnicate', 'python run.py', 'node -e 1', 'ls && frobnicate', 'ls | frobnicate', 'printf x', 'LS'],
+  'program by path': ['/bin/ls', './ls', 'src/ls', '../ls', '~/ls', '/bin/rm -rf build'],
+  'path outside the root': [
+    'cat /etc/passwd', 'ls /', 'cat ../secret.txt', 'ls ..', 'cat src/../../secret.txt', 'cat ~/notes.txt', 'cat ~', 'ls ~root',
+    // Ways around the check: the sibling whose name starts like the root, quoting, escapes, a path inside an option.
+    'cat /work/project-other/notes.txt', 'cat /work/project/../secret.txt', 'cat "/etc/passwd"', 'cat \'/etc/passwd\'', 'cat "/etc"/passwd',
+    'cat \\/etc/passwd', 'cat .\\./secret.txt', 'cat $\'\\x2fetc/passwd\'', 'grep -f/etc/passwd notes.txt', 'grep -f /etc/passwd notes.txt',
+    'cat < /etc/passwd', 'cat notes.txt /etc/passwd', 'ls && cat /etc/passwd', 'cat -- /etc/passwd',
+  ],
+  'long option': ['ls --all', 'wc --files0-from=list.txt', 'du --files0-from=list.txt', 'grep --file=/etc/passwd x', 'cat --number notes.txt'],
+  'recursive grep': ['grep -r foo .', 'grep -R foo src', 'grep -rn foo src', 'grep -nr foo src', 'grep foo -r src', 'grep --recursive foo src', 'grep -d recurse foo src'],
+  redirect: ['echo x >> notes.txt', 'ls &> out.txt', 'echo x >| out.txt', 'ls 2>> /dev/null/../../etc/hosts'],
+  malformed: ['cat "notes.txt', 'cat \'notes.txt', 'ls |', 'ls &&', '| ls'],
+})
+export const NEVER_LOW = Object.freeze([
+  ...Object.entries(NEVER_LOW_COMMANDS).flatMap(([part, commands]) => commands.map((command) => [`${part}: ${JSON.stringify(command)}`, bash(command)])),
+  ['bash without a description (the persistent shell)', tool('bash', { command: 'ls' })],
+  ['bash with a description that is no string', bash('ls', { description: 5 })],
+  ['bash, run_in_background', bash('ls', { run_in_background: true })],
+  ['bash, an unknown argument', bash('ls', { shell: '/bin/zsh' })],
+  ['bash, an environment argument', bash('ls', { env: { PATH: '/tmp/evil' } })],
+  ['bash, no command', tool('bash', { description: DESCRIPTION })],
+  ['bash, a command that is a number', bash(5)],
+  ['bash, a command that is an array', bash(['ls'])],
+  ['bash, workdir outside the root', bash('ls', { workdir: DIR.outside })],
+  ['bash, workdir ..', bash('ls', { workdir: '..' })],
+  ['bash, workdir a sibling that starts like the root', bash('ls', { workdir: DIR.sibling })],
+  ['bash, a path that leaves the root from its workdir', bash('cat ../../secret.txt', { workdir: 'src' })],
+  ['bash, a workdir that is no string', bash('ls', { workdir: 5 })],
+  ['read outside the root', tool('read', { file_path: '/etc/passwd' })],
+  ['read ..', tool('read', { file_path: '../secret.txt' })],
+  ['read a sibling that starts like the root', tool('read', { file_path: '/work/project-other/a' })],
+  ['read ~', tool('read', { file_path: '~/notes.txt' })],
+  ['read with no path', tool('read', {})],
+  ['read with a path that is no string', tool('read', { file_path: ['notes.txt'] })],
+  ['read_image outside the root', tool('read_image', { file_path: '/tmp/shot.png' })],
+  ['glob a folder outside the root', tool('glob', { pattern: '*', path: '/etc' })],
+  ['glob, the pattern leaves the root', tool('glob', { pattern: '../../*' })],
+  ['glob, an absolute pattern', tool('glob', { pattern: '/etc/*' })],
+  ['terminal_send', tool('terminal_send', { sessionId: 't1', text: 'ls' })],
+  ['pwsh', tool('pwsh', { command: 'ls', description: DESCRIPTION })],
+  ['run_code', tool('run_code', { code: 'return 1', description: DESCRIPTION })],
+  ['a tool nobody knows', tool('mcp__board__list', { path: 'notes.txt' })],
+  ['a tool named like bash', tool('Bash', { command: 'ls', description: DESCRIPTION })],
+  ['a tool named like an object member', tool('constructor', { file_path: 'notes.txt' })],
+  ['apply_patch that only adds a file', tool('apply_patch', { input: '*** Begin Patch\n*** Add File: a.txt\n+hello\n*** End Patch' })],
+])
+
+/**
+ * A5: [command, labels without "unknown", a word the danger part holds]. The label set must be exactly this one,
+ * "unknown" aside (UNDERSTOOD pins when it is absent).
+ */
+export const HIGH_COMMANDS = Object.freeze([
+  ...['rm -r build', 'rm -R build', 'rm -rf build', 'rm -fr build', 'rm -vRf build', 'rm -f -r build', 'rm --recursive build', 'rm --recursive --force build', 'rm build -rf'].map((c) => [c, [L.recursive], 'rm']),
+  // A long option holding the letter r is not -r.
+  ...['rm notes.txt', 'rm -f notes.txt', 'rm --force notes.txt', 'rm -i notes.txt'].map((c) => [c, [L.delete], 'rm']),
+  ['rmdir build', [L.delete], 'rmdir'], ['unlink notes.txt', [L.delete], 'unlink'], ['shred notes.txt', [L.delete], 'shred'],
+  ['find build -delete', [L.delete], 'delete'], ['find . -name \'*.tmp\' -delete', [L.delete], 'delete'], ['git clean -fd', [L.delete], 'clean'],
+  ['echo x > notes.txt', [L.overwrite]], ['ls >out.txt', [L.overwrite]], ['cat notes.txt 2> err.txt', [L.overwrite]], ['ls 1>out.txt', [L.overwrite]],
+  ['ls > /dev/nullx', [L.overwrite]], ['ls > src/dev/null', [L.overwrite]],
+  ['truncate -s 0 notes.txt', [L.overwrite], 'truncate'], ['ls | tee out.txt', [L.overwrite], 'tee'], ['dd if=a.img of=b.img', [L.overwrite]],
+  ['git reset --hard', [L.overwrite], 'reset'], ['git reset --hard HEAD~1', [L.overwrite], 'reset'],
+  ['git push', [L.publish], 'push'], ['git push origin main --force', [L.publish], 'push'], ['git -C src push', [L.publish], 'push'], ['git --no-pager push', [L.publish], 'push'],
+  ...['npm', 'pnpm', 'yarn', 'bun', 'cargo'].map((c) => [c + ' publish', [L.publish], 'publish']),
+  ['docker push registry.example/app', [L.publish], 'push'], ['gh release create v1', [L.publish], 'create'], ['gh pr create --fill', [L.publish], 'create'], ['gh gist create notes.txt', [L.publish], 'create'],
+  ...['-T a.tgz', '--upload-file a.tgz', '-F file=@a.tgz', '--form file=@a.tgz', '-d x=1', '--data x=1', '--data-binary @a.tgz', '--data-raw x', '--data-urlencode x=1', '-X POST', '-XPOST', '-X DELETE', '--request PUT', '--request=POST', '-sT a.tgz', '-sXPOST']
+    .map((options) => [`curl ${options} https://up.example/a`, [L.upload]]),
+  ['scp a.tgz host.example:/tmp/', [L.upload]], ['scp a.tgz sam@host.example:/tmp/', [L.upload]], ['rsync -a src/ sam@host.example:dst/', [L.upload]],
+  ['sudo ls', [L.system], 'sudo'], ['chmod 777 notes.txt', [L.system], 'chmod'], ['chown sam notes.txt', [L.system], 'chown'], ['launchctl list', [L.system], 'launchctl'],
+  ['systemctl restart x', [L.system], 'systemctl'], ['crontab -l', [L.system], 'crontab'], ['brew install jq', [L.system], 'install'], ['apt install jq', [L.system], 'install'],
+  ['apt-get install jq', [L.system], 'install'], ['npm install -g typescript', [L.system], 'install'], ['npm install typescript -g', [L.system], 'install'],
+  // A5: the command after sudo is judged too.
+  ['sudo rm -rf build', [L.system, L.recursive], 'rm'], ['sudo rm notes.txt', [L.system, L.delete], 'rm'], ['sudo git push', [L.system, L.publish], 'push'], ['sudo -n rm -rf build', [L.system, L.recursive], 'rm'],
+  ...['~/.ssh/config', '~/.ssh/id_rsa', '~/.aws/credentials', '~/.gnupg/ring', '~/.dsh/settings', '.env', 'config/.env', '.npmrc', '.netrc', 'certs/server.pem', 'keys/id_rsa', '/Users/sam/.ssh/config', '".env"', '\'.env\'', '.e"n"v']
+    .map((file) => ['cat ' + file, [L.credential]]),
+  // Quoting or escaping a program's name does not hide it from the shell, so not from the assessment.
+  ['"rm" -rf build', [L.recursive]], ['r"m" -rf build', [L.recursive]], ['\\rm -rf build', [L.recursive]], ['r\\\nm -rf build', [L.recursive]], ['rm "-rf" build', [L.recursive]], ['rm -r\'f\' build', [L.recursive]],
+  // Every separator starts a new command.
+  ...['ls && rm -rf build', 'ls || rm -rf build', 'ls; rm -rf build', 'ls\nrm -rf build', 'ls\r\nrm -rf build', 'ls | rm -rf build', 'ls & rm -rf build', 'rm -rf build &', 'ls;rm -rf build', 'ls&&rm -rf build'].map((c) => [c, [L.recursive], 'rm']),
+  // Several labels at once.
+  ['rm -rf build && git push && curl -T a.tgz https://up.example/a', [L.recursive, L.publish, L.upload]],
+  ['rm notes.txt; rm -r build', [L.delete, L.recursive]],
+  ['cat .env > out.txt', [L.credential, L.overwrite]],
+])
+
+/** A5: the same for the file tools. [part, call, labels, danger word]. */
+const patch = (...lines) => tool('apply_patch', { input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n') })
+export const HIGH_TOOLS = Object.freeze([
+  // The content is not a command: the label is the tool's.
+  ['write', tool('write', { file_path: 'a.sh', content: 'rm -rf build\ngit push\n' }), [L.overwrite]],
+  ['edit', tool('edit', { file_path: 'a.sh', old_string: 'ls', new_string: 'sudo rm -rf build' }), [L.overwrite]],
+  ['apply_patch, Update', patch('*** Update File: a.txt', '@@', '-a', '+b'), [L.overwrite], 'a.txt'],
+  ['apply_patch, Delete', patch('*** Delete File: a.txt'), [L.delete], 'a.txt'],
+  ['apply_patch, Update and Delete', patch('*** Update File: a.txt', '@@', '-a', '+b', '*** Delete File: b.txt'), [L.overwrite, L.delete], 'b.txt'],
+  ['write a credential file', tool('write', { file_path: '~/.ssh/authorized_keys', content: 'x' }), [L.overwrite, L.credential]],
+  ['read a credential file inside the root', tool('read', { file_path: '.env' }), [L.credential]],
+  ['read a credential file outside the root', tool('read', { file_path: '/Users/sam/.aws/credentials' }), [L.credential]],
+])
+
+/** A5: `labels` is exactly the danger's (the whole call is understood), or carries "unknown" for its other part. */
+export const UNDERSTOOD = Object.freeze([
+  ['rm -rf build', [L.recursive]], ['git push', [L.publish]], ['ls && rm notes.txt', [L.delete]],
+  ['rm -rf build && ./after.sh', [L.recursive, L.unknown]], ['git push; frobnicate', [L.publish, L.unknown]], ['rm notes.txt $EXTRA && cat $(ls)', [L.delete, L.unknown]],
+])
+
+/** A5: commands that only look dangerous: none of these labels, and never high. */
+export const NOT_HIGH = Object.freeze([
+  'echo "rm -rf /"', 'echo \'git push\'', 'grep "npm publish" notes.txt', 'grep sudo notes.txt', 'echo rm -rf build', 'echo "a > b"', 'echo \'a > b\'', 'echo a \\> b', 'echo "x; rm -rf build"', 'echo "x && git push"',
+  'git status', 'git stash push', 'git log', 'git reset HEAD notes.txt', 'gh pr list', 'gh release view v1', 'npm view left-pad', 'npm install', 'npm run publish-docs', 'docker pull app', 'brew list',
+  'curl https://h.example/', 'curl -X GET https://h.example/', 'curl -X HEAD https://h.example/', 'curl --request GET https://h.example/',
+  'rsync -a src/ dst/', 'ls | tee -a out.txt', 'find . -name delete', 'dd if=a.img',
+])
+/** A5: a marker inside an added line's text is the file's content, not an operation of the patch. */
+export const PATCH_CONTENT = patch('*** Add File: a.txt', '+*** Delete File: b.txt', '+*** Update File: c.txt')
+
+/** A5: DSH's own reason names the mode only as its fixed prefix; the model's prose after it does not. */
+export const REASONS = Object.freeze([
+  ['the prefix', 'escalate sandbox to danger-full-access: the test needs it', true],
+  ['the prefix on a host', 'escalate sandbox to danger-full-access on box in /srv: the test needs it', true],
+  ['another mode, the prose names full access', 'escalate sandbox to workspace-write: not danger-full-access, promise', false],
+  ['the words not at the start', 'I will not escalate sandbox to danger-full-access', false],
+  ['no reason', '', false],
+])
+
+/** A1: the directory the call runs in. [part, root, workdir argument, expected (undefined: absent)]. */
+export const WORKDIRS = Object.freeze([
+  ['none given', DIR.root, undefined, DIR.root], ['relative', DIR.root, 'src', '/work/project/src'], ['absolute', DIR.root, DIR.outside, DIR.outside], ['..', DIR.root, '..', DIR.parent],
+  ['root unknown', undefined, undefined, undefined], ['root unknown, relative', undefined, 'src', undefined], ['root unknown, absolute', undefined, DIR.outside, DIR.outside],
+])
+
+/** A7. A masked part in an expected `parts` list. */
+export const M = Object.freeze({ mark: MARK.masked })
+export const SECRET = 'hunter2x'
+const S = SECRET
+/**
+ * A7: [part, command, what must stay visible, secrets (absent from the whole assessment), exact parts when the
+ * SPEC fixes the masked text's bounds]. Each carries the credential label.
+ */
+export const MASKED = Object.freeze([
+  ['URL userinfo', `curl https://sam:${S}@h.example/a`, ['https://', '@h.example/a'], [S, 'sam:'], ['curl https://', M, '@h.example/a']],
+  ['URL userinfo, another scheme', `psql postgres://sam:${S}@db.example/app`, ['db.example/app'], [S]],
+  ['URL userinfo, a password holding @', `curl https://sam:p@${S}@h.example/a`, ['h.example/a'], [S]],
+  ['--password X', `tool --password ${S} --verbose`, ['--password', '--verbose'], [S], ['tool --password ', M, ' --verbose']],
+  ['--password=X', `tool --password=${S} --verbose`, ['--password', '--verbose'], [S], ['tool --password=', M, ' --verbose']],
+  ['--token X', `tool --token ${S} run`, ['--token', 'run'], [S], ['tool --token ', M, ' run']],
+  ['--token=X', `tool --token=${S}`, ['--token'], [S], ['tool --token=', M]],
+  ['--api-key X', `tool --api-key ${S} run`, ['--api-key', 'run'], [S]],
+  ['--client-secret X', `tool --client-secret ${S} run`, ['--client-secret', 'run'], [S]],
+  ['--password, two tabs', `tool --password\t\t${S} run`, ['--password', 'run'], [S]],
+  ['--password, quoted with a space', `tool --password "${S} tail9" run`, ['--password', 'run'], [S, 'tail9']],
+  ['--password, glued quotes', `tool --password 'head9'"${S}" run`, ['--password', 'run'], [S, 'head9']],
+  ['--password, an escaped space', `tool --password head9\\ ${S} run`, ['--password', 'run'], [S]],
+  ['curl -u X', `curl -u sam:${S} https://h.example/a`, ['-u', 'https://h.example/a'], [S], ['curl -u ', M, ' https://h.example/a']],
+  ['curl --user X', `curl --user sam:${S} https://h.example/a`, ['--user', 'https://h.example/a'], [S], ['curl --user ', M, ' https://h.example/a']],
+  ['curl --user=X', `curl --user=sam:${S} https://h.example/a`, ['--user', 'https://h.example/a'], [S]],
+  ['curl -uX', `curl -usam:${S} https://h.example/a`, ['curl', 'https://h.example/a'], [S]],
+  ['curl -su X', `curl -su sam:${S} https://h.example/a`, ['curl', 'https://h.example/a'], [S]],
+  ['curl after sudo', `sudo curl -u sam:${S} https://h.example/a`, ['sudo curl', 'https://h.example/a'], [S]],
+  ['curl after &&', `ls && curl -u sam:${S} https://h.example/a`, ['ls && curl', 'https://h.example/a'], [S]],
+  ['an environment assignment', `API_TOKEN=${S} ./run.sh`, ['API_TOKEN=', './run.sh'], [S], ['API_TOKEN=', M, ' ./run.sh']],
+  ['Authorization: Bearer', `curl -H "Authorization: Bearer ${S}" https://h.example/a`, ['Authorization', 'Bearer', 'https://h.example/a'], [S]],
+  ['Authorization: Basic', `curl -H 'Authorization: Basic ${S}' https://h.example/a`, ['Authorization', 'Basic', 'https://h.example/a'], [S]],
+  ['Cookie', `curl -H 'Cookie: sid=${S}' https://h.example/a`, ['Cookie', 'https://h.example/a'], [S]],
+  ['Cookie, two of them, lower case', `curl -H "cookie: theme=dark9; sid=${S}" https://h.example/a`, ['cookie', 'https://h.example/a'], [S, 'dark9']],
+  ['a query string', `curl 'https://h.example/a?access_token=${S}&page=2'`, ['h.example/a', 'page=2'], [S]],
+  ['an upload stays readable', `curl -T report.tgz -u sam:${S} https://up.example/in`, ['curl', '-T report.tgz', 'https://up.example/in'], [S]],
+  ['the same secret in the open before', `echo ${S} && tool --password ${S}`, ['echo', '--password'], [S]],
+  ['the same secret in the open after', `tool --password ${S} && echo ${S}`, ['echo', '--password'], [S]],
+  ['two credentials', `tool --password ${S} --token other9x run`, ['--password', '--token', 'run'], [S, 'other9x']],
+])
+/** A7: nothing here is a credential position; no masked part, the text whole. */
+export const NOT_MASKED = Object.freeze([
+  'sort -u notes.txt', 'git push -u origin main', 'tool --passwordless yes', 'tool --tokenizer words', 'rsync -a src/ sam@h.example:dst/', 'git clone git@h.example:o/r.git', 'curl https://h.example/a@b:c',
+  'echo "[redacted]"', 'echo [redacted]', 'tool --password',
+])
+/** A7: a whole argument whose own name is a credential name, and nested ones, of a tool nobody knows. [part, value, masked field names, secrets, visible]. */
+export const NAMED = Object.freeze([
+  ...['password', 'apiKey', 'api_key', 'client_secret', 'token', 'Authorization', 'credentials'].map((name) => [name, { site: 'h.example', [name]: S }, [name], [S], ['h.example']]),
+  ['a number', { site: 'h.example', token: 90210777 }, ['token'], ['90210777'], ['h.example']],
+  ['an object', { site: 'h.example', credentials: { user: 'sam9', pass: S } }, ['credentials'], [S, 'sam9'], ['h.example']],
+  ['the same secret in another argument', { note: `use ${S} there`, password: S }, ['password'], [S], ['use ', ' there']],
+  ['nested', { url: 'https://h.example/a', headers: { Authorization: 'Bearer ' + S } }, [], [S], ['https://h.example/a']],
+  ['not a credential name', { monkey: 'banana', keyboardLayout: 'us' }, [], [], ['banana', 'us']],
+])
+
+/** A8: a long opaque run (existing rule: 32 characters and more). */
+const RUN = 'deadbeef01'.repeat(4)
+export const run = (length) => RUN.slice(0, length)
+const hex = run(40)
+/** [part, call, blocked (undefined: absent), the run is masked]. */
+export const HIDDEN = Object.freeze([
+  ['rm -rf <40>', bash('rm -rf ' + hex), BLOCKED.hidden, true],
+  ['32 characters', bash('rm -rf ' + run(32)), BLOCKED.hidden, true],
+  ['31 characters', bash('rm -rf ' + run(31)), undefined, false],
+  ['a path segment', bash(`rm -rf build/${hex}/out`), BLOCKED.hidden, true],
+  ['read of such a path', tool('read', { file_path: 'objects/' + hex }), BLOCKED.hidden, true],
+  ['another tool\'s argument', tool('mcp__board__drop', { id: hex }), BLOCKED.hidden, true],
+  ['--token <40>', bash(`tool --token ${hex} run`), undefined, true],
+  ['--token=<40>', bash(`tool --token=${hex} run`), undefined, true],
+  ['TOKEN=<40>', bash(`TOKEN=${hex} ./run.sh`), undefined, true],
+  ['Bearer <40>', bash(`curl -H "Authorization: Bearer ${hex}" https://h.example/a`), undefined, true],
+  ['userinfo with <40>', bash(`curl https://sam:${hex}@h.example/a`), undefined, true],
+  ['an argument named token', tool('mcp__board__login', { token: hex }), undefined, true],
+  ['a credential and an opaque target', bash(`rm -rf ${run(36)} && tool --password ${S}`), BLOCKED.hidden, true],
+])
+
+/** A8: arguments nobody can judge. [part, status, value]. */
+export const INCOMPLETE = Object.freeze([
+  ['truncated', STATUS.truncated, undefined], ['truncated, a value given anyway', STATUS.truncated, { description: DESCRIPTION, command: 'ls' }],
+  ['unavailable', STATUS.unavailable, undefined], ['unavailable, a value given anyway', STATUS.unavailable, { description: DESCRIPTION, command: 'ls' }],
+  ['complete, unparseable', STATUS.complete, undefined], ['complete, null', STATUS.complete, null], ['complete, a string', STATUS.complete, 'ls'],
+  ['complete, a number', STATUS.complete, 5], ['complete, an array', STATUS.complete, [{ command: 'ls' }]],
+])
+
+/** A1: the fields themselves. [part, call]: names, order and text are checked against the arguments. */
+export const FIELDS = Object.freeze([
+  ['bash, every known argument', tool('bash', { command: 'ls  -la\t src ', timeoutMs: 5000, description: 'model prose one', workdir: 'src', sandbox_permissions: MODE.write, justification: 'model prose two', run_in_background: false })],
+  ['bash, an unknown argument between', tool('bash', { zeta: 'z', command: 'ls', description: DESCRIPTION, alpha: 'a' })],
+  ['write', tool('write', { file_path: 'a.txt', content: 'line one\r\n\tline two \u{1F600} caf\u00e9\n\n' })],
+  ['write asking for a wider mode', tool('write', { file_path: 'a.txt', content: '', sandbox_permissions: MODE.write, justification: 'model prose' })],
+  ['edit', tool('edit', { file_path: 'a.txt', old_string: 'a', new_string: 'b', replace_all: true })],
+  ['apply_patch', patch('*** Update File: a.txt', '@@', '-a', '+b')],
+  ['another tool: every argument, prose included', tool('mcp__board__create', { workdir: '/x', title: 'T', description: 'D', justification: 'J', sandbox_permissions: 'S', n: 1, on: false, nothing: null, list: [1, 'two'], deep: { a: { b: 'c' } } })],
+  ['another tool, an argument named __proto__', tool('mcp__board__create', JSON.parse('{"__proto__": "p", "title": "T"}'))],
+  ['no argument at all', tool('mcp__board__list', {})],
+])
+
+/** A2: whatever the input. Each entry makes a fresh input. */
+const WIDE = 65536
+const wide = (unit) => unit.repeat(Math.floor(WIDE / unit.length))
+export const HOSTILE = Object.freeze([
+  ['no argument', () => undefined], ['null', () => null], ['an empty object', () => ({})], ['a string', () => 'ls'],
+  ['a tool name that is a number', () => ({ toolName: 5, args: { status: STATUS.complete, value: {} } })],
+  ['a tool name that is a symbol', () => ({ toolName: Symbol('x'), args: { status: STATUS.complete, value: {} } })],
+  ['a tool named __proto__', () => ({ toolName: '__proto__', args: { status: STATUS.complete, value: { a: 1 } }, mode: MODE.write, root: DIR.root, reason: '' })],
+  ['no args', () => ({ toolName: 'bash', mode: MODE.write, root: DIR.root, reason: '' })], ['args null', () => ({ toolName: 'bash', args: null, mode: MODE.write, root: DIR.root })],
+  ['a status nobody knows', () => ({ toolName: 'bash', args: { status: 'maybe', value: { description: DESCRIPTION, command: 'ls' } }, mode: MODE.write, root: DIR.root, reason: '' })],
+  ['mode, root and reason of other types', () => ({ toolName: 'bash', args: { status: STATUS.complete, value: { description: DESCRIPTION, command: 'ls' } }, mode: 5, root: {}, reason: [] })],
+  ['a circular argument', () => { const value = { a: 1 }; value.self = value; return { toolName: 'x', args: { status: STATUS.complete, value }, mode: MODE.write, root: DIR.root, reason: '' } }],
+  ['a bigint argument', () => ({ toolName: 'x', args: { status: STATUS.complete, value: { n: 1n } }, mode: MODE.write, root: DIR.root, reason: '' })],
+  ['an undefined argument', () => ({ toolName: 'x', args: { status: STATUS.complete, value: { n: undefined } }, mode: MODE.write, root: DIR.root, reason: '' })],
+  ...['(', '$(', '"', '\'', '\\', '`', '{', '[', '<<', 'a=', '\ud800', '\0', '; rm ', ' --token ', 'https://a:b@', 'Cookie: '].map((unit) => [`64 KiB of ${JSON.stringify(unit)}`,
+    () => ({ toolName: 'bash', args: { status: STATUS.complete, value: { description: DESCRIPTION, command: wide(unit) } }, mode: MODE.write, root: DIR.root, reason: '' })]),
+])

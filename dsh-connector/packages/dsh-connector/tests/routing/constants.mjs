@@ -306,6 +306,9 @@ export const REVIEW_X = Object.freeze({
     outcome: Object.freeze({ allowed: 'allowed-once', rejected: 'rejected', cancelled: 'cancelled', unavailable: 'unavailable' }),
     assistantEvent: 'assistant/message',
     toolCallBlock: 'tool-call',
+    /** What tells the sandbox mode a session's calls run in, and the directory. */
+    sandboxPolicy: 'sandboxPolicy',
+    workingDirectory: 'workingDirectory',
     /** The DSH services the session port requires on its context (stubs: no session is ever attached). */
     services: Object.freeze(['sessions', 'sessionController', 'agents', 'workspaceRegistry']),
   }),
@@ -324,7 +327,13 @@ export const REVIEW_X = Object.freeze({
   sessions: Object.freeze({ s: 'fbtest-rx-s', t: 'fbtest-rx-t' }),
   shellTool: 'bash',
   shellArgument: 'command',
+  /** DSH's one-shot bash always carries a description (its persistent shell never does). */
+  shellDescription: 'fbtest: run the fixture command',
+  policy: Object.freeze({ mode: 'workspace-write', root: '/fbtest/rx/project' }),
+  /** A program nobody knows: assessed unknown. */
   command: (n) => `fbtest-rx-command-${n}`,
+  /** A read-only command: assessed low, so a grant may cover it (approval cards, SPEC A3, A9). */
+  lowCommand: (n) => `echo fbtest-rx-low-${n}`,
   reason: 'Do not run',
   allowReason: 'fbtest allow reason',
   /** HIGH-RISK-APPROVAL rows: the manager's reason (sent with padding, recorded trimmed), the log line's fixed words, a secret shape. */
@@ -337,6 +346,7 @@ export const REVIEW_X = Object.freeze({
   }),
   dshReason: 'fbtest rx permission',
   grantMs: 3600 * 1000,
+  shortGrantMs: 6000,
   injected: 'fbtest rx injected storage failure',
   /** The fake grants clock and its one-tick boundary (BVA of an end time). */
   t0: Date.UTC(2026, 10, 18),

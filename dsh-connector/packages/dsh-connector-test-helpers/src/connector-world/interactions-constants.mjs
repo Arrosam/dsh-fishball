@@ -83,6 +83,7 @@ export const IX = Object.freeze({
     askRow: 'tool-ask-user', askPackage: '@deepseek-ai/dsh-tool-ask-user', timedMode: 'timed',
     sandboxPolicyPackage: 'dsh-sandbox-policy',
     approvalService: 'approval',
+    workingDirectoryService: 'workingDirectory',
     approvalEvent: 'approval/request', questionEvent: 'user-questions/request', agentCreated: 'agent/created',
     toolResult: 'tool/result', userMessage: 'user/message',
     userSource: 'user', running: 'running', idle: 'idle',
@@ -124,13 +125,16 @@ export const IX = Object.freeze({
     askTool: 'fbtest_ask',
     echoTool: 'fbtest_echo',
     terminalOpen: 'terminal_open',
+    shell: 'bash',
+    shellDescription: 'fbtest: run the fixture command',
+    readTool: 'read',
     otherTool: 'fbtest_other_tool',
     /** [name, asks] — the root fixture tools the extension registers. */
-    tools: Object.freeze([['bash', true], ['pwsh', true], ['terminal_send', true], ['terminal_open', true], ['fbtest_ask', true], ['fbtest_echo', false]]),
+    tools: Object.freeze([['bash', true], ['pwsh', true], ['terminal_send', true], ['terminal_open', true], ['read', true], ['fbtest_ask', true], ['fbtest_echo', false]]),
     parameters: Object.freeze({
       type: 'object',
       properties: Object.freeze({
-        command: Object.freeze({ type: 'string' }), text: Object.freeze({ type: 'string' }), pad: Object.freeze({ type: 'string' }),
+        command: Object.freeze({ type: 'string' }), text: Object.freeze({ type: 'string' }), file_path: Object.freeze({ type: 'string' }), pad: Object.freeze({ type: 'string' }),
         nocall: Object.freeze({ type: 'boolean' }), fakecall: Object.freeze({ type: 'boolean' }), as: Object.freeze({ type: 'string' }),
       }),
     }),

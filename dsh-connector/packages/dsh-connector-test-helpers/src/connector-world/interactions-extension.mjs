@@ -125,6 +125,15 @@ export async function ops({ ctx, model, agentOf, eventSummary, plain, createUser
     },
     setPolicy({ sessionId, policy }) { ctx.get(IX.dsh.approvalService).setPolicy(live(sessionId), policy); return ctx.get(IX.dsh.approvalService).effectivePolicy(live(sessionId).session) },
     setSandbox({ sessionId, mode }) { setSandboxMode(live(sessionId).session, mode); return true },
+    /** The session's working directory; `name` first moves it to that folder, as DSH's own worktree operations do. */
+    async directory({ sessionId, name }) {
+      const agent = live(sessionId)
+      const service = ctx.get(IX.dsh.workingDirectoryService)
+      if (name === undefined) return service.get(agent.session)
+      const cwd = path.join(process.env.DSH_HOME, IX.dsh.workDir, name)
+      fs.mkdirSync(cwd, { recursive: true })
+      return service.set(agent, fs.realpathSync(cwd))
+    },
     /** `/plan` and `/plan off`, as the user types them. */
     async planCommand({ sessionId, off = false }) {
       const done = await ctx.commands.execute(live(sessionId), off ? IX.dsh.planOff : IX.dsh.planOn, [], new AbortController().signal)

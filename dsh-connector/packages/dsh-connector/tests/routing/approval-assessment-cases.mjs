@@ -1,0 +1,250 @@
+/**
+ * Approval cards, server side, SPEC A9, A10 and A11 on the REAL session domain, routing, mailbox and storage
+ * (review-x-cases.mjs `domainWorld`; DSH's sandbox mode and session directory are a stub the row sets):
+ * - A9 (DT: assessed risk × decision × the model's own risk): what the settlement and DSH's log record, and which
+ *   grants are refused;
+ * - A10 (DT: a standing grant × what the later call adds; EP: the session's mode and directory; the byte bound);
+ * - A11 (DT: an earlier connector's grant record, kind × state × whether storage deletes it; ST: start, another
+ *   start, Take back and Hand over again, a succession).
+ */
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { sleep } from 'dsh-connector-test-helpers/wait'
+import { APPROVAL_DECISION, GRANT_KIND, REFUSAL, RISK } from '../../mcp-schema/index.js'
+import { quiet, until } from './cases.mjs'
+import { REVIEW_X as RX } from './constants.mjs'
+import { allow, answer, asked, domainWorld, exactGrant, fateOf, grantFor, highRiskLines, listed, manage, moduleOf, offerFor, row } from './review-x-cases.mjs'
+
+const S = RX.sessions.s
+const D = RX.dsh
+const FULL = Object.freeze({ sandbox_permissions: 'danger-full-access', justification: 'fixture' })
+const LOW = RX.lowCommand(1)
+/** Calls the connector does not assess low. [part, command, more arguments]. */
+const NOT_LOW = Object.freeze([
+  ['unknown', RX.command(1), {}],
+  ['high: a recursive delete', 'rm -rf fbtest-rx-build', {}],
+  ['high: a read-only command asking for full access', LOW, FULL],
+])
+const GRANTS = Object.freeze({
+  [GRANT_KIND.exact]: () => ({ kind: GRANT_KIND.exact, expiresAt: Date.now() + RX.grantMs }),
+  [GRANT_KIND.prefix]: (command) => ({ kind: GRANT_KIND.prefix, prefix: command, expiresAt: Date.now() + RX.grantMs }),
+})
+const grant = (kind, command) => ({ decision: APPROVAL_DECISION.grant, risk: RISK.low, reason: RX.allowReason, grant: GRANTS[kind](command) })
+
+async function managedWorld(t, sdk, options) {
+  const x = await domainWorld(t, sdk, options)
+  await manage(x, S, x.A)
+  return x
+}
+/** A standing prefix grant for `command`, made by answering its own call. */
+async function prefixGranted(x, command) {
+  const r = await asked(x, S, command)
+  const reply = await answer(x, r, grant(GRANT_KIND.prefix, command))
+  assert.equal(reply?.ok, true, 'the grant of a low request was refused: ' + JSON.stringify(reply))
+  assert.equal(await r.outcome, D.outcome.allowed)
+  return reply.grantId
+}
+
+// ------------------------------------------------------------------------------------------------ A9
+
+function a9(sdk) {
+  for (const [part, command, extra] of NOT_LOW) {
+    row(sdk, 'APPR-A9', `DT (allow sent as low; ${part})`, 'accepted and the call runs; the settlement and one high-risk log line record it as high', async (t) => {
+      const x = await managedWorld(t, sdk)
+      const r = await asked(x, S, command, extra)
+      assert.deepEqual(await answer(x, r, allow()), { ok: true })
+      assert.equal(await r.outcome, D.outcome.allowed)
+      assert.deepEqual(x.settlements.map((s) => [s.risk, s.reason]), [[RISK.high, RX.allowReason]])
+      const lines = highRiskLines(x)
+      assert.equal(lines.length, 1, 'not exactly one high-risk line')
+      for (const word of [S, r.approvalId, x.A, RX.allowReason]) assert.ok(lines[0].text.includes(word), `the record lacks ${word}: ${lines[0].text}`)
+    })
+    row(sdk, 'APPR-A9', `DT (prompt_answer allow sent as low; ${part})`, 'accepted; one high-risk log line names the prompt', async (t) => {
+      const x = await domainWorld(t, sdk)
+      const c = x.call(S, command, extra)
+      let prompt
+      await until(async () => { prompt = (await x.d.interactions.listPrompts()).find((p) => p.sessionId === S); return prompt }, 'the stock prompt to show')
+      const reply = await x.d.interactions.answerPrompt({ promptId: prompt.promptId, ...allow(), principalKey: x.A })
+      assert.equal(reply?.ok, true, JSON.stringify(reply))
+      assert.equal(await c.outcome, D.outcome.allowed)
+      assert.deepEqual(highRiskLines(x).map((line) => line.text.includes(prompt.promptId)), [true])
+    })
+    for (const kind of Object.keys(GRANTS)) {
+      row(sdk, 'APPR-A9', `DT (grant ${kind} sent as low; ${part})`, `→ ${REFUSAL.grantNeedsLowRisk}; nothing granted or stored; the offer stays live and an allow then decides it once`, async (t) => {
+        const x = await managedWorld(t, sdk)
+        const r = await asked(x, S, command, extra)
+        assert.deepEqual(await answer(x, r, grant(kind, command)), { ok: false, code: REFUSAL.grantNeedsLowRisk })
+        assert.deepEqual([await listed(x), x.seam.records(RX.grantsDomain), x.settlements], [[], [], []])
+        assert.ok(offerFor(x, S, command), 'a refused grant ended the offer')
+        assert.equal(r.settled(), false)
+        assert.deepEqual(await answer(x, r, allow()), { ok: true })
+        assert.equal(await r.outcome, D.outcome.allowed)
+        assert.equal(await fateOf(x, S, command, extra), 'offered', 'an allow left a standing grant behind')
+      })
+    }
+  }
+  row(sdk, 'APPR-A9', 'DT (allow sent as low; assessed low)', 'recorded as low; no high-risk line', async (t) => {
+    const x = await managedWorld(t, sdk)
+    const r = await asked(x, S, LOW)
+    assert.deepEqual(await answer(x, r, allow()), { ok: true })
+    assert.equal(await r.outcome, D.outcome.allowed)
+    assert.deepEqual([x.settlements.map((s) => s.risk), highRiskLines(x)], [[RISK.low], []])
+  })
+  for (const [part, at] of [['mode unknown', { mode: undefined }], ['directory unknown', { root: undefined }], ['a full-access session', { mode: FULL.sandbox_permissions }]]) {
+    row(sdk, 'APPR-A9', `EP (${part})`, `a read-only command is not assessed low: a grant → ${REFUSAL.grantNeedsLowRisk}`, async (t) => {
+      const x = await managedWorld(t, sdk)
+      Object.assign(x.policy, at)
+      const r = await asked(x, S, LOW)
+      assert.deepEqual(await answer(x, r, exactGrant()), { ok: false, code: REFUSAL.grantNeedsLowRisk })
+    })
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ A10
+
+/** A later call under the prefix grant of LOW. [part, command, more arguments, fate]. `description: undefined` leaves it out. */
+const LATER = Object.freeze([
+  ['the same', LOW, {}, 'covered'], ['longer', LOW + ' more', {}, 'covered'], ['a read-only command after it', LOW + ' && ls src', {}, 'covered'],
+  ['a publish after it', LOW + ' && git push', {}, 'offered'], ['a delete after it', LOW + '; rm -rf build', {}, 'offered'], ['into a file', LOW + ' > notes.txt', {}, 'offered'],
+  ['a substitution', LOW + ' $(id)', {}, 'offered'], ['into a shell', LOW + ' | sh', {}, 'offered'], ['in the background', LOW + ' &', {}, 'offered'],
+  ['a file outside the directory', LOW + ' && cat /etc/passwd', {}, 'offered'], ['asking for full access', LOW, FULL, 'offered'],
+  ['run_in_background', LOW, { run_in_background: true }, 'offered'], ['without a description (the persistent shell)', LOW, { description: undefined }, 'offered'],
+])
+function a10(sdk) {
+  for (const [part, command, extra, fate] of LATER) {
+    row(sdk, 'APPR-A10', `DT (a prefix grant, then: ${part})`, fate, async (t) => {
+      const x = await managedWorld(t, sdk)
+      await prefixGranted(x, LOW)
+      assert.equal(await fateOf(x, S, LOW), 'covered', 'the grant covers nothing')
+      assert.equal(await fateOf(x, S, command, extra), fate)
+    })
+  }
+  for (const [part, at] of [['the mode turns to full access', { mode: FULL.sandbox_permissions }], ['the mode is unknown', { mode: undefined }], ['the directory is unknown', { root: undefined }]]) {
+    row(sdk, 'APPR-A10', `ST (exact and prefix grants; ${part}; back again)`, 'neither covers while the call is not assessed low; both cover again after', async (t) => {
+      const x = await managedWorld(t, sdk)
+      const exact = await grantFor(x, S, RX.lowCommand(2))
+      await prefixGranted(x, LOW)
+      Object.assign(x.policy, at)
+      for (const command of [exact.command, LOW]) assert.equal(await fateOf(x, S, command), 'offered', command)
+      Object.assign(x.policy, RX.policy)
+      for (const command of [exact.command, LOW]) assert.equal(await fateOf(x, S, command), 'covered', command)
+    })
+  }
+  row(sdk, 'APPR-A10', 'BVA (a covered command longer than the argument bound)', 'rejected before any grant and any offer; no use is counted', async (t) => {
+    const x = await managedWorld(t, sdk)
+    const grantId = await prefixGranted(x, LOW)
+    const long = x.call(S, LOW + ' word'.repeat(RX.readLimits.argumentExcerptBytes))
+    assert.equal(await long.outcome, D.outcome.rejected)
+    assert.equal(long.stockShown(), false)
+    assert.deepEqual(x.w.routing.liveOffers(S), [])
+    await quiet()
+    assert.equal((await x.d.interactions.listGrants()).find((g) => g.grantId === grantId).uses, 0)
+  })
+}
+
+// ------------------------------------------------------------------------------------------------ A11
+
+/** The grants' durable layout before this change: the record's known members, without the new format mark. */
+const LEGACY = Object.freeze({ version: 1, layout: 'per-record', id: 'grt_00000000000000000000000000000001' })
+const LEGACY_STATES = Object.freeze(['active', 'pending', 'ended'])
+/** Writes A's old grant for LOW in S straight into the grants' domain, as an earlier connector stored it. */
+async function seedLegacy(sdk, w, A, kind, state) {
+  const { argumentsDigest } = await moduleOf(sdk, path.join(path.dirname(RX.grantsEntry), 'call-log.js'), ['argumentsDigest'])
+  const args = { description: RX.shellDescription, [RX.shellArgument]: LOW }
+  const domain = await w.ctx.storageDomain.open(w.helpers.defineDomain({
+    name: RX.grantsDomain.domain, version: LEGACY.version, layout: LEGACY.layout, tables: { [RX.grantsDomain.table]: w.helpers.domainTable({ parse: (value) => value }) },
+  }))
+  await domain.table(RX.grantsDomain.table).put(LEGACY.id, {
+    sessionId: S, principalKey: A, toolName: RX.shellTool, kind, ...(kind === GRANT_KIND.exact ? { argumentsDigest: argumentsDigest(args) } : { prefix: LOW }),
+    createdAt: Date.now(), expiresAt: Date.now() + RX.grantMs, uses: 0, ...(state === 'active' ? {} : { state }),
+  })
+  await domain.close()
+}
+/** Storage that refuses to delete grant records, and (`marks`) to write them too, until `stop()`. */
+function refuseDeletes(seam, marks = false) {
+  const faults = ['delete', 'deleteMany', ...(marks ? ['put', 'update'] : [])].map((op) => seam.fail({ ...RX.grantsDomain, op }))
+  return () => { for (const fault of faults) fault.stop() }
+}
+/** A world whose connector starts over an earlier connector's grant, S managed by A already. */
+function legacyWorld(t, sdk, { kind = GRANT_KIND.exact, state = 'active', arm = () => {} } = {}) {
+  return domainWorld(t, sdk, { before: async (w, { seam, A }) => {
+    assert.deepEqual(await w.managed.manage(S, A), { ok: true }, 'harness: manage refused')
+    await seedLegacy(sdk, w, A, kind, state)
+    arm(seam)
+  } })
+}
+/** The old grant has no effect: its call is offered, and nobody lists it. */
+async function assertDead(x, when) {
+  assert.equal(await fateOf(x, S, LOW), 'offered', `the old grant covers ${when}`)
+  assert.deepEqual(await listed(x), [], `the old grant is listed ${when}`)
+}
+const stored = (x) => x.seam.records(RX.grantsDomain).some(([id]) => id === LEGACY.id)
+
+function a11(sdk) {
+  for (const kind of Object.keys(GRANTS)) for (const state of LEGACY_STATES) {
+    row(sdk, 'APPR-A11', `DT (an old ${kind} grant, ${state})`, 'covers and lists nothing from the first start on; its record is deleted', async (t) => {
+      const x = await legacyWorld(t, sdk, { kind, state })
+      await assertDead(x, 'after the start')
+      await until(() => !stored(x), 'the old record to be deleted')
+      await x.restart()
+      await assertDead(x, 'after another start')
+    })
+    for (const marks of [false, true]) {
+      row(sdk, 'APPR-A11', `ST (an old ${kind} grant, ${state}; storage refuses its delete${marks ? ' and every write' : ''} on two starts)`, 'the connector starts; the grant never covers or lists; once storage works again it is deleted', async (t) => {
+        const x = await legacyWorld(t, sdk, { kind, state, arm: (seam) => refuseDeletes(seam, marks) })
+        await assertDead(x, 'though its delete failed')
+        await x.restart((again) => refuseDeletes(again.seam, marks))
+        await assertDead(x, 'after a second start whose delete failed')
+        await x.restart()
+        await assertDead(x, 'after a start whose delete worked')
+        await until(() => !stored(x), 'the old record to be deleted')
+      })
+    }
+  }
+  row(sdk, 'APPR-A11', 'ST (delete refused → Take back → Hand over again)', 'the old grant does not revive', async (t) => {
+    const x = await legacyWorld(t, sdk, { arm: refuseDeletes })
+    assert.deepEqual(await x.w.handover.takeBack(S), { ok: true })
+    await manage(x, S, x.A)
+    await quiet()
+    await assertDead(x, 'after Take back and Hand over')
+  })
+  row(sdk, 'APPR-A11', 'ST (delete refused → succession A → B)', 'the old grant does not move to B: it covers and lists nothing', async (t) => {
+    const x = await legacyWorld(t, sdk, { arm: refuseDeletes })
+    assert.equal((await x.w.routing.succeedPrincipal(x.A, x.B, async () => ({ ok: true })))?.ok, true)
+    await x.w.routing.afterChanges?.(async () => {})
+    await quiet()
+    assert.equal(x.w.managed.managerOf(S), x.B)
+    await assertDead(x, 'under its successor')
+  })
+  row(sdk, 'APPR-A11', 'EP (a new grant beside an old one whose delete is refused)', 'the new grant covers, is the only one listed, survives a restart with its uses, and once revoked nothing covers', async (t) => {
+    let stop
+    const x = await legacyWorld(t, sdk, { arm: (seam) => { stop = refuseDeletes(seam) } })
+    await assertDead(x, 'before the new grant')
+    const { grantId } = await grantFor(x, S, LOW)
+    assert.deepEqual(await listed(x), [grantId])
+    await until(async () => (await x.d.interactions.listGrants())[0]?.uses === 1, 'the use to be counted')
+    stop()
+    await x.restart()
+    assert.deepEqual((await x.d.interactions.listGrants()).map((g) => [g.grantId, g.uses]), [[grantId, 1]])
+    assert.equal(await fateOf(x, S, LOW), 'covered', 'a new grant did not survive the restart')
+    assert.deepEqual(await x.d.interactions.revokeGrant({ grantId, reason: RX.reason, principalKey: x.A }), { ok: true })
+    await assertDead(x, 'after the new grant was revoked')
+  })
+  row(sdk, 'APPR-A11', 'BVA (a new grant at its end time)', 'covers before it, not after, a restart between', async (t) => {
+    const x = await managedWorld(t, sdk)
+    const r = await asked(x, S, LOW)
+    const reply = await answer(x, r, exactGrant(Date.now() + RX.shortGrantMs))
+    assert.equal(reply?.ok, true, JSON.stringify(reply))
+    await r.outcome
+    await x.restart()
+    assert.equal(await fateOf(x, S, LOW), 'covered')
+    await sleep(reply.expiresAt - Date.now() + RX.tickMs)
+    await assertDead(x, 'past its end')
+  })
+}
+
+export function registerApprovalAssessmentCases(sdk) {
+  a9(sdk)
+  a10(sdk)
+  a11(sdk)
+}
