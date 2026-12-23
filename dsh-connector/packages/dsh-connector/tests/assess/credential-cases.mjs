@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks'
 import { bash, DECLARED, DIR, L, LOW, MARK, MODE, RISK, STATUS, tool } from './constants.mjs'
 import {
   ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, DATA_FILES, EXACT, HEAVY, KEY_VARIABLES, LOW_CALLS, NAME_FORMS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES,
-  PLACES, PLAIN_NAMES, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, TIME, TOKEN_FORMS,
+  PLACES, PLAIN_NAMES, REVIEWED, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, TIME, TOKEN_FORMS, WORDS,
 } from './credential-constants.mjs'
 import { assertAbsent, assertHidden, assertPlain, assertShape, check, partsOf, plainParts, rowOf, show } from './oracle.mjs'
 
@@ -40,8 +40,10 @@ export function registerCredentialCases(sdk) {
   }
 
   // ---------------------------------------------------------------- A2
-  for (const [command, verdict] of SAMPLES) row('ASSESS3-A2-MASK', show(command), verdict === 'data' ? 'masked; may be allowed' : 'masked; blocked hidden', (assessCall) => {
-    (verdict === 'data' ? assertData : assertHidden)(check(assessCall, bash(command)), [S])
+  const VERDICT = { data: ['may be allowed', assertData], hides: ['blocked hidden', assertHidden], open: ['blocked or not is not asked', (a, secrets) => { assertAbsent(a, secrets); assert.ok(masked(a)) }] }
+  for (const [command, verdict] of SAMPLES) row('ASSESS3-A2-MASK', show(command), 'masked; ' + VERDICT[verdict][0], (assessCall) => VERDICT[verdict][1](check(assessCall, bash(command)), [S]))
+  for (const value of WORDS) row('ASSESS3-A2-WORDS', value, 'more than words: masked in a file and in program text', (assessCall) => {
+    for (const call of [tool('write', { file_path: 'a.json', content: `{"password": "${value}"}` }), tool('run_code', { code: `const labels = { password: "${value}" }` })]) assertHidden(check(assessCall, call), [value])
   })
   for (const [part, call, field, parts] of EXACT) row('ASSESS3-A2-EXACT', part, 'only the value goes', (assessCall) => {
     const a = check(assessCall, call)
@@ -80,8 +82,9 @@ export function registerCredentialCases(sdk) {
     const a = check(assessCall, call)
     assert.equal(a.blocked, masked(a) ? 'hidden' : undefined, show(a.fields))
   })
+  for (const command of REVIEWED) row('ASSESS3-A4-REVIEW', command, 'blocked hidden', (assessCall) => assertHidden(check(assessCall, bash(command)), []))
   for (const [part, call, takes] of NOT_CERTAINLY_DATA) row('ASSESS3-A4-HIDES', part, 'one condition missing: blocked hidden', (assessCall) => {
-    assertHidden(check(assessCall, call, takes === undefined ? {} : { takes }), [S, 'payload.sh', 'evil.example', '/tmp/x'])
+    assertHidden(check(assessCall, call, takes === undefined ? {} : { takes }), [S, 'payload.sh', 'evil.example', '/tmp/x', 'sk-payload'])
   })
   for (const [part, call] of CERTAINLY_DATA) row('ASSESS3-A4-DATA', part, 'every condition met: may be allowed', (assessCall) => assertData(check(assessCall, call), [S]))
   for (const [files, assertFile, title] of [[DATA_FILES, assertData, 'a data file: may be allowed'], [OTHER_FILES, assertHidden, 'no data file: blocked hidden']]) {

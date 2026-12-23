@@ -209,8 +209,8 @@ const S = SECRET
 const AWS_KEY_ID = 'AKIAIOSFODNN7EXAMPLE'
 /**
  * A7: [part, command, what must stay visible, secrets (absent from the whole assessment), exact parts when the
- * SPEC fixes the masked text's bounds]. Each carries the credential label. MASKED stand in a program known to take
- * a credential, so do not block; the others' program is not known, so they do (SPEC-3 A4).
+ * SPEC fixes the masked text's bounds]. Each carries the credential label. MASKED stand where a known program takes
+ * a credential, so do not block; the others stand anywhere else, so they do (SPEC-3 A4).
  */
 export const MASKED = Object.freeze([
   ['URL userinfo', `curl https://sam:${S}@h.example/a`, ['https://', '@h.example/a'], [S, 'sam:'], ['curl https://', M, '@h.example/a']],
@@ -241,7 +241,6 @@ export const MASKED = Object.freeze([
   ['a form field, last', `curl --data-raw "target=/prod&password=${S}" https://h.example/a`, ['target=/prod'], [S], ['curl --data-raw "target=/prod&password=', M, '" https://h.example/a']],
   ['two form fields', `curl -d "password=${S}&target=/prod&token=other9x&page=2" https://h.example/a`, ['target=/prod', 'page=2'], [S, 'other9x'], ['curl -d "password=', M, '&target=/prod&token=', M, '&page=2" https://h.example/a']],
   ['a multipart field beside a file', `curl -F password=${S} -F file=@a.tgz https://h.example/a`, ['-F file=@a.tgz', 'https://h.example/a'], [S], ['curl -F password=', M, ' -F file=@a.tgz https://h.example/a']],
-  ['an AWS access key id before a command', `AWS_ACCESS_KEY_ID=${AWS_KEY_ID} aws s3 ls`, ['aws s3 ls'], [AWS_KEY_ID], ['AWS_ACCESS_KEY_ID=', M, ' aws s3 ls']],
   // White space may stand in a header or a cookie.
   ['two cookies, lower case', `curl -H "cookie: theme=dark9; sid=${S}" https://h.example/a`, ['cookie', 'https://h.example/a'], [S, 'dark9']],
 ])
@@ -253,6 +252,8 @@ export const MASKED_ELSEWHERE = Object.freeze([
   ['--password, two tabs', `tool --password\t\t${S} run`, ['--password', 'run'], [S]],
   ['--password, glued quotes', `tool --password 'head9'"${S}" run`, ['--password', 'run'], [S, 'head9']],
   ['an environment assignment', `API_TOKEN=${S} ./run.sh`, ['API_TOKEN=', './run.sh'], [S], ['API_TOKEN=', M, ' ./run.sh']],
+  // The program is known, but aws takes no assignment (SPEC-3 A4, the rule of position).
+  ['an AWS access key id before a command', `AWS_ACCESS_KEY_ID=${AWS_KEY_ID} aws s3 ls`, ['aws s3 ls'], [AWS_KEY_ID], ['AWS_ACCESS_KEY_ID=', M, ' aws s3 ls']],
   ['two credentials', `tool --password ${S} --token other9x run`, ['--password', '--token', 'run'], [S, 'other9x']],
 ])
 /** Whether a credential of a program run by sudo may be allowed is not asked. */
