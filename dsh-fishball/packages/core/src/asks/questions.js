@@ -558,16 +558,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   /** Why the approval card `record` can no longer allow its request, by core's own records, or undefined. */
   const unavailableOf = (record) => (record.declined === true ? APPROVAL_CARD.unavailable.ended : approvals.stateOf(record.approval, issuerOf(record)))
   /**
-   * Why a send's answers to approval cards may not be taken, or undefined. An allow is checked against the live request. A
-   * rejection only needs that the request is still this one: it is taken while its DSH cannot be read, since it allows nothing.
+   * Why a send's answers to approval cards may not be taken, or undefined, read live. A rejection only needs that the request
+   * is not known to be another one now: it is taken while its DSH cannot be read or its call shown, since it allows nothing.
    */
   async function approvalHeld(members) {
     for (const { record, answer, [Q.clickedFlag]: allows } of members) {
       if (record.approval === undefined || isSkip(answer)) continue
       // Its rejection stands; words DSH gave back may be sent again.
       if (record.declined === true && !allows) continue
-      const reason = unavailableOf(record) ?? (allows ? await approvals.check(record.approval, issuerOf(record)) : undefined)
-      if (reason !== undefined && (allows || reason !== APPROVAL_CARD.unavailable.unreadable)) return reason
+      const reason = unavailableOf(record) ?? await approvals.check(record.approval, issuerOf(record))
+      if (reason !== undefined && (allows || APPROVAL_CARD.over.includes(reason))) return reason
     }
     return undefined
   }
@@ -1058,7 +1058,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (!(record.approvedIds ?? []).includes(questionId) || declined(record.approval)) return refusal(HIGH_RISK.refusal.notApproved)
       if (used.includes(questionId)) return refusal(HIGH_RISK.refusal.used)
       // A prompt keeps its id when its session's mode changes, so what the owner saw must also still be so.
-      if (!sameOffer(record.approval, boundRequest(request, caller)) || (assessment !== undefined && digest(assessment) !== record.approval.shown)) return refusal(HIGH_RISK.refusal.otherRequest)
+      if (!sameOffer(record.approval, boundRequest(request, caller)) || digest(assessment) !== record.approval.shown) return refusal(HIGH_RISK.refusal.otherRequest)
       await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
       return ok
     })
@@ -1246,6 +1246,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
   function cardItem(record, pending) {
     const { cardId, askedAt, sessionId, taskId, approval, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    const { shown: _shown, bindingId: _bindingId, ...listed } = approval ?? {}
     const unavailable = approval === undefined || pending.length === 0 ? undefined : unavailableOf(record)
     const projectId = scopeProjectOf(record)
     const issuer = { sessionId, ...(taskId === undefined ? {} : { taskId }), ...(projectId === undefined ? {} : { projectId }) }
@@ -1257,7 +1258,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
       // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
       ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
-      ...(approval === undefined ? {} : { approval: { ...approval, ...(unavailable === undefined ? {} : { unavailable }) } }),
+      ...(approval === undefined ? {} : { approval: { ...listed, ...(unavailable === undefined ? {} : { unavailable }) } }),
       ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
     }]
   }

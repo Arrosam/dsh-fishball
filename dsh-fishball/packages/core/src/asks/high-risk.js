@@ -119,7 +119,7 @@ const notAccepted = (result) => result?.ok !== true && result?.message !== FACAD
  *   C06: whether the actual caller may decide this request, checked on every guarded call whether
  *   the high-risk switch is on or off; the card proof below is the extra threshold for a high-risk
  *   allow, never the permission to decide at all
- * @param {(request: object, caller: object | undefined) => Promise<{ok: true, assessment: {risk: string}} | {ok: false, reason: string}>} options.inspect
+ * @param {(request: object, caller: object | undefined) => Promise<{ok: true, assessment: {risk: string}} | {ok: false, code: string, reason: string}>} options.inspect
  *   the request as its connector lists it now (approval-requests.js)
  * @param {(request: object, caller: object | undefined) => boolean} options.declined whether the owner rejected it (questions.js)
  * @param {(request: object, caller: object | undefined) => Promise<void>} [options.answered] told of an answer the connector accepted; never rejects
@@ -156,8 +156,12 @@ export function createHighRiskGate({ enabled, useApproval, authorize, inspect, d
         if (allowed?.ok !== true) return refusal(allowed?.code ?? MCP.refusal.operationFailed)
       }
       if (decision !== APPROVAL.decision.allow && decision !== APPROVAL.decision.grant) return send(sentArgs(args, nested))
-      const found = await inspect(request, caller)
-      if (found.ok !== true) return refusal(HIGH_RISK.unavailableCode[found.reason] ?? MCP.refusal.expired, HIGH_RISK.text[found.reason] ?? HIGH_RISK.text.unchecked, { reason: found.reason })
+      const refused = (code, reason) => refusal(code, HIGH_RISK.text[reason], { reason })
+      let found
+      try { found = await inspect(request, caller) } catch { found = undefined }
+      if (found?.ok !== true) return refused(found?.code ?? MCP.refusal.operationFailed, found?.reason)
+      if (!isRecord(found.assessment)) return refused(MCP.refusal.unsupportedOperation, APPROVAL_CARD.unavailable.unsupported)
+      if (found.assessment.blocked === APPROVAL_CARD.incomplete) return refused(MCP.refusal.expired, APPROVAL_CARD.unavailable.incomplete)
       const low = found.assessment.risk === APPROVAL.risk.low
       const allow = () => send(sentArgs(args, nested, low ? APPROVAL.risk.low : APPROVAL.risk.high))
       if (decision === APPROVAL.decision.grant && !low) return refusal(HIGH_RISK.refusal.grantNeedsLowRisk)

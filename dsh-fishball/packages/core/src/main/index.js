@@ -944,7 +944,7 @@ export async function apply(ctx, config) {
       offersNamed: (offerId) => events.answers.offersNamed(offerId), standing: (request) => events.answers.standing(request),
       answeredOffer: (request) => events.answers.answeredOffer(request),
     },
-    authorize: authorizeApproval, targets: () => targets?.service.list()?.targets ?? [], callTool: ports.callTool, changed: () => questions.bindingsChanged(), logger,
+    authorize: authorizeApproval, ownerOf: (event) => recipients.ownerOfWork(event), targets: () => targets?.service.list()?.targets ?? [], callTool: ports.callTool, changed: () => questions.bindingsChanged(), logger,
   })
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
@@ -963,7 +963,7 @@ export async function apply(ctx, config) {
     // Fishball's high-risk approval gate on every target's approval_answer (asks/high-risk.js).
     guard: createHighRiskGate({
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
-      useApproval: (ref, request, give, caller) => questions.useApproval(ref, request, give, caller),
+      useApproval: (...args) => questions.useApproval(...args),
       authorize: authorizeApproval,
       inspect: (request, caller) => approvals.inspect(request, caller),
       declined: (request, caller) => questions.declined(request, caller),

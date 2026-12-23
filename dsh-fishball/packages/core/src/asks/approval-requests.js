@@ -10,7 +10,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { APPROVAL, MCP } from '../../contracts/constants.js'
 import { codeOf } from '../events/diagnostics.js'
-import { APPROVAL_CARD, ASK_LOG, QUESTION_CARD } from './constants.js'
+import { APPROVAL_CARD, ASK_LOG } from './constants.js'
 import { HIGH_RISK } from './high-risk.js'
 import { undecidedOn } from '../manager/pending-requests.js'
 import { isRecord, nonBlank } from './question-shape.js'
@@ -60,13 +60,14 @@ const sourceOf = ({ targetId, endpointEpoch }) => ({ targetId, endpointEpoch })
  * @param {object} options
  * @param {{offersNamed: Function, standing: Function, answeredOffer: Function}} options.answers core's ledger of offers (events/answers.js)
  * @param {(request: object, caller: object) => {ok: boolean, code?: string}} options.authorize who may decide a request (main/index.js `authorizeApproval`)
+ * @param {(event: object) => {taskId: string, bindingId: string} | null} options.ownerOf the task a worker works for now (wake-queue/recipients.js `ownerOfWork`); throws while that cannot be told
  * @param {() => readonly object[]} options.targets the DSHs' views (`targetId`, `endpointEpoch`, `name`)
  * @param {(source: object, tool: string, args: object) => Promise<object>} options.callTool one connector call, past the model's gate
  * @param {() => void} options.changed the listed cards may differ now (questions.js `bindingsChanged`)
  * @param {{warn: Function}} [options.logger]
  * @returns the `approvals` port of questions.js, and `inspect`, the high-risk gate's (high-risk.js)
  */
-export function createApprovalRequests({ answers, authorize, targets, callTool, changed, logger }) {
+export function createApprovalRequests({ answers, authorize, ownerOf, targets, callTool, changed, logger }) {
   const bindingOf = (request, caller) => ({ targetId: caller?.[C.targetId], endpointEpoch: caller?.[C.endpointEpoch], ...request })
   async function answered(binding) {
     try { await answers.answeredOffer(binding) } catch (error) { logger?.warn(ASK_LOG.answeredFailed, codeOf(error)) }
@@ -95,6 +96,14 @@ export function createApprovalRequests({ answers, authorize, targets, callTool, 
     return assessment === undefined ? no(U.unsupported) : { ok: true, row, assessment }
   }
 
+  /** Whether the board still has the worker with that task under the binding its request was routed by; the answer tool asks the same. */
+  function heldBy(taskId, binding) {
+    try {
+      const owner = ownerOf({ sourceSessionId: binding.sessionId, source: sourceOf(binding) })
+      return owner?.taskId === taskId && owner.bindingId === binding.bindingId ? undefined : U.moved
+    } catch { return U.unreadable }
+  }
+
   /** How the request stands for `issuer` by core's own records: a reason it can no longer be allowed, or undefined. */
   function stateOf(binding, issuer) {
     if (viewOf(binding) === undefined) return U.unreadable
@@ -107,7 +116,7 @@ export function createApprovalRequests({ answers, authorize, targets, callTool, 
         [C.workerSessionId]: binding.sessionId, [C.requestId]: binding.requestId, [C.offerId]: binding.offerId,
       }),
     })
-    if (allowed.ok === true) return undefined
+    if (allowed.ok === true) return issuer.taskId === undefined ? undefined : heldBy(issuer.taskId, binding)
     return allowed.code === MCP.refusal.operationFailed ? U.unreadable : U.moved
   }
 
@@ -160,18 +169,16 @@ export function createApprovalRequests({ answers, authorize, targets, callTool, 
       return isDeepStrictEqual(found.assessment, approval.assessment) ? stateOf(approval, issuer) : U.changed
     },
 
-    /** The gate's reading of the request an answer names: `{ok: true, assessment}` or `{ok: false, reason}`. */
+    /** The gate's reading of the request an answer names: `{ok: true, assessment}` or `{ok: false, code, reason}`. */
     async inspect(request, caller) {
       const found = await read(bindingOf(request, caller))
-      return found.ok && found.assessment.blocked === APPROVAL_CARD.incomplete ? no(U.incomplete) : found
+      return found.ok ? found : { ...found, code: HIGH_RISK.unavailableCode[found.reason] ?? MCP.refusal.expired }
     },
 
     /** Rejects the request with the owner's words. A failure is the caller's to log: nothing can allow the request any more either way. */
     async reject(approval, text) {
       const channel = channelOf(approval)
-      const chars = [...text]
-      const max = APPROVAL_CARD.rejectChars
-      const reason = chars.length > max ? chars.slice(0, max - 1).join('') + QUESTION_CARD.ellipsis : text
+      const reason = [...text].slice(0, APPROVAL_CARD.rejectChars).join('')
       const result = await callTool(sourceOf(approval), channel.answer, channel.reject(approval, { decision: APPROVAL.decision.reject, reason }))
       if (result?.ok !== true) throw Object.assign(new Error(APPROVAL_CARD.rejectFailed), { code: result?.code })
       await answered(approval)

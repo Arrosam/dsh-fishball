@@ -34,6 +34,8 @@ export const APPROVAL_CARD = Object.freeze({
   allow: 'Allow once',
   reject: 'Reject',
   unavailable: UNAVAILABLE,
+  /** The reasons that also end a rejection: the request is not there, or not the card's issuer's, any more. */
+  over: Object.freeze([UNAVAILABLE.ended, UNAVAILABLE.changed, UNAVAILABLE.moved]),
   /** An assessment's `blocked` words as reasons, and its risks and mask mark (the connector's mcp-schema ASSESSMENT, restated). */
   blocked: Object.freeze({ incomplete: UNAVAILABLE.incomplete, hidden: UNAVAILABLE.hidden }),
   incomplete: 'incomplete',
@@ -177,7 +179,6 @@ export const QUESTION_CARD = Object.freeze({
   projectTools: Object.freeze({ identity: 'a Project card tool requires a non-blank sessionId and projectId other than p_default' }),
   /** Viewer scope vocabulary of the asks deck/waiting rows (contracts ProjectCardViewerScope; task = none). */
   viewerScope: Object.freeze({ kind: 'kind', all: PROJECT_CARD.scope.all, subtree: PROJECT_CARD.scope.subtree, none: 'none', projectId: 'projectId', projectIds: 'projectIds' }),
-  ellipsis: '…',
   answerPrefix: 'Fishball question card answer: ',
   /** The readable lines above the envelope (questions.js replyText): "Answered: 测试 1 → 能看到". */
   answerSummary: Object.freeze({
