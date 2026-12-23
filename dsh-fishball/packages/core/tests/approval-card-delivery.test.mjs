@@ -225,16 +225,28 @@ test('AC-UNTOLD-ST a rejection still held in an open round, and refused by the D
   await send(w, main, question, left)
 })
 
+const openCards = async ({ sessionId }) => (await frame(w.h)).cards.filter((card) => card.sessionId === sessionId)
+/** The owner skips every card `asker` still has open: any of them, of whatever earlier row, would hold its next round. */
+async function clearDeck(asker) {
+  for (const { cardId, questions } of await openCards(asker)) {
+    const out = await send(w, asker, cardId, { id: questions[0].id, selected: [] })
+    assert.equal(out?.ok, true, 'harness: skipped: ' + json(out))
+  }
+  assert.ok(await until(async () => (await openCards(asker)).length === 0, HARNESS.budget.routeMs, HARNESS.budget.pollMs), 'harness: an empty deck: ' + json(await openCards(asker)))
+  await waitIdle(w.h, asker.sessionId, 'the skips')
+}
 for (const [who, asker] of [['main', () => main], ['a task', () => A]]) test('AC-UNTOLD-ROUND ' + who + ': the DSH refuses the rejection of A, its undelivered card holds the round, B is answered in it → nothing is sent until core learns A\'s request is over and that card goes; then both answers go to the issuer once, with no send of the owner\'s', TIMED, async () => {
   const me = asker()
+  await clearDeck(me)
   const question = await ordinary(me)
   const request = await raisedFor(me)
   const cardId = await file(w, me, request)
   FAILS.refused()
   assert.equal((await post(w, me, cardId, rejected(WHY), HELD)).json.ok, true)
-  await untoldCard(request, 'refused')
+  const untold = await untoldCard(request, 'refused')
   const { json: out } = await post(w, me, question, left, HELD)
   assert.deepEqual([out.ok, out.closed], [true, false], 'held by the undelivered card: ' + json(out))
+  assert.deepEqual((await openCards(me)).map(({ cardId: id }) => id), [untold.cardId], 'by that card alone')
   await sleep(HARNESS.budget.settleMs)
   const before = await inputText(w.h, me.sessionId)
   assert.deepEqual([before.includes(cardId), before.includes(question)], [false, false], 'nothing is sent yet')
