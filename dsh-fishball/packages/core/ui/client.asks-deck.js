@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part(kit) {
       const { React, h, ASKS_UI, LAYOUT, MOTION, COPY, DECK_CSS: C, DECK_ATTR: A, motion: M } = kit
-      const { entriesOf, viewerOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, heldOf, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
+      const { entriesOf, viewerOf, roundsOf, roundIdOf, queuedOf, pickChoice, lapsedChoice, composerDraftOf, documentOf, draftOf, markFree, plainOf, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, sendHeldOf, allowHeldOf, rejectsNow, visibleOrderOf, expandedKeyOf, rotated, stackGeometry, BackLayer, FrontCard, ImageViewer, tabTitle } = kit
       const MARK = ASKS_UI.choiceMark
       const V = ASKS_UI.viewerScope
       const PHASE = ASKS_UI.inputPhase
@@ -381,7 +381,7 @@ window.__ModuleLoader__.load({
           const front = entryOf(key)
           const text = composer.draft
           const chosen = chosenOf(key)
-          if (!front?.question || !boundTo(key) || heldOf(front.question, text, chosen, front.kind) !== null) return false
+          if (!front?.question || !boundTo(key) || sendHeldOf(front, text, chosen, store.get().reviewed) !== null) return false
           const sent = snapshotOf(composer)
           return post(EXIT.answer, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
@@ -554,7 +554,7 @@ window.__ModuleLoader__.load({
         const chosenOf = (key) => { const { chosen } = store.get(); return chosen?.key === key ? chosen : undefined }
         /**
          * An option click over DSH's composer `text` (pickChoice). On an approval or a review a single-choice click selects
-         * the option and posts nothing (the owner, 2026-12-15): an accepting option puts the selection mark in the draft when
+         * the option and posts nothing (the owner, 2026-12-15). An approval's rewrites the draft for its mark (`write`). On a review an accepting option puts the selection mark in the draft when
          * none is there (insertMark), a rejecting one (needsNote) takes a mark out (removeMarks: the owner's second ruling, only
          * accepting carries the mark); either leaves the typed text as it is. Any other click writes labels: a single-choice
          * one the option's label (editable), a multi-choice one the labels picked. One that would drop typed text first only
@@ -570,11 +570,35 @@ window.__ModuleLoader__.load({
           const chosen = chosenOf(key)
           if (clearsTyping(entry.question, text, chosen, entry.kind) && !confirmed(key, index)) return
           const next = pickChoice(entry.question, text, index, chosen, entry.kind)
+          // The card disables these too; a pick is refused here as well, since Allow is what an approval stands on.
+          const allowHeld = entry.card.approval ? allowHeldOf(entry, state.reviewed) : null
+          if (allowHeld === ASKS_UI.approval.held.ended || (next.fresh && allowHeld !== null)) return
           // Kept before the draft changes, so the draft's change already finds it (noteComposer).
           store.set({ pickWarning: null, chosen: Object.freeze({ key, ...next }) })
           if (next.text !== null) writeDraft(draftOf({ text: next.text }))
+          else if (next.write) { if (!rewrite(next.write)) store.set({ chosen: state.chosen }) }
           else if (next.mark && !insertMark(next.mark)) store.set({ chosen: state.chosen })
           else if (next.unmark) removeMarks(port.read())
+        }
+        /** Whether an IME composes in DSH's editor: a write there would split or lose the composition. */
+        const composing = () => composerCardNear(port.anchor)?.querySelector(DSH.editor)?.hasAttribute(DSH.composing) === true
+        /** Writes DSH's draft as `change` makes it (an approval's pick, client.asks-model.js APPROVAL_PICK); false while it cannot. */
+        function rewrite(change) {
+          if (composing()) return false
+          const now = port.read()
+          const draft = composerDraftOf(now)
+          const next = change(draft)
+          if (next.text !== draft.text) writeDraft(next, now)
+          return true
+        }
+        /** The owner ticks (or unticks) the long content of the front approval card as reviewed; without it a chosen Allow goes. */
+        function review(on) {
+          const key = frontKey()
+          if (on) { if (key !== undefined) store.set({ reviewed: key }); return }
+          const allowed = chosenOf(key)?.fresh === true
+          store.set({ reviewed: null, ...(allowed ? { chosen: null } : {}) })
+          // With a note the mark stays, so the note is not read as a rejection; alone it has nothing left to stand for.
+          if (allowed && port && boundTo(key) && plainOf(port.read().draft).trim() === '') removeMarks(port.read())
         }
         /**
          * Puts the selection `mark` at the caret of DSH's composer through its own insertText (one undo step: an undo takes
@@ -584,8 +608,7 @@ window.__ModuleLoader__.load({
          * the click selects nothing until the composition ends.
          */
         function insertMark(mark) {
-          const editor = composerCardNear(port.anchor)?.querySelector(DSH.editor)
-          if (editor?.hasAttribute(DSH.composing)) return false
+          if (composing()) return false
           if (port.actions.insertText(mark, port.actions.captureInsertion()) === true) return true
           // DSH takes no insertion now (a claimed command chip leads the draft): the whole draft is written with the mark
           // after its text (writeDraft: chips kept as chips, their offsets unchanged, behind the undo fence).
@@ -754,7 +777,7 @@ window.__ModuleLoader__.load({
 
         return Object.freeze({
           ctx, stream, store, view, visibleOrder, expandedQuestion, chosenOf, hold, clearHover, rotate, capture, skip, boundTo, draftSlot, bindComposer,
-          connect, restoreHome, historyHeld, pick, unmarkChat, noteComposer, posting, open, close, finish, retry,
+          connect, restoreHome, historyHeld, pick, review, unmarkChat, noteComposer, posting, open, close, finish, retry,
         })
       }
 
@@ -878,6 +901,24 @@ window.__ModuleLoader__.load({
           if (composer.own) deck.bindComposer(composer)
           else deck.restoreHome(composer, actions)
         }, [slot, ready, draftKey, draftScope, scopeLost, composer.sessionId, composer.own, empty])
+      }
+      /**
+       * While a send would reject the front approval card's request, DSH's own Send button says so (the owner, 2026-12-23): the
+       * words sit in an attribute the deck's style draws as its label. The button stays DSH's; React leaves an attribute it
+       * did not set alone, so it is set after every render and taken off again.
+       */
+      function useSendLabel(deck, anchor, composer, { posting, reviewed }, copy) {
+        const entry = composer.own && posting === null ? deck.expandedQuestion() : undefined
+        const rejects = entry !== undefined && deck.boundTo(entry.key) && rejectsNow(entry, composer.draft, deck.chosenOf(entry.key), reviewed)
+        React.useLayoutEffect(() => {
+          const card = composerCardNear(anchor)
+          const send = card && rejects ? primaryActionOf(card) : null
+          if (!send) return undefined
+          const words = copy.approval.sendRejection
+          send.setAttribute(HOOK.rejects, words)
+          send.setAttribute(DSH.send.description, words)
+          return () => { send.removeAttribute(HOOK.rejects); send.removeAttribute(DSH.send.description) }
+        })
       }
       /**
        * The undo or redo a composer `event` asks for (HISTORY.undoInput / redoInput), or null: a beforeinput
@@ -1055,7 +1096,7 @@ window.__ModuleLoader__.load({
             h('span', { className: C.tag }, copy['kind.' + front.kind]),
             state.arrived ? h('span', { className: C.dot, 'aria-hidden': true }) : null,
             h('span', { className: C.label }, copy.waiting, ' ', h('span', { className: C.count, [HOOK.pileCount]: shown.length }, '· ' + (shown.length > ASKS_UI.badgeMax ? ASKS_UI.badgeMax + '+' : shown.length))),
-            h('span', { className: C.peek }, front.title),
+            h('span', { className: C.peek }, tabTitle(front, copy)),
             h('span', { className: C.chevron, 'aria-hidden': true }, h(Chevron, { way: 'up' }))) : null)
         }
         return function FishballAsks({ sessionId, renderSlot, inputActions, useInput }) {
@@ -1074,6 +1115,7 @@ window.__ModuleLoader__.load({
           const [anchor, setAnchor] = React.useState(null)
           const composer = useSendIntercept(deck, { inputActions, useInput }, anchor, { sessionId, own, active: live && own, note: copy.posting })
           useDraftBinding(deck, composer, inputActions, state)
+          useSendLabel(deck, anchor, composer, state, copy)
           React.useEffect(() => {
             const keys = new Set(entries.map(({ key }) => key))
             const previous = seen.current
@@ -1498,7 +1540,8 @@ window.__ModuleLoader__.load({
                 front ? h(FrontCard, {
                   key: front.key, entry: front, copy, lang, labels, status, text, chosen: deck.chosenOf(front.key), locked: locked || state.posting !== null,
                   tip: state.pickWarning?.key === front.key ? state.pickWarning : null,
-                  refused: state.refused[front.key] ? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
+                  refused: state.refused[front.key] ? copy.approval.refused[state.refused[front.key].body?.reason] ?? kit.refusalText(state.refused[front.key], lang) : undefined, scroll: refs.scroll, onScroll: markMore,
+                  reviewed: state.reviewed, onReviewed: deck.review,
                   // A pick rewrites DSH's draft, so never while DSH holds it for a send (it restores it on a failure).
                   // After any option click the keyboard is in DSH's composer (focusComposer), whether the pick was
                   // written or only its tooltip shown.

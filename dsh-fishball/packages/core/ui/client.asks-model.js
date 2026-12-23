@@ -274,14 +274,15 @@ window.__ModuleLoader__.load({
        * that rejects puts none and holds while there is none (a mark back there is an accepting pick's: then neither
        * holds). With no pick holding, text without the mark is the question's rejection (rejectionOf). `typed`, the text
        * without the mark, is the note whatever it says (a typed label is a note too: typing never picks an option). `clicked`: the
-       * option comes from the pick, not from the text (wireAnswerOf's evidence for core). The mark
-       * rule's reading (MARK_PICK); any other single-choice text is read by singleOf.
+       * option comes from the pick, not from the text (wireAnswerOf's evidence for core). `accepted`: whether an accepting
+       * pick holds (a review's: while the draft has the mark; an approval's is stricter, APPROVAL_PICK). The mark
+       * rules' reading; any other single-choice text is read by singleOf.
        */
-      function singleSelectionOf(question, text, typed, chosen) {
+      function singleSelectionOf(question, text, typed, chosen, accepted = text.includes(MARK)) {
         const picks = chosen?.picks
         const marked = text.includes(MARK)
         const pick = isPickList(picks) && picks.length === 1 && picks[0] < (question.options ?? []).length ? picks[0] : -1
-        const held = pick >= 0 && rejects(question, pick) !== marked
+        const held = pick >= 0 && (rejects(question, pick) ? !marked : accepted)
         const at = held ? pick : !marked && typed ? rejectionOf(question) : -1
         return { picks: at >= 0 ? [at] : [], rest: typed ? [typed] : [], clicked: held }
       }
@@ -353,9 +354,9 @@ window.__ModuleLoader__.load({
       })
       /**
        * The mark pick rule (the owner, 2026-12-15, review-card-reply v2 and its second ruling, correcting an earlier reading):
-       * only an approval and a review decide accepting versus rejecting by the selection mark, and only for a single-choice
-       * question. Clicking an option only selects it and the composer text is the note. Shared mark helpers: only
-       * ApprovalCard and ReviewCard reach them (markRuleOf). The same methods as LABEL_PICK.
+       * only a review and, more strictly, an approval (APPROVAL_PICK) decide accepting versus rejecting by the selection mark,
+       * and only for a single-choice question. Clicking an option only selects it and the composer text is the note. Only
+       * ApprovalCard and ReviewCard reach these rules (markRuleOf). The same methods as LABEL_PICK.
        */
       const MARK_PICK = Object.freeze({
         selectionOf: (question, text, chosen) => singleSelectionOf(question, text, trimmed(plainOf(text)), chosen),
@@ -388,8 +389,28 @@ window.__ModuleLoader__.load({
           ? { text: (custom ?? '') + (rejects(question, indexes[0]) ? '' : MARK), picks: indexes }
           : LABEL_PICK.returned(question, indexes, selected, custom)),
       })
-      /** An approval's or a review's pick rule: the mark for a single-choice question, else the base's (a multi-choice pick writes labels). */
-      const markRuleOf = (question) => (isSingle(question) ? MARK_PICK : LABEL_PICK)
+      /** Whether the composer `text` holds exactly one mark, in first place: where an approval's Allow puts it. */
+      const leadsWithMark = (text) => text.startsWith(MARK) && marksIn(text) === 1
+      /** Text with at least one character that shows; anything less is no reason and no note on an approval. */
+      const SHOWS = /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+      /**
+       * An approval's rule (the owner, 2026-12-23): the mark only lets DSH send a bare Allow, it never proves one. Allow holds
+       * while two things are true: its pick is `fresh`, i.e. a click on this card since it came to the front (never stored,
+       * never brought back with a draft), and the draft still has the one mark that click put first. Once the mark goes,
+       * moves or doubles the pick lapses for good, so an undo, a paste or a restored draft approves nothing. A mark without
+       * such a pick reads as no choice, never as the rejection: a lost Allow must not go out as one. `write`: the draft the
+       * pick leaves in the composer, a whole-draft write, so the mark's place does not depend on the caret.
+       */
+      const APPROVAL_PICK = Object.freeze({
+        ...MARK_PICK,
+        selectionOf: (question, text, chosen) => singleSelectionOf(question, text, SHOWS.test(plainOf(text)) ? trimmed(plainOf(text)) : '', chosen,
+          chosen?.fresh === true && leadsWithMark(text)),
+        pick: (question, text, index) => Object.freeze({ text: null, picks: Object.freeze([index]),
+          ...(rejects(question, index) ? { write: markFree } : { write: markFirst, fresh: true }) }),
+        lapsed: (chosen, text, question) => Boolean(chosen) && (chosen.fresh === true ? !leadsWithMark(text) : !rejects(question, chosen.picks[0])),
+      })
+      /** A mark rule for a single-choice question, else the base's (a multi-choice pick writes labels). */
+      const markRuleOf = (question, rule) => (isSingle(question) ? rule : LABEL_PICK)
       /**
        * What of `question` an answer is built against (R3-M1), as one comparable value: its id, single or multi
        * choice, the request its approve option authorises, whether it requires a choice, and
@@ -401,13 +422,16 @@ window.__ModuleLoader__.load({
         question[ASKS_UI.choiceRequiredFlag] === true,
         (question.options ?? []).map((option) => [option.label, option[ASKS_UI.approveFlag] === true, option[ASKS_UI.needsNoteFlag] === true]),
       ])
+      /** An entry's answer shape: its question's; an approval's choice also ends with its card's version and with its request (`unavailable`). */
+      const shapeOf = ({ card, question }) => (card.approval === undefined ? answerShapeOf(question)
+        : JSON.stringify([answerShapeOf(question), card.version, card.approval.unavailable ?? null]))
       /**
        * Whether entry `now` (or undefined: gone) still takes an answer built against entry `then` (R3-M1): still
-       * answerable, the same card in the same conversation, the question's answer shape (answerShapeOf) unchanged.
+       * answerable, the same card in the same conversation, its answer shape (shapeOf) unchanged.
        */
       const answersAlike = (then, now) => now?.answerable === true && now.card.cardId === then.card.cardId
         && now.card.sessionId === then.card.sessionId && now.card.version === then.card.version
-        && answerShapeOf(now.question) === answerShapeOf(then.question)
+        && shapeOf(now) === shapeOf(then)
       /** A skip on the wire: no selection, no text. */
       const skipAnswerOf = (question) => ({ id: question.id, selected: [] })
       // getRandomValues also works on HTTP LAN origins where randomUUID is unavailable.
@@ -462,7 +486,7 @@ window.__ModuleLoader__.load({
          */
         clearsTyping(text, chosen) { return this.rule.clearsTyping(this.question, text, chosen) }
         /** Whether the deck forgets `chosen` for good once the composer shows `text`. */
-        lapsed(chosen, text) { return this.rule.lapsed(chosen, text) }
+        lapsed(chosen, text) { return this.rule.lapsed(chosen, text, this.question) }
         /**
          * The wire answer (core's `{id, selected, custom?}`) of the composer `text` sent for the question (`chosen`: as
          * selectionOf): the options it picks become `selected` with each label exactly as core gave it, so an approving
@@ -506,7 +530,7 @@ window.__ModuleLoader__.load({
         returnedDraft({ selected, custom }) {
           const options = this.question.options ?? []
           const indexes = selected.map((label) => options.findIndex((option) => option.label === label))
-          const unpicked = custom && this.rule === MARK_PICK ? draftOf({ text: custom + MARK }) : null
+          const unpicked = custom && this.rule !== LABEL_PICK ? draftOf({ text: custom + MARK }) : null
           if (indexes.some((index) => index < 0 || options[index][ASKS_UI.approveFlag] === true)) return unpicked
           const { text, picks } = this.rule.returned(this.question, indexes, selected, custom)
           if (!text) return null
@@ -532,11 +556,11 @@ window.__ModuleLoader__.load({
       class QuestionCard extends AskCard {}
       class NoticeCard extends AskCard {}
       class ApprovalCard extends AskCard {
-        get rule() { return markRuleOf(this.question) }
+        get rule() { return markRuleOf(this.question, APPROVAL_PICK) }
         heldOf(text, chosen) { return super.heldOf(text, chosen) ?? decisionHeldOf(this, text, chosen) }
       }
       class ReviewCard extends AskCard {
-        get rule() { return markRuleOf(this.question) }
+        get rule() { return markRuleOf(this.question, MARK_PICK) }
         heldOf(text, chosen) { return super.heldOf(text, chosen) ?? decisionHeldOf(this, text, chosen) }
       }
       const MODEL_ERRORS = Object.freeze({ abstractCard: 'AskCard is abstract: cardOf constructs a card kind' })
@@ -621,6 +645,93 @@ window.__ModuleLoader__.load({
         return pieces.filter((piece) => piece.image || piece.text.trim())
       }
 
+      const PV = ASKS_UI.approval.preview
+      const isMasked = (part) => part.mark === ASKS_UI.approval.masked
+      /** An argument's parts as single code points; a masked credential counts as one. */
+      const unitsOf = (parts) => parts.flatMap((part) => (isMasked(part) ? [part] : [...part.text].map((text) => ({ ...part, text }))))
+      /** Units back to parts: neighbours with one mark are one text again. */
+      function joined(units) {
+        const parts = []
+        for (const unit of units) {
+          const last = parts.at(-1)
+          if (last && !isMasked(unit) && last.mark === unit.mark) last.text += unit.text
+          else parts.push({ ...unit })
+        }
+        return parts
+      }
+      /**
+       * What of an argument the card shows before the owner expands it: `{head, tail, shown, total, unit}` (parts on each side
+       * of the gap, how much of how much), or null when it is shown whole. Lines first; a few very long ones by characters.
+       */
+      function previewOf(parts) {
+        const units = unitsOf(parts)
+        const breaks = units.flatMap((unit, index) => (unit.text === '\n' ? [index] : []))
+        const lines = breaks.length + 1
+        const cut = (head, tail, shown, total, unit) => Object.freeze({ head: joined(units.slice(0, head)), tail: joined(units.slice(tail)), shown, total, unit })
+        if (lines > PV.lines) {
+          const [head, tail] = [breaks[PV.headLines - 1], breaks.at(-1) + 1]
+          if (head - (PV.headLines - 1) + units.length - tail <= PV.chars) return cut(head, tail, PV.lines, lines, PV.unit.lines)
+        } else if (units.length <= PV.chars) return null
+        return cut(PV.headChars, units.length - PV.tailChars, PV.chars, units.length, PV.unit.chars)
+      }
+      const isCut = ({ assessment }) => assessment.fields.some(({ parts }) => previewOf(parts) !== null)
+      /**
+       * Why Allow cannot be chosen on approval card `entry` now, or null: its request is over (`ended`), its call cannot be shown
+       * well enough (the assessment's `blocked`), or it is long and not ticked as reviewed (`reviewed`: the store's).
+       */
+      function allowHeldOf({ key, card: { approval } }, reviewed) {
+        const H = ASKS_UI.approval.held
+        if (approval.unavailable !== undefined) return H.ended
+        return approval.assessment.blocked ?? (isCut(approval) && reviewed !== key ? H.review : null)
+      }
+      /** heldOf for the send itself: nothing goes to a request that is over, and no Allow the card would not offer now. */
+      function sendHeldOf(entry, text, chosen, reviewed) {
+        const held = heldOf(entry.question, text, chosen, entry.kind)
+        if (held !== null || entry.card.approval === undefined) return held
+        const blocked = allowHeldOf(entry, reviewed)
+        const allows = wireAnswerOf(entry.question, text, chosen, entry.kind)[ASKS_UI.clickedFlag] === true
+        return blocked === ASKS_UI.approval.held.ended || (allows && blocked !== null) ? choiceHeldOf(entry.question) : null
+      }
+      /** Whether a send of `text` now would reject `entry`'s request (its Send button then says so). */
+      const rejectsNow = (entry, text, chosen, reviewed) => entry.card.approval !== undefined && sendHeldOf(entry, text, chosen, reviewed) === null
+        && wireAnswerOf(entry.question, text, chosen, entry.kind)[ASKS_UI.clickedFlag] !== true
+
+      // Characters that show nothing, or change how others show. A line feed, a tab and the ordinary space read as they are.
+      const UNSEEN = /(?![ \n\t])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu
+      const WORD = /[\p{L}\p{M}\p{N}_]+/gu
+      const LATIN = /\p{Script=Latin}/u
+      const LOOKALIKE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}]/gu
+      // After a scheme (and a user name), or where a part starts behind a masked one.
+      const HOST = /(?:[a-z]:\/\/(?:[^\s/@]*@)?|^@)([^\s/@:?#'"\\]*[^\x00-\x7F][^\s/@:?#'"\\]*)/gu
+      const codePoint = (char) => 'U+' + char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
+      function asciiHost(host) {
+        try { return new URL('http://' + host).hostname } catch { return undefined }
+      }
+      /**
+       * Untrusted `text` as pieces `{text}` and `{code}`: a character that hides or reorders is replaced by its code point; a
+       * look-alike letter inside a Latin word is followed by its own, and a host name with such letters by its ASCII form.
+       */
+      function piecesOf(text) {
+        const notes = [...text.matchAll(UNSEEN)].map((match) => ({ start: match.index, end: match.index + match[0].length, code: codePoint(match[0]) }))
+        const after = (end, code) => notes.push({ start: end, end, code })
+        for (const word of text.matchAll(WORD)) {
+          if (LATIN.test(word[0])) for (const match of word[0].matchAll(LOOKALIKE)) after(word.index + match.index + match[0].length, codePoint(match[0]))
+        }
+        for (const match of text.matchAll(HOST)) {
+          const ascii = asciiHost(match[1])
+          if (ascii !== undefined) after(match.index + match[0].length, ascii)
+        }
+        const pieces = []
+        let at = 0
+        for (const { start, end, code } of notes.sort((a, b) => a.start - b.start || a.end - b.end)) {
+          if (start > at) pieces.push({ text: text.slice(at, start) })
+          pieces.push({ code })
+          at = Math.max(at, end)
+        }
+        if (at < text.length) pieces.push({ text: text.slice(at) })
+        return pieces
+      }
+
       // Browser storage can be absent or throw (privacy modes, sandboxed frames): state then lives in memory. The
       // deck's view state lives in sessionStorage (per tab); the drafts where DSH keeps its composer draft (M2).
       const tabArea = () => globalThis.sessionStorage
@@ -663,6 +774,12 @@ window.__ModuleLoader__.load({
         references: draft.references.map((reference) => Object.freeze({ ...reference, offset: reference.offset - marksIn(draft.text.slice(0, reference.offset)) })),
       }) : draft)
       // Chips are part of the text, so text and attachments say whether anything is there.
+      /** `draft` with the one mark in first place (APPROVAL_PICK). A command chip only stands first, so it becomes its text. */
+      const markFirst = (draft) => {
+        const free = markFree(draft)
+        return draftOf({ ...free, text: MARK + free.text, command: null,
+          references: free.references.map((reference) => Object.freeze({ ...reference, offset: reference.offset + MARK.length })) })
+      }
       const isEmptyDraft = (draft) => draft.text === '' && draft.attachmentIds.length === 0
       /** DSH's composer state (InputState: `draft`, `occurrences`, `claim`, `attachmentIds`) as a draft with `picks`. */
       const composerDraftOf = ({ draft, occurrences, claim, attachmentIds }, picks = null) => draftOf({
@@ -741,8 +858,8 @@ window.__ModuleLoader__.load({
       const persistent = ({ attachmentIds, ...kept }) => kept
       function writeBinding(scope, { draftKey, drafts, home, chosen = null, shapes }) {
         const stored = Object.entries(drafts).map(([key, draft]) => [key, persistent(draft)])
-        // Only the active slot's pick is kept (an inactive slot keeps its own with its draft, rebind).
-        const active = chosen?.key === draftKey ? { chosen: { text: chosen.text, picks: chosen.picks } } : {}
+        // Only the active slot's pick is kept, never an approval's Allow (`fresh`: it counts only where it was clicked; an inactive slot keeps its own with its draft, rebind).
+        const active = chosen?.key === draftKey && !chosen.fresh ? { chosen: { text: chosen.text, picks: chosen.picks } } : {}
         // With each pick, the shape of the question it was made on: options changed while the page was away drop it too (follow).
         const picked = Object.entries(shapes).filter(([key]) => drafts[key]?.picks || (active.chosen && key === draftKey))
         const pickedOn = picked.length ? { shapes: Object.fromEntries(picked) } : {}
@@ -797,6 +914,8 @@ window.__ModuleLoader__.load({
           closedDecks: NO_LIST,
           pickWarning: null,
           chosen: null,
+          // The approval card whose long content the owner ticked as reviewed, while it stays in front. Memory only.
+          reviewed: null,
           // The answer being posted (one post at a time), {key, scope, sessionId, deckId}: its question, `scope` the
           // conversation whose composer sent it, which holds back every further send there until it settles (the deck's send
           // guard), and the issuer round it answers (C03: its card's, main's or a task's); else null.
@@ -855,6 +974,8 @@ window.__ModuleLoader__.load({
             if (refusal === null) { set({ posting: null, refused: Object.freeze(without(state.refused, [key])) }); return }
             set({
               posting: null,
+              // A refused Allow is asked for again: what it was clicked for may have changed.
+              ...(state.chosen?.fresh ? { chosen: null } : {}), reviewed: null,
               sending: Object.freeze(state.sending.filter((item) => item !== key)),
               order: Object.freeze(state.order.includes(key) ? [key, ...state.order.filter((item) => item !== key)] : state.order),
               refused: Object.freeze({ ...state.refused, [key]: refusal }),
@@ -875,11 +996,12 @@ window.__ModuleLoader__.load({
             if (state.sending.some((key) => !live.has(key))) patch.sending = Object.freeze(state.sending.filter((key) => live.has(key)))
             const gone = Object.keys(state.refused).filter((key) => !live.has(key))
             if (gone.length) patch.refused = Object.freeze(without(state.refused, gone))
-            const shapes = Object.fromEntries(entries.filter((entry) => entry.answerable).map((entry) => [entry.key, answerShapeOf(entry.question)]))
+            const shapes = Object.fromEntries(entries.filter((entry) => entry.answerable).map((entry) => [entry.key, shapeOf(entry)]))
             // A card gone for a frame, or a pick an earlier build stored without its shape, has none to match: that pick goes too.
             const reshaped = (key) => shapes[key] !== state.shapes[key]
             if (JSON.stringify(shapes) !== JSON.stringify(state.shapes)) patch.shapes = Object.freeze(shapes)
             if (reshaped(state.chosen?.key)) patch.chosen = null
+            if (reshaped(state.reviewed)) patch.reviewed = null
             const unpicked = Object.entries(state.drafts).filter(([key, draft]) => draft.picks && reshaped(key)).map(([key, draft]) => [key, draftOf({ ...draft, picks: null })])
             const goneDrafts = Object.keys(state.drafts).filter((key) => !live.has(key))
             // Read before `set` replaces the state that still holds them.
@@ -937,15 +1059,17 @@ window.__ModuleLoader__.load({
             if (from === key || (from === null && !isEmptyDraft(current))) return null
             const load = (key === HOME ? state.home : state.drafts[key]) ?? EMPTY_DRAFT
             const left = entryOf(from)
-            const held = state.chosen?.key === from && !lapsedChoice(left?.question, state.chosen, current.text, left?.kind) ? state.chosen.picks : null
+            const held = state.chosen?.key === from && !state.chosen.fresh && !lapsedChoice(left?.question, state.chosen, current.text, left?.kind) ? state.chosen.picks : null
             const keep = from === HOME || state.order.includes(from)
-            const kept = keep && !isEmptyDraft(current) ? draftOf({ ...current, picks: held }) : null
+            // An approval's bare Allow leaves nothing behind; with a note, the mark stays so the note is not read as a rejection.
+            const leaving = left?.card.approval && trimmed(plainOf(current.text)) === '' ? markFree(current) : current
+            const kept = keep && !isEmptyDraft(leaving) ? draftOf({ ...leaving, picks: held }) : null
             const drafts = without(state.drafts, [key])
             if (from !== HOME && kept) drafts[from] = kept
             set({
               draftKey: key, drafts: Object.freeze(drafts), home: key === HOME ? null : from === HOME ? kept : state.home,
               chosen: load.picks === null ? null : Object.freeze({ key, text: trimmed(load.text), picks: load.picks }),
-              pickWarning: null,
+              pickWarning: null, reviewed: null,
             })
             return Object.freeze({ load, dropped: keep ? NO_LIST : current.attachmentIds })
           },
@@ -981,7 +1105,7 @@ window.__ModuleLoader__.load({
       }
 
       return {
-        entriesOf, viewerOf, viewerScopeOf, roundsOf, roundIdOf, queuedOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, plainOf, visibleOrderOf, expandedKeyOf,
+        entriesOf, viewerOf, viewerScopeOf, roundsOf, roundIdOf, queuedOf, pickedOf, pickChoice, holdsChoice, lapsedChoice, clearsTyping, wireAnswerOf, skipAnswerOf, answerBodyOf, answersAlike, refusalOf, heldOf, sendHeldOf, allowHeldOf, rejectsNow, previewOf, piecesOf, plainOf, visibleOrderOf, expandedKeyOf,
         reconcileOrder, rotated, stackGeometry, contextPieces, deckStore, draftOf, composerDraftOf, documentOf, markFree, EMPTY_DRAFT,
       }
     }

@@ -335,6 +335,7 @@ export const approvesUnclicked = (questions, answers) => Array.isArray(answers) 
   && item[QUESTION_CARD.clickedFlag] !== true && approvingOptionOf(questions.find(({ id }) => id === item.id), item) !== undefined)
 
 /** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
+const SHOWS = /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its
@@ -355,7 +356,8 @@ function takesAnswer(question, { selected, custom }, projected) {
   if (chosen.includes(undefined) || (multi_select !== true && selected.length > 1)) return false
   if (!projected && !approves(question)) return true
   if (choiceRequired === true && selected.length === 0 && custom) return false
-  return custom ? true : !chosen.some((option) => option[NEEDS_NOTE] === true)
+  // Characters nobody can see are no reason for a rejection.
+  return (approves(question) ? SHOWS.test(custom ?? '') : custom) ? true : !chosen.some((option) => option[NEEDS_NOTE] === true)
 }
 
 /**

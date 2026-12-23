@@ -84,6 +84,15 @@ window.__ModuleLoader__.load({
         refusedReason: 'reason',
         // The request a question's approve option authorises (core QUESTION_CARD.requestField).
         requestField: 'request',
+        /**
+         * An approval card's request (contracts/ask-card.d.ts ApprovalCardRequest): the part marks, when an argument is cut
+         * (PLAN §5: more than `lines` lines, else more than `chars` code points), and why Allow is not offered.
+         */
+        approval: Object.freeze({
+          masked: 'masked', danger: 'danger', low: 'low', high: 'high',
+          preview: Object.freeze({ lines: 3, headLines: 2, chars: 180, headChars: 120, tailChars: 60, unit: Object.freeze({ lines: 'lines', chars: 'chars' }) }),
+          held: Object.freeze({ ended: 'ended', incomplete: 'incomplete', hidden: 'hidden', review: 'review' }),
+        }),
         // Core's published answer route (ASK_ROUTE.answer, page-relative) and its body field: one POST per
         // captured answer, `{cards: [{cardId, answers: [{id, selected, custom?}]}]}`, one card, one question.
         answer: 'api/fishball/asks/answer',
@@ -134,7 +143,7 @@ window.__ModuleLoader__.load({
          * Edit menu sends), which the deck holds back where they would cross into another card's draft (M1).
          */
         composer: Object.freeze({
-          card: '[data-composer-card]', paste: 'paste', clipboardOut: Object.freeze(['copy', 'cut']), plainText: 'text/plain', html: 'text/html', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy' }),
+          card: '[data-composer-card]', paste: 'paste', clipboardOut: Object.freeze(['copy', 'cut']), plainText: 'text/plain', html: 'text/html', editor: '[data-composer-input]', send: Object.freeze({ button: 'button', mark: 'aria-busy', description: 'aria-description' }),
           locked: 'aria-disabled', lockedValue: 'true',
           menuPick: '[data-trigger-menu] [role="listbox"][aria-activedescendant]', composing: 'data-composer-composing', imeGraceMs: 10,
           enter: 'Enter', altGraph: 'AltGraph', keydown: 'keydown', click: 'click', pointerDown: 'pointerdown', pointerUp: 'pointerup', compositionEnd: 'compositionend',
@@ -184,6 +193,11 @@ window.__ModuleLoader__.load({
           task: 'data-fishball-deck-task',
           // The chip naming a Project-issued card's Project (its value the project id, an attribute only: the chip shows
           // the Project's name and icon). `projectOpen` marks the chip that is a button opening that Project's session.
+          // An approval card: its request's facts, the warning, one argument, the session's reason, why it cannot be allowed,
+          // the marks in an argument, and the review of a long one. `rejects` is set on DSH's own Send button.
+          approval: 'data-fishball-deck-approval', risk: 'data-fishball-deck-risk', field: 'data-fishball-deck-field', reason: 'data-fishball-deck-reason',
+          approvalState: 'data-fishball-deck-approval-state', danger: 'data-fishball-deck-danger', masked: 'data-fishball-deck-masked', code: 'data-fishball-deck-code',
+          expand: 'data-fishball-deck-expand', reviewed: 'data-fishball-deck-reviewed', rejects: 'data-fishball-deck-rejects',
           project: 'data-fishball-deck-project', projectOpen: 'data-fishball-deck-project-open',
         }),
         // Overflow beyond this many px is rounding, not "more above/below" (the fades at the card's edges).
@@ -276,6 +290,12 @@ window.__ModuleLoader__.load({
       // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
       const SKIP_CLEARS = 'click again to skip'
+      // An approval card's title is the system's, by the tool asked for; core's own words on the card are not shown.
+      const RUN = Object.freeze({ en: 'Run command', zh: '执行命令' })
+      const CHANGE = Object.freeze({ en: 'Change files', zh: '修改文件' })
+      const READ = Object.freeze({ en: 'Read files', zh: '读取文件' })
+      const TOOL_TITLES = Object.freeze({ __proto__: null, bash: RUN, pwsh: RUN, terminal_send: RUN, write: CHANGE, edit: CHANGE, apply_patch: CHANGE, read: READ, read_image: READ, glob: READ })
+      const ENDED = Object.freeze({ en: 'Expired · New request needed', zh: '已失效 · 需要重新申请' })
       const en = {
         waiting: 'Waiting for you',
         open: 'Open the questions',
@@ -285,8 +305,18 @@ window.__ModuleLoader__.load({
         chooseOne: (labels) => 'Choose ' + labels.join(' or '),
         needsNote: (label) => '“' + label + '” needs text',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
-        highRisk: 'High risk',
-        approves: 'Approves the high-risk action',
+        approval: Object.freeze({
+          needed: 'Approval needed', highRisk: 'High risk', dsh: 'DSH', session: 'Session', request: 'Request', access: 'Access', directory: 'Directory', unknown: 'Unknown',
+          title: (tool) => TOOL_TITLES[tool]?.en ?? 'Use a tool', fields: { command: 'Command', input: 'Changes', file_path: 'Path', path: 'Path', content: 'Content' },
+          options: { 'Allow once': 'Allow once', Reject: 'Reject' }, reasonRequired: 'Reason required', reviewRequired: 'Review required',
+          reason: 'Reason · Written by session, unverified', masked: '⟦credential masked⟧', sendRejection: 'Send rejection',
+          shown: (shown, total, unit) => shown + ' / ' + total + ' ' + { lines: 'lines', chars: 'characters' }[unit],
+          expand: 'Show all', collapse: 'Collapse', reviewed: 'I reviewed all details',
+          held: { ended: ENDED.en, incomplete: 'Incomplete arguments · Ask session to resubmit', hidden: 'Target unavailable · Split request' },
+          labels: { 'full-access': 'Full access', 'recursive-delete': 'Recursive deletion', delete: 'Deletion', overwrite: 'Overwrite', publish: 'Publish', upload: 'Upload', system: 'System change', credential: 'Credential use', unknown: 'Risk unknown' },
+          refused: { 'request-ended': ENDED.en, 'request-changed': ENDED.en, 'request-moved': ENDED.en, 'request-unreadable': 'Request unreadable now · Try again later',
+            'request-incomplete': 'Incomplete arguments · Ask session to resubmit', 'request-hidden': 'Target unavailable · Split request', 'request-unsupported': 'That DSH needs an update' },
+        }),
         queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
         retry: 'Retry', closing: 'Finishing round…',
         uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
@@ -309,8 +339,18 @@ window.__ModuleLoader__.load({
         chooseOne: (labels) => '选择' + labels.join('或'),
         needsNote: (label) => '「' + label + '」需填写文字',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
-        highRisk: '高风险',
-        approves: '选择此项即批准该高风险操作',
+        approval: Object.freeze({
+          needed: '待批准', highRisk: '高危', dsh: 'DSH', session: '目标会话', request: '请求', access: '权限', directory: '工作目录', unknown: '未知',
+          title: (tool) => TOOL_TITLES[tool]?.zh ?? '使用工具', fields: { command: '命令', input: '改动', file_path: '路径', path: '路径', content: '内容' },
+          options: { 'Allow once': '允许一次', Reject: '拒绝' }, reasonRequired: '需填写原因', reviewRequired: '待核对全文',
+          reason: '申请理由 · 会话写的，未经核实', masked: '⟦凭据已遮盖⟧', sendRejection: '发送拒绝',
+          shown: (shown, total, unit) => shown + ' / ' + total + ' ' + { lines: '行', chars: '字符' }[unit],
+          expand: '展开全部', collapse: '收起', reviewed: '已核对全部内容',
+          held: { ended: ENDED.zh, incomplete: '参数不完整 · 请会话重新申请', hidden: '目标不可核实 · 拆分请求' },
+          labels: { 'full-access': '完全访问权限', 'recursive-delete': '递归删除', delete: '删除', overwrite: '覆盖', publish: '发布', upload: '上传', system: '改系统', credential: '使用凭据', unknown: '风险未明' },
+          refused: { 'request-ended': ENDED.zh, 'request-changed': ENDED.zh, 'request-moved': ENDED.zh, 'request-unreadable': '暂时读不到请求 · 稍后再试',
+            'request-incomplete': '参数不完整 · 请会话重新申请', 'request-hidden': '目标不可核实 · 拆分请求', 'request-unsupported': '该 DSH 需要更新' },
+        }),
         queued: (count) => count + ' 条回复待发送',
         retry: '重试', closing: '正在结束本轮…',
         uncertain: '回答未确认。', closeFailed: '本轮未结束。',
