@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { importBound } from 'dsh-connector-test-helpers/sdk'
 import {
-  bash, BLOCKED, DIR, FIELDS, HEADERS, HIDDEN, HIGH_COMMANDS, HIGH_TOOLS, HOST, HOSTILE, INCOMPLETE, KEYS, KNOWN_TOOLS, L, LOW, MARK, MASKED, MODE, NAMED, NEVER_LOW,
+  ATTACHED, bash, BLOCKED, DIR, FIELDS, HEADERS, HIDDEN, HIGH_COMMANDS, HIGH_TOOLS, HOST, HOSTILE, INCOMPLETE, KEYS, KNOWN_TOOLS, L, LOW, MARK, MASKED, MODE, NAMED, NEVER_LOW,
   NOT_FIELDS, NOT_HIGH, NOT_MASKED, ON_HOST, PATCH_CONTENT, REASONS, RISK, run, STATUS, UNDERSTOOD, WORKDIRS,
 } from './constants.mjs'
 
@@ -212,6 +212,12 @@ export function registerAssessCases(sdk) {
     assert.ok(partsOf(a).some((p) => p.mark === MARK.masked))
     if (parts !== undefined) assert.deepEqual(plainParts(a.fields.find((field) => field.name === 'command')), parts)
     if (!HEADERS.some(([header]) => header === part)) assert.equal(Object.hasOwn(a, 'blocked'), false, 'a credential position reads as hidden')
+  })
+  for (const [command, visible] of ATTACHED) row('ASSESS-A7-ATTACHED', show(command), 'no character of the value is visible, the rest is; not blocked', (assessCall) => {
+    const a = check(assessCall, bash(command))
+    assert.equal(textOf(a).replace(/['"\\]/g, ''), visible)
+    assert.ok(a.labels.includes(L.credential), show(a.labels))
+    assert.equal(Object.hasOwn(a, 'blocked'), false)
   })
   for (const command of NOT_MASKED) row('ASSESS-A7-PLAIN', show(command), 'no credential position: no masked part, no credential label', (assessCall) => {
     const a = check(assessCall, bash(command))
