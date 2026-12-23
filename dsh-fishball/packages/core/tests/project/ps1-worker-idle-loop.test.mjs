@@ -1,7 +1,7 @@
 /**
  * LOOP (./owner-answer/loop.mjs has the rule), without a restart: a Project's task and a Default one whose session ends every turn
  * alike, with different words, or after only reading; one with an idle worker attached; one with two open steps. Exactly the brief
- * and three reminders run, the manager is told once, and then nobody runs for a minute. Technique: DT (what it does x manager x
+ * and three reminders run, the manager is told once, and then nobody runs. Technique: DT (what it does x manager x
  * what is attached).
  */
 import assert from 'node:assert/strict'
@@ -25,7 +25,7 @@ before(async () => {
 }, OPTIONS)
 after(async () => { await h?.stop(); await fake?.stop().catch(() => {}) })
 
-test('LOOP-DT a task whose session does nothing, a Project\'s and a Default one each: ' + WAYS.join(', ') + ': the brief and ' + LOOP.reminders + ' reminders, its manager told once, then nobody runs for ' + LOOP.watchMs / 1000 + ' s', OPTIONS, async (t) => {
+test('LOOP-DT a task whose session does nothing, a Project\'s and a Default one each: ' + WAYS.join(', ') + ': the brief and ' + LOOP.reminders + ' reminders, its manager told once, then nobody runs', OPTIONS, async (t) => {
   const rows = []
   for (const [who, manager] of [['Project', project.session], ['Default', main]]) for (const [name, options] of Object.entries(waysOf({ h, fake, target }))) rows.push(await rowOf(who + ', ' + name, manager, options))
   await runsOut(rows, 'no restart')

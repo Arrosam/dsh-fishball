@@ -51,10 +51,10 @@ export async function boot(config, { quietWindowSeconds } = {}) {
   return { h, main }
 }
 
-/** The host closed and booted again on the same home; `whileDown(home)` runs in between. Answers as `boot`. */
-export async function restart(whileDown) {
+/** The host closed and booted again on the same home; `whileDown(home)` runs in between; `kill`: at once, without a shutdown. Answers as `boot`. */
+export async function restart(whileDown, { kill = false } = {}) {
   const { home } = h
-  await h.stop()
+  await (kill ? h.kill() : h.stop())
   await whileDown?.(home)
   h = await bootCore(home, booting)
   main = (await h.call('ensure')).id

@@ -1,36 +1,37 @@
 /**
  * WLG-LONG: the wake-loop guard of the managers' own lanes (docs/design/wake-loop-guard) with the real core and the real board, when
- * their turns last longer than the quiet window. A Project's session and main each manage tasks without a session and do nothing about
- * them. As with short turns: one wake; five minutes of back-off after the turn that changed nothing; one strengthened wake; then the
- * board blocks each task on a question card of its own. Every completed turn counts once for each task, also when one notice names
- * three of them; afterwards nobody runs. When the tasks come while the manager's turn runs, their wake waits for its end, which
- * replaces it by that turn's own follow-up; core may have taken the first one already, so both are read: the second was given before
- * the back-off began and does not count.
+ * their turns last longer than the quiet window. A Project's session and main each get three tasks without a session while a turn of
+ * theirs runs, and do nothing about them. Every completed turn counts once for each task: one wake; five minutes of back-off; one
+ * strengthened wake; then each task is blocked on a question card of its own, and nobody runs. The wake that waited for the first
+ * turn's end is replaced by that turn's own follow-up, but core may have taken it already: then both are read, and the second, given
+ * before the back-off began, does not count. Only the real core has that order; the variants are the board's fast rows WLG-LONG-01..04
+ * (fishball-taskboard wake-loop-guard).
  *
- * Technique: DT (manager x length of its turns x number of tasks in one notice x whether its turn runs when they come), BVA (just
- * before and after the back-off).
+ * Techniques: EP (main, a Project's session, side by side), BVA (just before and after the back-off).
  */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { json } from './ps1-worker/fixture.mjs'
-import { BUDGET, board, boot, call, carrying, createProject, history, idle, next, quiet, sleep, taskOf, when } from './owner-answer/harness.mjs'
+import { board, boot, call, carrying, createProject, history, idle, next, quiet, sleep, taskOf, when } from './owner-answer/harness.mjs'
 import { LOOP } from './owner-answer/loop.mjs'
 
-const OPTIONS = Object.freeze({ timeout: 560_000 })
-const LENGTHS = Object.freeze({ short: 1, 'longer than the window': 2_500 })
-const COUNTS = Object.freeze([1, 3])
-const CASES = Object.freeze([{ length: 'short', busy: true }, { length: 'longer than the window', busy: true }, { length: 'longer than the window', busy: false }])
+const OPTIONS = Object.freeze({ timeout: 200_000 })
+const LONG_MS = 2_500
+const TASKS = 3
 const BACKOFF_MS = 300_000
-const EDGE_MS = 20_000
+const EDGE_MS = 30_000
+/** Longer than a turn and a few quiet windows (one second). */
+const SETTLE_MS = 5_000
 const STRENGTHENED = 'Still waking you'
 let h
 let main
-let project
+let lanes
 let aheadMs = 0
 before(async () => {
   ({ h, main } = await boot({ taskSessions: false }))
-  project = await createProject()
+  const project = await createProject()
   await quiet(main, project.session)
+  lanes = [{ who: 'a Project\'s session', session: project.session }, { who: 'main', session: main }]
 }, OPTIONS)
 after(() => h?.stop())
 
@@ -41,62 +42,51 @@ async function later(ms) {
   await call(main, 'taskboard_memo', { text: next('memo') })
 }
 /** The manager's follow-up messages that name the task. */
-const wakesOf = async (manager, id) => (await carrying(manager, id)).filter((message) => LOOP.word.test(message.text) && message.wakes.length > 0)
+const wakesOf = async (session, id) => (await carrying(session, id)).filter((message) => LOOP.word.test(message.text) && message.wakes.length > 0)
+const eachLane = (fn) => Promise.all(lanes.map(fn))
+const numbers = ({ session, ids }) => Promise.all(ids.map(async (id) => (await wakesOf(session, id)).length))
+const allRead = (n) => when(async () => (await eachLane(async (lane) => (await numbers(lane)).every((count) => count >= n(lane)))).every(Boolean), 'the wakes are read')
+const settled = async () => { await sleep(SETTLE_MS); await eachLane(({ session }) => idle(session)) }
 
-for (const [who, managerOf] of [['a Project\'s session', () => project.session], ['main', () => main]]) for (const { length, busy } of CASES) for (const count of COUNTS) test('WLG-LONG-DT ' + who + ', its turns ' + length + ', ' + count + ' task(s) without a session added while ' + (busy ? 'its turn runs' : 'it is idle') + ': counted once, nothing until five minutes have passed' + (busy ? ' (one notice given before may still be read, uncounted)' : '') + ', one strengthened wake, then each blocked on a question card; a turn for each wake', OPTIONS, async (t) => {
-  const ms = LENGTHS[length]
-  const manager = managerOf()
-  await h.call('oaSlow', { prefix: manager, ms: [ms] })
-  await quiet(manager)
-  if (busy) {
-    await h.call('oaOwnerSays', { sessionId: manager, text: next('look'), hold: ms === LENGTHS.short })
-    await when(async () => (await history(manager)).live === 'running', 'its turn runs')
-  }
-  const { started } = await history(manager)
-  const { created } = await call(manager, 'taskboard_add', { tasks: Array.from({ length: count }, () => ({ title: next('task'), goal: 'g', criteria: 'c', background: 'b', status: 'in_progress' })) })
-  const ids = created.map(({ id }) => id)
-  // The wake is ready before that turn ends.
-  if (busy && ms === LENGTHS.short) { await sleep(1_500); await h.call('oaRelease', { sessionId: manager }) }
-  await idle(manager)
-  const all = async (n) => (await Promise.all(ids.map((id) => wakesOf(manager, id)))).every((wakes) => wakes.length >= n)
-  const numbers = async () => Promise.all(ids.map(async (id) => (await wakesOf(manager, id)).length))
-  await when(() => all(1), 'the first wake')
-  await idle(manager)
-  await sleep(BUDGET.quietMs)
-  await idle(manager)
-  const early = await numbers()
-  assert.deepEqual(early, ids.map(() => early[0]), 'all of them in the same notices')
-  assert.ok(early[0] === 1 || (busy && early[0] === 2), 'one wake each, and at most one given before the back-off: ' + json(early))
+test('WLG-LONG a Project\'s session and main, their turns longer than the quiet window, three tasks each without a session added while a turn runs: counted once, nothing until five minutes have passed (one notice given before may still be read, uncounted), one strengthened wake, then each blocked on a question card; a turn for each wake, then nobody runs', OPTIONS, async (t) => {
+  await eachLane(async (lane) => {
+    await h.call('oaSlow', { prefix: lane.session, ms: [LONG_MS] })
+    await h.call('oaOwnerSays', { sessionId: lane.session, text: next('look') })
+    await when(async () => (await history(lane.session)).live === 'running', lane.who + ': its turn runs')
+    lane.started = (await history(lane.session)).started
+    const { created } = await call(lane.session, 'taskboard_add', { tasks: Array.from({ length: TASKS }, () => ({ title: next('task'), goal: 'g', criteria: 'c', background: 'b', status: 'in_progress' })) })
+    lane.ids = created.map(({ id }) => id)
+  })
+  await allRead(() => 1)
+  await settled()
   const { wakes } = await board()
-  t.diagnostic('after the first: ' + json(ids.map((id) => wakes[id]?.stall?.count ?? 0)))
-  assert.deepEqual(ids.map((id) => wakes[id]?.stall?.count ?? 0), ids.map(() => 1), 'counted once each')
-  await later(BACKOFF_MS - EDGE_MS - BUDGET.quietMs * 2)
-  await sleep(BUDGET.quietMs)
-  assert.deepEqual(await numbers(), early, 'nothing before the five minutes are over')
-  assert.deepEqual((await Promise.all(ids.map(taskOf))).map(({ status }) => status), ids.map(() => 'in_progress'), 'nor is it blocked')
-  await later(EDGE_MS + BUDGET.quietMs * 2)
-  await when(() => all(early[0] + 1), 'the strengthened wake')
-  await idle(manager)
-  await when(async () => (await Promise.all(ids.map(taskOf))).every((task) => task.status === 'blocked'), 'blocked by the board')
+  await eachLane(async (lane) => {
+    lane.early = await numbers(lane)
+    assert.ok([1, 2].includes(lane.early[0]), lane.who + ': one wake, at most one more given before the back-off: ' + json(lane.early))
+    assert.deepEqual(lane.early, lane.ids.map(() => lane.early[0]), lane.who + ': all three in the same notices')
+    assert.deepEqual(lane.ids.map((id) => wakes[id]?.stall?.count ?? 0), lane.ids.map(() => 1), lane.who + ': counted once each')
+  })
+  await later(BACKOFF_MS - EDGE_MS)
+  await settled()
+  await eachLane(async (lane) => {
+    assert.deepEqual(await numbers(lane), lane.early, lane.who + ': nothing before the five minutes are over')
+    assert.deepEqual((await Promise.all(lane.ids.map(taskOf))).map(({ status }) => status), lane.ids.map(() => 'in_progress'), lane.who + ': nor blocked')
+  })
+  await later(EDGE_MS)
+  await allRead((lane) => lane.early[0] + 1)
+  await when(async () => (await Promise.all(lanes.flatMap(({ ids }) => ids).map(taskOf))).every(({ status }) => status === 'blocked'), 'blocked by the board')
   await later(BACKOFF_MS * 4)
-  await sleep(BUDGET.quietMs)
-  await idle(manager)
-  assert.deepEqual(await numbers(), early.map((n) => n + 1), 'one more wake each in all')
-  for (const id of ids) {
-    const wakesRead = await wakesOf(manager, id)
-    assert.deepEqual([wakesRead[0], wakesRead.at(-1)].map(({ text }) => text.includes(STRENGTHENED)), [false, true], 'the one after the back-off is strengthened')
-    assert.equal((await taskOf(id)).block.hook.kind, 'userFeedback', 'on a question card')
-  }
-  const turns = (await history(manager)).started - started
-  t.diagnostic(who + ', ' + length + (busy ? ', running' : ', idle') + ', ' + count + ' task(s): further turns ' + turns + ', wakes ' + json(await numbers()))
-  assert.equal(turns, early[0] + 1, 'one turn for each wake')
-  await h.call('oaSlow', { prefix: manager, ms: [] })
-})
-
-test('WLG-LONG-ST after all of them nobody runs for ' + LOOP.watchMs / 1000 + ' s', OPTIONS, async () => {
-  const turns = async () => Promise.all([main, project.session].map(async (id) => (await history(id)).started))
-  await quiet(main, project.session)
-  const before_ = await turns()
-  await sleep(LOOP.watchMs)
-  assert.deepEqual(await turns(), before_)
+  await settled()
+  await settled()
+  await eachLane(async (lane) => {
+    for (const id of lane.ids) {
+      const read = await wakesOf(lane.session, id)
+      assert.equal(read.length, lane.early[0] + 1, lane.who + ': one more wake in all')
+      assert.deepEqual([read[0], read.at(-1)].map(({ text }) => text.includes(STRENGTHENED)), [false, true], lane.who + ': the one after the back-off is strengthened')
+      assert.equal((await taskOf(id)).block.hook.kind, 'userFeedback', lane.who + ': on a question card')
+    }
+    const turns = (await history(lane.session)).started - lane.started
+    t.diagnostic(lane.who + ': wakes ' + (lane.early[0] + 1) + ', turns ' + turns)
+    assert.equal(turns, lane.early[0] + 1, lane.who + ': one turn for each wake')
+  })
 })

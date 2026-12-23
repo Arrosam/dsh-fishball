@@ -169,7 +169,7 @@ export function registerInterruptedTurnCases(sdk) {
     })
   })
 
-  row(sdk, 'EP subagent', 'a session whose own turn ended while its subagent runs, DSH stopped then: the subagent\'s cut turn is not told of itself, and the session is told at most once, also after another restart', async (t) => {
+  row(sdk, 'EP subagent', 'a session whose own turn ended while its subagent runs, DSH stopped then: neither the subagent\'s cut turn nor the session is told anything, also after another restart', async (t) => {
     const x = await world(t, sdk, 'subagent')
     const root = await x.started()
     await x.ackAll()
@@ -184,9 +184,7 @@ export function registerInterruptedTurnCases(sdk) {
       await x.restart()
       await sleep(QUIET_MS)
       assert.deepEqual(short(await x.told(child)), [], 'the subagent, ' + next + ' restart')
-      const told = await x.told(root)
-      t.diagnostic('the root after the ' + next + ' restart: ' + JSON.stringify(short(told)))
-      assert.ok(told.length <= 1, 'the root, ' + next + ' restart: ' + JSON.stringify(short(told)))
+      assert.deepEqual(short(await x.told(root)), [], 'the root, ' + next + ' restart')
     }
   })
 
@@ -207,6 +205,35 @@ export function registerInterruptedTurnCases(sdk) {
     await x.restart()
     await sleep(QUIET_MS)
     assert.deepEqual(short(await x.told(id)), ['completed'], 'after a restart')
+  })
+
+  row(sdk, 'ST row reload, then a stop', 'the connector row is reloaded while a turn runs and DSH stops during that same turn: told interrupted once', async (t) => {
+    const x = await world(t, sdk, 'reload-stop')
+    const id = await x.started()
+    await x.ackAll()
+    await x.runs(id)
+    await x.w.call('reloadRow', { id: SURFACE.rowId })
+    assert.ok(await eventually(async () => (await x.w.call('services', { names: [SURFACE.service.handover] }))[SURFACE.service.handover].present), 'harness: the row is back')
+    await sleep(QUIET_MS)
+    assert.equal(await x.w.call('agentStatus', { sessionId: id }), 'running', 'harness: the turn goes on')
+    await x.restart()
+    await reads(async () => (await x.told(id)).length > 0)
+    await sleep(QUIET_MS)
+    assertInterrupted(await x.told(id), 'after the restart')
+  })
+
+  row(sdk, 'ST handed over while it runs', 'the owner hands over a session whose turn runs, and DSH stops during that turn: told interrupted once', async (t) => {
+    const x = await world(t, sdk, 'handover')
+    const { sessionId } = await userSession(x.w)
+    await x.w.call('gate', { sessionId })
+    await x.w.call('ownerSays', { sessionId, text: 'fbtest own words' })
+    assert.ok(await eventually(() => x.w.call('gated', { sessionId })), 'harness: its turn runs')
+    await handOver(x.w, sessionId, x.principal.principalKey)
+    await sleep(1_000)
+    await x.restart()
+    await reads(async () => (await x.told(sessionId)).length > 0)
+    await sleep(QUIET_MS)
+    assertInterrupted(await x.told(sessionId), 'after the restart')
   })
 
   row(sdk, 'ST closed while DSH runs', 'DSH closes one session\'s agent during its turn and runs on: told interrupted at once; nothing more after a restart', async (t) => {

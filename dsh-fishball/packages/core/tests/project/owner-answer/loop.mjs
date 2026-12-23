@@ -9,7 +9,7 @@ import { json } from '../../c06/fixture.mjs'
 import { nameOf } from '../ps1-worker/fixture.mjs'
 import { call, carrying, createTask, history, idle, next, sleep, when } from './harness.mjs'
 
-export const LOOP = Object.freeze({ reminders: 3, watchMs: 60_000, word: /needs? your follow-up/ })
+export const LOOP = Object.freeze({ reminders: 3, watchWindows: 10, word: /needs? your follow-up/ })
 /** {turns, reminders} of a task's session. */
 export async function countsOf({ session }) {
   const { started, messages } = await history(session)
@@ -25,14 +25,18 @@ export async function runsOut(rows, where) {
   }
   for (const manager of new Set(rows.map((row) => row.manager))) await idle(manager)
 }
-/** Nothing moves for `LOOP.watchMs`: no turn of any task's session and none of its manager. */
-export async function standsStill(rows, where) {
-  await sleep(5_000)
+/**
+ * Nothing moves any more: no turn of any task's session and none of its manager. A reminder too many comes one quiet window after the
+ * last turn's end, so ten windows (five of a longer one) after everything is idle show it.
+ */
+export async function standsStill(rows, where, { windowSeconds = 1 } = {}) {
+  const watchMs = Math.max(LOOP.watchWindows, 5 * windowSeconds) * 1_000
+  await sleep(2_000)
   const sessions = [...new Set(rows.flatMap(({ manager, task }) => [manager, task.session]))]
   const turns = async () => Object.fromEntries(await Promise.all(sessions.map(async (id) => [id, (await history(id)).started])))
   const before = await turns()
-  await sleep(LOOP.watchMs)
-  assert.deepEqual(await turns(), before, where + ': no turn of anyone for ' + LOOP.watchMs / 1000 + ' s')
+  await sleep(watchMs)
+  assert.deepEqual(await turns(), before, where + ': no turn of anyone for ' + watchMs / 1000 + ' s')
 }
 
 /** What a session that does nothing about its task may look like; `h` the host, `fake` a DSH with its target view `target`. */

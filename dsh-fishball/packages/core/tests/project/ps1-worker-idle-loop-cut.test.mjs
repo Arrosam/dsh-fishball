@@ -1,7 +1,7 @@
 /**
  * LOOP (./owner-answer/loop.mjs has the rule) when the turns do not all complete. The owner's rule (card question-f916811e,
  * 2026-12-24, "出错的不算"): a reminder whose turn ended in an error or was cut by a restart does not count; three completed ones that
- * changed nothing still end it, the manager is told once, and then nobody runs for a minute. So each reminder cut by a restart adds
+ * changed nothing still end it, the manager is told once, and then nobody runs. So each reminder cut by a restart adds
  * one to the three. Core runs a cut turn on after the restart without a new reminder: one more turn per restart. A turn that ends
  * in an error is told to the manager at once, and the session waits for it. Technique: state transitions, one path per mix with its
  * exact numbers, a Project's task and a Default one each.
@@ -57,7 +57,7 @@ for (const { steps, ...expected } of MIXES) test('LOOP-CUT-ST the turns after th
     }
   }
   await runsOut(rows, 'the mix')
-  await standsStill(rows, 'the mix')
+  await standsStill(rows, 'the mix', { windowSeconds: QUIET_SECONDS })
   for (const { name, manager, task } of rows) {
     const counts = await countsOf(task)
     const heard = await heardBy(manager, task)

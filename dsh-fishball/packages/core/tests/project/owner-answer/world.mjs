@@ -34,6 +34,7 @@ export function ops(input) {
   }
   /** While set, every model request of a session whose id starts with `failingPrefix` (a Project's unless said) fails with this code. */
   let projectFailure = null
+  let stuck = false
   let failingPrefix = PROJECT_PREFIX
   const respond = model.respond.bind(model)
   /** What a session that does nothing about its task does in each turn, by its id: other words every time, or only reads (`reads`: the calls). */
@@ -144,6 +145,21 @@ export function ops(input) {
     oaSelectModel({ sessionId, ...selection }) { ctx.agents.get(sessionId).model.select(selection); return true },
     /** The queue keys of the board facts a session took in, one per telling. */
     async oaTaken({ sessionId }) { return (await world.logEvents(sessionId)).filter((e) => e.type === 'user/message').flatMap((e) => decodeWakeSource(e.data).map((item) => item.key)) },
+    /** DSH's own archive of a session, past Fishball; answers whether it is archived. */
+    async oaNativeArchive({ sessionId, archived }) {
+      const registry = ctx.workspaceRegistry
+      if (archived) await registry.archiveSession(sessionId, { stopActivity: true })
+      else await registry.unarchiveSession(sessionId)
+      return registry.archivedSessionIds.includes(sessionId)
+    },
+    /** The next unarchive takes effect in DSH, but whoever asked never hears of it; `oaUnarchiveStuck` answers whether that happened. */
+    oaStickUnarchive() {
+      const registry = ctx.workspaceRegistry
+      const original = registry.unarchiveSession
+      registry.unarchiveSession = async function (...args) { await original.apply(this, args); stuck = true; await new Promise(() => {}) }
+      return true
+    },
+    oaUnarchiveStuck: () => stuck,
     oaClock({ aheadMs }) { clock.aheadMs = aheadMs; return true },
     oaHeld: ({ sessionId }) => typeof model.holds?.get(sessionId) === 'function',
     oaRelease({ sessionId }) { const resolve = model.holds?.get(sessionId); model.holds?.delete(sessionId); resolve?.(); return typeof resolve === 'function' },
