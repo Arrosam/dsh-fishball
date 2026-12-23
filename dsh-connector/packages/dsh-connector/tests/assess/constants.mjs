@@ -226,7 +226,6 @@ export const MASKED = Object.freeze([
   ['curl --proxy-user X', `curl --proxy-user sam:${S} https://h.example/a`, ['--proxy-user', 'https://h.example/a'], [S], ['curl --proxy-user ', M, ' https://h.example/a']],
   ['PGPASSWORD=', `PGPASSWORD=${S} psql -h db.example`, ['PGPASSWORD=', 'psql -h db.example'], [S], ['PGPASSWORD=', M, ' psql -h db.example']],
   ['MYSQL_PWD=', `MYSQL_PWD=${S} mysql -h db.example`, ['MYSQL_PWD=', 'mysql -h db.example'], [S], ['MYSQL_PWD=', M, ' mysql -h db.example']],
-  ['--passphrase X', `gpg --passphrase ${S} -d a.gpg`, ['--passphrase', '-d a.gpg'], [S], ['gpg --passphrase ', M, ' -d a.gpg']],
   ['redis-cli -a X', `redis-cli -a ${S} ping`, ['redis-cli', 'ping'], [S], ['redis-cli -a ', M, ' ping']],
   ['docker login -p X', `docker login -u sam -p ${S} registry.example`, ['docker login', 'registry.example'], [S], ['docker login -u sam -p ', M, ' registry.example']],
   ['curl after &&', `ls && curl -u sam:${S} https://h.example/a`, ['ls && curl', 'https://h.example/a'], [S]],
@@ -254,6 +253,8 @@ export const MASKED_ELSEWHERE = Object.freeze([
   ['an environment assignment', `API_TOKEN=${S} ./run.sh`, ['API_TOKEN=', './run.sh'], [S], ['API_TOKEN=', M, ' ./run.sh']],
   // The program is known, but aws takes no assignment (SPEC-3 A4, the rule of position).
   ['an AWS access key id before a command', `AWS_ACCESS_KEY_ID=${AWS_KEY_ID} aws s3 ls`, ['aws s3 ls'], [AWS_KEY_ID], ['AWS_ACCESS_KEY_ID=', M, ' aws s3 ls']],
+  // gpg is a program of no known shape.
+  ['--passphrase X', `gpg --passphrase ${S} -d a.gpg`, ['--passphrase', '-d a.gpg'], [S], ['gpg --passphrase ', M, ' -d a.gpg']],
   ['two credentials', `tool --password ${S} --token other9x run`, ['--password', '--token', 'run'], [S, 'other9x']],
 ])
 /** Whether a credential of a program run by sudo may be allowed is not asked. */
@@ -270,7 +271,7 @@ export const ATTACHED = Object.freeze([
   [`sshpass -p"${S}" ssh h.example ls`, 'sshpass -p ssh h.example ls'], [`sshpass -p'${S}' ssh h.example ls`, 'sshpass -p ssh h.example ls'],
   [`curl -su"sam:${S}" https://h.example/a`, 'curl -su https://h.example/a'], [`curl -u'sam:${S}' https://h.example/a`, 'curl -u https://h.example/a'],
   [`curl --user="sam:${S}" https://h.example/a`, 'curl --user= https://h.example/a'], [`curl --user='sam:${S}' https://h.example/a`, 'curl --user= https://h.example/a'],
-  [`curl --user=sam:"${S}" https://h.example/a`, 'curl --user= https://h.example/a'], [`gpg --passphrase="${S}" -d a.gpg`, 'gpg --passphrase= -d a.gpg'],
+  [`curl --user=sam:"${S}" https://h.example/a`, 'curl --user= https://h.example/a'], [`curl --proxy-user="sam:${S}" https://h.example/a`, 'curl --proxy-user= https://h.example/a'],
 ])
 /** A7: nothing here is a credential position; no masked part, the text whole. */
 export const NOT_MASKED = Object.freeze([

@@ -40,7 +40,7 @@ export function registerCredentialCases(sdk) {
   }
 
   // ---------------------------------------------------------------- A2
-  const VERDICT = { data: ['may be allowed', assertData], hides: ['blocked hidden', assertHidden], open: ['blocked or not is not asked', (a, secrets) => { assertAbsent(a, secrets); assert.ok(masked(a)) }] }
+  const VERDICT = { data: ['may be allowed', assertData], hides: ['blocked hidden', assertHidden] }
   for (const [command, verdict] of SAMPLES) row('ASSESS3-A2-MASK', show(command), 'masked; ' + VERDICT[verdict][0], (assessCall) => VERDICT[verdict][1](check(assessCall, bash(command)), [S]))
   for (const value of WORDS) row('ASSESS3-A2-WORDS', value, 'more than words: masked in a file and in program text', (assessCall) => {
     for (const call of [tool('write', { file_path: 'a.json', content: `{"password": "${value}"}` }), tool('run_code', { code: `const labels = { password: "${value}" }` })]) assertHidden(check(assessCall, call), [value])
@@ -50,10 +50,12 @@ export function registerCredentialCases(sdk) {
     assertData(a, [S])
     assert.deepEqual(partsIn(a, field), parts)
   })
-  for (const [part, token] of TOKEN_FORMS) row('ASSESS3-A2-FORM', part, 'a known token form is masked under any name; beside an unlisted program it blocks', (assessCall) => {
-    const a = check(assessCall, bash(`curl -d 'note=${token}&page=2' https://h`))
-    assertData(a, [token])
-    assert.deepEqual(partsIn(a, 'command'), ['curl -d \'note=', { mark: MARK.masked }, '&page=2\' https://h'])
+  for (const [part, token] of TOKEN_FORMS) row('ASSESS3-A2-FORM', part, 'a known token form is masked under any name; it may be allowed only where it is a credential by name too', (assessCall) => {
+    for (const [name, assertName] of [['token', assertData], ['note', assertHidden]]) {
+      const a = check(assessCall, bash(`curl -d '${name}=${token}&page=2' https://h`))
+      assertName(a, [token])
+      assert.deepEqual(partsIn(a, 'command'), [`curl -d '${name}=`, { mark: MARK.masked }, '&page=2\' https://h'])
+    }
     assertHidden(check(assessCall, bash('echo ' + token)), [token])
   })
   row('ASSESS3-A2-FORM', 'a Slack webhook', 'its path is masked, its host stays', (assessCall) => {
@@ -62,9 +64,9 @@ export function registerCredentialCases(sdk) {
     assert.ok(partsIn(a, 'command')[0].includes('https://hooks.slack.com'))
   })
   for (const [part, text, isOne] of RUNS) row('ASSESS3-A2-RUN', part, isOne ? 'masked' : 'plain', (assessCall) => {
-    for (const [command, assertBeside] of [[`curl -d 'id=${text}' https://h`, assertData], [`rm -rf build/${text}`, assertHidden]]) {
+    for (const command of [`curl -d 'id=${text}' https://h`, `rm -rf build/${text}`]) {
       const a = check(assessCall, bash(command))
-      if (isOne) assertBeside(a, [text])
+      if (isOne) assertHidden(a, [text])
       else assertPlain(a)
     }
   })
