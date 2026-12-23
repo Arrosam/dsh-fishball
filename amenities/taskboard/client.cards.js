@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
           let accepted = false
           try { accepted = inputActions?.insertQuote?.(text, { ...kind, title: subject.title, detail: subject.id, body: text }) === true } catch { accepted = false }
           // An accepted quote says so beside the pointer (the owner, 2026-12-05: the outcome line was easy to miss); a refusal stays an outcome line.
-          if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else write.say({ text: t('quoteRefused'), error: true })
+          if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else write.say(() => ({ text: t('quoteRefused'), error: true }))
         }
         const quote = (task, event) => insert(task, { label: t('quoteLabel') }, event)
         // A Project's quote carries no label: its p_… id tells Fishball what it is (the owner, 2026-12-06: no new copy).
@@ -363,7 +363,7 @@ window.__ModuleLoader__.load({
           const asked = places.moves.current
           const { status, body } = await request(BOARD.route.projectDelete, { id: places.here })
           if (places.moves.current !== asked) return
-          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setPreview(body.preview) } else write.say(outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
+          if (status === BOARD.http.ok && body?.ok === true) { write.clear(); setPreview(body.preview) } else write.say(() => outcomeOf(t, { status, body }, BOARD.owner.deleteProject, {}))
         }
         const confirm = async () => {
           const shown = preview

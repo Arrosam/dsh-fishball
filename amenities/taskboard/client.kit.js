@@ -55,19 +55,26 @@ window.__ModuleLoader__.load({
         return { text: t('failed'), error: true }
       }
 
-      /** One write at a time for a screen; its line stays until the next write or screen. `say` shows a line no write's (the quote's answer). */
+      /**
+       * One write at a time for a screen; its line stays until the next write or screen. `say` shows a line no write's (the quote's
+       * answer), given as a function: the line is read at each draw, so a shown one follows the language.
+       */
       function useWrite(t) {
         const [busy, setBusy] = React.useState(false)
-        const [outcome, setOutcome] = React.useState(undefined)
+        const [line, setLine] = React.useState(undefined)
+        // A function given to a React setter is called as an update, hence the wrap.
+        const say = (read) => setLine(() => read)
+        const clear = () => setLine(undefined)
         const send = async (path, payload, copy, vars) => {
           setBusy(true)
-          setOutcome(undefined)
-          const result = outcomeOf(t, await request(path, payload), copy, vars)
+          clear()
+          const answer = await request(path, payload)
+          const read = () => outcomeOf(t, answer, copy, vars)
           setBusy(false)
-          setOutcome(result)
-          return result
+          say(read)
+          return read()
         }
-        return { busy, outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
+        return { busy, outcome: line?.(), send, say, clear }
       }
 
       const isOpen = (task) => BOARD.open.includes(task.status)
@@ -202,14 +209,14 @@ window.__ModuleLoader__.load({
         const done = await Promise.resolve(opened).catch(() => false)
         return done === true ? { ok: true } : { ok: false }
       }
-      /** The failure line for an unavailable/refused Project-session open, canonical lowercase code shown as returned. */
-      const projectOpenError = (t, result) => (typeof result?.code === 'string' && result.code !== ''
-        ? t('refused', { code: result.code.toLowerCase(), hint: result.hint ?? '' })
-        : t('openProjectUnavailable'))
+      /** The failure line (copy key and values) for an unavailable/refused Project-session open, canonical lowercase code shown as returned. */
+      const projectOpenError = (result) => (typeof result?.code === 'string' && result.code !== ''
+        ? { copy: 'refused', vars: { code: result.code.toLowerCase(), hint: result.hint ?? '' } }
+        : { copy: 'openProjectUnavailable' })
       /** Open a Project's session (`openProjectSessionOf`); answers its failure line, or undefined once it opened or was superseded. Never rejects. */
-      const projectOpenLine = async (t, project, page, isCurrent) => {
+      const projectOpenLine = async (project, page, isCurrent) => {
         const result = await openProjectSessionOf(project, page, isCurrent).catch(() => ({ ok: false }))
-        return result.ok || result.stale ? undefined : { text: projectOpenError(t, result), error: true }
+        return result.ok || result.stale ? undefined : { ...projectOpenError(result), error: true, projectId: project.id }
       }
       const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
       const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
@@ -305,6 +312,11 @@ window.__ModuleLoader__.load({
         h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon }))))
 
       /**
+       * Whether the page has the keyboard. Not while it is a frame of the main DSH whose owner is typing outside it: a focus
+       * call here that no press here asked for would take the keyboard from there.
+       */
+      const pageFocused = (doc) => doc?.hasFocus?.() !== false
+      /**
        * Shared modal dialog shell: showModal where offered, focus its first action, and return focus to the
        * trigger on unmount when that trigger is still on the page (a completed delete may have removed it).
        */
@@ -316,7 +328,7 @@ window.__ModuleLoader__.load({
           // Modal where the browser offers it (focus stays inside, the board stays put underneath).
           if (typeof dialog?.showModal === 'function') { if (!dialog.open) dialog.showModal() } else dialog?.setAttribute('open', '')
           dialog?.querySelector(marked(HOOK.action))?.focus({ preventScroll: true })
-          return () => { const previous = previousFocus.current; if (previous?.isConnected) previous.focus?.({ preventScroll: true }) }
+          return () => { const previous = previousFocus.current; if (previous?.isConnected && pageFocused(previous.ownerDocument)) previous.focus?.({ preventScroll: true }) }
         }, [ref])
       }
 
@@ -430,7 +442,7 @@ window.__ModuleLoader__.load({
         projectIconKey, projectIconLabel, seatAttrs, ProjectSeat,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
-        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, useDialogFocus, marked, attr, Root,
+        SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,
       }
     }

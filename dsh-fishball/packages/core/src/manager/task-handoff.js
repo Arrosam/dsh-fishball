@@ -29,8 +29,8 @@ export const TASK_HANDOFF = Object.freeze({
   folder: 'tasks',
   /** A user-role message; its id (one per task, so DSH refuses a second pending copy) and source are TASK_BRIEF's. */
   role: 'user',
-  /** `pollMs`: how often an adopted Session's status is read while its old turn ends. */
-  agent: Object.freeze({ running: 'running', pollMs: 200 }),
+  /** An adopted Session's status is read every `pollMs` while its old turn ends; `idleReads` idle ones in a row end the wait. */
+  agent: Object.freeze({ running: 'running', pollMs: 200, idleReads: 2 }),
   services: Object.freeze({ persistence: 'sessionPersistence' }),
   error: Object.freeze({ logMissing: 'SessionPersistenceNotFoundError' }),
   state: Object.freeze({ admitted: 'admitted', queued: 'queued' }),
@@ -254,9 +254,12 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     const failed = (code, text) => new TaskSessionError(code, text)
     try { await verifyHeader(live.session?.header, sessionId, path.join(tasksFolder(), taskId)) } catch { throw failed(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed) }
     const until = Date.now() + TASK_SESSIONS.stopWaitMs
-    while (live.status === TASK_HANDOFF.agent.running) {
-      if (Date.now() >= until) throw failed(TASK_SESSIONS.reopenError.stillRunning, TASK_HANDOFF.text.reopenStillRunning)
-      await new Promise((resolve) => setTimeout(resolve, TASK_HANDOFF.agent.pollMs))
+    // Read twice: a Session that is being closed is idle, and still listed, for a moment.
+    for (let idle = 0; idle < TASK_HANDOFF.agent.idleReads;) {
+      const running = live.status === TASK_HANDOFF.agent.running
+      if (running && Date.now() >= until) throw failed(TASK_SESSIONS.reopenError.stillRunning, TASK_HANDOFF.text.reopenStillRunning)
+      idle = running ? 0 : idle + 1
+      if (idle < TASK_HANDOFF.agent.idleReads) await new Promise((resolve) => setTimeout(resolve, TASK_HANDOFF.agent.pollMs))
     }
     if (liveOf(sessionId) !== live || !briefCredentialIn(await eventsOf(live), taskId)) throw failed(TASK_SESSIONS.reopenError.resumeFailed, TASK_HANDOFF.text.reopenResumeFailed)
     return { ok: true, taskId, sessionId }
