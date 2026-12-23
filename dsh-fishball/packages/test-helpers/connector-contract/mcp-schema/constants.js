@@ -405,7 +405,7 @@ export const ANSWER_DECISIONS = Object.freeze(Object.values(APPROVAL_DECISION).f
  * Model-facing: the tool descriptions and the `risk` / `reason` annotations.
  */
 export const APPROVAL_TOOL_TEXT = Object.freeze({
-  approvalAnswer: 'Answer a permission request by its current offer id. allow, grant and reject need a non-empty reason; allow and grant also need risk. A call with incomplete arguments never reaches you: the connector rejects it and tells the session to split the work into shorter calls. You may allow a high-risk request (risk "high") when you judge it right and your own policy permits it: the connector never refuses it, and the reason is recorded in DSH\'s log. A grant must be low risk (grant-needs-low-risk). You decide every request yourself with allow, grant or reject: it is never handed to the user, so when you need the user\'s view, ask the user in your own words first. Not answering leaves the request open.',
+  approvalAnswer: 'Answer a permission request by its current offer id. allow, grant and reject need a non-empty reason; allow and grant also need risk. A call with incomplete arguments never reaches you: the connector rejects it and tells the session to split the work into shorter calls. You may allow a high-risk request (risk "high") when you judge it right and your own policy permits it: the connector never refuses it, and the reason is recorded in DSH\'s log. The request\'s `assessment` is the connector\'s own judgement: it is what gets recorded, and a grant needs it to be low (grant-needs-low-risk). You decide every request yourself with allow, grant or reject: it is never handed to the user, so when you need the user\'s view, ask the user in your own words first. Not answering leaves the request open.',
   promptAnswer: 'Allow or reject a permission prompt the user is being shown, with a reason. allow also needs risk and the call\'s complete arguments (arguments-incomplete); a high-risk allow follows approval_answer\'s rules (your own policy decides; the connector logs it with its reason).',
 })
 export const APPROVAL_FIELD_TEXT = Object.freeze({
@@ -415,6 +415,20 @@ export const APPROVAL_FIELD_TEXT = Object.freeze({
 export const APPROVAL_KIND = Object.freeze({ approval: 'approval', question: 'question' })
 export const PLAN_REVIEW = 'plan-review'
 export const ARGUMENTS_STATUS = Object.freeze({ complete: 'complete', truncated: 'truncated', unavailable: 'unavailable' })
+/**
+ * The connector's own judgement of a permission request (`assessment`, APPROVAL-CARD amendment, README): never the
+ * answering agent's. `unknown` counts as high wherever risk decides something. `blocked`: why the call cannot be shown
+ * well enough to be approved from its description.
+ */
+export const ASSESSMENT = Object.freeze({
+  risk: Object.freeze({ ...RISK, unknown: 'unknown' }),
+  label: Object.freeze({
+    fullAccess: 'full-access', recursiveDelete: 'recursive-delete', delete: 'delete', overwrite: 'overwrite', publish: 'publish',
+    upload: 'upload', system: 'system', credential: 'credential', unknown: 'unknown',
+  }),
+  mark: Object.freeze({ danger: 'danger', masked: 'masked' }),
+  blocked: Object.freeze({ incomplete: 'incomplete', hidden: 'hidden' }),
+})
 export const IMAGE_MEDIA = Object.freeze({ prefix: 'image/', png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' })
 export const IMAGE_TYPES = Object.freeze([IMAGE_MEDIA.png, IMAGE_MEDIA.jpeg, IMAGE_MEDIA.webp, IMAGE_MEDIA.gif])
 

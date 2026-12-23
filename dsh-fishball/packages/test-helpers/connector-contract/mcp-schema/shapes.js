@@ -6,7 +6,7 @@
  * checks against PAYLOAD_LIMITS and the connector settings, with the codes contract 1.2 names.
  */
 import {
-  ANSWER_DECISIONS, APPROVAL_FIELD_TEXT, APPROVAL_KIND, ARGUMENTS_STATUS, DECISION_KIND, DELIVERY, EVENT_TYPE, GRANT_KIND, IMAGE_TYPES, PLAN_REVIEW,
+  ANSWER_DECISIONS, APPROVAL_FIELD_TEXT, APPROVAL_KIND, ARGUMENTS_STATUS, ASSESSMENT, DECISION_KIND, DELIVERY, EVENT_TYPE, GRANT_KIND, IMAGE_TYPES, PLAN_REVIEW,
   PROMPT_DECISIONS, READ_ROLE, RETIREMENT_REASON, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, TURN_PROVENANCE, TURN_OUTCOME,
 } from './constants.js'
 import { anyValue, array, boolean, constant, integer, nullable, object, oneOfStrings, string } from './schema.js'
@@ -33,6 +33,19 @@ export const questionItem = () => object(
 export const questionAnswerItem = () => object({ id: string(), selected: array(string()) }, { custom: string() })
 
 /**
+ * What a permission request does, as the connector judges and shows it (ASSESSMENT; APPROVAL-CARD). `fields` are the
+ * call's arguments cut into parts: joined, their `text` is the argument as sent, except that a masked credential is a part
+ * with no text at all, so no text in a call can imitate a mask.
+ */
+const assessment = () => object(
+  {
+    risk: oneOfStrings(Object.values(ASSESSMENT.risk)), labels: array(oneOfStrings(Object.values(ASSESSMENT.label))),
+    fields: array(object({ name: string(), parts: array(object({}, { text: string(), mark: oneOfStrings(Object.values(ASSESSMENT.mark)) })) })),
+  },
+  { mode: string(), requestedMode: string(), workdir: string(), blocked: oneOfStrings(Object.values(ASSESSMENT.blocked)) },
+)
+
+/**
  * The live request a principal decides (contract 1.2 §5.1, timer-free). `offerId` is
  * `<approvalId>.r<revision>` (OFFER_ID); a `question` kind carries `questions`.
  */
@@ -45,7 +58,7 @@ export const descriptor = () => object(
   {
     arguments: string(), argumentsStatus: oneOfStrings(Object.values(ARGUMENTS_STATUS)), questions: array(questionItem()),
     // A permission's: the sandbox mode the asking session's calls run in (absent: not known).
-    sandboxMode: string(),
+    sandboxMode: string(), assessment: assessment(),
   },
 )
 
@@ -122,7 +135,7 @@ export const approvalAnswer = () => object(
 export const promptSummary = () => object({
   promptId: string(), sessionId: sessionId(), title: string(), toolName: string(),
   argumentsStatus: oneOfStrings(Object.values(ARGUMENTS_STATUS)), since: time(), managed: boolean(),
-})
+}, { assessment: assessment() })
 
 export const grantSummary = () => object(
   {

@@ -21,7 +21,7 @@ copied again, whole and unchanged, on branch `feat/settings-redesign` (`set_page
 on branch `feat/phone-pairing-token-first` (`PATHS.pairExchange` and its gate route removed);
 `mcp-schema/` was copied again on branch `split/PKJWT` (the private_key_jwt amendment:
 `CLIENT_AUTH.privateKeyJwt`, `token_endpoint_auth_methods_supported` and the OAuth notes in its
-README). Before that the copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
+README), and again on branch `feat/approval-card` (the APPROVAL-CARD amendment: `ASSESSMENT` and `assessment`). Before that the copy was the one of `test/fixtures/dsh-connector-contract/` at 165b734c
 and had fallen behind the source.
 
 Rules: never edit a file here by hand. When the connector changes its contract, copy its modules

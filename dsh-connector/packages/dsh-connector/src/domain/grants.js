@@ -4,7 +4,7 @@
  * valid grant); later calls it covers run without an offer.
  * - Kinds: an exact call (same session, tool and arguments, by digest of the canonical JSON, any
  *   key order), or a command prefix for the shell tools in GRANT.commandArgument only, matched on
- *   the raw command text, so `npm test` also covers `npm test && git push` (an accepted risk).
+ *   the raw command text, so `wc a` also covers `wc a && ls`, as far as the longer command is itself assessed low.
  * - Every grant ends: at its end time (a timer, and any match that finds it past), `grant_revoke`,
  *   or its session leaving its principal's management (Take back, `session_release`, revocation,
  *   or a Hand over to another agent). No longest lifetime and no cap on how many are active (the
@@ -30,6 +30,10 @@
  *   settled, so an answer never names a grant a failed write lost; `activate` makes it cover once
  *   the settlement is stored. A pending grant covers and lists nothing, so a grant whose answer
  *   failed never takes effect, now or after a restart.
+ * - Assessed (APPROVAL-CARD, the owner, 2026-12-23): only a call the connector itself assesses low is granted or covered
+ *   (permissions.js), and a record says so (`assessed`). One without it was granted on an agent's own word for the risk, by
+ *   an earlier build: it never covers, lists or moves, and the start sweep deletes it. Every manager's, since a stored
+ *   record does not tell which agent made it.
  */
 import { z } from 'zod'
 import { GRANT_KIND, REFUSAL } from '../../mcp-schema/index.js'
@@ -51,6 +55,7 @@ const record = z.object({
   uses: z.number().int().nonnegative(),
   lastUsedAt: z.number().int().optional(),
   state: z.enum(Object.values(GRANT_STORE.state)).optional(),
+  assessed: z.literal(true).optional(),
 })
 
 /** Opens the grants' durable table (one storage domain of the connector). */
@@ -90,11 +95,8 @@ export function checkGrant(spec, { toolName, args }) {
 }
 
 /** Whether a stored grant covers this call (its session and tool already match). */
-function matches(stored, toolName, args, sandboxMode) {
+function matches(stored, toolName, args) {
   if (stored.kind === GRANT_KIND.exact) return stored.argumentsDigest === argumentsDigest(args)
-  // The command text does not say how it runs: the same command asking for full access is another decision (an exact grant
-  // names it by its digest), so a prefix never lets it through unseen.
-  if (args?.[GRANT.fullAccess.argument] === GRANT.fullAccess.mode || sandboxMode === GRANT.fullAccess.mode) return false
   return (commandTextOf(toolName, args) ?? '').startsWith(stored.prefix)
 }
 
@@ -119,7 +121,7 @@ export function createGrants({ table, managerOf, now, timers = globalThis, logge
   let timer
   let stopped = false
   /** The stored grants that have not ended (pending ones included): the ones that move, expire and are swept. */
-  const entries = () => [...table.entries()].filter(([id, stored]) => !ended.has(id) && stored.state !== GRANT_STORE.state.ended)
+  const entries = () => [...table.entries()].filter(([id, stored]) => !ended.has(id) && stored.assessed === true && stored.state !== GRANT_STORE.state.ended)
   const isActive = ([id, stored]) => stored.state === undefined || activated.has(id)
   /** The grants in effect: the only ones that cover and list (module comment). */
   const active = () => entries().filter(isActive)
@@ -180,7 +182,7 @@ export function createGrants({ table, managerOf, now, timers = globalThis, logge
      * is armed.
      */
     async reconcile() {
-      const over = ([id, stored]) => stored.state !== undefined || stored.expiresAt <= now() || !owned(stored)
+      const over = ([, stored]) => stored.assessed !== true || stored.state !== undefined || stored.expiresAt <= now() || !owned(stored)
       await endAll([...table.entries()].filter(over).map(([id]) => id))
     },
 
@@ -197,7 +199,7 @@ export function createGrants({ table, managerOf, now, timers = globalThis, logge
         await table.put(id, {
           sessionId, principalKey, toolName, kind: spec.kind,
           ...(spec.kind === GRANT_KIND.exact ? { argumentsDigest: argumentsDigest(args) } : { prefix: spec.prefix }),
-          createdAt: now(), expiresAt: spec.expiresAt, uses: 0, state: GRANT_STORE.state.pending,
+          createdAt: now(), expiresAt: spec.expiresAt, uses: 0, state: GRANT_STORE.state.pending, assessed: true,
         })
         return true
       })
@@ -223,15 +225,15 @@ export function createGrants({ table, managerOf, now, timers = globalThis, logge
     discard: (id) => endAll([id]),
 
     /**
-     * The grant id that covers this call, or undefined. A grant found past its end ends here and
+     * The grant id that covers this call, one the caller assessed low, or undefined. A grant found past its end ends here and
      * covers nothing. A covered call counts one use (a failed count is logged; the call still runs).
      */
-    cover(sessionId, toolName, args, sandboxMode) {
+    cover(sessionId, toolName, args) {
       if (args === undefined) return undefined
       for (const [id, stored] of active()) {
         if (stored.sessionId !== sessionId || stored.toolName !== toolName || !owned(stored)) continue
         if (stored.expiresAt <= now()) { void endAll([id]); continue }
-        if (!matches(stored, toolName, args, sandboxMode)) continue
+        if (!matches(stored, toolName, args)) continue
         void serial(async () => {
           // An end queued before this count wins: the count never writes an ended grant back.
           const current = ended.has(id) ? undefined : table.get(id)

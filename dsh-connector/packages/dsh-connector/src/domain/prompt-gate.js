@@ -51,7 +51,7 @@ export function createPromptGate(ctx, now) {
     /**
      * Shows the stock prompt and resolves with its outcome (a DSH approval outcome).
      * @param via - `{target, req, next}` of the waterfall step
-     * @param prompt - `{sessionId, toolName, callId, args}`: what `prompts_list` shows
+     * @param prompt - `{sessionId, toolName, callId, args, assess}`: what `prompts_list` shows (`assess()`: its assessment now)
      */
     show({ target, req, next }, prompt) {
       const asker = req.signal
