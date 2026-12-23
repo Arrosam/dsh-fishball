@@ -4,6 +4,7 @@
  * C4 (archived), C6 (the delivered message), C8/C9 (after it is finished), C10 (checked again before delivery, restart):
  * | before delivery | the record |
  * | grant removed, task moved, closed, or now with its own Session | withdrawn: delivered nowhere, not queued again |
+ * | closed, the record on the task's own lane | held there, since a refused close changes back; withdrawn once reopened |
  * | board paused, task stopped, port gone | waits, and is delivered once after that ends |
  * | core restarts | delivered once |
  * Level: end to end through core's composed main row (./task-wake/world.mjs): real main, Project and task Sessions, queue,
@@ -34,11 +35,16 @@ async function outcomeOf(w, id, key) {
 const withdrawn = async (w, id, key) => assert.notEqual(await outcomeOf(w, id, key), TW.outcome.admitted, id + ': withdrawn, not delivered')
 
 test('C5 C6 C8 C9 end to end: a task with its own Session, one of a Project and one of Default are each told once, in one place, as a plugin\'s news and never the owner\'s; the finished key adds nothing, a new key is news again', TW.options, async (t) => {
-  const tasks = { 't-own': { home: 't-own', projectId: TW.P }, 't-P': { home: 'P', projectId: TW.P }, 't-default': { home: 'main', projectId: TW.default } }
+  const unstarted = 'proj_tw_unstarted'
+  const tasks = {
+    't-own': { home: 't-own', projectId: TW.P }, 't-own-unstarted': { home: 't-own-unstarted', projectId: unstarted },
+    't-P': { home: 'P', projectId: TW.P }, 't-default': { home: 'main', projectId: TW.default },
+  }
   const each = (run) => Promise.all(Object.entries(tasks).map(([id, row]) => run(id, row)))
   await withTaskWake(t, { quiet: TW.deliver, grants: Object.entries(tasks).map(([id, { projectId }]) => grant(id, projectId)) }, async (w) => {
     for (const [id, { projectId }] of Object.entries(tasks)) w.seed(id, { projectId })
-    const sessions = await openSessions(w, ['t-own'])
+    w.board.state.projects.set(unstarted, { projectId: unstarted, bound: false, sessionId: null, status: null, handoff: null })
+    const sessions = await openSessions(w, ['t-own', 't-own-unstarted'])
     const manager = await w.managerOf(TW.plugin)
     await each((id) => w.wake(id, 'k1'))
     await each(async (id, { home, projectId }) => {
@@ -99,7 +105,7 @@ test('C4 ST an archived Session, the task\'s own or its Project\'s, refuses with
 
 // ------------------------------------------------------------------------------------------------ C10
 
-test('C10 DT what changed before delivery withdraws the record from each lane: grant removed, task moved, task closed, its own Session gained; it reaches nobody, is not queued again and stays known', TW.options, async (t) => {
+test('C10 DT what changed before delivery withdraws the record from each lane: grant removed, task moved, task closed (main and Project lanes), its own Session gained; it reaches nobody, is not queued again and stays known', TW.options, async (t) => {
   const changes = {
     removed: { again: R.invalid },
     moved: { patch: ({ projectId }) => ({ projectId: projectId === TW.P ? TW.default : TW.P }), again: R.conflict },
@@ -107,8 +113,10 @@ test('C10 DT what changed before delivery withdraws the record from each lane: g
     gained: { patch: () => ({ taskSessionId: 'session-fbtest-tw-gained' }), again: undefined },
   }
   const lanes = { main: TW.default, P: TW.P, own: TW.default }
+  // A closed task's own lane is held, not emptied: the next test.
+  const elsewhere = ['own-gained', 'own-closed']
   const rows = Object.entries(lanes).flatMap(([lane, projectId]) => Object.entries(changes)
-    .filter(([change]) => !(lane === 'own' && change === 'gained')).map(([change, rest]) => ({ id: lane + '-' + change, lane, projectId, change, ...rest })))
+    .filter(([change]) => !elsewhere.includes(lane + '-' + change)).map(([change, rest]) => ({ id: lane + '-' + change, lane, projectId, change, ...rest })))
   const grantsOf = (list) => list.flatMap(({ id }) => [grant(id), grant(id, TW.P)])
   await withTaskWake(t, { quiet: TW.deliver, grants: grantsOf(rows) }, async (w) => {
     for (const { id, projectId } of rows) w.seed(id, { projectId })
@@ -129,6 +137,27 @@ test('C10 DT what changed before delivery withdraws the record from each lane: g
     // C9: the withdrawn one is settled, so the next change of that task is news.
     await w.wake('main-moved', 'k2')
     await deliveredOnce(w, sessions, 'main-moved', 'k2', 'P')
+  })
+})
+
+test('C10 ST a task closed while its record waits on its own Session\'s lane: held there, delivered to nobody and moved nowhere; reopened, the old record is withdrawn and new news arrives', TW.options, async (t) => {
+  await withTaskWake(t, { quiet: TW.deliver, grants: [grant('t')] }, async (w) => {
+    w.seed('t')
+    const sessions = await openSessions(w, ['t'])
+    await w.wake('t', 'k')
+    const [{ target }] = w.pending('t', 'k')
+    w.patch('t', { open: false })
+    w.boardChanged()
+    await w.windowPassed(sessions.main)
+    assert.deepEqual(w.entries('t', 'k').map((entry) => entry.target), [target], 'closed: the one record stays on its lane')
+    assert.equal(w.pending('t', 'k').length, 1, 'closed: it is held')
+    assert.deepEqual(await w.places(sessions, internalKey('t', 'k')), {}, 'closed: delivered to nobody')
+    w.patch('t', { open: true, generation: 2 })
+    w.boardChanged()
+    await withdrawn(w, 't', 'k')
+    await w.wake('t', 'k2')
+    await deliveredOnce(w, sessions, 't', 'k2', 't')
+    assert.deepEqual(await w.places(sessions, internalKey('t', 'k')), {}, 'reopened: the old record reached nobody')
   })
 })
 

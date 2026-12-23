@@ -149,6 +149,21 @@ test('C3 EP a malformed stored setting grants nothing and core still starts; a g
   })
 })
 
+test('C3 DT malformed entries beside good ones grant nothing and take nothing from them, at startup and saved later', TW.options, async (t) => {
+  const { projectId: _, ...noProject } = grant('t-bad')
+  const bad = [null, 7, 't-bad', [], {}, noProject, { ...grant('t-bad'), projectId: null }, { ...grant('t-bad'), package: 7 }, grant('t-bad', '')]
+  await withTaskWake(t, { grants: [...bad, grant('t1'), ...bad] }, async (w) => {
+    for (const id of ['t1', 't2', 't-bad']) w.seed(id)
+    await w.wake('t1', 'k')
+    await refused(() => w.wake('t-bad', 'k'), R.invalid, 'at startup')
+    await w.setGrants([grant('t1'), ...bad, grant('t2')])
+    await w.wake('t2', 'k')
+    await w.wake('t1', 'k')
+    await refused(() => w.wake('t-bad', 'k'), R.invalid, 'saved later')
+    for (const id of ['t1', 't2']) onlyOn(w, id, 'k', MAIN_LANE, id)
+  })
+})
+
 // ------------------------------------------------------------------------------------------------- C4
 
 test('C4 DT the task\'s state decides, in order: not-found, closing, TASK_CLOSED, then held; every refusal queues nothing, and once the state ends the same call is taken', TW.options, async (t) => {
@@ -214,7 +229,7 @@ test('C4 ST once core has closed a granted call is wake-closed, whatever the tas
   })
 })
 
-test('C4 DT a Project whose Session cannot take it: wake-unavailable, nothing for main, and the board is told once of the one that needs a start', TW.options, async (t) => {
+test('C4 C5 DT a Project whose Session cannot take it: wake-unavailable, nothing for main, and the board is told once of the one that needs a start; a task there with its own Session is reached all the same', TW.options, async (t) => {
   const session = { sessionId: 'session-fishball-project-tw', messageId: 'fb_project_brief_tw' }
   const handoff = (state) => ({ requestId: 'fbtest-tw', state })
   const rows = [
@@ -222,10 +237,14 @@ test('C4 DT a Project whose Session cannot take it: wake-unavailable, nothing fo
     ['start failed', { ...session, status: 'start-failed', handoff: handoff('failed') }, true],
     ['starting', { ...session, status: 'starting', handoff: handoff('reserved') }, false],
   ]
-  await withTaskWake(t, { grants: rows.map((_, i) => grant('t' + i, 'proj_tw_' + i)) }, async (w) => {
+  await withTaskWake(t, { grants: rows.flatMap((_, i) => ['t', 't-own'].map((id) => grant(id + i, 'proj_tw_' + i))) }, async (w) => {
     for (const [i, [label, row, told]] of rows.entries()) {
       const projectId = 'proj_tw_' + i
       w.board.state.projects.set(projectId, { projectId, bound: false, ...row })
+      w.seed('t-own' + i, { projectId, taskSessionId: SESSION + i })
+      await w.wake('t-own' + i, 'k')
+      onlyOn(w, 't-own' + i, 'k', taskLane(SESSION + i), label + ', own Session')
+      assert.deepEqual(w.board.waiting, [], label + ': nothing waits for a start')
       w.seed('t' + i, { projectId })
       for (const key of ['k', 'k', 'k2']) await w.unchanged(() => refused(() => w.wake('t' + i, key), R.unavailable, label), label)
       assert.deepEqual(w.board.waiting.splice(0), told ? [projectId] : [], label + ': what the board was told')
