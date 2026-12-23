@@ -13,6 +13,8 @@ export const ITEM = Object.freeze({
 export const reply = (phase, items = [], epoch = 3) => ({ status: 200, json: { ok: true, epoch, phase, items } })
 export const READY = reply(PHASE.ready, [ITEM.task, ITEM.memo])
 
+/** The two lines a press quotes: the step, then its source (`name`: a Project's name or the memo word) in the page's language. */
+export const quoteLines = (item, name, lang = 'en') => [item.title, '— ' + [SUG_VIEW.title[lang], name, item.source.id].join(' · ')]
 export const buttonsOf = (tab) => tab.byAttr(SUG_VIEW.hook)
 /** The tab on `frame` (default: main's Home on an empty board); `tab.next` is what the route answers from now on. */
 export async function home(c, { next = READY, frame = board([]), open = null, ...options } = {}) {

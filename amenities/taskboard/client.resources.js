@@ -48,6 +48,8 @@ window.__ModuleLoader__.load({
           query: ({ sessionId, language }) => '?' + new URLSearchParams({ sessionId, lang: language }),
           phase: Object.freeze({ loading: 'loading', ready: 'ready', none: 'none', failed: 'failed' }),
           memo: 'memo',
+          /** A quoted step's second line opens with this; what would break either of its two lines becomes a space. */
+          sourceMark: '— ', lineBreaks: /[\p{Cc}\p{Zl}\p{Zp}]+/gu,
         }),
         pageView: Object.freeze({ client: 'fishballPageView' }),
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */

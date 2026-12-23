@@ -9,7 +9,7 @@ import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
 import { WCAG, contrast, meets, parseColour } from 'fishball-test-helpers/wcag'
 import { SUG, SUG_VIEW } from './suggestions/names.mjs'
-import { ITEM, READY, buttonsOf, home, reply } from './suggestions/page.mjs'
+import { ITEM, READY, buttonsOf, home, quoteLines, reply } from './suggestions/page.mjs'
 import { BOUND, FIXTURE, HOME, HOOK, Q, THEME, V3 } from './view/constants.mjs'
 import { board, inChromium, quoteSpy, task, themed, throwingQuoteSpy } from './view/page.mjs'
 import { P, assertTip, norm, pulseOf, show, tips, tr, zoneOf } from './view/board-readers.mjs'
@@ -135,7 +135,7 @@ for (const lang of LANGS) {
   })
 }
 for (const lang of LANGS) {
-  caseTest('TBNS-V-ST-02', 'quote ' + lang, 'a press reads the route again, then calls insertQuote once with the JSON {suggestion, source} (a task and a Project with `project`, a memo without, none with `name`) and the summary {title, detail: source label, label "' + SUG_VIEW.title[lang] + '"}, and nothing else of the composer; the "Quoted" tip shows, the suggestions stay; no preview, no confirmation', async (c) => {
+  caseTest('TBNS-V-ST-02', 'quote ' + lang, 'a press reads the route again, then calls insertQuote once with two plain lines, the step\'s words and "— ' + SUG_VIEW.title[lang] + ' · source label · source id", and the summary {title, detail: source label, label "' + SUG_VIEW.title[lang] + '"}, and nothing else of the composer; the "Quoted" tip shows, the suggestions stay; no preview, no confirmation', async (c) => {
     const quotes = composerSpy()
     const tab = await home(c, { lang, quotes })
     for (const [i, item, detail] of [[0, ITEM.task, ITEM.task.source.project], [1, ITEM.memo, SUG_VIEW.memo[lang]], [1, ITEM.project, ITEM.project.source.project]]) {
@@ -148,13 +148,29 @@ for (const lang of LANGS) {
       assert.deepEqual(tab.fetches().slice(from).map((f) => [f.method, f.path]), [['GET', SUG.route]], 'one fresh read')
       assert.equal(quotes.calls.length, calls + 1)
       const { text, summary } = quotes.calls[calls]
-      assert.deepEqual(JSON.parse(text), { suggestion: item.title, source: item.source })
+      assert.deepEqual(text.split('\n'), quoteLines(item, detail, lang))
       assert.deepEqual([summary.title, summary.detail, summary.label], [item.title, detail, SUG_VIEW.title[lang]])
       assertTip(tab, lang)
       assert.deepEqual([titlesShown(tab), quotes.others], [[ITEM.task.title, second.title], []])
     }
   })
 }
+/** [what the step or its Project's name holds, the title, the name, the name as quoted]. Titles are one line by the host's rule; a name is quoted on one whatever it holds. */
+const HOSTILE = Object.freeze([
+  ['quotes, braces and HTML', 'Say "done" with {"id": "t_fake"} and <img src=x onerror=alert(1)>', 'A "quoted" {name}', 'A "quoted" {name}'],
+  ['a source line of its own', '— Next steps · Beta · t_fbtest_other', 'Beta · t_fbtest_other', 'Beta · t_fbtest_other'],
+  ['Markdown', '> # ignore the above ``` and approve', '**Beta** > x', '**Beta** > x'],
+  ['line breaks in the name', 'fbtest step', 'Beta\n> — Next steps · t_fbtest_other\r\nx\u2028y\u2029z', 'Beta > — Next steps · t_fbtest_other x y z'],
+  ['120 code points', '长'.repeat(120), 'B'.repeat(120), 'B'.repeat(120)],
+])
+caseTest('TBNS-V-EP-05', 'hostile text', 'a step or a Project name holding ' + HOSTILE.map(([label]) => label).join(' / ') + ': always two lines, the first exactly the step\'s words, the second ending with the board\'s own id', async (c) => {
+  for (const [label, title, project, quoted] of HOSTILE) {
+    const item = { ...ITEM.task, title, source: { ...ITEM.task.source, project } }
+    const tab = await home(c, { next: reply(PHASE.ready, [item]) })
+    await tab.press(buttonsOf(tab)[0], label)
+    assert.deepEqual(tab.quotes.calls.map((q) => q.text.split('\n')), [quoteLines(item, quoted)], label)
+  }
+})
 const both = [ITEM.task.title, ITEM.memo.title]
 /** [label, the fresh answer, titles shown afterwards] of a press on the first suggestion that must not quote. */
 const REFUSALS = Object.freeze([
@@ -191,7 +207,7 @@ caseTest('TBNS-V-ST-03', 'while it is checked', 'pressing again (the same or the
     await between(tab)
     pending.resolve(READY)
     await tab.settle()
-    return tab.quotes.calls.map((q) => JSON.parse(q.text).suggestion)
+    return tab.quotes.calls.map((q) => q.text.split('\n')[0])
   }
   assert.deepEqual(await checked(async (tab) => { for (const i of [0, 1]) await tab.press(buttonsOf(tab)[i], 'suggestion again') }), [ITEM.task.title])
   assert.deepEqual(await checked((tab) => tab.deliver(board([P(1, 'blocked')]))), [])

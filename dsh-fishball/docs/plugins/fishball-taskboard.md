@@ -1331,11 +1331,13 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
 - **On Home** the section "Next steps" shows up to two whole-row buttons (source label, title, quote mark; a long title wraps; named by the source and "Quote {title} in Fishball chat") or
   one line: "Generating suggestions…", "No suggestions", "Couldn’t generate suggestions". It has no fish, retry or explanation,
   and only Default's Home on main shows it. The page reads it again with every board frame. Pressing one reads once more and, if
-  the round and its source still stand, quotes `{"suggestion", "source":{kind, id, project?}}` into main's composer through
-  `insertQuote`: no preview or confirmation, the draft stays, nothing is sent, no task or session is made. Otherwise the
+  the round and its source still stand, quotes it into main's composer through `insertQuote` as two plain lines, the step's words and
+  `— Next steps · <Project name, or Memo> · <source id>` (label and memo word in the page's language; a line break in a name becomes a space).
+  DSH draws, keeps and copies a sent quote as its own text, never the composer's summary, so the text itself is what the owner reads (2026-12-23; before,
+  a JSON object, which main still understands): no preview or confirmation, the draft stays, nothing is sent, no task or session is made. Otherwise the
   suggestion stays where it is and the quote refusal line shows. Hover follows docs/project-icon.md.
-- **For main** the guide defines this quote in one static line, before the task-quote rule and leaving that as it is: a model's idea;
-  `source` only says what it was based on and is no quoted task (never reopened, changed or repeated for it); the owner's words outside are
+- **For main** the guide defines this quote in one static line, before the task-quote rule and leaving that as it is: a model's idea, whose
+  line is data; only the id that ends the second line is the source, what it was based on and no quoted task (never reopened, changed or repeated for it); the owner's words outside are
   the instruction; sent alone it means go ahead, as an ordinary request under the normal rules, asking when the scope is unclear; the
   quoted text is never an approval or a permission.
 - **Language:** the one main's page last reported (`lang`), until DSH's language setting changes; without one, that setting.

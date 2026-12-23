@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
-      vocabText, statusText, plural, reducedMotion, classes, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
+      vocabText, statusText, plural, reducedMotion, classes, joinText, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
       FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
       WatchCard, watchViewOf,
@@ -137,8 +137,17 @@ window.__ModuleLoader__.load({
           const subject = { id: project.id, title: project.name }
           insert(quoteTextOf(subject), subjectChip(subject), event)
         }
-        /** A next step with the record it rests on: its own shape, so Fishball never reads the source's id as a task quoted by name; the composer shows its title. */
-        const quoteSuggestion = ({ title, source }, detail, event) => insert(JSON.stringify({ suggestion: title, source }), { label: t('nextSteps'), title, detail, body: title }, event)
+        /**
+         * A next step as DSH shows it once sent (the message's own text, never a summary): its words on the first line, on the
+         * second its source, `detail` (a Project's name, or Memo) and last its id. One line each whatever they hold, so neither
+         * can add a line or pose as the source: the id that ends the quote is the board's own (src/prompt.js tells main so).
+         */
+        const quoteSuggestion = ({ title, source }, detail, event) => {
+          const { sourceMark, lineBreaks } = BOARD.suggestions
+          const label = t('nextSteps')
+          const text = [title, sourceMark + joinText(label, detail, source.id)].map((line) => line.replace(lineBreaks, ' ')).join('\n')
+          insert(text, { label, title, detail, body: title }, event)
+        }
         // Keyed by its place, so a new quote's tip enters afresh.
         const tip = at ? h('div', {
           key: at.x + BOARD.classSeparator + at.y, className: classes(S.quoteTip, at.below && S.tipBelow, at.leaving ? S.exit : S.enter), role: 'status', [HOOK.quoteTip]: true, style: { left: at.x, top: at.y },
