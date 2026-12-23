@@ -195,10 +195,39 @@ export const REASONS = Object.freeze([
 export const HOST = Object.freeze({ id: 'buildbox', cwd: '/srv/app' })
 export const ON_HOST = Object.freeze([['ls', []], ['cat /srv/app/notes.txt', []], ['rm -rf build', [L.recursive]], ['git push', [L.publish]]])
 
-/** A1: the directory the call runs in. [part, root, workdir argument, expected (undefined: absent)]. */
+/**
+ * A1: the directory the call runs in, joined as DSH joins it: a relative name after the root as text, an absolute one as
+ * given, nothing folded (the system follows a link before it goes up). [part, root, workdir argument, expected (undefined: absent)].
+ */
 export const WORKDIRS = Object.freeze([
-  ['none given', DIR.root, undefined, DIR.root], ['relative', DIR.root, 'src', '/work/project/src'], ['absolute', DIR.root, DIR.outside, DIR.outside], ['..', DIR.root, '..', DIR.parent],
+  ['none given', DIR.root, undefined, DIR.root], ['relative', DIR.root, 'src', '/work/project/src'], ['absolute', DIR.root, DIR.outside, DIR.outside], ['..', DIR.root, '..', DIR.root + '/..'],
+  ['up again from a link', DIR.root, 'link/..', DIR.root + '/link/..'], ['up and down', DIR.root, 'a/../b', DIR.root + '/a/../b'], ['a dot', DIR.root, './src', DIR.root + '/./src'], ['a slash at the end', DIR.root, 'src/', DIR.root + '/src/'],
+  ['absolute, up again from a link', DIR.root, DIR.root + '/link/..', DIR.root + '/link/..'], ['absolute, outside, not folded', DIR.root, '/etc/../tmp', '/etc/../tmp'],
   ['root unknown', undefined, undefined, undefined], ['root unknown, relative', undefined, 'src', undefined], ['root unknown, absolute', undefined, DIR.outside, DIR.outside],
+])
+
+/** The same on another machine: a relative name is joined and folded, an absolute one told as given. [workdir argument, expected]. */
+export const HOST_WORKDIRS = Object.freeze([['src', '/srv/app/src'], ['link/..', '/srv/app'], ['..', '/srv'], ['../other', '/srv/other'], ['./src', '/srv/app/src'], ['/etc', '/etc'], ['/etc/../tmp', '/etc/../tmp']])
+/** A name with a ".." part never counts as inside, wherever it seems to lead: never low. */
+export const UP_FOLDERS = Object.freeze(['..', 'sub/..', 'link/..', 'src/../src', './..', 'a/b/../..', DIR.root + '/link/..', DIR.root + '/a/../b'])
+export const LOW_OTHERWISE = Object.freeze(['ls', 'cat notes.txt', 'npm test', 'git add a.txt', 'git commit -m fix'])
+export const UP_CALLS = Object.freeze([
+  ...['cat link/../x', 'head src/../notes.txt', 'ls src/..', 'grep foo a/../b', `cat ${DIR.root}/link/../x`, 'git add a/../b', 'node --test a/../b.mjs', 'pytest a/../b.py', 'tsc -p a/../b.json'].map((command) => [command, bash(command)]),
+  ['read', tool('read', { file_path: 'link/../x' })], ['read, absolute', tool('read', { file_path: DIR.root + '/link/../x' })], ['read_image', tool('read_image', { file_path: 'link/../x.png' })], ['glob', tool('glob', { pattern: '*.js', path: 'link/..' })],
+])
+
+/** The mode a call asks for is told only where DSH would widen to it, or keep it. [session's mode, asked, told]. */
+export const ASKED_MODES = Object.freeze([
+  [MODE.readOnly, MODE.readOnly, true], [MODE.readOnly, MODE.write, true], [MODE.readOnly, MODE.full, true],
+  [MODE.write, MODE.readOnly, false], [MODE.write, MODE.write, true], [MODE.write, MODE.full, true],
+  [MODE.full, MODE.readOnly, false], [MODE.full, MODE.write, false], [MODE.full, MODE.full, true],
+  ...['', 'full', 'DANGER-FULL-ACCESS', 'workspace-write ', 'read-only \u00b7 checked by the system'].flatMap((asked) => [MODE.readOnly, MODE.write].map((mode) => [mode, asked, false])),
+])
+/** Tools that declare `sandbox_permissions`, and tools that do not. [part, call, takes]. */
+export const DECLARES_MODE = Object.freeze([['bash', bash('ls')], ['write', tool('write', { file_path: 'a.txt', content: 'x' })], ['apply_patch', patch('*** Add File: a.txt', '+x')]])
+export const NO_MODE = Object.freeze([
+  ['read', tool('read', { file_path: 'a.txt' })], ['glob', tool('glob', { pattern: '*.js' })], ['terminal_send', tool('terminal_send', { sessionId: 't', text: 'ls' })], ['run_code', tool('run_code', { code: 'return 1' })], ['another tool', tool('mcp__board__run', { id: 1 })],
+  ['a bash that declares none', bash('ls'), DECLARED.bash.filter((name) => name !== 'sandbox_permissions')], ['a bash that keeps its state', tool('bash', { command: 'ls' }), ['command']],
 ])
 
 /** A7. A masked part in an expected `parts` list. */

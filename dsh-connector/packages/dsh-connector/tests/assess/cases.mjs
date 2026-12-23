@@ -10,8 +10,8 @@
  */
 import assert from 'node:assert/strict'
 import {
-  ATTACHED, bash, BLOCKED, DATA, DIR, FIELDS, HIDDEN, HIGH_COMMANDS, HIGH_TOOLS, HOST, HOSTILE, INCOMPLETE, L, LOW, MARK, MASKED, MASKED_ELSEWHERE, MASKED_ONLY, MODE, NAMED, NEVER_LOW,
-  NOT_HIDDEN, NOT_HIGH, NOT_MASKED, ON_HOST, PATCH_CONTENT, PROSE, REASONS, RISK, STATUS, UNDERSTOOD, WORKDIRS,
+  ASKED_MODES, ATTACHED, bash, BLOCKED, DATA, DECLARES_MODE, DIR, FIELDS, HIDDEN, HIGH_COMMANDS, HIGH_TOOLS, HOST, HOST_WORKDIRS, HOSTILE, INCOMPLETE, L, LOW, LOW_OTHERWISE, MARK, MASKED, MASKED_ELSEWHERE, MASKED_ONLY, MODE, NAMED, NEVER_LOW,
+  NO_MODE, NOT_HIDDEN, NOT_HIGH, NOT_MASKED, ON_HOST, PATCH_CONTENT, PROSE, REASONS, RISK, STATUS, tool, UNDERSTOOD, UP_CALLS, UP_FOLDERS, WORKDIRS,
 } from './constants.mjs'
 import { assertAbsent, assertFields, assertHidden, assertPlain, assertShape, check, dangersOf, dangerText, maskedParts, partsOf, plainParts, rowOf, show, textOf } from './oracle.mjs'
 
@@ -93,6 +93,23 @@ export function registerAssessCases(sdk) {
   row('ASSESS-A5-FULL', 'with another danger', 'rm -rf in a full-access session: both labels', (assessCall) => {
     assert.deepEqual(dangersOf(check(assessCall, bash('rm -rf build'), { mode: MODE.full })), [L.full, L.recursive].sort())
   })
+  for (const [mode, asked, told] of ASKED_MODES) row('ASSESS-A1-ASKED', `${JSON.stringify(asked)} in ${mode}`, told ? 'told as the requested mode' : 'not told', (assessCall) => {
+    for (const [part, { toolName, value }] of DECLARES_MODE) {
+      const a = check(assessCall, tool(toolName, { ...value, sandbox_permissions: asked, justification: 'fixture' }), { mode })
+      assert.equal(a.requestedMode, told ? asked : undefined, part)
+      assert.equal(Object.hasOwn(a, 'requestedMode'), told, part)
+      assert.equal(a.labels.includes(L.full), [mode, asked].includes(MODE.full), part)
+    }
+  })
+  for (const [part, { toolName, value }, takes] of NO_MODE) row('ASSESS-A1-ASKED', `${part}, which does not declare it`, 'never told, but an extra argument, not low; full access is high all the same', (assessCall) => {
+    for (const asked of [MODE.readOnly, MODE.write, MODE.full, 'checked by the system']) {
+      const a = check(assessCall, tool(toolName, { ...value, sandbox_permissions: asked }), takes === undefined ? {} : { takes })
+      assert.equal(Object.hasOwn(a, 'requestedMode'), false, asked)
+      assert.deepEqual(a.fields.filter((field) => field.name === 'sandbox_permissions').map((field) => [textOf({ fields: [field] }), field.extra]), [[asked, true]])
+      assert.notEqual(a.risk, RISK.low, asked)
+      assert.equal(a.risk === RISK.high && a.labels.includes(L.full), asked === MODE.full, asked)
+    }
+  })
   for (const [part, reason, full] of REASONS) row('ASSESS-A5-REASON', part, full ? 'DSH\'s own prefix: high with full-access' : 'not DSH\'s own prefix for full access: ls stays low', (assessCall) => {
     const a = check(assessCall, bash('ls'), { reason })
     assert.deepEqual([a.risk, a.labels], full ? [RISK.high, [L.full]] : [RISK.low, []])
@@ -106,6 +123,21 @@ export function registerAssessCases(sdk) {
     assert.equal(a.workdir, expected)
     assert.equal(Object.hasOwn(a, 'workdir'), expected !== undefined)
   })
+  for (const [workdir, expected] of HOST_WORKDIRS) row('ASSESS-A1-WORKDIR', `${workdir}, on another machine`, `${HOST.id}:${expected}`, (assessCall) => {
+    const a = check(assessCall, bash('ls', { workdir }), { host: HOST, root: undefined })
+    assert.equal(a.workdir, `${HOST.id}:${expected}`)
+    assert.notEqual(a.risk, RISK.low)
+  })
+  for (const workdir of UP_FOLDERS) row('ASSESS-A3-UP', `workdir ${workdir}`, 'the folder is told unfolded; nothing in it is low, a delete stays high', (assessCall) => {
+    const told = workdir.startsWith('/') ? workdir : `${DIR.root}/${workdir}`
+    for (const command of [...LOW_OTHERWISE, 'rm -rf build']) {
+      const a = check(assessCall, bash(command, { workdir }))
+      assert.equal(a.workdir, told, command)
+      assert.notEqual(a.risk, RISK.low, command)
+      assert.equal(a.labels.includes(L.recursive), command.startsWith('rm'), command)
+    }
+  })
+  for (const [part, call] of UP_CALLS) row('ASSESS-A3-UP', part, 'a name with a .. part is never inside: not low', (assessCall) => assert.notEqual(check(assessCall, call).risk, RISK.low))
   for (const [part, call] of FIELDS) row('ASSESS-A1-FIELDS', part, 'the arguments in order under their names, each text whole; a known tool\'s prose, mode and workdir are not fields', (assessCall) => {
     const a = check(assessCall, call)
     assert.deepEqual(a.fields.flatMap(maskedParts), [])

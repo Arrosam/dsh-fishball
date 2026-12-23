@@ -94,10 +94,14 @@ export const RUNS = Object.freeze([
 
 // ------------------------------------------------------------------------------------------------ A3: never masked
 
+/** Code whose names say credential and whose values are expressions. [file, line]. */
+const CODE_LINES = Object.freeze([['a.ts', 'const token = await login()'], ['a.js', 'if (token === undefined) return'], ['a.py', 'token = os.environ["API_TOKEN"]'], ['a.ts', 'login({ password: form.password2 })']])
 export const NOT_CREDENTIAL = Object.freeze([
   ...[
     'curl -H "Authorization: Bearer $TOKEN" https://h', 'TOKEN=$X ./run.sh', 'TOKEN=${X} ./run.sh', 'TOKEN="$X" ./run.sh', 'TOKEN=${TOKEN:-none} ./run.sh', 'TOKEN=$(cat f) ./run.sh', 'TOKEN=`cat f` ./run.sh', 'tool --password $PW',
-    'tool --password="$PW" run', 'tool --password "$(cat f)"', 'mysql -p$PW db', 'curl -u "$CREDS" https://h', 'docker build --secret id=npm,src=./npm.txt .',
+    'tool --password="$PW" run', 'tool --password "$(cat f)"', 'mysql -p$PW db', 'curl -u "$CREDS" https://h',
+    // A user and a password that are each only a variable, or a plain user beside one.
+    'curl -u "$USER:$PASS" https://h', 'curl -u $U:$P https://h', 'curl -u "${U}:${P}" https://h', 'curl -u me:$P https://h', 'git clone https://x:$TOKEN@h/r', 'docker build --secret id=npm,src=./npm.txt .',
     'git commit -m "fix: token: refresh"', 'git commit -m "Secret: rotate it"', 'echo "password: ask Sam"',
     // An option of the same letter in another program, or without its value.
     'mysql -p app', 'curl -b ./cookies.txt https://h', 'zip -r a.zip a', 'ssh -p 2222 h.example', 'docker run -p 8080:80 app', 'openssl enc -in pass.txt',
@@ -111,6 +115,14 @@ export const NOT_CREDENTIAL = Object.freeze([
   // Words are a label or a sentence, not a secret (A2); one digit more and it is masked (WORDS).
   ...[['a.json', '{"password": "Password", "token": "Your access token"}'], ['a.yml', 'password: Please ask Sam, then wait!'], ['a.ts', 'const labels = { password: "Password:", secret: \'Don-t share it?\' }'], ['a.md', 'token: see below.']]
     .map(([file, content]) => [`${file}, words: ${JSON.stringify(content)}`, tool('write', { file_path: file, content })]),
+  // A workflow names its secret; it does not hold one.
+  ...['${{ secrets.X }}', '${{secrets.X}}'].map((value) => [`a workflow's ${value}`, tool('write', { file_path: '.github/workflows/ci.yml', content: `env:\n  TOKEN: ${value}\n  API_KEY: ${value}\n` })]),
+  // A patch over code is read as code, on each kind of its lines, alone and with a text file beside it.
+  ...CODE_LINES.flatMap(([file, line]) => [
+    [`${file} patched: ${line}`, patch(`*** Update File: ${file}`, '@@', '-' + line, ' ' + line, '+' + line)], [`${file} added: ${line}`, patch(`*** Add File: ${file}`, '+' + line)],
+    ...['a.md', 'a.txt', 'a.csv'].map((other) => [`${file} and ${other} patched: ${line}`, patch(`*** Update File: ${other}`, '@@', '-old', '+new', `*** Update File: ${file}`, '@@', '-old', '+' + line)]),
+    [`${file} edited: ${line}`, tool('edit', { file_path: file, old_string: 'x', new_string: line })],
+  ]),
   ['run_code, words', tool('run_code', { code: 'const labels = { password: "Your password" }' })],
   ['run_code, an expression', tool('run_code', { code: 'const token = await getToken()\nreturn login({ password: ask() })' })],
   ['run_code, a type', tool('run_code', { code: 'const f = (token: string) => token.length' })],
@@ -287,6 +299,48 @@ export const CERTAINLY_DATA = Object.freeze([
     ...['clone', 'fetch', 'pull', 'push', 'ls-remote'].map((verb) => `git ${verb} https://u:${S}@h/x`),
   ].map((command) => [JSON.stringify(command), bash(command)]),
 ])
+/** In a patch over code a quoted literal is a value; with a settings file in the same patch an unquoted one is too. [part, call]. */
+const CODE = ['*** Update File: a.ts', '@@', '-old', '+const n = 1']
+export const PATCHED_SECRETS = Object.freeze([
+  ...["'", '"'].flatMap((quote) => [['a.ts', `const token = ${quote}${S}${quote}`], ['a.py', `password = ${quote}${S}${quote}`]].flatMap(([file, line]) => [
+    [`a literal in ${file}: ${quote}`, patch(`*** Update File: ${file}`, '@@', '-old', '+' + line)], [`a literal in ${file} beside a.md: ${quote}`, patch('*** Update File: a.md', '@@', '-old', '+new', `*** Update File: ${file}`, '@@', '-old', '+' + line)],
+  ])),
+  ...[['.env', `TOKEN=${S}`], ['a.ini', `token=${S}`], ['.npmrc', `//r/:_authToken=${S}`]].flatMap(([file, line]) => {
+    const settings = [`*** Update File: ${file}`, '@@', '-A=1', '+' + line]
+    return [[`${file} before code`, patch(...settings, ...CODE)], [`${file} after code`, patch(...CODE, ...settings)]]
+  }),
+  ['a workflow with a literal in its expression', tool('write', { file_path: '.github/workflows/ci.yml', content: `env:\n  TOKEN: \${{ "${S}" }}\n` })],
+])
+
+// ------------------------------------------------------------------------------------------------ private keys
+
+/** Fake keys, put together at run time so that none stands in the source. */
+const KEY_KINDS = ['RSA PRIVATE KEY', 'EC PRIVATE KEY', 'OPENSSH PRIVATE KEY', 'ENCRYPTED PRIVATE KEY', 'PRIVATE KEY', 'PGP PRIVATE KEY BLOCK']
+const mark = (edge, kind) => `-----${edge} ${kind}-----`
+export const KEY_BODY = Object.freeze(['FAKEkeyLine0one', 'FAKEkeyLine0two', 'FAKEkeyLine0three=='])
+const keyLines = (kind) => [mark('BEGIN', kind), ...KEY_BODY, mark('END', kind)]
+const cutLines = (kind) => keyLines(kind).slice(0, -1)
+/** Where a key stands: each makes the call for the key's lines. `after` follows it, and stays visible where the key ends. */
+const KEY_PLACES = Object.freeze({
+  'a file': (lines) => tool('write', { file_path: 'key.txt', content: ['before', ...lines, 'after', ''].join('\n') }),
+  'an edit': (lines) => tool('edit', { file_path: 'key.txt', old_string: 'x', new_string: ['before', ...lines, 'after'].join('\n') }),
+  'a patch': (lines) => patch('*** Add File: key.txt', ...['before', ...lines, 'after'].map((line) => '+' + line)),
+  JSON: (lines) => tool('write', { file_path: 'a.json', content: `{"before": 1, "pem": "${lines.join('\\n')}\\n", "after": 2}` }),
+  'a heredoc': (lines) => bash(['echo before', 'cat > key.txt <<\'EOF\'', ...lines, 'EOF', 'echo after'].join('\n')),
+})
+/** [part, call, how many masks, what stays visible]. */
+export const PRIVATE_KEYS = Object.freeze([
+  ...KEY_KINDS.flatMap((kind) => Object.entries(KEY_PLACES).map(([place, callOf]) => [`${kind} in ${place}`, callOf(keyLines(kind)), 1, ['before', 'after']])),
+  ...KEY_KINDS.flatMap((kind) => Object.entries(KEY_PLACES).map(([place, callOf]) => [`${kind}, cut off, in ${place}`, callOf(cutLines(kind)), 1, ['before']])),
+  ['two keys and a line between them', tool('write', { file_path: 'keys.txt', content: [...keyLines('RSA PRIVATE KEY'), 'between', ...keyLines('PRIVATE KEY').map((line) => line.replace('FAKE', 'MADE')), 'after'].join('\n') }), 2, ['between', 'after']],
+])
+/** A header that is only looked for, and blocks that are no private key. [part, call]. */
+export const NO_KEYS = Object.freeze([
+  ...KEY_KINDS.flatMap((kind) => ['"', '\''].map((quote) => `grep ${quote}${mark('BEGIN', kind)}${quote} src`)).map((command) => [command, bash(command)]),
+  ...['PUBLIC KEY', 'CERTIFICATE'].map((kind) => [kind, tool('write', { file_path: 'a.txt', content: keyLines(kind).join('\n') })]),
+])
+export const KEY_HEADERS = Object.freeze([mark('BEGIN', 'PRIVATE KEY') + '\n', mark('BEGIN', 'RSA PRIVATE KEY'), mark('BEGIN', 'PRIVATE KEY') + '\\n', `"${mark('BEGIN', 'PRIVATE KEY')}" `, mark('BEGIN', 'PGP PRIVATE KEY BLOCK') + '\n', mark('BEGIN', 'RSA PRIVATE KEY') + '\n' + mark('END', 'EC PRIVATE KEY') + '\n'])
+
 /** A4 (b): files whose content is data by their extension, and files that are not. */
 export const DATA_FILES = Object.freeze(['.env', ...['local', 'example', 'sample', 'test', 'development', 'production', 'staging'].map((name) => '.env.' + name), 'conf/.env', 'a.ini', 'a.properties', 'a.txt', 'a.md', 'a.csv', '.npmrc', '.netrc', '.pypirc'])
 export const OTHER_FILES = Object.freeze(['a.json', 'package.json', 'a.yml', 'a.yaml', 'a.toml', 'a.xml', 'a.cfg', 'a.conf', '.envrc', '.env.sh', '.env.js', '.env.ts', '.env.py', '.env.other', '.env.local.sh', 'a.env.sh', 'a.sh', 'a.js', 'a.mjs', 'a.ts', 'a.py', 'a.rb', 'a.command', 'Dockerfile', 'Makefile', 'script', '.git/hooks/pre-commit', 'a.json.sh', '.env/a.sh', 'a.txt/a.py', 'a.http'])

@@ -7,10 +7,10 @@ import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { bash, DECLARED, DIR, L, LOW, MARK, MODE, RISK, STATUS, tool } from './constants.mjs'
 import {
-  ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, CURL_OPTIONS, CURL_REPEATS, DATA_FILES, EXACT, HEAVY, KEY_VARIABLES, LINE_CALLS, LOW_CALLS, NAME_FORMS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES, OTHER_LINES,
-  PLACES, PLAIN_NAMES, REVIEWED, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, SETTING_LINES, settingIn, TIME, TOKEN_FORMS, WORDS,
+  ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, CURL_OPTIONS, CURL_REPEATS, DATA_FILES, EXACT, HEAVY, KEY_BODY, KEY_HEADERS, KEY_VARIABLES, LINE_CALLS, LOW_CALLS, NAME_FORMS, NO_KEYS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES, OTHER_LINES,
+  PATCHED_SECRETS, PLACES, PLAIN_NAMES, PRIVATE_KEYS, REVIEWED, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, SETTING_LINES, settingIn, TIME, TOKEN_FORMS, WORDS,
 } from './credential-constants.mjs'
-import { assertAbsent, assertHidden, assertPlain, assertShape, check, partsOf, plainParts, rowOf, show } from './oracle.mjs'
+import { assertAbsent, assertHidden, assertPlain, assertShape, check, partsOf, plainParts, rowOf, show, textOf } from './oracle.mjs'
 
 const masked = (a) => partsOf(a).some((part) => part.mark === MARK.masked)
 const partsIn = (a, field) => plainParts(a.fields.find(({ name }) => name === field))
@@ -78,6 +78,22 @@ export function registerCredentialCases(sdk) {
   row('ASSESS3-A3-PLAIN', 'text beside a variable', 'a value that is more than a variable\'s name is masked', (assessCall) => {
     assertHidden(check(assessCall, bash(`tool --password "\${X}${S}"`)), [S])
   })
+
+  row('ASSESS3-A3-PLAIN', 'a password beside a user that is a variable', 'the literal is masked', (assessCall) => {
+    const a = check(assessCall, bash(`curl -u "$U:${S}" https://h`))
+    assertAbsent(a, [S])
+    assert.ok(masked(a))
+  })
+  for (const [part, call] of PATCHED_SECRETS) row('ASSESS3-A3-CODE', part, 'masked, and blocked hidden', (assessCall) => assertHidden(check(assessCall, call), [S]))
+
+  // ---------------------------------------------------------------- private keys
+  for (const [part, call, count, visible] of PRIVATE_KEYS) row('ASSESS3-A2-KEY', part, 'masked as a whole, and blocked hidden; what stands around it is readable', (assessCall) => {
+    const a = check(assessCall, call)
+    assertHidden(a, [...KEY_BODY, ...KEY_BODY.map((line) => line.replace('FAKE', 'MADE'))])
+    assert.equal(partsOf(a).filter((p) => p.mark === MARK.masked).length, count, show(a.fields))
+    for (const text of visible) assert.ok(textOf(a).includes(text), `${text} is hidden: ${show(a.fields)}`)
+  })
+  for (const [part, call] of NO_KEYS) row('ASSESS3-A2-KEY', part, 'no private key: nothing is masked', (assessCall) => assertPlain(check(assessCall, call)))
 
   // ---------------------------------------------------------------- A4
   for (const [part, call] of RUNS_WHAT_IT_HIDES) row('ASSESS3-A4-RUNS', part, 'what may run is either on the card or cannot be allowed', (assessCall) => {
@@ -151,7 +167,7 @@ export function registerCredentialCases(sdk) {
     assert.notEqual(a.risk, RISK.low)
     if (masked(a)) assert.equal(a.blocked, 'hidden')
   })
-  for (const unit of HEAVY) row('ASSESS3-A8-TIME', show(unit), `${TIME.bytes / 1024} KB of it, as a command and as a file: under ${TIME.budgetMs} ms each`, (assessCall) => {
+  for (const unit of [...HEAVY, ...KEY_HEADERS]) row('ASSESS3-A8-TIME', show(unit), `${TIME.bytes / 1024} KB of it, as a command and as a file: under ${TIME.budgetMs} ms each`, (assessCall) => {
     const text = unit.repeat(Math.floor(TIME.bytes / unit.length))
     for (const call of [bash(text), tool('write', { file_path: 'a.txt', content: text })]) timed(assessCall, call)
   })
