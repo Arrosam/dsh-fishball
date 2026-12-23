@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
       Section, QuoteGlyph, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
       projectOpenLine, projectStateOf, chevron, disclosure, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
-      ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
+      ProcedureEditorScreen, needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
       ProjectSeat, ProjectMark, useProjectWrite, ProjectLine, useEntryRefusal,
     }) {
@@ -747,6 +747,10 @@ window.__ModuleLoader__.load({
         slot(BOARD.tabSlot, { key: BOARD.name }, () => makeTab(ctx, feed, t, arrivals), 'tab body')
         slot(BOARD.tabTitleSlot, { key: BOARD.name }, () => makeTabTitle(ctx, t), 'tab title')
         slot(BOARD.header.slot, { id: BOARD.header.id, order: BOARD.header.order }, () => makeHeaderEntry(ctx, feed, t, arrivals, showBoard), 'header entry')
+        // Not a service the board waits for: without DSH's conversation there is no message to draw.
+        const { service, id, slot: node } = BOARD.quote.sent
+        slot(node, { key: id }, () => SentQuote, 'sent quote')
+        ctx.inject([service], (scope) => { scope.effect(() => scope[service].userText.register(sentQuoteRule), BOARD.name + ': sent quote rule') })
       }
       return { apply }
     }

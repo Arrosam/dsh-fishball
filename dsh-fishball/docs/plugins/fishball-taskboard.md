@@ -1269,7 +1269,8 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
   text is two plain lines, the title and `— Task · <id>` (the kind in the page's language; line breaks become spaces), the
   summary `{label: "Task", title, detail: id, body: title}`. A Project's is its name and `— Project · <id>`, its summary labelled
-  `Project` (DSH restores no draft with an unlabelled quote; until 2026-12-24 a reload lost it all). DSH shows and copies a sent quote as this text (owner, 2026-12-23; before, `{id, title}` as JSON, which main still reads).
+  `Project` (DSH restores no draft with an unlabelled quote; until 2026-12-24 a reload lost it all). DSH keeps and copies a sent quote as this text, and the board's
+  user-text rule (`BOARD.quote.sent`) draws the chip by its words alone, the source on hover (owner, 2026-12-23; before, `{id, title}` as JSON, which main still reads).
   DSH owns the draft (several removable quotes, undo, persistence) and serializes each quote's text
   as a Markdown blockquote of the sent message. A click never sends, never navigates and never
   changes the task; a refusal says "Can't add a quote to this composer right now." Fishball's guide

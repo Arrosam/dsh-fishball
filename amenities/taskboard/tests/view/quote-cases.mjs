@@ -64,7 +64,31 @@ const tipProbe = (sel) => {
   return { drawn, anchor }
 }
 
+/** How DSH puts a quote into the sent message (one `> ` a line). */
+const sent = (text) => text.split('\n').map((line) => '> ' + line).join('\n')
+
 export function registerQuoteCases() {
+  caseTest('TBQ-DT-01', 'the sent chip', 'the board registers one user-text rule, before DSH\'s own quote rule: it claims exactly the quotes the board makes (task, Project, next step, en and zh, several, words beside them) and draws the words alone, the source for the hover; a selection, the old JSON, a third line, a source without an id and an id in the words stay DSH\'s', async (c) => {
+    const tab = await onBoard(c, [P(1, 'blocked', { title: 'Short' })])
+    const [rule, more] = tab.userTextRules
+    assert.ok(rule && !more && rule.order < -10, 'one rule, before DSH\'s quote rule')
+    await tab.press(quoteOf(tab, 1), 'quote')
+    const task1 = sent(tab.quotes.calls[0].text)
+    const OURS = [[task1, 'Short', 'Task · ' + id(1)], ['> 春季选题\n> — 项目 · p_default', '春季选题', '项目 · p_default'], ['> Do it\n> — Next steps · Work · Plans · m_1a-2', 'Do it', 'Next steps · Work · Plans · m_1a-2']]
+    const [entry] = tab.world.entries('conversation.user.text.node').filter((e) => e.options.key === rule.id)
+    for (const [quoted, words, source] of OURS) {
+      for (const [before, after] of [['', ''], ['first\n\n', '\n\nthen'], ['> a selection\n\n', '']]) {
+        const node = rule.match(before + quoted + after, 0)
+        assert.deepEqual([node.id, node.start, node.end], [rule.id, before.length, before.length + quoted.length], quoted)
+        const { props } = entry.Component({ node })
+        assert.deepEqual([props.summary.label + props.summary.body, props.summary.detail], [words, source], quoted)
+        assert.equal(rule.match(before + quoted + after, node.end), undefined, 'only once')
+      }
+    }
+    const two = OURS[0][0] + '\n\n' + OURS[1][0]
+    assert.equal(rule.match(two, rule.match(two, 0).end).start, OURS[0][0].length + 2, 'the second one')
+    for (const other of ['plain', '> a selection', '> {"id": "t_1", "title": "x"}', '> a\n> b\n> — Task · t_1', '> a\n> — Task', '> a — Task · t_1', '> a\n> Task · t_1', '> \n> — Task · t_1']) assert.equal(rule.match(other, 0), undefined, other)
+  })
   caseTest('TBQ-EP-01', 'unseen characters', 'a task\'s title and a Project\'s name are quoted without characters nobody sees (' + HIDES.map(([label]) => label).join(', ') + '); a joiner where it belongs stays (' + BELONGS.map(([label]) => label).join(', ') + ')', async (c) => {
     for (const [label, text, clean = text] of [...HIDES, ...BELONGS]) {
       const tab = await onBoard(c, [P(1, 'blocked', { title: text })])

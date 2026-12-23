@@ -83,6 +83,26 @@ window.__ModuleLoader__.load({
        */
       const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)]
         .map((line) => line.replace(BOARD.quote.lineBreaks, ' ').replace(BOARD.quote.unseen, (_match, belongs) => belongs ?? '')).join('\n')
+      /**
+       * DSH's user-text rule for a sent quote of quoteTextOf's form: DSH draws a quote as one cut line, so after a short name
+       * the start of an id would show (2026-12-24). The message keeps its text; any other quote stays DSH's.
+       */
+      const sentQuoteRule = Object.freeze({
+        id: BOARD.quote.sent.id,
+        order: BOARD.quote.sent.order,
+        match(text, from) {
+          const { block, mark, source: ending, id } = BOARD.quote.sent
+          for (const { index: start, 0: found } of text.matchAll(block)) {
+            const quoted = found.replace(/\n$/, '')
+            const [words, source, ...more] = quoted.split('\n').map((line) => line.replace(mark, ''))
+            if (start < from || !words || more.length > 0 || !source?.startsWith(BOARD.quote.sourceMark) || !ending.test(source)) continue
+            return { id, start, end: start + quoted.length, data: { text: words + '\n' + source, words, source: source.slice(BOARD.quote.sourceMark.length) } }
+          }
+          return undefined
+        },
+      })
+      /** Its chip: the words alone, with the source below them on hover, as in the composer. */
+      const SentQuote = ({ node: { data } }) => h(ui.QuotePreview, { text: data.text, summary: { label: data.words, title: data.words, detail: data.source, body: '' } })
       /** Whether a click on a card's plain parts quotes it: not on one of its own controls, nor when it ends a text selection. */
       function quotesOnClick(event) {
         if (event.target?.closest?.(BOARD.interactive)) return false
@@ -385,7 +405,7 @@ window.__ModuleLoader__.load({
         }
         return { preview, titleId, ask, confirm, cancel: () => setPreview(undefined) }
       }
-      return { needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete }
+      return { needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete }
     }
     return { part }
   },

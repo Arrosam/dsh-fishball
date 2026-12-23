@@ -162,7 +162,10 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
     [RIGHT_SIDEBAR.tabs]: sidebarTabs,
     [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
   })
-  w.provided.push(RIGHT_SIDEBAR.controller, RIGHT_SIDEBAR.tabs, PAGE_STREAM.client)
+  // DSH's conversation, as far as the board uses it: the registry of user-text rules.
+  const userTextRules = []
+  w.services.uiConversation = { userText: { register(rule) { userTextRules.push(rule); return () => {} } } }
+  w.provided.push(RIGHT_SIDEBAR.controller, RIGHT_SIDEBAR.tabs, PAGE_STREAM.client, 'uiConversation')
   w.fetchOther = (call) => (answers.get(call.path) ?? (() => ({ status: HARNESS.notFound, text: '' })))(call)
   const page = await loadPage(t, w)
   const body = w.entries(TASKBOARD.bodySlot).find((e) => e.options.key === TASKBOARD.moduleId)
@@ -183,7 +186,7 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   let tree = () => w.shim.treeOf(FIXTURE.mountKey)
   const all = () => findAll(tree(), () => true)
   tab = {
-    world: w, tree: () => tree(), all, renderBody,
+    world: w, tree: () => tree(), all, renderBody, userTextRules,
     text: (nodes = tree()) => nodes.map(textOf).join(' '),
     sheets: () => w.page.styleTexts(),
     /** One page-stream frame of `view`, naming `manager` as main (null: core does not know main yet). */
