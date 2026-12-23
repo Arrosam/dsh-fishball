@@ -261,6 +261,9 @@ export async function world(t, { doc = fixture(), taskSessions = false, config =
     /** Core goes away and comes back over the same board: the row attaches again. */
     async leave() { base.provide(undefined); infos.clear(); taskInfos.clear(); await settle() },
     async comeBack() { base.provide(base.instance); await settle(12) },
+    /** The board plugin is disposed; reload applies it again over the same stored board, with taskSessions as given. */
+    async unload() { base.stopRow(); infos.clear(); taskInfos.clear(); await settle() },
+    async reload(taskSessionsNow) { await base.applyRow({ ...config, taskSessions: taskSessionsNow }); await settle(12) },
     /** The connection to that DSH is lost or back. */
     async connect(connected) { io.connected = connected; await w.observe() },
     /** The same DSH at another address: a new endpoint epoch. */

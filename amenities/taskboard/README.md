@@ -161,12 +161,13 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Project session (docs/design/taskboard-child-persistence, Scheme B) every entry opens the board rooted at
   that Project once, whatever place in it was last browsed (coming back from DSH's Plugins or Scheduled tasks panel is
   an entry too; unsent text at the place left is lost, an open procedure draft stays, over that root), in the split or
-  floating pane it already has, so a board the owner collapses stays collapsed until the next entry; there the strip
+  floating pane it already has, so a board the owner collapses or closes, also while its data loads, stays that way until the next entry; there the strip
   shows no Open of itself but, for a Project with a parent, **‹ Back to <parent>** in its place (one fixed-width seat, long names
   ellipsized with the whole in the title), which
   opens the direct parent's session through the same lookup (a Default parent returns to main through
   `fishballPageView.back`, with the board kept open there) one level per press, and a parent that cannot
-  be opened keeps the session with an inline reason. Default
+  be opened keeps the session with an inline reason. A choice there or on the board (a report, a tile, Open, Back, Archive, Delete,
+  another place) or leaving the session drops an earlier report, session or deletion-preview lookup still on its way. Default
   Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
   form for goal, criteria and background and POSTs the flat fields; both use the registered owner

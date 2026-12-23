@@ -41,9 +41,9 @@ const summaryText = (tab) => norm(textOf(summary(tab) ?? { children: [] }))
 const toggle = (tab) => tab.action(V3.action.toggleCompleted)[0]
 const cards = (tab) => tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task])
 const previewOf = (target) => ({ id: target.id, project_path: pathOf(target), project_ids: [target.id], projects: 6, task_ids: [], tasks: 10, sessions: 3, destination: { id: V3.defaultId, project_path: V3.defaultName }, confirm_token: 'fbtest-token-' + target.id })
-const previewAnswer = (target) => ({ status: HARNESS.ok, json: { ok: true, revision: 1, preview: previewOf(target) } })
+export const previewAnswer = (target) => ({ status: HARNESS.ok, json: { ok: true, revision: 1, preview: previewOf(target) } })
 // TBUI: Delete is not a direct corner action; active Projects keep it in the overflow menu.
-async function openOverflowDelete(tab, what = 'Delete project') {
+export async function openOverflowDelete(tab, what = 'Delete project') {
   const more = findAll(tab.tree(), (n) => n.tag === HOOK.button && n.props?.['aria-haspopup'] === 'menu' && !attrOn(n.props.hidden))[0]
   assert.ok(more, 'the Project overflow trigger')
   assert.equal(tab.action(V3.action.deleteProject).length, 0, 'Delete is not a direct Project action')

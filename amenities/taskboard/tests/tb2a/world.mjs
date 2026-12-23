@@ -190,7 +190,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       registerProjectSetup: (pluginId, fn) => { return registerIn(state.projectSetups, { pluginId, fn }) },
     },
     // Recorded so a row can offer an event to the board's interceptor as core would (PS1-WORKER B4); never answered here.
-    events: { intercept: (registration, handler) => { state.intercepts.push({ registration, handler }); return () => {} }, observeTurnFinished: () => () => {} },
+    events: { intercept: (registration, handler) => registerIn(state.intercepts, { registration, handler }), observeTurnFinished: () => () => {} },
     boardQueue: {
       open: async () => QUEUE_PORTS,
       setSource: (view) => { state.queueCalls.setSource.push(view) },
@@ -201,7 +201,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       onProjectTurnEnd: (fn) => { state.listeners.projectTurnEnd.push(fn); return () => {} },
     },
     taskPort: {
-      register: (port) => { state.registeredPorts.push(port); return () => {} },
+      register: (port) => registerIn(state.registeredPorts, port),
     },
     taskCards: { withdrawTask: async (taskId) => ({ ok: true, taskId, cards: [] }) },
     taskTools: { register: (agentTools, definition) => agentTools.register(definition) },
@@ -214,6 +214,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
         state.taskCalls.ensure.push({ request: clone(request), argCount: arguments.length, bound: null })
         const call = state.taskCalls.ensure.at(-1)
         const spec = (typeof state.taskEnsurePlan === 'function' ? state.taskEnsurePlan(request) : null) ?? {}
+        if (spec.wait) await spec.wait
         if (spec.reject) throw Object.assign(new Error('fbtest task ensure rejected'), { code: spec.reject })
         const port = state.registeredPorts.at(-1)
         if (spec.bind !== false && typeof port?.bindTaskSession === 'function') {
@@ -221,6 +222,8 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
           call.bound = clone(bound)
           if (bound?.ok !== true) throw Object.assign(new Error('fbtest task bind refused'), { code: bound?.code ?? 'task-session-unavailable' })
         }
+        if (spec.waitAfterBind) await spec.waitAfterBind
+        if (spec.afterBindReject) throw Object.assign(new Error('fbtest task ensure rejected after bind'), { code: spec.afterBindReject })
         if (spec.admitted && typeof port?.briefAdmitted === 'function') await port.briefAdmitted({ taskId: request.taskId, sessionId: request.sessionId, messageId: 'fb_brief_' + request.taskId })
         return { sessionId: request.sessionId, admitted: spec.admitted === true, state: spec.admitted === true ? 'admitted' : 'queued' }
       },
@@ -305,18 +308,24 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     page: { register: (topic, spec) => { state.page = { topic, spec }; return () => {} } },
   }
   const instance = extend(base, state)
+  /** One opening of the stored board; once its row closed it, it reads and writes no more, as DSH's storage domain. */
+  const openDomain = () => {
+    let closed = false
+    const open = () => { if (closed) throw Object.assign(new Error('fbtest domain is closed'), { code: 'closed' }) }
+    return { global: { get: () => { open(); return domain.global.get() }, set: async (next) => { open(); return domain.global.set(next) } }, close() { closed = true; domain.close() } }
+  }
   const listeners = []
   const effects = []
   let provided = instance
   const ctx = {
     logger: () => ({ warn: (...line) => state.warnings.push(line), error: (...line) => state.warnings.push(line), info() {}, debug() {} }),
-    storage: { domain: { open: async () => domain } },
+    storage: { domain: { open: async () => openDomain() } },
     connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
     get: (name) => (name === FISHBALL_HOST.service ? provided : name === 'profileContext' && disk ? { home: disk.home } : undefined),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }
-  const stopRow = () => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } }
+  const stopRow = () => { for (const dispose of effects.splice(0).reverse()) { try { dispose() } catch { /* cleanup */ } } listeners.splice(0) }
   const provideCore = (next) => {
     provided = next
     for (const { name, fn } of [...listeners]) if (name === FISHBALL_HOST.serviceEvent) fn(FISHBALL_HOST.service)
@@ -356,6 +365,12 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     reloadCore() { provideCore({ ...instance }) },
     /** Fishball stops: the board row is disposed. */
     stopRow,
+    /** The disposed row is applied again over the same stored board and core, as DSH does when a plugin is reloaded. */
+    async applyRow(nextConfig = config) {
+      w._mainInfo = undefined
+      await row.apply(ctx, nextConfig)
+      await waitFor(() => state.mainSetups.length > 0, 'the board attach')
+    },
     addTarget(target) { state.targets.push(clone(target)); return target },
     /** Core's connected-targets change notification (the board refreshes its targets on it). */
     refreshTargets() { for (const fn of state.listeners.targetsChange) fn(); return state.listeners.targetsChange.length },
