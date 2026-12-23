@@ -107,15 +107,16 @@ export const ASSESS = Object.freeze({
   directory: /^(?:OLD)?PWD$/,
   /** A name, what joins it to its value, and the quotes around either. The name is atomic, so a long one is read once. */
   named: /(?<open>\\?["'])?(?<![\w.-])(?=(?<name>-{0,2}[A-Za-z_][\w.-]*))\k<name>(?<close>\\?["'])?(?<sep>[ \t]*(?:=>|[:=])[ \t]*|(?:[ \t]|\\\n)+)(?<quote>\\?["'`])?/g,
-  /** Not the credential itself, so it stays visible: a scheme before it; a value that only names or computes it; docker's id=…,src=…; no value at all. */
+  /** Not the credential itself, so it stays visible: a scheme before it; a value that only names it (also as `user:$VAR`, or a workflow's `${{ secrets.X }}`) or computes it; docker's id=…,src=…; no value at all. */
   scheme: /(?:(?:bearer|basic|digest|token|negotiate|apikey|aws4-hmac-sha256)[ \t]+|pass:)(?=\S)/iy,
-  names: /["']?\$(?:\w+|\{[^}]*\})["']?(?=[\s"'`;&|)]|$)/y, computes: /\$\(|`/y, plain: /^(?:id=|type=|(?:env|fd|file(?!:\/\/)):|(?:true|false|null|undefined)$)/,
+  names: /["']?(?:(?:[\w.-]+|\$\w+|\$\{\w+\}):)?\$(?:\w+|\{\{ *[\w.-]+ *\}\}|\{[^}]*\})["']?(?=[\s"'`;&|)@]|$)/y, computes: /\$\(|`/y, plain: /^(?:id=|type=|(?:env|fd|file(?!:\/\/)):|(?:true|false|null|undefined)$)/,
   /** Credentials told by their place, as the group secret: a bearer, a URL's user (ssh: only with a password; postgres: only the password), a Slack hook. */
   forms: Object.freeze([/\bbearer[ \t]+(?=\S{0,80}\d|\S{20})(?<secret>[^\s"',;$]+)/dgi, /(?<![\w+.-])(?!(?:ssh|sftp|git\+ssh|postgres(?:ql)?):)[a-z][a-z\d+.-]{0,20}:\/\/(?<secret>[^\s/"'?#]+)@/dgi,
     /postgres(?:ql)?:\/\/[^\s/"'?#:]*:(?<secret>[^\s/"'?#@]+)@/dgi, /(?<![\w+.-])(?:ssh|sftp|git\+ssh):\/\/(?<secret>[^\s/"'?#:]*:[^\s/"'?#]+)@/dgi, /hooks\.slack\.com\/services\/(?<secret>[\w/]+)/dgi]),
-  /** What only looks like one: known tokens, one long random word. Masked, but by itself it may as well be a file, a host or a table. */
+  /** What only looks like one: known tokens, one long random word, a private key as a whole (cut off: what still looks like its body). Masked, but by itself it may as well be a file, a host or a table. */
   looks: Object.freeze([/(?<![A-Za-z\d])(?<secret>(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|(?:npm|hf)_(?=[A-Za-z\d]{20}))(?=[\w.-]{0,80}\d)[\w.-]{12,})/dg,
-    /(?<![A-Za-z\d])(?=[a-z\d]{0,99}[A-Z])(?=[A-Z\d]{0,99}[a-z])(?=[A-Za-z]{0,99}\d)(?<secret>[A-Za-z\d]{32,})/dg]),
+    /(?<![A-Za-z\d])(?=[a-z\d]{0,99}[A-Z])(?=[A-Z\d]{0,99}[a-z])(?=[A-Za-z]{0,99}\d)(?<secret>[A-Za-z\d]{32,})/dg,
+    /(?<secret>-----BEGIN [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----(?:(?:(?!-----BEGIN)[\w\s+/=:,.()"'\\-])*?-----END [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----|[\w\s+/=:,.\\-]{40,}))/dg]),
   /** Options that take a credential although their name does not say so, by program (any with the word login: -p). A look-ahead: only written together. */
   options: Object.freeze([[/^curl$/, /^(?:-[sSfLkvigjnNGI]*[uUb]|--(?:user|proxy-user|cookie)(?:=|$))/], [/^(?:mysql|mariadb)/, /^-p(?=.)/], [/^redis-cli$/, /^-a/], [/^(?:sshpass|mongo\w+|twine|login)$/, /^-p/],
     [/^(?:un)?zip$|^sqlcmd$/, /^-P/], [/^7z/, /^-p(?=.)/], [/^ldapsearch$/, /^-w/], [/^security$/, /^-[wp]/], [/^openssl$/, /^pass:(?=.)/]]),
@@ -141,6 +142,7 @@ export const ASSESS = Object.freeze({
   /** Words alone, in a file or a program: a label, a type or a placeholder. Shown, so nothing hides behind them. */
   words: /^[\p{L}\s.,!?:'"-]*$/u,
   programFile: /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|lua|scala|dart|vue|svelte)$/i,
+  proseFile: /\.(?:txt|md|csv)$/i,
   /** A masked value at least this long is masked wherever else the call holds it. */
   repeatChars: 8,
 })
@@ -274,9 +276,12 @@ function splitCommand(command) {
 
 // ---------------------------------------------------------------- judging
 
-/** Whether name, read in directory, is a path inside root as written. */
+/** The directory a call names, joined as DSH's bash does: here as text, since the system follows a symlink before its `..`; on another machine DSH folds a relative name itself. */
+const hereIn = (root, name) => (name === undefined ? root : path.isAbsolute(name) ? name : root + path.sep + name)
+const thereIn = (cwd, name = '') => (path.posix.isAbsolute(name) ? name : path.posix.join(cwd, name))
+/** Whether name, read in directory, is a path inside root as written; one with `..` is not, for the same reason. */
 function isInside({ root, workdir }, name) {
-  if (typeof name !== 'string' || name.startsWith('~')) return false
+  if (typeof name !== 'string' || name.startsWith('~') || name.split(/[\\/]/).includes('..')) return false
   const relative = path.relative(root, path.resolve(workdir, name))
   return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'
 }
@@ -518,11 +523,12 @@ function refersTo(text, files, isPatch) {
  */
 function shownFields(args, { takes, judged, command, files, omit }) {
   const data = files.length > 0 && files.every((name) => ASSESS.dataFile.test(name))
-  const program = files.length > 0 && files.every((name) => ASSESS.dataFile.test(name) || ASSESS.programFile.test(name))
+  // Code, alone or with prose; beside a settings file its bare values stay credentials.
+  const program = files.some((name) => ASSESS.programFile.test(name)) && files.every((name) => ASSESS.programFile.test(name) || ASSESS.proseFile.test(name))
   const read = Object.entries(args).filter(([name]) => !(omit.includes(name) && takes.includes(name))).map(([name, value]) => {
     const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
     const own = name === judged?.field
-    const kind = own && command !== undefined ? (command.posix ? TEXT.command : TEXT.program) : (own ? judged.program : program && !data) ? TEXT.program : TEXT.data
+    const kind = own && command !== undefined ? (command.posix ? TEXT.command : TEXT.program) : (own && judged.headers === undefined ? judged.program : program) ? TEXT.program : TEXT.data
     const whole = isCredential(name) ? [{ start: 0, end: text.length, free: false }] : undefined
     const at = (pattern, start) => { pattern.lastIndex = start; return pattern.test(text) }
     const spans = (whole ?? [...credentialsOf(text, kind, command?.programs.flatMap(({ words }) => words)), ...(own && command !== undefined ? optionCredentials(command) : [])]).filter(({ start, end }) => {
@@ -571,6 +577,8 @@ export function assessCall(call) {
   const given = (name) => (typeof value[name] === 'string' ? value[name] : undefined)
   const { mode: modeArgument, workdir: workdirArgument, description } = ASSESS.argument
   const requestedMode = given(modeArgument)
+  // Told only where DSH acts on it: a mode the tool takes, and never a narrower one, since DSH only widens.
+  const widens = takes.includes(modeArgument) && ASSESS.modes.indexOf(requestedMode) >= Math.max(0, ASSESS.modes.indexOf(mode))
   // Only a one-shot shell runs in the directory it names. DSH's other tools ignore one, so it is shown as what it is: an argument.
   const isShell = Object.hasOwn(GRANT.commandArgument, toolName)
   const oneShot = isShell && takes.includes(workdirArgument) && takes.includes(description) && given(description) !== undefined
@@ -580,7 +588,7 @@ export function assessCall(call) {
   const askedHidden = asked !== undefined && credentialsOf(asked, TEXT.data).length > 0
   // A shell that keeps its state, and a tool this module does not know, run where nobody here can tell.
   // The same when the call itself names another machine.
-  const workdir = !isKnown || askedHidden || (takes.includes(ASSESS.argument.host) && given(ASSESS.argument.host) !== undefined) ? undefined : host !== undefined ? `${host.id}:${path.posix.resolve(host.cwd, asked ?? '')}` : hasRoot ? path.resolve(root, asked ?? '') : asked !== undefined && path.isAbsolute(asked) ? asked : undefined
+  const workdir = !isKnown || askedHidden || (takes.includes(ASSESS.argument.host) && given(ASSESS.argument.host) !== undefined) ? undefined : host !== undefined ? `${host.id}:${thereIn(host.cwd, asked)}` : hasRoot ? hereIn(root, asked) : asked !== undefined && path.isAbsolute(asked) ? asked : undefined
   const fullAccess = [mode, requestedMode].includes(GRANT.fullAccess.mode) || (typeof reason === 'string' && reason.startsWith(ASSESS.fullAccessReason))
   // Without a known mode and place nothing can be called harmless.
   const place = ASSESS.modes.includes(mode) && (requestedMode === undefined || ASSESS.modes.includes(requestedMode)) && hasRoot && host === undefined && workdir !== undefined
@@ -599,7 +607,7 @@ export function assessCall(call) {
   return Object.freeze({
     risk: certain ? RISK.high : found.size > 0 ? RISK.unknown : RISK.low,
     labels: Object.values(LABEL).filter((label) => found.has(label)),
-    ...(typeof mode === 'string' ? { mode } : {}), ...(requestedMode === undefined ? {} : { requestedMode }),
+    ...(typeof mode === 'string' ? { mode } : {}), ...(widens ? { requestedMode } : {}),
     ...(workdir === undefined ? {} : { workdir }),
     fields, ...(blocked === undefined ? {} : { blocked }),
   })

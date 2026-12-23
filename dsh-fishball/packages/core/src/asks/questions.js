@@ -570,7 +570,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     && (record.declined === true || declines(record, claimedAnswers(record))))
 
   /** Why the approval card `record` can no longer allow its request, by core's own records, or undefined. */
-  const unavailableOf = (record) => (record.undelivered === true ? APPROVAL_CARD.unavailable.undelivered : record.declined === true ? APPROVAL_CARD.unavailable.ended
+  const unavailableOf = (record) => (record.undelivered === true ? APPROVAL_CARD.unavailable.undelivered : record.declined === true || record.over === true ? APPROVAL_CARD.unavailable.ended
     : approvals === undefined ? APPROVAL_CARD.unavailable.ended : approvals.stateOf(record.approval, issuerOf(record)))
   /** The decisions a send makes on approval cards: `{record, allows}` each; a skip is none. */
   const decisionsIn = (cards) => cards.flatMap(({ cardId, answers }) => {
@@ -589,10 +589,20 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   async function heldLive(cards) {
     for (const decision of decisionsIn(cards)) {
       const { record, allows } = decision
-      const reason = heldNow(decision) ?? (record.declined === true && !allows ? undefined : stops(await approvals.check(record.approval, issuerOf(record), allows), allows))
+      const known = heldNow(decision)
+      const reason = known ?? (record.declined === true && !allows ? undefined : stops(await approvals.check(record.approval, issuerOf(record), allows), allows))
+      // Core's ledger never hears that a restart of its DSH ended a request: kept (`over`), so the card says so from now on.
+      if (known === undefined && reason === APPROVAL_CARD.unavailable.ended) await run(() => keepOver(record.cardId))
       if (reason !== undefined) return reason
     }
     return undefined
+  }
+
+  async function keepOver(cardId) {
+    const card = table.get(cardId)
+    if (card === undefined || card.settled) return
+    await save(card, { ...card, over: true })
+    publish()
   }
 
   /**

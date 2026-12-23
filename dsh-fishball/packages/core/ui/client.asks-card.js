@@ -131,9 +131,11 @@ window.__ModuleLoader__.load({
         const words = copy.approval
         const { risk, labels, mode, requestedMode, workdir, fields } = approval.assessment
         const ended = review.held === AP.held.ended
-        const long = !ended && fields.some(({ parts }) => previewOf(parts) !== null)
+        // Over, except that a rejection which did not arrive still has to say what was rejected.
+        const shown = !ended || approval.unavailable === AP.undelivered
+        const long = shown && fields.some(({ parts }) => previewOf(parts) !== null)
         const toggle = () => { if (open) review.onReviewed(false); setOpen(!open) }
-        const state = approval.unavailable === AP.undelivered ? words.held.undelivered : words.held[review.held]
+        const state = words.refused[approval.unavailable] ?? words.held[review.held]
         return h(React.Fragment, null,
           risk === AP.low ? null : h('div', { className: C.risk, [HOOK.risk]: risk },
             h('svg', { width: ASKS_UI.icon.size, height: ASKS_UI.icon.size, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: ALERT, fill: 'none', stroke: 'currentColor', strokeWidth: ASKS_UI.icon.stroke, strokeLinejoin: 'round' })),
@@ -141,12 +143,12 @@ window.__ModuleLoader__.load({
           h('div', { className: C.facts, [HOOK.approval]: true },
             h('div', { className: C.ids }, [[words.dsh, approval.target ?? approval.targetId], [words.session, approval.sessionId], [words.request, approval.requestId]]
               .map(([name, value]) => h('span', { key: name }, name, h('b', null, h(Plain, { text: value }))))),
-            ended ? null : h(React.Fragment, null,
+            !shown ? null : h(React.Fragment, null,
               h(Fact, { name: words.access }, h(Plain, { text: approval.toolName + ' · ' + (mode ?? words.unknown) + (requestedMode === undefined || requestedMode === mode ? '' : ' → ' + requestedMode) })),
               h(Fact, { name: words.directory }, h(Plain, { text: workdir ?? words.unknown })),
               fields.map((field, index) => h(Field, { key: index, field, open, copy })),
               long ? h('button', { type: 'button', className: C.link, 'aria-expanded': open, onClick: toggle, [HOOK.expand]: true }, open ? words.collapse : words.expand) : null,
-              long && open ? h('label', { className: C.confirm },
+              long && open && !ended ? h('label', { className: C.confirm },
                 h('input', { type: 'checkbox', checked: review.reviewed, onChange: (event) => review.onReviewed(event.target.checked), [HOOK.reviewed]: true }), words.reviewed) : null),
             state ? h('p', { className: C.warn, role: 'status', [HOOK.approvalState]: true }, state) : null,
             ended ? null : h('aside', { className: C.reason }, words.reason, h('div', { [HOOK.reason]: true }, h(Plain, { text: approval.reason, prose: true })))))

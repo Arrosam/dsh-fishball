@@ -300,8 +300,8 @@ window.__ModuleLoader__.load({
       const TOOL_TITLES = Object.freeze({ __proto__: null, bash: RUN, pwsh: RUN, terminal_send: RUN, write: CHANGE, edit: CHANGE, apply_patch: CHANGE, read: READ, read_image: READ, glob: READ })
       /** An approval's words, with those for a refused send (core's `reason`): the card's own words wherever it says the same. */
       const approvalWords = ({ unreadable, unsupported, ...words }) => {
-        const { ended, incomplete, hidden } = words.held
-        return Object.freeze({ ...words, refused: { 'request-ended': ended, 'request-changed': ended, 'request-moved': ended,
+        const { ended, incomplete, hidden, undelivered } = words.held
+        return Object.freeze({ ...words, refused: { [ASKS_UI.approval.undelivered]: undelivered, 'request-ended': ended, 'request-changed': ended, 'request-moved': ended,
           'request-incomplete': incomplete, 'request-hidden': hidden, 'request-unreadable': unreadable, 'request-unsupported': unsupported } })
       }
       const en = {

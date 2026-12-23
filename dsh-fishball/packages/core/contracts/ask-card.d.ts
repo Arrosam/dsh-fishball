@@ -42,7 +42,7 @@ export interface ApprovalCallField {
 
 /** Why an approval card can no longer allow its request; also the `reason` of a send refused for it. */
 export type ApprovalUnavailable = 'request-ended' | 'request-changed' | 'request-moved' | 'request-unreadable'
-  /** A card of its own, read-only: the owner's rejection did not reach the request's DSH, which may still be waiting. */
+  /** A card of its own, read-only: the owner's rejection did not reach the request's DSH, which may still be waiting. It shows the rejected call. */
   | 'rejection-undelivered'
 
 /**
@@ -67,7 +67,7 @@ export interface ApprovalCardRequest {
     /** `unknown` is shown as unknown risk and treated as high. */
     readonly risk: 'low' | 'high' | 'unknown'
     readonly labels: readonly ('full-access' | 'recursive-delete' | 'delete' | 'overwrite' | 'publish' | 'upload' | 'system' | 'credential' | 'unknown')[]
-    /** The session's sandbox mode, and the one this call asks for. */
+    /** The session's sandbox mode, and the one this call asks for, when DSH would act on it (never a narrower one). */
     readonly mode?: string
     readonly requestedMode?: string
     readonly workdir?: string
