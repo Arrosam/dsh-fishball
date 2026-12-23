@@ -73,6 +73,7 @@ function fixtureDoc({ withTasks = true } = {}) {
 // refuses everything else (owner, 2026-12-23: only main creates Projects).
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
   T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project, T.task,
+  T.projectExchange, T.projectSearch,
 ].sort())
 const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.writeWatchHook])
 

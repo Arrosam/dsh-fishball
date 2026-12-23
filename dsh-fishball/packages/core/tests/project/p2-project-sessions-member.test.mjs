@@ -130,13 +130,13 @@ async function memberWorld(t, options = {}) {
   }
 }
 
-test('P2-member contracts and board-only gate: seven methods named by PROJECT_SESSIONS; every other caller wake-invalid before effects', async (t) => {
-  assert.deepEqual(Object.keys(PROJECT_SESSIONS).sort(), ['archive', 'archived', 'ensure', 'member', 'message', 'reserve', 'standing', 'unarchive'])
-  for (const name of ['reserve', 'ensure', 'archive', 'unarchive', 'standing', 'archived', 'message']) {
+test('P2-member contracts and board-only gate: eight methods named by PROJECT_SESSIONS; every other caller wake-invalid before effects', async (t) => {
+  assert.deepEqual(Object.keys(PROJECT_SESSIONS).sort(), ['archive', 'archived', 'conversation', 'ensure', 'member', 'message', 'reserve', 'standing', 'unarchive'])
+  for (const name of ['reserve', 'ensure', 'archive', 'unarchive', 'standing', 'archived', 'message', 'conversation']) {
     assert.equal(PROJECT_SESSIONS[name], 'projectSessions.' + name)
   }
   const world = await memberWorld(t)
-  for (const name of ['reserve', 'ensure', 'archive', 'unarchive', 'standing', 'archived', 'message']) {
+  for (const name of ['reserve', 'ensure', 'archive', 'unarchive', 'standing', 'archived', 'message', 'conversation']) {
     assert.equal(typeof world.projectSessions[name], 'function', name + ' is a member function')
   }
   const calls = [
@@ -147,6 +147,7 @@ test('P2-member contracts and board-only gate: seven methods named by PROJECT_SE
     ['standing', 'proj-A'],
     ['archived', 'proj-A'],
     ['message', { projectId: 'proj-A', text: 'hi' }],
+    ['conversation', 'proj-A'],
   ]
   for (const [method, ...args] of calls) {
     const rows = await rejectedCalls(t, world.host, BOARD, 'projectSessions', world.member, method, ...args)

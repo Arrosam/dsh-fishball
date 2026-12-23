@@ -24,6 +24,8 @@ export const TOOL = Object.freeze({
   writeWatchHook: 'taskboard_write_watch_hook',
   /** Watch redesign: manager owner-intent tools mounted for main and Project sessions. */
   watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
+  /** Main's and a Project session's questions to related Projects and the search of those (2026-12-24). */
+  projectExchange: 'taskboard_project_exchange', projectSearch: 'taskboard_project_search',
 })
 /** Main's mounted tools (TB2a + Watch redesign's pause/resume/convert; taskboard_project_message replaces taskboard_write_watch_hook). */
 export const TOOLS = Object.freeze(Object.values(TOOL).filter((name) => name !== TOOL.writeWatchHook))
