@@ -25,7 +25,7 @@ import { hasChrome } from '../brand/motion.mjs'
 import { AVATAR, DSH_MARK, FOOTER_LOGO } from '../support/brand.mjs'
 import { PROJECT, appearancePage, openProject, projectRecord } from '../support/appearance-page.mjs'
 import { ICON } from '../project-icon/constants.mjs'
-import { COLOR_KEYS, DEEPSEEK_HEX, DRAWING, FISH_EYE, HOOK, ICONS, PALETTE, ROW_GLYPH, SCHEMES, SIZE, accentOf, dataText, holds, stored, tileOf } from './constants.mjs'
+import { COLOR_KEYS, DEEPSEEK_HEX, DRAWING, FISH_EYE, HOOK, ICONS, PALETTE, SCHEMES, accentOf, rowGlyphs, dataText, holds, stored, tileOf } from './constants.mjs'
 
 const show = (v) => JSON.stringify(v)
 export const VARS = Object.freeze(Object.values(HOOK.vars))
@@ -59,9 +59,8 @@ function assertRow(p, { icon, color }, why) {
   assert.equal(row.props[HOOK.navIcon], icon, why + ': ' + HOOK.navIcon)
   assert.equal(row.props[HOOK.navDrawn], undefined, why + ': ' + HOOK.navDrawn)
   const nodes = nodesOf(row)
-  const side = nodes.some((n) => String(n.props.className).includes('fishball-session-name')) ? ROW_GLYPH : SIZE.glyph
-  const glyphs = nodes.filter((n) => n.tag === 'svg' && [n.props.width, n.props.height].every((value) => Math.abs(Number(value) - side) < 0.01))
-  assert.equal(glyphs.length, 1, why + ': glyph svgs of ' + side + 'px in the main row: ' + show(nodes.filter((n) => n.tag === 'svg').map((n) => [n.props.width, n.props.height])))
+  const { side, count } = rowGlyphs(nodes)
+  assert.equal(count, 1, why + ': glyph svgs of ' + side + 'px in the main row: ' + show(nodes.filter((n) => n.tag === 'svg').map((n) => [n.props.width, n.props.height])))
   assert.deepEqual(nodes.filter((n) => n.props['data-primitive'] === DSH_MARK.primitive), [], why + ': DSH\'s mark drawn')
   if (icon === 'fishball') assert.deepEqual(nodes.filter((n) => n.tag === 'path' && n.props.d === FISH_EYE).map((n) => String(n.props.fill).toLowerCase()), [accentOf(color)], why + ': the main row\'s fish eye')
 }
@@ -111,7 +110,7 @@ export const rootSnapshot = (p) => ({ icon: p.html.getAttribute(HOOK.mainIcon), 
 export function registerPageAppearanceCases() {
   // ================================================================ EP: each icon, each colour
   for (const icon of ICONS) {
-    caseTest('MA-PAGE-EP-01', icon, 'stored {' + icon + ', amber} → <html ' + HOOK.mainIcon + '=' + icon + '>, the theme / eye / avatar tiles of amber, the main row ' + HOOK.navIcon + '=' + icon + ' with a 16px glyph', async (c) => {
+    caseTest('MA-PAGE-EP-01', icon, 'stored {' + icon + ', amber} → <html ' + HOOK.mainIcon + '=' + icon + '>, the theme / eye / avatar tiles of amber, the main row ' + HOOK.navIcon + '=' + icon + ' with its glyph', async (c) => {
       const p = await appearancePage(c, { settings: stored(icon, 'amber') })
       assertLook(p, { icon, color: 'amber' }, icon)
     })

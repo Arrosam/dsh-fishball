@@ -228,14 +228,14 @@ inline style (avatar.mjs). The drawing is the page's own style rules computed in
 fishball-page's return-to-main control is the main row of the page's Project sessions list (`sidebar.footer.action`
 entry `fishball-page.sessions`, owner prop `{wide}`; the button `[data-fishball-session-kind="main"]` carrying
 `data-fishball-nav="fishball"`; the retired `fishball-page.return` entry is not registered). Since the main-session
-appearance it shows main's 24px tile with the 16px glyph in the wide row and the rail, carries
+appearance it shows main's tile with its glyph at two thirds, 20px in the wide row (2026-12-23) and 24px in the rail, carries
 `data-fishball-nav-icon` = the shown icon key, never draws DSH's `FishLogo`, and the fish's eye is the accent; it
 follows core's form live without remounting. Level: `../support/appearance-page.mjs`. Cases: `footer-logo-cases.mjs`.
 
 | Id | Technique | Checks |
 | --- | --- | --- |
-| FOOTER-LOGO-EP-01 ×7 | EP | nothing stored / legacy deepseek / other case / unknown / non-string / {flask, leaf} / {fishball, #0891B2} → the shown icon, one 16px glyph, the eye in the accent, no FishLogo |
-| FOOTER-LOGO-BVA-01 ×2 | BVA | wide true / false → the same 16px glyph |
+| FOOTER-LOGO-EP-01 ×7 | EP | nothing stored / legacy deepseek / other case / unknown / non-string / {flask, leaf} / {fishball, #0891B2} → the shown icon, one glyph, the eye in the accent, no FishLogo |
+| FOOTER-LOGO-BVA-01 ×2 | BVA | wide true / false → the glyph of the 20px / 24px tile |
 | FOOTER-LOGO-BVA-02 | BVA, ST | re-rendering the slot wide true → false → true keeps the glyph and the icon |
 | FOOTER-LOGO-ST-01 ×2 | ST | wide and rail: {} → legacy deepseek → {rocket, violet} → {} live through the form, no slot re-registration |
 | FOOTER-LOGO-ST-02 | ST | legacy deepseek → unknown brandStyle live: the fish with the magenta eye |

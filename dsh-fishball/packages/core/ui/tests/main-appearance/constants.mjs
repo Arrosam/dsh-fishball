@@ -55,7 +55,13 @@ export const HOOK = Object.freeze({
 export const FISH_EYE = 'M14.6 7.4 h2 v2 h-2 Z'
 /** `row`: the tile of the wide list's main row, the Project tiles' size (the owner, 2026-12-23), its glyph in the same proportion; every other tile, the icon rail's included, is `tile`. */
 export const SIZE = Object.freeze({ tile: 24, glyph: 16, row: 20 })
-export const ROW_GLYPH = SIZE.row * SIZE.glyph / SIZE.tile
+const ROW_GLYPH = SIZE.row * SIZE.glyph / SIZE.tile
+/** Of the main row's `nodes`: its view's glyph side (`side`; only the wide row draws a name) and how many of its svgs have it. */
+export function rowGlyphs(nodes) {
+  const side = nodes.some((n) => String(n.props.className).includes('fishball-session-name')) ? ROW_GLYPH : SIZE.glyph
+  const count = nodes.filter((n) => n.tag === 'svg' && [n.props.width, n.props.height].every((value) => Math.abs(Number(value) - side) < 0.01)).length
+  return { side, count }
+}
 /** The longest a look that depends on main's drawing waits for the first strip frame, from the settings being known (2026-12-23). */
 export const STRIP_WAIT_MS = 2000
 /**

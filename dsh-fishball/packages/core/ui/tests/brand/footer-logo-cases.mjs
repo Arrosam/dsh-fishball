@@ -3,7 +3,7 @@
  * Project sessions list (the button [data-fishball-session-kind="main"][data-fishball-nav="fishball"], mounted from
  * the page's sidebar.footer.action entry fishball-page.sessions with its owner prop {wide}). Re-baselined for the
  * main-session appearance (the lead, 2026-12-21; it replaces the Logo theme rows of 2026-12-09, where 'deepseek' drew
- * DSH's FishLogo and the fish was 16 / 18px): the row shows main's 24px tile with the 16px glyph in the wide row AND the
+ * DSH's FishLogo and the fish was 16 / 18px): the row shows main's tile (20px in the wide row since 2026-12-23, 24px in the rail), its glyph at two thirds, in the wide row AND the
  * rail, carries data-fishball-nav-icon = the shown icon key, never draws DSH's FishLogo, and the fish's eye is the
  * accent; it follows core's form ('fishball-core') live.
  *
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { findAll } from 'fishball-test-helpers/react-shim'
 import { DSH_MARK, FOOTER_LOGO } from '../support/brand.mjs'
 import { appearancePage } from '../support/appearance-page.mjs'
-import { DEEPSEEK_HEX, FISH_EYE, HOOK, SIZE, accentOf, stored } from '../main-appearance/constants.mjs'
+import { DEEPSEEK_HEX, FISH_EYE, HOOK, accentOf, rowGlyphs, stored } from '../main-appearance/constants.mjs'
 
 const show = (v) => JSON.stringify(v)
 const WIDTHS = Object.freeze([['wide', true], ['rail', false]])
@@ -27,13 +27,14 @@ function rowOf(p) {
   const row = p.mainRow()
   return { row, nodes: findAll([row], () => true) }
 }
-/** The main row shows `icon` as a 16px glyph (no DSH FishLogo); a fish's eye is filled with `color`'s accent. */
+/** The main row shows `icon` as one glyph of its view's size (no DSH FishLogo); a fish's eye is filled with `color`'s accent. */
 function assertRow(p, icon, color, why) {
   const { row, nodes } = rowOf(p)
   assert.equal(row.props[HOOK.navIcon], icon, why + ': ' + HOOK.navIcon)
   assert.deepEqual(nodes.filter((n) => n.props['data-primitive'] === DSH_MARK.primitive).map((n) => n.tag), [], why + ': DSH\'s FishLogo is drawn')
   const svgs = nodes.filter((n) => n.tag === 'svg').map((n) => [String(n.props.width), String(n.props.height)])
-  assert.deepEqual(svgs.filter(([w, h]) => w === String(SIZE.glyph) && h === String(SIZE.glyph)).length, 1, why + ': no single 16px glyph: ' + show(svgs))
+  const { side, count } = rowGlyphs(nodes)
+  assert.equal(count, 1, why + ': no single ' + side + 'px glyph: ' + show(svgs))
   if (icon === 'fishball') assert.deepEqual(nodes.filter((n) => n.tag === 'path' && n.props.d === FISH_EYE).map((n) => String(n.props.fill).toLowerCase()), [accentOf(color)], why + ': the eye')
 }
 
@@ -49,21 +50,21 @@ export function registerFooterLogo(t) {
     ['preset', stored('flask', 'leaf'), 'flask', 'leaf'],
     ['custom', stored('fishball', '#0891B2'), 'fishball', '#0891B2'],
   ]) {
-    t('FOOTER-LOGO-EP-01', label, 'stored ' + label + ': the main row shows ' + icon + ' (16px glyph in the tile' + (icon === 'fishball' ? ', eye ' + accentOf(color) : '') + '), never DSH\'s FishLogo', async (c) => {
+    t('FOOTER-LOGO-EP-01', label, 'stored ' + label + ': the main row shows ' + icon + ' (one glyph in the tile' + (icon === 'fishball' ? ', eye ' + accentOf(color) : '') + '), never DSH\'s FishLogo', async (c) => {
       const p = await appearancePage(c, { settings, mainIcon: null })
       assertRow(p, icon, color, label)
       assert.deepEqual(p.page.log.errors, [])
     })
   }
 
-  // ------------------------------------------------------------------ BVA: wide true / false -> the same tile and glyph
+  // ------------------------------------------------------------------ BVA: wide true / false -> that view's tile and glyph
   for (const [where, wide] of WIDTHS) {
-    t('FOOTER-LOGO-BVA-01', where, 'owner prop wide ' + wide + ': the main row\'s glyph is ' + SIZE.glyph + 'px (the 24px tile in both the wide row and the rail)', async (c) => {
+    t('FOOTER-LOGO-BVA-01', where, 'owner prop wide ' + wide + ': the main row\'s glyph is two thirds of its tile (20px in the wide row, 24px in the rail)', async (c) => {
       const p = await appearancePage(c, { settings: {}, mainIcon: null, wide })
       assertRow(p, 'fishball', 'magenta', where)
     })
   }
-  t('FOOTER-LOGO-BVA-02', 'wide -> rail -> wide', 're-rendering the slot with wide true -> false -> true keeps the 16px glyph and the icon', async (c) => {
+  t('FOOTER-LOGO-BVA-02', 'wide -> rail -> wide', 're-rendering the slot with wide true -> false -> true keeps the icon, its glyph at each view\'s size', async (c) => {
     const p = await appearancePage(c, { settings: stored('book', 'coral') })
     for (const wide of [true, false, true]) {
       await p.page.setOwner(FOOTER_LOGO.slot, { wide })
