@@ -125,7 +125,7 @@ HandoffRequest = { requestId, at, project: {id, project_path}, created: [{id, ti
                     // sessionId is reserved from requestId+position; messageId is fb_brief_<taskId>; brief is the frozen block snapshot
 WakeState = { lastAt?: number, dependency?: {id, status, pending},
               owner?: {text},       // owner: a Reopen or Send back notice that stands while the task (or step) awaits Fishball (§5); keyed by task or step ID (§9)
-               failed?: { noticeId, projectId, cause, code?, reason?, progress?, count?, steps?, told?, tried?, before?, unread?, again? },   // the task's incident (DESIGN §42.11)
+               failed?: { noticeId, projectId, cause, code?, reason?, progress?, count?, steps?, told?, tried?, before?, unread?, again? },   // the task's incident (DESIGN §42.11); `told` also when the notice was part of a turn that ended in an error (owner, 2026-12-24)
                cutByClose?: string,   // a turn cut for a close still in progress
                paused?: { reason: 'owner-stop', at, noticeId } | { reason: 'manager-stop', at } }  // by task ID only: the owner stopped the task's own Session (split B05, DESIGN §41)
 ```
