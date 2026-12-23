@@ -76,6 +76,10 @@ const SECRETS = Object.freeze([
   ['-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANfbtest cut off', 'MIIEvQIBADANfbtest'],
   ['cwd:/Users/fbtest/x', '/Users/fbtest'], ['file:/Users/fbtest', '/Users/fbtest'], ['file:///Users/fbtest/x', 'Users/fbtest'], ['host:/Users/fbtest/x', '/Users/fbtest'],
   ['$HOME/fbtest', 'HOME/fbtest'], ['\${HOME}/fbtest/x', '/fbtest/x'], ['see /Users/fbtest/My Documents/a.txt', '/Users/fbtest'],
+  // Round 6 (S8): short names, Chinese or "is" after an English word, the Token scheme.
+  ['DB_PASS=' + V], ['MYSQL_PWD=' + V], ['Server=db;Uid=app;Pwd=' + V], ['token 是 ' + V], ['password 是 ' + V], ['API key 为 ' + V], ['token is ' + V],
+  ['Authorization: Token 0123456789abcdef0123456789abcdef', '0123456789abcdef'],
+  ...['GET', 'POST', '接口'].flatMap((word) => ['/Users/fbtest/a.txt', '/home/fbtest/a.txt', '/Volumes/fbtest/a', '/private/fbtest/a'].map((at) => [word + ' ' + at, at])),
   // An example only its own rule hides (review of f08cff6b0): URL credentials, a bare bearer token, "is", a token prefix, Windows paths.
   ['at https://fbuser:' + V + '@db.example.com/x'], ['sent Bearer ' + V], ['the password is ' + V], ['passphrase is ' + V],
   ['key sk-fbtest0123456789', 'fbtest0123456789'], ['key ghp_fbtest0123456789', 'fbtest0123456789'],
@@ -97,6 +101,8 @@ test('R7b ordinary words, relative names, URLs and task ids stay exactly as writ
   const plain = [
     'token budget used up', 'the password page is missing', 'secret santa task', 'and/or', 'src/a.js', 'see https://host/a', 'client/server', '前端/后端接口不一致',
     't_20000000-0000-4000-8000-000000000061', 'session-fishball-task-' + UUID, 'the token count is 12', 'needs a password reset', '密码页面打不开', '令牌桶算法', '3/4 done',
+    'test_create_order_returns_conflict_when_stock_is_empty 一直失败', 'MAXIMUM_NUMBER_OF_CONCURRENT_WORK_SESSIONS_PER_TASK', 'shouldRejectTheOrderWhenTheCustomerHasNoValidAddress',
+    '接口 /api/v1/orders 返回 500', 'GET /api/v1/orders fails', 'POST /v2/users/search', 'the password is required', 'a token is needed for that page',
     'taskboard_update {id, status: "blocked"}', 'npm run test:changed', 'amenities/taskboard/src/view.js:42', 'http://localhost:8080/health', 'the API key page',
   ]
   const { lines } = child(plain)

@@ -465,6 +465,25 @@ export function registerProjectTileEntry() {
     })
   }
 
+  // F5 (the live run of c2168c123): the line says why, when the board knows.
+  for (const lang of ['en', 'zh']) {
+    caseTest('PTE-DT-03', 'start-failed with a reason, ' + lang, '(' + lang + ') pressing a start-failed Project whose reason the board knows names the Project and the code, beside Retry start; without a reason the line is as before', async (c) => {
+      const code = 'QUOTA'
+      const lineOf = async (startError) => {
+        const p = tbuiProject('p_pte_reason', 'Reason nook', { status: 'start-failed', startError })
+        const { tab } = await home(c, { lang, frame: frameOf([...ALL, p]) })
+        await tab.press(tileOf(tab, p.id), p.name)
+        const [line] = lineNotices(tab)
+        assert.equal(tab.action(PTE.action.retryStart, zoneLines(tab)).length, 1, 'Retry start')
+        return norm(textOf(line))
+      }
+      const [withCode, without] = [await lineOf(code), await lineOf(undefined)]
+      assert.ok(withCode.includes(code) && withCode.includes('Reason nook'), withCode)
+      assert.ok(!without.includes(code) && !/undefined|\{/.test(without + withCode), without)
+      if (lang === 'en') assert.equal(without, PTE.copy.en.startFailed('Reason nook'))
+    })
+  }
+
   caseTest('PTE-ST-03', 'Retry start from the tile line', 'R7 ST: Start failed → Retry start POSTs project/start {projectId} once (no lookup); a refused retry keeps the Retry start button (label and data-fishball-action=retry-start) with the lowercase code, and pressing it again re-sends the same body; the board stays on Home throughout', async (c) => {
     const { tab, pageView } = await home(c)
     await tab.press(tileOf(tab, failed.id), failed.name)

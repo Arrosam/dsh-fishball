@@ -6,51 +6,16 @@
 // Techniques: decision table (Project status x what waits), state transition (waiting -> told -> started -> failed again),
 // EP (who started it, how a turn ended), BVA (three redeliveries).
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { TB2A, pid, projectRecord, taskRecord, tid } from './tb2a/world.mjs'
+import { TB2A } from './tb2a/world.mjs'
+import { ROUTE, BRIEF, SEEDED, CODE, FIRST_TURN, X, XT, X_NAME, unstarted, UNSTARTED, project, shown, toMain, occurrences, toProject, stir, reread, start, startArgs, deliverable, ERROR, created, led, failFirst, standing, ensures, pageEntry, WATCH_TITLE, newId, armed, base, fires, fired, readsFire } from './ps1-worker/unstarted.mjs'
 import { P, T1, W1, accepted, clone, fixture, json, next, refused, until, world } from './ps1-worker/world.mjs'
-import { seedArm, seedLegacyWatching } from './watch-seed.mjs'
+import { seedArm } from './watch-seed.mjs'
 import { HOOK_DEF } from './v4-support.mjs'
 
 const S = TB2A.status
 const PS = TB2A.session.status
 const O = W1.outcome
-const ROUTE = Object.freeze({ start: '/api/fishball-taskboard/project/start', remove: '/api/fishball-taskboard/project/delete', drop: '/api/fishball-taskboard/drop' })
-const BRIEF = Object.freeze({ goal: 'fbtest goal', criteria: 'fbtest criteria', background: 'fbtest background' })
-/** The code projectRecord stores for a failed start, and the codes the cases use. */
-const SEEDED = 'fbtest-start-failure'
-const CODE = 'QUOTA'
-const FIRST_TURN = 'project-first-turn-failed'
-/** One Project under OWN (whose session runs), with a task that needs its manager or none. */
-const X = pid(71)
-const XT = tid(71)
-const X_NAME = 'fbtest ps1w Unstarted'
-const quietTask = { status: S.blocked, block: { id: 'block:fbtest', reason: 'fbtest', hook: { kind: 'time', at: 4_070_908_800_000 } } }
-/** Its failed start was its first turn's, which no recovery runs again (an ordinary failed start is another suite's subject). */
-function unstarted(status, { waiting = true, name = X_NAME } = {}) {
-  const doc = fixture({ led: [T1.own, T1.own2, T1.sib, T1.child, T1.def] })
-  return {
-    ...doc,
-    projects: [...doc.projects, { ...projectRecord({ id: X, name, parent: P.own, status }), ...(status === PS.startFailed ? { firstTurn: 'failed' } : {}) }],
-    tasks: [...doc.tasks, ...(waiting ? [taskRecord({ id: XT, projectId: X, title: 'fbtest waiting task' })] : [])],
-  }
-}
-const UNSTARTED = Object.freeze({ 'start-failed': PS.startFailed, 'never started': 'legacy' })
-const project = (w, id = X) => w.doc().projects.find((p) => p.id === id)
-const shown = (w, r) => r.text ?? (w.io.view()?.present(r, [r]) ?? [{ text: r.summary }]).map((part) => part.text ?? '').join('\n')
-/** Main's waking records that name Project id: every one is about the Project itself, since nothing of its tasks is main's. */
-const toMain = (w, id = X) => w.io.project.filter((r) => r.wake && r.target.kind === 'main' && shown(w, r).includes(id))
-/** Occurrences over several boots of one board: core's queue takes one per key and outlives a restart, this fake's does not. */
-const occurrences = (worlds, id = X) => new Set(worlds.flatMap((w) => toMain(w, id).map((r) => r.key))).size
-const toProject = (w, id = X) => w.io.project.filter((r) => r.delivery.projectId === id)
-/** Something of another task happens, so the board looks at itself again. */
-const stir = async (w) => { await w.taskTurn(T1.sib); await w.settle(12) }
-const reread = async (w) => { for (let i = 0; i < 2; i += 1) { await w.leave(); await w.comeBack(); await w.observe() } await stir(w) }
-const start = (w, args = {}, id = X) => w.manage(P.default, TB2A.tool.project, { action: 'start', id, ...args })
-const startArgs = (status) => (status === 'legacy' ? BRIEF : {})
-const deliverable = (w, id = X) => toMain(w, id).filter((r) => r.handed === null && w.io.view().isCurrent(r) && !w.io.view().isObsolete(r))
-
 // ------------------------------------------------------------------------------------------- A: told to start it
 
 for (const [label, status] of Object.entries(UNSTARTED)) {
@@ -199,21 +164,6 @@ test('A10 a notice main was stopped before reading is told again, three times at
 
 // ---------------------------------------------------------------------------- B: the first turn ends with an error
 
-const ERROR = Object.freeze({ error: true, errorCode: CODE })
-/** Main creates a Project whose session took its brief in or not; answers its id. */
-async function created(w, { admitted = false } = {}) {
-  w.planEnsure(() => (admitted ? { admitted: true, briefAdmitted: true } : {}))
-  const out = accepted(await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('created'), parent_project_id: P.own, ...BRIEF }), 'create')
-  const { id } = out.project
-  assert.deepEqual([project(w, id).projectSessionStatus, project(w, id).projectHandoff.state], [PS.active, admitted ? 'admitted' : 'queued'], 'precondition')
-  return id
-}
-const led = (t, options = {}) => world(t, { doc: fixture({ led: [T1.own, T1.own2, T1.sib, T1.child, T1.def] }), ...options })
-const failFirst = async (w, id, more = ERROR) => { await w.projectTurn(id, O.interrupted, more); await w.settle(12) }
-const standing = (w, id) => [project(w, id).projectSessionStatus, project(w, id).projectHandoff.lastError]
-const ensures = (w, id) => w.projectCalls.ensure.filter((c) => c.request.projectId === id)
-const pageEntry = async (w, id) => (await (await w.state.routes.get('GET /api/fishball-taskboard/board')(new Request('http://localhost/api/fishball-taskboard/board'))).json()).projects.find((p) => p.id === id)
-
 for (const admitted of [false, true]) for (const [label, more, code] of [['with a code', ERROR, CODE], ['without one', { error: true }, FIRST_TURN]]) {
   test('B1 the first turn of a Project (brief ' + (admitted ? '' : 'not ') + 'taken in) ends with an error ' + label + ': start-failed with the reason, on the page too; main is told once', async (t) => {
     const w = await led(t)
@@ -340,32 +290,6 @@ test('B8 the error reported before ensure\'s answer is settled still ends start-
 })
 
 // ------------------------------------------------------------------------- C: a 1.3.1 watch without a task session
-
-const WATCH_TITLE = 'fbtest old timer'
-const REACTION = 'fbtest call the supplier'
-const newId = (prefix) => prefix + randomUUID()
-/** doc with a 1.3.1 watching task of Project projectId whose timer is due soon; led: with a task session of its own. */
-function armed(doc, projectId, { ledBy } = {}) {
-  const at = Date.now() - 59_500
-  const seeded = seedLegacyWatching(doc, { title: 'fbtest old watch', note: REACTION }, { at, newId, project: projectId })
-  const { doc: next2, task } = seedArm(seeded.doc, seeded.task.id, { output: HOOK_DEF.timer(WATCH_TITLE) }, { at, newId })
-  return { id: task.id, armId: task.watch.id, doc: { ...next2, tasks: next2.tasks.map((x) => (x.id === task.id && ledBy ? { ...x, taskSessionId: ledBy } : x)) } }
-}
-const base = () => fixture({ led: [T1.own, T1.own2, T1.sib, T1.child, T1.def] })
-const fires = (w, id) => until(() => w.task(id).watch?.state === 'fired', 'the watch fires')
-/** The fired watch's own notice on lane (its key ends with the arm's id). */
-const fired = (list, armId) => list.filter((r) => r.key.endsWith(armId))
-/** The text of that notice, read once over the manager's next turns. */
-async function readsFire(w, manager, armId) {
-  const got = []
-  for (let i = 0; i < 3; i += 1) got.push(...fired(await w.projectTurn(manager), armId))
-  assert.equal(got.length, 1, json(got.map((r) => r.text)))
-  assert.equal(got[0].wake, true)
-  for (const words of [WATCH_TITLE, REACTION]) assert.ok(got[0].text.includes(words), words + ': ' + got[0].text)
-  // A manager starts the task's session, which reacts and arms again; it cannot arm the watch itself.
-  assert.match(got[0].text, /taskboard_task\b[^.]*\bstart\b/, got[0].text)
-  assert.doesNotMatch(got[0].text, /taskboard_watch_own/, got[0].text)
-}
 
 for (const [who, manager] of [['its Project session', P.own], ['main, for a Default task', P.default]]) {
   test('C1 an old watch that fires on a task without a session tells ' + who + ' once, waking, with the watch\'s text; also when it fired before a restart', async (t) => {
