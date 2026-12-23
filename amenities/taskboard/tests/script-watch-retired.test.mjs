@@ -17,8 +17,8 @@ import { ROUTE, heldDeletion } from './ps1-worker/unstarted.mjs'
 import { move } from './ps1-worker/failures.mjs'
 import { coordinatorHarness, makeWatchInput } from './watch-slice-a/helpers.mjs'
 import {
-  DOMAIN, FAR, LANE, NOTICE, POLL_DEF, REFUSED, RETIRED, SECRET, armOf, at, blockIn, blockOn, board, boardOf, card, firedOf, laneOf, lose, markerOf, notices,
-  pollHook, restarted, route, sessionOf, start, stepOf, storedBoard, textOf, timerHook, upgraded, viewOf, waiter,
+  DOMAIN, FAR, LANE, NOTICE, POLL_DEF, REFUSED, RETIRED, SECRET, armOf, at, awayFrom, blockIn, blockOn, board, boardOf, card, firedOf, holding, laneOf, lose, markerOf,
+  noticeId, notices, pollHook, remembering, restarted, route, sessionOf, start, stepOf, storedBoard, textOf, timerHook, unsent, upgraded, viewOf, waiter,
 } from './script-watch/world.mjs'
 
 const S = TB2A.status
@@ -41,6 +41,8 @@ function retiringWrite(w, disk) {
   const bytes = disk.states[index]
   return { index, bytes, before: JSON.parse(bytes).global, after: w.writes()[index] }
 }
+/** What the row logged that says definitions were removed, and how many writes stood then. */
+const saysRemoved = (w) => w.state.logs.map(({ line, writes }) => ({ text: line.map(String).join(' '), writes })).filter(({ text }) => /definition/i.test(text) && /\bremov/i.test(text) && !/\b(?:not|nothing)\b[^.;]*\bremov|\bno\b[^.;]*definition/i.test(text))
 const without = ({ watch: _watch, updatedAt: _updated, ...task }) => task
 
 // ------------------------------------------------------------------------------------------------ R2: the upgrade
@@ -85,6 +87,9 @@ test('SW-U2 one write behind one byte-exact backup removes every definition and 
   assert.deepEqual(task(after, 8), task(before, 8), 'the timer card is untouched')
   const { hookId: _hook, dueAt: _due, attemptId: _attempt, ...kept } = FIRED
   assert.deepEqual(task(after, 7).watch, kept, 'a fired arm loses only what could run')
+  const said = saysRemoved(w)
+  assert.equal(said.length, 1, 'one log line says so: ' + json(w.state.logs))
+  assert.ok(said[0].writes > index, 'and only after the write')
 })
 
 test('SW-U3 each card\'s activity names the backup and the number of definitions removed, once; no script text is left anywhere', async (t) => {
@@ -156,7 +161,7 @@ for (const [label, hold, holds] of [
     assert.equal(disk.backups().length, 1)
     await until(() => w.task(at(1)).status === S.dropped, 'the restart finishes what held it')
     await w.settle(12)
-    assert.deepEqual(notices(w), [], 'held, then closed: nobody is told')
+    assert.deepEqual([await readers(w, at(1), true), holding(w), unsent(w.doc())], [[], [], []], 'held, then closed: nobody reads it and nothing of it is stored')
   })
 }
 
@@ -185,6 +190,7 @@ for (const [label, breaks, mends, backups] of [
     assert.deepEqual([failed.w.state.mainSetups.length, failed.w.queueCalls.enqueueForTask.length + failed.w.queueCalls.enqueueForProject.length], [0, 0], 'no tool, nobody told')
     assert.match(json(failed.w.warnings), /script watch|upgrade|migrat|retire/i)
     assert.equal(disk.backups().length, backups)
+    assert.deepEqual(saysRemoved(failed.w), [], 'no line says that definitions were removed')
     const w = await start(t, disk)
     assert.ok(isRetired(w.task(at(1)).watch))
     assert.equal(disk.backups().length, backups + 1, 'a new backup of its own')
@@ -241,7 +247,7 @@ for (const [label, options, lane] of [
   test('SW-N1 the retired card is told once to ' + label + ', and is never followed up by itself', async (t) => {
     const { w } = await upgraded(t, one(options))
     const got = notices(w)
-    assert.deepEqual(got.map((r) => r.key), [NOTICE + at(1) + ':' + armOf(H1).id])
+    assert.deepEqual(got.map((r) => r.key), [noticeId(w, at(1), armOf(H1).id)])
     const [{ wake, payloadRef }] = got
     assert.deepEqual([wake, payloadRef.taskIds, payloadRef.retiredArmId, laneOf(got[0])], [true, [at(1)], armOf(H1).id, lane])
     if (lane[0] !== 'task') assert.equal(payloadRef.projectId, options.projectId ?? P.own)
@@ -283,7 +289,7 @@ test('SW-N3 every task or step still waiting is told on its own session\'s lane,
   for (const [label, task, lane, named] of rows) {
     const block = blockIn(task)
     const got = notices(w, task.id)
-    assert.deepEqual(got.map((r) => r.key), [NOTICE + task.id + ':' + block.id], label)
+    assert.deepEqual(got.map((r) => r.key), [noticeId(w, task.id, block.id)], label)
     const [{ wake, payloadRef }] = got
     assert.deepEqual([wake, payloadRef.taskIds, payloadRef.retiredArmId, payloadRef.blockId, laneOf(got[0])], [true, [task.id], armOf(H1).id, block.id, lane], label)
     const text = textOf(w, got[0])
@@ -296,13 +302,12 @@ test('SW-N3 every task or step still waiting is told on its own session\'s lane,
 
 test('SW-N4 a dropped card\'s session is told nothing, but whoever waits on it is', async (t) => {
   const { w } = await upgraded(t, one({ status: S.dropped, closedAt: 1, led: true }, [waiter(2, at(1))]))
-  assert.deepEqual(notices(w).map((r) => r.key), [NOTICE + at(2) + ':' + blockIn(waiter(2, at(1))).id])
+  assert.deepEqual(notices(w).map((r) => r.key), [noticeId(w, at(2), blockIn(waiter(2, at(1))).id)])
 })
 
 test('SW-N5 a notice core did not take at the first start is delivered at the next, once', async (t) => {
   const disk = storedBoard(t, boardOf(one({ led: true })))
-  const away = async () => { throw Object.assign(new Error('fbtest queue away'), { code: 'wake-unavailable' }) }
-  const first = await start(t, disk, { member: (core) => ({ ...core, boardQueue: { ...core.boardQueue, enqueueForTask: away } }) })
+  const first = await start(t, disk, { member: awayFrom(['enqueueForTask']) })
   assert.ok(isRetired(first.task(at(1)).watch), 'the upgrade itself stands')
   assert.deepEqual(notices(first), [], 'precondition: not taken')
   assert.equal(notices(await restarted(t, first, disk)).length, 1)
@@ -321,7 +326,7 @@ const OVER = Object.freeze([
   ['the waiting step is skipped', [waiter(2, at(1), { step: true })], 2, (w) => w.manage(P.own, T.step, { taskId: at(2), stepId: stepOf(2), action: 'skip' })],
 ])
 for (const [label, tasks, whose, change] of OVER) {
-  test('SW-N6 a notice still waiting is withdrawn, and not told again, once ' + label, async (t) => {
+  test('SW-N6 a notice still waiting is withdrawn, and never read, once ' + label, async (t) => {
     const { w } = await upgraded(t, one({ led: true }, tasks))
     const [told] = notices(w, at(whose))
     assert.ok(told, 'precondition: told')
@@ -329,9 +334,8 @@ for (const [label, tasks, whose, change] of OVER) {
     accepted(await change(w), label)
     await w.settle(12)
     assert.equal(w.io.view().isObsolete(told), true)
-    await w.taskTurn(at(1))
-    await w.projectTurn(P.own)
-    assert.deepEqual([told.handed, notices(w, at(whose)).length], ['discarded', 1], 'and it is not told again')
+    assert.deepEqual(await readers(w, at(whose), true), [])
+    assert.deepEqual([told.handed, holding(w, at(whose)), unsent(w.doc(), at(whose))], ['discarded', [], []])
   })
 }
 test('SW-N7 a notice stands through a change that leaves the arm and the wait as they are', async (t) => {
@@ -342,6 +346,8 @@ test('SW-N7 a notice stands through a change that leaves the arm and the wait as
 
 /** Told once and, while it leaves core's queue unread, three times more. */
 const TOLD = 4
+/** Harness timing only: longer than the board waits before it offers core a refused notice again. */
+const RETRY_MS = 15_000
 /** `list()` holds one record; it is lost unread, and every one told in its place, until nothing is told any more. */
 async function loseAll(w, list, outcome) {
   const [first] = list()
@@ -356,12 +362,14 @@ async function loseAll(w, list, outcome) {
   assert.ok(keys.every((key) => key.startsWith(first.key)), json(keys))
   assert.ok(list().every((r) => r.wake && json(laneOf(r)) === json(laneOf(first))))
 }
-for (const outcome of ['dismissed', 'discarded']) for (const [label, whose, tasks, options] of [
+/** Whose notice: [the label, whose, the waiters, the card]. */
+const MATTERS = Object.freeze([
   ['the card\'s session', 1, [], { led: true }],
   ['the card\'s Project', 1, [], {}],
   ['a waiting task\'s session', 2, [waiter(2, at(1), { led: true })], { led: true }],
   ['a waiting step\'s Project', 2, [waiter(2, at(1), { step: true })], { led: true }],
-]) {
+])
+for (const outcome of ['dismissed', 'discarded']) for (const [label, whose, tasks, options] of MATTERS) {
   test('SW-N8 a notice to ' + label + ' that is ' + outcome + ' unread is told again three times at most, over a restart too', async (t) => {
     const { w, disk } = await upgraded(t, one(options, tasks))
     await loseAll(w, () => notices(w, at(whose)), outcome)
@@ -378,50 +386,76 @@ test('SW-N9 once one of them is read, nothing is told again', async (t) => {
   assert.deepEqual(notices(await restarted(t, w, disk)), [])
 })
 
-/**
- * A turn that fails before its first step leaves its message in the Session's inbox although core settled it as dismissed:
- * core removes that copy once the board calls it obsolete. So of `list()`'s tellings only the latest ever holds.
- */
-async function onlyLatestHolds(w, list) {
-  const standing = () => list().map((r) => [w.io.view().isCurrent(r), w.io.view().isObsolete(r)])
-  const latestOf = (count) => Array.from({ length: count }, (_, i) => (i === count - 1 ? [true, false] : [false, true]))
-  assert.deepEqual(standing(), latestOf(1), 'precondition: told once')
-  for (let count = 2; count <= TOLD; count += 1) {
-    const old = list().at(-1)
-    await lose(w, old)
-    assert.deepEqual(standing(), latestOf(count), 'told again: ' + count)
-    await lose(w, old)
-    assert.deepEqual(standing(), latestOf(count), 'the same outcome settled twice tells once')
-  }
-  await lose(w, list().at(-1))
-  assert.deepEqual(standing(), latestOf(TOLD), 'no further telling: the last one still holds')
+// The owner's rule of 2026-12-24: what was part of a turn that ended in an error is dropped, read or not. BVA: the first, second and last telling.
+for (const [label, whose, tasks, options] of MATTERS) for (const before of [0, 1, TOLD - 1]) {
+  test('SW-N14 a notice to ' + label + ' whose turn ended in an error is never told again, after ' + before + ' lost without one', async (t) => {
+    const { w, disk } = await upgraded(t, one(options, tasks))
+    for (let i = 0; i < before; i += 1) await lose(w, holding(w, at(whose))[0], 'dismissed', false)
+    const [last, ...others] = holding(w, at(whose))
+    assert.deepEqual([last !== undefined, others], [true, []], 'precondition: one telling holds')
+    await lose(w, last, 'dismissed', true)
+    assert.equal(notices(w, at(whose)).length, before + 1)
+    assert.deepEqual(unsent(w.doc(), at(whose)), [])
+    assert.deepEqual(notices(await restarted(t, w, disk), at(whose)), [])
+  })
 }
-for (const [label, whose, tasks, options] of [
-  ['the card\'s session', 1, [], { led: true }],
-  ['the card\'s Project', 1, [], {}],
-  ['a waiting task\'s session', 2, [waiter(2, at(1), { led: true })], { led: true }],
-]) {
-  test('SW-N14 of the tellings of a notice to ' + label + ' only the latest holds, the last one also after the limit', async (t) => {
-    const { w } = await upgraded(t, one(options, tasks))
-    await onlyLatestHolds(w, () => notices(w, at(whose)))
+test('SW-N17 a notice read in a turn that then ended in an error is not told again either', async (t) => {
+  const { w, disk } = await upgraded(t, one({ led: true }))
+  await lose(w, notices(w)[0], 'admitted', true)
+  assert.equal(notices(w).length, 1)
+  assert.deepEqual(notices(await restarted(t, w, disk)), [])
+})
+
+for (const [label, more] of [['the same tasks wait', []], ['another task waits by then', [waiter(4, at(1))]]]) for (const read of [true, false]) {
+  test('SW-N18 the backup restored and upgraded again later, while core remembers the first notices (' + (read ? 'read' : 'unread') + '), and ' + label + ': everybody is told once again, and nothing stays in the store', async (t) => {
+    const waits = [waiter(2, at(1), { led: true }), waiter(3, at(1), { step: true })]
+    const { w: first, disk } = await upgraded(t, one({ led: true }, waits))
+    if (read) for (const turn of [() => first.taskTurn(at(1)), () => first.taskTurn(at(2)), () => first.projectTurn(P.own)]) await turn()
+    const told = notices(first)
+    assert.deepEqual([told.length, told.every((r) => (r.handed === 'admitted') === read)], [3, true], 'precondition')
+    first.stopRow()
+    await first.settle(2)
+    const restored = JSON.parse(disk.backup(disk.backups()[0])).global
+    disk.write({ ...restored, tasks: [...restored.tasks, ...more] })
+    const w = await start(t, disk, { member: remembering(told) })
+    await w.settle(12)
+    const ids = [at(1), ...[...waits, ...more].map(({ id }) => id)]
+    assert.deepEqual(ids.map((id) => notices(w, id).length), ids.map(() => 1), json(notices(w).map((r) => r.key)))
+    assert.ok(notices(w).every((r) => !told.some((old) => old.key === r.key)), 'under ids of their own')
+    assert.deepEqual(unsent(w.doc()), [])
+  })
+}
+
+for (const [label, whose, tasks] of [['the card', 1, []], ['a waiting task', 2, [waiter(2, at(1))]]]) for (const later of ['while the board runs on', 'at the next start']) {
+  test('SW-N16 an unsent notice about ' + label + ' that is moved while the board runs goes to the present Project, once, when core takes it ' + later, async (t) => {
+    const disk = storedBoard(t, boardOf(one({ led: whose !== 1 }, tasks)))
+    const gate = { away: true }
+    let w = await start(t, disk, { member: awayFrom(['enqueueForProject'], gate) })
+    assert.deepEqual([unsent(w.doc(), at(whose)).map((fact) => fact.projectId), notices(w, at(whose))], [[P.own], []], 'precondition: stored for Own, unsent')
+    accepted(await move(w, at(whose), P.own, P.child), 'move')
+    await w.settle(12)
+    gate.away = false
+    if (later === 'at the next start') w = await restarted(t, w, disk)
+    // The board tries again by itself after a delay of its own.
+    await until(() => notices(w, at(whose)).length > 0, 'it is sent', RETRY_MS)
+    assert.deepEqual((await readers(w, at(whose), false)).map(([who]) => who), [P.child])
+    assert.deepEqual([notices(w, at(whose)).map(laneOf), unsent(w.doc(), at(whose))], [[LANE.project(P.child)], []])
   })
 }
 
 for (const [label, whose, tasks] of [['the card', 1, []], ['a waiting task', 2, [waiter(2, at(1))]]]) {
   test('SW-N15 an unsent notice stored for the Project ' + label + ' has left by now is sent to its present Project, once, and leaves the store', async (t) => {
     const disk = storedBoard(t, boardOf(one({ led: whose !== 1 }, tasks)))
-    const away = async () => { throw Object.assign(new Error('fbtest queue away'), { code: 'wake-unavailable' }) }
-    const first = await start(t, disk, { member: (core) => ({ ...core, boardQueue: { ...core.boardQueue, enqueueForProject: away } }) })
+    const first = await start(t, disk, { member: awayFrom(['enqueueForProject']) })
     first.stopRow()
     await first.settle(2)
-    const unsent = (doc) => Object.values(doc.facts).filter((fact) => fact.noticeId.startsWith(NOTICE + at(whose)))
-    assert.deepEqual(unsent(disk.read()).map((fact) => fact.projectId), [P.own], 'precondition: stored for Own, unsent')
+    assert.deepEqual(unsent(disk.read(), at(whose)).map((fact) => fact.projectId), [P.own], 'precondition: stored for Own, unsent')
     // The board stopped after the move was written and before anything followed from it.
     const doc = disk.read()
     disk.write({ ...doc, tasks: doc.tasks.map((x) => (x.id === at(whose) ? { ...x, project_id: P.child } : x)) })
     const w = await start(t, disk)
     assert.deepEqual(notices(w, at(whose)).map(laneOf), [LANE.project(P.child)])
-    assert.deepEqual(unsent(w.doc()), [], 'nothing of it is left in the store')
+    assert.deepEqual(unsent(w.doc(), at(whose)), [], 'nothing of it is left in the store')
     assert.deepEqual((await readers(w, at(whose), false)).map(([who]) => who), [P.child])
     assert.deepEqual(notices(await restarted(t, w, disk), at(whose)), [])
   })
@@ -437,28 +471,29 @@ for (const refusedClose of [true, false]) {
     await until(() => w.doc().closing?.taskId === at(1), 'the close is in progress')
     await w.settle(12)
     for (const record of notices(w).filter((r) => r.handed === null)) await lose(w, record)
-    assert.equal(notices(w).length, 1, 'nothing is told while the close holds the card')
+    assert.deepEqual(holding(w), [], 'nothing is told while the close holds the card')
     gate.resolve()
     assert.equal((await closing).ok, !refusedClose)
     await w.settle(12)
-    assert.equal(notices(w).length, refusedClose ? 2 : 1, json([w.task(at(1)).status, notices(w).map((r) => [r.key, r.handed])]))
+    assert.equal((await readers(w, at(1), true)).length, refusedClose ? 1 : 0, json([w.task(at(1)).status, notices(w).map((r) => [r.key, r.handed])]))
+    assert.deepEqual(unsent(w.doc()), [])
   })
 }
 test('SW-N11 a notice lost while a Project deletion holds its task is told again only when the deletion failed', async (t) => {
   const { w } = await upgraded(t, one({ projectId: P.child, led: true }))
   const deletion = await heldDeletion(w, P.child)
   for (const record of notices(w).filter((r) => r.handed === null)) await lose(w, record)
-  assert.equal(notices(w).length, 1, 'nothing is told while it holds the card')
+  assert.deepEqual(holding(w), [], 'nothing is told while it holds the card')
   await deletion.fail()
   assert.equal(w.task(at(1)).status, S.watching, 'precondition: still open')
-  assert.deepEqual(notices(w).map((r) => r.handed === null), [false, true])
+  assert.equal((await readers(w, at(1), true)).length, 1)
 })
 
 /** What the managers of Own and Child and the card's own session read about task `id` over their next turns: [who, text]. */
 async function readers(w, id, led) {
   const read = []
   for (let i = 0; i < 2; i += 1) {
-    for (const project of [P.own, P.child]) read.push(...(await w.projectTurn(project)).map((r) => [project, r]))
+    for (const project of [P.own, P.child].filter((id) => w.doc().projects.some((p) => p.id === id))) read.push(...(await w.projectTurn(project)).map((r) => [project, r]))
     if (led) read.push(...(await w.taskTurn(at(1))).map((r) => ['task', r]))
   }
   return read.filter(([, r]) => r.key.startsWith(NOTICE + id)).map(([who, r]) => [who, r.text])
@@ -573,40 +608,90 @@ test('SW-C5 dropping a retired card releases nobody', async (t) => {
   assert.equal(w.task(at(1)).status, S.dropped)
   for (const n of [2, 3]) assert.deepEqual([w.task(at(n)).status, blockIn(w.task(at(n)))], [S.blocked, blockOn(n, at(1))])
 })
-for (const led of [true, false]) {
-  test('SW-C6 a reopened retired card ' + (led ? 'with' : 'without') + ' a session is still retired, and the owner\'s instruction is read once', async (t) => {
-    const WORDS = 'fbtest look at the page by hand'
-    const w = await world(t, { doc: boardOf({ tasks: [card(1, markerOf(1), { led, status: S.dropped, closedAt: 1 })] }) })
-    accepted(await reopen(w, 1, WORDS), 'reopen')
-    const { status, watch } = await viewOf(w, at(1))
-    assert.deepEqual([status, watch.statusChip, w.task(at(1)).watch], [S.watching, RETIRED, markerOf(1)])
-    const read = []
-    for (let i = 0; i < 3; i += 1) read.push(...await (led ? w.taskTurn(at(1)) : w.projectTurn(P.own)))
-    assert.equal(read.filter((r) => r.text.includes(WORDS)).length, 1, json(read.map((r) => r.text)))
+/**
+ * The owner reopens a retired card with words that follow the rules of every reopened watching card without an arm. So a
+ * case plays one story on both and compares what is read: `fates` says what becomes of the words of each reopen (the card
+ * is dropped before the next one), then `TURNS` quiet turns follow, then `end`, then three turns more.
+ */
+const TURNS = 6
+const WORDS = ['fbtest first words', 'fbtest second words', 'fbtest third words']
+const FATE = Object.freeze({
+  read: W1.outcome.completed,
+  /** The turn that took them is stopped, or ends in an error, before the session read them. */
+  stopped: W1.outcome.stopped, error: W1.outcome.interrupted,
+})
+async function reopenStory(t, watch, { led, fates, end = async () => {} }) {
+  const w = await world(t, { doc: boardOf({ hooks: [TIMER], tasks: [card(1, watch, { led, status: S.dropped, closedAt: 1 }), waiter(2, at(1)), waiter(3, at(1), { step: true })] }) })
+  // The Drop's own notice tells the manager of the drop; it is no reminder of the card.
+  const about = (r) => r.wake && r.payloadRef.outcome !== 'dropped' && json(r.payloadRef).includes(at(1))
+  const waiting = () => [...w.io.task, ...w.io.project].filter((r) => r.handed === null && about(r) && !w.io.held(r) && w.io.view().isCurrent(r))
+  const told = (r) => ({ lane: laneOf(r), wake: r.wake, words: WORDS.map((words, i) => (textOf(w, r).includes(words) ? i : -1)).filter((i) => i >= 0) })
+  const turn = async (outcome, more) => {
+    const got = await (led ? w.taskTurn(at(1), outcome, undefined, more) : w.projectTurn(P.own, outcome, more))
+    await w.settle(12)
+    return got.filter(about)
+  }
+  const story = []
+  const texts = []
+  const reads = async (label) => { const got = await turn(); texts.push(...got.map((r) => r.text)); story.push([label, got.map(told)]) }
+  for (const [i, fate] of fates.entries()) {
+    if (i > 0) { accepted(await drop(w, 1), 'drop'); await w.settle(12) }
+    accepted(await reopen(w, 1, WORDS[i]), 'reopen')
+    await w.settle(12)
+    story.push(['reopened', w.task(at(1)).status, waiting().map(told)])
+    if (FATE[fate] === FATE.read) { await reads(fate); continue }
+    for (const record of waiting()) await lose(w, record, 'dismissed', FATE[fate] === FATE.error)
+    await turn(FATE[fate], FATE[fate] === FATE.error ? { error: true, errorCode: 'QUOTA' } : {})
+    story.push([fate, waiting().map(told)])
+  }
+  for (let i = 0; i < TURNS; i += 1) await reads('turn ' + i)
+  const standing = { watch: w.task(at(1)).watch, waiters: [2, 3].map((n) => [w.task(at(n)).status, blockIn(w.task(at(n))).unlockedAt]) }
+  await end(w)
+  await w.settle(12)
+  for (let i = 0; i < 3; i += 1) await reads('after ' + i)
+  /** The reason each entry of the card gives. */
+  const whys = texts.flatMap((text) => text.match(/^\s*Why: .*$/gm) ?? [])
+  return { waiting, story, whys, standing }
+}
+const STORIES = Object.freeze([['read'], ['stopped'], ['error'], ['read', 'read'], ['stopped', 'read'], ['error', 'read'], ['read', 'stopped'], ['read', 'read', 'read'], ['stopped', 'error', 'read']])
+for (const led of [true, false]) for (const fates of STORIES) {
+  test('SW-C6 a retired card ' + (led ? 'with' : 'without') + ' a session, reopened with words that are ' + fates.join(', then ') + ': all that is read, and reminded of, is as for a card without an arm; it stays retired and releases nobody', async (t) => {
+    const plain = await reopenStory(t, undefined, { led, fates })
+    const { story, whys, standing } = await reopenStory(t, markerOf(1), { led, fates })
+    const lane = led ? LANE.task(at(1)) : LANE.project(P.own)
+    // The control itself follows the requirement: the words wait for the responsible session at once.
+    fates.forEach((_, i) => assert.ok(plain.story.filter(([label]) => label === 'reopened')[i][2].some((r) => json(r.lane) === json(lane) && r.wake && r.words.includes(i)), 'precondition: ' + json(plain.story)))
+    assert.deepEqual(story, plain.story)
+    assert.deepEqual(standing, { watch: markerOf(1), waiters: [[S.blocked, undefined], [S.blocked, undefined]] })
+    assert.equal(whys.length, plain.whys.length)
+    for (const why of whys) {
+      assert.match(why, /script watch[^.]*\bretired|retired script watch/i)
+      assert.doesNotMatch(why, /\bfired\b|no armed watch/i)
+    }
+  })
+}
+for (const [label, led, end] of [
+  ['its session arms it again', true, (w) => update(w, at(2), { status: S.dropped }).then(() => update(w, at(3), { status: S.dropped })).then(() => w.own(at(1), 'taskboard_watch_own', { taskId: at(1), hook: ownTimer })).then((out) => accepted(out, 're-arm'))],
+  ['its session\'s card is dropped', true, async (w) => accepted(await drop(w, 1), 'drop')],
+  ['it is dropped without a session', false, async (w) => accepted(await drop(w, 1), 'drop')],
+]) {
+  test('SW-C8 the reminders of a reopened retired card end once ' + label, async (t) => {
+    const { waiting, story } = await reopenStory(t, markerOf(1), { led, fates: ['read'], end })
+    assert.deepEqual(story.slice(-3).map(([, read]) => read), [[], [], []])
+    assert.deepEqual(waiting(), [])
   })
 }
 for (const led of [true, false]) {
-  const reopened = async (t) => {
-    const WORDS = 'fbtest check the page yourself'
-    const w = await world(t, { doc: boardOf({ tasks: [card(1, markerOf(1), { led, status: S.dropped, closedAt: 1 })] }) })
-    accepted(await reopen(w, 1, WORDS), 'reopen')
-    await w.settle(12)
-    return { w, words: () => [...w.io.task, ...w.io.project].filter((r) => json(r).includes(WORDS)) }
-  }
-  const who = led ? 'its session' : 'its Project'
-  test('SW-C8 the owner\'s words on reopening a retired card that ' + who + ' did not read are told again three times at most', async (t) => {
-    const { w, words } = await reopened(t)
-    await loseAll(w, words)
-  })
-  test('SW-C11 of the tellings of those words to ' + who + ' only the latest holds, the last one also after the limit', async (t) => {
-    const { w, words } = await reopened(t)
-    await onlyLatestHolds(w, words)
-  })
-  test('SW-C9 the owner\'s words lost once are read by ' + who + ' once', async (t) => {
-    const { w, words } = await reopened(t)
-    await lose(w, words()[0])
-    for (let i = 0; i < 3; i += 1) await (led ? w.taskTurn(at(1)) : w.projectTurn(P.own))
-    assert.deepEqual(words().map((r) => r.handed), ['dismissed', 'admitted'])
+  test('SW-C9 the words of a reopened retired card ' + (led ? 'with' : 'without') + ' a session end once it is converted to a scheduled Watch', async (t) => {
+    const h = await coordinatorHarness(t, { doc: boardOf({ tasks: [card(1, markerOf(1), { led, projectId: P.default, status: S.dropped, closedAt: 1 })] }) })
+    accepted(await h.reopen(at(1), WORDS[0]), 'reopen')
+    await h.tick()
+    const about = () => (led ? h.laneOf(at(1)).filter((r) => h.isCurrent(r)).length : h.wakesOf(at(1)).length)
+    assert.ok(about() > 0, 'precondition: the words were sent')
+    accepted(await h.convert({ id: at(1), watch: makeWatchInput() }), 'convert')
+    const before = led ? 0 : about()
+    for (let i = 0; i < 3; i += 1) await h.stop()
+    assert.deepEqual([about(), h.task(at(1)).watch.schema], [before, 2])
   })
 }
 for (const [label, arm] of [['an armed timer', armOf(TIMER)], ['a script watch that had fired', firedOf(H1, { hookId: undefined, dueAt: undefined })]]) {
