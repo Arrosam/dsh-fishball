@@ -102,6 +102,7 @@ Project = { id: 'p_default' | 'p_<uuid>', name, parent_project_id: string | null
             projectSessionId?: 'session-fishball-project-<digest>',   // reserved on creation, bound once; absent for legacy/Default
             projectSessionStatus?: 'starting' | 'active' | 'start-failed',
             firstTurn?: 'awaited' | 'failed' | 'retried',   // until the session completed a turn (DESIGN §42.11)
+            startTold?: number, goOn?: string,   // notices in a row; the newest "go on" fact
             startNotice?: { noticeId, again? },   // main was told that it needs a start (DESIGN §42.11)
             brief?: { goal, criteria, background, ownerWords: ContentBlock[], messageId, createdAt, attachments?: [] },
             projectHandoff?: { requestId, state: 'reserved'|'bound'|'queued'|'admitted'|'failed', lastError? } }
@@ -275,7 +276,7 @@ unknown session locks the status), `wake: {state, reason, nextAt?, lastAt?}` (`s
 `waiting-for-owner` while an attached session waits, the card's "Waiting for you"; `reason` is the
 state; `delivery: 'unconfirmed'` while a reserved wake was not accepted by core), `activity`.
 `projects` lists every Project in preorder (parent first, siblings in creation order), empty and
-completed ones included: `{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree}`, where
+completed ones included: `{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, startError?, archived, running, direct, subtree}` (`startError`: why a `start-failed` Project's start or first turn failed, a code), where
 `direct` and `subtree` count tasks by each of the seven statuses, the five work statuses and `watching` (subtree: the Project and all its
 descendants). `archived` and `running` are live read state (DSH `archivedSessionIds` / the live Project Agent), never stored on the Project. `unassigned` lists the managed sessions the connected targets list now that are
 attached to no task (shown, never turned into tasks). `unfinished` counts tasks not `done`/`dropped`.
