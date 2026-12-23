@@ -17,7 +17,8 @@
  * reply and a hidden waiting question left of its unchanged spinner and count, a rail icon without an own light shows its
  * descendants' highest, and both name the child Projects concerned. The slot stays the session's own.
  *
- * The code review's changes (2026-12-23): the name and tooltip also say the time the row shows (SSL-TIME-*).
+ * The code review's changes (2026-12-23): the name and tooltip also say the time the row shows (SSL-TIME-*),
+ * with every Project name isolated and child names quoted (SSL-BIDI-*; support/tree-page.mjs rowLabel builds them all).
  *
  * Techniques:
  * - decision tables: a rail icon's own facts x its descendants' (against staging's roll-up too); who counts as a child;
@@ -35,7 +36,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
-import { FACTS, FACT_WORDS, LIGHT, STATUS, TREE, ago, defaultProject, forest, node, openTree, pid, rowLabel, sameColour, sid, treePage } from './support/tree-page.mjs'
+import { FACTS, FACT_WORDS, LIGHT, childSentence, STATUS, TREE, ago, defaultProject, forest, node, openTree, pid, rowLabel, sameColour, sid, treePage } from './support/tree-page.mjs'
 
 after(stopFrameEnvironment)
 
@@ -652,7 +653,7 @@ for (const lang of LANGS) {
     await feeder(p, VIA.card).set(facts)
     const parents = counts.flatMap((n) => ['f' + n, 'w' + n])
     await assertRows(p, Object.fromEntries(parents.map((k) => [k, []])), 'folded', { lang, kids: Object.fromEntries(parents.map((k) => [k, Object.fromEntries(kidKeys(k[0], Number(k.slice(1))).map((kid) => [kid, facts[kid]]))])) })
-    const words = { en: ['Child Projects Project f3_1, Project f3_2, Project f3_3: Reply failed', 'Child Projects Project f4_1, Project f4_2, Project f4_3 and 1 more: Reply failed'], zh: ['子项目「Project f3_1」、「Project f3_2」、「Project f3_3」：回复失败', '子项目「Project f4_1」、「Project f4_2」、「Project f4_3」等 4 个：回复失败'] }[lang]
+    const words = { en: ['Child Projects “\u2068Project f3_1\u2069”, “\u2068Project f3_2\u2069”, “\u2068Project f3_3\u2069”: Reply failed', 'Child Projects “\u2068Project f4_1\u2069”, “\u2068Project f4_2\u2069”, “\u2068Project f4_3\u2069” and 1 more: Reply failed'], zh: ['子项目「\u2068Project f3_1\u2069」、「\u2068Project f3_2\u2069」、「\u2068Project f3_3\u2069」：回复失败', '子项目「\u2068Project f4_1\u2069」、「\u2068Project f4_2\u2069」、「\u2068Project f4_3\u2069」等 4 个：回复失败'] }[lang]
     const rows = await visible(p)
     assert.deepEqual(['f3', 'f4'].map((k) => childSentences(rows[pid(k)])), words.map((w) => [w]), 'the requirement\u2019s own words at three and four')
     await noErrors(p)
@@ -782,7 +783,7 @@ for (const [label, collapsed] of [['folded', false], ['rail', true]]) {
     if (collapsed) await p.toggleSidebar()
     const rows = await visible(p)
     const seen = WHO_ROWS.map(([k]) => { const r = rows[pid(k)]; return [k, collapsed ? r.badge : r.heldLights.map((l) => l.light).join() || null, childSentences(r)] })
-    assert.deepEqual(seen, WHO_ROWS.map((row) => [row[0], row[2] ? S.error : null, row[2] ? ['Child Project ' + childName(culprit(row)) + ': Reply failed'] : []]))
+    assert.deepEqual(seen, WHO_ROWS.map((row) => [row[0], row[2] ? S.error : null, row[2] ? [childSentence.en([childName(culprit(row))], FACT_WORDS.en.failed)] : []]))
     await noErrors(p)
   })
 }
@@ -1214,7 +1215,7 @@ for (const lang of LANGS) {
       const rows = await visible(p)
       assert.equal(rows[pid('gone')].state, 'unavailable', 'precondition: gone could not be opened')
       const expected = {
-        path: rowLabel('Root/Branch/Leaf', { facts: ['failed', 'unread'] }, lang), nopath: 'No path', nullpath: 'Null path',
+        path: rowLabel('Root/Branch/Leaf', { facts: ['failed', 'unread'] }, lang), nopath: rowLabel('No path'), nullpath: rowLabel('Null path'),
         start: rowLabel('Project start', { state: words.starting }, lang), fail: rowLabel('Project fail', { state: words.failed }, lang),
         gone: rowLabel('Project gone', { state: unavailable, facts: ['unread'] }, lang),
       }
@@ -1222,6 +1223,33 @@ for (const lang of LANGS) {
       await noErrors(p)
     })
   }
+}
+
+/** Project names that could turn the text around them, and what of each stays inside its isolate. */
+const BIDI = Object.freeze([
+  ['rtl', '\u05e4\u05e8\u05d5\u05d9\u05e7\u05d8 1', '\u05e4\u05e8\u05d5\u05d9\u05e7\u05d8 1'], ['override', 'a\u202egnp.exe', 'a\u202egnp.exe'], ['marks', '\u200fb\u202a\u202c\u200e', '\u200fb\u202a\u202c\u200e'],
+  ['pop', 'c\u2069 \u00b7 Unread', 'c \u00b7 Unread'], ['isolates', '\u2066d\u2067e\u2068f\u2069g', 'defg'],
+])
+const wrap = (text) => '\u2068' + text + '\u2069'
+for (const [lang, collapsed] of [['en', false], ['zh', false], ['en', true]]) {
+  caseTest('SSL-BIDI-DT-01', lang + (collapsed ? ' rail' : ' wide'), '(' + lang + (collapsed ? ', rail' : '') + ') right-to-left, override and isolate characters in names: each name of the row\u2019s own path and each child\u2019s stands alone between U+2068 and U+2069 (a child\u2019s inside its quotes), rid of its own U+2066 to U+2069 and of nothing else; the visible name is the record\u2019s, untouched; main\u2019s label is not isolated', async (c) => {
+    const ps = forest([...BIDI.map(([k, name]) => node(k, { name }, [node(k + 'k', { name: 'kid ' + name })])), node('plain', { name: 'Alpha' }, [node('plaink', { name: 'Beta' }, [node('plainkk', { name: 'Gamma' })])])])
+    const p = await page(c, ps, { lang, collapsed })
+    if (!p) return
+    await feeder(p).set({ [MAIN]: ['unread'], ...Object.fromEntries(BIDI.map(([k]) => [k + 'k', ['failed']])), plaink: ['failed'], plainkk: ['failed'] })
+    const says = { en: { one: (a) => ' \u00b7 Child Project \u201c' + a + '\u201d: Reply failed', two: (a, b) => ' \u00b7 Child Projects \u201c' + a + '\u201d, \u201c' + b + '\u201d: Reply failed', main: 'Main session \u00b7 Unread' }, zh: { one: (a) => ' \u00b7 \u5b50\u9879\u76ee\u300c' + a + '\u300d\uff1a\u56de\u590d\u5931\u8d25', two: (a, b) => ' \u00b7 \u5b50\u9879\u76ee\u300c' + a + '\u300d\u3001\u300c' + b + '\u300d\uff1a\u56de\u590d\u5931\u8d25', main: '\u4e3b\u4f1a\u8bdd \u00b7 \u672a\u8bfb' } }[lang]
+    let rows = await visible(p)
+    const labels = (keys) => keys.map((k) => [k, rows[rowKey(k)].label, rows[rowKey(k)].tip])
+    const twice = (pairs) => pairs.map(([k, text]) => [k, text, text])
+    assert.deepEqual(labels([MAIN, ...BIDI.map(([k]) => k), 'plain']), twice([[MAIN, says.main], ...BIDI.map(([k, , kept]) => [k, wrap(kept) + says.one(wrap('kid ' + kept))]), ['plain', wrap('Alpha') + says.two(wrap('Beta'), wrap('Gamma'))]]))
+    if (collapsed) return
+    for (const k of [...BIDI.map(([key]) => key), 'plain', 'plaink']) await unfold(p, k)
+    rows = await visible(p)
+    const failed = ' \u00b7 ' + FACT_WORDS[lang].failed
+    assert.deepEqual(labels([...BIDI.map(([k]) => k + 'k'), 'plainkk']), twice([...BIDI.map(([k, , kept]) => [k + 'k', wrap(kept) + '/' + wrap('kid ' + kept) + failed]), ['plainkk', [wrap('Alpha'), wrap('Beta'), wrap('Gamma')].join('/') + failed]]), 'each name of the path')
+    assert.deepEqual(BIDI.flatMap(([k]) => [rows[pid(k)].name, rows[pid(k + 'k')].name]), BIDI.flatMap(([, name]) => [name, 'kid ' + name]), 'the visible names')
+    await noErrors(p)
+  })
 }
 
 caseTest('SSL-TIP-DT-01', 'delays', 'DSH\u2019s Tooltip of every row of the wide list (main, a Project, one inside another, a grouping row, a starting and a failed one) waits 500 ms for the pointer and for keyboard focus; a rail icon\u2019s has no delay, also after the list was wide, and the list\u2019s has it again after the rail', async (c) => {

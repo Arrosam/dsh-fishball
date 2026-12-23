@@ -100,12 +100,20 @@ export const FACT_WORDS = Object.freeze({
   en: Object.freeze({ running: 'Replying', failed: 'Reply failed', answer: 'Needs an answer', unread: 'Unread' }),
   zh: Object.freeze({ running: '回复中', failed: '回复失败', answer: '待答复', unread: '未读' }),
 })
+/**
+ * A Project's name in an accessible name or tooltip: between FIRST STRONG ISOLATE and POP DIRECTIONAL ISOLATE, so its
+ * direction never turns the words around it; the isolate characters it holds itself are dropped, all others stay.
+ */
+const ISOLATE = Object.freeze({ first: '\u2068', pop: '\u2069', all: /[\u2066-\u2069]/g })
+const isolated = (name) => ISOLATE.first + name.replace(ISOLATE.all, '') + ISOLATE.pop
+/** The path of a row's own Project, each name isolated; main's label is Fishball's own word. */
+const isolatedPath = (path, lang) => (path === TREE.copy[lang].main ? path : path.split('/').map(isolated).join('/'))
 /** The sentence naming the child Projects in one state, by how many there are: up to `listed` names, then how many more. */
 const CHILD_NAMES = Object.freeze({ listed: 3 })
-const CHILD_SENTENCE = Object.freeze({
-  en: (names, word) => (names.length === 1 ? 'Child Project ' + names[0]
-    : 'Child Projects ' + names.slice(0, CHILD_NAMES.listed).join(', ') + (names.length > CHILD_NAMES.listed ? ' and ' + (names.length - CHILD_NAMES.listed) + ' more' : '')) + ': ' + word,
-  zh: (names, word) => '子项目' + names.slice(0, CHILD_NAMES.listed).map((name) => '「' + name + '」').join('、') + (names.length > CHILD_NAMES.listed ? '等 ' + names.length + ' 个' : '') + '：' + word,
+export const childSentence = Object.freeze({
+  en: (names, word) => (names.length === 1 ? 'Child Project “' + isolated(names[0]) + '”'
+    : 'Child Projects ' + names.slice(0, CHILD_NAMES.listed).map((name) => '“' + isolated(name) + '”').join(', ') + (names.length > CHILD_NAMES.listed ? ' and ' + (names.length - CHILD_NAMES.listed) + ' more' : '')) + ': ' + word,
+  zh: (names, word) => '子项目' + names.slice(0, CHILD_NAMES.listed).map((name) => '「' + isolated(name) + '」').join('、') + (names.length > CHILD_NAMES.listed ? '等 ' + names.length + ' 个' : '') + '：' + word,
 })
 /** The sentences a folded parent's name already had for its hidden sessions. */
 const HELD_WORDS = Object.freeze({
@@ -113,14 +121,14 @@ const HELD_WORDS = Object.freeze({
   zh: Object.freeze({ count: (n) => '折叠的子项目中 ' + n + ' 个待查看', running: '折叠的子项目中有进行中的会话' }),
 })
 /**
- * A row's accessible name (and its tooltip): the full path, the state word or else the time the row shows (`time`, null
+ * A row's accessible name (and its tooltip): the full path (each name isolated), the state word or else the time the row shows (`time`, null
  * for none; the code review, 2026-12-23), every true fact of its own session
  * in priority order, then one sentence per state it repeats for child Projects (`kids` {fact: [names]}, status lights
  * R16), then a folded parent's hidden-session sentences, joined by ' · '.
  */
 export const rowLabel = (path, { state, time, facts = [], kids = {}, held = {} } = {}, lang = 'en') => [
-  path, state ?? time, ...FACTS.filter((f) => facts.includes(f)).map((f) => FACT_WORDS[lang][f]),
-  ...FACTS.filter((f) => kids[f]?.length).map((f) => CHILD_SENTENCE[lang](kids[f], FACT_WORDS[lang][f])),
+  isolatedPath(path, lang), state ?? time, ...FACTS.filter((f) => facts.includes(f)).map((f) => FACT_WORDS[lang][f]),
+  ...FACTS.filter((f) => kids[f]?.length).map((f) => childSentence[lang](kids[f], FACT_WORDS[lang][f])),
   held.count ? HELD_WORDS[lang].count(held.count) : null, held.running ? HELD_WORDS[lang].running : null,
 ].filter(Boolean).join(' · ')
 

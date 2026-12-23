@@ -246,6 +246,13 @@ window.__ModuleLoader__.load({
       unavailable: 'unavailable',
       /** A row's accessible name and tooltip (labelOf): its full path, then its state word and lights. */
       nameJoin: ' · ',
+      /** The separator of a Project's path (taskboard PROJECT.separator), never part of a name. */
+      pathJoin: '/',
+      /**
+       * Unicode's first-strong isolate around each Project name in that text, so a name with its own direction
+       * marks (U+202E) turns nothing outside it; isolates inside a name could end ours early, so they are dropped.
+       */
+      isolate: Object.freeze({ open: '\u2068', close: '\u2069', inner: /[\u2066-\u2069]/g }),
       /** Calendar days back that still show a weekday; older times show a date (the design's 周四). */
       weekdayDays: 6,
       /** The Intl date formats of a row's time (activityLabel). */
@@ -758,7 +765,7 @@ window.__ModuleLoader__.load({
         // The lights' names (TREE.light), in a row's tooltip and accessible name.
         lights: { running: 'Replying', failed: 'Reply failed', waiting: 'Needs an answer', unread: 'Unread' },
         // A light of hidden child Projects: the first names, how many more, and the light's name.
-        children: (names, more, light) => `${names.length + more > 1 ? 'Child Projects' : 'Child Project'} ${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${light}`,
+        children: (names, more, light) => `${names.length + more > 1 ? 'Child Projects' : 'Child Project'} ${names.map(name => `“${name}”`).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${light}`,
         // A row's state word; the main row's long status stays its live region's text (navStatus).
         state: { starting: 'Starting', 'start-failed': 'Start failed', unavailable: 'Unavailable', failed: 'Unavailable', pending: 'Preparing' },
         starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
@@ -3708,8 +3715,10 @@ window.__ModuleLoader__.load({
               hidden.asks > 0 ? h('span', { className: css.heldCount, [hook.heldCount]: '', [hook.dotState]: hidden.tone }, String(hidden.asks)) : null) : null,
             time)
         }
-        /** A Project's full path, else its name. */
-        const pathOf = record => (filled(record.project_path) ? record.project_path : nameOf(record))
+        /** A Project name inside a longer text (SIDEBAR.isolate). */
+        const isolated = name => SIDEBAR.isolate.open + name.replace(SIDEBAR.isolate.inner, '') + SIDEBAR.isolate.close
+        /** A Project's full path, else its name, each name isolated. */
+        const pathOf = record => (filled(record.project_path) ? record.project_path : nameOf(record)).split(SIDEBAR.pathJoin).map(isolated).join(SIDEBAR.pathJoin)
         /**
          * A row's accessible name and tooltip: its full path, its state word or else the time it shows (`time`,
          * also where a narrow list hides it), every true fact of its own session
@@ -3717,7 +3726,7 @@ window.__ModuleLoader__.load({
          * (`below`: childLights), and a folded row's count and spinner (`hidden`).
          */
         const labelOf = (text, path, { state, time, facts = NO_FACTS, below = [], hidden = null } = {}) => [path, text.state[state] ?? time, ...facts.lights.map(light => text.lights[light]),
-          ...below.map(({ light, names }) => text.children(names.slice(0, TREE.light.namesMax), Math.max(0, names.length - TREE.light.namesMax), text.lights[light])),
+          ...below.map(({ light, names }) => text.children(names.slice(0, TREE.light.namesMax).map(isolated), Math.max(0, names.length - TREE.light.namesMax), text.lights[light])),
           hidden?.asks > 0 ? text.inside(hidden.asks) : null, hidden?.running > 0 ? text.insideRunning : null].filter(Boolean).join(SIDEBAR.nameJoin)
         /** A session's light (TREE.light) by its signal: DSH's loader while running, else its own shape. */
         function Light({ signal }) {
