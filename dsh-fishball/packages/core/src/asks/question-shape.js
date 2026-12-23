@@ -1,26 +1,21 @@
 /** The native ask-user vocabulary, with Fishball's own non-blocking lifecycle. */
 import path from 'node:path'
 import { SESSION_ROLE } from '../manager/roles.js'
-import { QUESTION_CARD, QUESTION_IMAGE } from './constants.js'
+import { APPROVAL_CARD, QUESTION_CARD, QUESTION_IMAGE } from './constants.js'
 
 const string = { type: 'string' }
 const arrayOf = (items, bounds = {}) => ({ type: 'array', items, ...bounds })
-const objectOf = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false })
-/**
- * `approve`: marks the option that approves a permission request (the user, 2026-11-30: a high-risk
- * allow needs the user's answer). Language-free, so core can tell it apart whatever the label says
- * (src/asks/high-risk.js). At most one per question, and only on a single-choice question.
- */
+const objectOf = (properties, required) => ({ type: 'object', properties, ...(required && { required }), additionalProperties: false })
 const flag = { type: 'boolean' }
 const needsNote = { ...flag, description: QUESTION_CARD.needsNoteDescription }
-const option = objectOf({ label: string, description: string, [QUESTION_CARD.approveFlag]: flag, [QUESTION_CARD.needsNoteFlag]: needsNote }, ['label'])
-/** The request an approve option authorises (QUESTION_CARD.requestField), or the one a question is about (aboutField): the same shape. */
+const option = objectOf({ label: string, description: string, [QUESTION_CARD.needsNoteFlag]: needsNote }, ['label'])
+/** The request a question is about (QUESTION_CARD.aboutField). */
 const request = objectOf({ [QUESTION_CARD.requestFields.sessionId]: string, [QUESTION_CARD.requestFields.requestId]: string }, Object.values(QUESTION_CARD.requestFields))
 const question = objectOf({
   id: string, header: string, question: string, [QUESTION_CARD.invalid.detailField]: string, options: arrayOf(option), multi_select: flag,
   [QUESTION_CARD.choiceRequiredFlag]: flag,
-  [QUESTION_CARD.requestField]: request, [QUESTION_CARD.aboutField]: request,
-  [QUESTION_CARD.notice.flag]: { type: 'boolean', description: 'true for information that needs no reply: give no options (never invent acknowledgement options); the card shows only Skip. No options, multi_select or request.' },
+  [QUESTION_CARD.aboutField]: request,
+  [QUESTION_CARD.notice.flag]: { type: 'boolean', description: 'true for information that needs no reply: give no options (never invent acknowledgement options); the card shows only Skip. No options or multi_select.' },
 }, ['id', 'question'])
 const image = objectOf({ path: string, caption: string }, ['path'])
 
@@ -28,7 +23,9 @@ export const QUESTION_PARAMETERS = objectOf({
   [QUESTION_CARD.invalid.contextField]: string,
   [QUESTION_IMAGE.field]: arrayOf(image, { maxItems: QUESTION_CARD.limits.maxImages }),
   questions: arrayOf(question, { minItems: 1 }),
-}, ['questions'])
+  // Either this alone or questions: checked when the call runs, since DSH's schema subset has no way to say so.
+  [APPROVAL_CARD.field]: objectOf({ [APPROVAL_CARD.requestRef]: string, [APPROVAL_CARD.reason]: string }, [APPROVAL_CARD.requestRef, APPROVAL_CARD.reason]),
+})
 export const WITHDRAW_PARAMETERS = objectOf({ cardId: string, questionIds: arrayOf(string) }, ['cardId'])
 
 const isString = (value) => typeof value === 'string'
@@ -102,6 +99,32 @@ function composerLabelProblems(path, options) {
     .map(([index, first]) => at(`${path}[${index}].label`, RULE.composerLabel(first)))]
 }
 
+/** `reason` as an approval card shows it: one plain line within the bound before and after white space is folded, or undefined. */
+function approvalReason(reason) {
+  const fits = (text) => text !== '' && characters(text) <= APPROVAL_CARD.reasonChars
+  if (!isString(reason) || !fits(reason) || !reason.isWellFormed() || APPROVAL_CARD.reasonRefused.test(reason)) return undefined
+  const line = reason.normalize('NFC').trim().replace(/\s+/g, ' ')
+  return fits(line) ? line : undefined
+}
+/**
+ * ask_user's approval form as `{requestRef, reason}`, or undefined. Exactly those two fields and nothing beside them
+ * (`also`: an argument of the tool itself): a field the system would ignore could make the caller believe the owner agreed
+ * to it.
+ */
+export function approvalAskOf(input, also = []) {
+  const { [APPROVAL_CARD.field]: ask, ...rest } = input
+  const fields = [APPROVAL_CARD.requestRef, APPROVAL_CARD.reason]
+  if (!Object.keys(rest).every((key) => also.includes(key)) || !isRecord(ask) || !Object.keys(ask).every((key) => fields.includes(key))) return undefined
+  const reason = approvalReason(ask[APPROVAL_CARD.reason])
+  return reason === undefined || !nonBlank(ask[APPROVAL_CARD.requestRef]) ? undefined : { requestRef: ask[APPROVAL_CARD.requestRef], reason }
+}
+/** The one question of an approval card: its text and options are the system's alone. */
+export const approvalQuestionOf = ({ toolName, sessionId, requestId }) => approvalRead({
+  id: APPROVAL_CARD.questionId, question: APPROVAL_CARD.question(toolName),
+  options: [{ label: APPROVAL_CARD.allow, [QUESTION_CARD.approveFlag]: true }, { label: APPROVAL_CARD.reject }],
+  [QUESTION_CARD.requestField]: { sessionId, requestId },
+})
+
 /** Whether `value` is a well-formed `{sessionId, requestId}`. */
 const isRequest = (value) => isRecord(value) && Object.values(QUESTION_CARD.requestFields).every((field) => nonBlank(value[field]))
 /** A well-formed `{sessionId, requestId}` with only its own fields. */
@@ -131,11 +154,15 @@ const CHOICE = QUESTION_CARD.choiceRequiredFlag
 const NEEDS_NOTE = QUESTION_CARD.needsNoteFlag
 const approves = ({ options }) => Array.isArray(options) && options.some((item) => isRecord(item) && item[QUESTION_CARD.approveFlag] === true)
 /**
- * An approval question requires a choice (the owner, 2026-12-15): typed text alone never approves, so the card
- * holds text without an option back instead of sending a reply the user may take for a yes. Checked on what is
- * offered (offerProblems), never on a stored record: an approval card an earlier build filed must still load.
+ * No question a session or a plugin writes can approve a request (the owner, 2026-12-23): only the system's approval card
+ * does (approvalQuestionOf). Checked on what is offered, never on a stored record: an earlier build's card must still load.
  */
-const approveChoiceProblems = (path, item) => (approves(item) && item[CHOICE] !== true ? [at(`${path}.${CHOICE}`, RULE.approveChoice)] : [])
+const approvalOnlyProblems = (path, item) => [
+  ...(approves(item) ? [at(`${path}.options`, RULE.approvalOnly)] : []),
+  ...(item[QUESTION_CARD.requestField] === undefined ? [] : [at(`${path}.${QUESTION_CARD.requestField}`, RULE.approvalOnly)]),
+]
+/** Whether `question` of a stored card is an approval an earlier build's session wrote: it approves nothing any more. */
+export const isOutdatedApproval = (record, question) => record[APPROVAL_CARD.field] === undefined && approves(question)
 /**
  * An approval question as this build reads it. It requires a choice even when an earlier build filed it without the
  * flag (the rule above is checked only on offer, so such a record still loads; upgrade defect 1). And every option but
@@ -207,13 +234,13 @@ export function questionProblems(questions, path = QUESTION_CARD.invalid.field) 
 
 /**
  * Every problem of questions about to be offered to the user (an ask_user call, a provider's projected
- * card): questionProblems, then an approval that does not require a choice (approveChoiceProblems) and the labels
+ * card): questionProblems, then anything only an approval card may hold (approvalOnlyProblems) and the labels
  * the composer could not tell apart (composerLabelProblems).
  */
 export function offerProblems(questions, path = QUESTION_CARD.invalid.field) {
   const composer = Array.isArray(questions)
     ? questions.flatMap((item, index) => (isRecord(item)
-      ? [...approveChoiceProblems(`${path}[${index}]`, item), ...composerLabelProblems(`${path}[${index}].options`, item.options)] : []))
+      ? [...approvalOnlyProblems(`${path}[${index}]`, item), ...composerLabelProblems(`${path}[${index}].options`, item.options)] : []))
     : []
   return [...questionProblems(questions, path), ...composer]
 }
@@ -375,13 +402,18 @@ const storedImages = (images) => Array.isArray(images) && images.every((item) =>
 const validIssuer = ({ taskId, projectId, source }) => optional(projectId, nonBlank)
   && (taskId === undefined || (nonBlank(taskId) && source === undefined))
 
+/** A stored approval card's binding (approval-requests.js), whole or as a settled stub keeps it. */
+const isApproval = (value) => isRecord(value) && ['targetId', 'endpointEpoch', 'sessionId', 'requestId'].every((field) => nonBlank(value[field]))
+  && optional(value.offerId, nonBlank) && optional(value.bindingId, nonBlank)
+
 export const questionSchema = Object.freeze({
   parse(stored) {
     const value = storedQuestions(stored)
     // Answers already admitted (queued, given back) are checked against the questions as they were filed: a rule this
     // build reads into a stored question (storedQuestions) must not turn an answer taken earlier into a malformed record.
     const filed = isRecord(stored) ? stored.questions : undefined
-    if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId) || !validIssuer(value)) throw new TypeError(QUESTION_CARD.malformed)
+    if (!isRecord(value) || !nonBlank(value.cardId) || !nonBlank(value.sessionId) || !validIssuer(value)
+      || !optional(value[APPROVAL_CARD.field], isApproval)) throw new TypeError(QUESTION_CARD.malformed)
     // A settled stub keeps only the id lists ask_user_withdraw reports from (absent on older stubs).
     if (value.settled === true && value.reply === undefined && value.outbox === undefined) {
       if (![value.answeredIds, value.skippedIds, value.withdrawnIds, value.approvedIds, value.usedApprovalIds].every(idList)

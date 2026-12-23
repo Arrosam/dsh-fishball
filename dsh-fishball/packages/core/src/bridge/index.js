@@ -61,7 +61,7 @@ import { isEventType } from '../link/schema.js'
 import { CODE, FACADE, LOG, MAIN_SCOPE, MARKER, MISUSE, PROJECT, TASK, TEXT, TOOL_OUTPUT, TOOL_TEXT, WORK } from './constants.js'
 import { imageContent } from './image.js'
 import { offerOf } from './names.js'
-import { withProperties, withRequired } from '../tool-schema.js'
+import { withProperties, withRequired, withoutProperty } from '../tool-schema.js'
 import { QUESTION_CARD } from '../asks/constants.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 
@@ -88,6 +88,16 @@ const render = (_args, value) => textBlock(JSON.stringify(value, null, TOOL_OUTP
 
 /** An image tool's text rendering: its result without the image's chunks (image.js shows the image). */
 const renderWithoutChunks = (args, value) => render(args, value?.ok === true ? { ...value, [FACADE.imageChunksField]: undefined } : value)
+
+/**
+ * An event as the model reads it: a permission's `assessment` without its `fields`, which are the call's `arguments` once
+ * more, cut up for the owner's card.
+ */
+function shownEvent(event) {
+  if (event?.payload?.assessment === undefined) return event
+  const { fields: _shown, ...assessment } = event.payload.assessment ?? {}
+  return { ...event, payload: { ...event.payload, assessment } }
+}
 
 /** What a failure contributes to the log: its code or name, never its message (R-SEC-02). */
 const codeOf = (error) => String(error?.code ?? error?.name ?? typeof error)
@@ -130,8 +140,8 @@ function raced(promise, signal) {
   })
 }
 
-/** `schema` with a guard's own optional argument added (the connector never sees it: the guard strips it). */
-const withArgument = (schema, guard) => withProperties(schema, { [guard.argument]: guard.schema })
+/** `schema` with a guard's own optional argument added (the connector never sees it: the guard strips it), and without the one only it fills in. */
+const withArgument = (schema, guard) => withProperties(withoutProperty(schema, guard.omit), { [guard.argument]: guard.schema })
 
 /**
  * `schema` with the task start's own arguments added (`TASK.schema`): `taskId` joins the listed `required` names,
@@ -253,7 +263,7 @@ export function presentEvent(event, answerable = true) {
   const type = isEventType(event?.type) ? event.type : TEXT.unknownType
   const source = event?.source
   const header = typeof source?.targetId === 'string' ? [TEXT.eventHeader(type), (answerable ? TEXT.eventSource : TEXT.eventOrigin)(source.targetId)] : [TEXT.eventHeader(type)]
-  return textBlock([...header, TEXT.untrustedOpen(marker), TEXT.eventFields + JSON.stringify(event), TEXT.untrustedClose(marker)].join(TEXT.lineEnd))
+  return textBlock([...header, TEXT.untrustedOpen(marker), TEXT.eventFields + JSON.stringify(shownEvent(event)), TEXT.untrustedClose(marker)].join(TEXT.lineEnd))
 }
 
 /**
@@ -273,7 +283,7 @@ export function presentEvent(event, answerable = true) {
  *   looked up per call (it may load later); without one an image is shown as unavailable
  * @param {{info: Function, warn: Function}} [options.logger] the background log
  * @param {object} [options.naming] the target epoch's naming (see the header); default none
- * @param {{tools: readonly string[], argument: string, schema: object, guard(name: string, args: object, send: Function): Promise<object>}} [options.guard]
+ * @param {{tools: readonly string[], argument: string, schema: object, omit?: string, guard(name: string, args: object, send: Function): Promise<object>}} [options.guard]
  *   one core policy wrapped around some tools' calls (asks/high-risk.js): it may refuse before
  *   sending, or send changed arguments; its own argument is added to those tools' schemas. It is
  *   applied inside `call`, so the model's calls and a plugin's scoped client (`bridge`) both pass it

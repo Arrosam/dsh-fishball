@@ -51,6 +51,7 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
 import { ASK_FRAME, QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
+import { createApprovalRequests } from '../asks/approval-requests.js'
 import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
 import { isRecord, nonBlank } from '../asks/question-shape.js'
 import { createAnswerCopies } from '../asks/answer-copies.js'
@@ -900,9 +901,9 @@ export async function apply(ctx, config) {
    * request must be the one this call names and still the latest pending offer routed to that task under the
    * admitted binding. Main and plugin scoped clients may decide only a request no active task owns on this
    * target epoch; a task-owned worker's request belongs to that task alone. The high-risk card proof is a
-   * separate threshold inside the gate, never the permission to answer.
+   * separate threshold inside the gate, never the permission to answer. Synchronous: a listed approval card asks it too.
    */
-  async function authorizeApproval(request, caller) {
+  function authorizeApproval(request, caller) {
     const C = HIGH_RISK.caller
     const task = caller?.[C.task]
     if (task !== undefined) {
@@ -937,6 +938,11 @@ export async function apply(ctx, config) {
     const routed = { targetId, endpointEpoch, sessionId: request?.[QUESTION_CARD.requestFields.sessionId], requestId: request?.[QUESTION_CARD.requestFields.requestId] }
     return events.answers.heldByMain(routed) ? ANSWER_CALL.allowed : ANSWER_CALL.forbidden
   }
+  // The live requests behind approval cards and the gate (asks/approval-requests.js); `events` and `targets` are bound below.
+  const approvals = createApprovalRequests({
+    answers: { offersNamed: (offerId) => events.answers.offersNamed(offerId), standing: (request) => events.answers.standing(request) },
+    authorize: authorizeApproval, targets: () => targets?.service.list()?.targets ?? [], callTool: ports.callTool,
+  })
   // Each session manages only the schedules it created (F06): main's copies and each task's (behind the guard
   // above) mount through the role setups below. DSH's scheduler is read on use.
   const ownSchedules = createOwnSchedules({
@@ -956,7 +962,8 @@ export async function apply(ctx, config) {
       enabled: () => setting('highRiskNeedsUser') ?? HIGH_RISK.default,
       useApproval: (ref, request, give, caller) => questions.useApproval(ref, request, give, caller),
       authorize: authorizeApproval,
-      ownerOnly: (request, caller) => events.answers.needsOwner({ ...request, targetId: caller?.[HIGH_RISK.caller.targetId], endpointEpoch: caller?.[HIGH_RISK.caller.endpointEpoch] }),
+      inspect: (request, caller) => approvals.inspect(request, caller),
+      declined: (request, caller) => questions.declined(request, caller),
     }),
     // The required task start on every target's start tools (bridge/index.js `startTask`). `port` reads the holder
     // on each start because the task board registers and withdraws at any time; while none is held it answers
@@ -1003,7 +1010,7 @@ export async function apply(ctx, config) {
     // An answer's attachments are admitted for the Agent it goes to: the manager's (resumed on demand), a task's
     // own Agent (S05), or a Project's own Agent (resolved under its committed binding when cold).
     resolveAgent: (id) => session.resolveAgent(id, () => activateAnswerAgent(id)),
-    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate,
+    logger, waiting: () => waiting, managerSessionId: session.sessionId, copies: answerCopies, commitGate, approvals,
     // Core's private directory under the profile home: it survives a restart.
     imageDirectory: path.join(ctx.get(QUESTION_IMAGE.profileService).home, ...QUESTION_IMAGE.directory),
     // The composer's images and files an answer carries (DSH's attachment and upload services, read on use).
@@ -1049,11 +1056,13 @@ export async function apply(ctx, config) {
   }
   /** The unhanded main item of one connector record, once an owner decided later no longer leaves it on main's lane. */
   const discardMainWork = (input) => queue.discard([{ target: MAIN_TARGET, source: input.source, key: input.key }])
+  /** `enqueue` of a connector record, then the cards are shown again: it may have ended or replaced an approval card's request. */
+  const telling = (enqueue) => async (...args) => { await enqueue(...args); questions.bindingsChanged() }
   const events = createEvents({
     table: ledger,
     link: ports,
     // W03: a work event goes to the task owning its worker (wake-queue/recipients.js `ownerOfWork`), on that task's lane.
-    fishball: { enqueueWake: queue.enqueue, enqueueForTask: enqueueWorkForTask, enqueueForProject: enqueueWorkForProject, ownerOf: recipients.ownerOfWork, uncertain: recipients.uncertainWork, present: presentOf, recheck: () => driver.recheck() },
+    fishball: { enqueueWake: telling(queue.enqueue), enqueueForTask: telling(enqueueWorkForTask), enqueueForProject: telling(enqueueWorkForProject), ownerOf: recipients.ownerOfWork, uncertain: recipients.uncertainWork, present: presentOf, recheck: () => driver.recheck() },
     logger: ctx.logger(EVENTS_LOG.name),
   })
   ctx.effect(() => () => events.close())
@@ -1069,6 +1078,14 @@ export async function apply(ctx, config) {
     logger: ctx.logger(TARGET_LOG.name),
   })
   ctx.effect(() => mainIcon.onChange(() => targets.offerChanged(OFFER.kind.mainIcon)))
+  // A DSH whose address changed or that was removed takes its approval cards' requests with it.
+  let epochs = ''
+  ctx.effect(() => targets.service.onChange((snapshot) => {
+    const now = JSON.stringify(snapshot.targets.map(({ endpointEpoch }) => endpointEpoch))
+    if (now === epochs) return
+    epochs = now
+    questions.bindingsChanged()
+  }))
   /** W01: a task scope's work-session tools of every target, each registered through the bound-task guard (S02). */
   function mountWork(tools) {
     // Checked here: a later per-tool failure would only be logged, leaving the task scope silently without tools.

@@ -680,7 +680,7 @@ export const PROJECT_CARD = Object.freeze({
  */
 export const APPROVAL = Object.freeze({
   decision: Object.freeze({ allow: 'allow', grant: 'grant', reject: 'reject' }),
-  /** The `risk` enum; core's high-risk gate reads `high` (src/asks/high-risk.js). */
+  /** The `risk` enum; core fills it in from the connector's assessment (src/asks/high-risk.js). */
   risk: Object.freeze({ low: 'low', high: 'high' }),
 })
 

@@ -28,7 +28,7 @@
  *      start is this one's; a skewed clock only moves a request to the next reminder (ahead) or lists
  *      it once more (behind), never loses it, so no margin is applied;
  *   2. a request one of the watched Session's own cards (C01: the cards it filed) still asks the user about (a pending question whose
- *      `about`, or approve `request`, names it): it is named on one "already asked" line only. Its
+ *      `about`, or approval card, names it): it is named on one "already asked" line only. Its
  *      answer or withdrawal makes it remindable again at the next work turn end.
  *   When nothing is left to list, no reminder is enqueued at all.
  * - How it reads (fishball-shared/wake-notice): why now, what clears it, one item per request with
@@ -80,7 +80,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
  */
 const KIND = Object.freeze({
   permission: Object.freeze({
-    label: 'permission request', tool: T.approvalAnswer, idField: 'approvalId', answerAdds: 'answer {decision, risk, reason}',
+    label: 'permission request', tool: T.approvalAnswer, idField: 'approvalId', answerAdds: 'answer {decision, reason}',
     notWanted: `${T.approvalAnswer} reject with a reason (permission)`,
   }),
   question: Object.freeze({
@@ -146,7 +146,7 @@ export const PENDING_REQUESTS = Object.freeze({
     options: Object.freeze({
       answer: "The owner's own words already decide it → answer it now with its \"Answer with\" call.",
       ask: (highRisk, role = SESSION_ROLE.main) => {
-        const base = `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a high-risk permission use the approve option with request {sessionId, requestId} instead' : ''}`
+        const base = `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a permission request give only approval {requestRef: its offer id, reason} instead' : ''}`
         if (role === SESSION_ROLE.task) {
           return `${base}. If you cannot go on without the answer, block your task with ${BOARD_TOOL.blockOwn} {taskId, block: {reason, hook: {kind: "${BOARD_HOOK.feedback}", cardId, questionId}}} naming that card and question; then end the turn. It is not reminded again while that question is open.`
         }
@@ -244,7 +244,8 @@ async function undecidedOn(view, callTool, scope, unknown, logger) {
 /** Fishball's pending card questions by the request they are about → `{cardId, askedAt}` (the oldest card). */
 function askedRequests(cards) {
   const asked = new Map()
-  for (const { cardId, askedAt, questions = [] } of cards) for (const question of questions) for (const about of aboutOf(question)) {
+  // An approval card whose request changed or ended asks about nothing any more.
+  for (const { cardId, askedAt, questions = [], approval } of cards) if (approval?.unavailable === undefined) for (const question of questions) for (const about of aboutOf(question)) {
     const key = askedKey(about[ABOUT.sessionId], about[ABOUT.requestId])
     if (!asked.has(key)) asked.set(key, { cardId, askedAt })
   }

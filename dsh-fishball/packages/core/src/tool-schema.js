@@ -11,3 +11,13 @@ export function withRequired(schema, properties, required) {
   const listed = Array.isArray(schema?.required) ? schema.required : []
   return { ...withProperties(schema, properties), required: [...new Set([...listed, ...required])] }
 }
+
+/** `schema` without the property `name`, at its top level and in the objects its own properties hold. */
+export function withoutProperty(schema, name) {
+  if (name === undefined || schema?.properties === undefined) return schema
+  const { [name]: _dropped, ...kept } = schema.properties
+  return {
+    ...schema, properties: Object.fromEntries(Object.entries(kept).map(([key, value]) => [key, withoutProperty(value, name)])),
+    ...(Array.isArray(schema.required) ? { required: schema.required.filter((key) => key !== name) } : {}),
+  }
+}
