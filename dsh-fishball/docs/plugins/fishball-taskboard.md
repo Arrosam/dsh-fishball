@@ -1181,8 +1181,8 @@ The right-sidebar **Task board** tab and its header entry show a board rooted at
 Project (owner decisions 2026-12-20/22): on the Fishball manager's conversation (the page stream's frame
 names `managerSessionId`) Default Project with every top-level Project beneath it, and on a Project
 session (matched by the board's committed `projectSessionId`, never guessed) that Project's page with its
-sub-Projects beneath it, counts covering its subtree alone, the same owner actions, and no way above that
-root. Any other session's tab, a task session's included, says the task board belongs to Fishball and
+sub-Projects beneath it, counts covering its subtree alone, the same owner actions, and above that root only
+"Back to" its parent Project's session (main's when the parent is Default; none for a top-level Project without a stored parent). Any other session's tab, a task session's included, says the task board belongs to Fishball and
 shows no data. **The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
@@ -1211,7 +1211,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
     chevron shortcut or icon overlay; icons change from the Project page avatar): pressing an open
     non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
     lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
-    that Project (no Back or directory above it); main is Default's session, so main's board is rooted at Default: its top is headed by Default's name (a deeper place's directory keeps the
+    that Project (its top has only the way back to the parent's session, no directory above it); main is Default's session, so main's board is rooted at Default: its top is headed by Default's name (a deeper place's directory keeps the
     Home mark) and draws the tiles as a tree, Default's tile the root node (always drawn) and every other top-level
     Project's tile (stored parent null, or Default) beneath it. This is display only: `parent_project_id` and the
     delete, archive and move rules are unchanged, and Default's tile counts its stored subtree alone. Default's
