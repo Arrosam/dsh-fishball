@@ -335,7 +335,7 @@ window.__ModuleLoader__.load({
           })
           return () => { off(); dropLookups() }
         }, [])
-        const refuseEntry = useEntryRefusal(t, board, entry)
+        const refuseEntry = useEntryRefusal(board, entry)
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
           t, forest, root,
@@ -383,7 +383,7 @@ window.__ModuleLoader__.load({
           if (screen !== BOARD.screen.editor || !draft || draftInScope) return
           setDraft(undefined)
           visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true })
-          write.say({ text: t('draftLeftScope'), error: true })
+          write.say(() => ({ text: t('draftLeftScope'), error: true }))
         }, [screen, draft, draftInScope])
         // Each screen is keyed by its name (a board place by its place), so switching remounts its frame, which
         // enters, and its heading takes the focus.
@@ -401,7 +401,7 @@ window.__ModuleLoader__.load({
         if (screen === BOARD.screen.editor && draftInScope) {
           const frame = child(BOARD.screen.procedures, [...trailTo(libraryScope), { key: BOARD.screen.procedures, name: libraryTitle, onOpen: () => go(BOARD.screen.procedures, true) }])
           // A finished library write returns to the list with its outcome line.
-          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: (result) => { go(BOARD.screen.procedures, true); write.say(result) } }))
+          return framed(h(ProcedureEditorScreen, { key: screen, t, board, draft, setDraft, write, frame, titleId: id + '-delete-procedure', done: () => visit({ name: BOARD.screen.procedures, back: true, keepOutcome: true }) }))
         }
         // A task's flow shows only while its Project is in this board's scope; otherwise the board place shows, as for a deleted task.
         const flowTask = board.tasks.find((task) => task.id === flowTaskId && inScope(task.project_id))
@@ -427,7 +427,7 @@ window.__ModuleLoader__.load({
             if (reportAttempt.current !== attempt) return
             const sessionId = body?.sessionId
             const valid = status === BOARD.http.ok && body?.ok === true && body.taskId === task.id && nonblank(sessionId)
-            const refuse = () => { if (reportAttempt.current === attempt) write.say({ text: t('openTaskUnavailable'), error: true }) }
+            const refuse = () => { if (reportAttempt.current === attempt) write.say(() => ({ text: t('openTaskUnavailable'), error: true })) }
             let opened = false
             if (valid) {
               try { opened = page.get(BOARD.pageView.client)?.openTask?.({ taskId: task.id, sessionId }) } catch { opened = false }
@@ -461,9 +461,9 @@ window.__ModuleLoader__.load({
           const current = () => entryAttempt.current === attempt
           entering.current = true
           try {
-            const line = await projectOpenLine(t, project, page, current)
+            const line = await projectOpenLine(project, page, current)
             if (!current()) return undefined
-            if (line) entry.say({ ...line, projectId: project.id })
+            if (line) entry.say(line)
             else entry.clear()
           } finally { if (current()) entering.current = false }
           return undefined

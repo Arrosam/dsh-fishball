@@ -158,7 +158,7 @@ window.__ModuleLoader__.load({
             button(t('save'), save, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.saveProcedure })))
       }
 
-      /** The editor's screen and its Delete confirmation; `done(result)` returns a finished write to the library. A refused field stays marked until the next edit. */
+      /** The editor's screen and its Delete confirmation; `done()` returns to the library once a write finished. A refused field stays marked until the next edit. */
       function ProcedureEditorScreen({ t, board, draft, setDraft, write, frame, titleId, done }) {
         const [invalidField, setInvalidField] = React.useState(undefined)
         const [removing, setRemoving] = React.useState(false)
@@ -171,13 +171,13 @@ window.__ModuleLoader__.load({
             ? { action: BOARD.procedure.action.update, id: draft.id, expectedVersion: draft.version, ...fields }
             : { action: BOARD.procedure.action.create, ...(draft.project_id === null ? {} : { project_id: draft.project_id }), ...fields }
           const result = await write.send(BOARD.route.procedure, payload, BOARD.owner.saveProcedure, { title: draft.name.trim() })
-          if (result.done) done(result)
+          if (result.done) done()
           else setInvalidField(result.field)
         }
         const remove = async () => {
           const result = await write.send(BOARD.route.procedure, { action: BOARD.procedure.action.delete, id: draft.id }, BOARD.owner.deleteProcedure, { title: savedName })
           setRemoving(false)
-          if (result.done) done(result)
+          if (result.done) done()
         }
         return h(React.Fragment, null,
           // An edit clears the host's last refusal mark: it named the draft as it was saved.
