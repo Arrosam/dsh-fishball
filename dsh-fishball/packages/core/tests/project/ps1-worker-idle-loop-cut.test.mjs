@@ -6,9 +6,11 @@
  * Default one each.
  */
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { after, test } from 'node:test'
 import { json } from './ps1-worker/fixture.mjs'
-import { boot, createProject, createTask, quiet, restart, when } from './owner-answer/harness.mjs'
+import { boot, createProject, createTask, idle, quiet, restart, when } from './owner-answer/harness.mjs'
 import { LOOP, countsOf, heardBy, runsOut, standsStill } from './owner-answer/loop.mjs'
 
 const OPTIONS = Object.freeze({ timeout: 500_000 })
@@ -32,13 +34,19 @@ for (const steps of MIXES) test('LOOP-CUT-ST the turns after the brief: ' + step
   await quiet(main, project.session)
   const tasks = await Promise.all([createTask(project.session), createTask(main)])
   const rows = [{ name: 'Project', manager: project.session, task: tasks[0] }, { name: 'Default', manager: main, task: tasks[1] }]
+  const sessions = rows.map(({ task }) => task.session)
   for (const [i, step] of steps.entries()) {
-    for (const { task } of rows) {
-      if (step === CUT) await h.call('oaHoldNext', { sessionId: task.session })
-      if (step === FAILS) await h.call('queue', { sessionId: task.session, scripts: [[{ fail: 'QUOTA' }]] })
+    // After a restart this was said before the host came up (below): the cut turn runs on at once.
+    if (steps[i - 1] !== CUT) for (const sessionId of sessions) {
+      if (step === CUT) await h.call('oaHoldNext', { sessionId })
+      if (step === FAILS) await h.call('queue', { sessionId, scripts: [[{ fail: 'QUOTA' }]] })
     }
     for (const { task } of rows) await when(async () => (await countsOf(task)).turns === i + 2 && (step !== CUT || await h.call('oaHeld', { sessionId: task.session })), 'turn ' + (i + 1) + ' (' + step + '): ' + json(await countsOf(task)))
-    if (step === CUT) ({ h } = await restart())
+    if (step !== CUT) for (const sessionId of sessions) await idle(sessionId)
+    else {
+      const next = steps[i + 1]
+      ;({ h } = await restart((home) => fs.writeFileSync(path.join(home, 'fbtest-next-turns.json'), JSON.stringify({ hold: next === CUT ? sessions : [], fail: next === FAILS ? sessions : [] }))))
+    }
   }
   await runsOut(rows, 'the mix')
   await standsStill(rows, 'the mix')
