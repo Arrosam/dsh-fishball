@@ -25,7 +25,7 @@ async function nothingChanged(tb, before, why) {
   assert.deepEqual([(await tb.read()).tasks.length, (await tb.projects()).size, await tb.noticeMark()], [before.tasks.length, before.projectCount, before.mark], why)
 }
 
-row(world, 'TBP-BVA-01', 'Default and a deep chain', 'the list starts with the reserved Default Project (an add without project lands there); a chain of ' + PROJECT.deepLevels + ' levels (beyond the old depth five) is created empty and listed in preorder; a task added by exact path counts directly at the deepest level and in every subtree, the same in the board view', async (tb) => {
+row(world, 'TBP-BVA-01', 'Default and a deep chain', 'the list starts with the reserved Default Project (an add without project lands there); a chain of ' + PROJECT.deepLevels + ' levels (the deepest from Home) is created empty and listed in preorder; a task added by exact path counts directly at the deepest level and in every subtree, the same in the board view', async (tb) => {
   const [first] = (await tb.ok(TOOL.project, { action: action.list })).projects
   assert.deepEqual([first.id, first.name, first.parent_project_id, first.project_path, sortedKeys(first), sortedKeys(first.subtree)], [PROJECT.defaultId, PROJECT.defaultName, null, PROJECT.defaultName, PROJECT.entryKeys, sortedKeys(counts())])
   assert.deepEqual((await tb.ok(TOOL.add, { tasks: titled('omitted project') })).project, DEFAULT_DESTINATION)

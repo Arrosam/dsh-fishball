@@ -500,30 +500,29 @@ row(world, 'PS1-W16-START-NESTED-01', 'project/start nested brief support and va
   } finally { await resetPs1(tb) }
 })
 
-row(world, 'PS1-W16-ARCHIVE-FRAME-01', 'archive/unarchive publish a live board frame', 'POST project/archive and project/unarchive publish a new board/page-topic frame after the core call so an open page sees archived true/false without reload, while the board revision, tasks, cards, memos and watch hooks stay unchanged', async (tb) => {
+row(world, 'PS1-W16-ARCHIVE-FRAME-01', 'archive/unarchive publish a live board frame', 'POST project/archive and project/unarchive publish a new board/page-topic frame after the core call so an open page sees archived true/false without reload, while tasks, cards, memos and watch hooks stay unchanged, and unarchive keeps the board revision', async (tb) => {
   try {
     const p = await createSettledProject(tb, FIXTURE.name('w16 archive frame'))
     await firstTurnsDone(tb, [p])
-    const task = await tb.addOne(FIXTURE.title('w16 archive frame task'), {}, p.id)
+    const task = await tb.addOne(FIXTURE.title('w16 archive frame task'))
     await tb.quiet()
-    const before = {
-      revision: (await tb.read()).revision, read: await tb.read(), task: await tb.task(task),
-    }
+    const before = { read: await tb.read(), task: await tb.task(task) }
     assert.ok(await tb.call('coreWatch', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic }), 'taskboard page topic offers onChange')
     const count0 = await tb.call('coreWatchCount', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic })
     const archived = await archiveRoute(tb, { projectId: p.id })
     assert.equal(archived.status, ROUTE.status.ok, archived.text)
-    assert.deepEqual(archived.json, { ok: true, projectId: p.id, sessions: [p.projectSessionId] })
+    assert.deepEqual([archived.json.ok, archived.json.projectId, archived.json.sessions], [true, p.id, [p.projectSessionId]])
     await ps1Wait(tb, async () => (await tb.call('coreWatchCount', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic })) > count0, 'archive notifies the board page topic')
     const frameArchived = await tb.call('coreFrame', { topic: FAKE_CORE.topic })
-    assert.equal(frameArchived.board.revision, before.revision, 'archive frame keeps the board revision')
     assert.equal(frameArchived.board.projects.find((project) => project.id === p.id)?.archived, true, 'new frame carries archived true')
+    await tb.quiet()
+    const { revision } = await tb.read()
     const count1 = await tb.call('coreWatchCount', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic })
     const unarchived = await unarchiveRoute(tb, { projectId: p.id })
     assert.equal(unarchived.status, ROUTE.status.ok, unarchived.text)
     await ps1Wait(tb, async () => (await tb.call('coreWatchCount', { kind: FAKE_CORE.watch.topic, name: FAKE_CORE.topic })) > count1, 'unarchive notifies the board page topic')
     const frameUnarchived = await tb.call('coreFrame', { topic: FAKE_CORE.topic })
-    assert.equal(frameUnarchived.board.revision, before.revision, 'unarchive frame keeps the board revision')
+    assert.equal(frameUnarchived.board.revision, revision, 'unarchive frame keeps the board revision')
     assert.equal(frameUnarchived.board.projects.find((project) => project.id === p.id)?.archived, false, 'new frame carries archived false')
     const afterRead = await tb.read()
     assert.deepEqual({
@@ -531,8 +530,8 @@ row(world, 'PS1-W16-ARCHIVE-FRAME-01', 'archive/unarchive publish a live board f
       watchHooks: afterRead.watchHooks, unassigned: afterRead.unassigned, task: await tb.task(task),
       view: (await entryOf(tb, p.id)).archived,
     }, {
-      revision: before.read.revision, tasks: before.read.tasks, memos: before.read.memos, targets: before.read.targets,
+      revision, tasks: before.read.tasks, memos: before.read.memos, targets: before.read.targets,
       watchHooks: before.read.watchHooks, unassigned: before.read.unassigned, task: before.task, view: false,
-    }, 'archive/unarchive mutate no board revision/task/card data')
+    }, 'archive/unarchive mutate no task/card data')
   } finally { await resetPs1(tb) }
 })

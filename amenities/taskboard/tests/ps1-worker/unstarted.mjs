@@ -50,10 +50,10 @@ export const startArgs = (status) => (status === 'legacy' ? BRIEF : {})
 export const deliverable = (w, id = X) => toMain(w, id).filter((r) => r.handed === null && w.io.view().isCurrent(r) && !w.io.view().isObsolete(r))
 
 export const ERROR = Object.freeze({ error: true, errorCode: CODE })
-/** Main creates a Project whose session took its brief in or not; answers its id. */
-export async function created(w, { admitted = false } = {}) {
+/** Main creates a Project under `parent` whose session took its brief in or not; answers its id. */
+export async function created(w, { admitted = false, parent = P.own } = {}) {
   w.planEnsure(() => (admitted ? { admitted: true, briefAdmitted: true } : {}))
-  const out = accepted(await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('created'), parent_project_id: P.own, ...BRIEF }), 'create')
+  const out = accepted(await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('created'), parent_project_id: parent, ...BRIEF }), 'create')
   const { id } = out.project
   assert.deepEqual([project(w, id).projectSessionStatus, project(w, id).projectHandoff.state], [PS.active, admitted ? 'admitted' : 'queued'], 'precondition')
   return id

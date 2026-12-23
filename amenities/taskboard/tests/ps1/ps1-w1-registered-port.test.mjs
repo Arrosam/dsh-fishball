@@ -39,7 +39,7 @@ row(world, 'PS1-W1-REGISTERED-PORT-01', 'real index composition', 'create Projec
     const archiveFrom = (await ps1Calls(tb)).archive.length
     const archived = await archiveRoute(tb, { projectId: p.id })
     assert.equal(archived.status, ROUTE.status.ok, 'archive succeeds: ' + archived.text)
-    assert.deepEqual(archived.json, { ok: true, projectId: p.id, sessions: [p.projectSessionId] }, 'archive answer over committed session')
+    assert.deepEqual([archived.json.ok, archived.json.projectId, archived.json.sessions], [true, p.id, [p.projectSessionId]], 'archive answer over committed session')
     const archiveCalls = (await ps1Calls(tb)).archive.slice(archiveFrom)
     assert.equal(archiveCalls.length, 1, 'one archive call: ' + json(archiveCalls))
     assert.deepEqual(archiveCalls[0].request, { projectId: p.id, projectSessionIds: [p.projectSessionId] }, 'archive request names the Project session')
@@ -67,7 +67,7 @@ row(world, 'PS1-W1-REGISTERED-PORT-01', 'real index composition', 'create Projec
   } finally { await resetPs1(tb) }
 })
 
-row(world, 'PS1-W1-REGISTERED-PORT-02', 'real index composition child', 'a nested Project created under a settled Project also binds and archives via the same registered port, and archive covers both bound Project sessions', async (tb) => {
+row(world, 'PS1-W1-REGISTERED-PORT-02', 'real index composition child', 'a nested Project created under a settled Project also binds and archives via the same registered port, and its archive leaves its parent as it is', async (tb) => {
   try {
     const root = await createSettledProject(tb, FIXTURE.name('ps1 w1 port root'))
     const before = await ps1Calls(tb)
@@ -78,10 +78,10 @@ row(world, 'PS1-W1-REGISTERED-PORT-02', 'real index composition child', 'a neste
     assert.ok(ensure, 'child ensure call')
     assert.equal(ensure.bound?.ok, true, 'child bound through registered board port: ' + json(ensure.bound))
     assert.equal(calls.reserve.length, before.reserve.length + 1, 'one reserve for child')
-    const archived = await archiveRoute(tb, { projectId: root.id })
-    assert.equal(archived.status, ROUTE.status.ok, 'archive root+child: ' + archived.text)
-    assert.deepEqual(archived.json.sessions.slice().sort(), [root.projectSessionId, child.projectSessionId].sort(), 'archive names both bound Project sessions')
-    assert.equal((await entryOf(tb, root.id)).archived, true)
+    const archived = await archiveRoute(tb, { projectId: child.id })
+    assert.equal(archived.status, ROUTE.status.ok, 'archive child: ' + archived.text)
+    assert.deepEqual(archived.json.sessions, [child.projectSessionId], 'archive names the child\'s session alone')
+    assert.equal((await entryOf(tb, root.id)).archived, false)
     assert.equal((await entryOf(tb, child.id)).archived, true)
   } finally { await resetPs1(tb) }
 })

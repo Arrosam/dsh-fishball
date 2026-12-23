@@ -103,7 +103,7 @@ suggestRow(world, 'TBNS-UC-02', 'the request', 'SUG 7: one session-less request 
   for (const text of [note, oldest.title, dropped.title, archived.title, gone.name, memos[1].text]) assert.ok(!(call.system + call.user).includes(text), 'not sent: ' + text)
   assert.ok(bytesOf(call) <= SUG.maxBytes, bytesOf(call) + ' bytes')
   assert.match(call.system, SUG.untrusted)
-  assert.equal((await archiveRoute(tb, { projectId: parent.id })).status, 200)
+  for (const { id } of [child, parent]) assert.equal((await archiveRoute(tb, { projectId: id })).status, 200)
 })
 suggestRow(world, 'TBNS-EP-03', 'hostile text', 'SUG 7: a task title and a memo that pose as instructions, close a tag and carry an answer stay JSON data in the user message, whole; the system text is the same as for harmless ones', async (tb) => {
   const harmless = only((await round(tb, answerOf())).calls)

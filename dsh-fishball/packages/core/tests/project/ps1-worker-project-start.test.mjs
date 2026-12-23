@@ -226,7 +226,7 @@ async function archivedInFirstTurn(archive) {
   await quiet(main)
   return { id, session, goal: words.goal }
 }
-const byBoard = async (id) => (await h.request('/api/fishball-taskboard/project/archive', { method: 'POST', body: { projectId: id } })).json?.ok
+/** The board itself refuses to archive a Project whose session runs (2026-12-24). */
 const byDsh = (_id, session) => h.call('oaNativeArchive', { sessionId: session, archived: true })
 const briefsRead = async (session, goal) => (await carrying(session, goal)).filter((message) => !message.text.startsWith('<system-reminder>')).length
 const ARCHIVED_CODE = 'project-first-turn-archived'
@@ -247,7 +247,7 @@ async function failedThenRetried({ id, session, goal }, where) {
 }
 
 test('AF-REAL a Project archived while its first turn ran has failed to start (project-first-turn-archived); unarchived with an instruction, the same session runs, reads the instruction once and has its brief once; the Project is active, main is told nothing', OPTIONS, async () => {
-  const { id, session, goal } = await archivedInFirstTurn(byBoard)
+  const { id, session, goal } = await archivedInFirstTurn(byDsh)
   const failed = await projectOf(id)
   assert.deepEqual([failed.projectSessionStatus, failed.projectHandoff.lastError], ['start-failed', ARCHIVED_CODE], 'the archive ended its first turn')
   const instruction = next('go on with')
@@ -270,7 +270,7 @@ test('AF-REAL-DSH a Project archived during its first turn by DSH\'s own archive
 })
 
 test('AF-REAL-KILL a Project archived during its first turn is unarchived and Fishball is killed after DSH did it, before the board hears: after the restart it has failed to start, nothing runs by itself, and Retry start goes on in the same session with one brief', OPTIONS, async () => {
-  const project = await archivedInFirstTurn(byBoard)
+  const project = await archivedInFirstTurn(byDsh)
   await h.call('oaStickUnarchive')
   void h.request('/api/fishball-taskboard/project/unarchive', { method: 'POST', body: { projectId: project.id } }).catch(() => {})
   await when(() => h.call('oaUnarchiveStuck'), 'DSH has unarchived it')

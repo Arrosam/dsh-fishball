@@ -69,6 +69,7 @@ export function registerTbuiArchiveLegacy() {
     let dialog = archiveDialog(tab, alpha.name)
     assert.ok(dialog, 'archive confirmation dialog opens')
     assert.ok(norm(textOf(dialog)).includes(alpha.name), 'dialog names the Project: ' + show(norm(textOf(dialog))))
+    assert.equal(findAll([dialog], (n) => n.tag === 'p').length, 0, 'no body paragraph')
     const callsBefore = callsTo(tab, TBUI.route.archive).length
     await activate(tab, cancelIn(tab, dialog), 'Cancel archive')
     assert.equal(archiveDialog(tab, alpha.name), undefined, 'Cancel closes the dialog')

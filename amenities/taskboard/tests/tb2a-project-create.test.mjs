@@ -1,7 +1,7 @@
 // Only main creates Projects (owner, 2026-12-23), written by the test subagent from the requirement only; it replaces the
 // rule of 2026-12-21 that a Project session may create child Projects. A Project session's taskboard_project is a refusal
 // entry: every "create", whatever its arguments, answers project-create-main-only with a hint and has no effect at all;
-// any other action answers project-not-allowed; another Agent's call project-not-owned. A task session has no such tool.
+// start, rename, list and delete answer project-not-allowed (archive: project-reclaim.test.mjs); another Agent's call project-not-owned. A task session has no such tool.
 // Main creates the child Projects, and a Project session may still move its own task into one. The guide, the tool and the
 // hint say what to do instead: no retry, no request to main, a report to the owner.
 // Main's own creates are tb2a-main-create.test.mjs; the service's caller check is ps1/ps1-create-caller.test.mjs.
@@ -154,7 +154,7 @@ test('TB2A-PROJ-CREATE-EP-04 caller: the Project\'s tool run by another Agent (m
 test('TB2A-PROJ-CREATE-ST-02 nested, through main: main creates a child and a grandchild under it; none of the Project sessions along the chain can create', async (t) => {
   const { w, info } = await world(t)
   const chain = [info]
-  let parent = OWN
+  let parent = ROOT
   for (const name of ['fbtest PWC level two', 'fbtest PWC level three']) {
     const made = await w.callMain(T.project, createArgs({ name, parent_project_id: parent }), { callId: callId('nested') })
     assert.equal(made?.ok, true, 'main creates ' + name + ': ' + json(made))
@@ -231,8 +231,8 @@ const INSTEAD = Object.freeze(['onlyMainCreates', 'noRetry', 'doNotAskMain', 're
 const OFFER = /\bcreat\w*\b.*\b(?:child|sub)[- ]?Projects?\b/i
 const DECLINES = new RegExp(NOT + '|\\bcannot\\b|\\bno\\b|\\bmain\\b|\\brefus', 'i')
 const offers = (text) => sentencesOf(text).flatMap((sentence) => sentence.split(/[;:()—]/)).filter((clause) => OFFER.test(clause) && !DECLINES.test(clause))
-/** Wording that would state a count, depth or rate limit on Projects. */
-const LIMIT = /\bat most\b|\bmaximum\b|\bmax\b|\bno more than\b|\bup to (?:\d|one|two|three|four|five|ten)|\bonly (?:one|two|three|\d+)\b|(?<!\bno )\blimit|\bdepth\b|\blevels? deep\b|\bper (?:minute|hour|day|turn|session)\b/i
+/** Wording that would state a count or rate limit on Projects (their depth has one since 2026-12-24). */
+const LIMIT = /\bat most\b|\bmaximum\b|\bmax\b|\bno more than\b|\bup to (?:\d|one|two|three|four|five|ten)|\bonly (?:one|two|three|\d+)\b|(?<!\bno )\blimit|\bper (?:minute|hour|day|turn|session)\b/i
 const definitionOf = (tool) => [tool.description, ...Object.values(tool.parameters?.properties ?? {}).map((property) => property.description ?? '')].join('\n')
 const hintOf = async (w, info) => mainOnly(await w.callProject(info, T.project, createArgs(), { callId: callId('hint') }), 'hint').hint
 
@@ -257,11 +257,11 @@ for (const taskSessions of [true, false]) {
     const { w } = await world(t, { taskSessions })
     assertStates(definitionOf((await w.mainInfo()).tools.get(T.project)), ['onlyMainCreates', 'everyLevelItself', 'outerFirst'], 'main')
   })
-  test('TB2A-PROJ-CREATE-WORD-03 ' + mode + ': no guide and no taskboard_project definition states a count, depth or rate limit on Projects', async (t) => {
+  test('TB2A-PROJ-CREATE-WORD-03 ' + mode + ': no guide and no taskboard_project definition states a count or rate limit on Projects', async (t) => {
     const { w, info } = await world(t, { taskSessions })
     const texts = [await w.mainInfo(), info].map((role) => guideText(role) + '\n' + definitionOf(role.tools.get(T.project)))
     const about = texts.flatMap(sentencesOf).filter((sentence) => /\bcreat/i.test(sentence) && /\bProjects?\b/i.test(sentence))
     assert.ok(about.length > 0, 'precondition: creating Projects is described')
-    assert.deepEqual(about.filter((sentence) => LIMIT.test(sentence)), [])
+    assert.deepEqual(about.filter((sentence) => LIMIT.test(sentence) && !/\b(?:levels?|depth|deep)\b/i.test(sentence)), [])
   })
 }

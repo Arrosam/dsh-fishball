@@ -1,12 +1,12 @@
 /**
  * V3 Projects (docs/design/taskboard-v3/README.md, the lead's contract of 2026-12-04): the reserved Default Project, the
  * taskboard_project actions, codes and fields, the path separator, the name bound (code points after trimming), the old
- * depth boundary and the delete preview / receipt keys.
+ * deepest chain and the delete preview / receipt keys.
  */
 export const PROJECT = Object.freeze({
   defaultId: 'p_default', defaultName: 'Default Project', idPrefix: 'p_', separator: '/', nameMax: 200,
-  /** One level beyond the removed depth cap of five. */
-  deepLevels: 7,
+  /** The most Projects in one chain from Home: the Default Project is level 1 of 4 (2026-12-24). */
+  deepLevels: 3,
   action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete' }),
   /** C §3 Projects (PS1: canonical lowercase refusal codes; legacy uppercase spellings map to these). */
   code: Object.freeze({

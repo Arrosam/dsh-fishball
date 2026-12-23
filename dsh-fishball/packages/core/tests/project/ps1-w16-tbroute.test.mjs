@@ -1,7 +1,7 @@
 /**
  * W16/TBROUTE real-composition tests: real core main row + real taskboard index.js.
  * - the real owner routes project/archive and project/unarchive publish a new board topic frame
- *   (SSE) with the live archived state while the board revision stays unchanged;
+ *   (SSE) with the live archived state;
  * - project/start migrates a legacy Project through the shared core Project start path with real
  *   Project sessions, idempotent double clicks, and archived refusal;
  * - a cold Project (no live agent at unarchive time) still receives the queued instruction exactly
@@ -121,7 +121,7 @@ async function openPageStream(raw, { timeoutMs = 20_000 } = {}) {
   return { next, close }
 }
 
-test('PS1-W16-REAL-ARCHIVE-FRAME-01 real core + real taskboard: archive/unarchive publish a new page-topic board frame with live archived state without changing the board revision', { timeout: 180000 }, async (t) => {
+test('PS1-W16-REAL-ARCHIVE-FRAME-01 real core + real taskboard: archive/unarchive publish a new page-topic board frame with live archived state', { timeout: 180000 }, async (t) => {
   await withPs1World(t, { taskSessions: false }, async (w) => {
     const p = await w.createProject('fbtest W16 real archive frame')
     const active = await waitProject(w, p.id, (project) => project.projectSessionStatus === 'active', 'created Project active')
@@ -142,18 +142,14 @@ test('PS1-W16-REAL-ARCHIVE-FRAME-01 real core + real taskboard: archive/unarchiv
       assert.deepEqual(archived.json.sessions, [sessionId])
       const archivedFrame = await stream.next((parsed) => parsed.topic === ROUTE.pageTopic && projectIn(parsed.frame.board, p.id)?.archived === true, 'archive board frame')
       assert.equal(projectIn(archivedFrame.frame.board, p.id).archived, true)
-      assert.equal(archivedFrame.frame.board.revision, revision, 'archive publishes a frame with the unchanged board revision')
       const afterArchive = await w.viewOf()
-      assert.equal(afterArchive.revision, revision, 'archive changed no board revision')
       assert.equal(projectIn(afterArchive, p.id).archived, true)
       const unarchived = await ownerRoute(w, ROUTE.unarchive, { projectId: p.id })
       assert.equal(unarchived.status, 200, 'unarchive route succeeds: ' + unarchived.text)
       assert.equal(unarchived.json.ok, true)
       const unarchivedFrame = await stream.next((parsed) => parsed.topic === ROUTE.pageTopic && projectIn(parsed.frame.board, p.id)?.archived === false, 'unarchive board frame')
       assert.equal(projectIn(unarchivedFrame.frame.board, p.id).archived, false)
-      assert.equal(unarchivedFrame.frame.board.revision, revision, 'unarchive publishes a frame with the unchanged board revision')
       const afterUnarchive = await w.viewOf()
-      assert.equal(afterUnarchive.revision, revision, 'unarchive changed no board revision')
       assert.equal(projectIn(afterUnarchive, p.id).archived, false)
     } finally { await stream.close() }
   })

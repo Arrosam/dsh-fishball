@@ -195,31 +195,28 @@ row(world, 'PS1-RENAME-DT-01', 'project/rename owner route', 'POST project/renam
   }
 })
 
-row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archive archives the bound Project sessions of the current Project and its descendants once (skipping legacy/start-failed/unbound descendants and outside Projects), awaits core projectSessions.archive, returns its {ok, projectId, sessions}, changes no board revision/task/card/watch/work-session; unarchive passes an optional nonblank instruction and omits it when absent, validates instruction, is idempotent, and core refusal codes propagate canonical lowercase with mapped statuses', async (tb) => {
+row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', '(updated, 2026-12-24) POST project/archive archives the Project\'s own session once, awaits core projectSessions.archive, answers {ok, projectId, sessions}, changes no Project/task/card/watch/work-session; a second archive is project-archived; unarchive restores that session, passes an optional nonblank instruction and omits it when absent, validates instruction, is idempotent, and core refusal codes propagate canonical lowercase with mapped statuses', async (tb) => {
   try {
     const root = await createSettledProject(tb, FIXTURE.name('ps1 arch root'))
-    const child = await createSettledProject(tb, FIXTURE.name('ps1 arch child'), root.id)
-    const grand = await createSettledProject(tb, FIXTURE.name('ps1 arch grand'), child.id)
     const outside = await createSettledProject(tb, FIXTURE.name('ps1 arch outside'))
-    // A failed start is never retried by itself (owner, 2026-12-22), so this unbound descendant stays start-failed; the
+    // A failed start is never retried by itself (owner, 2026-12-22), so this unbound Project stays start-failed; the
     // persistent reject makes any unexpected ensure fail too.
     const keepUnbound = { ensure: [{ action: 'reject', code: 'fbtest-arch-unbound', repeat: true }] }
     await setPs1(tb, keepUnbound)
-    const failed = (await tb.project(createBody(FIXTURE.name('ps1 arch failed'), { parent_project_id: child.id }))).project
+    const failed = (await tb.project(createBody(FIXTURE.name('ps1 arch failed'), { parent_project_id: outside.id }))).project
     assert.equal(failed.projectSessionStatus, PROJECT.status.startFailed)
     const legacyId = 'p_fbtest_ps1_arch_legacy'
-    await tb.call('boardSeedProject', { project: { id: legacyId, name: FIXTURE.name('ps1 arch legacy'), parent_project_id: root.id } })
-    await firstTurnsDone(tb, [root, child, grand])
-    const expected = sorted([root, child, grand].map((project) => project.projectSessionId))
-    const task = await tb.addOne(FIXTURE.title('ps1 archive task'), {}, child.id)
+    await tb.call('boardSeedProject', { project: { id: legacyId, name: FIXTURE.name('ps1 arch legacy'), parent_project_id: outside.id } })
+    await firstTurnsDone(tb, [root])
+    const expected = [root.projectSessionId]
+    const task = await tb.addOne(FIXTURE.title('ps1 archive task'), {}, outside.id)
     await tb.quiet()
     const before = {
-      revision: (await tb.read()).revision, read: await tb.read(), task: await tb.task(task), mark: await tb.noticeMark(),
+      read: await tb.read(), task: await tb.task(task),
       bridge: await tb.call('coreBridgeCount'), calls: await ps1Calls(tb), stored: await storedProjects(tb),
     }
     const archived = await archiveRoute(tb, { projectId: root.id })
     assert.equal(archived.status, ROUTE.status.ok, archived.text)
-    assert.deepEqual(sortedKeys(archived.json), ['ok', 'projectId', 'sessions'])
     assert.deepEqual([archived.json.ok, archived.json.projectId, sorted(archived.json.sessions)], [true, root.id, expected], archived.text)
     const callsAfter = await ps1Calls(tb)
     const archiveCalls = callsAfter.archive.slice(before.calls.archive.length)
@@ -227,18 +224,18 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     assert.equal(archiveCalls[0].argCount, 1)
     assert.deepEqual(sortedKeys(archiveCalls[0].request), ['projectId', 'projectSessionIds'])
     assert.equal(archiveCalls[0].request.projectId, root.id)
-    assert.deepEqual(sorted(archiveCalls[0].request.projectSessionIds), expected, 'current and bound descendant sessions only')
+    assert.deepEqual(sorted(archiveCalls[0].request.projectSessionIds), expected, 'its own session only')
     const archivedIds = await tb.call('corePs1ArchivedIds')
     for (const id of expected) assert.ok(archivedIds.includes(id), 'archived ' + id)
     assert.equal(archivedIds.includes(failed.projectSessionId), false, 'start-failed reserved session skipped')
     assert.equal(archivedIds.includes(outside.projectSessionId), false, 'outside Project skipped')
-    for (const p of [root, child, grand]) assert.equal((await entryOf(tb, p.id)).archived, true, p.name + ' archived in view')
+    assert.equal((await entryOf(tb, root.id)).archived, true, 'archived in view')
     for (const id of [failed.id, legacyId, outside.id]) assert.equal((await entryOf(tb, id)).archived, false, id + ' not archived')
     const readAfterArchive = await tb.read()
-    assert.deepEqual({ revision: readAfterArchive.revision, tasks: readAfterArchive.tasks, memos: readAfterArchive.memos, targets: readAfterArchive.targets, watchHooks: readAfterArchive.watchHooks, unassigned: readAfterArchive.unassigned, task: await tb.task(task), mark: await tb.noticeMark(), bridge: await tb.call('coreBridgeCount'), stored: await storedProjects(tb) }, { revision: before.revision, tasks: before.read.tasks, memos: before.read.memos, targets: before.read.targets, watchHooks: before.read.watchHooks, unassigned: before.read.unassigned, task: before.task, mark: before.mark, bridge: before.bridge, stored: before.stored }, 'archive changes no board revision/task/wake/bridge/record')
-    const again = await archiveRoute(tb, { id: root.id })
-    assert.equal(again.status, ROUTE.status.ok, 'idempotent archive: ' + again.text)
-    assert.deepEqual([again.json.ok, sorted(again.json.sessions)], [true, expected])
+    assert.deepEqual({ tasks: readAfterArchive.tasks, memos: readAfterArchive.memos, targets: readAfterArchive.targets, watchHooks: readAfterArchive.watchHooks, unassigned: readAfterArchive.unassigned, task: await tb.task(task), bridge: await tb.call('coreBridgeCount'), stored: await storedProjects(tb) }, { tasks: before.read.tasks, memos: before.read.memos, targets: before.read.targets, watchHooks: before.read.watchHooks, unassigned: before.read.unassigned, task: before.task, bridge: before.bridge, stored: before.stored }, 'archive changes no task/bridge/record')
+    refusedRoute(await archiveRoute(tb, { id: root.id }), ROUTE.status.conflict, code.archived)
+    await tb.quiet()
+    const { revision: archivedRevision } = await tb.read()
     assert.equal((await entryOf(tb, root.id)).archived, true)
     // unarchive with instruction (legacy id body), then without instruction.
     const unarchiveFrom = (await ps1Calls(tb)).unarchive.length
@@ -250,14 +247,14 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
     assert.equal(unarchiveCalls.length, 1)
     assert.deepEqual(sortedKeys(unarchiveCalls[0].request), ['instruction', 'projectId', 'projectSessionIds'])
     assert.deepEqual([unarchiveCalls[0].request.projectId, unarchiveCalls[0].request.instruction, sorted(unarchiveCalls[0].request.projectSessionIds)], [root.id, instruction, expected])
-    for (const p of [root, child, grand]) assert.equal((await entryOf(tb, p.id)).archived, false, p.name + ' unarchived')
+    assert.equal((await entryOf(tb, root.id)).archived, false, 'unarchived')
     const unarchiveNoInstruction = (await ps1Calls(tb)).unarchive.length
     const un2 = await unarchiveRoute(tb, { projectId: root.id })
     assert.equal(un2.status, ROUTE.status.ok, 'idempotent unarchive without instruction: ' + un2.text)
     const call2 = (await ps1Calls(tb)).unarchive.slice(unarchiveNoInstruction)[0]
     assert.equal(Object.hasOwn(call2.request, 'instruction'), false, 'absent instruction omitted')
     assert.equal((await entryOf(tb, root.id)).archived, false)
-    assert.deepEqual([(await tb.read()).revision, await tb.task(task)], [before.revision, before.task], 'unarchive changes no board revision/task')
+    assert.deepEqual([(await tb.read()).revision, await tb.task(task)], [archivedRevision, before.task], 'unarchive changes no board revision/task')
 
     // input and state refusals
     const refusalBefore = { calls: sessionCalls(await ps1Calls(tb)), stored: await storedProjects(tb), revision: (await tb.read()).revision }
@@ -293,19 +290,20 @@ row(world, 'PS1-ARCHIVE-ST-01', 'archive/unarchive routes', 'POST project/archiv
 })
 
 for (const state of BOUND_STATES) {
-  row(world, 'PS1-ARCHIVE-FAILED-DT-01-' + state, 'archive a failed start that is ' + state, 'a Project at start-failed+' + state + ' has a session: archive and unarchive reach core once with exactly that session (no skipLost) and succeed, writing nothing', async (tb) => {
+  row(world, 'PS1-ARCHIVE-FAILED-DT-01-' + state, 'archive a failed start that is ' + state, 'a Project at start-failed+' + state + ' has a session: archive and unarchive reach core once with exactly that session (no skipLost) and succeed, changing no Project or task', async (tb) => {
     try {
       const project = await seedFailedStart(tb, state)
-      const board = await tb.storedBoard()
+      const { projects, tasks } = await tb.storedBoard()
       for (const [action, route] of [['archive', archiveRoute], ['unarchive', unarchiveRoute]]) {
         const from = (await ps1Calls(tb))[action].length
         const answer = await route(tb, { projectId: project.id })
         assert.equal(answer.status, ROUTE.status.ok, action + ': ' + answer.text)
-        assert.deepEqual(answer.json, { ok: true, projectId: project.id, sessions: [project.projectSessionId] }, action)
+        assert.deepEqual([answer.json.ok, answer.json.projectId, answer.json.sessions], [true, project.id, [project.projectSessionId]], action)
         assert.deepEqual((await ps1Calls(tb))[action].slice(from).map((call) => call.request), [{ projectId: project.id, projectSessionIds: [project.projectSessionId] }], action + ': one core call')
         assert.equal((await tb.call('corePs1ArchivedIds')).includes(project.projectSessionId), action === 'archive', action + ': the session in core')
       }
-      assert.deepEqual(await tb.storedBoard(), board, 'no board write')
+      const after = await tb.storedBoard()
+      assert.deepEqual([after.projects, after.tasks], [projects, tasks], 'Projects and tasks unchanged')
     } finally { await resetPs1(tb) }
   })
 }

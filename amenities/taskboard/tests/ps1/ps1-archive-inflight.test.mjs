@@ -1,10 +1,9 @@
 // A1 (lead, 2026-12-23), written by the test subagent from the requirements only: while core still archives or unarchives
 // a Project session, nothing starts that session. The owner's Retry start and the manager's start are refused
-// project-archived without a core call or a write, and recovery passes the Project by; so for a bound child whose parent
-// is being archived. An unrelated Project and a child that never bound are not blocked. The block ends with the last
-// overlapping call; then core's result decides. The real routes' timing is PS1-ARCHIVE-INFLIGHT-ROUTE-*.
-// Level: the real store and service over ps1/world.mjs. Techniques: decision table (archive | unarchive) x (own |
-// parent) x (kind of start), EP of unblocked Projects, state transitions of the block's end, race over a start's icon write.
+// project-archived without a core call or a write, and recovery passes the Project by. An unrelated Project and one that
+// never bound are not blocked (archive takes one Project alone since 2026-12-24). A second archive meanwhile is
+// refused and does not end the block; then core's result decides. The real routes' timing is PS1-ARCHIVE-INFLIGHT-ROUTE-*.
+// Level: the real store and service over ps1/world.mjs. Techniques: decision table (archive | unarchive) x (kind of start), EP of unblocked Projects, state transitions of the block's end, race over a start's icon write.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { until } from 'fishball-test-helpers/wait'
@@ -63,13 +62,12 @@ async function recovered(w) {
   return w.calls().ensure.slice(from).map((call) => call.request.projectId).sort()
 }
 
-for (const action of ['archive', 'unarchive']) for (const target of ['own', 'parent']) {
-  const during = target + ' ' + action + ' in flight'
-  const targetOf = (project) => (target === 'own' ? project.id : PROJECTS.parent.id)
+for (const action of ['archive', 'unarchive']) {
+  const during = action + ' in flight'
   for (const [by, start] of STARTS) {
     test('PS1-ARCHIVE-INFLIGHT-DT-01 ' + during + ': ' + by + ' of the start-failed+bound Project is refused project-archived (no ensure, no write); an unrelated Project and a child that never bound start; after core fails it, the start works', async (t) => {
       const w = await open(t)
-      const end = await hold(w, action, targetOf(PROJECTS.failed))
+      const end = await hold(w, action, PROJECTS.failed.id)
       await assertRefused(w, start, PROJECTS.failed.id, during)
       await assertStarts(w, start, PROJECTS.otherFailed.id, 'an unrelated Project')
       await assertStarts(w, start, PROJECTS.unboundFailed.id, 'a child that never bound')
@@ -80,7 +78,7 @@ for (const action of ['archive', 'unarchive']) for (const target of ['own', 'par
   test('PS1-ARCHIVE-INFLIGHT-DT-02 ' + during + ': recovery passes by the interrupted Project whose session it takes and still recovers the others; after core fails it, the next recovery continues that Project', async (t) => {
     const w = await open(t)
     w.core.ps1.ensure = [() => SETTLES]
-    const end = await hold(w, action, targetOf(PROJECTS.interrupted))
+    const end = await hold(w, action, PROJECTS.interrupted.id)
     const before = clone(w.stored(PROJECTS.interrupted.id))
     assert.deepEqual(await recovered(w), [PROJECTS.otherInterrupted.id, PROJECTS.unboundStarting.id].sort(), 'only Projects whose session is not taken')
     assert.deepEqual(w.stored(PROJECTS.interrupted.id), before, 'its record is unchanged')
@@ -89,29 +87,26 @@ for (const action of ['archive', 'unarchive']) for (const target of ['own', 'par
   })
 }
 
-for (const target of ['own', 'parent']) {
-  const targetId = target === 'own' ? PROJECTS.failed.id : PROJECTS.parent.id
-  test('PS1-ARCHIVE-INFLIGHT-ST-01 ' + target + ' archive that succeeds: the start stays refused project-archived, and works after unarchive', async (t) => {
-    const w = await open(t)
-    const [[, start]] = STARTS
-    const end = await hold(w, 'archive', targetId, SUCCEEDS)
-    await assertRefused(w, start, PROJECTS.failed.id, 'in flight')
-    assert.equal((await end())?.ok, true, 'precondition: archived')
-    await assertRefused(w, start, PROJECTS.failed.id, 'archived')
-    assert.equal((await w.unarchive(targetId))?.ok, true, 'precondition: unarchived')
-    await assertStarts(w, start, PROJECTS.failed.id, 'after unarchive')
-  })
-  test('PS1-ARCHIVE-INFLIGHT-ST-02 two overlapping archive calls (own, then ' + target + '): the start stays refused after the first one ends and works after the last', async (t) => {
-    const w = await open(t)
-    const [[, start]] = STARTS
-    const endFirst = await hold(w, 'archive', PROJECTS.failed.id)
-    const endLast = await hold(w, 'archive', targetId)
-    refused(await endFirst(), FAILS.code)
-    await assertRefused(w, start, PROJECTS.failed.id, 'one archive still in flight')
-    refused(await endLast(), FAILS.code)
-    await assertStarts(w, start, PROJECTS.failed.id, 'after the last one')
-  })
-}
+test('PS1-ARCHIVE-INFLIGHT-ST-01 an archive that succeeds: the start stays refused project-archived, and works after unarchive', async (t) => {
+  const w = await open(t)
+  const [[, start]] = STARTS
+  const end = await hold(w, 'archive', PROJECTS.failed.id, SUCCEEDS)
+  await assertRefused(w, start, PROJECTS.failed.id, 'in flight')
+  assert.equal((await end())?.ok, true, 'precondition: archived')
+  await assertRefused(w, start, PROJECTS.failed.id, 'archived')
+  assert.equal((await w.unarchive(PROJECTS.failed.id))?.ok, true, 'precondition: unarchived')
+  await assertStarts(w, start, PROJECTS.failed.id, 'after unarchive')
+})
+test('PS1-ARCHIVE-INFLIGHT-ST-02 a second archive while the first is in core is refused without a core call: the start stays refused, and works after the first one failed', async (t) => {
+  const w = await open(t)
+  const [[, start]] = STARTS
+  const end = await hold(w, 'archive', PROJECTS.failed.id)
+  assert.equal((await w.archive(PROJECTS.failed.id))?.ok, false, 'the second archive')
+  assert.equal(w.calls().archive.length, 1, 'one core call')
+  await assertRefused(w, start, PROJECTS.failed.id, 'the first archive still in flight')
+  refused(await end(), FAILS.code)
+  await assertStarts(w, start, PROJECTS.failed.id, 'after it failed')
+})
 
 // R5 (lead, 2026-12-23): a start with an icon writes the board between its checks and core's ensure. What an archive or a
 // deletion did during that write decides the start, not the checks before it.
@@ -131,30 +126,29 @@ function assertNotStarted(w, out, code) {
   const { projectSessionStatus: status, projectHandoff } = w.stored(PROJECTS.failed.id)
   assert.deepEqual([status, projectHandoff], [PROJECTS.failed.projectSessionStatus, PROJECTS.failed.projectHandoff], 'status and handoff unchanged')
 }
-for (const target of ['own', 'parent']) {
-  const targetId = target === 'own' ? PROJECTS.failed.id : PROJECTS.parent.id
-  test('PS1-ARCHIVE-ICONSTART-ST-01 ' + target + ' archive starts and finishes during the start\'s icon write: the start is refused project-archived with no ensure', async (t) => {
-    const w = await open(t)
-    const goOn = await pendingIconStart(w)
-    assert.equal((await w.archive(targetId))?.ok, true, 'precondition: archived during the write')
-    assertNotStarted(w, await goOn(), ARCHIVED)
-  })
-  test('PS1-ARCHIVE-ICONSTART-ST-02 ' + target + ' archive starts during the icon write and is still in core after it: the start is refused project-archived with no ensure', async (t) => {
-    const w = await open(t)
-    const goOn = await pendingIconStart(w)
-    const end = await hold(w, 'archive', targetId)
-    assertNotStarted(w, await goOn(), ARCHIVED)
-    refused(await end(), FAILS.code)
-  })
-  test('PS1-ARCHIVE-ICONSTART-ST-03 ' + target + ' archive starts and fails during the icon write: the start goes on, with its icon', async (t) => {
-    const w = await open(t)
-    const goOn = await pendingIconStart(w)
-    refused(await (await hold(w, 'archive', targetId))(), FAILS.code)
-    assert.equal((await goOn())?.ok, true, 'the start goes on')
-    assert.equal(w.calls().ensure.length, 1, 'one ensure')
-    assert.deepEqual([w.stored(PROJECTS.failed.id).projectSessionStatus, w.stored(PROJECTS.failed.id).icon], [STATUS.active, 'rocket'])
-  })
-}
+test('PS1-ARCHIVE-ICONSTART-ST-01 core archives during the start\'s icon write (the archive\'s own notice is written after it): the start is refused project-archived with no ensure', async (t) => {
+  const w = await open(t)
+  const goOn = await pendingIconStart(w)
+  const archiving = w.archive(PROJECTS.failed.id)
+  assert.ok(await until(() => w.core.ps1.archived.has(PROJECTS.failed.projectSessionId), WAIT.untilMs, WAIT.pollMs), 'precondition: archived during the write')
+  assertNotStarted(w, await goOn(), ARCHIVED)
+  assert.equal((await archiving)?.ok, true, 'the archive finishes')
+})
+test('PS1-ARCHIVE-ICONSTART-ST-02 an archive starts during the icon write and is still in core after it: the start is refused project-archived with no ensure', async (t) => {
+  const w = await open(t)
+  const goOn = await pendingIconStart(w)
+  const end = await hold(w, 'archive', PROJECTS.failed.id)
+  assertNotStarted(w, await goOn(), ARCHIVED)
+  refused(await end(), FAILS.code)
+})
+test('PS1-ARCHIVE-ICONSTART-ST-03 an archive starts and fails during the icon write: the start goes on, with its icon', async (t) => {
+  const w = await open(t)
+  const goOn = await pendingIconStart(w)
+  refused(await (await hold(w, 'archive', PROJECTS.failed.id))(), FAILS.code)
+  assert.equal((await goOn())?.ok, true, 'the start goes on')
+  assert.equal(w.calls().ensure.length, 1, 'one ensure')
+  assert.deepEqual([w.stored(PROJECTS.failed.id).projectSessionStatus, w.stored(PROJECTS.failed.id).icon], [STATUS.active, 'rocket'])
+})
 test('PS1-ARCHIVE-ICONSTART-ST-04 a deletion claims the Project after the start\'s checks and before its icon write: the start is refused project-deleting with no ensure', async (t) => {
   const w = await open(t)
   const { preview } = await w.service.deleteProject({ id: PROJECTS.failed.id })

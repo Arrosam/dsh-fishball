@@ -263,7 +263,7 @@ test('B6 a completed turn of a start-failed Project makes it active without a re
 
 test('B7 the Projects and tasks under it keep their state', async (t) => {
   const w = await led(t)
-  const id = await created(w)
+  const id = await created(w, { parent: P.root })
   const child = accepted(await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('child'), parent_project_id: id, ...BRIEF })).project.id
   const made = accepted(await w.manage(id, TB2A.tool.add, { tasks: [{ title: next('task'), ...BRIEF, ...{ status: S.blocked, block: { reason: 'fbtest', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' } } } }] })).created[0].id
   const before = json([project(w, child), w.task(made)])

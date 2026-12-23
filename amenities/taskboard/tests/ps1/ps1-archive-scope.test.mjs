@@ -1,9 +1,9 @@
 // Archive and starts beyond one Project and one moment (lead, 2026-12-23), written by the test subagent from the
 // requirements only. F1: a Project whose session is already archived is started by nothing: its repeated create is
 // refused project-archived and recovery passes it by until it is unarchived. F2: while the start of a bound child runs,
-// archive, unarchive and delete confirm of its parent and grandparent are refused project-session-unavailable, as for the
-// child itself; a start that has not bound, or of an unrelated Project, blocks nothing. An archive still in core is
-// ps1-archive-inflight.test.mjs.
+// the delete confirm of its parent and grandparent, and archive, unarchive and delete confirm of the child itself, are
+// refused project-session-unavailable; a start that has not bound, or of an unrelated Project, blocks no delete. Archive and
+// unarchive reach one Project alone (2026-12-24, project-reclaim.test.mjs). An archive still in core is ps1-archive-inflight.test.mjs.
 // Level: the real store and service over ps1/world.mjs. Techniques: decision tables (standing x repeated create; running
 // start x refused Project x how it ends), EP of starts that do not block, state transitions (unarchive, settle).
 import assert from 'node:assert/strict'
@@ -103,25 +103,28 @@ const confirmDelete = async (w, id) => {
   const { preview } = await w.service.deleteProject({ id })
   return () => coreAnswer(() => w.service.deleteProject({ id, confirm_token: preview.confirm_token }))
 }
-async function assertAllWork(w, id, label) {
-  for (const action of ['archive', 'unarchive']) { const out = await w[action](id); assert.equal(out?.ok, true, label + ', ' + action + ': ' + json(out)) }
+/** `actions`, then the delete of `id` work. */
+async function assertAllWork(w, id, label, actions = []) {
+  for (const action of actions) { const out = await w[action](id); assert.equal(out?.ok, true, label + ', ' + action + ': ' + json(out)) }
   const out = await (await confirmDelete(w, id))()
   assert.equal(out?.ok, true, label + ', delete: ' + json(out))
   assert.equal(w.stored(id), null, label + ': deleted')
 }
 for (const { by, ...started } of BOUND_STARTS) for (const { ends, plan, status } of ENDS) for (const target of ['parent', 'grandparent', 'the child itself']) {
-  test('PS1-ARCHIVE-SUBTREE-DT-01 while ' + by + ' runs, archive, unarchive and delete confirm of ' + target + ' are refused project-session-unavailable with no core call, claim or write; once it ' + ends + ' they work', async (t) => {
+  // Archive and unarchive of an ancestor do not reach the child's session.
+  const actions = target === 'the child itself' ? ['archive', 'unarchive'] : []
+  test('PS1-ARCHIVE-SUBTREE-DT-01 while ' + by + ' runs, ' + [...actions, 'delete confirm'].join(', ') + ' of ' + target + ' refused project-session-unavailable with no core call, claim or write; once it ' + ends + ' they work', async (t) => {
     const { w, id, end } = await running(t, started, plan)
     assert.equal(w.stored(id).projectHandoff.state, HANDOFF.bound, 'precondition: the child is bound')
     const targetId = { parent: PARENT.id, grandparent: GRAND.id }[target] ?? id
     const confirm = await confirmDelete(w, targetId)
-    for (const [label, attempt] of [['archive', () => w.archive(targetId)], ['unarchive', () => w.unarchive(targetId)], ['delete confirm', confirm]]) {
+    for (const [label, attempt] of [...actions.map((action) => [action, () => w[action](targetId)]), ['delete confirm', confirm]]) {
       const out = await withoutEffect(w, label, attempt)
       assert.deepEqual([label, out?.ok, out?.code], [label, false, CODE.unavailable], json(out))
     }
     await end()
     assert.equal(w.stored(id).projectSessionStatus, status, 'precondition: the start ' + ends)
-    await assertAllWork(w, targetId, 'after the start')
+    await assertAllWork(w, targetId, 'after the start', actions)
   })
 }
 /** Starts that block nothing above PARENT: the plan holds them before core binds, or they are elsewhere. */
@@ -131,7 +134,7 @@ const FREE_STARTS = Object.freeze([
   { by: 'an unrelated Project\'s bound start', start: (w) => w.startRoute({ projectId: OUTSIDE.id }), plan: { action: 'waitAfterBind' }, survives: true },
 ])
 for (const { by, plan, survives, ...started } of FREE_STARTS) for (const [target, targetId] of [['parent', PARENT.id], ['grandparent', GRAND.id]]) {
-  test('PS1-ARCHIVE-SUBTREE-EP-01 ' + by + ' does not block archive, unarchive and delete of the ' + target + '; afterwards only an unrelated Project is still there', async (t) => {
+  test('PS1-ARCHIVE-SUBTREE-EP-01 ' + by + ' does not block the delete of the ' + target + '; afterwards only an unrelated Project is still there', async (t) => {
     const { w, id, end } = await running(t, started, plan)
     const before = clone(w.stored(id))
     assert.ok(before, 'precondition: the started Project is stored')

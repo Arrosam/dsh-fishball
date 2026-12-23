@@ -11,7 +11,6 @@ import { WAKE_CLASS } from 'fishball-shared/wake-source'
 import { answerRoute, frame, json } from '../c06/fixture.mjs'
 import { BUDGET, board, boot, call, carrying, createProject, createTask, history, idle, next, quiet, sleep, taskOf, when } from './owner-answer/harness.mjs'
 
-const ARCHIVE = '/api/fishball-taskboard/project/archive'
 const OPTIONS = Object.freeze({ timeout: 240_000 })
 const QUESTION = Object.freeze({ question: 'fbtest may it be deleted?', options: [{ label: 'fbtest yes' }, { label: 'fbtest no' }] })
 
@@ -126,13 +125,12 @@ test('B2c other cards stay open in the same deck: the answered question\'s task 
   for (const text of words) await nothingNew([project.session, main], before, text, 'both answered')
 })
 
-test('B2d the Project was archived while the question stood: the answer unblocks the task, its card is gone and the task\'s session gets the words once', OPTIONS, async () => {
+test('B2d the Project was archived (by DSH itself: the board refuses it while a task is open) while the question stood: the answer unblocks the task, its card is gone and the task\'s session gets the words once', OPTIONS, async () => {
   const project = await createProject()
   const task = await createTask(project.session)
   const asked = await escalate(project.session, task)
   await quiet(project.session)
-  const archived = await h.request(ARCHIVE, { method: 'POST', body: { projectId: project.id } })
-  assert.equal(archived.status, 200, json(archived.json))
+  assert.equal(await h.call('oaNativeArchive', { sessionId: project.session, archived: true }), true, 'harness: archived')
   assert.equal(await isOpen(asked.card), true, 'precondition: the card stays answerable')
   const words = next('OWNER WORDS')
   await ownerAnswers(asked.card, words)

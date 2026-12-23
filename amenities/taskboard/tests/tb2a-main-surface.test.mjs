@@ -33,7 +33,7 @@ const assertUnchanged = (w, before, label) => {
   assert.equal(w.revision(), before.revision, label + ': revision changed')
 }
 
-test('TB2A-MAIN-SURFACE-EP: main registers the coordinator + Default-pinned own-Project tools, has no write_watch_hook, taskboard_project is create/start only (no confirm_token), and main reads every Project', async (t) => {
+test('TB2A-MAIN-SURFACE-EP: main registers the coordinator + Default-pinned own-Project tools, has no write_watch_hook, taskboard_project has no rename/list/delete (no confirm_token), and main reads every Project', async (t) => {
   const root = projectRecord({ id: pid(1), name: 'fbtest root' })
   const sib = projectRecord({ id: pid(2), name: 'fbtest sibling', parent: pid(1) })
   const doc = makeDoc({

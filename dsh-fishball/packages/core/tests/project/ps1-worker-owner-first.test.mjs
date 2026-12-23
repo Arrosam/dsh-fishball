@@ -82,7 +82,8 @@ test('RV6-F1-ST after a restart the owner speaks first in a task\'s session; the
 test('RV6-F1-PROJECT after a restart the owner speaks first in a Project\'s session; archived, then unarchived with an instruction: the same session runs on, one instruction, one brief', OPTIONS, async () => {
   ;({ h, main } = await restart())
   await spokenFirst(project.session)
-  await post('project/archive', { projectId: project.id })
+  // By DSH itself: the board refuses to archive a Project whose task is open.
+  assert.equal(await h.call('oaNativeArchive', { sessionId: project.session, archived: true }), true, 'harness: archived')
   const instruction = next('back to')
   await post('project/unarchive', { projectId: project.id, instruction })
   await runsAgain(project.session, instruction, 'unarchived')

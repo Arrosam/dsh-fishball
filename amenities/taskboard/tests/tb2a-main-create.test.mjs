@@ -22,21 +22,21 @@ const FAN_OUT = Object.freeze([2, 2, 1])
 const REFRESHES = 3
 const ACTIVE = projectRecord({ id: pid(1), name: 'fbtest MC active' })
 const FAILED = projectRecord({ id: pid(2), name: 'fbtest MC failed', status: STATUS.startFailed })
-/** The kinds of root main hangs a tree under: the argument, and the stored parent. */
+/** The kinds of root main hangs a tree under: the argument, the stored parent, and the tree's fan-out (four levels in all). */
 const ROOTS = Object.freeze([
-  ['Home (no parent)', undefined, null], ['Default', TB2A.defaultProjectId, TB2A.defaultProjectId],
-  ['an existing active Project', ACTIVE.id, ACTIVE.id], ['an existing start-failed Project', FAILED.id, FAILED.id],
+  ['Home (no parent)', undefined, null, FAN_OUT], ['Default', TB2A.defaultProjectId, TB2A.defaultProjectId, FAN_OUT],
+  ['an existing active Project', ACTIVE.id, ACTIVE.id, FAN_OUT.slice(0, 2)], ['an existing start-failed Project', FAILED.id, FAILED.id, FAN_OUT.slice(0, 2)],
 ])
 const world = (t, doc = makeDoc({ projects: [ACTIVE, FAILED] })) => indexWorld(t, { doc })
 /** One main create in the owner's turn. */
 const create = (w, callId, args) => w.callMain(T.project, { action: 'create', ...BRIEF, ...args }, { callId, turn: TURN, ownerWords: OWNER_WORDS })
 const named = (w, name) => w.doc().projects.filter((project) => project.name === name)
 const projectIds = (w) => w.doc().projects.map((project) => project.id)
-/** Create FAN_OUT's tree under `root` level by level, outer first; answers its nodes with the calls that made them. */
-async function createTree(w, root) {
+/** Create `fanOut`'s tree under `root` level by level, outer first; answers its nodes with the calls that made them. */
+async function createTree(w, root, fanOut = FAN_OUT) {
   const nodes = []
   let outer = [{ id: root, name: 'fbtest MC' }]
-  for (const count of FAN_OUT) {
+  for (const count of fanOut) {
     const level = []
     for (const parent of outer) for (let n = 0; n < count; n += 1) {
       const name = parent.name + '.' + n
@@ -51,11 +51,11 @@ async function createTree(w, root) {
   return nodes
 }
 
-for (const [label, root, storedRoot] of ROOTS) {
-  test('TB2A-MAIN-CREATE-DT-01 main creates three levels with several children each under ' + label + ' in one turn: every node once, under its parent, with its own session; repeating every call creates nothing more', async (t) => {
+for (const [label, root, storedRoot, fanOut] of ROOTS) {
+  test('TB2A-MAIN-CREATE-DT-01 main creates ' + fanOut.length + ' levels with several children each under ' + label + ' in one turn: every node once, under its parent, with its own session; repeating every call creates nothing more', async (t) => {
     const w = await world(t)
     const before = projectIds(w)
-    const nodes = await createTree(w, root)
+    const nodes = await createTree(w, root, fanOut)
     const assertTree = () => {
       assert.deepEqual(projectIds(w), [...before, ...nodes.map((node) => node.id)], 'exactly the tree was added')
       for (const node of nodes) assert.deepEqual(named(w, node.name).map((project) => project.parent_project_id), [node.parent === root ? storedRoot : node.parent], node.name + ': once, under its parent')
@@ -102,7 +102,7 @@ test('TB2A-MAIN-CREATE-EP-01 main\'s model cannot pass a caller: scope, sessionI
 })
 test('TB2A-MAIN-CREATE-ST-03 a restart, repeated target refreshes and the manager\'s start leave the same Projects', async (t) => {
   const first = await world(t)
-  await createTree(first, FAILED.id)
+  await createTree(first, FAILED.id, FAN_OUT.slice(0, 2))
   const ids = projectIds(first)
   const w = await world(t, first.doc())
   const passes = () => w.projectCalls.ensure.length

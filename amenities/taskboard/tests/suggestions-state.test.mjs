@@ -109,7 +109,7 @@ suggestRow(world, 'TBNS-ST-03', 'late answer', 'SUG 5: a task appearing while th
   assert.deepEqual(titlesOf(await shown(tb)), ['fbtest own'])
 })
 
-suggestRow(world, 'TBNS-ST-04', 'archive', 'SUG 1, 2, 5, 7: archiving the last Project with open work empties the board (epoch + 1); a descendant only below an archived ancestor is out too, and nothing archived is sent; restoring it makes the board active and aborts the request in flight', async (tb) => {
+suggestRow(world, 'TBNS-ST-04', 'archive', 'SUG 1, 2, 5, 7: archiving the last Project with open work (in DSH\'s own session list: the board refuses it) empties the board (epoch + 1); a descendant only below an archived ancestor is out too, and nothing archived is sent; restoring it makes the board active and aborts the request in flight', async (tb) => {
   const visible = await openTask(tb, 'visible')
   const parent = await createSettledProject(tb, FIXTURE.name('next archived'))
   const child = await createSettledProject(tb, FIXTURE.name('next child'), parent.id)
@@ -119,10 +119,10 @@ suggestRow(world, 'TBNS-ST-04', 'archive', 'SUG 1, 2, 5, 7: archiving the last P
   await close(tb, visible.id)
   const [epoch, from] = [await epochOf(tb), await callCount(tb)]
   await tb.call('judgeAnswers', { answers: [answerOf(pickOf('fbtest visible work', taskSlot(visible)))] })
-  okRoute(await archiveRoute(tb, { projectId: parent.id }))
+  const { projectSessionId: sessionId } = await entryOf(tb, parent.id)
+  const archiveParent = () => tb.call('corePs1ArchiveSession', { sessionId })
+  await archiveParent()
   await shownWhen(tb, epoch + 1, PHASE.loading)
-  // Only the ancestor stays archived in core's own listing.
-  await tb.call('corePs1UnarchiveSession', { sessionId: (await entryOf(tb, child.id)).projectSessionId })
   assert.equal((await entryOf(tb, child.id)).archived, false, 'precondition: the child itself is not archived')
   await settled(tb, epoch + 1)
   const [call] = await callsWhen(tb, from, 1)
@@ -132,28 +132,28 @@ suggestRow(world, 'TBNS-ST-04', 'archive', 'SUG 1, 2, 5, 7: archiving the last P
   await shownWhen(tb, epoch + 1, PHASE.active)
   await tb.call('judgeAnswers', { answers: [{ script: [{ text: answerOf() }], hold: true }] })
   const second = await callCount(tb)
-  okRoute(await archiveRoute(tb, { projectId: parent.id }))
+  await archiveParent()
   await callsWhen(tb, second, 1)
   okRoute(await unarchiveRoute(tb, { projectId: parent.id }))
   assert.ok(await until(async () => (await callsWhen(tb, second, 1))[0].aborted, WAIT.untilMs, WAIT.pollMs), 'restoring aborts the request')
   await shownWhen(tb, epoch + 2, PHASE.active)
   for (const task of [open, childOpen]) await close(tb, task.id)
-  okRoute(await archiveRoute(tb, { projectId: parent.id }))
+  for (const { id } of [child, parent]) okRoute(await archiveRoute(tb, { projectId: id }))
 })
 
-suggestRow(world, 'TBNS-ST-09', 'archive unread', 'SUG 1, 2, 5: with no page reading, archiving the last open Project (by the route, or in DSH\'s own session list) still asks once, and restoring it either way ends the round and aborts the request in flight', async (tb) => {
+suggestRow(world, 'TBNS-ST-09', 'archive unread', 'SUG 1, 2, 5: with no page reading, archiving the last open Project in DSH\'s own session list (the board\'s route refuses open work) still asks once, and restoring it by the route or there ends the round and aborts the request in flight', async (tb) => {
   const visible = await openTask(tb, 'visible')
   const project = await createSettledProject(tb, FIXTURE.name('next native'))
   const open = await openTask(tb, 'native open', {}, project.id)
   await close(tb, visible.id)
   const { projectSessionId: sessionId } = await entryOf(tb, project.id)
   await inputs([
-    ['routes', async () => okRoute(await archiveRoute(tb, { projectId: project.id })), async () => okRoute(await unarchiveRoute(tb, { projectId: project.id }))],
-    ['DSH\'s session list', () => tb.call('corePs1ArchiveSession', { sessionId }), () => tb.call('sugNativeUnarchive', { sessionId })],
-  ], async (_label, archive, restore) => {
+    ['restored by the route', async () => okRoute(await unarchiveRoute(tb, { projectId: project.id }))],
+    ['restored in DSH\'s session list', () => tb.call('sugNativeUnarchive', { sessionId })],
+  ], async (_label, restore) => {
     const [epoch, from] = [await epochOf(tb), await callCount(tb)]
     await tb.call('judgeAnswers', { answers: [{ script: [{ text: answerOf() }], hold: true }] })
-    await archive()
+    await tb.call('corePs1ArchiveSession', { sessionId })
     await callsWhen(tb, from, 1)
     await restore()
     await storedWhen(tb, (s) => s.epoch === epoch + 1 && s.phase === STORED.active, 'the restored task ends the round')

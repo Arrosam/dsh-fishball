@@ -69,14 +69,14 @@ function fixtureDoc({ withTasks = true } = {}) {
   })
 }
 
-// taskboard_project is mounted for a Project only as a refusal entry (owner, 2026-12-23: only main creates Projects), like
-// taskboard_write_watch_hook.
+// taskboard_project is mounted for a Project to archive its direct child Projects (2026-12-24, project-reclaim.test.mjs); it
+// refuses everything else (owner, 2026-12-23: only main creates Projects).
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
   T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project, T.task,
 ].sort())
 const OPTIONAL_PROJECT_REFUSALS = Object.freeze([T.writeWatchHook])
 
-test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetup mounts the Project role tools (taskboard_project included) and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; an optional write_watch_hook refusal and every non-create taskboard_project action answer project-not-allowed, its create project-create-main-only; no memo/project_message tool', async (t) => {
+test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetup mounts the Project role tools (taskboard_project included) and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; an optional write_watch_hook refusal and taskboard_project start/rename/list/delete answer project-not-allowed, its create project-create-main-only; no memo/project_message tool', async (t) => {
   const w = await indexWorld(t, { doc: fixtureDoc() })
   assert.ok(w.state.projectSetups.length >= 1, 'index registers manager.registerProjectSetup')
   const info = await w.projectInfo(OWN)
@@ -120,7 +120,7 @@ test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetu
     if (!info.tools.has(name)) continue
     refusal(await w.callProject(info, name, { instruction: 'fbtest' }, { callId: 'call-project-refuse-' + name }), C.projectNotAllowed)
   }
-  // taskboard_project refuses every action (the forced creates are tb2a-project-create.test.mjs).
+  // taskboard_project refuses every action but archive (the forced creates are tb2a-project-create.test.mjs).
   for (const [action, code] of [...['start', 'rename', 'list', 'delete'].map((other) => [other, C.projectNotAllowed]), ['create', C.projectCreateMainOnly]]) {
     const before = snapshot(w)
     refusal(await w.callProject(info, T.project, { action }, { callId: 'call-project-refuse-' + action }), code)

@@ -4,12 +4,12 @@
 // nothing runs by itself, wherever Fishball stops on the way. A retry goes on in the same session, without a second brief.
 // World: ./ps1-worker/world.mjs; fixtures and readers: ./ps1-worker/unstarted.mjs.
 // Techniques: state transition (first turn -> archived -> open -> retried -> completed), decision table (what the Project had done x how
-// it was unarchived), EP (root, descendant, never archived), BVA (three notices).
+// it was unarchived), EP (never archived, two Projects), BVA (three notices).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A } from './tb2a/world.mjs'
 import { BRIEF, CODE, ROUTE, created, deliverable, ensures, failFirst, led, occurrences, pageEntry, project, reread, shown, standing, start, stir, toMain, toProject, toStart } from './ps1-worker/unstarted.mjs'
-import { P, W1, accepted, clone, json, next, world } from './ps1-worker/world.mjs'
+import { P, T1, W1, accepted, clone, fixture, json, next, world } from './ps1-worker/world.mjs'
 
 const PS = TB2A.session.status
 const O = W1.outcome
@@ -28,10 +28,6 @@ async function archive(w, id, running = [id]) {
   await w.settle(12)
 }
 const unarchive = async (w, id, more = {}) => { const out = await w.ownerPost(UNARCHIVE, { projectId: id, ...more }); await w.settle(12); return out }
-async function child(w, parent) {
-  const out = accepted(await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('child'), parent_project_id: parent, ...BRIEF }), 'child')
-  return out.project.id
-}
 
 for (const admitted of [false, true]) for (const [who, retry] of Object.entries(RETRIES)) {
   test('AF-1 archived in its first turn (brief ' + (admitted ? '' : 'not ') + 'taken in): start-failed with its reason once that turn ends, main not told while it is archived; unarchived main is told once and nothing runs; ' + who + ' goes on in the same session, and a completed turn ends it for good', async (t) => {
@@ -85,40 +81,14 @@ test('AF-2 archived while its retried first turn ran: start-failed again, told o
   assert.deepEqual(deliverable(w, id).map((r) => shown(w, r).includes(LOST)), [true])
 })
 
-test('AF-3 archived along with its parent: each Project that had not completed its first turn is start-failed, told once each; the others are unchanged', async (t) => {
-  const w = await led(t)
-  const root = await created(w, { admitted: true })
-  const [first, second, worked] = [await child(w, root), await child(w, root), await child(w, root)]
-  await w.projectTurn(worked)
-  await w.settle(12)
-  const before = json(project(w, worked))
-  await archive(w, root, [root, first, second])
-  accepted(await unarchive(w, root))
-  await reread(w)
-  assert.deepEqual([root, first, second].map((id) => standing(w, id)), [FAILED, FAILED, FAILED])
-  assert.deepEqual([root, first, second, worked].map((id) => occurrences([w], id)), [1, 1, 1, 0])
-  assert.equal(json(project(w, worked)), before)
-})
-
-test('AF-4 the owner unarchives with an instruction: that Project runs and is no failed start; one archived along with it is', async (t) => {
-  const w = await led(t)
-  const root = await created(w, { admitted: true })
-  const below = await child(w, root)
-  await archive(w, root, [root, below])
-  accepted(await unarchive(w, root, { instruction: 'fbtest go on with this' }))
-  assert.deepEqual([standing(w, root), standing(w, below)], [RUNS, FAILED])
-  assert.deepEqual([occurrences([w], root), occurrences([w], below)], [0, 1])
-  await failFirst(w, root)
-  assert.deepEqual(standing(w, root), [PS.startFailed, CODE], 'its first turn still counts: an error is a failed start')
-})
-
 for (const [label, prepare] of Object.entries({
   'has completed a turn': async (w, id) => { await w.projectTurn(id) },
   'had failed to start, main having read it': async (w, id) => { await failFirst(w, id); await w.projectTurn(P.default) },
   'is from before this version': null,
 })) {
   test('AF-5 a Project that ' + label + ' is archived and unarchived: its record is unchanged and nobody is told', async (t) => {
-    const w = await led(t)
+    // An archive is refused while the Project has open tasks: the one of P.child is done here.
+    const w = await led(t, prepare === null ? { doc: fixture({ led: [T1.own, T1.own2, T1.sib, T1.def], patch: { [T1.child]: { status: TB2A.status.done, closedAt: 1 } } }) } : {})
     const id = prepare === null ? P.child : await created(w, { admitted: true })
     await prepare?.(w, id)
     await w.settle(12)
@@ -163,22 +133,13 @@ test('AF-7 archived in its first turn again and again, main starting it each tim
   assert.equal(occurrences([w], id), MOST)
 })
 
-test('AF-8 a Project that was not archived is not taken for one whose first turn an archive ended: an unarchive of it, or of its parent, while its first turn runs changes nothing of it', async (t) => {
+test('AF-8 a Project that was not archived is not taken for one whose first turn an archive ended: an unarchive of it while its first turn runs changes nothing of it', async (t) => {
   const w = await led(t)
   const alone = await created(w, { admitted: true })
-  const root = await created(w, { admitted: true })
-  await w.projectTurn(root)
-  const below = await child(w, root)
-  // Archived together; the child was unarchived and started again on its own, and works while its parent is unarchived.
-  await archive(w, root, [below])
-  accepted(await unarchive(w, below), 'the child alone')
-  accepted(await start(w, {}, below))
-  await w.settle(12)
-  const before = [alone, below].map((id) => [json(project(w, id)), occurrences([w], id)])
+  const before = [json(project(w, alone)), occurrences([w], alone)]
   await unarchive(w, alone)
-  accepted(await unarchive(w, root))
   await reread(w)
-  assert.deepEqual([alone, below].map((id) => [json(project(w, id)), occurrences([w], id)]), before)
+  assert.deepEqual([json(project(w, alone)), occurrences([w], alone)], before)
 })
 
 // --------------------------------------------------------- Fishball stops, or the board cannot write, on the way
@@ -522,21 +483,5 @@ test('AF-P1 two independent Projects archived in their first turn: unarchiving o
     accepted(await unarchive(w, other))
     await reread(w)
     assert.deepEqual([standing(w, other), occurrences([w], other)], [FAILED, 1])
-  }
-})
-
-test('AF-P2 a child archived in its first turn, then its parent archived too: that writes nothing of the child; unarchived with its parent it is start-failed, told once', async (t) => {
-  for (const ended of [true, false]) {
-    const w = await led(t)
-    const root = await created(w, { admitted: true })
-    await w.projectTurn(root)
-    const below = await child(w, root)
-    await archive(w, below, ended ? [below] : [])
-    const before = json(project(w, below))
-    await archive(w, root, [])
-    assert.equal(json(project(w, below)), before, 'archiving the parent; end heard: ' + ended)
-    accepted(await unarchive(w, root))
-    await reread(w)
-    assert.deepEqual([standing(w, below), occurrences([w], below)], [FAILED, 1])
   }
 })
