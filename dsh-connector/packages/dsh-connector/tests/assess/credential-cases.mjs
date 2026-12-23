@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { bash, DECLARED, DIR, L, LOW, MARK, MODE, RISK, STATUS, tool } from './constants.mjs'
 import {
-  ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, DATA_FILES, EXACT, HEAVY, KEY_VARIABLES, LOW_CALLS, NAME_FORMS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES,
+  ADDED, BAD_TAKES, CERTAINLY_DATA, CONTENT_CALLS, CONTENT_HIDES, CREDENTIAL_NAMES, CURL_OPTIONS, CURL_REPEATS, DATA_FILES, EXACT, HEAVY, KEY_VARIABLES, LOW_CALLS, NAME_FORMS, NOT_CERTAINLY_DATA, NOT_CREDENTIAL, ORDINARY, OTHER_FILES,
   PLACES, PLAIN_NAMES, REVIEWED, RUNS, RUNS_WHAT_IT_HIDES, S, SAMPLES, TIME, TOKEN_FORMS, WORDS,
 } from './credential-constants.mjs'
 import { assertAbsent, assertHidden, assertPlain, assertShape, check, partsOf, plainParts, rowOf, show } from './oracle.mjs'
@@ -132,14 +132,22 @@ export function registerCredentialCases(sdk) {
   })
 
   // ---------------------------------------------------------------- A8
+  /** Judges one call and says how long it took; whatever it finds has the closed shape. */
+  const timed = (assessCall, { toolName, value }) => {
+    const started = performance.now()
+    const a = assessCall({ toolName, args: { text: '', status: STATUS.complete, value }, mode: MODE.write, root: DIR.root, reason: '' })
+    const ms = performance.now() - started
+    assertShape(a)
+    assert.ok(ms < TIME.budgetMs, `${toolName}: ${Math.round(ms)} ms`)
+    return a
+  }
+  for (const [part, optionOf] of CURL_OPTIONS) row('ASSESS3-A8-TIME', `curl ${part}`, `${CURL_REPEATS} of it, then an option no shape knows: under ${TIME.budgetMs} ms, never low`, (assessCall) => {
+    const a = timed(assessCall, bash(`curl ${Array.from({ length: CURL_REPEATS }, (_, n) => optionOf(n + 1)).join(' ')} --unknown`))
+    assert.notEqual(a.risk, RISK.low)
+    if (masked(a)) assert.equal(a.blocked, 'hidden')
+  })
   for (const unit of HEAVY) row('ASSESS3-A8-TIME', show(unit), `${TIME.bytes / 1024} KB of it, as a command and as a file: under ${TIME.budgetMs} ms each`, (assessCall) => {
     const text = unit.repeat(Math.floor(TIME.bytes / unit.length))
-    for (const { toolName, value } of [bash(text), tool('write', { file_path: 'a.txt', content: text })]) {
-      const started = performance.now()
-      const a = assessCall({ toolName, args: { text: '', status: STATUS.complete, value }, mode: MODE.write, root: DIR.root, reason: '' })
-      const ms = performance.now() - started
-      assertShape(a)
-      assert.ok(ms < TIME.budgetMs, `${toolName}: ${Math.round(ms)} ms`)
-    }
+    for (const call of [bash(text), tool('write', { file_path: 'a.txt', content: text })]) timed(assessCall, call)
   })
 }

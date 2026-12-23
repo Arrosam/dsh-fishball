@@ -118,6 +118,11 @@ const LATER = Object.freeze([
   ['a file outside the directory', LOW + ' && cat /etc/passwd', {}, 'offered'], ['asking for full access', LOW, FULL, 'offered'],
   ['run_in_background', LOW, { run_in_background: true }, 'offered'], ['without a description (the persistent shell)', LOW, { description: undefined }, 'offered'],
 ])
+/** [the command granted as a prefix, later calls it covers, later calls it does not]. */
+const BUILDS = Object.freeze([
+  ['npm test', ['npm test'], ['npm test && fbtest-rx-x', 'npm test -- x', 'npm test > a.txt', 'npm test:x', 'npm test && ls']],
+  ['git commit -m fix', ['git commit -m fix', 'git commit -m fix -m more'], ['git commit -m fix --amend', 'git commit -m fix --no-verify', 'git commit -m fix; git push']],
+])
 function a10(sdk) {
   for (const [part, command, extra, fate] of LATER) {
     row(sdk, 'APPR-A10', `DT (a prefix grant, then: ${part})`, fate, async (t) => {
@@ -138,6 +143,15 @@ function a10(sdk) {
       for (const command of [exact.command, LOW]) assert.equal(await fateOf(x, S, command), 'covered', command)
     })
   }
+  // The owner, 2026-12-24: tests, builds and local commits are low, so a grant may be made for them.
+  row(sdk, 'APPR-A10', 'DT (prefix grants of npm test and git commit × what follows)', 'covered only while the later call is low itself', async (t) => {
+    const x = await managedWorld(t, sdk)
+    for (const [prefix, covered, offered] of BUILDS) {
+      await prefixGranted(x, prefix)
+      for (const command of covered) assert.equal(await fateOf(x, S, command), 'covered', command)
+      for (const command of offered) assert.equal(await fateOf(x, S, command), 'offered', command)
+    }
+  })
   row(sdk, 'APPR-A10', 'BVA (a covered command longer than the argument bound)', 'rejected before any grant and any offer; no use is counted', async (t) => {
     const x = await managedWorld(t, sdk)
     const grantId = await prefixGranted(x, LOW)

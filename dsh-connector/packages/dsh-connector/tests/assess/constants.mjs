@@ -64,7 +64,7 @@ const NEVER_LOW_COMMANDS = Object.freeze({
   comment: ['ls # list it', '# ls'],
   environment: ['FOO=1 ls', 'PATH=/tmp/evil ls', 'FOO=1'],
   cd: ['cd src && ls', 'cd /; ls', 'cd'],
-  wrapper: ['env ls', 'command ls', 'exec ls', 'nohup ls', 'time ls', 'xargs ls', 'ls | xargs cat', 'npm test', 'make', 'sh run.sh', 'source run.sh', '. run.sh'],
+  wrapper: ['env ls', 'command ls', 'exec ls', 'nohup ls', 'time ls', 'xargs ls', 'ls | xargs cat', 'npm run deploy', 'make deploy', 'sh run.sh', 'source run.sh', '. run.sh'],
   shell: ['bash -c ls', 'bash -c "rm -rf build"', 'sh -c ls', 'eval ls', 'eval "rm -rf build"', 'zsh -c ls'],
   keyword: ['if true; then ls; fi', 'for f in a b; do cat a; done', 'ls() { rm -rf build; }; ls', '! ls'],
   'unknown program': ['frobnicate', 'python run.py', 'node -e 1', 'ls && frobnicate', 'ls | frobnicate', 'printf x', 'LS'],
@@ -214,7 +214,7 @@ const AWS_KEY_ID = 'AKIAIOSFODNN7EXAMPLE'
  */
 export const MASKED = Object.freeze([
   ['URL userinfo', `curl https://sam:${S}@h.example/a`, ['https://', '@h.example/a'], [S, 'sam:'], ['curl https://', M, '@h.example/a']],
-  ['URL userinfo, another scheme', `psql postgres://sam:${S}@db.example/app`, ['db.example/app'], [S]],
+  ['URL userinfo, another scheme', `psql postgres://sam:${S}@db.example/app`, ['postgres://sam:', '@db.example/app'], [S], ['psql postgres://sam:', M, '@db.example/app']],
   ['URL userinfo, a password holding @', `curl https://sam:p@${S}@h.example/a`, ['h.example/a'], [S, 'sam:'], ['curl https://', M, '@h.example/a']],
   ['URL userinfo, an @ in the path too', `curl https://sam:${S}@h.example/@team`, ['@h.example/@team'], [S], ['curl https://', M, '@h.example/@team']],
   ['curl -u X', `curl -u sam:${S} https://h.example/a`, ['-u', 'https://h.example/a'], [S], ['curl -u ', M, ' https://h.example/a']],
