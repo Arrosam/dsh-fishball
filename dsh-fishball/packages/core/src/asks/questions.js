@@ -616,7 +616,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   /** Withdraws a card that a rejection did not arrive, once there is nothing to tell; the round it held up may then be complete. */
   async function withdrawTold(card) {
-    const { next } = card.settled ? {} : withdrawalFrom(card)
+    const { next } = card === undefined || card.settled ? {} : withdrawalFrom(card)
     if (next === undefined) return
     await save(card, next)
     publish()
@@ -1023,7 +1023,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const { cardId, question } = APPROVAL_CARD.upgrade
     const kept = table.get(cardId)
     // Unread when main was cleared: it goes to the new main.
-    if (kept !== undefined && (kept.settled || kept.sessionId === sessionId)) return
+    if (kept !== undefined && (kept.settled || kept.sessionId === sessionId || claimedAnswers(kept).length > 0)) return
     await table.put(cardId, kept !== undefined || isUpgrade ? { cardId, sessionId, questions: [{ id: cardId, question, [Q.notice.flag]: true }], askedAt: Date.now() } : { cardId, sessionId, settled: true })
     publish()
   }

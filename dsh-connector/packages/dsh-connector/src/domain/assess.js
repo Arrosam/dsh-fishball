@@ -14,11 +14,30 @@ import { GRANT } from './constants.js'
 
 const { risk: RISK, label: LABEL, mark: MARK, blocked: BLOCKED } = ASSESSMENT
 
-const PASSED = { option: /^(?:-p|--password(?:=|$))/ }
-const LOGIN = { first: /^login\b/, ...PASSED }
-/** `npm config set name value`, `aws configure set name value`. */
-const CONFIG = { first: /^config(?:ure)? set$/, option: /^\S*(?:token|key|password|secret|auth)(?:=|$)/i }
-const MYSQL = { option: /^(?:-p(?=.)|--password=)/, env: true }
+/**
+ * The calls in which a masked value is certainly a credential, each as one whole pattern over the program's arguments: M is a
+ * mask; white space inside a word is written as another character, so a space always parts two words. What a pattern does not know (another option, an option in an option's place, a mask
+ * anywhere else) blocks the call, so a missing case costs an approval, never hides a target.
+ */
+const M = '\u0001'
+const shape = (...parts) => new RegExp('^' + parts.join('').replaceAll('M', M) + '$')
+const FLAGS = '-[sSfLkigI]*'
+const CURL = shape('(?:(?:', [
+  FLAGS + '[sSfLkigI]', '--(?:silent|show-error|fail|fail-with-body|location|insecure|include|head|get|compressed|http1\\.1|http2)',
+  '(?:' + FLAGS + '[XoAemwTx] ?|--(?:request|output|user-agent|referer|max-time|connect-timeout|write-out|retry|upload-file|proxy|cacert)[ =])[^M ]+',
+  '(?:' + FLAGS + 'H ?|--header[ =])[^M @][^M ]*M?', '(?:' + FLAGS + '[uUb] ?|--(?:user|proxy-user|cookie|oauth2-bearer)[ =])M',
+  '(?:' + FLAGS + '[dF] ?|--(?:data|data-raw|data-binary|data-urlencode|form|json)[ =])(?:[{[][^ ]*|[^ @<=]*(?:=(?![@<])[^ ]*)?)',
+  '(?:' + FLAGS + 'x ?|--proxy[ =])https?://M@[^M ]+', '(?:--url[ =])?https?://(?:M@)?[^M ?]*(?:\\?[^ ]*)?', 'https://hooks\\.slack\\.com/services/M', '[^-M @{][^M ]*',
+].join('|'), ')(?: |$))+')
+const POSTGRES = shape('(?:postgres(?:ql)?://M@)?[^M]*')
+const MYSQL = shape('(?:-[uhP] ?[^M -][^M ]* )*(?:(?:-pM|--password=M)(?: [^M]*)?|[^M]*)')
+const LOGIN = shape('login (?:(?:-u|--username)[ =][^M -][^M ]* )?(?:-p |--password[ =])M(?: [^M -][^M ]*)?')
+const NPM = shape('config set [^M -][^M ]*(?:[Tt]oken|[Pp]assword|[Aa]uth|[Kk]ey|[Ss]ecret)[ =]M')
+const SHAPES = Object.freeze({ __proto__: null, docker: LOGIN, podman: LOGIN, npm: NPM, pnpm: NPM, curl: CURL, psql: POSTGRES, pg_dump: POSTGRES, mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL,
+  git: shape('(?:clone|fetch|pull|push|ls-remote|remote (?:add|set-url) [^M -][^M ]*)(?: --(?:depth[ =]\\d+|quiet|tags|force|prune))* https?://M@[^M ]+(?: [^M -][^M ]*)*'),
+  sshpass: shape('-p ?M (?:ssh|scp|sftp|rsync) [^M]+'),
+  aws: shape('configure set [^M -][^M ]*(?:token|password|key|key_id|secret) M'),
+  'redis-cli': shape('(?:-[hp] [^M -][^M ]* )*(?:-a M(?: [^M]*)?|[^M]*)'), gh: shape('(?:api|auth|issue|pr|release|repo|run|workflow)(?: [^M]*)?') })
 const ESCALATION_TAKES = Object.freeze(['sandbox_permissions', 'justification'])
 const SHELL_TAKES = Object.freeze(['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', ...ESCALATION_TAKES])
 export const ASSESS = Object.freeze({
@@ -75,27 +94,20 @@ export const ASSESS = Object.freeze({
   /** Not the credential itself, so it stays visible: a scheme before it; a value that only names or computes it; docker's id=…,src=…; no value at all. */
   scheme: /(?:(?:bearer|basic|digest|token|negotiate|apikey|aws4-hmac-sha256)[ \t]+|pass:)(?=\S)/iy,
   names: /["']?\$(?:\w+|\{[^}]*\})["']?(?=[\s"'`;&|)]|$)/y, computes: /\$\(|`/y, plain: /^(?:id=|type=|(?:env|fd|file(?!:\/\/)):|(?:true|false|null|undefined)$)/,
-  /** Credentials told by their own form, as the group secret: a bearer, a URL's user (for ssh only with a password), known tokens, a Slack hook, one long random word. */
+  /** Credentials told by their place, as the group secret: a bearer, a URL's user (for ssh only with a password), a Slack hook. */
   forms: Object.freeze([/\bbearer[ \t]+(?=\S{0,80}\d|\S{20})(?<secret>[^\s"',;$]+)/dgi, /(?<![\w+.-])(?!(?:ssh|sftp|git\+ssh):)[a-z][a-z\d+.-]{0,20}:\/\/(?<secret>[^\s/"'?#]+)@/dgi,
-    /(?<![\w+.-])(?:ssh|sftp|git\+ssh):\/\/(?<secret>[^\s/"'?#:]*:[^\s/"'?#]+)@/dgi, /(?<![A-Za-z\d])(?<secret>(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|(?:npm|hf)_(?=[A-Za-z\d]{20}))(?=[\w.-]{0,80}\d)[\w.-]{12,})/dg,
-    /hooks\.slack\.com\/services\/(?<secret>[\w/]+)/dgi, /(?<![A-Za-z\d])(?=[a-z\d]{0,99}[A-Z])(?=[A-Z\d]{0,99}[a-z])(?=[A-Za-z]{0,99}\d)(?<secret>[A-Za-z\d]{32,})/dg]),
+    /(?<![\w+.-])(?:ssh|sftp|git\+ssh):\/\/(?<secret>[^\s/"'?#:]*:[^\s/"'?#]+)@/dgi, /hooks\.slack\.com\/services\/(?<secret>[\w/]+)/dgi]),
+  /** What only looks like one: known tokens, one long random word. Masked, but by itself it may as well be a file, a host or a table. */
+  looks: Object.freeze([/(?<![A-Za-z\d])(?<secret>(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abeprs]-|AKIA|ASIA|AIza|eyJ|(?:npm|hf)_(?=[A-Za-z\d]{20}))(?=[\w.-]{0,80}\d)[\w.-]{12,})/dg,
+    /(?<![A-Za-z\d])(?=[a-z\d]{0,99}[A-Z])(?=[A-Z\d]{0,99}[a-z])(?=[A-Za-z]{0,99}\d)(?<secret>[A-Za-z\d]{32,})/dg]),
   /** Options that take a credential although their name does not say so, by program (any with the word login: -p). A look-ahead: only written together. */
   options: Object.freeze([[/^curl$/, /^(?:-[sSfLkvigjnN]*[uUb]|--(?:user|proxy-user|cookie)=?)/], [/^(?:mysql|mariadb)/, /^-p(?=.)/], [/^redis-cli$/, /^-a/], [/^(?:sshpass|mongo\w+|twine|login)$/, /^-p/],
     [/^(?:un)?zip$|^sqlcmd$/, /^-P/], [/^7z/, /^-p(?=.)/], [/^ldapsearch$/, /^-w/], [/^security$/, /^-[wp]/], [/^openssl$/, /^pass:(?=.)/]]),
   cookieOption: /b$|cookie=?$/,
-  /**
-   * Where a credential is certainly data, by program: `first`, what its first two arguments must be; `next`, what must follow it; `option`, whose own rest or
-   * next word it may be; `url`, in a URL as the user or in the query; `env`, in an assignment before the program. Nothing else
-   * is: what merely looks like a token may be a script, a host, a table or a command there.
-   */
-  places: Object.freeze({ __proto__: null,
-    curl: { option: /^(?:-[sSfLkvigjnN]*[HuUbdF]|--(?:header|user|proxy-user|cookie|oauth2-bearer|data(?:-raw|-binary|-urlencode)?|form|json)(?:=|$))/, url: true, env: true },
-    wget: { option: /^--(?:header|(?:http-|ftp-|proxy-)?password)(?:=|$)/, url: true }, git: { first: /^(?:clone|fetch|pull|push|ls-remote|remote)(?: |$)/, url: true },
-    docker: LOGIN, podman: LOGIN, npm: CONFIG, pnpm: CONFIG, aws: CONFIG, 'redis-cli': { option: /^(?:-a|--pass)$/, env: true }, sshpass: { first: /^-p/, next: /^(?:ssh|scp|sftp|rsync)$/, ...PASSED }, mongosh: PASSED, twine: PASSED, helm: { first: /^(?:registry|repo) /, ...PASSED },
-    gpg: { option: /^--passphrase(?:=|$)/ }, openssl: { option: /^pass:/ }, psql: { url: true, env: true }, pg_dump: { url: true, env: true },
-    mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL, gh: { first: /^(?:api|auth|issue|pr|release|repo|run|workflow)(?: |$)/, env: true } }),
+  /** The programs that read a credential from an assignment before them; `runs`: what makes their own text run a program. */
+  env: Object.freeze(['curl', 'psql', 'pg_dump', 'mysql', 'mysqldump', 'mysqladmin', 'mariadb', 'redis-cli', 'gh']), runs: /^(?:psql|mysql|mariadb)$/, escapes: /\\(?!\n)|\bsystem\b/,
   /** Programs that may stand beside such a one: they never run what they read, so nothing left behind can run. */
-  besides: Object.freeze(['cd', 'mkdir', 'jq', 'tee', 'true', 'cat', 'ls', 'head', 'tail', 'wc', 'grep', 'echo', 'pwd']),
+  besides: Object.freeze(['cd', 'mkdir', 'jq', 'tee', 'true', 'cat', 'ls', 'head', 'tail', 'wc', 'grep', 'echo', 'pwd', 'uniq', 'date', 'sleep']),
   /** What else may be set for it: anything more (PATH, BASH_ENV, PAGER) could change what runs. */
   setting: /^\w*(?:REGION|HOST|PORT|USER(?:NAME)?|DATABASE|PROFILE)=/,
   /** What the shell fills in or runs; beside a mask it could reach the masked value. */
@@ -103,7 +115,7 @@ export const ASSESS = Object.freeze({
   /** A value that cannot be a path, a file reference, an address or a command line. */
   value: /^(?![./~@<]|[a-z][\w+.-]*:\/\/)[^\s`$()<>|;&\\{}[\]]+$/i,
   /** Files that are only read; JSON, YAML and TOML name commands too (package.json, workflows). Program text: a value without quotes there is an expression or a type. */
-  dataFile: /(?:^|[\\/])\.env(?:\.(?!sh$|[cm]?[jt]s$)\w+)?$|(?:^|[\\/])\.(?:npmrc|netrc|pypirc)$|\.(?:ini|properties|txt|md|csv)$/i,
+  dataFile: /(?:^|[\\/])\.env(?:\.(?:local|example|sample|test|development|production|staging))?$|(?:^|[\\/])\.(?:npmrc|netrc|pypirc)$|\.(?:ini|properties|txt|md|csv)$/i,
   /** Words alone, in a file or a program: a label, a type or a placeholder. Shown, so nothing hides behind them. */
   words: /^[\p{L}\s.,!?:'"-]*$/u,
   programFile: /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|lua|scala|dart|vue|svelte)$/i,
@@ -334,13 +346,14 @@ const VALUE_END = Object.freeze({ [TEXT.command]: /[\s"'`&;|,(){}<>]/g, [TEXT.pr
 const FORM_END = /&/g
 const CLOSES = Object.freeze({ '"': /(?<=(?:^|[^\\])(?:\\\\){0,50})"/g, "'": /'/g, '`': /`/g, '\\"': /\\"/g, "\\'": /\\'/g, '\\`': /\\`/g })
 
+const inHeader = (text, index) => /(?:-[a-zA-Z]*H|--header)[ =]?$/.test(text.slice(Math.max(0, index - 12), index))
 /** Whether a name joined so to a value names a credential in `kind` of text, rather than being prose, an expression or a type. */
 function joins(text, { index, groups: { open = '', name, close, sep, quote } }, kind) {
   if (!/[:=]/.test(sep)) return quote === undefined && text[index + open.length + name.length + sep.length] === '-' ? false : name.startsWith('-') || /\bconfig(?:ure)?(?:[ \t]+(?:set|--\w+))*[ \t]+\S*$/.test(text.slice(Math.max(0, index - 80), index))
   if (kind === TEXT.program) return quote !== undefined
   if (!sep.includes(':')) return kind === TEXT.data || sep === '='
   if (close !== undefined) return true
-  if (kind === TEXT.command) return (open !== '' || /(?:-H|--header)[ =]?$/.test(text.slice(Math.max(0, index - 9), index))) && /-|^(?:authorization|cookie)$/i.test(name)
+  if (kind === TEXT.command) return (open !== '' || inHeader(text, index)) && /-|^(?:authorization|cookie)$/i.test(name)
   // At the start of a line (also a patch's) or of an object's member: anything else before it makes it prose.
   return open !== '' || /(?:^|[\n{,[(+-])[ \t]*$/.test(text.slice(Math.max(0, index - 80), index))
 }
@@ -356,9 +369,9 @@ function holding(words, { start, end }) {
   return end <= words[low - 1]?.end ? words[low - 1] : undefined
 }
 
-/** The credentials of `text` (a command: with its `words`) by name and by form, each a span; `free`: one that may hold anything (a header, a cookie, a URL's user). */
+/** The credentials of `text` (a command: with its `words`) by name and by form, each a span; `free`: one that in a command may hold anything on its line (a header, a cookie, a URL's user); `guess`: it only looks like one. */
 function credentialsOf(text, kind, words = []) {
-  const spans = ASSESS.forms.flatMap((form) => [...text.matchAll(form)].map(({ indices }) => ({ start: indices.groups.secret[0], end: indices.groups.secret[1], free: true })))
+  const spans = [...ASSESS.forms, ...ASSESS.looks].flatMap((form) => [...text.matchAll(form)].map(({ indices }) => ({ start: indices.groups.secret[0], end: indices.groups.secret[1], free: true, guess: ASSESS.looks.includes(form) })))
   const named = new RegExp(ASSESS.named)
   for (let match = named.exec(text); match; match = named.exec(text)) {
     const { open, name, close, sep, quote } = match.groups
@@ -373,7 +386,7 @@ function credentialsOf(text, kind, words = []) {
     start += ASSESS.scheme.exec(text)?.[0].length ?? 0
     // A value ends at the quote it was opened with; inside the quotes of its whole word (a header, a form field), at theirs.
     const around = open !== undefined && close === undefined ? next(CLOSES[open], text, start) : text.length
-    let end = quote !== undefined ? next(CLOSES[quote], text, start) : text[start] === '[' ? next(/\]/g, text, start) : around === text.length ? next(VALUE_END[kind], text, start) : sep.includes(':') ? around : Math.min(around, next(FORM_END, text, start))
+    let end = quote !== undefined ? next(CLOSES[quote], text, start) : text[start] === '[' ? next(/\]/g, text, start) : around === text.length ? next(VALUE_END[kind], text, start) : inHeader(text, match.index) ? around : Math.min(around, next(FORM_END, text, start))
     // The shell joins what stands together: a value goes on behind a quote or a backslash, to the end of its word.
     if (kind === TEXT.command && close === undefined && (text[end - 1] === '\\' || /^["'][^\s;&|<>(),]/.test(text.slice(end, end + 2)))) end = holding(words, { start, end: start })?.end ?? end
     spans.push({ start, end, free: /^(?:authorization|cookie)$/i.test(name) })
@@ -428,29 +441,34 @@ function partsOf(text, masks, dangers) {
   return parts
 }
 
-/** Whether every masked value of a one-shot command stands where its program takes a credential (ASSESS.places), and nothing else there can reach it. */
+/** Whether every masked value of a one-shot command is certainly a credential to the program it is given to (SHAPES), and nothing else there can reach it. */
 function areData(text, spans, { programs, simple }) {
-  if (!simple || partsOf(text, merged(spans), []).some((part) => ASSESS.fillsIn.test(part.text ?? '')) || programs.some(({ redirects }) => redirects.some(({ operator }) => operator.startsWith('<')))) return false
-  const at = programs.findIndex(({ words }) => spans.some((span) => holding(words, span)))
-  const { words } = programs[at] ?? { words: [] }
-  const main = words.findIndex((word) => !ASSESS.assignment.test(word.text))
-  const place = ASSESS.places[words[main]?.text]
-  if (place === undefined || (place.first && !place.first.test(words.slice(main + 1, main + 3).map((word) => word.text).join(' ')))) return false
-  if (!programs.every((program, index) => index === at || ASSESS.besides.includes(program.words[0]?.text))) return false
-  const masked = new Set(spans.map((span) => holding(words, span)))
-  if (!words.slice(0, main).every((word) => (masked.has(word) ? place.env && isCredential(word.text.split('=', 1)[0]) : ASSESS.setting.test(word.text)))) return false
-  return spans.every((span) => {
-    const word = holding(words, span)
-    const index = words.indexOf(word)
-    if (index < main) return index >= 0
-    if (place.url && /:\/\//.test(word.text)) return text[span.end] === '@' || (place === ASSESS.places.curl ? /\?|hooks\.slack\.com\/services\/$/i : /\?/).test(text.slice(word.start, span.start))
-    const own = place.option?.exec(word.text)?.[0]
-    const before = words[index - 1].text
-    const taken = own !== undefined && own.length < word.text.length ? own : place.option?.exec(before)?.[0].length === before.length ? before : undefined
-    // Not a file it names: @file, <file, a cookie option without a =.
-    return taken !== undefined && !/[@<][^\s=&]*$/.test(text.slice(word.start, span.start)) && !(ASSESS.cookieOption.test(taken) && !word.text.includes('='))
-      && (place.next === undefined || place.next.test(words[index + 1]?.text ?? ''))
+  const visible = partsOf(text, merged(spans), []).map((part) => part.text ?? '').join('')
+  if (!simple || ASSESS.fillsIn.test(visible) || programs.some(({ redirects }) => redirects.some(({ operator }) => operator.startsWith('<')))) return false
+  const all = programs.flatMap(({ words }) => words)
+  const inside = new Map()
+  for (const span of spans) {
+    const word = holding(all, span)
+    if (word === undefined) return false
+    inside.set(word, [...inside.get(word) ?? [], span])
+  }
+  const names = new Set()
+  const fits = programs.every(({ words }) => {
+    const main = words.findIndex((word) => !ASSESS.assignment.test(word.text))
+    const name = words[main]?.text
+    if (ASSESS.besides.includes(name) && !words.some((word) => inside.has(word))) return true
+    names.add(name)
+    const written = words.map((word) => {
+      const spansIn = merged(inside.get(word) ?? []).map(({ start, end }) => ({ start: start - word.start, end: end - word.start }))
+      const masked = partsOf(text.slice(word.start, word.end), spansIn, []).map((part) => part.text ?? M).join('')
+      return masked.replace(/\\\n/g, '').replace(/\\(.)/gs, '$1').replace(/["']/g, '').replace(/\s/g, '\u0002')
+    })
+    return SHAPES[name]?.test(written.slice(main + 1).join(' ')) === true && !(ASSESS.runs.test(name) && ASSESS.escapes.test(visible))
+      && words.every((word, index) => (index < main ? (!inside.has(word) ? ASSESS.setting.test(word.text)
+        : ASSESS.env.includes(name) && isCredential(word.text.split('=', 1)[0]) && visible.split(word.text.split('=', 1)[0]).length === 2) : word.plain || /^https?:/.test(word.text)))
   })
+  // Several only of one kind: what one brings back must not be read by another.
+  return fits && names.size === 1
 }
 
 /**
@@ -471,7 +489,11 @@ function shownFields(args, { takes, judged, command, files, omit }) {
       const value = text.slice(start, end)
       return end > start && !ASSESS.plain.test(value) && !(whole === undefined && kind !== TEXT.command && ASSESS.words.test(value)) && !at(ASSESS.names, start) && !at(ASSESS.computes, start)
     })
-    const looksData = spans.every(({ start, end, free }) => free || ASSESS.value.test(text.slice(start, end).replace(/["']/g, '')))
+    const sure = merged(spans.filter(({ guess }) => !guess))
+    const looksData = spans.every((span) => {
+      const value = text.slice(span.start, span.end)
+      return span.guess ? holding(sure, span) !== undefined : span.free && kind === TEXT.command ? !/[\r\n]/.test(value) : ASSESS.value.test(value.replace(/["']/g, ''))
+    })
     const headers = judged?.headers ?? []
     const placed = spans.length === 0 || (own && command !== undefined ? command.oneShot && areData(text, spans, command)
       : data && !ASSESS.fillsIn.test(partsOf(text, merged(spans), []).map((part) => part.text ?? '').join('')) && !(own && judged.headers === undefined) && !spans.some((span) => headers.some((line) => span.start < line.end && line.start < span.end)))
