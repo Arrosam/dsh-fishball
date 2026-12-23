@@ -6,7 +6,7 @@
  *
  * - `openHostedStore(ctx, {defineDomain, domainTable})` → `{table, close}`: which instance each
  *   hosted entry was made for.
- * - `createHostedTokens(ports)` → `{service, isHosted, currentHosted, resume, close}`.
+ * - `createHostedTokens(ports)` → `{service, isHosted, presenceChanged, currentHosted, resume, close}`.
  *
  * `retire(old, successor)`: the refusals first, as data, each moving nothing (`unknown-entry`,
  * `not-hosted`, `successor-unpaired`), then the transfer as one step on the managed chain
@@ -97,13 +97,13 @@ const labelOf = (pair) => {
  * @param {object} ports
  * @param ports.table - the hosted table (`openHostedStore`)
  * @param ports.tokens - C-TOKENS' registry: `createHosted()`, `get(entryKey)`
- * @param ports.pairs - K1 `PairStore`: `pairOf`, `succeed`, `onChange`
+ * @param ports.pairs - K1 `PairStore`: `pairOf`, `byPrincipal`, `succeed`, `onChange`
  * @param ports.routing - the routing composition: `succeedPrincipal`
  * @param ports.writer - K1d `SettingsWriter`: `removeToken`
  * @param ports.notes - K1d `SessionNotes`
  * @param ports.timers - `{setTimeout, clearTimeout}`, the globals by default
  * @param ports.logger - `{warn}`
- * @returns `{service, isHosted, currentHosted, resume, close}`; `service` is the frozen K3 `DshConnectorTokens`
+ * @returns `{service, isHosted, presenceChanged, currentHosted, resume, close}`; `service` is the frozen K3 `DshConnectorTokens`
  */
 export function createHostedTokens({ table, tokens, pairs, routing, writer, notes, presence, waitForRevocation, timers = globalThis, logger }) {
   const warn = (line) => (error) => logger.warn(LOG.format, line, diagnosticOf(error))
@@ -113,6 +113,11 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
   // One succession at a time: two overlapping `retire`s would each check refusals against a state
   // the other is about to change.
   const serial = serialChain()
+  /**
+   * The hosted entry whose Fishball last connected or left; in memory only. Taken from the connection's own events,
+   * never from a read: with no DSH page open nobody reads while a Fishball comes and goes.
+   */
+  let lastConnected
 
   /**
    * Whether a record's succession committed: marked, and its old pair is gone (the commit record;
@@ -310,21 +315,32 @@ export function createHostedTokens({ table, tokens, pairs, routing, writer, note
     /** Whether `entryKey` is a current hosted entry (made by `createHosted`, not succeeded); connector-internal. */
     isHosted: (entryKey) => hostedOf(entryKey) !== undefined,
     /**
+     * A principal connected or left (K1 `Presence.onChange`): remembers a hosted one for `currentHosted`. The connector
+     * calls it before any listener that publishes, so the frame sent for that change already names the right entry.
+     */
+    presenceChanged(principalKey) {
+      const entryKey = pairs.byPrincipal(principalKey)?.entryKey
+      if (entryKey !== undefined && hostedOf(entryKey) !== undefined) lastConnected = entryKey
+    },
+    /**
      * The one hosted entry the hosted Fishball's sidebar URL belongs to, or undefined; connector-internal.
      * The sidebar's Fishball entry uses only this entry's `set_access_url` offer: the first entry in
      * settings order that is hosted (hostedOf), enabled, paired, and not marked for succession — the one connected now when there is one,
-     * else the first. A prepared succession marks the old entry before anything moves (module comment), so
+     * else the one last seen connected since this connector started, else the first. A prepared succession marks the old entry before anything moves (module comment), so
      * from then on its successor is the current one. Connected first because older hosted entries whose
      * retirement has not run yet (an instance reinstalled while its succession was pending) stay eligible,
      * and only the live Fishball sends its URL (found in the lab, 2026-12-06: "Refused" from the
-     * running Fishball while an older offline entry came first).
+     * running Fishball while an older offline entry came first). The last connected next, so that Fishball
+     * stays the entry's, with its look and its URL, while it restarts (found in the lab, 2026-12-23: the entry
+     * turned into an older entry's plain fish for those seconds).
      */
     currentHosted: () => {
       const eligible = tokens.list().filter(({ entryKey }) => {
         const hosted = hostedOf(entryKey)
         return hosted !== undefined && hosted.entry.enabled === true && hosted.record.succeededBy === undefined && pairs.pairOf(entryKey) !== undefined
       })
-      return (eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true) ?? eligible[0])?.entryKey
+      const connected = eligible.find(({ entryKey }) => presence?.isConnected(pairs.pairOf(entryKey).principalKey) === true)
+      return (connected ?? eligible.find(({ entryKey }) => entryKey === lastConnected) ?? eligible[0])?.entryKey
     },
     /**
      * Run once at start (C-WIRE), after the token registry's start sync: settles every succession

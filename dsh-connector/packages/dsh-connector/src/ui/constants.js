@@ -61,6 +61,8 @@ export const UI_CODE = Object.freeze({
   messageEmpty: 'message-empty',
   /** Declared by the identity tool (K2 `codes`): the icon is outside the whitelist (UI_ICON). */
   invalidIcon: 'invalid-icon',
+  /** Declared by the identity tool: the look is outside UI_APPEARANCE, or does not match the icon sent with it. */
+  invalidAppearance: 'invalid-appearance',
   /** Declared by the identity tool: its `revision` is lower than the one stored for the caller; nothing changed. */
   stale: 'stale',
 })
@@ -72,8 +74,8 @@ export const NOTIFY = Object.freeze({ maxChars: 4000 })
  * The identity tool's icon (amenities/taskboard/docs/project-icon.md, "Stored / published shape"):
  * `{drawnIcon: {viewBox: [minX, minY, size, size], shapes: [{tag, attrs}]}, iconColor, revision}`. The
  * calling Fishball canonicalised it; the connector still holds it to this whitelist (icon.js), since
- * the browser creates SVG nodes from it. The browser shell (ui/src/client/client.shell.js `DRAWN`)
- * restates it, as a classic chunk imports no package module: change both together.
+ * the browser creates SVG nodes from it. The browser shell checks it again
+ * with Fishball's own whitelist (its `drawn-icon` region, copied in by scripts/client-stamps.mjs): change the two together.
  * - `keys`: each record's exact keys; `geometry`: each tag's required and optional geometry;
  * - `paint`: the paint attributes every shape carries (`required`) or may carry;
  * - `value`: an attribute's keyword list or character pattern; any other attribute is a number
@@ -118,10 +120,25 @@ export const UI_ICON = Object.freeze({
 })
 
 /**
+ * The identity tool's look of the caller's main session (docs/design/connected-look): `{icon, color}`, already
+ * resolved by the calling Fishball. `icon` is a preset or `drawing` (its geometry is the `icon` argument beside it);
+ * `color` is a preset's key, which has its own surface and ink, or a colour as `#rrggbb`. Fishball's names
+ * (its MAIN_APPEARANCE `icons`, `drawing` and `colors`, which the browser shell draws from) are restated here,
+ * since no side imports the other: change both together.
+ */
+export const UI_APPEARANCE = Object.freeze({
+  keys: Object.freeze(['icon', 'color']),
+  icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+  drawing: 'drawing',
+  colors: Object.freeze(['magenta', 'coral', 'amber', 'leaf', 'mint', 'blue', 'violet', 'slate']),
+  hex: /^#[0-9a-f]{6}$/i,
+})
+
+/**
  * The tools embed-UI declares through the contribution service (R-EXT-13). The local names are
  * embed-UI's; the namespace comes from the caller (`dsh-connector-ui`, K2's alias `embed-ui`), so
  * the public names are `embed-ui.notify`, `embed-ui.attention.signal`, `embed-ui.attention.state`
- * and `embed-ui.identity.set` (main's self-drawn icon, which Fishball's core offers; never its model).
+ * and `embed-ui.identity.set` (main's look and self-drawn icon, which Fishball's core offers; never its model).
  * The descriptions are model-facing text; fold-notify's own notify wording is kept where it still
  * applies (REMOVE-FN: "its notify text and limits move to C-UI-BACKEND's constants").
  */
@@ -147,8 +164,9 @@ export const UI_TOOL = Object.freeze({
   identity: Object.freeze({
     name: 'identity.set',
     title: 'Set your icon',
-    description: 'Set or clear the self-drawn icon this DSH draws for you, the calling agent, in place of the fish. icon is {drawnIcon: {viewBox, shapes}, iconColor, revision} in Fishball\'s canonical form; {drawnIcon: null, iconColor: null, revision} to clear it at that revision (afterwards only a higher revision is accepted); or null to clear it without a revision. A revision lower than the one stored is refused as stale; the same revision changes nothing.',
+    description: 'Set or clear the self-drawn icon this DSH draws for you, the calling agent, in place of the fish. icon is {drawnIcon: {viewBox, shapes}, iconColor, revision} in Fishball\'s canonical form; {drawnIcon: null, iconColor: null, revision} to clear it at that revision (afterwards only a higher revision is accepted); or null to clear it without a revision. A revision lower than the one stored is refused as stale; the same revision changes nothing. With appearance, this DSH draws you as that icon in that theme colour instead; a drawing is then sent only for the icon "drawing", with iconColor null, and otherwise icon is null or a clear.',
     icon: 'The canonical icon {drawnIcon, iconColor, revision}, a versioned clear {drawnIcon: null, iconColor: null, revision}, or null to clear it.',
+    appearance: 'Optional: how you look, {icon, color}. icon is fishball, chat, folder, flag, rocket, book, wrench, flask or drawing; color is magenta, coral, amber, leaf, mint, blue, violet, slate or #rrggbb.',
   }),
 })
 

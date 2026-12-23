@@ -30,8 +30,8 @@ Entry: [`../model-dialog.test.mjs`](<../model-dialog.test.mjs>). Ported from `te
 | --- | --- | --- |
 | MODEL-REMOVED-01 en/zh | ST | With core model unset, there is no picker slot entry or dialog, no catalog read and no settings mutation; reopening the page still shows no dialog |
 | MODEL-REMOVED-02 en/zh | BVA | With core model unset and no catalog models, there is no dialog, Settings launcher click or settings mutation |
-| TGT-VIEW-EP-01 shape / order | EP | Frame keys exactly on, title, empty, notices, targets, words, brandStyle; target keys exactly the 12 of the frame; snapshot order kept |
-| TGT-VIEW-EP-03 brandStyle (5) / off | EP | absent, unknown, other case → fishball; deepseek → deepseek; core off → fishball |
+| TGT-VIEW-EP-01 shape / order | EP | Frame keys exactly on, title, empty, notices, targets, words, mainIcon; target keys exactly the 12 of the frame; snapshot order kept |
+| TGT-VIEW-EP-03 brand | EP | core's snapshot `brand` (absent, fishball, deepseek) × core on / off never reaches the frame: same keys (off adds `mainIconBoard`), same frame (`brandStyle` removed 2026-12-22) |
 | TGT-VIEW-DT-01 core absent / off / undefined × en/zh | DT | on false, notices `[fishball-off]`, targets [], empty null |
 | TGT-VIEW-DT-02 guards × set | DT | ok/ok → none; overridden; incomplete; both, each with text |
 | TGT-VIEW-BVA-01 0 × en/zh / 1 / 40 | BVA | 0 → the empty text ("No DSH target yet…" in en, another in zh); 1 and 40 → that many views (no cap) |

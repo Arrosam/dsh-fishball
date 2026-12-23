@@ -20,8 +20,11 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { DSH_VERSION } from 'fishball-test-helpers/dsh'
 import { findAll } from 'fishball-test-helpers/react-shim'
-import { ACCENT, BADGE, BRAND_FIXTURE as FIXTURE, CARD_STATE, DSH_MARK, HOOK, LABEL, PRIORITY, ROUTE, SHELL, SLOT, STATUS, THEME, WORDMARK } from '../support/brand.mjs'
+import { ACCENT, BADGE, BRAND_FIXTURE as FIXTURE, CARD_STATE, DSH_MARK, HOOK, LABEL, PRIORITY, ROUTE, SHELL, SLOT, STATUS, WORDMARK } from '../support/brand.mjs'
 import { brandPage } from '../support/brand-shell.mjs'
+import { brandLook, configure, stripOf } from '../support/appearance-brand.mjs'
+import { DEEPSEEK_HEX, SIZE, accentOf, stored } from '../main-appearance/constants.mjs'
+import { ICON } from '../project-icon/constants.mjs'
 import { THEME as DSH_THEME, WCAG, contrast, parseColour, shown } from '../support/contrast.mjs'
 import { registerFaults } from './faults.mjs'
 import { registerNative } from './native.mjs'
@@ -36,7 +39,13 @@ const DRAWER = Object.freeze({ versions: Object.freeze(['0.2.2-rc.1']) })
 /** How much of a left-over style's text a failure shows. */
 const BRAND_STYLE_PREVIEW = 20
 const cards = (n, state = CARD_STATE.open) => Array.from({ length: n }, () => ({ state }))
-const THEMES = [THEME.fishball, THEME.deepseek]
+/**
+ * Re-baselined for the main-session appearance (the lead, 2026-12-21): the Fishball / DeepSeek Logo theme is gone. The
+ * rows that ran per theme now run per stored setting of core's form: nothing stored (the fish in magenta) and the legacy
+ * brandStyle 'deepseek' (the fish in #4D6BFE, never DSH's whale); data-fishball-logo-theme is no longer set.
+ */
+const SETTINGS = Object.freeze([['default', Object.freeze({})], ['legacy deepseek', Object.freeze({ brandStyle: 'deepseek' })]])
+const LEGACY = SETTINGS[1][1]
 /** Every rendered host node with its parent, for ancestor questions. */
 function* walkAll(nodes, parent = null) {
   for (const node of nodes) {
@@ -74,6 +83,7 @@ export function registerBrandCases() {
   const postFetches = (p) => p.world.fetches.filter((f) => String(f.method).toUpperCase() === 'POST')
   const stateOf = (p) => p.markRoot()?.props[HOOK.state]
   const themeOf = (p) => p.markRoot()?.props[HOOK.theme]
+  const artOf = (p) => brandLook(p).art
   const dotOf = (p) => p.stateDot(p.markRoot())?.props['data-state']
   const markText = (p) => (p.markRoot() ? p.text(p.markRoot()) : '')
   /** Whether `node` or one of its rendered ancestors is aria-hidden (the shell's decorative rail wrapper). */
@@ -88,34 +98,37 @@ export function registerBrandCases() {
   const svgSizes = (p) => findAll(p.markRoot() ? [p.markRoot()] : [], (n) => n.tag === 'svg').map((n) => [String(n.props.width), String(n.props.height)])
   /** DSH's FishLogo elements drawn in the mark (the primitives stand-in's marker). */
   const dshMarks = (p) => findAll(p.markRoot() ? [p.markRoot()] : [], (n) => n.props['data-primitive'] === DSH_MARK.primitive)
-  /** The mark is 24px: Fishball's own 24×24 svg, or DSH's FishLogo given the mark's size (as the official brand plugin passes it). */
-  const assertMarkSize = (p, theme) => {
-    if (theme === THEME.fishball) assert.ok(svgSizes(p).some(([w, h]) => w === '24' && h === '24'), `no 24px icon: ${show(svgSizes(p))}`)
-    else assert.deepEqual(dshMarks(p).map((n) => String(n.props[DSH_MARK.sizeHandle])), [String(FIXTURE.ownerSize)], `DSH's FishLogo is not drawn once at size ${FIXTURE.ownerSize}`)
+  /** The mark is the 24px tile [data-fishball-logo-tile] holding the 16px glyph (main-session appearance); never DSH's FishLogo. */
+  const assertMarkSize = (p) => {
+    const look = brandLook(p)
+    assert.equal(look.tiles, 1, 'no tile in the mark')
+    assert.deepEqual(look.glyphs, [[String(SIZE.glyph), String(SIZE.glyph)]], `no 16px glyph in the tile: ${show(svgSizes(p))}`)
+    assert.deepEqual(dshMarks(p), [], 'DSH\'s FishLogo is drawn')
   }
 
-  /** Both streams live, core on, a manager frame and a sessions snapshot. */
-  async function connected(p, { theme = THEME.fishball, running = false, cardCount = 0, cardState = CARD_STATE.open, manager = FIXTURE.manager } = {}) {
+  /** Both streams live, core on, core's settings served (`settings`, unserved when undefined), a manager frame and a sessions snapshot. */
+  async function connected(p, { settings, mainIcon, running = false, cardCount = 0, cardState = CARD_STATE.open, manager = FIXTURE.manager } = {}) {
+    if (settings !== undefined) await configure(p, settings)
     await p.deliver('asks', { managerSessionId: manager, cards: cards(cardCount, cardState) })
-    await p.deliver('strip', { on: true, brandStyle: theme })
+    await p.deliver('strip', stripOf(mainIcon))
     await p.setRunning(running)
   }
-  const assertState = (p, expected, theme) => {
+  const assertState = (p, expected) => {
     assert.equal(stateOf(p), expected.state, 'state hook')
     assert.equal(statusText(p), expected.text, 'status text')
     assert.equal(descOf(p), expected.text, 'aria-description')
     assert.equal(dotOf(p), expected.dot, 'status light')
-    assert.equal(themeOf(p), theme, 'theme hook')
+    assert.equal(themeOf(p), undefined, 'the retired theme hook is set')
     assert.equal(p.button()?.getAttribute('aria-label'), LABEL.brand, 'accessible name')
   }
   const assertNoBadge = (p) => assert.equal(badge(p), undefined, 'a badge is drawn')
 
   // ================================================================ EP-01: the surfaces
-  for (const theme of THEMES) {
-    t('BRAND-EP-01', `wide ${theme}`, `the wide brand row (${theme} theme): a 24px mark, the wordmark ${show(WORDMARK.text)}, the tag ${show(WORDMARK.tag)} beneath it, a status text and light, no badge`, async (c) => {
+  for (const [label, settings] of SETTINGS) {
+    t('BRAND-EP-01', `wide ${label}`, `the wide brand row (${label} setting): a 24px tile with a 16px glyph, the wordmark ${show(WORDMARK.text)}, the tag ${show(WORDMARK.tag)} beneath it, a status text and light, no badge`, async (c) => {
       const p = await brandPage(c)
-      await connected(p, { theme, cardCount: 0 })
-      assert.equal(themeOf(p), theme)
+      await connected(p, { settings, cardCount: 0 })
+      assert.equal(themeOf(p), undefined, 'the retired theme hook is set')
       assert.ok(p.markRoot(), 'no mark root')
       assert.ok(p.nameRoot(), 'no name root')
       const words = findAll(p.nameRoot() ? [p.nameRoot()] : [], (n) => n.tag === 'span' || n.tag === 'div')
@@ -127,7 +140,7 @@ export function registerBrandCases() {
       assert.ok(all.indexOf(wordmark[0]) < all.indexOf(tag[0]), 'the tag is not beneath the wordmark')
       assert.equal(p.text(wordmark[0]).trim(), WORDMARK.text)
       assert.equal(p.text(tag[0]).trim(), WORDMARK.tag)
-      assertMarkSize(p, theme)
+      assertMarkSize(p)
       assert.ok(status(p), 'no status text node')
       assert.equal(findAll([p.nameRoot()], (n) => n.props[HOOK.status] !== undefined).length > 0, true, 'the status text is not in the brand name occupant')
       assert.ok(p.stateDot(p.markRoot()), 'no status light')
@@ -137,24 +150,24 @@ export function registerBrandCases() {
   }
   const SHAPES = ['path', 'circle', 'ellipse', 'rect', 'polygon', 'polyline']
   const paintsOf = (nodes) => nodes.flatMap((n) => [n.props.fill, n.props.stroke]).filter((v) => v !== undefined)
-  t('BRAND-EP-02', `art ${THEME.fishball}`, 'the fishball theme draws V1\'s fish (Fishball\'s own drawing, not DSH\'s FishLogo), with a magenta eye', async (c) => {
+  t('BRAND-EP-02', 'art default', 'nothing stored: the mark draws V1\'s fish (Fishball\'s own drawing, not DSH\'s FishLogo), with a magenta eye', async (c) => {
     const p = await brandPage(c)
-    await connected(p, { theme: THEME.fishball })
+    await connected(p, { settings: {} })
     const drawing = p.descendants(p.markRoot()).filter((n) => SHAPES.includes(n.tag))
     assert.ok(drawing.length > 0, 'no drawing in the mark')
-    assert.deepEqual(dshMarks(p), [], 'the fishball theme draws DSH\'s FishLogo')
+    assert.deepEqual(dshMarks(p), [], 'DSH\'s FishLogo is drawn')
     assert.ok(paintsOf(drawing).some(isMagenta), `no magenta eye among ${show(paintsOf(drawing))}`)
+    assert.equal(artOf(p), 'fishball')
   })
-  t('BRAND-EP-02', `art ${THEME.deepseek}`, 'the deepseek theme renders DSH\'s own FishLogo primitive (the mark DSH\'s official brand plugin slots), not a Fishball-drawn whale: no drawing of Fishball\'s own beside it and no magenta eye', async (c) => {
+  // Replaces "the deepseek theme renders DSH's own FishLogo" (removed with the Logo theme, 2026-12-21).
+  t('BRAND-EP-02', 'art legacy deepseek', 'the legacy brandStyle deepseek (core\'s form) still draws Fishball\'s fish, never DSH\'s FishLogo, its eye in ' + accentOf(DEEPSEEK_HEX) + ' (no magenta)', async (c) => {
     const p = await brandPage(c)
-    await connected(p, { theme: THEME.deepseek })
-    const logos = dshMarks(p)
-    assert.equal(logos.length, 1, `DSH's FishLogo is not rendered once in the mark: ${logos.length}`)
-    const inLogo = new Set(p.descendants(logos[0]))
-    const own = p.descendants(p.markRoot()).filter((n) => (SHAPES.includes(n.tag) || n.tag === 'svg') && !inLogo.has(n) && n.props['data-primitive'] === undefined)
-    assert.deepEqual(own.map((n) => n.tag), [], 'the mark draws Fishball\'s own art beside FishLogo')
+    await connected(p, { settings: LEGACY })
+    assert.deepEqual(dshMarks(p), [], 'DSH\'s FishLogo is drawn')
+    assert.equal(artOf(p), 'fishball')
+    assert.deepEqual(brandLook(p).eyes, [accentOf(DEEPSEEK_HEX)], 'the eye')
     const paints = paintsOf(p.descendants(p.markRoot()))
-    assert.equal(paints.some(isMagenta), false, `a magenta eye among ${show(paints)}`)
+    assert.equal(paints.some(isMagenta), false, `a magenta paint among ${show(paints)}`)
   })
   t('BRAND-EP-04', 'priority', `fishball-ui fills both brand slots at priority ${PRIORITY}, below the shell's 0`, async (c) => {
     const p = await brandPage(c)
@@ -185,7 +198,7 @@ export function registerBrandCases() {
     assert.equal(toggle.props['data-sidebar-toggle'], '', 'the containing button is not the shell toggle')
     assert.equal(toggle.props['aria-label'], LABEL.toggle.en, 'the toggle lost its accessible name')
     assert.equal(hiddenAncestor(p, mark), true, 'the rail mark is not decorative')
-    assert.ok(svgSizes(p).some(([w, h]) => w === '24' && h === '24'), 'the rail mark is not 24px')
+    assertMarkSize(p)
     const opens = p.opens.length
     await p.click(p.toggle())
     assert.equal(p.shell.toggle, 1, 'the rail toggle did not toggle')
@@ -194,16 +207,15 @@ export function registerBrandCases() {
 
   t('BRAND-DT-01', 'status and description', 'one wide control keeps its accessible name while status text, description and light follow idle, running, attention and loss of the carrier', async (c) => {
     const p = await brandPage(c)
-    const theme = THEME.deepseek
-    await connected(p, { theme })
-    assertState(p, STATUS.connected, theme)
+    await connected(p, { settings: LEGACY })
+    assertState(p, STATUS.connected)
     await p.setRunning(true)
-    assertState(p, STATUS.working, theme)
+    assertState(p, STATUS.working)
     await p.deliver('asks', { managerSessionId: FIXTURE.manager, cards: cards(2) })
-    assertState(p, { ...STATUS.attention, text: `${STATUS.attention.text} (2)` }, theme)
+    assertState(p, { ...STATUS.attention, text: `${STATUS.attention.text} (2)` })
     assert.equal(badgeText(p), '2')
     await p.failConnection(false)
-    assertState(p, STATUS.offline, theme)
+    assertState(p, STATUS.offline)
     assertNoBadge(p)
   })
 
@@ -242,14 +254,14 @@ export function registerBrandCases() {
   // was skipped), leaves the brand connected with its last good strip (the theme it drew). The
   // connection's own health is BRAND-ST-10.
   for (const [label, raw] of [['skipped', undefined], ['null', 'null'], ['an array', '[]'], ['a string', '"fbtest-not-a-strip"'], ['a number', '7']]) {
-    t('BRAND-ST-01', `strip topic ${label}`, `the page connection live, the strip topic ${raw === undefined ? 'skipped (no strip frame; an asks frame still arrives)' : `sends a frame that is ${label}`} → the brand stays connected and keeps its last good strip (theme ${THEME.deepseek})`, async (c) => {
+    t('BRAND-ST-01', `strip topic ${label}`, `the page connection live, the strip topic ${raw === undefined ? 'skipped (no strip frame; an asks frame still arrives)' : `sends a frame that is ${label}`} → the brand stays connected and keeps its last good strip (its drawing candidate stays drawn)`, async (c) => {
       const p = await brandPage(c)
-      await connected(p, { theme: THEME.deepseek })
+      await connected(p, { settings: {}, mainIcon: ICON.colored('mint', 3) })
       assert.equal(stateOf(p), STATUS.connected.state, 'precondition: connected')
       if (raw === undefined) await p.deliver('asks', { managerSessionId: FIXTURE.manager, cards: [] })
       else await p.deliverRaw('strip', raw)
       assert.equal(stateOf(p), STATUS.connected.state, 'a strip-only fault made the session unreachable')
-      assert.equal(themeOf(p), THEME.deepseek, 'the last good strip was not kept')
+      assert.deepEqual([artOf(p), brandLook(p).accent], ['drawing', accentOf('mint')], 'the last good strip was not kept')
     })
   }
   // Added with the rewrite above (the lead, 2026-11-22): the brand follows the one connection's health.
@@ -267,9 +279,9 @@ export function registerBrandCases() {
   t('BRAND-ST-03', 'core off', 'strip frame on:false with the asks stream live → offline; on:true again → connected', async (c) => {
     const p = await brandPage(c)
     await connected(p, {})
-    await p.deliver('strip', { on: false, brandStyle: THEME.fishball })
+    await p.deliver('strip', { on: false })
     assert.equal(stateOf(p), STATUS.offline.state)
-    await p.deliver('strip', { on: true, brandStyle: THEME.fishball })
+    await p.deliver('strip', { on: true })
     assert.equal(stateOf(p), STATUS.connected.state)
   })
   t('BRAND-ST-04', 'manager absent', 'an asks frame without a manager id is offline although both streams live and core on; a frame with the id is connected again', async (c) => {
@@ -296,32 +308,32 @@ export function registerBrandCases() {
     assert.equal(stateOf(p), STATUS.connected.state)
   })
 
-  // ================================================================ ST-02: theme changes live
-  t('BRAND-ST-07', 'live theme', 'the strip frame changes the art live: fishball → deepseek → fishball, with no reload and no new stream', async (c) => {
+  // ================================================================ ST-02: the appearance changes live
+  // Re-baselined (main-session appearance, 2026-12-21): the strip frame's theme is gone; core's form drives the mark live.
+  t('BRAND-ST-07', 'live appearance', 'core\'s form changes the art live: nothing stored (fish) → {rocket, violet} → nothing stored (the same fish again), with no reload and no new stream', async (c) => {
     const p = await brandPage(c)
-    await connected(p, { theme: THEME.fishball })
+    await connected(p, { settings: {} })
     const fish = JSON.stringify(art(p))
     const streams = p.sources.opened.length
-    await p.deliver('strip', { on: true, brandStyle: THEME.deepseek })
-    assert.equal(themeOf(p), THEME.deepseek)
-    const whale = JSON.stringify(art(p))
-    assert.notEqual(whale, fish)
-    await p.deliver('strip', { on: true, brandStyle: THEME.fishball })
-    assert.equal(themeOf(p), THEME.fishball)
+    await configure(p, stored('rocket', 'violet'))
+    assert.equal(artOf(p), 'rocket')
+    assert.notEqual(JSON.stringify(art(p)), fish)
+    await configure(p, {})
+    assert.equal(artOf(p), 'fishball')
     assert.equal(JSON.stringify(art(p)), fish)
-    assert.equal(p.sources.opened.length, streams, 'a theme change reopened a stream')
+    assert.equal(p.sources.opened.length, streams, 'an appearance change reopened a stream')
   })
-  t('BRAND-DT-02', 'theme fallbacks', 'an unknown theme or a frame without a theme restores the Fishball drawing', async (c) => {
+  t('BRAND-DT-02', 'strip brandStyle ignored', 'the strip frame\'s brandStyle (deepseek, unknown, absent) changes nothing: the fish in magenta, no theme hook, no FishLogo', async (c) => {
     const p = await brandPage(c)
-    await connected(p, { theme: THEME.deepseek })
-    const whale = JSON.stringify(art(p))
-    await p.deliver('strip', { on: true, brandStyle: 'orca' })
-    assert.equal(themeOf(p), THEME.fishball)
-    assert.notEqual(JSON.stringify(art(p)), whale)
-    await p.deliver('strip', { on: true, brandStyle: THEME.deepseek })
-    assert.equal(JSON.stringify(art(p)), whale)
-    await p.deliver('strip', { on: true })
-    assert.equal(themeOf(p), THEME.fishball)
+    await connected(p, { settings: {} })
+    const fish = JSON.stringify(art(p))
+    for (const brandStyle of ['deepseek', 'orca', undefined]) {
+      await p.deliver('strip', brandStyle === undefined ? { on: true } : { on: true, brandStyle })
+      assert.equal(JSON.stringify(art(p)), fish, String(brandStyle))
+      assert.equal(themeOf(p), undefined, String(brandStyle) + ': theme hook')
+      assert.equal(brandLook(p).accent, accentOf('magenta'), String(brandStyle) + ': accent')
+      assert.deepEqual(dshMarks(p), [], String(brandStyle) + ': FishLogo')
+    }
   })
 
   // ================================================================ DT-03: activation
@@ -352,7 +364,7 @@ export function registerBrandCases() {
     const p = await brandPage(c, { openFails: 1 })
     // Both streams live and core on, but the sessions list has no entry for the manager yet.
     await p.deliver('asks', { managerSessionId: FIXTURE.manager, cards: [] })
-    await p.deliver('strip', { on: true, brandStyle: THEME.fishball })
+    await p.deliver('strip', { on: true })
     const event = await p.click(p.button())
     assert.equal(event.defaultPrevented, true, 'the click was not consumed')
     assert.deepEqual(p.attempts, [{ id: FIXTURE.manager, ok: false, error: 'unknown session' }], 'the first attempt')
@@ -511,10 +523,10 @@ export function registerBrandCases() {
     if (!hasChrome()) { c.skip('no Chromium binary (the contrast rows skip so too)'); return }
     await fn(c)
   })
-  browserRow('BRAND-EP-09', 'wordmark', 'the wordmark FISHBALL is drawn bold (>= 700) and larger than the Deepseek Harness tag beneath it, in both themes', async (c) => {
-    for (const theme of THEMES) {
+  browserRow('BRAND-EP-09', 'wordmark', 'the wordmark FISHBALL is drawn bold (>= 700) and larger than the Deepseek Harness tag beneath it, whatever is stored', async (c) => {
+    for (const [, settings] of SETTINGS) {
       const p = await brandPage(c)
-      await connected(p, { theme })
+      await connected(p, { settings })
       const words = await measureWords(p.nameRoot(), p.styleText())
       assert.ok(words.word, 'no wordmark element')
       assert.equal(words.word.text, WORDMARK.text)
@@ -530,27 +542,26 @@ export function registerBrandCases() {
   /** Every colour a computed shadow list paints, as rgb channels (a translucent layer keeps its accent's channels). */
   const shadowColours = (text) => (String(text).match(COLOURS) ?? []).map((c) => { const { r, g, b } = parseColour(c); return [r, g, b] })
   const sameChannels = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6)
-  const accentRow = (dshTheme) => browserRow('BRAND-EP-10', `accent ${dshTheme.id}`, `(DSH ${dshTheme.id}) the accent: fishball keeps magenta (a magenta tag shadow, count pill ${ACCENT.fishballPill}); deepseek is DeepSeek blue (a tag shadow in ${ACCENT.deepseek}, no magenta) with a darkened blue count pill whose fill reaches ${WCAG.text}:1 against its white text`, async (c) => {
+  // Re-baselined (main-session appearance, 2026-12-21): the DeepSeek blue accent and its darkened pill are gone; the
+  // tag's shadow is the stored / legacy accent and the count pill keeps ${ACCENT.fishballPill} whatever is stored.
+  const accentRow = (dshTheme) => browserRow('BRAND-EP-10', `accent ${dshTheme.id}`, `(DSH ${dshTheme.id}) the accent: nothing stored keeps magenta (a magenta tag shadow, count pill ${ACCENT.fishballPill}); the legacy deepseek setting shadows in ${accentOf(DEEPSEEK_HEX)} (no magenta) and its count pill is still ${ACCENT.fishballPill} with white text`, async (c) => {
     const drawn = {}
-    for (const theme of THEMES) {
+    for (const [label, settings] of SETTINGS) {
       const p = await brandPage(c)
-      await connected(p, { theme, cardCount: ACCENT.cards })
-      drawn[theme] = await measureAccent(p.brandButton(), p.styleText(), dshTheme)
-      assert.equal(drawn[theme].missing, undefined, `${theme}: no tag or count pill drawn: ${show(drawn[theme].missing)}`)
+      await connected(p, { settings, cardCount: ACCENT.cards })
+      drawn[label] = await measureAccent(p.brandButton(), p.styleText(), dshTheme)
+      assert.equal(drawn[label].missing, undefined, `${label}: no tag or count pill drawn: ${show(drawn[label].missing)}`)
     }
-    const { fishball, deepseek } = drawn
+    const fishball = drawn[SETTINGS[0][0]]
+    const deepseek = drawn[SETTINGS[1][0]]
     const magentaIn = (shadow) => shadowColours(shadow).some(([r, g, b]) => isMagenta(`rgb(${r * 255}, ${g * 255}, ${b * 255})`))
-    assert.ok(magentaIn(fishball.shadow), `fishball tag shadow has no magenta: ${show(fishball.shadow)}`)
-    assert.equal(fishball.fill, ACCENT.fishballPill, 'the fishball count pill changed')
+    assert.ok(magentaIn(fishball.shadow), `default tag shadow has no magenta: ${show(fishball.shadow)}`)
+    assert.equal(fishball.fill, ACCENT.fishballPill, 'the default count pill changed')
     const blue = shadowColours(ACCENT.deepseek)[0]
-    assert.ok(shadowColours(deepseek.shadow).some((c) => sameChannels(c, blue)), `deepseek tag shadow is not DeepSeek blue: ${show(deepseek.shadow)}`)
-    assert.equal(magentaIn(deepseek.shadow), false, `deepseek tag shadow is still magenta: ${show(deepseek.shadow)}`)
-    assert.equal(deepseek.text, ACCENT.pillText, 'the deepseek count pill text is not white')
-    const fill = parseColour(deepseek.fill)
-    assert.equal(fill.a, 1, `the deepseek count pill fill is not opaque: ${deepseek.fill}`)
-    assert.ok(fill.b > fill.r && fill.b > fill.g, `the deepseek count pill is not blue: ${deepseek.fill}`)
-    const ratio = contrast(fill, parseColour(deepseek.text))
-    assert.ok(ratio >= WCAG.text, `deepseek count pill ${deepseek.fill} under ${deepseek.text}: ${shown(ratio)}:1 < ${WCAG.text}:1`)
+    assert.ok(shadowColours(deepseek.shadow).some((c) => sameChannels(c, blue)), `legacy deepseek tag shadow is not ${accentOf(DEEPSEEK_HEX)}: ${show(deepseek.shadow)}`)
+    assert.equal(magentaIn(deepseek.shadow), false, `legacy deepseek tag shadow is still magenta: ${show(deepseek.shadow)}`)
+    assert.equal(deepseek.fill, ACCENT.fishballPill, 'the legacy deepseek count pill is not the Fishball pill')
+    assert.equal(deepseek.text, ACCENT.pillText, 'the count pill text is not white')
   })
   for (const dshTheme of DSH_THEME.all()) accentRow(dshTheme)
 
@@ -568,36 +579,37 @@ export function registerBrandCases() {
       assert.deepEqual(p.opens, [FIXTURE.manager])
     })
   }
-  browserRow('BRAND-MOTION-01', 'fish', 'working, Fishball theme, no reduced-motion preference → the fish wags (a running CSS animation); with (prefers-reduced-motion: reduce) → no animation', async (c) => {
+  browserRow('BRAND-MOTION-01', 'fish', 'working, nothing stored, no reduced-motion preference → the fish wags (a running CSS animation); with (prefers-reduced-motion: reduce) → no animation', async (c) => {
     const moving = await brandPage(c, { reducedMotion: false })
-    await connected(moving, { theme: THEME.fishball, running: true })
+    await connected(moving, { settings: {}, running: true })
     const on = await measureMotion(moving.markRoot(), moving.styleText(), false)
     assert.ok(on.animated.length > 0, 'the fish does not animate while working')
     const still = await brandPage(c, { reducedMotion: true })
-    await connected(still, { theme: THEME.fishball, running: true })
+    await connected(still, { settings: {}, running: true })
     const off = await measureMotion(still.markRoot(), still.styleText(), true)
     assert.deepEqual(off.animated, [], 'the fish still animates under prefers-reduced-motion: reduce')
   })
-  browserRow('BRAND-MOTION-02', 'whale', 'working, DeepSeek theme, no reduced-motion preference → the whale swims (its own animation, different from the fish); with reduce → static', async (c) => {
+  // Replaces the whale's own 'swim' (removed with the DeepSeek theme, 2026-12-21): the legacy deepseek setting wags the fish like the default.
+  browserRow('BRAND-MOTION-02', 'legacy deepseek', 'working, legacy brandStyle deepseek, no reduced-motion preference → the fish wags with the same animation as the default (no whale swim); with reduce → static', async (c) => {
     const moving = await brandPage(c, { reducedMotion: false })
-    await connected(moving, { theme: THEME.deepseek, running: true })
-    const whale = await measureMotion(moving.markRoot(), moving.styleText(), false)
-    assert.ok(whale.animated.length > 0, 'the whale does not animate while working')
+    await connected(moving, { settings: LEGACY, running: true })
+    const legacy = await measureMotion(moving.markRoot(), moving.styleText(), false)
+    assert.ok(legacy.animated.length > 0, 'the fish does not animate while working')
     const fishMoving = await brandPage(c, { reducedMotion: false })
-    await connected(fishMoving, { theme: THEME.fishball, running: true })
+    await connected(fishMoving, { settings: {}, running: true })
     const fish = await measureMotion(fishMoving.markRoot(), fishMoving.styleText(), false)
-    assert.notDeepEqual(whale.animated.map((a) => a.name), fish.animated.map((a) => a.name), 'the fish and whale share one animation')
+    assert.deepEqual(legacy.animated.map((a) => a.name), fish.animated.map((a) => a.name), 'the legacy setting animates otherwise than the default')
     const still = await brandPage(c, { reducedMotion: true })
-    await connected(still, { theme: THEME.deepseek, running: true })
+    await connected(still, { settings: LEGACY, running: true })
     const off = await measureMotion(still.markRoot(), still.styleText(), true)
-    assert.deepEqual(off.animated, [], 'the whale still animates under prefers-reduced-motion: reduce')
+    assert.deepEqual(off.animated, [], 'it still animates under prefers-reduced-motion: reduce')
   })
-  browserRow('BRAND-MOTION-03', 'idle', 'connected-idle → no animation in either theme', async (c) => {
-    for (const theme of THEMES) {
+  browserRow('BRAND-MOTION-03', 'idle', 'connected-idle → no animation, whatever is stored', async (c) => {
+    for (const [label, settings] of SETTINGS) {
       const p = await brandPage(c, { reducedMotion: false })
-      await connected(p, { theme, running: false })
+      await connected(p, { settings, running: false })
       const r = await measureMotion(p.markRoot(), p.styleText(), false)
-      assert.deepEqual(r.animated, [], `idle ${theme} animates`)
+      assert.deepEqual(r.animated, [], `idle ${label} animates`)
     }
   })
   after(stopMotionBrowser)

@@ -5,19 +5,13 @@
  * (`{drawnIcon, iconColor, iconRevision}` or null); a Project's as its board record's three fields.
  */
 
-/** The palette's seeds (tones[0]) and the Logo themes' own accents. */
+/**
+ * The palette's seeds (tones[0]) and the default brand accent (magenta). The main-session appearance (2026-12-21)
+ * retired the DeepSeek Logo theme's accent and the old hooks; the hooks now live in ../main-appearance/constants.mjs.
+ */
 export const SEED = Object.freeze({ mint: '#009579', blue: '#3974ed', amber: '#d78017', violet: '#8756cb' })
 export const COLORS = Object.freeze(Object.keys(SEED))
-export const THEME_ACCENT = Object.freeze({ fishball: '#EC0A6E', deepseek: '#4D6BFE' })
-
-/** The brand part's hooks (sidebar mark / name) and the page's hooks (root and footer control). */
-export const HOOK = Object.freeze({
-  art: 'data-fishball-logo-art', drawn: 'drawn', accentVar: '--fb-brand-accent',
-  mark: 'data-fishball-logo-mark', name: 'data-fishball-logo-name', theme: 'data-fishball-logo-theme',
-  root: 'data-fishball-drawn-icon', rootColor: 'data-fishball-drawn-icon-color', rootRevision: 'data-fishball-drawn-icon-revision',
-  mode: Object.freeze({ tile: 'tile', glyph: 'glyph' }),
-  nav: 'data-fishball-nav', navValue: 'fishball', navDrawn: 'data-fishball-nav-drawn',
-})
+export const THEME_ACCENT = Object.freeze({ fishball: '#EC0A6E' })
 
 const circle = { tag: 'circle', attrs: { cx: '12', cy: '12', r: '8', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' } }
 const path = { tag: 'path', attrs: { d: 'M4 4 L20 20 Z', fill: 'currentColor', stroke: 'none' } }

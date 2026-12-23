@@ -17,8 +17,11 @@ export const TOOL = Object.freeze({
 /** The status snapshot's member and the world ops this area adds (ext.mjs). */
 export const MAIN_ICON = Object.freeze({
   member: 'mainIcon',
-  snapshotKeys: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon']),
-  op: Object.freeze({ member: 'mainIconMember', set: 'mainIconSet', watch: 'mainIconWatch', emits: 'mainIconEmits' }),
+  /** Beside it: whether null means "no drawing" (contracts README "Main identity"). */
+  boardMember: 'mainIconBoard',
+  board: Object.freeze({ awaited: 'awaited', spoken: 'spoken', absent: 'absent' }),
+  snapshotKeys: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon', 'mainIconBoard']),
+  op: Object.freeze({ member: 'mainIconMember', set: 'mainIconSet', watch: 'mainIconWatch', emits: 'mainIconEmits', provided: 'mainIconProvidedAt' }),
   /** JSON cannot carry these; ext.mjs revives the marker strings into the values before `set`. */
   special: Object.freeze({ nan: '\u0000fbtest:NaN', infinity: '\u0000fbtest:Infinity', undefined: '\u0000fbtest:undefined' }),
 })
@@ -37,11 +40,39 @@ export const offered = (value) => (value === null ? null : { drawnIcon: value.dr
 /** The kept value of a versioned clear at revision `iconRevision`. */
 export const clearAt = (iconRevision) => ({ drawnIcon: null, iconColor: null, iconRevision })
 
+/** The offer's drawing beside an appearance: the geometry and its revision, never its own colour. */
+export const geometry = (value) => ({ ...offered(value), iconColor: null })
+
+/** The main-session look on the wire (`appearance: {icon, color}`): the names and preset hexes of the requirements. */
+export const LOOK = Object.freeze({
+  argument: 'appearance',
+  icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+  drawing: 'drawing',
+  colors: Object.freeze({ magenta: '#EC0A6E', coral: '#DE5946', amber: '#D78017', leaf: '#579538', mint: '#009579', blue: '#3974ED', violet: '#8756CB', slate: '#697991' }),
+  hex: /^#[0-9a-f]{6}$/,
+  /** A drawing's own palette colours. */
+  palette: Object.freeze(['mint', 'blue', 'amber', 'violet']),
+  legacy: Object.freeze({ style: 'deepseek', hex: '#4d6bfe' }),
+})
+/** The arguments a connector with `appearance` in its schema gets; `icon` is `geometry(...)`, `offered(clearAt(n))` or null. */
+export const look = (icon, color, payload = null) => ({ [TOOL.identityArgument]: payload, [LOOK.argument]: { icon, color } })
+
+/** A saved choice; the retired Logo setting; a versioned clear and its offer; what a connector without `appearance` gets. */
+export const stored = (icon, color) => ({ appearance: { icon, color } })
+export const DEEPSEEK = Object.freeze({ brandStyle: LOOK.legacy.style })
+export const CLEAR = Object.freeze({ value: clearAt(5), payload: offered(clearAt(5)) })
+export const legacy = (value) => ({ [TOOL.identityArgument]: offered(value) })
+
+/** After `fishballInstance` is provided, or a board detaches, how long core waits for a board's word before it does without. */
+export const FIRST_WORD_MS = 5000
+
 /** Test data and harness waits only. */
 export const FIXTURE = Object.freeze({
   name: Object.freeze({ office: 'Office-DSH', lab: 'Lab-DSH' }),
   quickAccessUrl: 'https://fb.example/?token=fbtest-icon-owner',
   bridgePlugin: 'fbtest-project-icon-bridge',
   refusal: 'stale',
+  invalid: 'invalid-arguments',
+  boardRow: 'fbtest-board-row',
 })
-export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
+export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, holdMs: 1200, lateMs: 1500, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })

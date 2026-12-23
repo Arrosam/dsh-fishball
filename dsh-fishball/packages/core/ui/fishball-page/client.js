@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button, Tooltip, StateDot, FishLogo, FISH_LOGO_PATH, FISH_LOGO_VIEWBOX, IconSettingsOutlineRegular, IconRefreshOutlineRegular, IconTriangleRightFillRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Tooltip, StateDot, IconSettingsOutlineRegular, IconRefreshOutlineRegular, IconTriangleRightFillRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
     const PAGE = Object.freeze({
       name: 'fishball-page', route: 'api/fishball/session', read: 'GET', ensure: 'POST',
       requestFailed: 'FISHBALL_SESSION_REQUEST_FAILED', invalidSession: 'FISHBALL_SESSION_INVALID',
@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
        * UI-POLISH-F (the user: "我更乐意看到是按钮的图标"): the controls are DSH's own icons with the
        * name as aria-label and DSH's Tooltip, as DSH's collapsed sidebar rail draws its Settings
        * trigger. Settings and Retry use DSH's glyphs for the same destinations, exported by the
-       * primitives in 0.2.1-rc.5 and 0.2.2-rc.1; "Fishball" draws the logo theme's mark (BRAND_ICON).
+       * primitives in 0.2.1-rc.5 and 0.2.2-rc.1; the main session row draws the main session's appearance tile.
        * 16px in the wide column, 18px in the rail and bar, as DSH's own panel rows size theirs
        * (dsh-client-ui-sidebar).
        */
@@ -439,38 +439,33 @@ window.__ModuleLoader__.load({
     const CHAT_RELEVANT = `${CHAT.process},${CHAT.tail},${CHAT.tailActions},${MESSAGE_ROW},${MESSAGE_BUBBLE},${CHAT.railMark},${HISTORY_PREVIEW},${OWNER_ROWS},${OWNER.bubble},${OWNER.attachments}`
     const CHAT_WATCHED = Object.freeze([CHAT.flowKind, OWNER.flowKey, CHAT.turnOf, CHAT.hidden, CHAT.nodeKey, CHAT.railDescription, PAGE.ready, PAGE.mainView, PAGE.projectView, MESSAGE.final, MESSAGE.sent])
     /**
-     * The reply's avatar follows the sidebar logo's theme (core's `brandStyle`, LOGO-BUTTON; the user,
-     * 2026-11-21): the Fishball theme draws Fishball's fish, V1's FISH_MARK (tag v0.1.0
-     * assets/icon.svg), its body in the label colour and its eye the one magenta, as the sidebar mark
-     * does; the DeepSeek theme draws DSH's own mark (primitives FISH_LOGO_PATH / FISH_LOGO_VIEWBOX) in
-     * a theme token, as before. Both are CSS masks over data: URLs, which DSH's CSP admits for images
-     * (img-src data:, both SDKs); the mark is a pseudo-element because the reply rows are native and
-     * the page only styles them. The eye is a background layer under the body's mask: it lies inside
-     * the body, so the mask keeps it whole.
-     * `fish` restates fishball-ui's brand mark (client.brand.js BRAND.fish: its viewBox, body and
-     * eye; the eye colour is BRAND.accent.fishball.color) and `brand` core's setting (`namespace` is core's row id; `field`, `style` and
-     * `default` are fishball-shared `SEAM_BRAND`'s `setting`, `style` and `default`): this classic
-     * module is its own package, loads no chunk of fishball-ui and can import no package module.
-     * The root `tests/client-constants-parity.test.mjs` checks both against their owners. The theme is read through DSH's own config form, as core's settings page
-     * writes it, so a saved choice reaches the page without a reload; absent or unknown is Fishball.
+     * The reply's avatar. The main conversation's is the main session's appearance tile (the chosen icon on the
+     * theme colour's tile, docs/design/main-session-appearance), the same as the sidebar mark; task views keep
+     * Fishball's fish, its body in the label colour and its eye in the theme colour. All are CSS masks or images
+     * over data: URLs, which DSH's CSP admits for images (img-src data:, both SDKs); the mark is a pseudo-element
+     * because the reply rows are native and the page only styles them.
+     * `settings` is core's settings namespace (core's row id), read through DSH's own config form as core's settings
+     * card writes it, so a saved choice reaches the page without a reload. The root page publishes the result:
+     * `iconAttr` (the shown icon key), `themeVar` (the theme colour, which the task board's hover tint reads) and
+     * `avatarVar` (each mode's tile, a data: URL).
      */
     const AVATAR = Object.freeze({
       svg: (path, box, fill = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box.width} ${box.height}"><path d="${path}"${fill && ` fill="${fill}"`}/></svg>`,
       url: (svg) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`,
       fish: Object.freeze({
         box: Object.freeze({ width: 24, height: 24 }),
-        body: 'M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z',
-        eye: 'M14.6 7.4 h2 v2 h-2 Z',
-        eyeColor: '#EC0A6E',
         bodyColor: 'var(--dsw-alias-label-primary)',
-        // The main row icon's body takes its button's label colour, as DSH's own icons there do.
-        iconColor: 'currentColor',
       }),
-      deepseekColor: 'var(--dsw-alias-state-business-primary)',
-      brand: Object.freeze({
-        // Not `data-fishball-brand`: core's settings section uses that hook, in the same document.
-        namespace: 'fishball-core', field: 'brandStyle', attribute: 'data-fishball-page-brand',
-        style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }), default: 'fishball',
+      settings: 'fishball-core',
+      iconAttr: 'data-fishball-main-icon',
+      themeVar: '--fishball-theme',
+      avatarVar: Object.freeze({ light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark' }),
+      /** The sidebar's main row, naming the icon it shows. */
+      navAttr: 'data-fishball-nav-icon',
+      tile: 'fishball-page-appearance-tile',
+      vars: Object.freeze({
+        light: Object.freeze({ surface: '--fishball-page-appearance-light-surface', ink: '--fishball-page-appearance-light-ink' }),
+        dark: Object.freeze({ surface: '--fishball-page-appearance-dark-surface', ink: '--fishball-page-appearance-dark-ink' }),
       }),
     })
     /**
@@ -483,19 +478,232 @@ window.__ModuleLoader__.load({
      * The page also never renders a user avatar or user name in any conversation (DSH already draws
      * owner rows bubble-only; no extra hiding CSS is added).
      */
+    // Copied from fishball-ui's src/main-appearance.js by scripts/client-stamps.mjs: edit it there. It reads the
+    // drawn-icon region below only inside its functions.
+    // #region main-appearance
+    /**
+     * The main session's chosen icon and theme colour:
+     * - `setting` / `field`: core's config field `appearance: {icon, color}`, both written in one save so the two never
+     *   apply apart; `legacy`: the retired Logo setting (`brandStyle`), read only to show an unsaved owner's current
+     *   look (its DeepSeek theme's blue becomes a Custom colour; its whale is gone);
+     * - `icons`: the preset order; `drawing`: the icon key of main's latest valid drawing (set_project_icon), a
+     *   candidate that never replaces a saved choice;
+     * - `colors`: the presets; `magenta` is fishball-ui's BRAND.accent.fishball.color (the fish eye and the tag's
+     *   hard shadow), not the count pill's darker #D40063; `hex`: what a Custom colour accepts, on the raw text;
+     * - `scheme` / `mix`: a tile's surface and ink. The drawn-icon palette's four colours keep their own pairs
+     *   (DRAWN_ICON.tones); every other colour is mixed into the mode's paper and text colour (the mockup's
+     *   --paper / --ink and its 16% / 40% shares), so a very light or dark Custom colour still has a clear glyph;
+     * - `tilePx`: the tile's side (the glyph is DRAWN_ICON.tile.glyph of it, the mockup's 16px on 24px);
+     * - `glyphs`: each preset's shapes on the 24-unit grid, in the drawn icon's `{tag, attrs}` form (SVG names);
+     *   an `accent` shape takes the accent as its fill (the fish's eye). Chat is outlined in the presets' weight
+     *   so it stays readable at the sidebar's 16px.
+     */
+    const APPEARANCE_PAINT = Object.freeze({ ink: 'currentColor', none: 'none' })
+    const appearanceFilled = (d) => Object.freeze({ tag: 'path', attrs: Object.freeze({ d, fill: APPEARANCE_PAINT.ink, stroke: APPEARANCE_PAINT.none }) })
+    const MAIN_APPEARANCE = Object.freeze({
+      setting: 'appearance',
+      field: Object.freeze({ icon: 'icon', color: 'color' }),
+      legacy: Object.freeze({ setting: 'brandStyle', deepseek: 'deepseek', deepseekColor: '#4D6BFE' }),
+      icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+      defaultIcon: 'fishball',
+      drawing: 'drawing',
+      colors: Object.freeze({
+        magenta: '#EC0A6E', coral: '#DE5946', amber: '#D78017', leaf: '#579538',
+        mint: '#009579', blue: '#3974ED', violet: '#8756CB', slate: '#697991',
+      }),
+      defaultColor: 'magenta',
+      custom: 'custom',
+      hex: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i,
+      /** A short hex's digit count (each digit doubles), the red, green and blue channels' order, and a channel's two digits in base 16. */
+      shortHex: 3, channels: Object.freeze([0, 1, 2]), channelDigits: 2, radix: 16,
+      scheme: Object.freeze({
+        light: Object.freeze({ paper: '#ffffff', ink: '#1c2028' }),
+        dark: Object.freeze({ paper: '#202226', ink: '#f2f4fa' }),
+      }),
+      mix: Object.freeze({ surface: 0.16, ink: 0.4 }),
+      tilePx: 24,
+      viewBox: Object.freeze([0, 0, 24, 24]),
+      glyphs: Object.freeze({
+        fishball: Object.freeze([
+          appearanceFilled('M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z'),
+          Object.freeze({ ...appearanceFilled('M14.6 7.4 h2 v2 h-2 Z'), accent: true }),
+        ]),
+        chat: Object.freeze([
+          Object.freeze({ tag: 'path', attrs: Object.freeze({
+            d: 'M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-6 4v-4.2A3 3 0 0 1 3 14V7a3 3 0 0 1 3-3Z',
+            fill: APPEARANCE_PAINT.none, stroke: APPEARANCE_PAINT.ink, 'stroke-width': '2.4', 'stroke-linejoin': 'round',
+          }) }),
+          appearanceFilled('M7 9.5h2v2H7z M11 9.5h2v2h-2z M15 9.5h2v2h-2z'),
+        ]),
+        folder: Object.freeze([appearanceFilled('M3 6h6l2 2h10v10H3z')]),
+        flag: Object.freeze([appearanceFilled('M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z')]),
+        rocket: Object.freeze([appearanceFilled('M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z')]),
+        book: Object.freeze([appearanceFilled('M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z')]),
+        wrench: Object.freeze([appearanceFilled('M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z')]),
+        flask: Object.freeze([appearanceFilled('M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z')]),
+      }),
+    })
+    /** Whether `text` is a Custom colour as typed: `#` and 3 or 6 hex digits, either case, nothing around it. */
+    const isAppearanceHex = (text) => typeof text === 'string' && MAIN_APPEARANCE.hex.test(text)
+    /** Whether `key` is one of `record`'s own names, as text: a list such as `['blue']` would be read as that name. */
+    const appearanceNamed = (record, key) => typeof key === 'string' && Object.hasOwn(record, key)
+    /** A colour token (a preset key or a Custom hex) as lowercase `#rrggbb`, or null for anything else. */
+    function appearanceHexOf(color) {
+      const hex = appearanceNamed(MAIN_APPEARANCE.colors, color) ? MAIN_APPEARANCE.colors[color] : isAppearanceHex(color) ? color : null
+      if (hex === null) return null
+      const digits = hex.slice(1).toLowerCase()
+      return '#' + (digits.length === MAIN_APPEARANCE.shortHex ? [...digits].map((digit) => digit + digit).join('') : digits)
+    }
+    /** `a` mixed into `b` by `share` of `a`, channel by channel in sRGB (CSS color-mix in srgb); both `#rrggbb`. */
+    function appearanceMix(a, b, share) {
+      const channels = (hex) => MAIN_APPEARANCE.channels.map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
+      const [from, to] = [channels(a), channels(b)]
+      return '#' + from.map((value, index) => Math.round(value * share + to[index] * (1 - share))
+        .toString(MAIN_APPEARANCE.radix).padStart(MAIN_APPEARANCE.channelDigits, '0')).join('')
+    }
+    /**
+     * The chosen `{icon, color}` the settings card shows: core's stored `appearance` (`settings` is core's config
+     * form value) field by field, else the owner's current look before this setting existed: main's drawing (`drawn`,
+     * drawnIconOf's output, or null) with its palette colour, else the Logo setting's colour. A stored `drawing` stays
+     * the choice while there is no drawing (only the look falls back, appearanceLookOf), so saving a colour then never
+     * replaces it. Colour never follows the icon once one is stored.
+     */
+    function appearanceChoiceOf(settings, drawn) {
+      const M = MAIN_APPEARANCE
+      const stored = settings !== null && typeof settings === 'object' && settings[M.setting] !== null && typeof settings[M.setting] === 'object' ? settings[M.setting] : {}
+      const icon = M.icons.includes(stored[M.field.icon]) || stored[M.field.icon] === M.drawing ? stored[M.field.icon] : drawn ? M.drawing : M.defaultIcon
+      const color = appearanceHexOf(stored[M.field.color]) !== null ? stored[M.field.color]
+        : appearanceNamed(M.colors, drawn?.color) ? drawn.color
+          : settings?.[M.legacy.setting] === M.legacy.deepseek ? M.legacy.deepseekColor : M.defaultColor
+      return Object.freeze({ icon, color })
+    }
+    /**
+     * Whether main's drawing decides anything of `settings`' look: its icon is the drawing, or something is not saved, so
+     * the drawing would give it (appearanceChoiceOf, asked with a drawing and without one).
+     */
+    function appearanceUsesDrawing(settings) {
+      const withDrawing = appearanceChoiceOf(settings, { color: Object.keys(DRAWN_ICON.tones)[0] })
+      return withDrawing.icon === MAIN_APPEARANCE.drawing || withDrawing.color !== appearanceChoiceOf(settings, null).color
+    }
+    /**
+     * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
+     * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
+     */
+    function appearanceLookOf(choice, drawn) {
+      const M = MAIN_APPEARANCE
+      const icon = choice.icon === M.drawing ? (drawn ? M.drawing : M.defaultIcon) : M.icons.includes(choice.icon) ? choice.icon : M.defaultIcon
+      const accent = appearanceHexOf(choice.color) ?? appearanceHexOf(M.defaultColor)
+      const tone = appearanceNamed(DRAWN_ICON.tones, choice.color) ? DRAWN_ICON.tones[choice.color] : null
+      const pair = (scheme, at) => Object.freeze(tone ? { surface: tone[at.surface], ink: tone[at.ink] }
+        : { surface: appearanceMix(accent, scheme.paper, M.mix.surface), ink: appearanceMix(accent, scheme.ink, M.mix.ink) })
+      return Object.freeze({ icon, accent, light: pair(M.scheme.light, DRAWN_ICON.tone.light), dark: pair(M.scheme.dark, DRAWN_ICON.tone.dark) })
+    }
+    /** A look's glyph as `{viewBox, shapes}` (SVG attribute names): main's drawing, or the preset with the accent filled in. */
+    function appearanceGlyphOf(look, drawn) {
+      if (look.icon === MAIN_APPEARANCE.drawing && drawn) return Object.freeze({ viewBox: drawn.viewBox, shapes: drawn.shapes })
+      const shapes = MAIN_APPEARANCE.glyphs[look.icon].map((shape) => (shape.accent ? { tag: shape.tag, attrs: { ...shape.attrs, fill: look.accent } } : shape))
+      return Object.freeze({ viewBox: MAIN_APPEARANCE.viewBox, shapes })
+    }
+    /**
+     * The tile's style rules: `.tileClass` paints `vars.surface` / `vars.ink` of the light mode, and DSH's dark
+     * palette (DRAWN_ICON.dark) the dark pair; each tile sets the four variables (appearanceTileStyle).
+     */
+    function appearanceTileRules({ tileClass, vars }) {
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${vars.light.surface});color:var(${vars.light.ink})}`,
+        `${DRAWN_ICON.dark} .${tileClass}{background:var(${vars.dark.surface});color:var(${vars.dark.ink})}`,
+      ]
+    }
+    /** A tile's inline custom properties for `look` (the names in `vars`, as appearanceTileRules reads them). */
+    const appearanceTileStyle = (look, vars) => ({
+      [vars.light.surface]: look.light.surface, [vars.light.ink]: look.light.ink, [vars.dark.surface]: look.dark.surface, [vars.dark.ink]: look.dark.ink,
+    })
+    /** A glyph (`{viewBox, shapes}`) as a decorative React svg of `side` px, painted in its seat's colour (`h` is React.createElement; `rest` are the svg's own attributes). */
+    const appearanceGlyphSvg = (h, glyph, side, rest) => h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false', ...rest },
+      glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+    /**
+     * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
+     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes. Without a `look` (the
+     * settings have not answered yet, appearanceSettings) it is an empty seat of the same size, so nothing moves later.
+     */
+    function appearanceTileView(h, { tileClass, vars }) {
+      return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
+        if (!look) return h('span', { style: { width: size, height: size } })
+        return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
+          appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion main-appearance
+    // #region appearance-settings
+    /** DSH's ConfigFormSnapshot `status` before its first answer, and how long a look waits for its drawing. */
+    const APPEARANCE_WAIT = Object.freeze({ formLoading: 'loading', drawingMs: 2000 })
+    /**
+     * Core's word in its strip `frame` for the board behind main's drawing (its MAIN_ICON.board): while one is `awaited`
+     * (Fishball starts or stops) or `absent`, the frame's null is not "no drawing", so a reader keeps the drawing it
+     * has; only `awaited` is worth waiting for. Any other word, or none (an older core), tells the drawing.
+     */
+    const APPEARANCE_BOARD = Object.freeze({ field: 'mainIconBoard', awaited: 'awaited', absent: 'absent' })
+    const appearanceBoardAwaited = (frame) => frame?.[APPEARANCE_BOARD.field] === APPEARANCE_BOARD.awaited
+    const appearanceDrawingTold = (frame) => !appearanceBoardAwaited(frame) && frame?.[APPEARANCE_BOARD.field] !== APPEARANCE_BOARD.absent
+    /**
+     * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
+     * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
+     * `waiting()`: whether a look shown now could be another one than the saved one, so a refresh shows none yet. It
+     * never goes back to true. Two things are waited for:
+     * - the settings' first answer. A form that is missing, a namespace the Host does not serve and a settings read that
+     *   failed are not waited for: they read as nothing saved;
+     * - then, only when the look uses it (appearanceUsesDrawing), main's drawing, which core's strip frame brings after
+     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame told it or no board is awaited. At most
+     *   APPEARANCE_WAIT.drawingMs from the settings' answer; the look without a drawing is shown then, and a later
+     *   drawing still replaces it.
+     */
+    function appearanceSettings(forms, namespace, drawing) {
+      let form
+      let read
+      try {
+        form = forms?.get?.(namespace)
+        read = forms?.describe?.()
+      } catch { form = undefined }
+      let answered = false
+      let settled = false
+      let timer
+      const listeners = new Set()
+      const settle = () => {
+        settled = true
+        for (const listener of [...listeners]) listener()
+      }
+      const follow = (source, listener) => (typeof source?.subscribe === 'function' ? source.subscribe(listener) : () => {})
+      return Object.freeze({
+        snapshot: () => form?.getSnapshot?.(),
+        waiting() {
+          // DSH leaves a form `loading` when the read behind it fails; only that read (`describe`) tells the two apart.
+          const held = read?.getSnapshot?.()
+          answered ||= form?.getSnapshot?.()?.status !== APPEARANCE_WAIT.formLoading || held === undefined || held.view !== undefined || held.error !== null
+          if (settled || !answered) return !settled
+          settled = drawing.heard() || !appearanceUsesDrawing(form?.getSnapshot?.()?.value)
+          if (settled) clearTimeout(timer)
+          else timer ??= setTimeout(settle, APPEARANCE_WAIT.drawingMs)
+          return !settled
+        },
+        subscribe(listener) {
+          listeners.add(listener)
+          const stops = [follow(form, listener), follow(read, listener), follow(drawing, listener)]
+          return () => {
+            listeners.delete(listener)
+            for (const stop of stops) stop()
+            // The time runs on without a reader: the brand's mark leaves and comes back when the sidebar collapses.
+          }
+        },
+      })
+    }
+    // #endregion appearance-settings
+    const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
     const PROJECT = Object.freeze({
       defaultId: 'p_default',
       sessionPrefix: 'session-fishball-project-',
       defaultIcon: 'folder',
-      icons: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
-      shapes: Object.freeze({
-        folder: 'M3 6h6l2 2h10v10H3z',
-        flag: 'M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z',
-        rocket: 'M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z',
-        book: 'M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z',
-        wrench: 'M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z',
-        flask: 'M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z',
-      }),
+      /** Each built-in icon's one path: the main appearance's preset of the same name draws the same shape. */
+      shapes: Object.freeze(Object.fromEntries(PROJECT_ICONS.map((id) => [id, MAIN_APPEARANCE.glyphs[id][0].attrs.d]))),
       box: Object.freeze({ width: 24, height: 24 }),
       /** A built-in icon drawn as a drawn-icon shape (the sidebar's iconLookOf): one path in the seat's colour. */
       presetShape: Object.freeze({ tag: 'path', paint: Object.freeze({ fill: 'currentColor', stroke: 'none' }) }),
@@ -505,7 +713,6 @@ window.__ModuleLoader__.load({
       /** Root inline custom property carrying the quote CSS string of the live Project name. */
       senderVar: '--fishball-sender-name',
     })
-    const PROJECT_ICONS = PROJECT.icons
     const projectIconOf = (icon) => (PROJECT_ICONS.includes(icon) ? icon : PROJECT.defaultIcon)
     /** Set or clear one root inline custom property across browsers and minimal DOM stubs. */
     function setRootStyle(root, name, value) {
@@ -537,17 +744,11 @@ window.__ModuleLoader__.load({
        */
       attr: 'data-fishball-drawn-icon', mode: Object.freeze({ tile: 'tile', glyph: 'glyph' }),
       colorAttr: 'data-fishball-drawn-icon-color', revisionAttr: 'data-fishball-drawn-icon-revision',
-      /** The sidebar's main row (the former footer Fishball control) while it draws main's icon (its colour key, or `glyph`), and a drawn tile's colour. */
-      navAttr: 'data-fishball-nav-drawn', tileAttr: 'data-fishball-drawn-tile',
       glyphVar: '--fishball-drawn-glyph', tileVar: Object.freeze({ light: '--fishball-drawn-tile-light', dark: '--fishball-drawn-tile-dark' }),
-      /**
-       * The fish's eye in every reply avatar that draws the fish (task views included): main's colour seed
-       * while main has a coloured drawn icon, else the Fishball accent (the contract's "Main theme colour").
-       */
+      /** The fish's eye in every reply avatar that draws the fish (task views): the main session's theme colour. */
       eyeVar: '--fishball-fish-eye',
-      css: Object.freeze({ tile: 'fishball-page-drawn-tile', tone: 'fishball-page-drawn-tone-', surface: '--fishball-page-drawn-surface', ink: '--fishball-page-drawn-ink' }),
-      /** core's strip topic on fishball-ui's page stream service (client.js PAGE_STREAM `client` / `topic.strip`; fishball-shared SEAM_PAGE_STREAM). */
-      stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
+      /** core's strip topic on fishball-ui's page stream service (client.js PAGE_STREAM `client` / `topic.strip`; fishball-shared SEAM_PAGE_STREAM), and its `HEALTH.closed`. */
+      stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon', closed: 'closed' }),
     })
     // Copied from fishball-ui's src/drawn-icon.js by scripts/client-stamps.mjs: edit it there.
     // #region drawn-icon
@@ -602,7 +803,8 @@ window.__ModuleLoader__.load({
     }
     /** One canonical shape, re-validated (its SVG attribute names kept), or null when anything is outside the whitelist. */
     function drawnShapeOf(shape) {
-      if (!isDrawnRecord(shape) || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
+      // A string only: `["circle"]` would name the same geometry and then break React.
+      if (!isDrawnRecord(shape) || typeof shape.tag !== 'string' || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
       const allowed = new Set([...DRAWN_ICON.geometry[shape.tag], ...DRAWN_ICON.paint.required, ...DRAWN_ICON.paint.optional])
       const entries = Object.entries(shape.attrs)
       if (!entries.every(([name, value]) => allowed.has(name) && drawnValueAllowed(name, value))) return null
@@ -673,14 +875,16 @@ window.__ModuleLoader__.load({
      * colour, the rounded tile in `scheme`'s surface with the glyph in its ink at 2/3 (a nested svg).
      */
     const glyphUrl = (icon) => AVATAR.url(`<svg xmlns="${DRAWN.svgNs}" viewBox="${icon.viewBox.join(' ')}" color="${DRAWN.maskInk}">${shapesText(icon)}</svg>`)
-    function tileUrl(icon, scheme) {
-      const tone = DRAWN_ICON.tones[icon.color]
+    /** A rounded tile in `surface` with `glyph` (`{viewBox, shapes}`) in `ink` at 2/3, as a data: URL; both colours are `#rrggbb`. */
+    function tileSvgUrl(glyph, surface, ink) {
       const side = PROJECT.box.width
-      const glyph = side * DRAWN_ICON.tile.glyph
-      const inset = (side - glyph) / 2
-      return AVATAR.url(`<svg xmlns="${DRAWN.svgNs}" viewBox="0 0 ${side} ${side}"><rect width="${side}" height="${side}" rx="${side * DRAWN_ICON.tile.radius}" fill="${tone[DRAWN_ICON.tone[scheme].surface]}"/>`
-        + `<svg x="${inset}" y="${inset}" width="${glyph}" height="${glyph}" viewBox="${icon.viewBox.join(' ')}" color="${tone[DRAWN_ICON.tone[scheme].ink]}">${shapesText(icon)}</svg></svg>`)
+      const inner = side * DRAWN_ICON.tile.glyph
+      const inset = (side - inner) / 2
+      return AVATAR.url(`<svg xmlns="${DRAWN.svgNs}" viewBox="0 0 ${side} ${side}"><rect width="${side}" height="${side}" rx="${side * DRAWN_ICON.tile.radius}" fill="${surface}"/>`
+        + `<svg x="${inset}" y="${inset}" width="${inner}" height="${inner}" viewBox="${glyph.viewBox.join(' ')}" color="${ink}">${shapesText(glyph)}</svg></svg>`)
     }
+    /** A coloured drawn icon's palette tile in `scheme`. */
+    const tileUrl = (icon, scheme) => tileSvgUrl(icon, DRAWN_ICON.tones[icon.color][DRAWN_ICON.tone[scheme].surface], DRAWN_ICON.tones[icon.color][DRAWN_ICON.tone[scheme].ink])
     /** The root hooks and data: URLs of the shown conversation's drawn icon (DRAWN.attr); null clears them. */
     function syncDrawn(root, icon) {
       if (icon === null) {
@@ -696,16 +900,26 @@ window.__ModuleLoader__.load({
       setRootStyle(root, DRAWN.glyphVar, tiled ? null : glyphUrl(icon))
       for (const scheme of Object.keys(DRAWN.tileVar)) setRootStyle(root, DRAWN.tileVar[scheme], tiled ? tileUrl(icon, scheme) : null)
     }
-    /** The fish eye's data: URL in main's colour seed (DRAWN.eyeVar), or none: the stylesheet's magenta eye applies. */
-    function syncFishEye(root, main) {
-      const seed = drawnSeedOf(main)
-      setRootStyle(root, DRAWN.eyeVar, seed === null ? null : AVATAR.url(AVATAR.svg(AVATAR.fish.eye, AVATAR.fish.box, seed)))
-    }
+    /** The fish's body and eye (the Fishball preset's shapes: the eye is its accent shape). */
+    const fishPath = (accent) => MAIN_APPEARANCE.glyphs.fishball.find((shape) => Boolean(shape.accent) === accent).attrs.d
     /**
-     * A drawn icon as a page control's icon: the glyph in the control's colour, or with a colour the
-     * palette tile (surface ground, ink glyph at 2/3; light/dark by DRAWN_ICON.dark).
+     * Publishes the main session's look on <html> (AVATAR `iconAttr`, `themeVar`, `avatarVar`, DRAWN.eyeVar), or
+     * clears it (null): the reply avatar, the fish eye and the task board's hover tint read it from there.
      */
-    const DrawnIcon = drawnIconView(h, { tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, tileAttr: DRAWN.tileAttr })
+    function syncAppearance(root, look, drawn) {
+      if (look === null) {
+        root.removeAttribute(AVATAR.iconAttr)
+        for (const name of [AVATAR.themeVar, DRAWN.eyeVar, ...Object.values(AVATAR.avatarVar)]) setRootStyle(root, name, null)
+        return
+      }
+      root.setAttribute(AVATAR.iconAttr, look.icon)
+      setRootStyle(root, AVATAR.themeVar, look.accent)
+      setRootStyle(root, DRAWN.eyeVar, AVATAR.url(AVATAR.svg(fishPath(true), AVATAR.fish.box, look.accent)))
+      const glyph = appearanceGlyphOf(look, drawn)
+      for (const scheme of Object.keys(AVATAR.avatarVar)) setRootStyle(root, AVATAR.avatarVar[scheme], tileSvgUrl(glyph, look[scheme].surface, look[scheme].ink))
+    }
+    /** The main session row's icon: the appearance tile (24px, the glyph at 16px), as the sidebar mark draws it. */
+    const AppearanceTile = appearanceTileView(h, { tileClass: AVATAR.tile, vars: AVATAR.vars })
     /**
      * The narrow sheet's dismissal and focus (the user, 2026-11-18, choice 8A): pointer/key events,
      * the first focusable control inside the sheet, and the key that closes it. rc.1's drawer has its
@@ -889,13 +1103,11 @@ window.__ModuleLoader__.load({
       const root = `[${PAGE.root}]`
       const message = `${PAGE.main} ${MESSAGE_ROW}`
       const avatarOf = `${message}::before`
-      const deepseek = `[${AVATAR.brand.attribute}="${AVATAR.brand.style.deepseek}"]`
       // Both main and Project conversations are Fishball conversations (task conversations are not).
       const fishballView = `:is([${PAGE.mainView}],[${PAGE.projectView}])`
       const { fish } = AVATAR
-      const fishBody = AVATAR.url(AVATAR.svg(fish.body, fish.box))
-      const fishEye = AVATAR.url(AVATAR.svg(fish.eye, fish.box, fish.eyeColor))
-      const deepseekMark = AVATAR.url(AVATAR.svg(FISH_LOGO_PATH, FISH_LOGO_VIEWBOX))
+      const fishBody = AVATAR.url(AVATAR.svg(fishPath(false), fish.box))
+      const fishEye = AVATAR.url(AVATAR.svg(fishPath(true), fish.box, MAIN_APPEARANCE.colors[MAIN_APPEARANCE.defaultColor]))
       const masked = (url) => `-webkit-mask:${url} center/contain no-repeat;mask:${url} center/contain no-repeat`
       const rules = [
         // Keep rc.1's native drawer opener in the shell's leading seat, also when the bar is
@@ -940,32 +1152,34 @@ window.__ModuleLoader__.load({
         ] : []),
         `${root} [${WAKE_INPUT.answerRow}]{display:flex;flex-direction:column;align-items:flex-end}`,
         `${root} [${WAKE_INPUT.noticeBody}]{white-space:pre-wrap;overflow-wrap:anywhere}`,
-        // Fishball's messages (MESSAGE): the theme's mark (AVATAR) and the name above Fishball's bubble,
+        // Fishball's messages (MESSAGE): the mark (AVATAR) and the name above Fishball's bubble,
         // the user’s own bubble left as DSH draws it, with its thin stroke.
         `${root} ${message}{position:relative;margin:6px 12% 6px 0;padding:20px 0 0 36px}`,
         `${root} ${message}::after{content:"Fishball";position:absolute;top:0;left:36px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         `${root} ${PAGE.main} ${OWNER.row} [class$="_bubble"]{background:var(--dsw-specific-bubble);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2)}`,
         `${root} ${avatarOf}{content:"";position:absolute;left:2px;top:22px;width:24px;height:24px}`,
-        // Fishball's fish unless the theme is DeepSeek, so the fish also shows before the form is read.
-        // The eye follows main's colour (DRAWN.eyeVar, syncFishEye), else the magenta accent.
-        `${root}:not(${deepseek}) ${avatarOf}{background:var(${DRAWN.eyeVar},${fishEye}) center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
-        `${root}${deepseek} ${avatarOf}{background:${AVATAR.deepseekColor};${masked(deepseekMark)}}`,
+        // Fishball's fish (task views), its eye the theme colour (DRAWN.eyeVar, syncAppearance), else magenta.
+        `${root} ${avatarOf}{background:var(${DRAWN.eyeVar},${fishEye}) center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
+        // The main conversation: the main session's appearance tile, a picture of its own (no mask), by DSH's palette;
+        // nothing until the look is published (mountAppearance).
+        `${root}[${PAGE.mainView}]:not([${AVATAR.iconAttr}]) ${avatarOf}{background:none}`,
+        `${root}[${PAGE.mainView}][${AVATAR.iconAttr}] ${avatarOf}{background:var(${AVATAR.avatarVar.light}) center/contain no-repeat;-webkit-mask:none;mask:none}`,
+        `${root}[${PAGE.mainView}][${AVATAR.iconAttr}] ${DRAWN_ICON.dark} ${avatarOf}{background-image:var(${AVATAR.avatarVar.dark})}`,
         `${root} ${message}>[data-slot="conversation.chat.node"]>*{padding:8px 14px;border-radius:var(--dsw-radius-xs) var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-xl);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);min-width:0}`,
         // Project conversation (PS1/CUI2): the same Fishball row/bubble/avatar seat as main, with
         // only the sender name and built-in SVG icon replaced live by the page's approved Project
-        // target. Main keeps the fixed "Fishball" label and fish/DeepSeek mark above. No owner
+        // target. Main keeps the fixed "Fishball" label and its appearance tile above. No owner
         // identity is drawn or hidden here: DSH already renders owner rows bubble-only in every view.
         `${root}[${PAGE.projectView}] ${message}::after{content:var(${PROJECT.senderVar},"")}`,
         ...PROJECT_ICONS.map((id) => `${root}[${PAGE.projectView}][${PROJECT.iconAttr}="${id}"] ${avatarOf}{background:var(--dsw-alias-label-primary);${masked(AVATAR.url(AVATAR.svg(PROJECT.shapes[id], PROJECT.box, '#000')))}`),
-        // Self-drawn icons (DRAWN): main's in the main view, the approved Project's in its view, over
-        // the theme mark and the built-in icon (the same seat; these come later at equal or higher
-        // specificity). Without a colour the glyph masks the label colour as the built-ins do; with one
+        // A Project's self-drawn icon (DRAWN) in its view, over the built-in icon (the same seat; these
+        // come later at equal or higher specificity; main's drawing shows through the appearance tile). Without a colour the glyph masks the label colour as the built-ins do; with one
         // the tile is a picture of its own (no mask), its light or dark variant by DSH's palette.
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.glyph}"] ${avatarOf}{background:var(--dsw-alias-label-primary);${masked(`var(${DRAWN.glyphVar})`)}}`,
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${avatarOf}{background:var(${DRAWN.tileVar.light}) center/contain no-repeat;-webkit-mask:none;mask:none}`,
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${DRAWN_ICON.dark} ${avatarOf}{background-image:var(${DRAWN.tileVar.dark})}`,
-        // A drawn icon as a page control's icon (DrawnIcon): the palette tile, light or dark.
-        ...drawnTileRules({ tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, surfaceVar: DRAWN.css.surface, inkVar: DRAWN.css.ink }),
+        // The main session row's appearance tile, light or dark.
+        ...appearanceTileRules({ tileClass: AVATAR.tile, vars: AVATAR.vars }),
         // Tables stay inside the bubble and scroll there (the user, 2026-11-28: wide tables were cut
         // off at the bubble's edge). DSH's wide-table wrapper (`.md-table-wide`) breaks out of the
         // column and, on hover-capable pointers, scrolls only while hovered (overflow-x hidden
@@ -1229,25 +1443,28 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Marks <html> with the logo theme the reply avatar follows (AVATAR.brand), read from core's config
-     * form and followed live, and keeps `theme` (a cell) on the same value for the React parts (the
-     * main session row's icon). A form that is missing, or a namespace the Host does not serve, reads
-     * the default, so a DSH without core's row still shows Fishball's fish.
+     * Keeps `appearance` (a cell of `{look, drawn}`) on the main session's look: its chosen icon and theme colour in
+     * core's settings form (followed live) over main's drawing, the candidate (`mainIcon`, a cell), and publishes it
+     * on <html> (syncAppearance) until disposed. The cell stays null while the look is not certain (the
+     * appearance-settings region, with `drawing` for main's icon), so a refresh never shows the default look before
+     * the saved one.
      */
-    function mountBrand(ctx, theme) {
-      const { brand } = AVATAR
-      const form = ctx.configForms?.get?.(brand.namespace)
+    function mountAppearance(ctx, mainIcon, drawing, appearance) {
+      const settings = appearanceSettings(ctx.configForms, AVATAR.settings, drawing)
       const sync = () => {
-        const stored = form?.getSnapshot?.()?.value?.[brand.field]
-        const style = Object.values(brand.style).includes(stored) ? stored : brand.default
-        theme.set(style)
-        document.documentElement.setAttribute(brand.attribute, style)
+        if (settings.waiting()) return
+        const drawn = mainIcon.get()
+        const look = appearanceLookOf(appearanceChoiceOf(settings.snapshot()?.value, drawn), drawn)
+        const current = appearance.get()
+        if (current !== null && current.drawn === drawn && JSON.stringify(current.look) === JSON.stringify(look)) return
+        appearance.set(Object.freeze({ look, drawn }))
+        syncAppearance(document.documentElement, look, drawn)
       }
       sync()
-      const unsubscribe = typeof form?.subscribe === 'function' ? form.subscribe(sync) : () => {}
+      const stops = [settings.subscribe(sync), mainIcon.subscribe(sync)]
       return () => {
-        unsubscribe()
-        document.documentElement.removeAttribute(brand.attribute)
+        for (const stop of stops) stop()
+        syncAppearance(document.documentElement, null)
       }
     }
 
@@ -1256,36 +1473,24 @@ window.__ModuleLoader__.load({
      * strip topic arrives on fishball-ui's one page stream (DRAWN.stream), so this adds no connection;
      * the service is another plugin's, so it is awaited with `ctx.inject` and followed while it is
      * there. A lost stream keeps the last icon (presentation only); an older core without the field
-     * reads none, and so does a DSH without fishball-ui: the logo theme then applies, as before.
+     * reads none, and so does a DSH without fishball-ui (no drawing candidate then). `heard` (a cell) turns true
+     * with the first frame that awaits no board, after `cell` has its icon, and when the stream has given up, so none
+     * will come. A frame that does not tell the drawing (appearanceDrawingTold) leaves `cell` as it is.
      */
-    function mountMainIcon(ctx, cell) {
+    function mountMainIcon(ctx, cell, heard) {
+      const settle = () => { if (!heard.get()) heard.set(true) }
       const take = (frame) => {
-        const next = drawnIconOf(isDrawnRecord(frame) ? frame[DRAWN.stream.field] : null)
+        const next = appearanceDrawingTold(frame) ? drawnIconOf(isDrawnRecord(frame) ? frame[DRAWN.stream.field] : null) : cell.get()
         if (!sameDrawn(next, cell.get())) cell.set(next)
+        if (!appearanceBoardAwaited(frame)) settle()
       }
+      const health = (word) => { if (word === DRAWN.stream.closed) settle() }
       if (typeof ctx.inject !== 'function') return () => {}
       const fiber = ctx.inject([DRAWN.stream.client], (inner) => {
-        inner.effect(() => inner.get(DRAWN.stream.client).subscribe(DRAWN.stream.topic, { frame: take, health: () => {} }), PAGE.name + ': main icon')
+        inner.effect(() => inner.get(DRAWN.stream.client).subscribe(DRAWN.stream.topic, { frame: take, health }), PAGE.name + ': main icon')
       })
       return () => { void fiber.dispose() }
     }
-
-    /**
-     * Fishball's fish (AVATAR.fish, the mark the sidebar logo and the reply avatar draw) as an icon:
-     * the body in the control's colour, the eye the one magenta. It mirrors fishball-ui's `Art`
-     * (client.brand.js), which this classic module cannot import; the parity test checks the geometry.
-     */
-    function FishMark({ size }) {
-      const { fish } = AVATAR
-      return h('svg', { width: size, height: size, viewBox: `0 0 ${fish.box.width} ${fish.box.height}`, 'aria-hidden': 'true', focusable: 'false' },
-        h('path', { d: fish.body, fill: fish.iconColor }),
-        h('path', { d: fish.eye, fill: fish.eyeColor }))
-    }
-    /**
-     * The main session row's icon for each logo theme (core's `brandStyle`), so it matches the
-     * sidebar logo and the reply avatar: Fishball's fish, or DSH's own mark under the DeepSeek theme.
-     */
-    const BRAND_ICON = Object.freeze({ [AVATAR.brand.style.fishball]: FishMark, [AVATAR.brand.style.deepseek]: FishLogo })
 
     /** Direct calls record JSON text; a PTC dispatch records already normalized arguments. */
     function messageOf(args) {
@@ -2189,7 +2394,7 @@ window.__ModuleLoader__.load({
      * main view shows is left alone; the conversation surface is simply not marked ready.
      * adapter.current is the public renderer-facing binding source in both versions; key is the ID.
      */
-    function mountSession(ctx, manager, gate, shortcuts, boundaries, project, entrance, viewKind, mainIcon) {
+    function mountSession(ctx, manager, gate, shortcuts, boundaries, project, entrance, viewKind) {
       const abort = new AbortController()
       const source = ctx.uiSession.adapter.current
       // The owner-approved target being viewed when it is not main (U13): `{taskId, sessionId}` or null.
@@ -2256,16 +2461,14 @@ window.__ModuleLoader__.load({
       }
       /**
        * Live Project sender name/icon on the root (inherited by the shared Fishball name/avatar seat),
-       * and the shown conversation's self-drawn icon: main's (core's `mainIcon`, over the logo theme)
-       * in the main view, the approved Project's (over its built-in icon) in its view, none elsewhere.
+       * and the approved Project's self-drawn icon (over its built-in icon) in its view, none elsewhere (main's
+       * look is the appearance tile, mountAppearance).
        */
       function syncPresentation() {
         const root = document.documentElement
         const view = viewOf()
         const target = view === PAGE.view.project ? approvedProject.get() : null
-        syncDrawn(root, view === PAGE.view.main ? mainIcon.get() : target?.drawn ?? null)
-        // The fish eye follows main's colour in every view that draws the fish (task views too).
-        syncFishEye(root, mainIcon.get())
+        syncDrawn(root, target?.drawn ?? null)
         if (target === null) {
           root.removeAttribute(PROJECT.iconAttr)
           root.removeAttribute(PROJECT.senderAttr)
@@ -2593,7 +2796,7 @@ window.__ModuleLoader__.load({
       }
       // A list change can be the one that first carries the manager, so it also re-marks.
       const offPanel = ctx.layout.panelInfo?.subscribe?.(syncViewVisibility)
-      const unsubscribers = [source.subscribe(mark), gate.subscribe(mark), mainIcon.subscribe(syncPresentation),
+      const unsubscribers = [source.subscribe(mark), gate.subscribe(mark), 
         ctx.sessions.list.subscribe(() => { mark(); void refresh() }), ...(typeof offPanel === 'function' ? [offPanel] : [])]
       // A listener wrapper: addEventListener would otherwise pass the Event as ensure.
       const reread = () => { void refresh() }
@@ -2717,7 +2920,6 @@ window.__ModuleLoader__.load({
           document.documentElement.removeAttribute(PROJECT.senderAttr)
           setRootStyle(document.documentElement, PROJECT.senderVar, null)
           syncDrawn(document.documentElement, null)
-          syncFishEye(document.documentElement, null)
         },
       }
     }
@@ -3466,14 +3668,16 @@ window.__ModuleLoader__.load({
         const language = mountLanguageSwaps(ctx)
         own(language.dispose)
         own(mountStyles())
-        // Created before the main session row that reads it; mountBrand keeps it on the saved logo theme.
-        const brandTheme = createCell(AVATAR.brand.default)
-        own(brandTheme.clear)
-        own(mountBrand(ctx, brandTheme))
-        // Main's self-drawn icon (null when none); it takes priority over the logo theme's mark.
+        // Main's self-drawn icon (null when none), a candidate for the main session's appearance.
         const mainIcon = createCell(null)
         own(mainIcon.clear)
-        own(mountMainIcon(ctx, mainIcon))
+        const iconHeard = createCell(false)
+        own(iconHeard.clear)
+        own(mountMainIcon(ctx, mainIcon, iconHeard))
+        // Created before the main session row that reads it; mountAppearance keeps it on the saved look.
+        const appearance = createCell(null)
+        own(appearance.clear)
+        own(mountAppearance(ctx, mainIcon, { heard: iconHeard.get, subscribe: iconHeard.subscribe }, appearance))
         // Keep the host-selected replies separate from DSH’s native process rows.
         const boundaries = createBoundaries()
         const manager = createCell(null)
@@ -3517,7 +3721,7 @@ window.__ModuleLoader__.load({
         own(() => { manager.clear(); gate.clear() })
         const shortcuts = mountShortcuts(ctx, gate)
         own(shortcuts.dispose)
-        const session = mountSession(ctx, manager, gate, shortcuts, boundaries, approvedProject, entrance, viewKind, mainIcon)
+        const session = mountSession(ctx, manager, gate, shortcuts, boundaries, approvedProject, entrance, viewKind)
         own(session.dispose)
         // Stable across renders, so React subscribes once; LocaleRuntime methods need `this`.
         const locale = { subscribe: listener => ctx.locale.subscribe(listener), get: () => ctx.locale.getLocale() }
@@ -3587,14 +3791,14 @@ window.__ModuleLoader__.load({
          * (`stateText`, aria-label) in DSH's Tooltip, so a disabled or unavailable row says why there
          * too. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function SessionRow({ wide, kind, sessionId, projectId, name, title, stateText, icon, current, meta, state, disabled, navKind, navDrawn, rowRef, onClick, signal, unread, currentInside, badge, spoken }) {
+        function SessionRow({ wide, kind, sessionId, projectId, name, title, stateText, icon, current, meta, state, disabled, navKind, navIcon, rowRef, onClick, signal, unread, currentInside, badge, spoken }) {
           const narrow = useNarrow()
           const { hook, css } = SIDEBAR
           const label = stateText === undefined ? title : title + SIDEBAR.nameJoin + stateText
           const row = h('button', {
             ref: rowRef, type: 'button', className: wide ? css.row + ' ' + css.treeRow : css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : label,
             'aria-current': current ? 'true' : undefined, [hook.kind]: kind, [hook.session]: sessionId ?? undefined, [hook.project]: projectId,
-            [hook.state]: state, [PAGE.navKind]: navKind, [DRAWN.navAttr]: navDrawn,
+            [hook.state]: state, [PAGE.navKind]: navKind, [AVATAR.navAttr]: navIcon,
             [hook.signal]: signal ?? undefined, [hook.unread]: unread ? '' : undefined, [hook.currentInside]: currentInside ? '' : undefined,
             style: wide ? { [TREE.var.start]: startOf(0, TREE.stepMaxPx) + 'px' } : undefined,
           },
@@ -3689,10 +3893,7 @@ window.__ModuleLoader__.load({
           const answered = useCell(session.answered)
           const state = useCell(gate)
           const narrow = useNarrow()
-          const theme = useCell(brandTheme)
-          const main = useCell(mainIcon)
-          // Main's self-drawn icon over the logo theme's mark; a new icon is a new component, so it remounts.
-          const FishballIcon = React.useMemo(() => (main === null ? BRAND_ICON[theme] : ({ size }) => h(DrawnIcon, { icon: main, size })), [main, theme])
+          const shown = useCell(appearance)
           const settled = useCell(statusLoad.settled)
           const box = React.useRef(null)
           const status = navStatus(text, { starting: !answered, unavailable: sessionUnavailable({ lookupFailed, selectFailed, assigned }), gate: state })
@@ -3715,13 +3916,13 @@ window.__ModuleLoader__.load({
             measure: () => parts().filter(painted).map(part => part.getBoundingClientRect()),
             live: settled,
           })
-          const [seat, glyph] = wide ? [TREE.seatPx, TREE.glyphPx] : [TREE.railSeatPx, TREE.railGlyphPx]
           return h('div', { ref: box, className: SIDEBAR.css.main },
             h(SessionRow, {
               wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
-              // Main's self-drawn icon (FishballIcon) over the logo theme's mark; the row's hook names its colour key or `glyph`.
-              navDrawn: main === null ? undefined : (main.color ?? DRAWN.mode.glyph),
-              icon: h('span', { className: SIDEBAR.css.face }, h(FishballIcon, { size: main?.color ? seat : glyph })),
+              // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
+              navIcon: shown?.look.icon,
+              // Its seat stays empty, at its size, until the look is certain (mountAppearance).
+              icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, shown ?? {})),
               meta: status === null ? h(Activity, { text, words, facts, hidden: null, time: timeOf(text, facts.at, now, false) }) : null,
               signal: facts.signal, unread: facts.unread, spoken: spokenOf(text, words, facts, null),
               badge: wide ? undefined : (urgent(facts.attention, facts.running ? TREE.signal.running : null) ?? undefined),

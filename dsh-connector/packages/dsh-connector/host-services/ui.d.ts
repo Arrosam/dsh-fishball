@@ -95,6 +95,19 @@ export interface UiSnapshot {
    * passed the connector's whitelist (`src/ui/constants.js` `UI_ICON`); a drawer still whitelists it.
    */
   readonly icons: { readonly [principalKey: string]: UiIcon }
+  /**
+   * Each principal's main session look by principal key (connected look, 2026-12-23), from the same `identity.set` call's
+   * optional `appearance` and always in the same frame as its icon: the drawer then uses this colour, not `iconColor`,
+   * and draws the `icons` entry only for `drawing`. Absent for an older Fishball, which sends no look. Held in memory
+   * like the icons, through a disconnect; both leave when the agent is unpaired.
+   */
+  readonly appearances: { readonly [principalKey: string]: UiAppearance }
+}
+
+/** A principal's look (`UiSnapshot.appearances`): the resolved icon, and a preset colour's key or `#rrggbb` in lowercase. */
+export interface UiAppearance {
+  readonly icon: 'fishball' | 'chat' | 'folder' | 'flag' | 'rocket' | 'book' | 'wrench' | 'flask' | 'drawing'
+  readonly color: string
 }
 
 /** A principal's self-drawn icon (`UiSnapshot.icons`): the canonical drawing, its palette key or null, its revision. */

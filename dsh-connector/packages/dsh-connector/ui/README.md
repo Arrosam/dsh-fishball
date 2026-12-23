@@ -43,11 +43,18 @@ is the connector's UI backend (`dshConnectorUi`). It holds no state and stores n
 - **Tools for agents**, declared through the connector's contribution service:
   `embed-ui.notify` (show the user a short notice), `embed-ui.attention.signal` (light the fish),
   `embed-ui.attention.state` (read the light) and `embed-ui.identity.set` (the calling agent's
-  self-drawn icon, which its sidebar entry and window header then draw in place of the fish;
-  Fishball's core sets main's, never its model).
-- **Self-drawn icons.** An agent that set one through `identity.set` gets its icon on its Fishball
-  sidebar entry and window header: on a rounded tile in its palette colour, or in the label colour
-  without one. Without one the fish is drawn, its eye in the agent's colour when it has one.
+  look and self-drawn icon, which its sidebar entry and window header then draw in place of the
+  fish; Fishball's core sets main's, never its model).
+- **An agent's look.** A Fishball sends its main session's icon and theme colour through
+  `identity.set`'s `appearance`, and its sidebar entry and window header draw them as its own page
+  does: the icon on a rounded tile of the slot's size, light or dark with this DSH. The drawing code
+  is Fishball's own, copied in by `scripts/client-stamps.mjs`. Until the page has heard from the connector the slot is an empty seat of the same size, so
+  a refresh never shows the fish first. The fish is shown when the connector refuses the stream, or after 5 s of a
+  visible page without an answer; the look still replaces it when it comes. The look stays while the agent is
+  offline and goes when it is unpaired or the connector restarts, until the agent sends it again.
+- **Self-drawn icons.** An older Fishball sends only `icon`: its entry and header draw that icon on
+  the same tile in its palette colour, or in the label colour without one. Without one the fish is
+  drawn, its eye in the agent's colour when it has one.
 
 Hand over / Take back, "Managed by" and the managed row mark are not here: they are the
 connector's own (`client.marks.js`), so every DSH with the connector shows them.

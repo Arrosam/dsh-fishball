@@ -75,8 +75,9 @@ const byHook = (nodes, name, value) => nodes.filter((n) => has(n, name) && (valu
  * @param options.reducedMotion - start with `(prefers-reduced-motion: reduce)` matching.
  * @param options.openFails - how many `openSession` calls reject "unknown session" first.
  * @param options.prepareWorld - `(world)` before any script runs (a case's own services or wrappers).
+ * @param options.shimOptions - the scripted page's (`commit` sees every rendered tree).
  */
-export async function brandPage(t, { lang = 'en', mark = true, reducedMotion = false, openFails = 0, prepareWorld } = {}) {
+export async function brandPage(t, { lang = 'en', mark = true, reducedMotion = false, openFails = 0, prepareWorld, shimOptions } = {}) {
   const shell = shellServices({ openFails })
   let shellButton = null
   let toggleButton = null
@@ -88,7 +89,7 @@ export async function brandPage(t, { lang = 'en', mark = true, reducedMotion = f
     return false
   }
   const p = await uiPage(t, {
-    lang, hostRefs: true, services: shell.services,
+    lang, hostRefs: true, services: shell.services, shimOptions,
     prepareWorld(w) {
       // What the page's matchMedia answers (the browser's reduced-motion preference), set before load.
       w.media = answer

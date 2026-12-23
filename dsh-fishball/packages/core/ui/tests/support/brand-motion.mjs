@@ -31,8 +31,8 @@ export const U08 = Object.freeze({
   /** The requirement's hooks: the mark's status light (its value the state) and the replacement in progress. */
   light: 'data-fishball-logo-light',
   swapping: 'data-fishball-logo-swapping',
-  /** The continuous working animation's class on the art span, per theme. */
-  wag: Object.freeze({ fishball: 'fb-brand-wag', deepseek: 'fb-brand-swim' }),
+  /** The continuous working animation's class on the art span (the whale's 'swim' is retired with the DeepSeek theme, 2026-12-21). */
+  wag: Object.freeze({ fishball: 'fb-brand-wag' }),
   /** DSH's SessionListPhase. */
   phase: Object.freeze({ pending: 'pending', ready: 'ready' }),
   /** The status text per UI language (the requirement's words). */
@@ -96,6 +96,17 @@ export function virtualClock() {
         run(timer.fn, ...timer.args)
       }
     }
+  }
+  /** Moves time by `ms` at once: each timer due on the way runs at its own time, no frame does. */
+  clock.tick = (ms) => {
+    const end = clock.now + ms
+    for (;;) {
+      const next = Math.min(...[...clock.timers.values()].map((timer) => timer.at))
+      if (next > end) break
+      clock.now = Math.max(clock.now, next)
+      clock.due()
+    }
+    clock.now = end
   }
   /** One frame: time moves one frame, the frame's callbacks run, then the timers now due. */
   clock.frame = () => {

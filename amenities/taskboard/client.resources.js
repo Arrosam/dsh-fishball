@@ -187,7 +187,7 @@ window.__ModuleLoader__.load({
          * PS1 built-in Project icons (docs/design/project-session §2.1/§7). A classic browser chunk cannot import
          * the host's PROJECT_ICONS or core's fishball-page copy, so the ids and SVG paths are restated here; the
          * bundle parity test and taskboard tests tie this copy to amenities/taskboard/src/constants/projects.js and
-         * dsh-fishball/packages/core/ui/fishball-page/client.js PROJECT.icons/shapes (change all together).
+         * dsh-fishball/packages/core/ui/fishball-page/client.js PROJECT_ICONS / PROJECT.shapes (change all together).
          */
         projectIcons: Object.freeze({
           ids: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
@@ -270,8 +270,8 @@ window.__ModuleLoader__.load({
         styleId: 'fishball-taskboard-style',
         /** Log lines of the board's own failures (never shown to the owner). */
         log: Object.freeze({ entryOpen: 'fishball-taskboard: open on entry failed' }),
-        /** Fishball's magenta (fishball-ui's brand), or DSH's accent under the DeepSeek brand. Fills and marks only: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum. */
-        accent: Object.freeze({ fishball: '#EC0A6E', brandAttribute: 'data-fishball-page-brand', deepseek: 'deepseek', business: '--dsw-alias-state-business-primary' }),
+        /** Fishball's magenta (fishball-ui's brand). Fills and marks only: #EC0A6E is 4.36:1 on white, under the 4.5:1 text minimum. */
+        accent: Object.freeze({ fishball: '#EC0A6E' }),
         /** The onboarding welcome's smiling fish (dsh-instance client.onboarding.js `FISH_MARK`, hero view box, `smileEye`), restated: change both together. */
         fish: Object.freeze({
           viewBox: '1.6 4.6 17.8 17.8',
@@ -279,8 +279,11 @@ window.__ModuleLoader__.load({
           smileEye: 'M15.0 6.9 L17.0 8.9 L16.4 9.5 L15.0 8.1 L13.6 9.5 L13.0 8.9 Z',
           fill: 'currentColor',
         }),
-        /** `accentText`: the accent as small text, mixed toward the theme's primary label (mix.accentText) so it stays readable in light and dark. */
-        cssVar: Object.freeze({ accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill', theme: '--fb-tb-theme', seatSurface: '--fb-tb-seat-surface', seatInk: '--fb-tb-seat-ink' }),
+        /**
+         * `accentText`: the accent as small text, mixed toward the theme's primary label (mix.accentText) so it stays readable in light and dark.
+         * `pageTheme`: Main's theme colour as fishball-page publishes it on <html> (its `--fishball-theme`, restated), which `theme` takes.
+         */
+        cssVar: Object.freeze({ pageTheme: '--fishball-theme', accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill', theme: '--fb-tb-theme', seatSurface: '--fb-tb-seat-surface', seatInk: '--fb-tb-seat-ink' }),
         token: Object.freeze({
           secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
           warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary', error: '--dsw-alias-state-error-primary',
@@ -289,9 +292,9 @@ window.__ModuleLoader__.load({
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
         flip: Object.freeze({ details: 'details:', note: 'note:', archived: 'archived-projects', watch: 'watch:' }),
-        // themeHover: the main session's theme colour (--fb-tb-theme, docs/project-icon.md "Main theme colour") at 30%:
-        // a Project tile's hover face mixed into its own background (t_c2c8b057, no overlay element is stacked on it),
-        // and the tint layered onto the other icon buttons' own background (the hover rule).
+        // themeHover: the main session's theme colour (--fb-tb-theme, docs/project-icon.md "Main theme colour") at 30%,
+        // mixed into the hovered button's own background colour: a Project tile's (t_c2c8b057) and the Project page
+        // avatar's; no overlay element or image layer is stacked on either (the hover rule).
         mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', themeHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
         vocab: Object.freeze({ status: 'status.', session: 'session.', wake: 'wake.', step: 'step.' }),
@@ -324,9 +327,9 @@ window.__ModuleLoader__.load({
           unarchiveInput: 'data-fishball-unarchive-input', projectMenu: 'data-fishball-project-menu', startBrief: 'data-fishball-start-brief',
           archivedSection: 'data-fishball-archived-projects', archivedToggle: 'data-fishball-archived-toggle', archivedProject: 'data-fishball-archived-project',
           // Self-drawn icons and the theme: the seat of the icon (the box of a tile or folder row), its palette key, the drawn
-          // SVG (its revision), the picker's current drawn entry and the board root's theme colour.
+          // SVG (its revision) and the picker's current drawn entry.
           projectSeat: 'data-fishball-project-seat', iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
-          iconCurrent: 'data-fishball-icon-current', theme: 'data-fishball-theme',
+          iconCurrent: 'data-fishball-icon-current',
           backTarget: 'data-fishball-back-target',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */

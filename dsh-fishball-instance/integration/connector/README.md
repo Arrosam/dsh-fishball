@@ -17,12 +17,19 @@ The instance against the **real** `dsh-agent-connector` from the in-tree connect
   own routes (`/api/dsh-connector/settings/state`, `/api/dsh-connector/ui/state`), DSH's session
   API and `<home>/fishball/hosted.json`, that the session, the name and the entry move to the
   successor. A second case restarts with a pending succession whose successor has already paired.
+- `tests/main-look.test.mjs` (`MAIN-LOOK-INT-01`): the look the owner chose for Fishball's main session, in a
+  connected DSH, with no doubles. A real DSH with the connector and a real standalone Fishball (core with its
+  amenities) paired to it by a token (`tests/support/look-pair.mjs`). It checks the listed `embed-ui.identity.set`
+  schema, then reads the connector's UI snapshot (route and stream) over: pairing, a saved preset, a custom colour,
+  main's own drawing (`set_project_icon`) drawn, redrawn, cleared and drawn again, a restart of each DSH
+  (a restarted Fishball never shows the fish before its drawing), and unpairing. No browser: what the shell draws is
+  the connector package's own tests.
 
 ## What it needs
 
 - In-tree connector and Fishball sources, read only (`DSH_CONNECTOR_REPO` and `FISHBALL_REPO`
   can override them). A missing source registers the cases as skipped, with the reason.
-- The installed DSH SDKs (0.2.2-rc.3; `FBTEST_DSH_VERSIONS` moves their folder).
+- The installed DSH SDKs (0.3.0-rc.2; `FBTEST_DSH_VERSIONS` moves their folder).
 - No network.
 
 ## Run
@@ -36,4 +43,6 @@ npm run test:release -- --component=dsh-fishball-instance --only=@dsh-instance/i
 
 It also runs with the instance's other packages in `npm run test:release -- --component=dsh-fishball-instance`.
 
-There is one host per SDK for the succession file, and its two cases run in order.
+There is one host per SDK for the succession file, and its two cases run in order. The main-look file has one
+pair of DSHs per SDK; its cases run in order, and those after one that did not finish are skipped. Its waits have
+no deadline, like the others: add `-- --test-timeout=90000` to a run by hand to bound a case.

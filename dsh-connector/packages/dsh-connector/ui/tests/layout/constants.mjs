@@ -15,6 +15,8 @@ export const CHROME = Object.freeze({
   /** How long a fresh profile may take to show DSH's first-run notice (absent on SDKs without one). */
   firstRunMs: 8000,
   testMs: 300000,
+  /** Where the pointer rests off every row: DSH's empty main area at the wide viewport. */
+  away: Object.freeze({ x: 1000, y: 750 }),
 })
 
 /** DSH's own UI as a user reaches it (DSH 0.2.1-rc.5 / 0.2.2-rc.1 words and hooks, English). */

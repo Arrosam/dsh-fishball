@@ -1,13 +1,14 @@
 /**
  * GENTLE-TOOLS avatar rows' harness: fishball-page's real client (../support/nav-page.mjs navPage)
- * with core's settings form for the logo theme, then the page's own style rules laid out in a headless
+ * with core's settings form (main's appearance since 2026-12-21; the logo theme before), then the page's own style rules laid out in a headless
  * Chromium (motion.mjs evaluateHtml) over a minimal conversation inside data-slot main.conversation.
  * MSG-USER re-baseline: 'reply' is Fishball's message row (data-chat-flow-kind fishball-message >
  * conversation.chat.node > div[data-fishball-message], the bubble > the Markdown block); 'expanded' is a
  * native reply seat (assistant-step / response), which must stay out of layout even when DSH opens it;
  * 'other-part' is a reasoning step. Outside main.conversation, 'outside' (a message row) and 'plain' (an
  * assistant reply) are rows the rules must not reach; 'plain' is the unstyled baseline. The <html>
- * attributes are the ones the page set on the scripted <html>.
+ * attributes and inline custom properties are the ones the page set on the scripted <html>; a dark case adds DSH's
+ * body[data-ds-dark-theme].
  *
  * The configForms face is DSH's ConfigForm (dsh-client-ui-settings config-form-types.d.ts):
  * get(entryId) -> {getSnapshot(), subscribe(fn) -> dispose}; the snapshot's value is core's section.
@@ -15,6 +16,8 @@
  */
 import { navPage } from '../support/nav-page.mjs'
 import { AVATAR } from '../support/brand.mjs'
+import { inlineStyle, noDrawingStream, recordWrites, servePageStream } from '../support/appearance-page.mjs'
+import { HOOK } from '../main-appearance/constants.mjs'
 import { evaluateHtml } from './motion.mjs'
 import { Node } from './hide.mjs'
 
@@ -27,16 +30,6 @@ function coreForm(value) {
     face: { getSnapshot: () => snapshot, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) } },
     set(next) { snapshot = snap(next); for (const fn of [...listeners]) fn() },
     get listeners() { return listeners.size },
-  }
-}
-/** The section for one stored brandStyle; AVATAR.absent leaves the field out. */
-export const sectionOf = (style) => (style === AVATAR.absent ? {} : { [AVATAR.field]: style })
-
-/** Wraps an element's attribute writers so every written name is recorded in 'names'. */
-function recordWrites(element, names) {
-  for (const method of ['setAttribute', 'removeAttribute', 'toggleAttribute']) {
-    const own = element[method]?.bind(element)
-    if (own) element[method] = (name, ...rest) => { names.add(name); return own(name, ...rest) }
   }
 }
 
@@ -59,40 +52,49 @@ function settingsSection(sandbox) {
 }
 
 /**
- * One Fishball page. Options: 'style' the stored brandStyle (AVATAR.absent: no field), 'forms' false
+ * One Fishball page. Options: 'settings' core's stored section (e.g. {appearance}, {brandStyle}), 'forms' false
  * for a client without configForms, 'value' false for a served form with no value yet, 'section' true
  * to put a settings-section-like [data-fishball-brand] element in the same document (`p.section`),
- * 'page' further navPage options (FOOTER-LOGO: `owner`, `react`).
+ * 'page' further navPage options (`owner`, `react`). Main has no drawing (its first strip frame has come).
  */
-export async function avatarPage(t, { style = AVATAR.absent, forms = true, value = true, section: withSection = false, page: pageOptions = {} } = {}) {
-  const form = coreForm(value ? sectionOf(style) : undefined)
+export async function avatarPage(t, { settings = {}, forms = true, value = true, section: withSection = false, page: pageOptions = {} } = {}) {
+  const form = coreForm(value ? settings : undefined)
   const names = new Set()
+  const rootStyle = inlineStyle()
   let section = null
   const page = await navPage(t, {
     ...pageOptions,
     primitives: { FISH_LOGO_PATH: AVATAR.dshPath, FISH_LOGO_VIEWBOX: AVATAR.dshViewBox },
     prepare(sandbox, ctx) {
+      sandbox.document.documentElement.style = rootStyle
       recordWrites(sandbox.document.documentElement, names)
       if (withSection) section = settingsSection(sandbox)
+      servePageStream(ctx, noDrawingStream())
       // Every other namespace keeps nav-page's forms (DSH answers a form for each, the page reads `locale`).
       const native = ctx.configForms
       if (forms) ctx.configForms = { get: (entryId) => (entryId === AVATAR.namespace ? form.face : native.get(entryId)) }
     },
   })
   const htmlAttrs = () => [...names].filter((n) => page.html.hasAttribute(n)).map((n) => [n, page.html.getAttribute(n)])
+  const root = () => ({ attrs: htmlAttrs(), style: rootStyle.cssText })
   return {
-    page, form, section,
+    page, form, section, rootStyle,
     /** Every attribute name the page ever wrote on <html>. */
     htmlWrites: () => [...names],
-    brand: () => page.html.getAttribute(AVATAR.brandAttr),
-    /** Changes the stored theme live (a form notification), then lets the page react. */
-    async restyle(next) { form.set(sectionOf(next)); await page.settle() },
-    /** The computed pseudo-element styles of the conversation rows in Chromium. */
-    measure: () => evaluateHtml(documentOf(htmlAttrs(), page.styles()), PROBE),
-    measureChat: (reduced) => evaluateHtml(documentOf(htmlAttrs(), page.styles()), CHAT_PROBE, reduced, AVATAR.pageAttr),
-    measureTail: (reduced) => evaluateHtml(documentOf(htmlAttrs(), [tailStyle, ...page.styles()], tail), TAIL_PROBE, reduced),
+    /** <html data-fishball-main-icon> (the shown icon key). */
+    mainIcon: () => page.html.getAttribute(HOOK.mainIcon),
+    rootVar: (name) => rootStyle.getPropertyValue(name),
+    /** Changes core's stored section live (a form notification), then lets the page react. */
+    async configure(next) { form.set(next); await page.settle() },
+    /** The computed pseudo-element styles of the conversation rows in Chromium (`dark`: DSH's body[data-ds-dark-theme]). */
+    measure: ({ dark = false } = {}) => measureRows(root(), page.styles(), dark),
+    measureChat: (reduced) => evaluateHtml(documentOf(root(), page.styles()), CHAT_PROBE, reduced, AVATAR.pageAttr),
+    measureTail: (reduced) => evaluateHtml(documentOf(root(), [tailStyle, ...page.styles()], tail), TAIL_PROBE, reduced),
   }
 }
+
+/** The computed rows (PROBE) of a page whose <html> is `root` ({attrs, style}), in Chromium. Shared with ../main-appearance/page.mjs. */
+export const measureRows = (root, styles, dark = false) => evaluateHtml(documentOf(root, styles, '', dark), PROBE)
 
 const escapeAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 /** One chat row as DSH marks it: kind, an optional group part, the node slot, and its content (the message row's bubble carries its hook). */
@@ -111,12 +113,13 @@ const conversation = row('owner', 'user') + control + reply('expanded') + step +
 const tailStyle = '[data-turn-tail] > [data-clock="end"] { display: flex }'
 const tail = '<div data-chat-flow-kind="turn-tail" data-chat-turn="1"><div data-turn-tail>' +
   '<button>Copy</button><div data-clock="end" hidden><button>Time</button></div></div></div>'
-function documentOf(attrs, styles, footer = '') {
-  const html = attrs.map(([n, v]) => ' ' + n + '="' + escapeAttr(v) + '"').join('')
+/** The test document: <html> with the page's attributes and inline style, DSH's tokens, the page's sheets, the rows. */
+function documentOf({ attrs, style }, styles, footer = '', dark = false) {
+  const html = attrs.map(([n, v]) => ' ' + n + '="' + escapeAttr(v) + '"').join('') + (style ? ' style="' + escapeAttr(style) + '"' : '')
   // Distinct colours for the two DSH tokens the requirement names, so the painted colour is observable.
   const tokens = ':root{' + AVATAR.tokens.map(([name, colour]) => name + ':' + colour).join(';') + '}'
   return '<!doctype html><html' + html + '><head><meta charset="utf-8"><style>' + tokens + '</style>' +
-    styles.map((s) => '<style>' + s + '</style>').join('') + '</head><body>' +
+    styles.map((s) => '<style>' + s + '</style>').join('') + '</head><body' + (dark ? ' data-ds-dark-theme' : '') + '>' +
     '<div data-slot="' + AVATAR.row.conversation + '">' + conversation + footer + '</div>' +
     '<div>' + message('outside') + reply('plain') + '</div></body></html>'
 }
@@ -184,7 +187,7 @@ const PROBE = String(function probe() {
     const inner = seat ? getComputedStyle(seat) : null
     const mask = [before.maskImage, before.webkitMaskImage].find((v) => v && v !== 'none') || 'none'
     out[el.dataset.fbtestRow] = {
-      before: { content: before.content, mask, maskSvg: decode(mask), backgroundImage: before.backgroundImage, backgroundSvg: decode(before.backgroundImage), backgroundColor: before.backgroundColor,
+      before: { content: before.content, contentSvg: decode(before.content), mask, maskSvg: decode(mask), backgroundImage: before.backgroundImage, backgroundSvg: decode(before.backgroundImage), backgroundColor: before.backgroundColor,
         box: [before.position, before.left, before.top, before.width, before.height].join(' ') },
       after: { content: after.content, box: [after.position, after.top, after.left, after.color, after.font].join(' ') },
       row: [own.position, own.margin, own.padding].join(' '),

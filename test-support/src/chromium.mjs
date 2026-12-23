@@ -158,6 +158,24 @@ function tabFace(devtools, targetId, sessionId) {
     scheme: (value) => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }),
     /** `fn` (a function or its source) applied in the page to `args` passed as JSON; its JSON value. */
     call: (fn, ...args) => evaluate('(' + fn + ')(' + args.map((a) => JSON.stringify(a) ?? String(undefined)).join(',') + ')'),
+    /** Runs `source` in every later document of the tab before the page's own scripts. */
+    async beforeLoad(source) { await send('Page.enable'); await send('Page.addScriptToEvaluateOnNewDocument', { source }) },
+    /** Fails the tab's later requests to the URL patterns `urls` (`*` wildcards) as a network error; [] lets all through. */
+    async block(urls) { await send('Network.enable'); await send('Network.setBlockedURLs', { urls }) },
+    /** Holds the tab's later requests to the URL pattern `url` unanswered; the returned function lets them, and later ones, go on. */
+    async hold(url) {
+      const held = []
+      const off = devtools.onEvent((event) => { if (event.sessionId === sessionId && event.method === 'Fetch.requestPaused') held.push(event.params.requestId) })
+      await send('Fetch.enable', { patterns: [{ urlPattern: url }] })
+      return async () => {
+        off()
+        // A request of a document that is gone has nobody to go on for.
+        for (const requestId of held) await send('Fetch.continueRequest', { requestId }).catch(() => {})
+        await send('Fetch.disable')
+      }
+    },
+    /** Moves the real mouse to viewport coordinates (hover). */
+    move: (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
     /** A real (trusted, user-activating) mouse click at viewport coordinates. */
     async click(x, y, button = 'left') {
       for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 })

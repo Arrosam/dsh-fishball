@@ -5,7 +5,8 @@
  *
  * The settings redesign (docs/design/settings-redesign, approved 2026-12-06; contracts in IMPLEMENTATION.md):
  * one page, the same in both hosts (Fishball → Settings → Fishball, and Plugins → fishball-core), as five tabs:
- * - General: the DSH default model and effort Fishball follows, the sidebar logo with its live preview, the identity (name, id);
+ * - General: the DSH default model and effort Fishball follows, the main session's appearance (icon and theme colour)
+ *   with its sidebar preview, the identity (name, id);
  * - Connections: the DSH targets (MULTI-1: add, per target its URL, its own write-only token, Connect / Cancel /
  *   Retry, Remove; a URL change to another endpoint and a removal ask first, Q07), in a hosted child the Exposed
  *   URL with its Test and the Fishball port, the quick access URL and the client metadata URL, and the bounds on a
@@ -25,6 +26,278 @@ window.__ModuleLoader__.load({
     const { Modal, IconPlusOutlineRegular, IconRightUpOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
 
+    // Copied from fishball-ui's src/drawn-icon.js and src/main-appearance.js by scripts/client-stamps.mjs: edit them there.
+    // #region drawn-icon
+    /**
+     * The drawn-icon whitelist and palette (the contract's restatement in the browser):
+     * - `geometry`: each tag's geometry names (the board stores only those given; absent ones default as SVG does);
+     * - `paint`: the paint every shape carries (`required`, so no seat depends on SVG's black default) or may carry;
+     * - `value`: an attribute's keyword list or character pattern; any other attribute is a number (`number`);
+     *   canonical numbers are JS String(Number) output, so an exponent may carry `+`;
+     * - `tones`: the palette, `[seed, lightSurface, lightInk, darkSurface, darkInk]` (mockup `tones`), indexed by `tone`;
+     * - `dark`: DSH's dark-palette hook (dsh-client-ui-theme sets `body[data-ds-dark-theme]`);
+     * - `tile`: with a colour, a rounded tile (`radius` of its side) with the glyph at 2/3 of the seat (the mockup's
+     *   16px glyph on a 24px tile);
+     * - `reactName`: React's names for the hyphenated SVG attributes.
+     */
+    const DRAWN_ICON = Object.freeze({
+      field: 'drawnIcon',
+      viewBoxLength: 4, size: Object.freeze({ min: 1, max: 512 }), shapes: Object.freeze({ min: 1, max: 64 }),
+      geometry: Object.freeze({
+        path: Object.freeze(['d']),
+        circle: Object.freeze(['cx', 'cy', 'r']),
+        rect: Object.freeze(['x', 'y', 'width', 'height', 'rx', 'ry']),
+        line: Object.freeze(['x1', 'y1', 'x2', 'y2']),
+        polyline: Object.freeze(['points']),
+        polygon: Object.freeze(['points']),
+      }),
+      paint: Object.freeze({ required: Object.freeze(['fill', 'stroke']), optional: Object.freeze(['stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule']) }),
+      value: Object.freeze({
+        fill: Object.freeze(['currentColor', 'none']), stroke: Object.freeze(['currentColor', 'none']),
+        'stroke-linecap': Object.freeze(['butt', 'round', 'square']), 'stroke-linejoin': Object.freeze(['miter', 'round', 'bevel']),
+        'fill-rule': Object.freeze(['nonzero', 'evenodd']),
+        d: /^[0-9+\-.eE ,MmLlHhVvCcSsQqTtAaZz]+$/, points: /^[0-9+\-.eE ,]+$/,
+      }),
+      number: /^[0-9+\-.eE]+$/,
+      tones: Object.freeze({
+        mint: Object.freeze(['#009579', '#c9f2e6', '#006452', '#123f38', '#7fe4c6']),
+        blue: Object.freeze(['#3974ed', '#d8e7ff', '#2253b6', '#1d375e', '#a7caff']),
+        amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
+        violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
+      }),
+      tone: Object.freeze({ seed: 0, light: Object.freeze({ surface: 1, ink: 2 }), dark: Object.freeze({ surface: 3, ink: 4 }) }),
+      dark: 'body[data-ds-dark-theme]',
+      tile: Object.freeze({ glyph: 2 / 3, radius: 0.25, radiusCss: '25%' }),
+      reactName: Object.freeze({ 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', 'fill-rule': 'fillRule' }),
+      /** A drawn icon's revision before the first one (no revision received). */
+      noRevision: 0,
+    })
+    const isDrawnRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+    const drawnValueAllowed = (name, value) => {
+      const rule = Object.hasOwn(DRAWN_ICON.value, name) ? DRAWN_ICON.value[name] : DRAWN_ICON.number
+      return typeof value === 'string' && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))
+    }
+    /** One canonical shape, re-validated (its SVG attribute names kept), or null when anything is outside the whitelist. */
+    function drawnShapeOf(shape) {
+      // A string only: `["circle"]` would name the same geometry and then break React.
+      if (!isDrawnRecord(shape) || typeof shape.tag !== 'string' || !Object.hasOwn(DRAWN_ICON.geometry, shape.tag) || !isDrawnRecord(shape.attrs)) return null
+      const allowed = new Set([...DRAWN_ICON.geometry[shape.tag], ...DRAWN_ICON.paint.required, ...DRAWN_ICON.paint.optional])
+      const entries = Object.entries(shape.attrs)
+      if (!entries.every(([name, value]) => allowed.has(name) && drawnValueAllowed(name, value))) return null
+      if (!DRAWN_ICON.paint.required.every((name) => Object.hasOwn(shape.attrs, name))) return null
+      return Object.freeze({ tag: shape.tag, attrs: Object.freeze(Object.fromEntries(entries)) })
+    }
+    /**
+     * A record's `iconColor` when it names a palette colour, else null. On its own (no drawn glyph) it colours
+     * the tile behind a caller's built-in glyph; drawnIconOf reads the same check for a drawn icon's colour.
+     */
+    const drawnColorOf = (source) => (isDrawnRecord(source) && typeof source.iconColor === 'string' && Object.hasOwn(DRAWN_ICON.tones, source.iconColor) ? source.iconColor : null)
+    /**
+     * `{drawnIcon, iconColor, iconRevision}` (a Project record or core's `mainIcon`) as the normalised
+     * `{viewBox: [minX, minY, size, size], shapes, color, revision}`, or null: no icon, or one Fishball will not draw.
+     */
+    function drawnIconOf(source) {
+      const icon = isDrawnRecord(source) ? source[DRAWN_ICON.field] : null
+      if (!isDrawnRecord(icon) || !Array.isArray(icon.viewBox) || icon.viewBox.length !== DRAWN_ICON.viewBoxLength || !icon.viewBox.every(Number.isFinite)) return null
+      const [, , width, height] = icon.viewBox
+      if (width !== height || width < DRAWN_ICON.size.min || width > DRAWN_ICON.size.max) return null
+      if (!Array.isArray(icon.shapes) || icon.shapes.length < DRAWN_ICON.shapes.min || icon.shapes.length > DRAWN_ICON.shapes.max) return null
+      const shapes = icon.shapes.map(drawnShapeOf)
+      if (shapes.includes(null)) return null
+      return Object.freeze({
+        viewBox: Object.freeze([...icon.viewBox]), shapes: Object.freeze(shapes),
+        color: drawnColorOf(source),
+        revision: Number.isSafeInteger(source.iconRevision) && source.iconRevision > DRAWN_ICON.noRevision ? source.iconRevision : DRAWN_ICON.noRevision,
+      })
+    }
+    /** What makes two drawn icons look different (null for none): every successful set bumps the revision; the colour is compared too. */
+    const drawnKey = (icon) => (icon === null || icon === undefined ? '' : `${icon.revision}:${icon.color ?? ''}`)
+    /** The main colour's seed (the identity accent), or null without a coloured drawn icon. */
+    const drawnSeedOf = (icon) => (icon?.color ? DRAWN_ICON.tones[icon.color][DRAWN_ICON.tone.seed] : null)
+    /**
+     * The tile's style rules: `.tileClass` (the rounded ground in `surfaceVar`, the glyph in `inkVar`) and one
+     * `.toneClass<name>` per palette colour setting both variables, light or dark by DSH's palette.
+     */
+    function drawnTileRules({ tileClass, toneClass, surfaceVar, inkVar }) {
+      const toneVars = (tone, at) => `${surfaceVar}:${tone[at.surface]};${inkVar}:${tone[at.ink]}`
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${surfaceVar});color:var(${inkVar})}`,
+        ...Object.entries(DRAWN_ICON.tones).flatMap(([name, tone]) => [
+          `.${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.light)}}`,
+          `${DRAWN_ICON.dark} .${toneClass}${name}{${toneVars(tone, DRAWN_ICON.tone.dark)}}`,
+        ]),
+      ]
+    }
+    /**
+     * The React view of a normalised icon (`h` is React.createElement): the glyph in the seat's colour
+     * (currentColor), or with a colour the palette tile (`tileClass`, `toneClass<color>`, and `tileAttr` set to
+     * the colour when given) with the glyph at 2/3. Nodes come only from drawnIconOf's whitelisted shapes.
+     */
+    function drawnIconView(h, { tileClass, toneClass, tileAttr }) {
+      const glyph = (icon, size) => h('svg', { width: size, height: size, viewBox: icon.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+        icon.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+      return function DrawnIcon({ icon, size }) {
+        if (icon.color === null) return glyph(icon, size)
+        return h('span', { className: `${tileClass} ${toneClass}${icon.color}`, style: { width: size, height: size }, ...(tileAttr ? { [tileAttr]: icon.color } : {}) },
+          glyph(icon, size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion drawn-icon
+    // #region main-appearance
+    /**
+     * The main session's chosen icon and theme colour:
+     * - `setting` / `field`: core's config field `appearance: {icon, color}`, both written in one save so the two never
+     *   apply apart; `legacy`: the retired Logo setting (`brandStyle`), read only to show an unsaved owner's current
+     *   look (its DeepSeek theme's blue becomes a Custom colour; its whale is gone);
+     * - `icons`: the preset order; `drawing`: the icon key of main's latest valid drawing (set_project_icon), a
+     *   candidate that never replaces a saved choice;
+     * - `colors`: the presets; `magenta` is fishball-ui's BRAND.accent.fishball.color (the fish eye and the tag's
+     *   hard shadow), not the count pill's darker #D40063; `hex`: what a Custom colour accepts, on the raw text;
+     * - `scheme` / `mix`: a tile's surface and ink. The drawn-icon palette's four colours keep their own pairs
+     *   (DRAWN_ICON.tones); every other colour is mixed into the mode's paper and text colour (the mockup's
+     *   --paper / --ink and its 16% / 40% shares), so a very light or dark Custom colour still has a clear glyph;
+     * - `tilePx`: the tile's side (the glyph is DRAWN_ICON.tile.glyph of it, the mockup's 16px on 24px);
+     * - `glyphs`: each preset's shapes on the 24-unit grid, in the drawn icon's `{tag, attrs}` form (SVG names);
+     *   an `accent` shape takes the accent as its fill (the fish's eye). Chat is outlined in the presets' weight
+     *   so it stays readable at the sidebar's 16px.
+     */
+    const APPEARANCE_PAINT = Object.freeze({ ink: 'currentColor', none: 'none' })
+    const appearanceFilled = (d) => Object.freeze({ tag: 'path', attrs: Object.freeze({ d, fill: APPEARANCE_PAINT.ink, stroke: APPEARANCE_PAINT.none }) })
+    const MAIN_APPEARANCE = Object.freeze({
+      setting: 'appearance',
+      field: Object.freeze({ icon: 'icon', color: 'color' }),
+      legacy: Object.freeze({ setting: 'brandStyle', deepseek: 'deepseek', deepseekColor: '#4D6BFE' }),
+      icons: Object.freeze(['fishball', 'chat', 'folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
+      defaultIcon: 'fishball',
+      drawing: 'drawing',
+      colors: Object.freeze({
+        magenta: '#EC0A6E', coral: '#DE5946', amber: '#D78017', leaf: '#579538',
+        mint: '#009579', blue: '#3974ED', violet: '#8756CB', slate: '#697991',
+      }),
+      defaultColor: 'magenta',
+      custom: 'custom',
+      hex: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i,
+      /** A short hex's digit count (each digit doubles), the red, green and blue channels' order, and a channel's two digits in base 16. */
+      shortHex: 3, channels: Object.freeze([0, 1, 2]), channelDigits: 2, radix: 16,
+      scheme: Object.freeze({
+        light: Object.freeze({ paper: '#ffffff', ink: '#1c2028' }),
+        dark: Object.freeze({ paper: '#202226', ink: '#f2f4fa' }),
+      }),
+      mix: Object.freeze({ surface: 0.16, ink: 0.4 }),
+      tilePx: 24,
+      viewBox: Object.freeze([0, 0, 24, 24]),
+      glyphs: Object.freeze({
+        fishball: Object.freeze([
+          appearanceFilled('M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z'),
+          Object.freeze({ ...appearanceFilled('M14.6 7.4 h2 v2 h-2 Z'), accent: true }),
+        ]),
+        chat: Object.freeze([
+          Object.freeze({ tag: 'path', attrs: Object.freeze({
+            d: 'M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-6 4v-4.2A3 3 0 0 1 3 14V7a3 3 0 0 1 3-3Z',
+            fill: APPEARANCE_PAINT.none, stroke: APPEARANCE_PAINT.ink, 'stroke-width': '2.4', 'stroke-linejoin': 'round',
+          }) }),
+          appearanceFilled('M7 9.5h2v2H7z M11 9.5h2v2h-2z M15 9.5h2v2h-2z'),
+        ]),
+        folder: Object.freeze([appearanceFilled('M3 6h6l2 2h10v10H3z')]),
+        flag: Object.freeze([appearanceFilled('M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z')]),
+        rocket: Object.freeze([appearanceFilled('M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z')]),
+        book: Object.freeze([appearanceFilled('M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z')]),
+        wrench: Object.freeze([appearanceFilled('M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z')]),
+        flask: Object.freeze([appearanceFilled('M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z')]),
+      }),
+    })
+    /** Whether `text` is a Custom colour as typed: `#` and 3 or 6 hex digits, either case, nothing around it. */
+    const isAppearanceHex = (text) => typeof text === 'string' && MAIN_APPEARANCE.hex.test(text)
+    /** Whether `key` is one of `record`'s own names, as text: a list such as `['blue']` would be read as that name. */
+    const appearanceNamed = (record, key) => typeof key === 'string' && Object.hasOwn(record, key)
+    /** A colour token (a preset key or a Custom hex) as lowercase `#rrggbb`, or null for anything else. */
+    function appearanceHexOf(color) {
+      const hex = appearanceNamed(MAIN_APPEARANCE.colors, color) ? MAIN_APPEARANCE.colors[color] : isAppearanceHex(color) ? color : null
+      if (hex === null) return null
+      const digits = hex.slice(1).toLowerCase()
+      return '#' + (digits.length === MAIN_APPEARANCE.shortHex ? [...digits].map((digit) => digit + digit).join('') : digits)
+    }
+    /** `a` mixed into `b` by `share` of `a`, channel by channel in sRGB (CSS color-mix in srgb); both `#rrggbb`. */
+    function appearanceMix(a, b, share) {
+      const channels = (hex) => MAIN_APPEARANCE.channels.map((index) => parseInt(hex.slice(1 + index * MAIN_APPEARANCE.channelDigits, 1 + (index + 1) * MAIN_APPEARANCE.channelDigits), MAIN_APPEARANCE.radix))
+      const [from, to] = [channels(a), channels(b)]
+      return '#' + from.map((value, index) => Math.round(value * share + to[index] * (1 - share))
+        .toString(MAIN_APPEARANCE.radix).padStart(MAIN_APPEARANCE.channelDigits, '0')).join('')
+    }
+    /**
+     * The chosen `{icon, color}` the settings card shows: core's stored `appearance` (`settings` is core's config
+     * form value) field by field, else the owner's current look before this setting existed: main's drawing (`drawn`,
+     * drawnIconOf's output, or null) with its palette colour, else the Logo setting's colour. A stored `drawing` stays
+     * the choice while there is no drawing (only the look falls back, appearanceLookOf), so saving a colour then never
+     * replaces it. Colour never follows the icon once one is stored.
+     */
+    function appearanceChoiceOf(settings, drawn) {
+      const M = MAIN_APPEARANCE
+      const stored = settings !== null && typeof settings === 'object' && settings[M.setting] !== null && typeof settings[M.setting] === 'object' ? settings[M.setting] : {}
+      const icon = M.icons.includes(stored[M.field.icon]) || stored[M.field.icon] === M.drawing ? stored[M.field.icon] : drawn ? M.drawing : M.defaultIcon
+      const color = appearanceHexOf(stored[M.field.color]) !== null ? stored[M.field.color]
+        : appearanceNamed(M.colors, drawn?.color) ? drawn.color
+          : settings?.[M.legacy.setting] === M.legacy.deepseek ? M.legacy.deepseekColor : M.defaultColor
+      return Object.freeze({ icon, color })
+    }
+    /**
+     * Whether main's drawing decides anything of `settings`' look: its icon is the drawing, or something is not saved, so
+     * the drawing would give it (appearanceChoiceOf, asked with a drawing and without one).
+     */
+    function appearanceUsesDrawing(settings) {
+      const withDrawing = appearanceChoiceOf(settings, { color: Object.keys(DRAWN_ICON.tones)[0] })
+      return withDrawing.icon === MAIN_APPEARANCE.drawing || withDrawing.color !== appearanceChoiceOf(settings, null).color
+    }
+    /**
+     * What a choice looks like: the icon shown (`drawing` only while a drawing exists), the accent (`#rrggbb`) and
+     * the tile's surface and ink in each mode (MAIN_APPEARANCE `scheme` / `mix`, or the palette's own pair).
+     */
+    function appearanceLookOf(choice, drawn) {
+      const M = MAIN_APPEARANCE
+      const icon = choice.icon === M.drawing ? (drawn ? M.drawing : M.defaultIcon) : M.icons.includes(choice.icon) ? choice.icon : M.defaultIcon
+      const accent = appearanceHexOf(choice.color) ?? appearanceHexOf(M.defaultColor)
+      const tone = appearanceNamed(DRAWN_ICON.tones, choice.color) ? DRAWN_ICON.tones[choice.color] : null
+      const pair = (scheme, at) => Object.freeze(tone ? { surface: tone[at.surface], ink: tone[at.ink] }
+        : { surface: appearanceMix(accent, scheme.paper, M.mix.surface), ink: appearanceMix(accent, scheme.ink, M.mix.ink) })
+      return Object.freeze({ icon, accent, light: pair(M.scheme.light, DRAWN_ICON.tone.light), dark: pair(M.scheme.dark, DRAWN_ICON.tone.dark) })
+    }
+    /** A look's glyph as `{viewBox, shapes}` (SVG attribute names): main's drawing, or the preset with the accent filled in. */
+    function appearanceGlyphOf(look, drawn) {
+      if (look.icon === MAIN_APPEARANCE.drawing && drawn) return Object.freeze({ viewBox: drawn.viewBox, shapes: drawn.shapes })
+      const shapes = MAIN_APPEARANCE.glyphs[look.icon].map((shape) => (shape.accent ? { tag: shape.tag, attrs: { ...shape.attrs, fill: look.accent } } : shape))
+      return Object.freeze({ viewBox: MAIN_APPEARANCE.viewBox, shapes })
+    }
+    /**
+     * The tile's style rules: `.tileClass` paints `vars.surface` / `vars.ink` of the light mode, and DSH's dark
+     * palette (DRAWN_ICON.dark) the dark pair; each tile sets the four variables (appearanceTileStyle).
+     */
+    function appearanceTileRules({ tileClass, vars }) {
+      return [
+        `.${tileClass}{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:${DRAWN_ICON.tile.radiusCss};background:var(${vars.light.surface});color:var(${vars.light.ink})}`,
+        `${DRAWN_ICON.dark} .${tileClass}{background:var(${vars.dark.surface});color:var(${vars.dark.ink})}`,
+      ]
+    }
+    /** A tile's inline custom properties for `look` (the names in `vars`, as appearanceTileRules reads them). */
+    const appearanceTileStyle = (look, vars) => ({
+      [vars.light.surface]: look.light.surface, [vars.light.ink]: look.light.ink, [vars.dark.surface]: look.dark.surface, [vars.dark.ink]: look.dark.ink,
+    })
+    /** A glyph (`{viewBox, shapes}`) as a decorative React svg of `side` px, painted in its seat's colour (`h` is React.createElement; `rest` are the svg's own attributes). */
+    const appearanceGlyphSvg = (h, glyph, side, rest) => h('svg', { width: side, height: side, viewBox: glyph.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false', ...rest },
+      glyph.shapes.map(({ tag, attrs }, index) => h(tag, { key: index, ...Object.fromEntries(Object.entries(attrs).map(([name, value]) => [DRAWN_ICON.reactName[name] ?? name, value])) })))
+    /**
+     * The React tile: a `size` square (default MAIN_APPEARANCE.tilePx) in `tileClass` with the glyph at
+     * DRAWN_ICON.tile.glyph of it in the tile's ink; `rest` are the tile's own attributes. Without a `look` (the
+     * settings have not answered yet, appearanceSettings) it is an empty seat of the same size, so nothing moves later.
+     */
+    function appearanceTileView(h, { tileClass, vars }) {
+      return function AppearanceTile({ look, drawn, size = MAIN_APPEARANCE.tilePx, style, ...rest }) {
+        if (!look) return h('span', { style: { width: size, height: size } })
+        return h('span', { className: tileClass, style: { width: size, height: size, ...appearanceTileStyle(look, vars), ...style }, ...rest },
+          appearanceGlyphSvg(h, appearanceGlyphOf(look, drawn), size * DRAWN_ICON.tile.glyph))
+      }
+    }
+    // #endregion main-appearance
+
     /**
      * Names this page shares with the Node side. A browser chunk cannot import core's Node modules, so each is
      * restated here from its one owner (keep them in step):
@@ -32,7 +305,8 @@ window.__ModuleLoader__.load({
      * - `namespace`: core's row settings namespace (`SETTINGS.namespace`); nested paths as the row's Config;
      * - `tokenRef`: a target's token entry (MULTI-0 `TARGETS.credentials`, `HOSTED_IMPORT.credentialRef`);
      * - `targets`: `fishball-shared/ui-seam` `SEAM_TARGETS`; `connectState` / `configuration`: K3a `CONNECT`;
-     * - `wake`: `contracts/constants.js` `WAKE_QUEUE.delay`; `highRisk`: src/asks/high-risk.js; `brand`: `SEAM_BRAND`;
+     * - `wake`: `contracts/constants.js` `WAKE_QUEUE.delay`; `highRisk`: src/asks/high-risk.js; `appearance`: src/settings/constants.js
+     *   `APPEARANCE` (the main-appearance region's MAIN_APPEARANCE `setting`);
      * - `toolText`: src/bridge/constants.js `TOOL_TEXT`;
      * - `noticeJournal`: src/manager/journal-limits.js `NOTICE_JOURNAL`;
      * - `exposure`: the Quick access URL Test route (src/exposure/routes.js);
@@ -61,7 +335,8 @@ window.__ModuleLoader__.load({
         identityId: Object.freeze(['identity', 'id']),
         quickAccessUrl: Object.freeze(['quickAccessUrl']),
         highRisk: Object.freeze(['approvals', 'highRiskNeedsUser']),
-        brand: Object.freeze(['brandStyle']),
+        appearanceIcon: Object.freeze([MAIN_APPEARANCE.setting, MAIN_APPEARANCE.field.icon]),
+        appearanceColor: Object.freeze([MAIN_APPEARANCE.setting, MAIN_APPEARANCE.field.color]),
         wake: Object.freeze(['wake']),
         toolText: Object.freeze(['toolText']),
         noticeJournal: Object.freeze(['noticeJournal']),
@@ -80,7 +355,6 @@ window.__ModuleLoader__.load({
         keys: 'keys', slackPercent: 'slackPercent', maxMiB: 'maxMiB',
         defaults: Object.freeze({ keys: 10000, slackPercent: 25, maxMiB: 128 }),
       }),
-      brand: Object.freeze({ default: 'fishball', style: Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' }) }),
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
       /** DSH's own default-model settings row (dsh-base row id `agent-default-model`); Fishball follows it. */
       defaultModel: Object.freeze({ namespace: 'agent-default-model', fields: Object.freeze({ provider: 'provider', model: 'model', reasoningEffort: 'reasoningEffort' }) }),
@@ -173,7 +447,18 @@ window.__ModuleLoader__.load({
       // dsh-instance's shipped restart refusals (client.status.js), restated: the child's restart route answers the same codes.
       'restartRefused.busy': 'A Fishball plugin change is still running. Wait for it, then restart.',
       'restartRefused.recovery-required': 'A failed plugin update left Fishball\'s plugin files unverified. Use Check for updates on Plugins → Fishball first.',
-      brandFishball: 'Fishball', brandDeepseek: 'DeepSeek',
+      // The main session's appearance card (docs/design/main-session-appearance).
+      'appearance.title': 'Main session appearance', 'appearance.iconLegend': 'Icon', 'appearance.colorLegend': 'Theme color', 'appearance.hex': 'Hex color',
+      'appearance.hexInvalid': 'Invalid hex. Use #RGB or #RRGGBB.', 'appearance.preview': 'Sidebar preview',
+      'appearance.projectSessions': 'Project sessions', 'appearance.mainSession': 'Main session', 'appearance.mainTime': '10:42',
+      'appearance.sampleDesign': 'Design system and components', 'appearance.sampleDesignTime': '09:18',
+      'appearance.sampleNotes': 'Research notes', 'appearance.sampleNotesTime': 'Mon', 'appearance.sampleLaunch': 'Launch plan', 'appearance.sampleLaunchTime': 'Fri',
+      'appearance.icon.fishball': 'Fishball', 'appearance.icon.chat': 'Chat', 'appearance.icon.folder': 'Folder', 'appearance.icon.flag': 'Flag',
+      'appearance.icon.rocket': 'Rocket', 'appearance.icon.book': 'Book', 'appearance.icon.wrench': 'Wrench', 'appearance.icon.flask': 'Flask', 'appearance.icon.drawing': 'Session drawing',
+      'appearance.color.magenta': 'Magenta', 'appearance.color.coral': 'Coral', 'appearance.color.amber': 'Amber', 'appearance.color.leaf': 'Leaf', 'appearance.color.mint': 'Mint',
+      'appearance.color.blue': 'Blue', 'appearance.color.violet': 'Violet', 'appearance.color.slate': 'Slate', 'appearance.color.custom': 'Custom',
+      'appearance.clean': 'Up to date', 'appearance.dirty': 'Unsaved changes', 'appearance.saved': 'Saved', 'appearance.failed': 'Not saved. Try again.',
+      'appearance.stale': 'Changed elsewhere. Check before saving.',
       saveFailed: 'The deployment did not accept these values; they were left for you to correct.',
     }
     const zh = {
@@ -201,7 +486,17 @@ window.__ModuleLoader__.load({
       'config.unknown': 'Connect 需要先完成配置（{code}）。',
       'restartRefused.busy': 'Fishball 插件更改仍在进行。请等它结束后再重启。',
       'restartRefused.recovery-required': '一次失败的插件更新使 Fishball 的插件文件处于未验证状态。请先在“插件 → Fishball”中使用“检查更新”。',
-      brandFishball: 'Fishball', brandDeepseek: 'DeepSeek',
+      'appearance.title': '主会话外观', 'appearance.iconLegend': '图标', 'appearance.colorLegend': '主题色', 'appearance.hex': '十六进制颜色',
+      'appearance.hexInvalid': '无效的颜色值。请使用 #RGB 或 #RRGGBB。', 'appearance.preview': '侧栏预览',
+      'appearance.projectSessions': '项目会话', 'appearance.mainSession': '主会话', 'appearance.mainTime': '10:42',
+      'appearance.sampleDesign': '设计系统与组件', 'appearance.sampleDesignTime': '09:18',
+      'appearance.sampleNotes': '调研笔记', 'appearance.sampleNotesTime': '周一', 'appearance.sampleLaunch': '发布计划', 'appearance.sampleLaunchTime': '周五',
+      'appearance.icon.fishball': 'Fishball', 'appearance.icon.chat': '对话', 'appearance.icon.folder': '文件夹', 'appearance.icon.flag': '旗帜',
+      'appearance.icon.rocket': '火箭', 'appearance.icon.book': '书', 'appearance.icon.wrench': '扳手', 'appearance.icon.flask': '烧瓶', 'appearance.icon.drawing': '会话绘图',
+      'appearance.color.magenta': '洋红', 'appearance.color.coral': '珊瑚红', 'appearance.color.amber': '琥珀', 'appearance.color.leaf': '叶绿', 'appearance.color.mint': '薄荷',
+      'appearance.color.blue': '蓝', 'appearance.color.violet': '紫罗兰', 'appearance.color.slate': '岩灰', 'appearance.color.custom': '自定义',
+      'appearance.clean': '已是最新', 'appearance.dirty': '有未保存的更改', 'appearance.saved': '已保存', 'appearance.failed': '未保存，请重试。',
+      'appearance.stale': '已在别处更改，保存前请核对。',
       saveFailed: '部署没有接受这些值；它们已保留，供你修改。',
     }
 
@@ -424,36 +719,317 @@ window.__ModuleLoader__.load({
         immediate.error)
     }
 
-    /** The sidebar logo: the two styles as a segmented control, with a mini sidebar that cross-fades (README §6). */
-    function LogoCard({ card }) {
-      const { kit, t } = card
-      const immediate = useImmediate(card)
-      const stored = at(card.value, SHARED.path.brand)
-      const current = Object.values(SHARED.brand.style).includes(stored) ? stored : SHARED.brand.default
-      const id = React.useId()
-      return h(kit.Card, { k: 'fb.card.logo', state: card.state, saved: immediate.saved },
-        h(kit.Row, { k: 'fb.logo' },
-          h(kit.Line, null,
-            h(kit.Segmented, { id, label: kit.copy.label('fb.logo'), value: current, disabled: card.disabled,
-              options: [{ value: SHARED.brand.style.fishball, label: t('brandFishball') }, { value: SHARED.brand.style.deepseek, label: t('brandDeepseek') }],
-              onChange: (style) => void immediate.save([op(SHARED.path.brand, style)]) }),
-            h(LogoPreview, { style: current }))),
-        immediate.error)
+    // ---- The main session's appearance (docs/design/main-session-appearance)
+
+    /**
+     * The card's own values. \`stream\`: fishball-ui's page stream service and core's strip topic and field
+     * (fishball-ui client.js PAGE_STREAM \`client\` / \`topic.strip\`; core's strip frame \`mainIcon\`), restated: the
+     * card reads main's latest drawing from it while mounted (opening the page's one stream if no Fishball page has). \`brand\`: fishball-ui's
+     * wordmark and tag (client.brand.js BRAND \`name\` / \`tag\`), restated for the preview. \`narrowPx\`: the
+     * card width at and below which the pickers and the preview stack (the design's 665px), and \`compactPx\` the one
+     * at and below which the options' type, spacing and dots shrink once more (the design's 380px). \`sample\`: the
+     * preview's other Project rows (the mockup's), whose icons never follow the draft.
+     */
+    const LOOK = Object.freeze({
+      stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon' }),
+      brand: Object.freeze({ name: 'FISHBALL', tag: 'Deepseek Harness' }),
+      narrowPx: 665,
+      compactPx: 380,
+      sample: Object.freeze([Object.freeze({ icon: 'folder', key: 'sampleDesign' }), Object.freeze({ icon: 'book', key: 'sampleNotes' }), Object.freeze({ icon: 'flag', key: 'sampleLaunch' })]),
+      status: Object.freeze({ clean: 'clean', dirty: 'dirty', saving: 'saving', saved: 'saved', failed: 'failed', stale: 'stale' }),
+      /** Glyphs of the card's own marks: the chosen tick, the preview's sidebar toggle and a choice's glyph size. */
+      tick: 'M5 12l5 5L20 6', panel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
+      /** The key that picks a focused radio (KeyboardEvent `key`). */
+      pickKey: ' ',
+      choicePx: 26, rowPx: 18, tickPx: 10, swatchTickPx: 16, panelPx: 16,
+      /** The mockup's stroke weights of the tick and the sidebar toggle, and the tick's ink on a filled swatch. */
+      stroke: Object.freeze({ tick: 3, panel: 1.8 }), swatchInk: '#fff',
+      css: Object.freeze({
+        root: 'fb-ap', columns: 'fb-ap-columns', group: 'fb-ap-group', legend: 'fb-ap-legend', icons: 'fb-ap-icons', palette: 'fb-ap-palette',
+        pickers: 'fb-ap-pickers', radio: 'fb-ap-radio', choice: 'fb-ap-choice', wide: 'fb-ap-wide', wideCell: 'fb-ap-wide-cell', swatch: 'fb-ap-swatch', custom: 'fb-ap-custom', dot: 'fb-ap-dot', tick: 'fb-ap-tick',
+        editor: 'fb-ap-editor', hex: 'fb-ap-hex', error: 'fb-ap-error', figure: 'fb-ap-figure', caption: 'fb-ap-caption', summary: 'fb-ap-summary',
+        stage: 'fb-ap-stage', sidebar: 'fb-ap-sidebar', brand: 'fb-ap-brand', word: 'fb-ap-word', tag: 'fb-ap-tag', panel: 'fb-ap-panel',
+        head: 'fb-ap-head', row: 'fb-ap-row', main: 'fb-ap-main', name: 'fb-ap-name', time: 'fb-ap-time', tile: 'fb-ap-tile',
+        foot: 'fb-ap-foot', status: 'fb-ap-status', controls: 'fb-ap-controls',
+      }),
+      /** The tile's colours per mode (appearanceTileRules), and the mode's own accent pair the choices read. */
+      vars: Object.freeze({
+        light: Object.freeze({ surface: '--fb-ap-light-surface', ink: '--fb-ap-light-ink' }),
+        dark: Object.freeze({ surface: '--fb-ap-dark-surface', ink: '--fb-ap-dark-ink' }),
+        accent: '--fb-ap-accent', surface: '--fb-ap-surface', ink: '--fb-ap-ink',
+      }),
+      /** The mockup's tints of the accent: a chosen option's fill and the preview stage's ground, dots and border. */
+      share: Object.freeze({ chosen: '9%', stage: '7%', dots: '24%', stageBorder: '13%' }),
+    })
+    const LOOK_CSS = (() => {
+      const { css: K, vars: V, share } = LOOK
+      const accent = 'var(' + V.accent + ')'
+      const mix = (color, amount, base) => 'color-mix(in srgb,' + color + ' ' + amount + ',' + base + ')'
+      const narrowChoice = '.' + K.choice + ':not(.' + K.wide + ')'
+      const focus = 'outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px'
+      return [
+        '.' + K.root + '{container-type:inline-size;' + V.surface + ':var(' + V.light.surface + ');' + V.ink + ':var(' + V.light.ink + ')}',
+        DRAWN_ICON.dark + ' .' + K.root + '{' + V.surface + ':var(' + V.dark.surface + ');' + V.ink + ':var(' + V.dark.ink + ')}',
+        '.' + K.columns + '{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:24px;min-width:0}',
+        '.' + K.pickers + '{min-width:0}',
+        '.' + K.group + '{min-width:0;margin:0;padding:0;border:0}',
+        '.' + K.group + '+.' + K.group + '{margin-top:20px}',
+        '.' + K.legend + '{margin-bottom:10px;padding:0;font:var(--dsw-font-xs-strong-13)}',
+        '.' + K.icons + ',.' + K.palette + '{display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr))}',
+        '.' + K.palette + '{grid-template-columns:repeat(3,minmax(0,1fr))}',
+        '.' + K.root + ' label{position:relative;min-width:0;cursor:pointer}',
+        // Native radios stay in the tab order and take arrows and Space; only their look is the option's.
+        '.' + K.radio + '{position:absolute;width:1px;height:1px;margin:0;opacity:0}',
+        '.' + K.radio + ':focus-visible+span{' + focus + '}',
+        '.' + K.choice + ',.' + K.swatch + '{display:flex;align-items:center;box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-lg,10px);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}',
+        '.' + K.choice + '{flex-direction:column;justify-content:center;gap:5px;min-height:68px;padding:8px 2px;text-align:center}',
+        '.' + K.choice + '>svg{color:var(--dsw-alias-label-primary)}',
+        '.' + K.choice + '>span{max-width:100%;overflow-wrap:anywhere}',
+        '.' + K.wideCell + '{grid-column:1/-1}',
+        '.' + K.wide + '{flex-direction:row;justify-content:flex-start;gap:12px;min-height:48px;padding:8px 30px 8px 14px;text-align:left;font:var(--dsw-font-xs-strong-13)}',
+        // A label may break inside its swatch rather than overflow it on the narrowest cards.
+        '.' + K.swatch + '{gap:8px;min-height:40px;padding:6px 10px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}',
+        'label:hover>.' + K.choice + ',label:hover>.' + K.swatch + '{background:var(--dsw-alias-interactive-bg-hover)}',
+        // Chosen: the text, the outline and the tick together, never colour alone.
+        '.' + K.radio + ':checked+span{color:var(--dsw-alias-label-primary);background:' + mix(accent, share.chosen, 'var(--dsw-alias-settings-card-fill)') + ';border-color:var(' + V.ink + ');box-shadow:inset 0 0 0 .5px var(' + V.ink + ')}',
+        '.' + K.radio + ':checked+.' + K.choice + '>svg{color:var(' + V.ink + ')}',
+        '.' + K.radio + ':checked+.' + K.swatch + '{font:var(--dsw-font-xs-strong-13)}',
+        '.' + K.tick + '{display:none;position:absolute;top:6px;right:6px;padding:2px;border-radius:50%;background:var(' + V.ink + ');color:var(--dsw-alias-settings-card-fill);line-height:0}',
+        '.' + K.wide + '>.' + K.tick + '{top:calc(50% - 7px);right:12px}',
+        '.' + K.radio + ':checked+.' + K.choice + '>.' + K.tick + '{display:block}',
+        '.' + K.dot + '{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);color:' + LOOK.swatchInk + '}',
+        '.' + K.dot + '>svg{display:none}',
+        '.' + K.radio + ':checked+.' + K.swatch + '>.' + K.dot + '>svg{display:block}',
+        // Custom's dot is any colour, white included, so its tick sits on the card's paper in the primary ink (the mockup's).
+        // border-box keeps that backing inside the swatchTickPx box: content-box would add the padding and cover the compact dot.
+        '.' + K.radio + ':checked+.' + K.custom + '>.' + K.dot + '>svg{box-sizing:border-box;padding:2px;border-radius:50%;background:var(--dsw-alias-settings-card-fill);color:var(--dsw-alias-label-primary)}',
+        '.' + K.editor + '{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:12px}',
+        '.' + K.hex + '{width:112px;font-family:var(--dsw-font-markdown-code-font-family,ui-monospace,monospace)}',
+        '.' + K.error + '{margin:0;color:var(--dsw-alias-state-error-primary);font:var(--dsw-font-xxs-12)}',
+        '.' + K.figure + '{display:flex;flex-direction:column;min-width:0;margin:0}',
+        '.' + K.caption + '{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;font:var(--dsw-font-xs-strong-13)}',
+        '.' + K.summary + '{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}',
+        '.' + K.stage + '{flex:1;display:grid;place-items:center;grid-template-columns:minmax(0,1fr);min-height:260px;box-sizing:border-box;padding:20px 16px;border-radius:var(--dsw-radius-lg,12px);'
+          + 'background-color:' + mix(accent, share.stage, 'var(--dsw-alias-bg-layer-2)') + ';background-image:radial-gradient(' + mix(accent, share.dots, 'transparent') + ' .8px,transparent .9px);background-size:14px 14px;'
+          + 'border:.5px solid ' + mix(accent, share.stageBorder, 'var(--dsw-alias-border-l2)') + '}',
+        '.' + K.sidebar + '{width:min(100%,256px);box-sizing:border-box;padding:16px 10px 12px;border-radius:14px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 10px 22px -8px rgba(0,0,0,.18),0 0 0 .5px var(--dsw-alias-border-l2)}',
+        '.' + K.brand + '{display:flex;align-items:center;gap:10px;padding:0 8px 20px;border-bottom:.5px solid var(--dsw-alias-border-l2)}',
+        '.' + K.panel + '{margin-left:auto;color:var(--dsw-alias-label-secondary)}',
+        // fishball-ui's wordmark and sticker (client.brand.js BRAND.wordmark / sticker), its hard shadow the accent.
+        '.' + K.word + '{position:relative;top:-2px;font:900 18px/1 "Archivo","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.5px;white-space:nowrap}',
+        '.' + K.tag + '{position:absolute;right:-16px;bottom:-9px;padding:0 4px;border-radius:1px;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-label-primary-inverted);font:800 9px/11px Helvetica,Arial,sans-serif;letter-spacing:0;white-space:nowrap;'
+          + 'box-shadow:0 0 0 1.5px var(--dsw-alias-label-primary-inverted),2px 2px 0 1.5px ' + accent + '}',
+        '.' + K.head + '{padding:14px 10px 6px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-strong-12)}',
+        '.' + K.row + '{display:flex;align-items:center;gap:9px;height:38px;padding:0 10px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}',
+        '.' + K.main + '{border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13)}',
+        '.' + K.name + '{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.' + K.time + '{flex:none;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}',
+        ...appearanceTileRules({ tileClass: K.tile, vars: V }),
+        '.' + K.foot + '{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 16px;border-top:.5px solid var(--dsw-alias-settings-card-stroke)}',
+        '.' + K.status + '{color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12)}',
+        '.' + K.status + ':focus-visible{' + focus + '}',
+        '.' + K.controls + '{display:flex;gap:8px;margin-left:auto}',
+        // Narrow: pickers over the preview, and the preview keeps only the brand and the main session; the options'
+        // type, spacing and glyphs shrink as the mockup's (index.html, 665px and 380px). The wide Session drawing row
+        // keeps its own height, padding, type and tick (narrowChoice).
+        '@container (max-width:' + LOOK.narrowPx + 'px){.' + K.columns + '{grid-template-columns:minmax(0,1fr);gap:18px}.' + K.stage + '{min-height:0;padding:14px}'
+          + '.' + K.row + ':not(.' + K.main + '),.' + K.head + '{display:none}.' + K.main + '{margin-top:8px}.' + K.icons + '{gap:6px}'
+          + '.' + K.sidebar + '{padding:13px 8px 8px}.' + K.brand + '{padding-bottom:18px}.' + K.group + '+.' + K.group + '{margin-top:16px}'
+          + narrowChoice + '{min-height:60px;padding:6px 0}.' + K.choice + '>svg{width:22px;height:22px}' + narrowChoice + '>.' + K.tick + '{top:3px;right:3px}'
+          + '.' + K.swatch + '{gap:6px;padding-inline:7px;font:var(--dsw-font-xxs-12)}.' + K.radio + ':checked+.' + K.swatch + '{font:var(--dsw-font-xxs-strong-12)}}',
+        '@container (max-width:' + LOOK.compactPx + 'px){' + narrowChoice + '{font:var(--dsw-font-xxxs-11)}.' + K.palette + '{gap:6px}.' + K.stage + '{padding:10px}.' + K.tick + '{padding:1px}.' + K.panel + '{display:none}'
+          + '.' + K.swatch + '{gap:5px;padding:5px;font:var(--dsw-font-xxxs-11)}.' + K.radio + ':checked+.' + K.swatch + '{font:var(--dsw-font-xxxs-strong-11)}.' + K.dot + '{width:18px;height:18px}}',
+      ].join('\n')
+    })()
+    const AppearanceTile = appearanceTileView(h, { tileClass: LOOK.css.tile, vars: LOOK.vars })
+    const presetGlyph = (icon) => ({ viewBox: MAIN_APPEARANCE.viewBox, shapes: MAIN_APPEARANCE.glyphs[icon] })
+    const Tick = ({ size }) => h('svg', { width: size, height: size, viewBox: MAIN_APPEARANCE.viewBox.join(' '), 'aria-hidden': 'true', focusable: 'false' },
+      h('path', { d: LOOK.tick, fill: 'none', stroke: 'currentColor', strokeWidth: LOOK.stroke.tick, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+
+    /**
+     * Main's latest valid drawing (the candidate), read from core's strip frame while the card is mounted; null
+     * without one, and while fishball-ui's page stream is not there (no drawing row then).
+     */
+    function useMainDrawing(ctx) {
+      const [drawn, setDrawn] = React.useState(null)
+      React.useEffect(() => {
+        if (typeof ctx.inject !== 'function') return undefined
+        const { client, topic, field } = LOOK.stream
+        const take = (frame) => {
+          const next = drawnIconOf(isObject(frame) ? frame[field] : null)
+          setDrawn((current) => (drawnKey(current) === drawnKey(next) ? current : next))
+        }
+        const fiber = ctx.inject([client], (inner) => {
+          inner.effect(() => inner.get(client).subscribe(topic, { frame: take, health: () => {} }), PAGE.locale + ': main drawing')
+        })
+        return () => { void fiber.dispose() }
+      }, [ctx])
+      return drawn
     }
 
-    /** A drawing of the sidebar's top with the logo area outlined; only the chosen style is visible. */
-    function LogoPreview({ style }) {
-      const shown = (name) => ({ style: { opacity: style === name ? 1 : 0, transform: style === name ? 'none' : 'scale(.85)', transformOrigin: '20px 14px', transition: 'opacity var(--fbk-dur-2) var(--fbk-ease-out), transform var(--fbk-dur-2) var(--fbk-ease-out)' } })
-      const fill = Object.freeze({ app: 'var(--dsw-alias-bg-layer-1)', side: 'var(--dsw-alias-bg-layer-2)', line: 'var(--dsw-alias-bg-layer-3)', ink: 'var(--dsw-alias-label-primary)', accent: 'var(--dsw-alias-state-business-primary)' })
-      return h('svg', { width: 148, height: 96, viewBox: '0 0 148 96', 'aria-hidden': true, style: { flex: 'none', borderRadius: '10px', boxShadow: '0 0 0 .5px var(--dsw-alias-border-l2)' } },
-        h('rect', { width: 148, height: 96, rx: 10, fill: fill.app }), h('rect', { width: 78, height: 96, rx: 10, fill: fill.side }), h('rect', { x: 70, width: 8, height: 96, fill: fill.side }),
-        h('rect', { x: 6, y: 6, width: 66, height: 22, rx: 6, fill: 'none', stroke: fill.accent, strokeWidth: 1.5 }),
-        h('g', shown(SHARED.brand.style.fishball), h('circle', { cx: 17, cy: 17, r: 5, fill: fill.ink }), h('path', { d: 'M21 17l5-4v8z', fill: fill.ink }),
-          h('text', { x: 29, y: 20, fontSize: 8.5, fontWeight: 800, fill: fill.ink }, 'FISHBALL')),
-        h('g', shown(SHARED.brand.style.deepseek), h('path', { d: 'M11 18c2-5 9-6 12-2 2-2 4-2 5-1-2 1-3 3-3 4-3 4-10 4-14-1z', fill: fill.accent }),
-          h('text', { x: 30, y: 20, fontSize: 8.5, fontWeight: 700, fill: fill.ink }, 'deepseek')),
-        [38, 48, 58].map((y, index) => h('rect', { key: y, x: 10, y, width: [44, 36, 40][index], height: 5, rx: 2.5, fill: fill.line })),
-        h('rect', { x: 86, y: 10, width: 54, height: 8, rx: 3, fill: fill.line }), h('rect', { x: 86, y: 24, width: 40, height: 5, rx: 2.5, fill: fill.line }))
+    const sameChoice = (a, b) => a.icon === b.icon && a.color === b.color
+    const isPreset = (color) => Object.hasOwn(MAIN_APPEARANCE.colors, color)
+    /** A saved choice as the card's draft: the icon, the chosen swatch (a preset or Custom) and the hex field's text. */
+    const draftOf = (choice) => ({ icon: choice.icon, swatch: isPreset(choice.color) ? choice.color : MAIN_APPEARANCE.custom,
+      hex: isPreset(choice.color) ? MAIN_APPEARANCE.colors[choice.color] : choice.color })
+    const choiceOfDraft = (draft) => Object.freeze({ icon: draft.icon, color: draft.swatch === MAIN_APPEARANCE.custom ? draft.hex : draft.swatch })
+
+    /**
+     * The main session's icon and theme colour (README "设置 → 常规"): two native radio groups, Custom's hex field,
+     * and a sidebar preview of the draft; Save writes both in one mutate, so a failure applies neither and keeps
+     * the draft. The saved choice is appearanceChoiceOf (an owner who never saved sees the current look). An
+     * clean draft (its values equal the saved choice's) follows the saved choice; a dirty one is never replaced, only
+     * flagged when the saved choice changes or, while it shows Session drawing, main redraws (design README "图标与颜色的
+     * 关系": the preview then shows the new drawing, and the owner is told to check it before saving). A chosen Session
+     * drawing that is not the saved icon returns to the saved icon when main clears the drawing: there is nothing left
+     * to choose. Clean is always that comparison, never whether the owner has edited. The card never reports to the page's dirty registry
+     * (kit.useDirtyReport): the owner chose that leaving the settings editor with a dirty draft is not intercepted,
+     * so the draft is simply dropped; the card's own dirty mark, status and Save / Discard are the warning.
+     */
+    function AppearanceCard({ card }) {
+      const { ctx, kit, t } = card
+      const drawn = useMainDrawing(ctx)
+      const drawnId = drawnKey(drawn)
+      const saved = appearanceChoiceOf(card.value, drawn)
+      const [draft, setDraft] = React.useState(() => draftOf(saved))
+      // What the last Save came to (clean: none since the last edit), and whether the draft's basis moved under it.
+      // Two states: a conflict both moves the saved choice and fails the Save, and "try again" must not hide the
+      // notice, or the next press overwrites the other side unread; nor may a notice release a running Save's lock.
+      const [outcome, setOutcome] = React.useState(LOOK.status.clean)
+      const [stale, setStale] = React.useState(false)
+      const writing = outcome === LOOK.status.saving
+      // The saved choice and drawing the draft was last compared with: a draft equal to that choice was clean before it moved.
+      const basis = React.useRef({ saved, drawnId })
+      // Whether the owner typed in the hex field since the draft was last reset (then Custom keeps that text).
+      const typedHex = React.useRef(false)
+      const lastValid = React.useRef(saved.color)
+      const statusRef = React.useRef(null)
+      const choice = choiceOfDraft(draft)
+      const dirty = !sameChoice(choice, saved)
+      const invalid = draft.swatch === MAIN_APPEARANCE.custom && !isAppearanceHex(draft.hex)
+      React.useEffect(() => {
+        const was = basis.current
+        basis.current = { saved, drawnId }
+        const onDrawing = draft.icon === MAIN_APPEARANCE.drawing
+        const next = onDrawing && drawn === null ? { ...draft, icon: saved.icon } : draft
+        if (sameChoice(choice, was.saved) || sameChoice(choiceOfDraft(next), saved)) {
+          typedHex.current = false
+          setDraft(draftOf(saved))
+          setStale(false)
+        } else {
+          setDraft(next)
+          if (onDrawing || !sameChoice(saved, was.saved)) setStale(true)
+        }
+      }, [saved.icon, saved.color, drawnId])
+      if (!invalid) lastValid.current = choice.color
+      const look = appearanceLookOf({ icon: choice.icon, color: lastValid.current }, drawn)
+      const discard = () => {
+        typedHex.current = false
+        setDraft(draftOf(saved))
+        setStale(false)
+        setOutcome(LOOK.status.clean)
+      }
+      const edit = (change) => {
+        const next = { ...draft, ...change }
+        setDraft(next)
+        setOutcome(LOOK.status.clean)
+        // Back to the saved values is clean again: a stale notice no longer applies to a draft that changes nothing.
+        if (sameChoice(choiceOfDraft(next), saved)) setStale(false)
+      }
+      const save = async () => {
+        if (!dirty || invalid || writing) return
+        setOutcome(LOOK.status.saving)
+        const ok = await card.write([op(SHARED.path.appearanceIcon, choice.icon), op(SHARED.path.appearanceColor, choice.color)])
+        if (ok) {
+          // What was written, also when main cleared the drawing (and so the draft's icon) while it was on its way.
+          setDraft(draftOf(choice))
+          setStale(false)
+        }
+        setOutcome(ok ? LOOK.status.saved : LOOK.status.failed)
+        // The pressed Save, now disabled, dropped the focus to the body. An owner who moved on meanwhile keeps theirs.
+        if (document.activeElement === document.body) statusRef.current?.focus()
+      }
+      const status = writing ? outcome
+        : dirty ? (stale ? LOOK.status.stale : outcome === LOOK.status.failed ? outcome : LOOK.status.dirty)
+          : outcome === LOOK.status.saved ? outcome : LOOK.status.clean
+      const statusText = writing ? kit.copy.word('saving') : t('appearance.' + status)
+      const colorName = (color) => (isPreset(color) ? t('appearance.color.' + color) : color)
+      const iconName = (icon) => t('appearance.icon.' + icon)
+      const busy = card.disabled || writing
+      const name = React.useId()
+      const hexId = React.useId()
+      const hexErrorId = hexId + '-error'
+      const K = LOOK.css
+      const icons = [...MAIN_APPEARANCE.icons, ...(drawn ? [MAIN_APPEARANCE.drawing] : [])]
+      // Locked while a save runs, so no edit can land between the write and the saved value it is compared with.
+      const radio = (group, value, checked, onChange, hook) => h('input', { type: 'radio', className: K.radio, name: name + group, value, checked, disabled: busy, onChange, ...hook })
+      // The chosen option is the icon shown: a saved Session drawing without a drawing shows, and marks, the default.
+      const iconOption = (icon) => {
+        const wide = icon === MAIN_APPEARANCE.drawing
+        const glyph = appearanceGlyphOf(appearanceLookOf({ icon, color: lastValid.current }, drawn), drawn)
+        const choose = () => edit({ icon })
+        // Shown only because the chosen drawing is missing: a checked radio fires no change, nor, in Chromium, a click
+        // for Space. Bound only then, so an ordinary pick is one edit, and so is a Space that also clicks.
+        const standIn = look.icon === icon && draft.icon !== icon
+          ? { onClick: choose, onKeyDown: (event) => { if (event.key === LOOK.pickKey) choose() } } : {}
+        return h('label', { key: icon, className: wide ? K.wideCell : undefined },
+          radio('icon', icon, look.icon === icon, choose, { 'data-fishball-appearance-icon': icon, ...standIn }),
+          h('span', { className: wide ? K.choice + ' ' + K.wide : K.choice },
+            appearanceGlyphSvg(h, glyph, LOOK.choicePx), h('span', null, iconName(icon)), h('i', { className: K.tick }, h(Tick, { size: LOOK.tickPx }))))
+      }
+      const swatches = [...Object.keys(MAIN_APPEARANCE.colors), MAIN_APPEARANCE.custom]
+      // Custom starts from the colour chosen before it, unless a Custom colour is saved or was typed in this draft.
+      const pickSwatch = (swatch) => edit(swatch === MAIN_APPEARANCE.custom && draft.swatch !== MAIN_APPEARANCE.custom && !isAppearanceHex(saved.color) && !typedHex.current
+        ? { swatch, hex: MAIN_APPEARANCE.colors[draft.swatch] } : { swatch })
+      const swatchOption = (swatch) => {
+        const custom = swatch === MAIN_APPEARANCE.custom
+        const fill = custom ? (draft.swatch === swatch ? look.accent : 'conic-gradient(' + Object.values(MAIN_APPEARANCE.colors).join(',') + ')') : MAIN_APPEARANCE.colors[swatch]
+        return h('label', { key: swatch },
+          radio('color', swatch, draft.swatch === swatch, () => pickSwatch(swatch), { 'data-fishball-appearance-color': swatch, 'aria-controls': custom && draft.swatch === swatch ? hexId : undefined }),
+          h('span', { className: custom ? K.swatch + ' ' + K.custom : K.swatch }, h('i', { className: K.dot, style: { background: fill } }, h(Tick, { size: LOOK.swatchTickPx })), t('appearance.color.' + swatch)))
+      }
+      const hexError = invalid ? t('appearance.hexInvalid') : null
+      const sampleRow = ({ icon, key }) => h('div', { key, className: K.row, 'data-fishball-appearance-preview-row': icon },
+        appearanceGlyphSvg(h, presetGlyph(icon), LOOK.rowPx), h('span', { className: K.name, title: t('appearance.' + key) }, t('appearance.' + key)),
+        h('span', { className: K.time }, t('appearance.' + key + 'Time')))
+      return h(kit.Card, {
+        k: 'fb.card.appearance', title: t('appearance.title'), purpose: null, state: card.state, dirty,
+        'data-fishball-appearance': true,
+        footer: h('div', { className: K.foot },
+          h('span', { ref: statusRef, tabIndex: -1, role: 'status', className: K.status, 'data-fishball-appearance-status': status }, statusText),
+          h('div', { className: K.controls },
+            h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.outline, disabled: busy || !dirty, onClick: () => { discard(); statusRef.current?.focus() }, 'data-fishball-appearance-discard': true }, kit.copy.word('discard')),
+            h(kit.Button, { type: 'button', size: PAGE.button.size, variant: PAGE.button.primary, disabled: busy || !dirty || invalid, onClick: () => void save(), 'data-fishball-appearance-save': true }, kit.copy.word('save')))),
+      },
+      h('div', { className: K.root, style: { [LOOK.vars.accent]: look.accent, ...appearanceTileStyle(look, LOOK.vars) } },
+      h('style', null, LOOK_CSS),
+      h('div', { className: K.columns },
+        h('div', { className: K.pickers },
+          h('fieldset', { className: K.group, 'data-fishball-appearance-icons': true },
+            h('legend', { className: K.legend }, t('appearance.iconLegend')),
+            h('div', { className: K.icons }, icons.map(iconOption))),
+          h('fieldset', { className: K.group, 'data-fishball-appearance-colors': true },
+            h('legend', { className: K.legend }, t('appearance.colorLegend')),
+            h('div', { className: K.palette }, swatches.map(swatchOption)),
+            draft.swatch !== MAIN_APPEARANCE.custom ? null : h('div', { className: K.editor },
+              h('label', { htmlFor: hexId }, t('appearance.hex')),
+              h(kit.TextInput, { id: hexId, className: K.hex, value: draft.hex, invalid, errorId: hexErrorId, disabled: busy, autoComplete: 'off', spellCheck: false,
+                onChange: (event) => { typedHex.current = true; edit({ hex: event.target.value }) }, 'data-fishball-appearance-hex': true }),
+              hexError === null ? null : h('p', { id: hexErrorId, className: K.error, role: 'alert', 'data-fishball-appearance-hex-error': true }, hexError)))),
+        h('figure', { className: K.figure },
+          h('figcaption', { className: K.caption }, t('appearance.preview'),
+            h('span', { className: K.summary, 'aria-live': 'polite', 'data-fishball-appearance-summary': true }, iconName(look.icon) + ' · ' + colorName(lastValid.current))),
+          h('div', { className: K.stage, 'data-fishball-appearance-preview': true, 'data-fishball-appearance-preview-icon': look.icon, 'data-fishball-appearance-preview-accent': look.accent },
+            h('div', { className: K.sidebar, 'aria-hidden': 'true' },
+              h('div', { className: K.brand },
+                h(AppearanceTile, { look, drawn, 'data-fishball-appearance-preview-mark': true }),
+                h('span', { className: K.word }, LOOK.brand.name, h('span', { className: K.tag, 'data-fishball-appearance-preview-tag': true }, LOOK.brand.tag)),
+                h('svg', { className: K.panel, width: LOOK.panelPx, height: LOOK.panelPx, viewBox: MAIN_APPEARANCE.viewBox.join(' '), 'aria-hidden': 'true' },
+                  h('path', { d: LOOK.panel, fill: 'none', stroke: 'currentColor', strokeWidth: LOOK.stroke.panel, strokeLinejoin: 'round' }))),
+              h('div', { className: K.head }, t('appearance.projectSessions')),
+              h('div', { className: K.row + ' ' + K.main, 'data-fishball-appearance-preview-main': true },
+                h(AppearanceTile, { look, drawn }), h('span', { className: K.name }, t('appearance.mainSession')), h('span', { className: K.time }, t('appearance.mainTime'))),
+              LOOK.sample.map(sampleRow)))))))
     }
 
     function IdentityCard({ card }) {
@@ -862,7 +1438,7 @@ window.__ModuleLoader__.load({
         h(kit.FieldError, { text: refusal })) : null
       const S = PAGE.section
       const sections = [
-        { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(LogoCard, { key: 'logo', card }), h(IdentityCard, { key: 'identity', card })] },
+        { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(AppearanceCard, { key: 'appearance', card }), h(IdentityCard, { key: 'identity', card })] },
         { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
         { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },

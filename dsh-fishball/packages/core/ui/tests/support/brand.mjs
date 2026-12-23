@@ -5,8 +5,9 @@
  *
  * The stable hooks are the requirement's list:
  * - `data-fishball-logo-mark` / `-name` / `-badge` / `-status` on the occupants and the badge/status;
- * - `data-fishball-logo-state` and `data-fishball-logo-theme` on the mark;
- * - `data-fishball-brand-style` on the settings control (fishball-core.settings rows).
+ * - `data-fishball-logo-state` on the mark (`data-fishball-logo-theme` is retired with the Logo theme by the
+ *   main-session appearance, 2026-12-21: rows assert it is no longer set);
+ * - `data-fishball-brand-style` on the settings control (fishball-core.settings rows; retired the same day).
  */
 import { CLIENT } from '../package/constants.mjs'
 import { PAGE_STREAM } from './page-stream.mjs'
@@ -46,7 +47,11 @@ export const HOOK = Object.freeze({
   setting: 'data-fishball-brand-style',
 })
 
-/** The theme words the strip frame carries (and the settings option values). */
+/**
+ * The legacy theme words core's brandStyle and the strip frame may still carry. Since the main-session appearance
+ * (2026-12-21) neither decides the brand's art: 'deepseek' stored in core's form only seeds the legacy colour
+ * #4D6BFE, and the strip frame's brandStyle is ignored.
+ */
 export const THEME = Object.freeze({ fishball: 'fishball', deepseek: 'deepseek' })
 
 /**
@@ -176,9 +181,9 @@ export const DSH_MARK = Object.freeze({
 })
 
 /**
- * The themes' accent (the user, 2026-11-20): the tag's text shadow and the count pill. Fishball's is
- * magenta with the pill at #D40063 (unchanged); DeepSeek's is DeepSeek blue #4D6BFE, and its pill is a
- * darkened blue whose fill reaches WCAG 1.4.3's 4.5:1 against the pill's white text.
+ * The accent (the user, 2026-11-20; re-baselined by the main-session appearance, 2026-12-21): the tag's shadow is the
+ * accent — magenta by default, #4D6BFE (`deepseek`) for the legacy brandStyle 'deepseek' — and the count pill stays
+ * #D40063 with white text whatever the accent (the DeepSeek blue pill is gone).
  */
 export const ACCENT = Object.freeze({
   deepseek: 'rgb(77, 107, 254)',

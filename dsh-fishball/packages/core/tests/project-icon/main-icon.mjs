@@ -9,7 +9,7 @@
  *
  * Techniques: EP (value classes: null / valid / drawnIcon null or absent / malformed by each field), BVA
  * (iconRevision 0 | 1 | MAX_SAFE_INTEGER; viewBox length 3 | 4 | 5; viewBox numbers finite / NaN / Infinity),
- * ST (none → icon → same icon → other icon → versioned clear → equal clear → icon → null → null).
+ * ST (none → icon → same icon → other icon → versioned clear → equal clear → icon → null → null → null).
  * System level: one standalone Fishball DSH with core (world.mjs) shared by the rows of this file.
  */
 import assert from 'node:assert/strict'
@@ -48,15 +48,16 @@ const MALFORMED = Object.freeze([
 ])
 
 export function registerMainIconCases() {
-  caseTest('MAIN-ICON-EP-01', 'member and initial snapshot', 'fishballInstance.mainIcon.set is a function; before any set the status snapshot has exactly {fishball, set, targets, brand, mainIcon} with mainIcon null', T, async () => {
+  caseTest('MAIN-ICON-EP-01', 'member and initial snapshot', 'fishballInstance.mainIcon.set is a function; before any set the status snapshot has exactly {fishball, set, targets, brand, mainIcon, mainIconBoard} with mainIcon null and no board said to have spoken', T, async () => {
     const w = await world()
     assert.equal(await w.member(), 'function', 'fishballInstance.mainIcon.set')
     const snap = await w.snapshot()
     assert.deepEqual(Object.keys(snap).sort(), [...MAIN_ICON.snapshotKeys].sort())
     assert.equal(snap[MAIN_ICON.member], null)
+    assert.ok([MAIN_ICON.board.awaited, MAIN_ICON.board.absent].includes(snap[MAIN_ICON.boardMember]), show(snap[MAIN_ICON.boardMember]))
   })
 
-  caseTest('MAIN-ICON-ST-01', 'none → icon → … → none', 'null → A (one emission, snapshot A) → an equal copy of A (no emission) → B (one) → {drawnIcon: null, iconColor, iconRevision: 4} (versioned clear {drawnIcon: null, iconColor: null, iconRevision: 4}: one) → {iconColor, iconRevision: 4} without drawnIcon (equal clear: no emission) → C (one) → null (one) → null (no emission); every emission carries the new value', T, async () => {
+  caseTest('MAIN-ICON-ST-01', 'none → icon → … → none', 'null → A (one emission, snapshot A) → an equal copy of A (no emission) → B (one) → {drawnIcon: null, iconColor, iconRevision: 4} (versioned clear {drawnIcon: null, iconColor: null, iconRevision: 4}: one) → {iconColor, iconRevision: 4} without drawnIcon (equal clear: no emission) → C (one) → null (one: the board detached) → null (one: a board spoke and has none) → null (no emission); every emission carries the new value', T, async () => {
     const w = await world()
     await setAndSettle(w, null)
     await w.watch()
@@ -68,7 +69,9 @@ export function registerMainIconCases() {
       ['drawnIcon absent with a colour, same revision (equal clear)', { iconColor: 'amber', iconRevision: 4 }, clearAt(4), false],
       ['C (viewBox size 512)', ICON.c, ICON.c, true],
       ['null', null, null, true],
-      ['null again', null, null, false],
+      // While a board is awaited null is a board's word: the icon stays null, mainIconBoard becomes spoken (./board-word.mjs).
+      ['null again', null, null, true],
+      ['null a third time', null, null, false],
     ]
     let emitted = 0
     for (const [label, value, expected, emits] of steps) {

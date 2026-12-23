@@ -12,11 +12,11 @@
  * DSH's `agentDefaultModel` service (src/model/selection.js). An old `model` value stored in the row
  * is an unknown key, kept by DSH and never read.
  *
- * LOGO-BUTTON: `brandStyle` is the sidebar logo's theme, a plain top-level field because DSH's
- * config form writes a scalar field by name (core's settings page's control uses
- * `form.set(SEAM_BRAND.setting, …)`). Absent means `SEAM_BRAND.default`; the status snapshot
- * normalizes an unknown stored word the same way, so an old or hand-written value cannot change the
- * art outside the two offered choices.
+ * MAIN APPEARANCE (docs/design/main-session-appearance): `appearance.icon` and `appearance.color`, the main
+ * session's icon and theme colour, saved together by core's settings card (one mutate) and read only by
+ * the look rules (ui/src/main-appearance.js), which also validate them: in the browser parts, and in core's
+ * stamped copy for the look it sends to a connected DSH (main-icon/look.js); `brandStyle` then only seeds the look of an
+ * owner who has not saved one. Loose: a malformed stored value is presentation and never stops startup.
  *
  * HIGH-RISK (the user, 2026-11-30): `approvals.highRiskNeedsUser`, on by default: a high-risk allow
  * needs the user's answer on Fishball's own question card (asks/high-risk.js). Read at each call.
@@ -39,7 +39,7 @@
 import Schema from '@deepseek-ai/schemastery'
 import { SEAM_BRAND } from 'fishball-shared/ui-seam'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
-import { QUICK_ACCESS_FIELD } from '../settings/constants.js'
+import { APPEARANCE, QUICK_ACCESS_FIELD } from '../settings/constants.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
@@ -54,6 +54,12 @@ export const Config = Schema.object({
   [QUICK_ACCESS_FIELD]: text(),
   // An invalid stored value is presentation, not a reason to abort core's startup.
   [SEAM_BRAND.setting]: Schema.string().loose().volatile(),
+  // The object itself is the live field, not its two members: DSH refuses every save of this row while a stored
+  // value that is no object (`appearance: rocket`) sits above the live fields (dsh-settings `validatePaths`).
+  [APPEARANCE.setting]: Schema.object({
+    [APPEARANCE.field.icon]: Schema.string().loose(),
+    [APPEARANCE.field.color]: Schema.string().loose(),
+  }).loose().volatile(),
   // HIGH-RISK: a malformed stored value reads as the default (on, `loose`): a safety switch fails
   // closed, and a bad value never stops core's startup.
   [HIGH_RISK.setting[0]]: Schema.object({

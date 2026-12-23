@@ -13,6 +13,19 @@ the current DSH's real renderer `SlotRegistry`) and trusted input on the native 
 browser environment (`native.mjs`, `../support/lite-env.mjs`). The settings and status rows are
 fishball-core's. Entry file: `../brand.test.mjs`.
 
+> **Re-baseline: main-session appearance (the lead, 2026-12-21).** The Fishball / DeepSeek Logo theme is removed
+> (the "Sidebar logo" card, DSH's whale `FishLogo` in the mark, the main row and the reply avatar, the DeepSeek blue
+> accent and pill, the whale's 'swim', `data-fishball-logo-theme`, `<html data-fishball-page-brand>`). Core's form
+> `fishball-core` now stores `appearance: {icon, color}`; the brand, the main row and the reply avatar show
+> appearanceLookOf(appearanceChoiceOf(form value, main's drawing candidate)). Rows that ran per theme now run per stored
+> setting — nothing stored (the fish, magenta #EC0A6E) and the legacy `brandStyle: 'deepseek'` (the fish, #4D6BFE, never
+> the whale) — and assert the theme hook is gone; BRAND-EP-02 deepseek, BRAND-ST-07, BRAND-DT-02, BRAND-EP-10 and
+> BRAND-MOTION-02 are rewritten to their counterparts (legacy fish, live appearance, strip brandStyle ignored, accent
+> shadow with the pill still #D40063, the same wag). The mark is a 24px tile `[data-fishball-logo-tile]` with a 16px
+> glyph. The tables below that still name the themes describe the original requirement; the rows follow the re-baseline.
+> Since 2026-12-22 the strip frame carries no `brandStyle` at all; BRAND-DT-02 keeps pinning that a stray one is ignored.
+> The appearance's own rows are in [../main-appearance/](<../main-appearance/README.md>).
+
 ## Use Cases
 
 | UC | Use case | Actor | Main flow | Alternatives / exceptions |
@@ -182,67 +195,50 @@ description is exactly the status text.
    the brand follows the one connection's stale/closed health. BRAND-EP-05 now expects one source, the
    page connection, where it expected `/api/fishball/asks/events` and `/api/fishball/strip`.
 
-## BRAND-AVATAR — Fishball's reply avatar on its page (GENTLE-TOOLS, the lead's relayed requirement A, 2026-11-21)
+## BRAND-AVATAR — Fishball's reply avatar on its page (GENTLE-TOOLS, requirement A, 2026-11-21; re-baselined 2026-12-21)
 
-fishball-page styles each Fishball reply row (`[data-slot="main.conversation"] [data-chat-flow-kind="assistant-step"][data-chat-group-part="response"]`
-under `<html data-fishball-page>`): its `::before` draws an avatar as a CSS mask (a `data:` SVG URL). The
-theme is core's `brandStyle` in `configForms.get('fishball-core')` (`.value.brandStyle`, followed by
-`subscribe()`): `deepseek`, or `fishball` for anything else (absent, unknown, other case, non-string). The
-page exposes it as `<html data-fishball-page-brand="fishball|deepseek">` while mounted (removed on teardown).
-Review fix (the user, 2026-11-21): renamed from `data-fishball-brand`, which core's settings section uses as
-its own hook; `<html>` never carries `data-fishball-brand` and the page never touches an element that does.
+fishball-page styles each Fishball message row (`[data-chat-flow-kind="fishball-message"]` in `main.conversation`
+under `<html data-fishball-page>`): its `::before` draws an avatar. Since the main-session appearance (the lead,
+2026-12-21) the main conversation's avatar is main's 24px tile: `<html>` carries `--fishball-main-avatar-light` and
+`--fishball-main-avatar-dark` (data: URLs of the tile, that scheme's surface and ink, with the 16px glyph, the fish
+eye in the accent) and the avatar shows the light one, or the dark one under DSH's `body[data-ds-dark-theme]`. The
+look is core's `configForms.get('fishball-core')` value (`appearance`, legacy `brandStyle`), followed by
+`subscribe()`. `<html>` never carries `data-fishball-page-brand` (removed) nor `data-fishball-brand` (core's
+settings hook), and the page never touches an element that does. DSH's `FISH_LOGO_PATH` is never drawn.
+The name label `::after` ("Fishball") and the row box do not change; rows that are not Fishball replies in
+`main.conversation` get nothing.
 
-- **Fishball:** the mask is the fish body (tag v0.1.0 `assets/icon.svg`, viewBox `0 0 24 24`) painted in
-  `var(--dsw-alias-label-primary)`, with a `background-image` SVG holding the eye path filled `#EC0A6E`.
-- **DeepSeek:** exactly as before: background `var(--dsw-alias-state-business-primary)`, the primitives'
-  `FISH_LOGO_PATH` as the mask, no `background-image`.
-- The name label `::after` ("Fishball") and the row box do not change; rows that are not Fishball replies
-  in `main.conversation` get nothing.
-
-Level: fishball-page's real client in navPage (`../support/nav-page.mjs`, its `primitives` option for
-`FISH_LOGO_PATH` / `FISH_LOGO_VIEWBOX`, fixture values, and `unmount()`), a ConfigForm stand-in
-(avatar.mjs). The drawing is the page's own style rules computed in headless Chromium (motion.mjs
-`evaluateHtml`), with the two DSH tokens given distinct colours. Cases: `avatar-cases.mjs`.
+Level: fishball-page's real client in navPage (`../support/nav-page.mjs`), a ConfigForm stand-in and an <html>
+inline style (avatar.mjs). The drawing is the page's own style rules computed in headless Chromium (motion.mjs
+`evaluateHtml`), with <html>'s attributes and inline custom properties. Cases: `avatar-cases.mjs`.
 
 | Id | Technique | Checks |
 | --- | --- | --- |
-| AVATAR-EP-01 ×11 | EP | absent, fishball, deepseek, DeepSeek, unknown, empty, null, number, boolean, object, no value yet → the `data-fishball-page-brand` word |
-| AVATAR-EP-04 ×2 | EP | a settings-section-like `[data-fishball-brand]` element in the same document, stored fishball / deepseek, a live change and teardown: `<html>` never carries or is written `data-fishball-brand`; the section's hook value is unchanged and never written |
-| AVATAR-EP-02 ×5 (browser) | EP | absent / fishball / other case / non-string → fish body mask, label colour, #EC0A6E eye layer; deepseek → FISH_LOGO_PATH mask, business colour, no background-image |
-| AVATAR-EP-03 unchanged (browser) | EP | ::after "Fishball", its box and the row box the same in both themes; other rows get no mask and no label |
-| AVATAR-EP-05 expanded reply plain (browser) | EP (MSG-USER re-baseline) | the avatar rows now draw on `[data-chat-flow-kind="fishball-message"]` (row > conversation.chat.node > div[data-fishball-message]); an expanded `assistant-step` / `response` reply has no mask, no label and the same content box as an unstyled reply; the message row has a bubble |
-| AVATAR-ST-01 ×3 | ST | a form notification fishball ⇄ deepseek flips the attribute live, both directions, no slot re-registration; deepseek → unknown reads fishball |
-| AVATAR-ST-02 ×2 (browser) | ST | the drawn avatar follows the live change and back |
-| AVATAR-ST-03 teardown | ST | unmounting removes the attribute and the form subscription; a later change writes nothing |
+| AVATAR-EP-01 ×6 | EP | nothing stored / legacy deepseek / legacy other case / {rocket, violet} / {chat, #0AF} / no value yet → `<html data-fishball-main-icon>`, both avatar properties set, `data-fishball-page-brand` never written |
+| AVATAR-EP-04 ×2 | EP | a settings-section-like `[data-fishball-brand]` element in the same document, a live change and teardown: `<html>` never carries or is written `data-fishball-brand` / `data-fishball-page-brand`; the section is untouched |
+| AVATAR-EP-02 ×5 (browser) | EP | per stored setting: the avatar is that colour's tile (surface and ink) in light and, under `body[data-ds-dark-theme]`, in dark; never FISH_LOGO_PATH |
+| AVATAR-EP-03 unchanged (browser) | EP | ::after "Fishball", its box and the row box the same whatever is stored; other rows get no avatar and no label |
+| AVATAR-EP-05 expanded reply plain (browser) | EP (MSG-USER) | an expanded `assistant-step` / `response` reply has no avatar, no label and the same content box as an unstyled reply; the message row has a bubble |
+| AVATAR-ST-01 | ST | a form notification {} → {rocket, violet} → {} moves `data-fishball-main-icon` live, no slot re-registration |
+| AVATAR-ST-02 (browser) | ST | the drawn avatar follows {} → {rocket, violet} → legacy deepseek live |
+| AVATAR-ST-03 teardown | ST | unmounting removes `data-fishball-main-icon` and both avatar properties and the form subscription; a later change writes nothing |
 
-## FOOTER-LOGO — the Fishball footer entry draws the logo theme's mark (the lead's relayed requirement, 2026-12-09)
+## FOOTER-LOGO — the main row's icon (requirement of 2026-12-09; re-baselined 2026-12-21)
 
-fishball-page's return-to-main control follows the same logo setting as the avatar. Since the sidebar Project
-sessions change (2026-12-20) that control is the main row of the page's Project sessions list (slot
-`sidebar.workspaces`, the button `[data-fishball-session-kind="main"]` that still carries
-`data-fishball-nav="fishball"`); the former footer entry (`sidebar.footer.action`, id `fishball-page.return`) is
-removed, and these rows also check it is no longer registered. The setting is core's `brandStyle` in
-`configForms.get('fishball-core')`, followed by `subscribe()`:
-
-- **Fishball** (`fishball`, absent, or any other value): Fishball's fish, one `<svg viewBox="0 0 24 24">` with
-  the body path filled `currentColor` and the eye path filled `#EC0A6E`; no `FishLogo`.
-- **DeepSeek** (`deepseek`): DSH's `FishLogo` primitive, the only drawing.
-- Size: 16 in the wide sidebar row, 18 in the rail (the slot's owner prop `wide` true / false).
-- A form notification redraws the icon without remounting the page; `<html data-fishball-page-brand>` keeps
-  following the same value.
-
-Level: avatar.mjs's `avatarPage` (fishball-page's real client in navPage, the ConfigForm stand-in), with the
-slot's owner props (navPage `owner` / `setOwner`) and brand-shell's FishLogo drawing (navPage `react`:
-`withFishLogo` records the `size` the page passed, `data-fbtest-fishlogo-size`). Words: `FOOTER_LOGO` in
-`../support/brand.mjs`. Cases: `footer-logo-cases.mjs`.
+fishball-page's return-to-main control is the main row of the page's Project sessions list (`sidebar.footer.action`
+entry `fishball-page.sessions`, owner prop `{wide}`; the button `[data-fishball-session-kind="main"]` carrying
+`data-fishball-nav="fishball"`; the retired `fishball-page.return` entry is not registered). Since the main-session
+appearance it shows main's 24px tile with the 16px glyph in the wide row and the rail, carries
+`data-fishball-nav-icon` = the shown icon key, never draws DSH's `FishLogo`, and the fish's eye is the accent; it
+follows core's form live without remounting. Level: `../support/appearance-page.mjs`. Cases: `footer-logo-cases.mjs`.
 
 | Id | Technique | Checks |
 | --- | --- | --- |
-| FOOTER-LOGO-EP-01 ×6 | EP | fishball / absent / unknown / other case / non-string → the fish at 16 (wide); deepseek → FishLogo at 16; the page attribute reads the same theme |
-| FOOTER-LOGO-BVA-01 ×4 | BVA | fishball / deepseek × wide true → 16, wide false → 18 |
-| FOOTER-LOGO-BVA-02 ×2 | BVA, ST | per theme, re-rendering the slot wide true → false → true resizes 16 → 18 → 16 and keeps the mark |
-| FOOTER-LOGO-ST-01 ×2 | ST | wide and rail: fishball → deepseek → fishball live through the form, the mark and the attribute follow each step, no slot re-registration |
-| FOOTER-LOGO-ST-02 ×2 | ST | deepseek → unknown and deepseek → absent (no field) live: the fish, the attribute fishball |
+| FOOTER-LOGO-EP-01 ×7 | EP | nothing stored / legacy deepseek / other case / unknown / non-string / {flask, leaf} / {fishball, #0891B2} → the shown icon, one 16px glyph, the eye in the accent, no FishLogo |
+| FOOTER-LOGO-BVA-01 ×2 | BVA | wide true / false → the same 16px glyph |
+| FOOTER-LOGO-BVA-02 | BVA, ST | re-rendering the slot wide true → false → true keeps the glyph and the icon |
+| FOOTER-LOGO-ST-01 ×2 | ST | wide and rail: {} → legacy deepseek → {rocket, violet} → {} live through the form, no slot re-registration |
+| FOOTER-LOGO-ST-02 | ST | legacy deepseek → unknown brandStyle live: the fish with the magenta eye |
 
 ## LOGO-FIX (fault and native-input rows)
 

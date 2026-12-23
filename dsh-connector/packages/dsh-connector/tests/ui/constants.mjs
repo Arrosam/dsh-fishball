@@ -59,8 +59,9 @@ export const SURFACE = Object.freeze({
   frame: Object.freeze({ prefix: 'data: ', end: '\n\n' }),
   /** Snapshot keys and their nested keys. */
   // Contract A (2026-11-21, entries by window): the snapshot gains `windows`.
-  // Project icon (2026-12-20, amenities/taskboard/docs/project-icon.md): the snapshot gains `icons`.
-  snapshotKeys: Object.freeze(['attention', 'icons', 'light', 'marks', 'notice', 'targets', 'windows']),
+  // Project icon (2026-12-20, amenities/taskboard/docs/project-icon.md): the snapshot gains `icons`;
+  // connected look (2026-12-23, appearance.test.mjs): and `appearances`.
+  snapshotKeys: Object.freeze(['appearances', 'attention', 'icons', 'light', 'marks', 'notice', 'targets', 'windows']),
   windowKeys: Object.freeze(['id', 'key', 'name']),
   targetKeys: Object.freeze(['id', 'key', 'name', 'online']),
   refKeys: Object.freeze(['id', 'key', 'name']),

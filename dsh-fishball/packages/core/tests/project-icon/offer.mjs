@@ -12,45 +12,22 @@
  *
  * Techniques: ST (connect → tools list → change → same → none → reconnect), EP (listed / not listed; accepted /
  * refused; model offer / bridge / core's own offer), DT (occasion × value changed? × accepted? → sent?).
- * System level: a real Fishball DSH with core and fake target DSHs (world.mjs).
+ * System level: a real Fishball DSH with core and fake target DSHs (world.mjs) whose identity tool is the one from before the
+ * main-session look (./wire.mjs legacyTool), so these rows are also what such a connector keeps getting (./look.mjs has the look).
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
-import { SEAM_TARGETS, toolNameOf } from '../support/targets-oracle.mjs'
+import { toolNameOf } from '../support/targets-oracle.mjs'
 import { FIXTURE, HARNESS, ICON, TOOL, clearAt, offered } from './constants.mjs'
-import { iconWorld, quiet, target, untilCount } from './world.mjs'
+import { iconWorld, notSent, reconnected, relisted, sentArgs, target } from './world.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 8 }
 const show = (v) => JSON.stringify(v)
 const sourceOf = ({ targetId, endpointEpoch, serverName, name }) => ({ targetId, endpointEpoch, serverName, name })
 
-/** Waits until `t` has `count` identity.set calls and checks the last one's arguments exactly. */
-async function sent(t, count, value, why) {
-  const seen = await untilCount(t.identityArgs, count, why + ': identity.set calls')
-  await quiet()
-  const all = t.identityArgs()
-  assert.equal(all.length, count, why + ': identity.set sent more than expected: ' + show(all))
-  assert.deepEqual(all.at(-1), { [TOOL.identityArgument]: offered(value) }, why + ': the arguments')
-  return seen
-}
-/** After a quiet interval, `t` still has exactly `count` identity.set calls. */
-async function notSent(t, count, why) {
-  await quiet()
-  assert.equal(t.identityArgs().length, count, why + ': identity.set was sent: ' + show(t.identityArgs()))
-}
-/** The connector announces a changed tool list; waits until core has listed the tools again. */
-async function relisted(t) {
-  const before = t.lists()
-  assert.ok(t.listChanged() > 0, 'no open listen stream to announce tools/list_changed on')
-  assert.ok(await until(() => t.lists() > before, HARNESS.connectMs, HARNESS.pollMs), 'core did not list the tools again after tools/list_changed')
-}
-/** The link loses its connection (tokens and streams dropped) and connects again. */
-async function reconnected(w, t, targetId) {
-  const listsBefore = t.lists()
-  t.fake.dropAccess()
-  await w.until(targetId, (v) => v.state === SEAM_TARGETS.state.connected && t.lists() > listsBefore, 'connected again (a new tools list)')
-}
+/** `t` got exactly `count` identity.set calls, the last one offering the kept value `value` alone. */
+const sent = (t, count, value, why) => sentArgs(t, count, { [TOOL.identityArgument]: offered(value) }, why)
 
 export function registerOfferCases() {
   caseTest('MAIN-ICON-OFFER-ST-01', 'connect, tools list, change, reconnect', 'icon A set before connect → identity.set({icon: A as {drawnIcon, iconColor, revision}}) once on connect; a tools/list_changed re-list and an equal set send nothing more; B → sent once; null → {icon: null} once; a malformed value → nothing; A → sent; the link reconnects → A sent again; set_access_url still carries {url} (regression)', T, async () => {
@@ -109,7 +86,7 @@ export function registerOfferCases() {
   caseTest('MAIN-ICON-OFFER-EP-01', 'tool not listed', 'a connector that does not list embed-ui.identity.set is never called: not on connect, a tools list, a change, or none; a second connector that lists it gets every change (control)', T, async () => {
     const w = await iconWorld()
     await w.set(ICON.a)
-    const bare = await target(FIXTURE.name.office, { identity: false })
+    const bare = await target(FIXTURE.name.office, { identity: null })
     const lab = await target(FIXTURE.name.lab)
     await w.connect(bare)
     await w.connect(lab)

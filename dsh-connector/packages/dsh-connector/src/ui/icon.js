@@ -1,10 +1,11 @@
 /**
- * The identity tool's icon check (amenities/taskboard/docs/project-icon.md; UI_ICON). The calling
+ * The identity tool's checks: its icon (amenities/taskboard/docs/project-icon.md; UI_ICON) and its look
+ * (docs/design/connected-look; UI_APPEARANCE). The calling
  * Fishball sends its canonical form; the connector still holds every tag, attribute name and value
  * to the whitelist before storing it, because the browser creates SVG nodes from what is stored.
  * Pure: the same input always gives the same answer.
  */
-import { UI_ICON } from './constants.js'
+import { UI_APPEARANCE, UI_ICON } from './constants.js'
 
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 /** Exactly `keys`, no more, no fewer. */
@@ -26,7 +27,8 @@ function segmentsOf({ attrs }) {
 }
 
 function validShape(shape) {
-  if (!hasKeys(shape, UI_ICON.keys.shape) || !Object.hasOwn(UI_ICON.geometry, shape.tag) || !isRecord(shape.attrs)) return false
+  // A string only: `["circle"]` would name the same geometry and then break React in the browser.
+  if (!hasKeys(shape, UI_ICON.keys.shape) || typeof shape.tag !== 'string' || !Object.hasOwn(UI_ICON.geometry, shape.tag) || !isRecord(shape.attrs)) return false
   const { required, optional = [] } = UI_ICON.geometry[shape.tag]
   const allowed = [...required, ...optional, ...UI_ICON.paint.required, ...UI_ICON.paint.optional]
   const names = Object.keys(shape.attrs)
@@ -57,3 +59,18 @@ export function validIcon(icon) {
 
 /** Whether a valid icon is a versioned clear: the caller's icon cleared at `revision` (no drawing). */
 export const isClear = (icon) => icon.drawnIcon === null
+
+/**
+ * `appearance` as it is stored, `{icon, color}` with a custom colour in lowercase, or undefined when it is not
+ * exactly a known icon and colour that match `icon` (null or a validIcon): geometry comes with `drawing` and only
+ * with it, without a colour of its own, since the look's colour is the only one.
+ */
+export function appearanceOf(appearance, icon) {
+  const A = UI_APPEARANCE
+  if (!hasKeys(appearance, A.keys)) return undefined
+  const drawn = icon !== null && !isClear(icon)
+  if (appearance.icon === A.drawing ? !drawn || icon.iconColor !== null : drawn || !A.icons.includes(appearance.icon)) return undefined
+  const { color } = appearance
+  if (A.colors.includes(color)) return Object.freeze({ icon: appearance.icon, color })
+  return typeof color === 'string' && A.hex.test(color) ? Object.freeze({ icon: appearance.icon, color: color.toLowerCase() }) : undefined
+}

@@ -6,8 +6,8 @@
  *   revocation clears it. set_page_url and the Exposed URL are gone.
  * - GET settings/state per entry: hosted, sidebar {show, url, source, name}, agentUrl (no exposedUrl);
  *   quickAccessPublishedUrl equals agentUrl. Hosted: Override URL ▸ its offer, only while it is the current hosted
- *   entry (eligible: made by createHosted, enabled, paired, not succeeded; the connected one, else the first in
- *   settings order) ▸ local (url null); other agents: Override URL ▸ its offer ▸ none; show = sidebar !== false;
+ *   entry (eligible: made by createHosted, enabled, paired, not succeeded; the connected one, else the one last
+ *   connected since the connector started (2026-12-23, last-hosted-cases.mjs), else the first in settings order) ▸ local (url null); other agents: Override URL ▸ its offer ▸ none; show = sidebar !== false;
  * - the token item's optional sidebar (absent = shown) is accepted and kept; changing it never revokes;
  * - the UI snapshot: quickAccess rows exclude the hosted entry and entries saved with sidebar false; hosted
  *   {show, url, name} of the current hosted entry (name: its pair's name, null while unpaired or nameless; the

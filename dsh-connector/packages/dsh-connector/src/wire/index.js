@@ -197,6 +197,9 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
         return () => { presenceListeners.delete(listener) }
       },
     })
+    // Before routing, whose own listener publishes the UI snapshot: the hosted entry it names must be known by then.
+    let hosted
+    presence.onChange((principalKey) => hosted?.presenceChanged(principalKey))
     const routing = await openRouting(ctx, storageDomain, { mailbox, pairs, tokens, presence, settings: { onChange: settings.onChange }, sessions, logger })
     closers.push(() => routing.close())
 
@@ -236,7 +239,7 @@ export async function openV3(ctx, { config, storageDomain, limits, volatileEvent
 
     const hostedStore = await openHostedStore(ctx, storageDomain)
     closers.push(hostedStore.close)
-    const hosted = createHostedTokens({ table: hostedStore.table, tokens, pairs, routing, writer: settings.writer, notes, presence, waitForRevocation: revocation.waitForEntry, logger })
+    hosted = createHostedTokens({ table: hostedStore.table, tokens, pairs, routing, writer: settings.writer, notes, presence, waitForRevocation: revocation.waitForEntry, logger })
     closers.push(() => hosted.close())
 
     // Step 3: the start sync, then what runs after it.

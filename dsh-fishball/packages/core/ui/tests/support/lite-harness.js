@@ -503,6 +503,9 @@
       const formSnapshot = ({ active, revision }) => ({ status: 'ready', writable: true, value: { preference: active }, user: { preference: active }, base: {}, revision })
       const localeForm = store(formSnapshot(localeStore.getSnapshot()))
       disposers.push(localeStore.subscribe(() => localeForm.set(formSnapshot(localeStore.getSnapshot()))))
+      // Main's look is saved, so the page never waits for the strip's drawing (its one timer): any timer is the shortcuts'.
+      const coreForm = store({ status: 'ready', writable: true, value: { appearance: { icon: 'fishball', color: 'magenta' } }, base: {}, revision: 1 })
+      const forms = { locale: localeForm, 'fishball-core': coreForm }
       const locale = recorder('locale', {
         bind: (ns) => (key) => dictFor(ns)[localeStore.getSnapshot().active]?.[key] ?? dictFor(ns).en?.[key] ?? key,
         subscribe: localeStore.subscribe,
@@ -538,7 +541,7 @@
       const pageEffects = []
       const ctx = {
         effect(fn) { const out = fn(); pageEffects.push(out); return out },
-        slots, layout, uiWorkspace, locale, configForms: { get: (ns) => ns === 'locale' ? localeForm : undefined },
+        slots, layout, uiWorkspace, locale, configForms: { get: (ns) => forms[ns] },
         // Sidebar Project tree (2026-12-21): DSH's Session status table (the page injects 'uiSession.sessionStatus'), empty here.
         uiSession: { adapter: { current }, sessionStatus: { ...store(new Map()), async mark() {} } },
         // MSG-USER: DSH's dsh-client-ui-conversation service, recorded no-op (the page now requires it).

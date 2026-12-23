@@ -17,6 +17,8 @@ import { CHOICE, STATE as PAIR_STATE, coreView } from '../support/pairing.mjs'
 import { isRow, sidebarPage } from '../support/b-sidebar.mjs'
 import { ANSWERS, ASK_SOURCE, DOCK_GONE, FIXTURE, FRAME, KNOWN_LINE, SEAM_STATUS, SEAM_TARGETS, SIDEBAR, answerOf, plain, snapshotOf, targetView, viewModule } from '../support/b-targets.mjs'
 import { browserZone } from '../support/page-stream.mjs'
+import { SEAM_BRAND } from '../support/seam.mjs'
+import { BOARD } from '../main-appearance/constants.mjs'
 
 const [EN, ZH] = FRAME.langs
 const show = (v) => JSON.stringify(v)
@@ -41,7 +43,6 @@ export function registerTargetsCases() {
     const v = plain(targetsView(snapshotOf([targetView(0), targetView(1)]), EN, zone))
     assert.deepEqual(Object.keys(v).sort(), [...FRAME.keys].sort())
     assert.equal(v.on, true)
-    assert.equal(v.brandStyle, 'fishball', 'an absent brand reads the default')
     assert.ok(Array.isArray(v.notices) && Array.isArray(v.targets))
     assert.equal(v.targets.length, 2)
     for (const target of v.targets) assert.deepEqual(Object.keys(target).sort(), [...FRAME.targetKeys].sort())
@@ -52,15 +53,15 @@ export function registerTargetsCases() {
     const v = targetsView(snapshotOf(list), EN, zone)
     assert.deepEqual(v.targets.map((x) => [x.targetId, x.kind, x.url]), list.map((x) => [x.targetId, x.kind, x.url]))
   })
-  t('TGT-VIEW-EP-03', 'brand', 'a carrier frame accepts deepseek and defaults absent, noncanonical and off settings to fishball', async () => {
+  t('TGT-VIEW-EP-03', 'brand', 'core\'s snapshot brand (absent, fishball, deepseek) never reaches the frame, core on or off: the same keys and the same frame', async () => {
     const { targetsView } = await viewModule()
-    const style = (brand, fishball) => targetsView(snapshotOf([], { brand, fishball }), EN, zone).brandStyle
-    assert.deepEqual([
-      style({ style: 'deepseek' }, SEAM_STATUS.fishball.on),
-      style(undefined, SEAM_STATUS.fishball.on),
-      style({ style: 'DeepSeek' }, SEAM_STATUS.fishball.on),
-      style({ style: 'deepseek' }, SEAM_STATUS.fishball.off),
-    ], ['deepseek', 'fishball', 'fishball', 'fishball'])
+    for (const fishball of [SEAM_STATUS.fishball.on, SEAM_STATUS.fishball.off]) {
+      const frame = (brand) => plain(targetsView(snapshotOf([targetView(0)], { brand, fishball }), EN, zone))
+      const without = frame(undefined)
+      // An off core's frame says so for the board too; this snapshot, without the board's word, is an older core's.
+      assert.deepEqual(Object.keys(without).sort(), [...FRAME.keys, ...(fishball === SEAM_STATUS.fishball.off ? [BOARD.field] : [])].sort(), fishball)
+      for (const style of Object.values(SEAM_BRAND.style)) assert.deepEqual(frame({ style }), without, fishball + ', ' + style)
+    }
   })
   t('TGT-VIEW-DT-01', 'off and absent', 'an off core cannot expose even a supplied target; an absent snapshot also projects off', async () => {
     const { targetsView } = await viewModule()

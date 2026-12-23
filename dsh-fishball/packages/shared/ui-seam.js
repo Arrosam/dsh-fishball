@@ -97,13 +97,9 @@ export const SEAM_STATUS = Object.freeze({
 })
 
 /**
- * The sidebar logo's theme (LOGO-BUTTON): one choice, owned by core's settings page, drawn by
- * fishball-ui's brand part. Both packages read the words and the default from here; core stores it
- * in its own config as `setting`, fishball-ui receives it in the strip frame as `brandStyle`.
- *
- * The two artwork themes are Fishball's own (the DeepSeek theme uses Fishball's whale drawing, not
- * DeepSeek's official artwork). An absent or unknown stored value means `default`; the settings
- * control offers exactly the two values.
+ * The retired sidebar logo theme (LOGO-BUTTON), superseded by core's `appearance` setting: core still keeps
+ * a stored `setting`, which only seeds the look of an owner who has not saved an appearance (fishball-ui's
+ * src/main-appearance.js), and reports it in its status snapshot. An absent or unknown stored value means `default`.
  */
 export const SEAM_BRAND = Object.freeze({
   setting: 'brandStyle',

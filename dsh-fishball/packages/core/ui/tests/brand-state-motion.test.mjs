@@ -36,6 +36,8 @@
 import assert from 'node:assert/strict'
 import { caseTest as t } from 'fishball-test-helpers/cases'
 import { BRAND_FIXTURE as FIXTURE, CARD_STATE, HOOK, LABEL, STATE_DOT, THEME } from './support/brand.mjs'
+import { configure } from './support/appearance-brand.mjs'
+import { stored } from './main-appearance/constants.mjs'
 import { U08, listSnapshot, u08Page } from './support/brand-motion.mjs'
 
 const S = U08.state
@@ -273,6 +275,8 @@ const SAME = [
   { row: 'the connection goes stale while core is off (offline holds)', setup: SETUP.idle, prep: (p) => p.deliver(TOPIC.strip, strip(false)), state: S.offline, drive: (p) => p.failConnection(false) },
   { row: 'UI language en → zh → en', setup: SETUP.working, state: S.working, drive: async (p) => { await p.setLang(LANG.zh); await p.setLang(LANG.en) } },
   { row: 'theme fishball → deepseek → fishball', setup: SETUP.working, state: S.working, drive: async (p) => { await p.deliver(TOPIC.strip, strip(true, THEME.deepseek)); await p.deliver(TOPIC.strip, strip(true, THEME.fishball)) } },
+  // Main-session appearance (2026-12-21): core's form changing the icon and colour is not a state change either.
+  { row: 'appearance {} → {rocket, violet} → {}', setup: SETUP.working, state: S.working, drive: async (p) => { await configure(p, stored('rocket', 'violet')); await p.flush(); await configure(p, {}); await p.flush() } },
   { row: 'reduced motion on and off, the state unchanged', setup: SETUP.idle, state: S.idle, drive: async (p) => { await p.setReducedMotion(true); await p.setReducedMotion(false) } },
 ]
 for (const same of SAME) {

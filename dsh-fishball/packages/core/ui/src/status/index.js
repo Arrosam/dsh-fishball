@@ -16,7 +16,8 @@
  *   `sessions`: its running and waiting managed sessions (`sessionsOf`), drawn under the row without a press.
  * There is no chat-top card any more (D03): the old `card` and the scalar `line`/`control` are gone.
  */
-import { SEAM_BRAND, SEAM_STATUS, SEAM_TARGETS } from 'fishball-shared/ui-seam'
+import { SEAM_STATUS, SEAM_TARGETS } from 'fishball-shared/ui-seam'
+import { APPEARANCE_BOARD } from '../main-appearance.js'
 import { pairingView } from '../pairing/index.js'
 import { viewLine } from '../view-line.js'
 import { STATUS_DEFAULT_LANG, STATUS_TEXT } from './text.js'
@@ -98,9 +99,9 @@ function targetView(target, text, lang, timeZone) {
  * @param {string} [lang] `en` or `zh`; any other value draws `en`
  * @param {string} [timeZone] the reader's IANA time zone (pairing last-seen times)
  * @returns {{on: boolean, title: string, empty: string | null, notices: ReadonlyArray<{kind: string, text: string}>,
- *   targets: ReadonlyArray<object>, words: object, brandStyle: string, mainIcon: object | null}} `words` holds the
- *   sidebar's own labels in `lang`; `brandStyle` is `SEAM_BRAND`'s normalized logo theme for the brand part;
- *   `mainIcon` is core's `{drawnIcon, iconColor, iconRevision}` of main, or null
+ *   targets: ReadonlyArray<object>, words: object, mainIcon: object | null, mainIconBoard: string | undefined}} `words` holds the
+ *   sidebar's own labels in `lang`; `mainIcon` is core's `{drawnIcon, iconColor, iconRevision}` of main, or null;
+ *   `mainIconBoard` core's word for the board behind it (undefined from a core that has none)
  */
 export function targetsView(snapshot, lang = STATUS_DEFAULT_LANG, timeZone = undefined) {
   const text = STATUS_TEXT[lang] ?? STATUS_TEXT[STATUS_DEFAULT_LANG]
@@ -120,12 +121,10 @@ export function targetsView(snapshot, lang = STATUS_DEFAULT_LANG, timeZone = und
     notices: Object.freeze(notices),
     targets: Object.freeze(targets),
     words: text.words,
-    // LOGO-BUTTON: core's normalized logo theme (`SEAM_BRAND`), read by the brand part from this
-    // same strip stream. With Fishball off there is no core setting to report, so the view draws the
-    // default; an absent/unknown stored word does too, and the seam's words are the only accepted ones.
-    brandStyle: on && Object.values(SEAM_BRAND.style).includes(snapshot?.brand?.style) ? snapshot.brand.style : SEAM_BRAND.default,
     // Main's self-drawn icon as core reports it (amenities/taskboard/docs/project-icon.md), null when
     // none or with Fishball off. Passed on as is: every drawer whitelists it before creating SVG nodes.
     mainIcon: on ? snapshot.mainIcon ?? null : null,
+    // With core off no board tells anything, and none is waited for.
+    mainIconBoard: on ? snapshot.mainIconBoard : APPEARANCE_BOARD.absent,
   })
 }

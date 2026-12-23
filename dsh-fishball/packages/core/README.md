@@ -156,8 +156,9 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
   hosted instance's first-run onboarding wizard writes the same child-DSH default. The instance's
   model sync copies providers and model lists only and never sets the default; consultant, Watchdog
   and task-board model choices are independent.
-- **Sidebar logo** (`brandStyle`): Fishball's fish or DeepSeek's whale in fishball-ui's sidebar brand
-  row; absent or unknown reads as Fishball.
+- **Main session appearance** (`appearance.icon`, `appearance.color`): the icon (a preset, or `drawing`
+  for main's own drawing) and the theme colour (a preset, or a `#RGB` / `#RRGGBB`), saved together. An
+  invalid value reads as unset. DESIGN "Main session appearance".
 - **Wake delay (seconds)** (`wake.quietWindowSeconds`, default 10, whole numbers 0–2,147,483):
   a save applies to the next ordinary event, not to a pending deadline. Zero still waits for idle.
   Old class overrides and batch limits have no effect.

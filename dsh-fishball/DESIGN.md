@@ -37,15 +37,40 @@ or focuses the one manager session and never creates one or triggers New Session
 `fishball-page` keeps hidden on this page. The label and status description are restored after
 DSH's re-renders by a MutationObserver scoped to that button. State reuses the page's facts: the
 asks stream (connection, manager id, open approval/question cards with V1's 99+ badge), the session
-list (working), and the strip view (core on/off). Working animates (fish wag / whale swim); reduced
-motion is static. Two themes, Fishball's fish or DSH's own whale mark (`FishLogo`), default Fishball;
+list (working), and the strip view (core on/off). Working animates (the icon wags); reduced
+motion is static. ~~Two themes, Fishball's fish or DSH's own whale mark (`FishLogo`), default Fishball;
 both keep the FISHBALL wordmark and tag; the DeepSeek theme's accent (tag shadow, count pill) is
 DeepSeek blue instead of magenta (user, 2026-11-20); the page's main session row (§42.9; first the "Fishball" footer entry) draws the
 same theme's mark (the fish, or `FishLogo` under DeepSeek), followed live (user, 2026-12-09);
 core's settings page owns `brandStyle` (`SEAM_BRAND`), applied live through core's status and the
-strip stream. The rail mark stays inside DSH's collapse control (which keeps expand/collapse); the
+strip stream.~~ (Superseded by the main session appearance amendment below; `brandStyle` is now read only
+for the look of an owner who has not saved one.) The rail mark stays inside DSH's collapse control (which keeps expand/collapse); the
 expanded brand row is Fishball's control. `fishball-page`'s 44px narrow bar has no brand row on either SDK;
 rc.5's expanded sheet and rc.1's open drawer show the brand row.
+
+**Main session appearance (user, 2026-12-21; design branch `design-main-session-appearance` @ a62f03d2,
+`docs/design/main-session-appearance`).** Supersedes the two logo themes above: the DeepSeek whale and its blue accent
+are gone. Core's settings card (Settings → General) saves `appearance: {icon, color}` in one save, with Save and
+Discard: eight preset icons (Fishball, Chat, Folder, Flag, Rocket, Book, Wrench, Flask) plus main's latest valid
+drawing (`set_project_icon`, a candidate shown only while it exists), and eight theme colours (Magenta `#EC0A6E`,
+fishball-ui's `BRAND.accent.fishball.color`; Coral, Amber, Leaf, Mint, Blue, Violet, Slate) plus a Custom `#RGB` /
+`#RRGGBB`. Icon and colour are independent; a redraw only updates the candidate. An owner who never saved sees the
+current look (the drawing and its colour, else the fish in magenta, a DeepSeek-logo owner's blue as Custom). The
+brand mark, the main session row and the main reply avatar draw the icon on a 24px tile of the colour; the tag's hard
+shadow and the fish eye take the colour; fishball-page publishes it on `<html>` as `--fishball-theme` for the task
+board's 30% hover tint. Nothing else is recoloured. The shared rules live in fishball-ui's `src/main-appearance.js`.
+Until core's settings have answered, the brand mark, the row and the avatar keep an empty seat; a failed read shows the
+default. A look that uses main's drawing then also waits for core's first strip frame, at most 2 s, and not for a closed
+stream (the module's `appearance-settings` region, one rule for the page and the brand).
+
+**The look in a connected DSH (user, 2026-12-23; design branch `design/connected-look`, `docs/design/connected-look`).**
+Core sends each connected DSH the resolved look, never the setting, as the optional `appearance: {icon, color}` of
+embed-UI's `identity.set` (`src/main-icon/look.js`), when the connector's listed schema has it; an older connector gets
+`{icon}` as before. It is sent on connect, on a saved change, when main's drawing changes and after a reconnect, never by
+polling. A look that uses the drawing is held back while no board is there to tell it (after a start, and when the board
+detaches as Fishball stops), at most 5 s, so the fish never replaces a drawing the connected DSH still shows. The connector validates it against closed lists, keeps it in memory per paired agent and draws that agent's
+sidebar entry and window header with the same tile code, at the slots' own sizes; the rest of that DSH is not recoloured. Until its page has heard from the connector the slot
+stays an empty seat (user, 2026-12-23: no default icon on refresh); then an agent without a look is the plain fish.
 
 ## Private Skills: the one exception to "never writes local files" (SK, 2026-11-10)
 
@@ -1226,7 +1251,7 @@ Automatic task sessions are off by default: the taskboard row's typed volatile b
 The owner approved [docs/design/sidebar-project-sessions](<../docs/design/sidebar-project-sessions/README.md>) and decided its open question: a session's **most recent activity** is the time of its last user or assistant message, messages that background reminders inject included; clicking, renaming, task updates and running-state changes do not count.
 
 - **Place.** The lower half of the sidebar, together with Settings (owner, 2026-12-20, superseding the first build's place below the targets in `sidebar.workspaces`, where DSH's content-sized region collapsed the list to a small block). fishball-page registers the list itself as an entry of DSH's `sidebar.footer.action` list (`fishball-page.sessions`, successor of the removed "Fishball" entry beside Settings), wide and rail alike; fishball-ui's targets part keeps `sidebar.workspaces` to the targets alone, so no entry point is drawn twice. While the foot holds the list, the page's CSS gives that foot a fixed 50% of the sidebar column (`SIDEBAR.lowerShare`, flex basis of the column's content box) and turns its actions region into the column the list fills above Settings, which stays at the bottom; DSH's own scroll region above (New session, panels such as Plugins/QQ/Subscriptions, the DSH targets) takes the other half, so it is capped there. Each half scrolls on its own: the Project rows inside the list, the panels and targets in DSH's region. The page's Empty shadow (-1) on `sidebar.workspaces` stays the fail-closed floor. Narrow windows reach the list through the native sidebar toggle (the sheet splits the same way); the bottom bar hides the list and gets no Fishball entry back.
-- **Rows.** Main first, always and once ("主会话", the logo theme's mark), carrying the old entry's return to main (`session.back()`, `data-fishball-nav="fishball"`) and the page's status and Retry. Then each Project with a bound session, flat (parents and children alike, never Default, never task sessions): `active` opens whether running or idle; `starting` and `start-failed` are shown disabled with their state word; archived, sessionless (legacy) and unknown states are hidden. Records come from fishball-taskboard's page-stream topic (`projects`), so the board need not be open; the page also feeds them to its own `syncProjects`. Before the first frame nothing is claimed (no empty line); a lost stream keeps the last rows.
+- **Rows.** Main first, always and once ("主会话", the main session's chosen icon), carrying the old entry's return to main (`session.back()`, `data-fishball-nav="fishball"`) and the page's status and Retry. Then each Project with a bound session, flat (parents and children alike, never Default, never task sessions): `active` opens whether running or idle; `starting` and `start-failed` are shown disabled with their state word; archived, sessionless (legacy) and unknown states are hidden. Records come from fishball-taskboard's page-stream topic (`projects`), so the board need not be open; the page also feeds them to its own `syncProjects`. Before the first frame nothing is claimed (no empty line); a lost stream keeps the last rows.
 - **Order.** Newest last message first; a row without a time goes after every timed row; ties keep the board's order. The time is core's DSH session projection `fishballLastMessageAt` (`src/session/activity.js`, row `fishball-core-session-activity`): every `append`ed `user/message` or `assistant/message` sets it, a compaction `replace` does not. DSH's own list `updatedAt` counts human prompts only, so it is not used. The page reads it from `sessions.list` `projectionsBySession` (the one place with each read's state), asks `sessions.refreshProjections` once for a session it lacks, and follows DSH's live projection frames after that. A row that moves up for its own new message floats in (none under reduced motion, none while the times still load). Known limits: a failed read is not retried until DSH reconnects (a failing read would loop with the list change it publishes); the page keeps no timer, so a sidebar with no change at all keeps a clock time past midnight until its next change; a cold session's time is DSH's checkpointed value.
 - **Open.** A Project row goes through the page's own `openProjectSession` approval; a refused or failed open keeps the current view and marks that row unavailable until it opens. Pressing a row never reorders it. The current view's row has `aria-current`, its fill and bold accent.
 - **Labels.** Same-day times show the clock (24h), then "Yesterday"/"昨天", a weekday for the rest of the week, then a date. Equal names get the shortest distinguishing parent path; the full path is the row's title.

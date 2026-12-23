@@ -3,7 +3,8 @@
 // button entering its Project (verified Project-session lookup for an active non-Default Project; main is Default's
 // session, so the Default tile keeps main's board at its root; an archived tile opens its board place; starting / start-failed /
 // legacy stay put with an inline line), each tile named for what its press does, one hover face on the tile itself (the
-// main theme colour --fb-tb-theme, else #EC0A6E, mixed 30% into the tile's own background, measured in Chromium),
+// main theme colour the page publishes on <html> as --fishball-theme, which the board binds as --fb-tb-theme, else
+// #EC0A6E, mixed 30% into the tile's own background, measured in Chromium),
 // and the tab on a Project's own Project session shows the board rooted at that Project. EP / BVA / DT / ST.
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
@@ -18,6 +19,7 @@ import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { accessibleName, activate, archivedDisclosure, ensurePicker, headerIconTrigger, norm, optionForIcon, projectEntryNode, show, visibleText } from './view/tbui-readers.mjs'
 import { crumbs, tilesOf, tr, zoneOf } from './view/board-readers.mjs'
+import { MAIN_THEME, near, publishTheme, srgbMix } from './view/theme-readers.mjs'
 
 /** The requirement's contract (hooks, classes, copy and routes); test data, not read from the client. */
 const PTE = Object.freeze({
@@ -49,16 +51,17 @@ const PTE = Object.freeze({
   }),
   textSeparator: ' · ',
   /**
-   * The tile's hover face (R12, docs/project-icon.md): color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <the tile's
-   * resting background>). The main theme colour is the Default Project's drawn icon colour seed, set on the board root.
+   * The tile's hover face (R12, docs/project-icon.md, main-session appearance): color-mix(in srgb, var(--fb-tb-theme,
+   * #EC0A6E) 30%, <the tile's resting background>). The main theme colour is what the page publishes on <html> as
+   * --fishball-theme (the root binds --fb-tb-theme to it); the Default Project's drawing colour no longer decides it.
    */
   hover: Object.freeze({
-    share: 0.3, themeVar: '--fb-tb-theme', fallback: '#EC0A6E', noImage: 'none', state: 'hover',
-    /** Default's drawn icon colour (palette key violet, seed #8756cb): the board root's --fb-tb-theme. */
+    share: MAIN_THEME.share, themeVar: MAIN_THEME.boardVar, fallback: MAIN_THEME.fallback, noImage: 'none', state: 'hover',
+    /** The theme the page publishes (a custom hex, lowercase as fishball-page writes the accent). */
+    published: '#0891b2',
+    /** Default's drawn icon colour (palette key violet, seed #8756cb): a distractor that must not become the theme. */
     defaultColor: Object.freeze({ key: 'violet', seed: '#8756cb' }),
     drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, 24, 24]), shapes: Object.freeze([Object.freeze({ tag: 'circle', attrs: Object.freeze({ cx: '12', cy: '12', r: '8', fill: 'none', stroke: 'currentColor' }) })]) }),
-    /** One 8-bit step and a half per channel and alpha: rounding of the computed colour. */
-    tolerance: 1.5 / 255,
     /** Tile paint that hover must leave alone (everything but background-color). */
     unchanged: Object.freeze(['background-image', 'box-shadow', 'outline-style', 'outline-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color', 'border-radius']),
     handlers: Object.freeze(['onMouseEnter', 'onMouseOver', 'onMouseLeave', 'onMouseOut', 'onPointerEnter', 'onPointerOver', 'onPointerLeave', 'onPointerOut']),
@@ -110,7 +113,7 @@ async function visitArchived(tab, p = archived) {
   await tab.press(projectEntryNode(tab, p), p.name)
 }
 
-/** A board frame whose Default Project has a drawn icon in PTE.hover.defaultColor (so the root carries --fb-tb-theme). */
+/** A board frame whose Default Project has a drawn icon in PTE.hover.defaultColor (which must not theme the board). */
 const themedFrame = () => {
   const frame = frameOf()
   const { drawnIcon, defaultColor } = PTE.hover
@@ -126,23 +129,15 @@ const READ_TILE = ({ tile, props, themeVar }) => {
     paint: Object.fromEntries(props.map((p) => [p, cs.getPropertyValue(p)])), before: getComputedStyle(el, '::before').content, after: getComputedStyle(el, '::after').content,
   }
 }
-const UNSET_THEME = ({ root, themeVar }) => document.querySelector(root).style.removeProperty(themeVar)
-/** color-mix(in srgb, top share, bottom): premultiplied interpolation of {r, g, b, a} colours. */
-function srgbMix(top, bottom, share) {
-  const a = top.a * share + bottom.a * (1 - share)
-  const channel = (k) => (a === 0 ? 0 : (top[k] * top.a * share + bottom[k] * bottom.a * (1 - share)) / a)
-  return { r: channel('r'), g: channel('g'), b: channel('b'), a }
-}
-const near = (x, y) => ['r', 'g', 'b', 'a'].every((k) => Math.abs(x[k] - y[k]) <= PTE.hover.tolerance)
 /**
- * Render `tab` in `theme` and read Alpha's tile at rest and with :hover forced; with `unset` the custom property
- * --fb-tb-theme is first removed from the board root.
+ * Render `tab` in `theme` and read Alpha's tile at rest and with :hover forced, with `published` (a hex) set on
+ * <html> as --fishball-theme the way fishball-page publishes it, or nothing published (`null`).
  */
-async function tileHoverReads(tab, theme, unset) {
+async function tileHoverReads(tab, theme, published) {
   const tile = 'button.' + PTE.cls.tile + '[' + V3.hook.project + '="' + alpha.id + '"]'
-  const arg = { tile, root: '[' + HOOK.root + ']', props: PTE.hover.unchanged, themeVar: PTE.hover.themeVar }
+  const arg = { tile, props: PTE.hover.unchanged, themeVar: PTE.hover.themeVar }
   return inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
-    if (unset) await page.evaluate(UNSET_THEME, arg)
+    await publishTheme(page, published)
     const rest = await page.evaluate(READ_TILE, arg)
     await page.forcePseudo(tile, [PTE.hover.state])
     return { rest, hover: await page.evaluate(READ_TILE, arg) }
@@ -263,18 +258,20 @@ export function registerProjectTileEntry() {
 
   // ================================================================ R12: the tile's own hover face
   // PTE-EP-06 (rewritten, owner decision 2026-12-21): was a stylesheet string match of color-mix(var(--fb-tb-accent) 30%,
-  // ...); the face now follows the main theme colour and is measured as computed colours in Chromium.
-  tr('PTE-EP-06', 'tile hover face', 'R12 EP (main theme colour set on the root | --fb-tb-theme removed from the root) x (light | dark DSH theme), measured in Chromium with :hover forced on Alpha\'s tile: the hovered background-color is color-mix(in srgb, <theme> 30%, <the tile\'s resting background-color>) where <theme> is the Default Project\'s drawn colour seed (' + PTE.hover.defaultColor.seed + ') or, unset, ' + PTE.hover.fallback + ', and differs from the rest colour; background-image is none at rest and on hover; hover adds no element, changes no ::before/::after content, border, outline, box-shadow or radius; no tile carries a hover handler', async (c) => {
+  // ...); the face now follows the main theme colour and is measured as computed colours in Chromium. Main-session
+  // appearance: the theme is the page's published --fishball-theme on <html>, no longer the Default Project's drawing
+  // colour set on the board root (the frame keeps a violet Default drawing as a distractor).
+  tr('PTE-EP-06', 'tile hover face', 'R12 EP (the page publishes --fishball-theme ' + PTE.hover.published + ' on <html> | nothing published) x (light | dark DSH theme), with the Default Project drawn ' + PTE.hover.defaultColor.key + ', measured in Chromium with :hover forced on Alpha\'s tile: the tile inherits --fb-tb-theme = the published colour (empty when unpublished); the hovered background-color is color-mix(in srgb, <theme> 30%, <the tile\'s resting background-color>) where <theme> is the published colour or, unpublished, ' + PTE.hover.fallback + ' (never the Default drawing ' + PTE.hover.defaultColor.seed + '), and differs from the rest colour; background-image is none at rest and on hover; hover adds no element, changes no ::before/::after content, border, outline, box-shadow or radius; no tile carries a hover handler', async (c) => {
     const rests = []
     for (const theme of [THEME.light, THEME.dark]) {
       const { tab } = await home(c, { frame: themedFrame() })
       for (const tile of tilesOf(tab)) {
         assert.deepEqual(PTE.hover.handlers.filter((name) => tile.props?.[name] !== undefined), [], String(tile.props[V3.hook.project]) + ': no hover handler')
       }
-      const reads = { set: await tileHoverReads(tab, theme, false), unset: await tileHoverReads(tab, theme, true) }
-      assert.equal(reads.set.rest.theme.toLowerCase(), PTE.hover.defaultColor.seed, theme.id + ': the root carries the main theme colour')
-      assert.equal(reads.unset.rest.theme, '', theme.id + ': --fb-tb-theme is unset once removed from the root')
-      for (const [partition, colour] of [['set', PTE.hover.defaultColor.seed], ['unset', PTE.hover.fallback]]) {
+      const reads = { published: await tileHoverReads(tab, theme, PTE.hover.published), unpublished: await tileHoverReads(tab, theme, null) }
+      assert.equal(reads.published.rest.theme.toLowerCase(), PTE.hover.published, theme.id + ': the tile inherits the published theme as --fb-tb-theme')
+      assert.equal(reads.unpublished.rest.theme, '', theme.id + ': --fb-tb-theme is unset while nothing is published (not the Default drawing colour)')
+      for (const [partition, colour] of [['published', PTE.hover.published], ['unpublished', PTE.hover.fallback]]) {
         const { rest, hover } = reads[partition]
         const label = theme.id + ' theme ' + partition
         const restColour = parseColour(rest.background)
@@ -287,7 +284,7 @@ export function registerProjectTileEntry() {
         assert.deepEqual([hover.before, hover.after], [rest.before, rest.after], label + ': no ::before/::after content change')
         assert.deepEqual(PTE.hover.unchanged.filter((p) => hover.paint[p] !== rest.paint[p]), [], label + ': hover changes only background-color: ' + show([rest.paint, hover.paint]))
       }
-      rests.push(reads.set.rest.background)
+      rests.push(reads.published.rest.background)
     }
     assert.notEqual(rests[0], rests[1], 'the dark DSH theme paints a different resting tile than light: ' + show(rests))
   })

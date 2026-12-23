@@ -61,14 +61,15 @@ export class CarrierArea extends StreamArea {
       for (const m of f.atOpen) assert.deepEqual(Object.keys(m ?? {}).sort(), [...TOPIC.wireKeys], 'not {topic, frame}: ' + show(m))
       assert.deepEqual(f.atOpen.map((m) => m.topic).sort(), [...TOPICS.open], 'not one message per topic')
     })
-    this.test('CONN-SYS-EP-05', 'built-in frames', 'asks frame is {managerSessionId: the manager, cards: [...]}; strip frame carries on and brandStyle', async () => {
+    this.test('CONN-SYS-EP-05', 'built-in frames', 'asks frame is {managerSessionId: the manager, cards: [...]}; strip frame carries on and mainIcon, no brandStyle', async () => {
       const f = await this.read('atOpen', 'manager')
       const asks = frameOf(f.atOpen, TOPIC.asks)
       const strip = frameOf(f.atOpen, TOPIC.strip)
       assert.equal(asks?.managerSessionId, f.manager)
       assert.ok(Array.isArray(asks?.cards), show(asks))
       assert.equal(typeof strip?.on, 'boolean', show(strip))
-      assert.ok(Object.hasOwn(strip ?? {}, 'brandStyle'), 'no brandStyle in the strip frame')
+      assert.ok(Object.hasOwn(strip ?? {}, 'mainIcon'), 'no mainIcon in the strip frame')
+      assert.equal(Object.hasOwn(strip, 'brandStyle'), false, 'the retired brandStyle in the strip frame')
     })
     this.test('CONN-SYS-EP-06', 'frame(url)', "a provider is asked frame(url) with the carrier's request URL: its path and the lang and tz it was opened with", async () => {
       const f = await this.read('urls')

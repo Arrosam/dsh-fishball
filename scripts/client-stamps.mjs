@@ -63,6 +63,12 @@ const CLIENT_COPIES = Object.freeze([
   kitCopy('amenities/consultant', 'fishball-consultant'),
 ])
 
+// Who reads the main session's look: the sidebar brand, the page and the settings card, the connector's sidebar entry
+// in a connected DSH (docs/design/connected-look), and core, which sends the look there and imports nothing of fishball-ui.
+const LOOK_CLIENTS = Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js',
+  'dsh-fishball/packages/core/client.settings.js', 'dsh-connector/packages/dsh-connector/ui/src/client/client.shell.js',
+  'dsh-fishball/packages/core/src/main-icon/appearance.js'])
+
 /**
  * Shared regions of classic browser modules, which can import no package module: the text between
  * `// #region <name>` and `// #endregion <name>` in `from` (a plain module that exports the same
@@ -71,6 +77,12 @@ const CLIENT_COPIES = Object.freeze([
 const REGION_COPIES = Object.freeze([
   // A self-drawn icon's whitelist, normalised value and palette tile (task t_c2c8b057).
   Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/drawn-icon.js', region: 'drawn-icon',
+    to: LOOK_CLIENTS }),
+  // The main session's chosen icon and theme colour (docs/design/main-session-appearance); it reads the region above.
+  Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'main-appearance',
+    to: LOOK_CLIENTS }),
+  // How the page and the brand wait for the settings behind that look; core's settings card has its own form.
+  Object.freeze({ from: 'dsh-fishball/packages/core/ui/src/main-appearance.js', region: 'appearance-settings',
     to: Object.freeze(['dsh-fishball/packages/core/ui/client.brand.js', 'dsh-fishball/packages/core/ui/fishball-page/client.js']) }),
 ])
 const REGION = Object.freeze({ start: (name) => '// #region ' + name, end: (name) => '// #endregion ' + name })
@@ -85,17 +97,22 @@ function regionOf(text, name, file) {
 }
 
 function pendingRegions(root) {
-  return REGION_COPIES.flatMap(({ from, region, to }) => to.flatMap((target) => {
-    const source = path.join(ROOT, from)
-    const client = path.join(ROOT, target)
-    if (![source, client].some((file) => file.startsWith(root + path.sep)) || !fs.existsSync(source) || !fs.existsSync(client)) return []
-    const shared = regionOf(fs.readFileSync(source, 'utf8'), region, from)
-    const text = fs.readFileSync(client, 'utf8')
-    const own = regionOf(text, region, target)
-    const copied = shared.lines.slice(shared.start, shared.end + 1).map((line) => (line === '' ? line : own.indent + line.slice(shared.indent.length)))
-    const next = [...own.lines.slice(0, own.start), ...copied, ...own.lines.slice(own.end + 1)].join(STAMP.eol)
-    return next === text ? [] : [{ client, next }]
-  }))
+  // A target may carry several regions: each one is applied to the text the previous ones produced, so one run
+  // writes them all.
+  const texts = new Map()
+  for (const { from, region, to } of REGION_COPIES) {
+    for (const target of to) {
+      const source = path.join(ROOT, from)
+      const client = path.join(ROOT, target)
+      if (![source, client].some((file) => file.startsWith(root + path.sep)) || !fs.existsSync(source) || !fs.existsSync(client)) continue
+      const shared = regionOf(fs.readFileSync(source, 'utf8'), region, from)
+      const text = texts.get(client) ?? fs.readFileSync(client, 'utf8')
+      const own = regionOf(text, region, target)
+      const copied = shared.lines.slice(shared.start, shared.end + 1).map((line) => (line === '' ? line : own.indent + line.slice(shared.indent.length)))
+      texts.set(client, [...own.lines.slice(0, own.start), ...copied, ...own.lines.slice(own.end + 1)].join(STAMP.eol))
+    }
+  }
+  return [...texts].filter(([client, next]) => next !== fs.readFileSync(client, 'utf8')).map(([client, next]) => ({ client, next }))
 }
 
 function pendingCopies(root) {

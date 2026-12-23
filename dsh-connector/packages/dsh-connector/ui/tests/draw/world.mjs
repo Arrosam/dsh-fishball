@@ -420,9 +420,10 @@ function eventSourceClass(world, page, timers, beforeFrame) {
  * @param options.connector - DESIGN.md §28: load dsh-agent-connector's browser entry too (default
  *   true; the marks part is its chunk). false is a page without the connector's client entry.
  * @param options.failConnectorChunks - connector chunk files whose load rejects (a failed fetch).
+ * @param options.onStale - called when an unmounted component sets state.
  * The page records every window.open call's arguments in `opened`.
  */
-export async function openPage(t, world, { host = PAGE_HOST.loopback, failServices = false, withoutConfigForms = false, embed = true, connector = true, failConnectorChunks = [], lang = TEXT.langs[0], holdChunks = [], interceptFetch, hidden = false, timers, onCommit, prepareBrowser, beforeFrame, prepare = () => {}, adaptReact } = {}) {
+export async function openPage(t, world, { host = PAGE_HOST.loopback, failServices = false, withoutConfigForms = false, embed = true, connector = true, failConnectorChunks = [], lang = TEXT.langs[0], holdChunks = [], interceptFetch, hidden = false, timers, onCommit, prepareBrowser, beforeFrame, prepare = () => {}, adaptReact, onStale = () => {} } = {}) {
   const baseURI = PAGE_HOST.scheme + host + ':' + PAGE_HOST.port + ROUTE.absolutePrefix
   const page = { baseURI, requests: [], chunks: [], streams: [], navigations: [], dictionaries: [], errors: [], opened: [] }
   const pageFetch = async (input, init = {}) => {
@@ -451,7 +452,7 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
   prepareBrowser?.(sandbox, frames)
 
   prepare(sandbox)
-  const shim = createReactShim({ stale() {}, commit: onCommit })
+  const shim = createReactShim({ stale: onStale, commit: onCommit })
   const React = adaptReact ? adaptReact(shim.React) : shim.React
   const platform = { [DSH.react]: React, [DSH.reactDom]: { createPortal: (node) => node }, [DSH.primitives]: primitivesFor(React) }
   // DSH's graph lists the connector's entry before embed-UI's (embed-UI names it in dsh.client.external).
@@ -514,7 +515,7 @@ export async function openPage(t, world, { host = PAGE_HOST.loopback, failServic
     for (const key of shim.roots()) shim.unmountRoot(key)
     for (const stream of page.streams) stream.close()
     sandbox.clearTimers()
-    for (const p of plugins.reverse()) await p.fiber.dispose?.().catch?.(() => {})
+    for (const p of plugins.reverse()) await p.fiber.dispose?.()?.catch?.(() => {})
   })
   const settleAll = async () => { await settle(); while (chunkLoads.size > 0) { await Promise.allSettled([...chunkLoads]); await settle() } }
   await settleAll()

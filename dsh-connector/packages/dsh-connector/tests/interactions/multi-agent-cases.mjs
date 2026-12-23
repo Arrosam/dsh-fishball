@@ -59,7 +59,7 @@ async function uiState(w) {
 }
 const view = (rows) => rows.map(({ key, name, id }) => ({ key, name, id }))
 
-/** The UI backend's event stream as the owner's page opens it; `latest()` is its newest frame. Also read by ../sidebar. */
+/** The UI backend's event stream as the owner's page opens it; `latest()` is its newest frame. Also read by ../sidebar and ../wire. */
 export async function stream(t, w) {
   const abort = new AbortController()
   const res = await fetch(w.origin + M.events, { headers: { cookie: w.dsh.cookie, origin: w.origin, ...HTTP.sameOrigin }, signal: abort.signal })
@@ -82,6 +82,8 @@ export async function stream(t, w) {
   t.after(async () => { abort.abort(); await pump })
   return {
     latest: () => frames.at(-1),
+    /** Every frame received so far, oldest first. */
+    all: () => [...frames],
     /** Waits for a frame whose snapshot satisfies `pred`. */
     async seen(pred, what) {
       assert.ok(await eventually(() => frames.some(pred)), 'no stream frame shows ' + what)

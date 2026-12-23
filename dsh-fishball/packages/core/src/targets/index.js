@@ -38,6 +38,7 @@ import { checkTarget, emitIsolated, subscribe } from '../link/index.js'
 import { BEGIN_VIA } from '../link/connect.js'
 import { clearStaleParentCredentials, credentialNames, forgetCredentials } from '../link/credentials.js'
 import { stripLine } from '../status/line.js'
+import { identityArguments } from '../main-icon/index.js'
 import { OFFER, TARGET_LOG } from './constants.js'
 import { allocateSuffix, resolvedName } from './names.js'
 import { createTargetRuntime } from './runtime.js'
@@ -85,9 +86,9 @@ function instanceOf(ctx) {
  * @param {object} deps.identityRecords the identity records KvTable
  * @param {object} deps.events the interception service (events/index.js): `intake`, `retire`, `sweepSoon`
  * @param {Promise<void>} deps.recovered settles once the ledger's recovery ran
- * @param {object} deps.settings `{clientId, clientMetadataUrl, name, quickAccessUrl?}` live reads of core's settings
- * @param {{offered(): object | null}} [deps.mainIcon] main's self-drawn icon as embed-UI's `identity.set` takes it
- *   (main-icon/index.js); offered to every target, the parent included. Without it no such offer is made.
+ * @param {object} deps.settings `{clientId, clientMetadataUrl, name, quickAccessUrl?, look?}` live reads of core's settings
+ * @param {{offered(): object | null, value(): object | null, heard(): boolean}} [deps.mainIcon] main's self-drawn icon (main-icon/index.js),
+ *   offered with main's look to every target, the parent included. Without it no such offer is made.
  * @param {object} deps.bridgeOptions the façade options every target shares
  * @param {{watching(): boolean, onWatch(fn: (watching: boolean) => void): () => void}} [deps.watch] whether a
  *   Fishball page watches (core's page stream): each target's running sessions poll only then
@@ -165,12 +166,13 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
   /**
    * The volatile offers of one target (offer.js): the quick access URL to every target, the parent
    * included, whose sidebar Fishball entry frames it (docs/design/single-sidebar-url), and main's
-   * self-drawn icon to every target (amenities/taskboard/docs/project-icon.md). An offer whose
+   * identity to every target: its self-drawn icon (amenities/taskboard/docs/project-icon.md) and, where the
+   * connector takes one, its look (main-icon/look.js, docs/design/connected-look). An offer whose
    * reader is not given is not made.
    */
   const offersOf = () => Object.freeze({
-    ...(settings.quickAccessUrl && { [OFFER.kind.quickAccess]: { tool: MCP.tools.setAccessUrl, argument: OFFER.argument.quickAccess, value: () => settings.quickAccessUrl()?.trim() || null } }),
-    ...(mainIcon && { [OFFER.kind.mainIcon]: { tool: FACADE.identityTool, argument: OFFER.argument.mainIcon, value: mainIcon.offered } }),
+    ...(settings.quickAccessUrl && { [OFFER.kind.quickAccess]: { tool: MCP.tools.setAccessUrl, args: () => ({ [OFFER.urlArgument]: settings.quickAccessUrl()?.trim() || null }) } }),
+    ...(mainIcon && { [OFFER.kind.mainIcon]: { tool: FACADE.identityTool, args: (listed) => identityArguments(listed, mainIcon, settings.look?.()) } }),
   })
 
   function startRuntime(record) {
@@ -480,17 +482,18 @@ export function createTargets(ctx, { tables, identityRecords, events, recovered,
 
   /**
    * Core's settings changed (main/index.js): `link` (the client metadata URL or `identity.id`)
-   * reconnects every link, `name` asks every pairing to send it, `quickAccess` offers
-   * the new value to every target; the instance's setting is followed
+   * reconnects every link, `name` asks every pairing to send it, `quickAccess` and `look` (main's saved
+   * appearance) offer the new value to every target; the instance's setting is followed
    * by `syncParent` (a new parent epoch, or the parent's appearance or removal).
    */
-  function settingsChanged({ link, name, quickAccess }) {
+  function settingsChanged({ link, name, quickAccess, look }) {
     void syncParent()
     for (const runtime of runtimes.values()) {
       if (link) runtime.reconnect()
       if (name) void runtime.pairing.nameChanged()
     }
     if (quickAccess) offerChanged(OFFER.kind.quickAccess)
+    if (look) offerChanged(OFFER.kind.mainIcon)
     refresh()
   }
 

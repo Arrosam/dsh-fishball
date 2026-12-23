@@ -13,16 +13,17 @@ window.__ModuleLoader__.load({
       const accentVar = cssVar(BOARD.cssVar.accent)
       const accentTextVar = cssVar(BOARD.cssVar.accentText)
       const toneVar = cssVar(BOARD.cssVar.tone)
-      // Main's theme colour: the root sets it from the board; Fishball magenta stands in wherever it is unset.
+      // Main's theme colour: the root takes the one fishball-page publishes on <html> (the owner's choice in core's
+      // settings, docs/project-icon.md "Main theme colour"); Fishball magenta stands in wherever none is published.
       const themeVar = cssVar(BOARD.cssVar.theme, BOARD.accent.fishball)
       /**
-       * The hover rule (docs/project-icon.md): a hovered button draws no new element, border, outline, ring or shadow;
-       * Main's theme colour at 30% is layered onto its own background as an image, so the tint keeps the button's own
-       * background colour, radius and border and therefore its exact shape. A Project tile mixes it into its background
-       * colour instead (its hover rule below), since a tile has no seat colour of its own to keep.
+       * The hover rule (docs/project-icon.md): a hovered button draws no new element, border, outline, ring, shadow or
+       * image layer; Main's theme colour at 30% is mixed into its own background colour, so it keeps its radius and
+       * border and therefore its exact shape. One rule for the Project tile and the Project page avatar.
        */
-      const themeTint = mix(themeVar, BOARD.mix.themeHover)
-      const hoverTint = `background-image:linear-gradient(${themeTint},${themeTint})`
+      const themeHoverOn = (background) => mix(themeVar, BOARD.mix.themeHover, background)
+      /** The Project page avatar's own background: its accent tint (a coloured seat paints its seat surface instead). */
+      const avatarFace = mix(accentVar, BOARD.mix.headingIcon)
       const SEAT = BOARD.projectIcons.seatPx
       const DRAWN = BOARD.drawnIcon
       /**
@@ -107,8 +108,7 @@ window.__ModuleLoader__.load({
       ]
       const focusRing = 'outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px'
       const css = [
-        `.${S.root}{${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
-        `[${BOARD.accent.brandAttribute}="${BOARD.accent.deepseek}"] .${S.root}{${BOARD.cssVar.accent}:${cssVar(BOARD.accent.business)}}`,
+        `.${S.root}{${BOARD.cssVar.theme}:${cssVar(BOARD.cssVar.pageTheme)};${BOARD.cssVar.accent}:${BOARD.accent.fishball};${BOARD.cssVar.accentText}:${mix(accentVar, BOARD.mix.accentText, 'var(--dsw-alias-label-primary)')};position:relative;display:flex;flex-direction:column;gap:12px;padding:${BOARD.panePx}px;height:100%;box-sizing:border-box;overflow:auto;overflow-x:hidden;overflow-anchor:none;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
         ...toneRules([HOOK.status, HOOK.count, HOOK.segment, HOOK.chip], Object.fromEntries([...statuses, BOARD.fired].map((status) => [status, TONE[status]]))),
         ...toneRules([HOOK.sessionState], SESSION_TONE),
         ...toneRules([HOOK.stepState], STEP_TONE),
@@ -347,7 +347,7 @@ window.__ModuleLoader__.load({
         `.${S.tile}{width:100%;height:100%;box-sizing:border-box;display:grid;align-content:start;gap:6px;padding:10px;text-align:start;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:${layer};color:inherit;font:inherit;cursor:pointer}`,
         // A tile's hover face (owner decision on t_c2c8b057): Main's theme colour at 30% mixed into the tile's own background
         // colour, no image layer or overlay element; the brand accent (--fb-tb-accent) stays out of it.
-        `.${S.tile}:hover{background:${mix(themeVar, BOARD.mix.themeHover, layer)}}`,
+        `.${S.tile}:hover{background:${themeHoverOn(layer)}}`,
         `.${S.tile}[${HOOK.completed}]{opacity:.6}`,
         `.${S.tileHead}{display:flex;align-items:center;gap:8px;min-width:0}`,
         `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
@@ -356,9 +356,11 @@ window.__ModuleLoader__.load({
         // PS1 Project header: icon avatar + live name + state chip + session/lifecycle actions, the icon picker, archived banner.
         `.${S.projectHeader}{display:grid;gap:8px;min-width:0}`,
         `.${S.projectStrip},.${S.projectMeta}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
-        `.${S.projectAvatar}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${SEAT.avatar}px;height:${SEAT.avatar}px;padding:0;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:50%;background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar};cursor:pointer}`,
-        // The avatar is the tile icon's change-icon twin: the same tint, which also keeps a coloured seat's surface under it.
-        `.${S.projectAvatar}:hover{${hoverTint}}`,
+        `.${S.projectAvatar}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${SEAT.avatar}px;height:${SEAT.avatar}px;padding:0;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:50%;background:${avatarFace};color:${accentTextVar};cursor:pointer}`,
+        // The avatar's hover face is the tile's mix over its own background: the accent tint, or a coloured seat's
+        // surface (the [iconColor] rule below sets that colour, so its hover names it and outranks it).
+        `.${S.projectAvatar}:hover{background-color:${themeHoverOn(avatarFace)}}`,
+        `.${S.projectAvatar}[${HOOK.iconColor}]:hover{background-color:${themeHoverOn(cssVar(BOARD.cssVar.seatSurface))}}`,
         ...paletteRules,
         `:is(.${S.folderIcon},.${S.projectAvatar})[${HOOK.iconColor}]{border-color:transparent;background-color:${cssVar(BOARD.cssVar.seatSurface)};color:${cssVar(BOARD.cssVar.seatInk)}}`,
         `.${S.folderIcon}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.folder)}}`,

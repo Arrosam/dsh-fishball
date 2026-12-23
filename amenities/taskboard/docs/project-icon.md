@@ -7,7 +7,10 @@ This file is the implementation contract shared by the taskboard, core, fishball
 - Monochrome outline + four-colour palette: `blue | amber | violet | mint`.
 - Replacing the icon without `color` keeps the existing colour; the first call without `color` stores no colour (no custom background).
 - Picking a built-in icon from the board clears the self-drawn icon and its colour.
-- Main's self-drawn icon takes priority over the Logo setting (Fishball fish / DeepSeek whale) without changing that setting; with none, the setting applies again.
+- Main's self-drawn icon is a candidate for the main session's appearance (core's Settings → General, `docs/design/main-session-appearance`):
+  it shows only while the owner's chosen icon is the drawing (or, before the owner has saved a choice, while one exists). A later
+  drawing only updates the candidate; it never changes a chosen icon or theme colour. (Superseded: the drawing taking priority over
+  the retired Logo setting.)
 
 ## Tool `set_project_icon({svg, color?})`
 - Mounted for main (pinned to `p_default`) and for each Project session (its trusted `identity.projectId`). Never for task sessions. No target-id argument.
@@ -66,8 +69,10 @@ With a colour: rounded tile in the surface colour, glyph in the ink colour at 2/
 seat's ordinary label colour. Colour marks identity only (never text, selected rows, bubbles, status or lights).
 
 ## Main theme colour
-`themeColor = seed of p_default.iconColor`, else Fishball magenta `#EC0A6E`. It is the hover tint below. The brand tag's hard shadow (and the
-fish eye) uses the main colour's seed when one is set; without one it keeps the Logo theme's own accent (Fishball magenta / DeepSeek blue).
+The theme colour is the owner's choice in core's settings (`appearance.color`: Magenta `#EC0A6E`, Coral, Amber, Leaf, Mint, Blue, Violet, Slate
+or a Custom hex), independent of the icon. Before the owner saves one it is the current look: the seed of main's drawing colour
+(`p_default.iconColor`) when there is one, else Fishball magenta (an owner of the retired DeepSeek logo keeps its blue `#4D6BFE` as a Custom colour). fishball-page publishes it on `<html>` as `--fishball-theme`; it is the
+hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow and the fish eye.
 
 ## Clearing (versioned)
 - Picking a built-in icon over a drawing (or `set_project_icon` with `svg: null`) clears the drawing and its colour and advances `iconRevision` by one (every drawing and every
@@ -80,21 +85,25 @@ fish eye) uses the main colour's seed when one is set; without one it keeps the 
   cleared by `null` (the removed icon's revision r stays admissible, below r stale), so a restart that republishes the same icon recovers.
 
 ## Hover rule (Projects cards and the same family of buttons)
-Hover draws no new element, pseudo-element, border, outline, ring or box-shadow. It layers the theme colour at 30% onto the button's own
-background: `background-image: linear-gradient(color-mix(in srgb, <themeColor> 30%, transparent), color-mix(in srgb, <themeColor> 30%, transparent))`
-(the button keeps its own background-color, radius and border, so the tint follows its exact shape).
+Hover draws no new element, pseudo-element, border, outline, ring, box-shadow or background-image. It mixes the theme colour at 30% into
+the button's own background colour: `color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its own background>)` (the button keeps its
+radius and border, so the tint follows its exact shape). The Project page avatar's own background is its accent tint, or a coloured
+seat's surface (`--fb-tb-seat-surface`).
 
 A Home Project tile is one whole-card button (docs/design/taskboard-project-entry: no in-card change-icon control; the icon is
 changed only from the Project page avatar). Its hover face (owner decision, 2026-12-21) mixes the theme colour into its own
-background colour instead: `background: color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <tile background>)`, with no
+background colour: `background: color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <tile background>)`, with no
 background-image, overlay or other change; the brand accent (`--fb-tb-accent`) is not used for it.
 
 ## Main identity to core and the connector
 - taskboard → core: `fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` whenever p_default's three fields change and on
   attach (the board persists them, so a restart republishes). Optional member: an older core without it is skipped.
-- core keeps the latest value in memory, adds it to the page stream `strip` frame as `mainIcon` (null when none) and offers it to every
+- core keeps the latest value in memory, adds it to the page stream `strip` frame as `mainIcon` (null when none; `mainIconBoard` says whether a board has `spoken`, is `awaited` or is `absent`, and only the first makes null "no drawing") and offers it to every
   connected target through embed-UI's contributed tool `embed-ui.identity.set` (args `{icon: {drawnIcon, iconColor, revision} | null}`), sent on
-  connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model.
+  connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model. A connector whose
+  schema also takes `appearance` gets main's resolved look with it, and then the drawing only while it is the icon the owner chose, with
+  `iconColor` null (fishball-core contracts/README.md "Main identity"); clears keep their revision.
 - connector (embed-UI tool, state): stored per calling principal key in memory; a call whose `revision` is lower than the stored one is refused
-  `stale` and changes nothing; disconnect keeps it; clears per "Clearing" below. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`.
-  `FishballIcon` / `FrameChrome` draw the principal's icon when present (whitelisted SVG nodes), else the fish.
+  `stale` and changes nothing; disconnect keeps it; clears per "Clearing" below. The UI snapshot carries `icons: {[principalKey]: {drawnIcon, iconColor, revision}}`
+  and `appearances: {[principalKey]: {icon, color}}`. `FishballIcon` / `FrameChrome` draw the principal's look, else its icon
+  (whitelisted SVG nodes), else the fish.
