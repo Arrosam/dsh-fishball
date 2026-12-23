@@ -378,6 +378,55 @@ test('SW-N9 once one of them is read, nothing is told again', async (t) => {
   assert.deepEqual(notices(await restarted(t, w, disk)), [])
 })
 
+/**
+ * A turn that fails before its first step leaves its message in the Session's inbox although core settled it as dismissed:
+ * core removes that copy once the board calls it obsolete. So of `list()`'s tellings only the latest ever holds.
+ */
+async function onlyLatestHolds(w, list) {
+  const standing = () => list().map((r) => [w.io.view().isCurrent(r), w.io.view().isObsolete(r)])
+  const latestOf = (count) => Array.from({ length: count }, (_, i) => (i === count - 1 ? [true, false] : [false, true]))
+  assert.deepEqual(standing(), latestOf(1), 'precondition: told once')
+  for (let count = 2; count <= TOLD; count += 1) {
+    const old = list().at(-1)
+    await lose(w, old)
+    assert.deepEqual(standing(), latestOf(count), 'told again: ' + count)
+    await lose(w, old)
+    assert.deepEqual(standing(), latestOf(count), 'the same outcome settled twice tells once')
+  }
+  await lose(w, list().at(-1))
+  assert.deepEqual(standing(), latestOf(TOLD), 'no further telling: the last one still holds')
+}
+for (const [label, whose, tasks, options] of [
+  ['the card\'s session', 1, [], { led: true }],
+  ['the card\'s Project', 1, [], {}],
+  ['a waiting task\'s session', 2, [waiter(2, at(1), { led: true })], { led: true }],
+]) {
+  test('SW-N14 of the tellings of a notice to ' + label + ' only the latest holds, the last one also after the limit', async (t) => {
+    const { w } = await upgraded(t, one(options, tasks))
+    await onlyLatestHolds(w, () => notices(w, at(whose)))
+  })
+}
+
+for (const [label, whose, tasks] of [['the card', 1, []], ['a waiting task', 2, [waiter(2, at(1))]]]) {
+  test('SW-N15 an unsent notice stored for the Project ' + label + ' has left by now is sent to its present Project, once, and leaves the store', async (t) => {
+    const disk = storedBoard(t, boardOf(one({ led: whose !== 1 }, tasks)))
+    const away = async () => { throw Object.assign(new Error('fbtest queue away'), { code: 'wake-unavailable' }) }
+    const first = await start(t, disk, { member: (core) => ({ ...core, boardQueue: { ...core.boardQueue, enqueueForProject: away } }) })
+    first.stopRow()
+    await first.settle(2)
+    const unsent = (doc) => Object.values(doc.facts).filter((fact) => fact.noticeId.startsWith(NOTICE + at(whose)))
+    assert.deepEqual(unsent(disk.read()).map((fact) => fact.projectId), [P.own], 'precondition: stored for Own, unsent')
+    // The board stopped after the move was written and before anything followed from it.
+    const doc = disk.read()
+    disk.write({ ...doc, tasks: doc.tasks.map((x) => (x.id === at(whose) ? { ...x, project_id: P.child } : x)) })
+    const w = await start(t, disk)
+    assert.deepEqual(notices(w, at(whose)).map(laneOf), [LANE.project(P.child)])
+    assert.deepEqual(unsent(w.doc()), [], 'nothing of it is left in the store')
+    assert.deepEqual((await readers(w, at(whose), false)).map(([who]) => who), [P.child])
+    assert.deepEqual(notices(await restarted(t, w, disk), at(whose)), [])
+  })
+}
+
 for (const refusedClose of [true, false]) {
   test('SW-N10 a notice lost to a close of the card is ' + (refusedClose ? 'told again once that close was refused, not before' : 'not told again when the card closed'), async (t) => {
     const { w } = await upgraded(t, one({ led: true }))
@@ -548,6 +597,10 @@ for (const led of [true, false]) {
   test('SW-C8 the owner\'s words on reopening a retired card that ' + who + ' did not read are told again three times at most', async (t) => {
     const { w, words } = await reopened(t)
     await loseAll(w, words)
+  })
+  test('SW-C11 of the tellings of those words to ' + who + ' only the latest holds, the last one also after the limit', async (t) => {
+    const { w, words } = await reopened(t)
+    await onlyLatestHolds(w, words)
   })
   test('SW-C9 the owner\'s words lost once are read by ' + who + ' once', async (t) => {
     const { w, words } = await reopened(t)
