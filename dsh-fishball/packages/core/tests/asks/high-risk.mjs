@@ -287,7 +287,7 @@ export function registerHighRiskCases() {
 
   // ============================================================== DT: setting × decision × risk
   for (const tool of HR.tools) {
-    // [label, the answer, whether a given userApproval is checked]. The SPEC does not say what one beside a grant does, so no row has it.
+    // [label, the answer, whether a given userApproval is checked]. One beside a grant is ignored: ./approval-gate.test.mjs.
     const cases = [
       ['allow low', { decision: D.allow, risk: D.low }, true],
       ['reject high', { decision: D.reject, risk: D.high }, false],

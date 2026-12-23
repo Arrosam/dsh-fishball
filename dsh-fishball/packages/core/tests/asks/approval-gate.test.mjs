@@ -95,6 +95,18 @@ for (const [judged, assessment] of Object.entries(JUDGED)) for (const on of [tru
     else await refused(g, OFFER, argsOf(OFFER, D.grant), CARD.grantNeedsLow, judged)
   })
 }
+row('GATE-DT', 'grant beside a userApproval', 'B9: a userApproval beside a grant, well-formed or not, at the top level or inside `answer`, is ignored: no card is asked or spent and it is not forwarded; low → sent as without it, high → ' + CARD.grantNeedsLow, async () => {
+  for (const on of [true, false]) for (const ref of [{ ...PROOF }, 'x', null]) for (const place of ['top', 'nested']) {
+    const plain = argsOf(OFFER, D.grant)
+    const args = place === 'top' ? { ...plain, userApproval: ref } : { ...plain, answer: { ...plain.answer, userApproval: ref } }
+    const note = json([on, ref, place])
+    const low = gateOf({ on, inspect: found(ASSESSED.low) })
+    await sentAs(low, OFFER, args, argsOf(OFFER, D.grant, RISK.low), note)
+    const high = gateOf({ on })
+    await refused(high, OFFER, args, CARD.grantNeedsLow, note)
+    assert.deepEqual([low.uses, high.uses], [[], []], note)
+  }
+})
 for (const tool of [OFFER, PROMPT]) row('GATE-DT', tool + ', reject', 'B10: a reject → sent once without a risk, whatever risk was named, on or off, also for a request assessed low', async () => {
   for (const on of [true, false]) for (const assessment of Object.values(JUDGED)) for (const risk of [undefined, RISK.low, RISK.high]) {
     await sentAs(gateOf({ on, inspect: found(assessment) }), tool, argsOf(tool, D.reject, risk), argsOf(tool, D.reject), json([on, assessment.risk, risk ?? null]))
