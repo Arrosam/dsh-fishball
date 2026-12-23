@@ -37,16 +37,18 @@ function assertNoLook(p, why) {
   assert.deepEqual(nodesOf(row).filter((n) => ['svg', 'path', 'img'].includes(n.tag)).map((n) => n.tag), [], why + ': a drawing in the icon seat')
 }
 
-/** The main row's button, its icon seat (its first element) and its name, as laid out; the seat's own drawing counted. */
+/** The icon face of a sessions-list row: the row starts with the tree's state lane and triangle column (2026-12-21), so its first element is not the icon. */
+const FACE = 'fishball-tree-face'
+/** The main row's button, its icon seat (what its face holds: the tile, or the empty seat) and its name, as laid out; the seat's own drawing counted. */
 const ROW_BOXES = String(function rowBoxes(arg) {
   const row = document.querySelector('[' + arg.kind + '="' + arg.main + '"]')
-  const seat = row.firstElementChild
+  const seat = row.querySelector('.' + arg.face).firstElementChild
   const from = row.getBoundingClientRect()
   const box = (el) => { const r = el.getBoundingClientRect(); return [r.left - from.left, r.top - from.top, r.width, r.height] }
-  const name = [...row.children].find((el) => el !== seat && el.textContent.trim() !== '')
+  const name = [...row.children].find((el) => !el.contains(seat) && el.textContent.trim() !== '')
   return { row: [from.width, from.height], seat: box(seat), name: name ? box(name) : null, svgs: seat.querySelectorAll('svg').length }
 })
-const rowBoxes = (p) => measure(documentOf({ tree: [sized(p.mainRow())], sheets: p.page.styles() }), ROW_BOXES, { kind: FOOTER_LOGO.kindHook, main: FOOTER_LOGO.kind })
+const rowBoxes = (p) => measure(documentOf({ tree: [sized(p.mainRow())], sheets: p.page.styles() }), ROW_BOXES, { kind: FOOTER_LOGO.kindHook, main: FOOTER_LOGO.kind, face: FACE })
 
 export function registerUnansweredCases() {
   // ================================================================ (a) not answered: nothing is shown

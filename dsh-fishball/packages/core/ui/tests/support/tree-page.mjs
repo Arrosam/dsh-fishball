@@ -13,6 +13,8 @@
  * - `ctx.get('fishballPageStream')` / `ctx.fishballPageStream`: fishball-ui's page stream; its
  *   'fishball-taskboard' member gets the frames a case delivers (and the last one on joining);
  * - `ctx.provide`: records the page's services (fishballPageView);
+ * - `ctx.configForms`: LITE's, with core's settings form ('fishball-core') holding the main session's `appearance` a
+ *   case saves (none saved at the start: Fishball's magenta);
  * - the locale: LITE's `bind(ns)(key)` over `dicts`; the 'workspace' table holds DSH's own compact waiting
  *   words read from the current DSH's dsh-client-ui-workspace bundle (./lite-env.mjs nativeDictionary);
  * - DSH's slots are mounted into the frame's seats with DSH's owner props (`sidebar.footer.action` {wide});
@@ -59,6 +61,7 @@ export const TREE = Object.freeze({
   main: 'session-fishball-case',
   idPrefix: 'p_tree_', sessionPrefix: 'session-fishball-project-tree-',
   service: Object.freeze({ stream: 'fishballPageStream', topic: 'fishball-taskboard', view: 'fishballPageView', status: 'uiSession.sessionStatus' }),
+  core: Object.freeze({ namespace: 'fishball-core', field: 'appearance' }),
   slots: Object.freeze({ workspaces: 'sidebar.workspaces', footer: 'sidebar.footer.action', launcher: 'settings.launcher', chatNode: 'conversation.chat.node' }),
   frame: Object.freeze({ sidebar: '[data-slot=sidebar]', collapsed: 'data-sidebar-collapsed', drawer: 'data-sidebar-drawer' }),
   primitives: '@deepseek-ai/dsh-client-ui-primitives',
@@ -191,6 +194,9 @@ function prepareTree(args, spec, createReact) {
   }
   ctx[spec.service.stream] = stream
   ctx.get = (name) => (name === spec.service.stream ? stream : name === spec.service.status ? sessionStatus : ctx[name])
+  const coreForm = store({ status: 'ready', writable: true, value: {}, base: {}, revision: 1 })
+  const nativeForms = ctx.configForms
+  ctx.configForms = { get: (ns) => (ns === spec.core.namespace ? coreForm : nativeForms.get(ns)) }
   ctx.provide = (name, service) => { world.provided.set(name, service); return () => { if (world.provided.get(name) === service) world.provided.delete(name) } }
 
   // --- DSH's seats (owner props as DSH passes them; a collapse / drawer change remounts) ---------------
@@ -312,6 +318,8 @@ function prepareTree(args, spec, createReact) {
       statusStore.set(new Map(Object.entries(world.statuses).map(([id, p]) => [id, statusOf(id, p)])))
       return true
     },
+    /** Save the main session's appearance ({icon, color}, or null for none) in core's settings form. */
+    setAppearance(value) { const was = coreForm.getSnapshot(); coreForm.set({ ...was, value: value === null ? {} : { [spec.core.field]: value }, revision: was.revision + 1 }); return true },
     current: () => current.getSnapshot().key,
     opens: () => [...world.opens],
     async openProject(target) { const view = world.provided.get(spec.service.view); return view ? await view.openProjectSession(target) : 'no view' },
@@ -319,7 +327,7 @@ function prepareTree(args, spec, createReact) {
       const root = section()
       const ul = tree()
       return {
-        view: attr(root, H.list), theme: root ? root.style.getPropertyValue(H.themeVar).trim() : null,
+        view: attr(root, H.list), theme: root ? getComputedStyle(root).getPropertyValue(H.themeVar).trim() : null, ownTheme: root ? root.style.getPropertyValue(H.themeVar).trim() : null,
         step: attr(ul, H.step), treeClass: ul ? ul.classList.contains(H.treeList) : null,
         rows: allRows().filter(shown).map(info), errors: [...lite.log.errors],
       }
@@ -453,6 +461,8 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     async running(map) { await call('setRunning', map); await handle.tick() },
     /** {sessionId: STATUS.* | null (no entry)}. */
     async status(map) { await call('setStatus', map); await handle.tick() },
+    /** The owner saves the main session's appearance, or null for nothing saved. */
+    async appearance(value) { await call('setAppearance', value); await handle.tick() },
     async click(key, part = 'name') { const done = await call('click', key, part); if (done !== true) throw new Error(String(done)); await handle.tick() },
     async enter() { await call('enter'); await handle.tick() },
     async leave() { await call('leave'); await handle.tick() },

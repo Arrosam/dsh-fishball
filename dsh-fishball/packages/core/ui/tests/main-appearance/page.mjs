@@ -68,6 +68,8 @@ export const assertLook = (p, look, why) => { assertRoot(p, look, why); assertRo
 /** The built-in Project icons; each is the main appearance preset of the same name (one shared path, 2026-12-22). */
 const PROJECT_ICONS = Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask'])
 export const pathOf = (icon) => MAIN_APPEARANCE.glyphs[icon][0].attrs.d
+/** The Project rows of the sessions list: tree items since the sidebar Project tree (2026-12-21), found by their kind hook alone. */
+const projectRows = (p) => p.page.nodes().filter((n) => String(n.props[FOOTER_LOGO.kindHook]) === 'project')
 /** Waits for the main view, then opens TASK's conversation. */
 async function openTask(p) {
   assert.ok(await until(async () => { await p.page.settle(); return typeof p.view()?.openTask === 'function' && p.html.hasAttribute(MAIN_VIEW_HOOK) }, 1500, 10), 'main view not ready')
@@ -189,7 +191,7 @@ export function registerPageAppearanceCases() {
   for (const icon of PROJECT_ICONS) {
     caseTest('MA-PAGE-EP-05', icon, 'a Project with the built-in icon ' + icon + ': its row in the sessions list draws the preset ' + icon + '\'s path, and so does its conversation\'s avatar (Chromium)', async (c) => {
       const p = await appearancePage(c, { projects: [projectRecord({ icon, parent_project_id: null, project_path: PROJECT.name, projectSessionStatus: 'active', archived: false, running: false })] })
-      const rows = p.page.nodes().filter((n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.kindHook]) === 'project')
+      const rows = projectRows(p)
       assert.equal(rows.length, 1, 'Project rows: ' + rows.length)
       assert.deepEqual(nodesOf(rows[0]).filter((n) => n.tag === 'path').map((n) => n.props.d), [pathOf(icon)], 'the Project row')
       if (!hasChrome()) return
@@ -265,7 +267,7 @@ export function registerPageAppearanceCases() {
     const record = { id: PROJECT.id, name: PROJECT.name, parent_project_id: null, project_path: PROJECT.name, icon: 'folder', projectSessionId: PROJECT.session, projectSessionStatus: 'active', archived: false, running: false }
     const p = await appearancePage(c, { projects: [record] })
     const projectRow = () => {
-      const rows = p.page.nodes().filter((n) => n.tag === 'button' && String(n.props[FOOTER_LOGO.kindHook]) === 'project')
+      const rows = projectRows(p)
       assert.equal(rows.length, 1, 'Project rows: ' + rows.length)
       return JSON.stringify(nodesOf(rows[0]).map((n) => ({ tag: n.tag, props: Object.fromEntries(Object.entries(n.props).filter(([, v]) => typeof v !== 'function' && typeof v !== 'object')) })))
     }

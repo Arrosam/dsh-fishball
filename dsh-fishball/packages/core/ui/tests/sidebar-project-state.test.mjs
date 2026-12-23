@@ -9,7 +9,8 @@
  * Techniques:
  * - decision tables: a session's {running, pendingInteraction kind, completionUnread, completionFailed, list
  *   fallback} -> its signal; hidden descendants -> the folded row's spinner / count / colour; a branch's states ->
- *   the rail badge (warning > error > done > ongoing); p_default.iconColor -> the theme colour;
+ *   the rail badge (warning > error > done > ongoing); the saved main-session appearance x
+ *   p_default.iconColor -> the theme colour;
  * - EP: waiting kinds x en / zh; the lane x at every level; the running spinner's stroke and tone; the hover rule
  *   and the hovered colour (normal and current rows, two themes); visible text pieces;
  * - BVA: the viewport at 769 / 768 (DSH's rail) and 767 / 481 / 480 / 390 px (drawer; bottom bar from 480) closed
@@ -19,6 +20,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
+import { COLORS } from './main-appearance/constants.mjs'
 import { SEED } from './project-icon/constants.mjs'
 import { STATUS, TREE, ago, defaultProject, forest, node, pid, sameColour, sid, treePage, waitingWord } from './support/tree-page.mjs'
 
@@ -202,20 +204,23 @@ caseTest('RAIL-DT-01', 'badges', 'collapsed sidebar (rail): buttons for main and
 })
 
 // ------------------------------------------------------------------------------------------------ 7. theme and hover
-caseTest('THEME-DT-01', 'theme colour', 'the list root carries --fishball-theme: the p_default record\u2019s iconColor seed (mint / blue / amber / violet), else #EC0A6E (no colour, an unknown colour, no p_default); it follows each frame', async (c) => {
+/** [label, the saved main-session appearance (null: nothing saved), the theme colour the list shows]. */
+const THEMES = Object.freeze([
+  ...Object.entries(COLORS).map(([key, hex]) => [key, { icon: 'chat', color: key }, hex]),
+  ['custom #0891B2', { icon: 'chat', color: '#0891B2' }, '#0891B2'],
+  ['nothing saved', null, TREE.defaultTheme],
+])
+caseTest('THEME-DT-01', 'theme colour', 'the list reads --fishball-theme from the page (the main session\u2019s saved colour: each preset, a Custom colour, else #EC0A6E) and sets none of its own; it follows each save, and the p_default record\u2019s iconColor never decides it', async (c) => {
   const ps = forest([node('a')])
   const p = await page(c, ps)
   if (!p) return
-  const cases = [
-    ...Object.entries(SEED).map(([k, hex]) => [k, [defaultProject({ iconColor: k }), ...ps], hex]),
-    ['none', [defaultProject(), ...ps], TREE.defaultTheme],
-    ['unknown red', [defaultProject({ iconColor: 'red' }), ...ps], TREE.defaultTheme],
-    ['upper case', [defaultProject({ iconColor: 'MINT' }), ...ps], TREE.defaultTheme],
-    ['no p_default', ps, TREE.defaultTheme],
-  ]
-  for (const [label, frame, hex] of cases) {
-    await p.deliver(frame)
-    assert.equal((await p.describe()).theme.toLowerCase(), hex.toLowerCase(), label)
+  for (const [label, saved, hex] of THEMES) {
+    await p.appearance(saved)
+    for (const iconColor of [undefined, ...Object.keys(SEED)]) {
+      await p.deliver([defaultProject(iconColor ? { iconColor } : {}), ...ps])
+      const { theme, ownTheme } = await p.describe()
+      assert.deepEqual([theme.toLowerCase(), ownTheme], [hex.toLowerCase(), ''], label + ', p_default ' + iconColor)
+    }
   }
 })
 
@@ -226,14 +231,16 @@ caseTest('HOVER-EP-01', 'rule', 'the page\u2019s stylesheet holds a .fishball-se
   assert.ok(rules.some((r) => squash(r.text).includes(squash(HOVER.background))), 'no hover rule with the mix: ' + show(rules))
 })
 
-for (const [label, colour] of [['default theme', null], ['blue theme', 'blue']]) {
+for (const [label, saved] of [['default theme', { icon: 'fishball', color: 'magenta' }], ['blue theme', { icon: 'fishball', color: 'blue' }]]) {
   caseTest('HOVER-EP-02', label, label + ': a hovered row (an ordinary one and the current one) paints its own background mixed with 30% of the theme colour; no element or pseudo-element layer is added', async (c) => {
-    const ps = [defaultProject(colour ? { iconColor: colour } : {}), ...forest([node('a'), node('b')])]
+    const ps = [defaultProject(), ...forest([node('a'), node('b')])]
     const p = await page(c, ps, { activity: { [sid('a')]: ago(1), [sid('b')]: ago(2) } })
     if (!p) return
+    await p.appearance(saved)
     await p.click(pid('b'))
     assert.equal((await p.row(pid('b'))).current, 'true', 'precondition: b current')
     const theme = (await p.describe()).theme
+    assert.equal(theme.toLowerCase(), COLORS[saved.color].toLowerCase(), 'precondition: the theme')
     for (const key of [pid('a'), pid('b')]) {
       const before = await p.call('background', key)
       const layers = await p.call('layers', key)
