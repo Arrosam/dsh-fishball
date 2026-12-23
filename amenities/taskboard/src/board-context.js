@@ -779,11 +779,11 @@ function settleFact(doc, record, outcome, at, failed = false) {
     const { [key]: _done, ...remaining } = doc.legacy
     next = { ...doc, legacy: remaining }
   }
+  // Withdrawn for a move or a close that was tried, or its turn was stopped: told again, a bounded number of times.
+  if (!over && payloadRef?.retiredArmId !== undefined && retiredNoticeCurrent(next, payloadRef)) next = redeliver(next, record)
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
     if (!over && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
-    // Withdrawn for a move or a close that was tried, or its turn was stopped: told again, a bounded number of times.
-    if (!over && ref.retiredArmId !== undefined && retiredNoticeCurrent(next, ref)) next = redeliver(next, record)
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, over)

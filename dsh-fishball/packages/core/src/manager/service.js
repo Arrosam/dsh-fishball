@@ -788,10 +788,7 @@ export function createManagerService(ctx, { journal = () => undefined, queue, tu
    */
   async function enqueueWake(raw) {
     const options = callerOf(ctx, manager, this, MEMBER.enqueue)
-    if (!Array.isArray(raw) && raw?.taskId !== undefined) {
-      if (taskWakes === undefined) throw new WakeRefusal(WAKE_REFUSAL.unavailable, MEMBER.enqueue)
-      return taskWakes.enqueue(raw, { ...options, closed: () => closed })
-    }
+    if (!Array.isArray(raw) && raw?.taskId !== undefined) return taskWakes.enqueue(raw, { ...options, closed: () => closed })
     const inputs = Array.isArray(raw) ? mapInputs(raw, MEMBER.enqueue, (event) => wakeInputOf(event, options)) : wakeInputOf(raw, options)
     options.assertLive()
     return enqueue(inputs, MEMBER.enqueue)
