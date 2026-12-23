@@ -342,7 +342,7 @@ window.__ModuleLoader__.load({
         inkDark: Object.freeze({ running: '#D1D7E0', failed: '#FF858E', cross: '#360711', waiting: '#FFD455', edge: '#FFD455', unread: '#4DDF99' }),
       }),
       /** Which signal is most urgent in a branch (a folded row's count): what needs the owner first. */
-      urgency: Object.freeze({ warning: 4, error: 3, done: 2, ongoing: 1 }),
+      urgency: Object.freeze({ warning: 4, error: 3, done: 2 }),
       /** The kinds of DSH's own pending interactions that wait for the owner (DSH's session rows show only these). */
       waitingKinds: Object.freeze(['approval', 'plan-review', 'question']),
       /** The page's own hold (rule "上浮"): the native events that mark the pointer or the keyboard inside the list. */
@@ -3414,7 +3414,7 @@ window.__ModuleLoader__.load({
         `.${C.row}${disabled}{cursor:default;color:var(--dsw-alias-label-tertiary)}`,
         `.${C.icon}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
         `.${C.row}[aria-current="true"] .${C.icon}{color:inherit}`,
-        // A long, RTL or Unicode name is cut visually; its full path stays its title.
+        // A long, RTL or Unicode name is cut visually; its full path is in its tooltip and accessible name.
         `.${C.name}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
         `.${C.meta}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         `.${C.row}[${H.state}="${SIDEBAR.unavailable}"] .${C.meta}{color:var(--dsw-alias-state-error-primary)}`,
