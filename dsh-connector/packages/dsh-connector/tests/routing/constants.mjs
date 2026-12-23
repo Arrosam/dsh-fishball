@@ -309,6 +309,10 @@ export const REVIEW_X = Object.freeze({
     /** What tells the sandbox mode a session's calls run in, and the directory. */
     sandboxPolicy: 'sandboxPolicy',
     workingDirectory: 'workingDirectory',
+    /** The log events that move a session: its sandbox mode, its directory. */
+    sessionEvent: 'session/event',
+    modeEvent: 'sandbox/mode',
+    directoryEvent: 'workspace-root/change',
     /** The DSH services the session port requires on its context (stubs: no session is ever attached). */
     services: Object.freeze(['sessions', 'sessionController', 'agents', 'workspaceRegistry']),
   }),

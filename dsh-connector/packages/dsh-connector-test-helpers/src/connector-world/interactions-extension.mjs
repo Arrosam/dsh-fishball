@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { RUNTIME_ENV } from '../dsh/fake-llm-constants.mjs'
+import { fixture } from './fixture-bundle/index.js'
 import { IX } from './interactions-constants.mjs'
 
 const RUNTIME = process.env[RUNTIME_ENV]
@@ -125,6 +126,12 @@ export async function ops({ ctx, model, agentOf, eventSummary, plain, createUser
     },
     setPolicy({ sessionId, policy }) { ctx.get(IX.dsh.approvalService).setPolicy(live(sessionId), policy); return ctx.get(IX.dsh.approvalService).effectivePolicy(live(sessionId).session) },
     setSandbox({ sessionId, mode }) { setSandboxMode(live(sessionId).session, mode); return true },
+    /** Gives this session a bash of its own that keeps its state (it declares only `command`), nearer than the shared one-shot bash. */
+    statefulShell({ sessionId }) {
+      const { ctx: own } = live(sessionId)
+      own.tools.register(fixture(ctx, IX.fixture.shell, true, IX.fixture.stateful))
+      return true
+    },
     /** The session's working directory; `name` first moves it to that folder, as DSH's own worktree operations do. */
     async directory({ sessionId, name }) {
       const agent = live(sessionId)

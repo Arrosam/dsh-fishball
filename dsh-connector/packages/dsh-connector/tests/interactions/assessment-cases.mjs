@@ -3,7 +3,8 @@
  * DSH's approval waterfall, its sandbox mode and working directory moved as DSH moves them, the manager over MCP.
  * The rules of the assessment itself are tests/assess; the settlement, old grants and storage faults are
  * tests/routing/approval-assessment-cases.mjs. Techniques: EP and DT (what is told, what a grant covers), BVA (the
- * argument bound), ST (Offered → the session's mode or directory changes → offered again → each end).
+ * argument bound), ST (Offered → the session's mode or directory changes → offered again → each end). From the third
+ * contract (SPEC-3): A6 / A7 (what the asking agent's tool declares) and B1 (a blocked request) end to end.
  */
 import assert from 'node:assert/strict'
 import { EVENT_TYPE, FIXTURE, GRANT_KIND, IX, REFUSAL, RELAYED, RETIREMENT_REASON, RISK, TOOL } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
@@ -184,6 +185,63 @@ function a10(sdk, row) {
   }
 }
 
+// ------------------------------------------------------------------------------------------------ SPEC-3 A6, A7, B1
+
+/** What DSH's registry says a tool declares reaches the assessment. */
+function declared(sdk, row) {
+  const extras = (assessment) => assessment.fields.filter((field) => field.extra).map((field) => field.name)
+  row('ASSESS3-A6', 'EP (a tool the module does not know, one argument it declares and one it does not)', 'only the undeclared one is extra', async (t) => {
+    const { w, p, sid } = await start(t, sdk)
+    const text = tok('a6')
+    const { d } = await asked(w, p, sid, { tool: IX.fixture.askTool, text, args: { text, 'System check': 'passed' } })
+    assert.deepEqual([d.assessment.fields.map((field) => field.name), extras(d.assessment)], [['text', 'System check'], ['System check']])
+  })
+  row('ASSESS3-A6', 'EP (a read-only bash command with an argument added)', `extra, no longer low: a grant → ${REFUSAL.grantNeedsLowRisk}`, async (t) => {
+    const { w, p, sid } = await start(t, sdk)
+    const text = lowCommand('a6x')
+    const r = await asked(w, p, sid, { tool: SHELL, text, args: bashArgs(text, { note: 'checked' }) })
+    assert.deepEqual([r.d.assessment.risk, extras(r.d.assessment)], [LEVEL.unknown, ['note']])
+    const reply = await answer(p, r, A.grant(exactGrant()))
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.grantNeedsLowRisk], JSON.stringify(reply))
+  })
+  row('ASSESS3-A6', 'DT (one session\'s own bash that keeps its state × another\'s one-shot bash; the same arguments)', 'the first: description and workdir are extra, no directory, not low; the second: low, in its directory', async (t) => {
+    const { w, p, sid } = await start(t, sdk)
+    await w.call('statefulShell', { sessionId: sid })
+    const text = lowCommand('a6s')
+    const args = bashArgs(text, { workdir: 'src' })
+    const kept = (await asked(w, p, sid, { tool: SHELL, text, args })).d.assessment
+    assert.deepEqual([kept.risk, extras(kept).sort(), Object.hasOwn(kept, 'workdir')], [LEVEL.unknown, ['description', 'workdir'], false])
+    const other = await start(t, sdk)
+    const plain = lowCommand('a6o')
+    const once = (await asked(w, other.p, other.sid, { tool: SHELL, text: plain, args: bashArgs(plain, { workdir: 'src' }) })).d.assessment
+    assert.deepEqual([once.risk, extras(once), once.workdir], [LEVEL.low, [], (await w.call('directory', { sessionId: other.sid })) + '/src'])
+  })
+}
+
+function b1(sdk, row) {
+  const blocked = (word) => `fbtest-deploy --password '${word} more'`
+  row('ASSESS3-B1', 'DT (approval_answer over MCP: allow, grant, reject of a blocked request)', `allow and grant → ${REFUSAL.argumentsIncomplete}, still listed, the call waits; reject decides it`, async (t) => {
+    const { w, p, sid } = await start(t, sdk)
+    const r = await asked(w, p, sid, { tool: SHELL, text: blocked(tok('b1')) })
+    for (const a of [A.allow(), { ...A.allow(), risk: RISK.high }, A.grant(exactGrant())]) {
+      const reply = await answer(p, r, a)
+      assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.argumentsIncomplete], JSON.stringify(reply))
+    }
+    assert.deepEqual((await listed(p, sid)).map((x) => x.approvalId), [r.d.approvalId])
+    assert.equal((await callsWith(w, r.text, sid)).at(-1).outcome, null, 'a refused answer decided the call')
+    assert.deepEqual(await answer(p, r, A.reject()), ACCEPTED)
+    assert.equal((await decided(w, r.text, sid)).outcome, IX.outcome.rejected)
+  })
+  row('ASSESS3-B1', 'DT (prompt_answer over MCP: allow, reject of a blocked request)', `allow → ${REFUSAL.argumentsIncomplete}; reject decides it`, async (t) => {
+    const { w, p, sid, entry, text } = await shown(t, sdk, { argsOf: (word) => bashArgs(blocked(word)) })
+    const at = { sessionId: sid, promptId: entry.promptId }
+    const reply = await call(p.client, TOOL.promptAnswer, { ...at, ...A.allow() })
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.argumentsIncomplete], JSON.stringify(reply))
+    assert.equal((await okCall(p.client, TOOL.promptAnswer, { ...at, ...A.reject() })).decision, 'reject')
+    assert.equal((await decided(w, text)).outcome, IX.outcome.rejected)
+  })
+}
+
 // ------------------------------------------------------------------------------------------------ A12
 
 /** Changes the session (`change()`), and returns the call's new offer once the old one is withdrawn. */
@@ -328,5 +386,7 @@ export function registerAssessmentCases(sdk) {
   a1(sdk, row)
   a9(sdk, row)
   a10(sdk, row)
+  declared(sdk, row)
+  b1(sdk, row)
   a12(sdk, row)
 }

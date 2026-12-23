@@ -5,7 +5,9 @@
  *   grants are refused;
  * - A10 (DT: a standing grant × what the later call adds; EP: the session's mode and directory; the byte bound);
  * - A11 (DT: an earlier connector's grant record, kind × state × whether storage deletes it; ST: start, another
- *   start, Take back and Hand over again, a succession).
+ *   start, Take back and Hand over again, a succession);
+ * and, from the third contract (SPEC-3), B1 (DT: a blocked request × each answer, both ways to answer), B2 (ST: the
+ * session changes while an answer is being stored × whether storing succeeds) and B3 (an old grant before the sweep).
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -13,7 +15,7 @@ import { sleep } from 'dsh-connector-test-helpers/wait'
 import { APPROVAL_DECISION, GRANT_KIND, REFUSAL, RISK } from '../../mcp-schema/index.js'
 import { quiet, until } from './cases.mjs'
 import { REVIEW_X as RX } from './constants.mjs'
-import { allow, answer, asked, domainWorld, exactGrant, fateOf, grantFor, highRiskLines, listed, manage, moduleOf, offerFor, row } from './review-x-cases.mjs'
+import { allow, answer, asked, domainWorld, ended, exactGrant, fateOf, grantFor, grantsUnit, highRiskLines, injected, listed, manage, moduleOf, offerFor, row } from './review-x-cases.mjs'
 
 const S = RX.sessions.s
 const D = RX.dsh
@@ -249,8 +251,149 @@ function a11(sdk) {
   })
 }
 
+// ------------------------------------------------------------------------------------------------ SPEC-3 B1
+
+const SECRET = 'hunter2Fake'
+/** A mask may cover what this unknown program does, and holds white space, so it is blocked; curl's is certainly data. */
+const BLOCKED = `fbtest-rx-deploy --token '${SECRET} more'`
+const DATA = `curl -u u:${SECRET} https://h.example`
+const high = () => ({ ...allow(), risk: RISK.high })
+const reject = () => ({ decision: APPROVAL_DECISION.reject, reason: RX.reason })
+/** Every answer that would let the call run. */
+const LETTING = Object.freeze({ 'allow, low sent': allow, 'allow, high sent': high, 'grant exact': () => grant(GRANT_KIND.exact, BLOCKED), 'grant prefix': () => grant(GRANT_KIND.prefix, BLOCKED) })
+/** The stock prompt of an unmanaged call. */
+async function promptOf(x) {
+  let prompt
+  await until(async () => { prompt = (await x.d.interactions.listPrompts()).find((p) => p.sessionId === S); return prompt }, 'the stock prompt to show')
+  return prompt
+}
+function b1(sdk) {
+  row(sdk, 'APPR3-B1', `DT (approval_answer: ${Object.keys(LETTING).join('; ')}; reject)`, `each that lets it run → ${REFUSAL.argumentsIncomplete}, nothing stored or recorded, the offer live; reject then decides`, async (t) => {
+    const x = await managedWorld(t, sdk)
+    const r = await asked(x, S, BLOCKED)
+    assert.equal(r.offer.descriptor.assessment.blocked, 'hidden')
+    for (const [label, make] of Object.entries(LETTING)) assert.deepEqual(await answer(x, r, make()), { ok: false, code: REFUSAL.argumentsIncomplete }, label)
+    assert.ok(offerFor(x, S, BLOCKED), 'a refused answer ended the offer')
+    assert.equal(r.settled(), false)
+    assert.deepEqual([x.settlements, x.seam.records(RX.grantsDomain), highRiskLines(x)], [[], [], []])
+    assert.deepEqual(await answer(x, r, reject()), { ok: true })
+    assert.equal(await r.outcome, D.outcome.rejected)
+  })
+  row(sdk, 'APPR3-B1', 'DT (prompt_answer: allow, low and high sent; reject)', `allow → ${REFUSAL.argumentsIncomplete}, the prompt still shows; reject then decides`, async (t) => {
+    const x = await domainWorld(t, sdk)
+    const c = x.call(S, BLOCKED)
+    const { promptId } = await promptOf(x)
+    for (const make of [allow, high]) assert.deepEqual(await x.d.interactions.answerPrompt({ promptId, ...make(), principalKey: x.A }), { ok: false, code: REFUSAL.argumentsIncomplete })
+    assert.equal((await promptOf(x)).promptId, promptId)
+    assert.equal(c.settled(), false)
+    assert.deepEqual(highRiskLines(x), [])
+    assert.equal((await x.d.interactions.answerPrompt({ promptId, ...reject(), principalKey: x.A })).ok, true)
+    assert.equal(await c.outcome, D.outcome.rejected)
+  })
+  row(sdk, 'APPR3-B1', 'EP (a masked credential that is certainly data)', `a grant → ${REFUSAL.grantNeedsLowRisk}; an allow is accepted, recorded as high; the log never holds the secret`, async (t) => {
+    const x = await managedWorld(t, sdk)
+    const r = await asked(x, S, DATA)
+    assert.equal(r.offer.descriptor.assessment.blocked, undefined)
+    assert.deepEqual(await answer(x, r, exactGrant()), { ok: false, code: REFUSAL.grantNeedsLowRisk })
+    assert.deepEqual(await answer(x, r, allow()), { ok: true })
+    assert.equal(await r.outcome, D.outcome.allowed)
+    assert.equal(highRiskLines(x).length, 1)
+    assert.equal(x.w.logger.lines.some((line) => line.text.includes(SECRET)), false, 'the secret is in the log')
+  })
+}
+
+// ------------------------------------------------------------------------------------------------ SPEC-3 B2
+
+/** How a waiting session changes. [part, its new place, DSH's log event, what the new description says]. */
+const CHANGES = Object.freeze([
+  ['the mode', { mode: 'danger-full-access' }, D.modeEvent, (a) => assert.equal(a.mode, 'danger-full-access')],
+  ['the directory', { root: '/fbtest/rx/moved' }, D.directoryEvent, (a) => assert.equal(a.workdir, '/fbtest/rx/moved')],
+])
+/** Answers `r` and holds the answer while it is being stored: `finish(error)` lets it land, or fail with `error`. */
+async function storing(x, r, a) {
+  const reached = Promise.withResolvers()
+  const opened = Promise.withResolvers()
+  x.switches.storing = async () => { x.switches.storing = undefined; reached.resolve(); await opened.promise }
+  const reply = ended(answer(x, r, a))
+  await reached.promise
+  return (error) => { if (error === undefined) opened.resolve(); else opened.reject(error); return reply }
+}
+function change(x, r, at, type) {
+  Object.assign(x.policy, at)
+  x.w.ctx.emit(D.sessionEvent, r.session, { type, data: {} })
+}
+function b2(sdk) {
+  for (const [part, at, type, assertNew] of CHANGES) for (const [label, make] of [['allow', allow], ['grant', exactGrant], ['reject', reject]]) {
+    row(sdk, 'APPR3-B2', `ST (${label} being stored → ${part} changes → storing fails)`, 'no success; one new offer with the new description, the old id expired, no grant; the new one decides the call', async (t) => {
+      const x = await managedWorld(t, sdk)
+      const r = await asked(x, S, LOW)
+      const finish = await storing(x, r, make())
+      change(x, r, at, type)
+      const end = await finish(injected())
+      assert.ok(end.error !== undefined || end.value?.ok === false, 'an answer that was not stored succeeded: ' + JSON.stringify(end.value))
+      await until(() => { const now = offerFor(x, S, LOW); return now !== undefined && now.descriptor.approvalId !== r.approvalId }, 'the request offered again')
+      const offers = x.w.routing.liveOffers(S)
+      assert.equal(offers.length, 1)
+      const [{ descriptor }] = offers
+      assertNew(descriptor.assessment)
+      assert.equal(r.settled(), false)
+      assert.deepEqual(await answer(x, r, allow()), { ok: false, code: REFUSAL.expired })
+      assert.deepEqual([await listed(x), x.seam.records(RX.grantsDomain)], [[], []])
+      assert.deepEqual(await answer(x, { approvalId: descriptor.approvalId }, allow()), { ok: true })
+      assert.equal(await r.outcome, D.outcome.allowed)
+    })
+  }
+  row(sdk, 'APPR3-B2', 'ST (allow being stored → nothing changes → storing fails)', 'the same offer stays and its answer can be sent again', async (t) => {
+    const x = await managedWorld(t, sdk)
+    const r = await asked(x, S, LOW)
+    const end = await (await storing(x, r, allow()))(injected())
+    assert.ok(end.error !== undefined || end.value?.ok === false)
+    await quiet()
+    assert.deepEqual(x.w.routing.liveOffers(S).map((o) => o.descriptor.approvalId), [r.approvalId])
+    assert.deepEqual(await answer(x, r, allow()), { ok: true })
+    assert.equal(await r.outcome, D.outcome.allowed)
+  })
+  row(sdk, 'APPR3-B2', 'ST (allow being stored → the mode changes → stored)', 'the answer stands: the call runs once and is not offered again', async (t) => {
+    const x = await managedWorld(t, sdk)
+    const r = await asked(x, S, LOW)
+    const finish = await storing(x, r, allow())
+    change(x, r, CHANGES[0][1], CHANGES[0][2])
+    assert.deepEqual(await finish(), { value: { ok: true } })
+    assert.equal(await r.outcome, D.outcome.allowed)
+    await quiet()
+    assert.deepEqual(x.w.routing.liveOffers(S), [])
+  })
+}
+
+// ------------------------------------------------------------------------------------------------ SPEC-3 B3
+
+/** The members an earlier connector's record had: no format mark among them. */
+const OLD_MEMBERS = Object.freeze(['sessionId', 'principalKey', 'toolName', 'kind', 'argumentsDigest', 'createdAt', 'expiresAt', 'uses'])
+function b3(sdk) {
+  for (const kind of Object.keys(GRANTS)) {
+    row(sdk, 'APPR3-B3', `ST (an old ${kind} grant: before the sweep → its delete fails → restart, before and after the sweep)`, 'it covers and lists nothing at any point', async () => {
+      const u = await grantsUnit(sdk)
+      assert.equal(u.covers(), u.id, 'harness: a new grant does not cover')
+      const record = u.table.get(u.id)
+      const old = Object.fromEntries(OLD_MEMBERS.filter((name) => record[name] !== undefined).map((name) => [name, record[name]]))
+      if (kind === GRANT_KIND.prefix) { delete old.argumentsDigest; Object.assign(old, { kind, prefix: u.args[RX.shellArgument] }) }
+      await u.table.put(u.id, old)
+      u.table.failDeletes = true
+      for (const sweep of [false, true, false, true]) {
+        await u.restart({ sweep })
+        assert.deepEqual([u.covers(), u.listedIds()], [undefined, []], sweep ? 'after the sweep' : 'before the sweep')
+      }
+      assert.ok(u.table.deleteCalls > 0, 'harness: no delete was tried')
+      u.grants.stop()
+    })
+  }
+}
+
 export function registerApprovalAssessmentCases(sdk) {
   a9(sdk)
   a10(sdk)
   a11(sdk)
+  b1(sdk)
+  b2(sdk)
+  b3(sdk)
 }
