@@ -17,7 +17,10 @@ export const TOOL = Object.freeze({
 /** The status snapshot's member and the world ops this area adds (ext.mjs). */
 export const MAIN_ICON = Object.freeze({
   member: 'mainIcon',
-  snapshotKeys: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon']),
+  /** Beside it: whether null means "no drawing" (contracts README "Main identity"). */
+  boardMember: 'mainIconBoard',
+  board: Object.freeze({ awaited: 'awaited', spoken: 'spoken', absent: 'absent' }),
+  snapshotKeys: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon', 'mainIconBoard']),
   op: Object.freeze({ member: 'mainIconMember', set: 'mainIconSet', watch: 'mainIconWatch', emits: 'mainIconEmits', provided: 'mainIconProvidedAt' }),
   /** JSON cannot carry these; ext.mjs revives the marker strings into the values before `set`. */
   special: Object.freeze({ nan: '\u0000fbtest:NaN', infinity: '\u0000fbtest:Infinity', undefined: '\u0000fbtest:undefined' }),
@@ -60,7 +63,7 @@ export const DEEPSEEK = Object.freeze({ brandStyle: LOOK.legacy.style })
 export const CLEAR = Object.freeze({ value: clearAt(5), payload: offered(clearAt(5)) })
 export const legacy = (value) => ({ [TOOL.identityArgument]: offered(value) })
 
-/** After `fishballInstance` is provided, how long core waits for the board's first word before it sends a look that may need it. */
+/** After `fishballInstance` is provided, or a board detaches, how long core waits for a board's word before it does without. */
 export const FIRST_WORD_MS = 5000
 
 /** Test data and harness waits only. */

@@ -31,18 +31,19 @@ const show = (v) => JSON.stringify(v)
 const FADE = 'data-fishball-logo-art-fade'
 const LIGHT = 'data-fishball-logo-light'
 export const VIEWS = Object.freeze([['wide', false], ['rail', true]])
-/** What assertBrand and the recorded renders expect of a look ({icon, color}). */
-export const expectedOf = ({ icon, color }) => ({ icon, accent: accentOf(color), revision: icon === DRAWING ? DRAWN.revision : undefined })
+/** What assertBrand and the recorded renders expect of a look ({icon, color}, and a drawing's revision when it is not DRAWN's). */
+export const expectedOf = ({ icon, color, revision = DRAWN.revision }) => ({ icon, accent: accentOf(color), revision: icon === DRAWING ? revision : undefined })
 /** One render of the brand: the icon hooks on the mark, the tiles and svgs in it (but the light's own StateDot), the accent on the mark and the name. */
 const frameOf = ({ icon, accent, revision }) => ({ art: icon ?? null, accent: accent ?? null, revision: revision === undefined ? null : String(revision), tiles: icon ? 1 : 0, svgs: icon ? 1 : 0, vars: [accent ?? 'transparent'] })
 export const WAITING = Object.freeze(frameOf({}))
 export const frameOfLook = (look) => frameOf(expectedOf(look))
 
 const has = (node, name) => node.props[name] !== undefined && node.props[name] !== false
-/** Records every committed render of the mark: the frames without repeats, and the icons rendered with the fade. */
+/** Records every committed render of the mark: the frames without repeats, the icons rendered with the fade and those frames' places. */
 function recorder() {
   const frames = []
   const fades = []
+  const fadedFrames = new Set()
   function commit(tree) {
     const mark = findAll(tree, (n) => has(n, BRAND.mark))[0]
     if (!mark) return
@@ -54,14 +55,14 @@ function recorder() {
       tiles: nodes.filter((n) => has(n, HOOK.tile)).length, svgs: nodes.filter((n) => n.tag === 'svg' && n.props['data-primitive'] !== STATE_DOT).length, vars: [...new Set(accents)],
     }
     if (show(frame) !== show(frames.at(-1))) frames.push(frame)
-    if (nodes.some((n) => has(n, FADE))) fades.push(frame.art)
+    if (nodes.some((n) => has(n, FADE))) { fades.push(frame.art); fadedFrames.add(frames.length - 1) }
   }
-  return { frames, fades, commit }
+  return { frames, fades, fadedFrames, commit }
 }
 
 /** The brand page on `face`'s configForms (settingsRead(), or a face of FACES), with its renders recorded, its timers on `clock` when given. */
 async function facedBrand(c, face, clock) {
-  const { frames, fades, commit } = recorder()
+  const { commit, ...recorded } = recorder()
   const p = await brandPage(c, {
     shimOptions: { commit },
     prepareWorld(w) {
@@ -70,7 +71,7 @@ async function facedBrand(c, face, clock) {
       w.services.configForms = { ...native, ...face.forms(native) }
     },
   })
-  return Object.assign(p, { frames, fades })
+  return Object.assign(p, recorded)
 }
 /** A brand whose settings read is still unanswered, collapsed to the rail when asked. */
 export async function waitingBrand(c, { rail = false, read = settingsRead(), clock } = {}) {

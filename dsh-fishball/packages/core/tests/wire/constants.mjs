@@ -90,7 +90,7 @@ export const MULTI = Object.freeze({
   withdrawnUiMembers: Object.freeze(['link', 'connect', 'pairing', 'guards', 'asks']),
   targetsMembers: Object.freeze(['list', 'onChange', 'add', 'remove', 'setUrl', 'begin', 'cancel', 'retry', 'choose']),
   // Project icon (2026-12-20): main's self-drawn icon (null when none) joins the snapshot.
-  statusMembers: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon']),
+  statusMembers: Object.freeze(['fishball', 'set', 'targets', 'brand', 'mainIcon', 'mainIconBoard']),
   withdrawnStatusMembers: Object.freeze(['link', 'connect', 'line', 'control', 'contributedTools', 'guards']),
   withdrawnRoutes: Object.freeze(['/api/fishball/connect', '/api/fishball/connect/cancel']),
   /** Server names (test data): two equal names, a later rename, and a literal that looks like an alias. */

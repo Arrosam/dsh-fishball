@@ -34,11 +34,11 @@ export function ops(args) {
     [MAIN_ICON.op.set]({ value }) {
       try { instance()[MAIN_ICON.member].set(revive(value)); return { thrown: null } } catch (e) { return { thrown: String(e?.message ?? e) } }
     },
-    /** Starts recording every status emission's `mainIcon` (from now on). */
+    /** Starts recording every status emission's `mainIcon` and `mainIconBoard`, with its time (from now on). */
     [MAIN_ICON.op.watch]() {
       watch.off?.()
       watch.seen = []
-      watch.off = status().onChange((snapshot) => { watch.seen.push(snapshot?.[MAIN_ICON.member] ?? null) })
+      watch.off = status().onChange((snapshot) => { watch.seen.push({ at: Date.now(), icon: snapshot?.[MAIN_ICON.member] ?? null, board: snapshot?.[MAIN_ICON.boardMember] }) })
       return true
     },
     [MAIN_ICON.op.emits]: () => watch.seen,

@@ -18,6 +18,7 @@ import { isRow, sidebarPage } from '../support/b-sidebar.mjs'
 import { ANSWERS, ASK_SOURCE, DOCK_GONE, FIXTURE, FRAME, KNOWN_LINE, SEAM_STATUS, SEAM_TARGETS, SIDEBAR, answerOf, plain, snapshotOf, targetView, viewModule } from '../support/b-targets.mjs'
 import { browserZone } from '../support/page-stream.mjs'
 import { SEAM_BRAND } from '../support/seam.mjs'
+import { BOARD } from '../main-appearance/constants.mjs'
 
 const [EN, ZH] = FRAME.langs
 const show = (v) => JSON.stringify(v)
@@ -57,7 +58,8 @@ export function registerTargetsCases() {
     for (const fishball of [SEAM_STATUS.fishball.on, SEAM_STATUS.fishball.off]) {
       const frame = (brand) => plain(targetsView(snapshotOf([targetView(0)], { brand, fishball }), EN, zone))
       const without = frame(undefined)
-      assert.deepEqual(Object.keys(without).sort(), [...FRAME.keys].sort(), fishball)
+      // An off core's frame says so for the board too; this snapshot, without the board's word, is an older core's.
+      assert.deepEqual(Object.keys(without).sort(), [...FRAME.keys, ...(fishball === SEAM_STATUS.fishball.off ? [BOARD.field] : [])].sort(), fishball)
       for (const style of Object.values(SEAM_BRAND.style)) assert.deepEqual(frame({ style }), without, fishball + ', ' + style)
     }
   })

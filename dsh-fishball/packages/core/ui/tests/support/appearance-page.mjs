@@ -118,8 +118,8 @@ export function settingsRead({ describe = true } = {}) {
     reload() { mirror.set({ status: 'loading', view: undefined, error: null }); form.set({ ...form.getSnapshot(), status: 'loading', value: undefined }) },
   }
 }
-/** A strip frame with main's candidate. */
-export const stripFrame = (mainIcon) => ({ on: true, mainIcon })
+/** A strip frame with main's candidate and any other fields (`mainIconBoard`; without it the frame is an older core's). */
+export const stripFrame = (mainIcon, fields = {}) => ({ on: true, mainIcon, ...fields })
 /** PROJECT's synced board record (name, built-in icon, no drawn-icon fields unless given). */
 export const projectRecord = (fields = {}) => ({ id: PROJECT.id, name: PROJECT.name, icon: PROJECT.icon, projectSessionId: PROJECT.session, ...fields })
 /** Syncs PROJECT's record with `fields`, then opens its conversation on page `p`. */
@@ -207,9 +207,11 @@ export async function appearancePage(t, { settings = {}, mainIcon, sessions = []
     styleValues: () => [...rootStyle.values.values()],
     rootVar: (name) => rootStyle.getPropertyValue(name),
     /** Main's candidate changes (a strip frame). */
-    async strip(value) { stream.deliver(TOPIC.strip, stripFrame(value)); await page.settle() },
+    async strip(value, fields) { stream.deliver(TOPIC.strip, stripFrame(value, fields)); await page.settle() },
     /** The Project records change (a taskboard frame). */
     async projects(records) { stream.deliver(TOPIC.taskboard, taskboardFrame(records)); await page.settle() },
+    /** How often the page set anything on <html>, the same value again included. */
+    writeCount: () => published.length,
     /** Every icon the main row rendered ({icon: its hook or null, svgs}), without repeats, in order. */
     rows,
     /** The page stream's health changes (HEALTH). */

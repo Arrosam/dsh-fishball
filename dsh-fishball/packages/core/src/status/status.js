@@ -1,11 +1,13 @@
 /**
  * Core's status (F-STATUS): target views, plugin-set completeness, the sidebar brand theme and
- * main's self-drawn icon (`mainIcon`, null when none; amenities/taskboard/docs/project-icon.md).
+ * main's self-drawn icon (`mainIcon`, null when none; amenities/taskboard/docs/project-icon.md), with the board
+ * behind it (`mainIconBoard`, MAIN_ICON.board): a null means "no drawing" only once a board has spoken.
  * fishball-ui draws the snapshot through the status service. Core reports nothing about a missing
  * fishball-ui (Q-G1).
  */
 import { codeOf } from '../events/diagnostics.js'
 import { emitIsolated, subscribe } from '../link/index.js'
+import { MAIN_ICON } from '../main-icon/constants.js'
 import { STATUS_MODEL } from './constants.js'
 import { checkSet } from './set.js'
 
@@ -30,7 +32,7 @@ const follow = (port, method, fn) => (typeof port?.[method] === 'function' ? por
  * @param {{list(): object, onChange(fn: Function): Function}} ports.targets the target collection (`ui.targets`)
  * @param {() => unknown} [ports.brand] LOGO-BUTTON: core's stored logo theme (config `brandStyle`);
  *   absent, or an unknown word, reports `SEAM_BRAND.default`
- * @param {{value(): object | null, onChange(fn: Function): Function}} [ports.mainIcon] main's self-drawn icon
+ * @param {{value(): object | null, board(): string, onChange(fn: Function): Function}} [ports.mainIcon] main's self-drawn icon
  *   (main-icon/index.js); absent reports null
  */
 export function createStatus(ctx, { targets, brand, mainIcon }) {
@@ -50,6 +52,7 @@ export function createStatus(ctx, { targets, brand, mainIcon }) {
       // Always one offered word, so the strip never has to guess from an old/hand-written value.
       brand: Object.freeze({ style: brandStyleOf(brand?.()) }),
       mainIcon: mainIcon?.value() ?? null,
+      mainIconBoard: mainIcon?.board() ?? MAIN_ICON.board.spoken,
     })
   }
 

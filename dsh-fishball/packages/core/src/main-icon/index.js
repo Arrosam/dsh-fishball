@@ -45,7 +45,7 @@ function normalised(value) {
 }
 
 /**
- * @returns {{set(value: object | null): void, value(): object | null, offered(): object | null, heard(): boolean, awaitBoard(): void, dispose(): void, onChange(fn: Function): () => void}}
+ * @returns {{set(value: object | null): void, value(): object | null, offered(): object | null, heard(): boolean, board(): string, awaitBoard(): void, dispose(): void, onChange(fn: Function): () => void}}
  *   `value()` is the kept `{drawnIcon, iconColor, iconRevision}` or null; `offered()` the same as
  *   embed-UI's `identity.set` argument `icon` (`{drawnIcon, iconColor, revision}` or null).
  */
@@ -53,26 +53,27 @@ export function createMainIcon() {
   const listeners = new Set()
   let current = null
   let offered = null
-  let heard = false
+  const { spoken, awaited, absent } = MAIN_ICON.board
+  let board = awaited
   let timer
   /** Nothing more is waited for, which counts as a change even when the value stays null. */
-  function settle() {
+  function settle(word) {
     clearTimeout(timer)
-    if (heard) return
-    heard = true
+    if (board === word) return
+    board = word
     emitIsolated(listeners, current)
   }
   function awaitBoard() {
     clearTimeout(timer)
-    if (!heard) timer = setTimeout(settle, MAIN_ICON.boardWaitMs)
+    if (board === awaited) timer = setTimeout(settle, MAIN_ICON.boardWaitMs, absent)
   }
   return Object.freeze({
     set(value) {
       const next = normalised(value)
       if (next === undefined) return
-      if (JSON.stringify(next) === JSON.stringify(current)) { settle(); return }
+      if (JSON.stringify(next) === JSON.stringify(current)) { settle(spoken); return }
       // An unversioned null after a drawing or its clear is the board leaving.
-      heard = next !== null
+      board = next === null ? awaited : spoken
       awaitBoard()
       current = next
       offered = next === null ? null : Object.freeze({ drawnIcon: next.drawnIcon, iconColor: next.iconColor, revision: next.iconRevision })
@@ -81,7 +82,9 @@ export function createMainIcon() {
     value: () => current,
     offered: () => offered,
     /** Whether a board has spoken and is still attached, or the wait for one has ended. */
-    heard: () => heard,
+    heard: () => board !== awaited,
+    /** The board behind the value (MAIN_ICON.board). */
+    board: () => board,
     /** Starts the wait's time, unless a board has spoken. */
     awaitBoard,
     dispose() { clearTimeout(timer) },

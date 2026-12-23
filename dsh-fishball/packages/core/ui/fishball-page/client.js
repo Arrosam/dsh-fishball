@@ -561,6 +561,14 @@ window.__ModuleLoader__.load({
     /** DSH's ConfigFormSnapshot `status` before its first answer, and how long a look waits for its drawing. */
     const APPEARANCE_WAIT = Object.freeze({ formLoading: 'loading', drawingMs: 2000 })
     /**
+     * Core's word in its strip `frame` for the board behind main's drawing (its MAIN_ICON.board): while one is `awaited`
+     * (Fishball starts or stops) or `absent`, the frame's null is not "no drawing", so a reader keeps the drawing it
+     * has; only `awaited` is worth waiting for. Any other word, or none (an older core), tells the drawing.
+     */
+    const APPEARANCE_BOARD = Object.freeze({ field: 'mainIconBoard', awaited: 'awaited', absent: 'absent' })
+    const appearanceBoardAwaited = (frame) => frame?.[APPEARANCE_BOARD.field] === APPEARANCE_BOARD.awaited
+    const appearanceDrawingTold = (frame) => !appearanceBoardAwaited(frame) && frame?.[APPEARANCE_BOARD.field] !== APPEARANCE_BOARD.absent
+    /**
      * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
      * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
      * `waiting()`: whether a look shown now could be another one than the saved one, so a refresh shows none yet. It
@@ -568,7 +576,7 @@ window.__ModuleLoader__.load({
      * - the settings' first answer. A form that is missing, a namespace the Host does not serve and a settings read that
      *   failed are not waited for: they read as nothing saved;
      * - then, only when the look uses it (appearanceUsesDrawing), main's drawing, which core's strip frame brings after
-     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame came or none will. At most
+     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame told it or no board is awaited. At most
      *   APPEARANCE_WAIT.drawingMs from the settings' answer; the look without a drawing is shown then, and a later
      *   drawing still replaces it.
      */
@@ -1379,14 +1387,15 @@ window.__ModuleLoader__.load({
      * the service is another plugin's, so it is awaited with `ctx.inject` and followed while it is
      * there. A lost stream keeps the last icon (presentation only); an older core without the field
      * reads none, and so does a DSH without fishball-ui (no drawing candidate then). `heard` (a cell) turns true
-     * with the first frame, after `cell` has its icon, and when the stream has given up, so none will come.
+     * with the first frame that awaits no board, after `cell` has its icon, and when the stream has given up, so none
+     * will come. A frame that does not tell the drawing (appearanceDrawingTold) leaves `cell` as it is.
      */
     function mountMainIcon(ctx, cell, heard) {
       const settle = () => { if (!heard.get()) heard.set(true) }
       const take = (frame) => {
-        const next = drawnIconOf(isDrawnRecord(frame) ? frame[DRAWN.stream.field] : null)
+        const next = appearanceDrawingTold(frame) ? drawnIconOf(isDrawnRecord(frame) ? frame[DRAWN.stream.field] : null) : cell.get()
         if (!sameDrawn(next, cell.get())) cell.set(next)
-        settle()
+        if (!appearanceBoardAwaited(frame)) settle()
       }
       const health = (word) => { if (word === DRAWN.stream.closed) settle() }
       if (typeof ctx.inject !== 'function') return () => {}

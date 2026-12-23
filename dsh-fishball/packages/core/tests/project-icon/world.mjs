@@ -106,13 +106,13 @@ export const chosen = (icon, color) => [set(PATH.appearanceIcon, icon), set(PATH
 /**
  * One booted core DSH with this area's ops, standalone unless `parent` ({target, secret}) makes it a hosted child of that
  * fake. `quickAccessUrl` and `settings` are stored in core's settings before the first start; `home` starts an earlier
- * world's home again; `board` (a mainIcon value) adds the stand-in board (./fixtures/board-row.mjs) that says it on attach.
+ * world's home again; `board` (a mainIcon value) adds the stand-in board (./fixtures/board-row.mjs) that says it on attach, or `boardAfterMs` later.
  */
-export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome(), parent, board } = {}) {
+export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome(), parent, board, boardAfterMs = 0 } = {}) {
   const profileConfig = { ...NATIVE_MANAGER, ...settings, ...(quickAccessUrl === undefined ? {} : { quickAccessUrl }) }
   const overlay = [
     ...(parent === undefined ? [] : [childRow({ targetUrl: parent.target.fake.url() })]),
-    ...(board === undefined ? [] : [{ insert: [{ id: FIXTURE.boardRow, name: BOARD_ROW, config: { value: board } }] }]),
+    ...(board === undefined ? [] : [{ insert: [{ id: FIXTURE.boardRow, name: BOARD_ROW, config: { value: board, afterMs: boardAfterMs } }] }]),
   ]
   const h = await bootCore(home, { profileConfig, extension: EXTENSION, overlay, ...(parent === undefined ? {} : { handoff: parent.secret }) })
   booted.push(h)
@@ -141,7 +141,9 @@ export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome
     },
     saved: async () => (await h.call('settings', { ns: CORE.namespace })).value,
     watch: () => h.call(MAIN_ICON.op.watch),
-    emits: () => h.call(MAIN_ICON.op.emits),
+    /** The recorded status emissions, each {at, icon, board}; `emits`: their icons alone. */
+    told: () => h.call(MAIN_ICON.op.emits),
+    emits: async () => (await w.told()).map(({ icon }) => icon),
     /** When core last provided `fishballInstance` (ms epoch; the DSH runs on this machine). */
     providedAt: () => h.call(MAIN_ICON.op.provided),
     /** Core off, then on again in the running DSH: a fresh start of core, with no word from a board. */

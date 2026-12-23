@@ -19,7 +19,7 @@ test('row state: a guard or picker the probe does not find is neither off nor ba
   assert.deepEqual(rowsNotIn([{ id: 'base', present: true, disabled: false }], ['base'], ROW_STATE.stopped), ['base'])
 })
 test('strip: an off frame, or one listing a target, is not the standalone empty strip', () => {
-  const frame = { on: true, title: 'Fishball', empty: 'No DSH yet', notices: [], targets: [], words: {}, mainIcon: null }
+  const frame = { on: true, title: 'Fishball', empty: 'No DSH yet', notices: [], targets: [], words: {}, mainIcon: null, mainIconBoard: 'absent' }
   assertEmptyStrip(frame)
   for (const wrong of [{ on: false }, { targets: [{ targetId: 't' }] }, { empty: '' }, { empty: null }]) {
     assert.throws(() => assertEmptyStrip({ ...frame, ...wrong }), JSON.stringify(wrong))

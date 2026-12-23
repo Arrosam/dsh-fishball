@@ -40,6 +40,7 @@ export const LINE_KIND = Object.freeze(['connected', 'target-unset', 'needs-auth
 /** Requirement B: the frame's shape and its words. */
 export const FRAME = Object.freeze({
   // Project icon (2026-12-20): the strip frame also carries main's self-drawn icon (mainIcon, null when none).
+  // A core that tells the board's word adds mainIconBoard (main-appearance/constants.mjs BOARD, 2026-12-23).
   // The retired Logo theme (brandStyle) left the frame on 2026-12-22: nothing read it; core's snapshot still has `brand`.
   keys: Object.freeze(['on', 'title', 'empty', 'notices', 'targets', 'words', 'mainIcon']),
   // `sessions`: the running managed sessions under the row (sessions rows), additive.

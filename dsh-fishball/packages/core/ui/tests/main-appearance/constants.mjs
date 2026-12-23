@@ -56,6 +56,12 @@ export const FISH_EYE = 'M14.6 7.4 h2 v2 h-2 Z'
 export const SIZE = Object.freeze({ tile: 24, glyph: 16 })
 /** The longest a look that depends on main's drawing waits for the first strip frame, from the settings being known (2026-12-23). */
 export const STRIP_WAIT_MS = 2000
+/**
+ * The strip frame's `mainIconBoard` (2026-12-23): whether main's drawing, or null for none, is the board's word. A frame
+ * without it is an older core's and counts as spoken. BOARD_WAIT_MS: the longest core says `awaited`.
+ */
+export const BOARD = Object.freeze({ field: 'mainIconBoard', awaited: 'awaited', spoken: 'spoken', absent: 'absent' })
+export const BOARD_WAIT_MS = 5000
 
 // ------------------------------------------------------------------------------------------------ the oracle
 const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))

@@ -284,7 +284,8 @@ answer route takes `{cardId, answers}` only. See
 
 `fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` (`index.d.ts` `MainIcon`): the task
 board's latest self-drawn icon of main (p_default), set on each change and on attach. Core keeps it in
-memory only, reports it as the page stream `strip` frame's `mainIcon` (null when none) and offers it to
+memory only, reports it as the page stream `strip` frame's `mainIcon` (null when none), with `mainIconBoard`: `spoken`, `awaited` (Fishball
+starts or stops, at most 5 s) or `absent`; only `spoken` makes a null mean "no drawing", else a page keeps the look it has. Core offers it to
 every connected target through embed-UI's contributed `embed-ui.identity.set({icon: {drawnIcon, iconColor,
 revision} | null})`, on connect, on each tools list and on change, like `set_access_url`. When the connector's listed
 input schema has `appearance`, core sends main's resolved look instead, `{icon, appearance: {icon, color}}`, also on a

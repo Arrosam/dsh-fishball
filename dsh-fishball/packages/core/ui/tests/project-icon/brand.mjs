@@ -26,7 +26,7 @@ import { brandLook, markNodes, shown, stripOf } from '../support/appearance-bran
 import { SEAM_STATUS, plain, snapshotOf, viewModule } from '../support/b-targets.mjs'
 import { THEME as DSH_THEME } from '../support/contrast.mjs'
 import { hasChrome, measureAccent, measureMotion, stopMotionBrowser } from '../brand/motion.mjs'
-import { DRAWING, accentOf, stored } from '../main-appearance/constants.mjs'
+import { BOARD, DRAWING, accentOf, stored } from '../main-appearance/constants.mjs'
 import { ALLOWED, ICON, INJECTED, MALICIOUS, SEED, THEME_ACCENT } from './constants.mjs'
 
 const show = (v) => JSON.stringify(v)
@@ -74,6 +74,18 @@ export function registerBrandIconCases() {
     assert.equal((await viewOf({ ...snapshotOf([], { fishball: SEAM_STATUS.fishball.off }), mainIcon: ICON.colored() })).mainIcon, null, 'Fishball off')
     assert.equal((await viewOf(undefined)).mainIcon, null, 'no snapshot')
   })
+  for (const word of [BOARD.awaited, BOARD.spoken, BOARD.absent, undefined]) {
+    const said = word === undefined ? {} : { [BOARD.field]: word }
+    caseTest('TGT-VIEW-EP-08', word ?? 'an older core', 'core\'s ' + BOARD.field + ' ' + (word ?? 'missing') + ' → the strip frame\'s ' + (word ?? 'undefined') + ', with and without a drawing; ' + BOARD.absent + ' when Fishball is off', async () => {
+      const view = (await viewModule()).targetsView
+      for (const mainIcon of [null, ICON.colored()]) {
+        const frame = view({ ...snapshotOf([]), mainIcon, ...said }, 'en', 'UTC')
+        assert.deepEqual([frame[BOARD.field], frame.mainIcon], [word, mainIcon], 'on')
+        assert.equal(view({ ...snapshotOf([], { fishball: SEAM_STATUS.fishball.off }), mainIcon, ...said }, 'en', 'UTC')[BOARD.field], BOARD.absent, 'off')
+      }
+    })
+  }
+  caseTest('TGT-VIEW-EP-08', 'no snapshot', 'no snapshot projects off: ' + BOARD.field + ' ' + BOARD.absent, async () => assert.equal((await viewOf(undefined))[BOARD.field], BOARD.absent))
 
   // ================================================================ the brand mark
   for (const [setting, settings] of SHOWING) {

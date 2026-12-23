@@ -75,7 +75,7 @@ export function registerStatusCases() {
   const t = (id, row, title, fn) => caseTest(id, row, title, fn)
 
   // ---------------------------------------------------------------- MULTI-STATUS: the snapshot shape (MULTI-0 StatusSnapshot)
-  t('F-STATUS-01', 'snapshot', 'the snapshot is frozen, has exactly {fishball, set, targets, brand, mainIcon}, fishball on, mainIcon null with no icon set, brand {style} fishball for an absent stored value, no withdrawn scalar member, and null for set before ready', async (c) => {
+  t('F-STATUS-01', 'snapshot', 'the snapshot is frozen, has exactly {fishball, set, targets, brand, mainIcon, mainIconBoard}, fishball on, mainIcon null and mainIconBoard spoken with no icon port, brand {style} fishball for an absent stored value, no withdrawn scalar member, and null for set before ready', async (c) => {
     const w = await worldFor(c)
     const s = w.snapshot()
     assert.ok(Object.isFrozen(s), 'snapshot is not frozen')
@@ -88,6 +88,8 @@ export function registerStatusCases() {
     assert.deepEqual(s.brand, { style: 'fishball' })
     // Project icon: without a mainIcon port (none set) the snapshot reports null.
     assert.equal(s.mainIcon, null)
+    // Nothing to wait for either: the null stands, as in a frame without the field.
+    assert.equal(s.mainIconBoard, 'spoken')
     assert.ok(Object.isFrozen(s.brand), 'brand is not frozen')
   })
   t('MULTI-STATUS-EP-01', 'two, zero tools counted', "snapshot.targets is the targets port's list() exactly (two, zero tools counted)", async (c) => {

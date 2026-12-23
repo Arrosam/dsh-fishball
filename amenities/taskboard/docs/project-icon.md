@@ -98,7 +98,7 @@ background-image, overlay or other change; the brand accent (`--fb-tb-accent`) i
 ## Main identity to core and the connector
 - taskboard → core: `fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` whenever p_default's three fields change and on
   attach (the board persists them, so a restart republishes). Optional member: an older core without it is skipped.
-- core keeps the latest value in memory, adds it to the page stream `strip` frame as `mainIcon` (null when none) and offers it to every
+- core keeps the latest value in memory, adds it to the page stream `strip` frame as `mainIcon` (null when none; `mainIconBoard` says whether a board has `spoken`, is `awaited` or is `absent`, and only the first makes null "no drawing") and offers it to every
   connected target through embed-UI's contributed tool `embed-ui.identity.set` (args `{icon: {drawnIcon, iconColor, revision} | null}`), sent on
   connect, on each tools list and on change, like the `set_access_url` offer. The tool is withheld from the model. A connector whose
   schema also takes `appearance` gets main's resolved look with it, and then the drawing only while it is the icon the owner chose, with

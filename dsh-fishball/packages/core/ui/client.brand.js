@@ -425,6 +425,14 @@ window.__ModuleLoader__.load({
     /** DSH's ConfigFormSnapshot `status` before its first answer, and how long a look waits for its drawing. */
     const APPEARANCE_WAIT = Object.freeze({ formLoading: 'loading', drawingMs: 2000 })
     /**
+     * Core's word in its strip `frame` for the board behind main's drawing (its MAIN_ICON.board): while one is `awaited`
+     * (Fishball starts or stops) or `absent`, the frame's null is not "no drawing", so a reader keeps the drawing it
+     * has; only `awaited` is worth waiting for. Any other word, or none (an older core), tells the drawing.
+     */
+    const APPEARANCE_BOARD = Object.freeze({ field: 'mainIconBoard', awaited: 'awaited', absent: 'absent' })
+    const appearanceBoardAwaited = (frame) => frame?.[APPEARANCE_BOARD.field] === APPEARANCE_BOARD.awaited
+    const appearanceDrawingTold = (frame) => !appearanceBoardAwaited(frame) && frame?.[APPEARANCE_BOARD.field] !== APPEARANCE_BOARD.absent
+    /**
      * Core's settings (`namespace`) as the main session's look follows them on DSH's settings forms (`forms`,
      * `ctx.configForms`): the form's `snapshot()` (its `value` is appearanceChoiceOf's `settings`), `subscribe`, and
      * `waiting()`: whether a look shown now could be another one than the saved one, so a refresh shows none yet. It
@@ -432,7 +440,7 @@ window.__ModuleLoader__.load({
      * - the settings' first answer. A form that is missing, a namespace the Host does not serve and a settings read that
      *   failed are not waited for: they read as nothing saved;
      * - then, only when the look uses it (appearanceUsesDrawing), main's drawing, which core's strip frame brings after
-     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame came or none will. At most
+     *   the settings: `drawing` is `{heard, subscribe}`, `heard()` true once a frame told it or no board is awaited. At most
      *   APPEARANCE_WAIT.drawingMs from the settings' answer; the look without a drawing is shown then, and a later
      *   drawing still replaces it.
      */
@@ -559,6 +567,7 @@ window.__ModuleLoader__.load({
       // After `use`: these follow the strip too, and the first reader opens the connection in the language set by then.
       const settings = useCoreSettings(sources.settings)
       const strip = React.useSyncExternalStore(sources.strip.subscribe, sources.strip.get)
+      const told = React.useSyncExternalStore(sources.strip.subscribe, sources.drawing)
       const asks = React.useSyncExternalStore(sources.asks.subscribe, sources.asks.get)
       const subscribe = React.useCallback((listener) => ctx.sessions.list.subscribe(listener), [])
       const sessions = React.useSyncExternalStore(subscribe, () => ctx.sessions.list.getSnapshot())
@@ -579,7 +588,7 @@ window.__ModuleLoader__.load({
       const state = offline ? BRAND.state.offline : attention ? BRAND.state.attention : working ? BRAND.state.working : BRAND.state.idle
       // The main session's chosen icon and theme colour (none while the look is not certain: the settings, or the
       // drawing it uses, have not come); main's drawing is only its candidate icon.
-      const drawn = drawnIconOf(strip.frame[DRAWN.field])
+      const drawn = drawnIconOf(told?.[DRAWN.field])
       const look = settings.waiting ? null : appearanceLookOf(appearanceChoiceOf(settings.value, drawn), drawn)
       // Whether every input has answered once, so `state` is no longer a loading placeholder (the
       // offline of a manager id not heard yet, the idle of a list not pulled yet). A topic has
@@ -787,8 +796,15 @@ window.__ModuleLoader__.load({
           valid: (next) => next !== null && typeof next === 'object' && typeof next.on === 'boolean',
           initial: INITIAL.strip,
         })
+        /** The last strip frame that told main's drawing (appearanceDrawingTold), or null before one. */
+        let told = null
+        const drawing = () => {
+          const { frame } = strip.get()
+          if (frame !== INITIAL.strip && appearanceDrawingTold(frame)) told = frame
+          return told
+        }
         const sources = Object.freeze({
-          strip,
+          strip, drawing,
           asks: kit.topicStream({
             topic: kit.topic.asks,
             valid: (next) => next !== null && typeof next === 'object' && Array.isArray(next.cards),
@@ -796,7 +812,10 @@ window.__ModuleLoader__.load({
           }),
           // One for every mount of the mark and the name, so a mark mounted again (the rail) never waits again.
           settings: appearanceSettings(ctx.configForms, BRAND.settings, {
-            heard: () => strip.get().frame !== INITIAL.strip || strip.get().health === kit.HEALTH.closed,
+            heard: () => {
+              const { frame, health } = strip.get()
+              return drawing() !== null || health === kit.HEALTH.closed || (frame !== INITIAL.strip && !appearanceBoardAwaited(frame))
+            },
             subscribe: strip.subscribe,
           }),
         })
