@@ -325,6 +325,16 @@ window.__ModuleLoader__.load({
       iconFadeMs: 180,
       /** Hover: this share of main's theme colour mixed into the row's own background (no second layer). */
       hoverMixPercent: 30,
+      /**
+       * How far a Custom colour may push that hover fill (hoverTintOf): every light's `outline` ink keeps `contrast`
+       * with it, a little over WCAG's 3:1 for 8-bit rounding. `row` is the row fill nearest to the inks, the current
+       * row's as DSH 0.3.0-rc.2 paints it (`--dsw-alias-interactive-bg-active` over the sidebar); a colour that goes too
+       * far moves `toward` white or black by `step` until it fits. The presets already fit, so their hover is unchanged.
+       */
+      hoverLimit: Object.freeze({
+        contrast: 3.05, step: 0.02, whole: 100, outline: Object.freeze(['running', 'failed', 'edge', 'unread']),
+        light: Object.freeze({ row: '#e3e5e8', toward: '#ffffff', ink: 'ink' }), dark: Object.freeze({ row: '#3b3b3c', toward: '#000000', ink: 'inkDark' }),
+      }),
       /** DSH StateDot states, one per session signal: a light's `data-state` and the tone of a folded row's count. */
       signal: Object.freeze({ waiting: 'warning', running: 'ongoing', unread: 'done', failed: 'error' }),
       /**
@@ -351,8 +361,8 @@ window.__ModuleLoader__.load({
       key: Object.freeze({ down: 'ArrowDown', up: 'ArrowUp', right: 'ArrowRight', left: 'ArrowLeft', home: 'Home', end: 'End', enter: 'Enter', space: ' ' }),
       role: Object.freeze({ tree: 'tree', item: 'treeitem' }),
       tabbable: 0, untabbable: -1,
-      /** The list's custom properties: main's theme colour, a row's own background, a row's content start, the line colour. */
-      var: Object.freeze({ theme: '--fishball-theme', rowBg: '--fishball-row-bg', start: '--fishball-tree-start', line: '--fishball-tree-line' }),
+      /** The list's custom properties: the hover tint (hoverTintOf), a row's own background, a row's content start, the line colour. */
+      var: Object.freeze({ tint: '--fishball-row-tint', rowBg: '--fishball-row-bg', start: '--fishball-tree-start', line: '--fishball-tree-line' }),
       /** The rail badge's centre on the 24px seat, where the face is cut around the light's slot. */
       badgeCut: 'circle at 23px 2px,transparent 7.5px,#000 8px',
       /**
@@ -361,6 +371,8 @@ window.__ModuleLoader__.load({
        */
       narrow: Object.freeze({ lightsPx: 260, heldPx: 230, allPx: 200 }),
     })
+    /** WCAG 2's relative luminance (sRGB channel weights and transfer curve) and contrast flare. */
+    const WCAG = Object.freeze({ weights: Object.freeze([0.2126, 0.7152, 0.0722]), linearTo: 0.04045, linear: 12.92, offset: 0.055, gamma: 2.4, flare: 0.05, channelMax: 255 })
     /** The count of live page-copy substitutions (see mountLanguageSwaps). */
     const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
     /** DSH's turn group keeps Fishball's Markdown bubbles outside the process disclosure. */
@@ -471,7 +483,7 @@ window.__ModuleLoader__.load({
      * `settings` is core's settings namespace (core's row id), read through DSH's own config form as core's settings
      * card writes it, so a saved choice reaches the page without a reload. The root page publishes the result:
      * `iconAttr` (the shown icon key), `themeVar` (the theme colour, which the task board's hover tint reads) and
-     * `avatarVar` (each mode's tile, a data: URL).
+     * `avatarVar` (each mode's tile, a data: URL) and `hoverVar` (each mode's tint of a hovered session row).
      */
     const AVATAR = Object.freeze({
       svg: (path, box, fill = '') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box.width} ${box.height}"><path d="${path}"${fill && ` fill="${fill}"`}/></svg>`,
@@ -484,6 +496,7 @@ window.__ModuleLoader__.load({
       iconAttr: 'data-fishball-main-icon',
       themeVar: '--fishball-theme',
       avatarVar: Object.freeze({ light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark' }),
+      hoverVar: Object.freeze({ light: '--fishball-row-tint-light', dark: '--fishball-row-tint-dark' }),
       /** The sidebar's main row, naming the icon it shows. */
       navAttr: 'data-fishball-nav-icon',
       tile: 'fishball-page-appearance-tile',
@@ -929,14 +942,34 @@ window.__ModuleLoader__.load({
     }
     /** The fish's body and eye (the Fishball preset's shapes: the eye is its accent shape). */
     const fishPath = (accent) => MAIN_APPEARANCE.glyphs.fishball.find((shape) => Boolean(shape.accent) === accent).attrs.d
+    /** WCAG's contrast ratio of two `#rrggbb` colours. */
+    function contrastOf(a, b) {
+      const W = WCAG
+      const { channelDigits: digits, radix } = MAIN_APPEARANCE
+      const luminance = (hex) => W.weights.reduce((sum, weight, index) => {
+        const value = parseInt(hex.slice(1 + index * digits, 1 + (index + 1) * digits), radix) / W.channelMax
+        return sum + weight * (value <= W.linearTo ? value / W.linear : ((value + W.offset) / (1 + W.offset)) ** W.gamma)
+      }, 0)
+      const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y)
+      return (high + W.flare) / (low + W.flare)
+    }
+    /** The colour a hovered row mixes in for the theme colour `accent` in `scheme`: `accent` itself unless a light would fade on that fill (TREE.hoverLimit). */
+    function hoverTintOf(accent, scheme) {
+      const limit = TREE.hoverLimit
+      const { row, toward, ink } = limit[scheme]
+      const fits = (tint) => limit.outline.every((name) => contrastOf(TREE.light[ink][name], appearanceMix(tint, row, TREE.hoverMixPercent / limit.whole)) >= limit.contrast)
+      let tint = accent
+      for (let share = limit.step; share < 1 && !fits(tint); share += limit.step) tint = appearanceMix(toward, accent, share)
+      return tint
+    }
     /**
-     * Publishes the main session's look on <html> (AVATAR `iconAttr`, `themeVar`, `avatarVar`, DRAWN.eyeVar), or
+     * Publishes the main session's look on <html> (AVATAR `iconAttr`, `themeVar`, `avatarVar`, `hoverVar`, DRAWN.eyeVar), or
      * clears it (null): the reply avatar, the fish eye and the task board's hover tint read it from there.
      */
     function syncAppearance(root, look, drawn) {
       if (look === null) {
         root.removeAttribute(AVATAR.iconAttr)
-        for (const name of [AVATAR.themeVar, DRAWN.eyeVar, ...Object.values(AVATAR.avatarVar)]) setRootStyle(root, name, null)
+        for (const name of [AVATAR.themeVar, DRAWN.eyeVar, ...Object.values(AVATAR.avatarVar), ...Object.values(AVATAR.hoverVar)]) setRootStyle(root, name, null)
         return
       }
       root.setAttribute(AVATAR.iconAttr, look.icon)
@@ -944,6 +977,7 @@ window.__ModuleLoader__.load({
       setRootStyle(root, DRAWN.eyeVar, AVATAR.url(AVATAR.svg(fishPath(true), AVATAR.fish.box, look.accent)))
       const glyph = appearanceGlyphOf(look, drawn)
       for (const scheme of Object.keys(AVATAR.avatarVar)) setRootStyle(root, AVATAR.avatarVar[scheme], tileSvgUrl(glyph, look[scheme].surface, look[scheme].ink))
+      for (const scheme of Object.keys(AVATAR.hoverVar)) setRootStyle(root, AVATAR.hoverVar[scheme], hoverTintOf(look.accent, scheme))
     }
     /**
      * A drawn icon as a page control's icon: the glyph in the control's colour, or with a colour the
@@ -3608,8 +3642,8 @@ window.__ModuleLoader__.load({
         // (sessionFootRules) and scrolls its Project rows on its own. The line is a neutral grey at every
         // level: a Project's colour marks identity only (amenities/taskboard/docs/project-icon.md).
         `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3);${V.line}:color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent)}`,
-        `.${C.root}{${inks(L.ink)}}`,
-        `${DRAWN_ICON.dark} .${C.root}{${inks(L.inkDark)}}`,
+        `.${C.root}{${inks(L.ink)};${V.tint}:var(${AVATAR.hoverVar.light})}`,
+        `${DRAWN_ICON.dark} .${C.root}{${inks(L.inkDark)};${V.tint}:var(${AVATAR.hoverVar.dark})}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
@@ -3619,9 +3653,9 @@ window.__ModuleLoader__.load({
         `${rail} .${C.list}{align-items:center}`,
         `.${C.row}{${V.rowBg}:transparent;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:${TREE.rowPx}px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:var(${V.rowBg});color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
         `${rail} .${C.row}{width:36px;height:36px;padding:0;justify-content:center}`,
-        // Hover: the row's own background with main's theme colour mixed in, never a second layer. Before the look is
+        // Hover: the row's own background with main's theme colour (hoverTintOf) mixed in, never a second layer. Before the look is
         // published (syncAppearance) there is no theme colour: a row then takes DSH's hover fill, the current one keeps its own.
-        `@media (hover:hover){[${AVATAR.iconAttr}] .${C.row}:hover:not(${disabled}){background:color-mix(in srgb,var(${V.theme}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}`
+        `@media (hover:hover){[${AVATAR.iconAttr}] .${C.row}:hover:not(${disabled}){background:color-mix(in srgb,var(${V.tint}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}`
           + `:root:not([${AVATAR.iconAttr}]) .${C.row}:hover:not(${disabled}):not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}}`,
         `.${C.row}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}`,
         // The current row: its fill, bold name and accent, beside aria-current.

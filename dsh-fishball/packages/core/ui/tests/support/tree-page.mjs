@@ -534,6 +534,8 @@ function prepareTree(args, spec, createReact) {
     leave: () => pointer('pointerleave'),
     centre(key) { const row = rowOf(key); const el = row ? one(row, '.' + H.name) ?? row : null; if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] },
     background(key) { const row = rowOf(key); return row ? getComputedStyle(row).backgroundColor : null },
+    /** The row's background and those of everything it lies on, from the row outwards (what its fill is painted over). */
+    ground(key) { const out = []; for (let n = rowOf(key); n; n = n.parentElement) out.push(getComputedStyle(n).backgroundColor); return out },
     /** How many elements below the row, how many paint a background, and the row's ::before / ::after backgrounds. */
     layers(key) {
       const row = rowOf(key)

@@ -49,7 +49,7 @@ export const HOOK = Object.freeze({
   mainIcon: 'data-fishball-main-icon', navIcon: 'data-fishball-nav-icon', navDrawn: 'data-fishball-nav-drawn',
   pageBrand: 'data-fishball-page-brand',
   drawn: Object.freeze(['data-fishball-drawn-icon', 'data-fishball-drawn-icon-color', 'data-fishball-drawn-icon-revision']),
-  vars: Object.freeze({ theme: '--fishball-theme', eye: '--fishball-fish-eye', light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark' }),
+  vars: Object.freeze({ theme: '--fishball-theme', eye: '--fishball-fish-eye', light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark', rowTintLight: '--fishball-row-tint-light', rowTintDark: '--fishball-row-tint-dark' }),
 })
 /** The fish's eye path (tag v0.1.0 assets/icon.svg) and the glyph / tile sizes. */
 export const FISH_EYE = 'M14.6 7.4 h2 v2 h-2 Z'

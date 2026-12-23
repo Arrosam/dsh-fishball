@@ -25,6 +25,7 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { WCAG, backdrop, contrast, parseColour } from 'fishball-test-helpers/wcag'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
 import { COLORS } from './main-appearance/constants.mjs'
 import { SEED } from './project-icon/constants.mjs'
@@ -40,7 +41,7 @@ const REPLY_INK = Object.freeze({ light: '#465264', dark: '#D1D7E0' })
 const BOLD = 600
 const PX = Object.freeze({ epsilon: 0.5 })
 /** The hover rule's background as the requirement writes it (whitespace removed for comparison). */
-const HOVER = Object.freeze({ selector: '.fishball-session:hover', background: 'color-mix(in srgb,var(--fishball-theme) 30%,var(--fishball-row-bg))' })
+const HOVER = Object.freeze({ selector: '.fishball-session:hover', background: 'color-mix(in srgb,var(--fishball-row-tint) 30%,var(--fishball-row-bg))' })
 const squash = (text) => String(text).replace(/ /g, '')
 
 async function page(c, projects, options) {
@@ -232,7 +233,7 @@ caseTest('THEME-DT-01', 'theme colour', 'the list reads --fishball-theme from th
   }
 })
 
-caseTest('HOVER-EP-01', 'rule', 'the page\u2019s stylesheet holds a .fishball-session:hover rule whose background is color-mix(in srgb,var(--fishball-theme) 30%,var(--fishball-row-bg))', async (c) => {
+caseTest('HOVER-EP-01', 'rule', 'the page\u2019s stylesheet holds a .fishball-session:hover rule whose background is color-mix(in srgb,var(--fishball-row-tint) 30%,var(--fishball-row-bg))', async (c) => {
   const p = await page(c, forest([node('a')]))
   if (!p) return
   const rules = (await p.call('rules')).filter((r) => r.selector.includes(HOVER.selector))
@@ -258,6 +259,39 @@ for (const [label, saved] of [['default theme', { icon: 'fishball', color: 'mage
       assert.ok(sameColour(hovered, expected), key + ' hovered ' + hovered + ', expected ' + expected + ' (own ' + before + ', theme ' + theme + ')')
       assert.deepEqual(await p.call('layers', key), layers, key + ' gained a layer on hover')
     }
+  })
+}
+
+/** Each light's outline ink (docs/design/sidebar-status-lights/PLAN.md, Presentation): replying, failed, needs an answer, unread. */
+const OUTLINE = Object.freeze({
+  light: Object.freeze({ reply: '#465264', failed: '#B51C36', answer: '#765000', unread: '#006F40' }),
+  dark: Object.freeze({ reply: '#D1D7E0', failed: '#FF858E', answer: '#FFD455', unread: '#4DDF99' }),
+})
+/** Custom colours at every corner and middle of the RGB cube: black, white, pure red, green, blue, yellow and the rest. */
+const EXTREMES = Object.freeze(['00', '80', 'ff'].flatMap((r) => ['00', '80', 'ff'].flatMap((g) => ['00', '80', 'ff'].map((b) => '#' + r + g + b))))
+for (const scheme of Object.keys(OUTLINE)) for (const width of [undefined, 767]) {
+  const where = scheme + (width ? ', drawer' : '')
+  caseTest('HOVER-BVA-01', where, '(' + where + ') whatever the Custom colour (' + EXTREMES.length + ' over the RGB cube, its corners included), every light keeps ' + WCAG.shape + ':1 on a hovered ordinary and current row, and --fishball-theme stays the owner\u2019s colour; each preset\u2019s hover fill stays exactly 30% of it', async (c) => {
+    const p = await page(c, forest([node('a')]), { width })
+    if (!p) return
+    if (width) await p.toggleSidebar()
+    await p.call('darkTheme', scheme === 'dark')
+    const low = []
+    for (const key of [TREE.kind.main, pid('a')]) {
+      await p.appearance({ icon: 'chat', color: 'slate' })
+      const rest = await p.call('background', key)
+      await p.hover(key)
+      for (const [color, hex] of [...Object.entries(COLORS), ...EXTREMES.map((custom) => [custom, custom])]) {
+        await p.appearance({ icon: 'chat', color })
+        assert.equal((await p.describe()).theme.toLowerCase(), hex.toLowerCase(), color + ': the theme colour')
+        const fill = backdrop(await p.call('ground', key))
+        for (const [light, ink] of Object.entries(OUTLINE[scheme])) { const ratio = contrast(parseColour(ink), fill); if (ratio < WCAG.shape) low.push([key, color, light, ratio.toFixed(2)]) }
+        if (color === hex) continue
+        const want = await p.call('colour', 'color-mix(in srgb, ' + hex + ' 30%, ' + rest + ')')
+        assert.equal(await p.call('background', key), want, key + ' ' + color + ': the preset\u2019s hover fill')
+      }
+    }
+    assert.deepEqual(low, [], 'lights under ' + WCAG.shape + ':1')
   })
 }
 
