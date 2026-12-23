@@ -1,0 +1,128 @@
+/**
+ * Where the keyboard goes when a dialog of the Task board closes or an owner's write moves the board to another place, from the
+ * requirements alone, in a real Chromium with the board hosted in the main DSH's iframe (view/live-board.mjs). The browser's own
+ * rules are what these rows are about, so none is modelled: everything outside an open modal dialog is inert and refuses focus(),
+ * close() ends that and restores the focus natively, removing an open dialog restores nothing, and React runs a layout effect's
+ * cleanup before it removes the nodes.
+ * Techniques: decision table (which dialog x how it is closed), ST (press, go out, answer, frame), EP (which write and place).
+ */
+import assert from 'node:assert/strict'
+import { after } from 'node:test'
+import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
+import { caseTest } from 'fishball-test-helpers/cases'
+import { AUTO_JUDGE, FIXTURE, HOME, V3 } from './view/constants.mjs'
+import { hostedBoard, stopLiveBoard } from './view/live-board.mjs'
+import { DEFAULT, LIBRARY, docs, release, shelf } from './view/project-sessions.mjs'
+import { TBUI } from './view/tbui-constants.mjs'
+import { tbuiFrame } from './view/tbui-page.mjs'
+
+after(stopLiveBoard)
+const action = (name) => '[data-fishball-action="' + name + '"]'
+const field = (name) => '[data-fishball-field="' + name + '"]'
+const opens = (hook, id) => '[' + hook + '="' + id + '"]'
+const PROCEDURE_HOOK = 'data-fishball-procedure'
+const ACTION = Object.freeze({
+  archive: 'archive-project', confirmArchive: 'confirm-archive-project', title: 'rename-project', more: 'more-project',
+  deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project', cancel: 'cancel', toggleArchived: 'toggle-archived',
+  procedures: 'procedures', create: 'new-procedure', save: 'save-procedure', deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure',
+})
+const ROUTE = Object.freeze({ archive: TBUI.route.archive, project: TBUI.route.delete, procedure: AUTO_JUDGE.route })
+const heading = (name) => 'h2 "' + name + '"'
+const PROJECTS = Object.freeze([DEFAULT, release, docs, shelf])
+const frameOf = (revision = 1, projects = PROJECTS, procedures = [LIBRARY]) => ({ ...tbuiFrame([], projects, { revision, procedures }), managerSessionId: FIXTURE.manager })
+const ok = (body) => ({ json: { ok: true, revision: 2, ...body } })
+const destination = { id: TBUI.defaultId, project_path: TBUI.defaultName }
+const previewOf = (project) => ok({ preview: { id: project.id, project_path: project.name, project_ids: [project.id], projects: 1, procedures: 0, tasks: 0, sessions: 0, destination, confirm_token: 'fbtest-token' } })
+const deletedOf = (project) => ok({ deleted: { operation_id: 'fbtest-op', id: project.id, project_path: project.name, removed_project_ids: [project.id], task_ids: [], destination, sessions: [] } })
+
+// ------------------------------------------------------------------------------- the presses that open each dialog or editor
+const openArchive = (b) => b.click(action(ACTION.archive))
+/** Delete asks the server for its preview first; the dialog shows it. */
+async function askDelete(b, project) { await b.click(action(ACTION.deleteProject)); await b.ask('answer', ROUTE.project, previewOf(project)) }
+async function deleteFromMenu(b, project) { await b.click(action(ACTION.more)); await askDelete(b, project) }
+async function toShelf(b) { await b.click(action(ACTION.toggleArchived)); await b.click(opens(V3.hook.project, shelf.id)) }
+async function toEditor(b) { await b.click(action(ACTION.procedures)); await b.click(opens(PROCEDURE_HOOK, LIBRARY.id)) }
+async function openProcedureDelete(b) { await toEditor(b); await b.click(action(ACTION.deleteProcedure)) }
+const board = (c, sessionId) => hostedBoard(c, { sessionId, frame: frameOf() })
+const noBrowser = (c) => { if (chromeBinary()) return false; c.skip(BROWSER.skipNoChrome); return true }
+
+// ================================================================ a dialog closed without its write
+const IN_DIALOG = 'keydown in the dialog'
+/** The ways out: [label, the presses, what the page hears of an Escape]. With nothing focused the browser's own cancel event is the only word of it. */
+const WAYS = Object.freeze({
+  cancel: ['Cancel clicked', (b) => b.click('dialog ' + action(ACTION.cancel)), []],
+  enter: ['Enter on Cancel', (b) => b.enter(), []],
+  escape: ['Escape on a button', (b) => b.escape()],
+  native: ['Escape with no button focused', async (b) => { await b.ask('blur'); await b.escape() }, ['keydown outside it', 'cancel']],
+})
+/** The dialogs: [label, the session, the presses that open it, the control that must have the focus after, whether Enter there opens it again, the ways out]. */
+const DIALOGS = Object.freeze([
+  ['Archive', release.projectSessionId, openArchive, ACTION.archive, [WAYS.cancel, WAYS.enter, WAYS.escape, WAYS.native]],
+  ['Delete of an archived Project', FIXTURE.manager, async (b) => { await toShelf(b); await askDelete(b, shelf) }, ACTION.deleteProject, [WAYS.cancel, WAYS.escape]],
+  ['Delete of a Project from its menu', release.projectSessionId, (b) => deleteFromMenu(b, release), ACTION.more, [WAYS.cancel, WAYS.escape]],
+  ['Delete of a procedure', FIXTURE.manager, openProcedureDelete, ACTION.deleteProcedure, [WAYS.cancel, WAYS.escape]],
+])
+for (const [label, sessionId, open, trigger, ways] of DIALOGS) {
+  for (const [way, leave, hears] of ways) {
+    caseTest('DFH-DT-01', label + ', ' + way, label + ' dialog x ' + way + ' → the dialog is gone, nothing is sent and the keyboard is on ' + trigger, async (c) => {
+      if (noBrowser(c)) return
+      const b = await board(c, sessionId)
+      await open(b)
+      assert.equal(await b.ask('dialogOpen'), true, 'precondition: the modal dialog is open')
+      const sent = await b.ask('sent')
+      await leave(b)
+      const heard = await b.ask('heard')
+      if (hears) assert.deepEqual(heard, hears, 'precondition: how the page heard the way out')
+      else assert.equal(heard[0], IN_DIALOG, 'precondition: Escape is pressed in the dialog')
+      assert.deepEqual({ open: await b.ask('dialogOpen'), sent: await b.ask('sent') - sent, focus: await b.ask('focusName') }, { open: false, sent: 0, focus: trigger })
+    })
+  }
+}
+
+// ================================================================ a finished write, with the page focused or the owner in the main DSH
+const NAMED = Object.freeze({ ...LIBRARY, id: 'pr_fbtest_new', name: 'fbtest new flow' })
+const editedLibrary = Object.freeze({ ...LIBRARY, version: 2, name: LIBRARY.name + ' b' })
+const without = (project) => PROJECTS.filter((p) => p !== project)
+/** The writes: [label, the session, the presses that send it, its route, its answer, the frame with the change, the place after the answer, what has the focus there when the page has it]. */
+const WRITES = Object.freeze([
+  ['Archive', release.projectSessionId, async (b) => { await openArchive(b); await b.click(action(ACTION.confirmArchive)) }, ROUTE.archive,
+    ok({ projectId: release.id, sessions: [] }), frameOf(2, PROJECTS.map((p) => (p === release ? { ...p, archived: true } : p))), release.name, ACTION.title],
+  ['(a) Delete of an archived Project, on main', FIXTURE.manager, async (b) => { await toShelf(b); await askDelete(b, shelf); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
+    deletedOf(shelf), frameOf(2, without(shelf)), DEFAULT.name, heading(DEFAULT.name)],
+  ['(a) Delete of a child Project, on its parent\'s board', release.projectSessionId, async (b) => { await b.click(opens(V3.hook.project, docs.id)); await deleteFromMenu(b, docs); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
+    deletedOf(docs), frameOf(2, without(docs)), release.name, heading(release.name)],
+  ['(a) Delete of a Project, on its own board', release.projectSessionId, async (b) => { await deleteFromMenu(b, release); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
+    deletedOf(release), frameOf(2, [DEFAULT, shelf]), release.name, ACTION.more],
+  ['(b) Save of a new procedure', FIXTURE.manager, async (b) => { await b.click(action(ACTION.procedures)); await b.click(action(ACTION.create)); await b.click(field('name')); await b.type(NAMED.name); await b.click(action(ACTION.save)) }, ROUTE.procedure,
+    ok({ procedure: NAMED }), frameOf(2, PROJECTS, [LIBRARY, NAMED]), HOME.libraryTitle, heading(HOME.libraryTitle)],
+  ['(c) Save of an edited procedure', FIXTURE.manager, async (b) => { await toEditor(b); await b.click(field('name')); await b.type(' b'); await b.click(action(ACTION.save)) }, ROUTE.procedure,
+    ok({ procedure: editedLibrary }), frameOf(2, PROJECTS, [editedLibrary]), HOME.libraryTitle, heading(HOME.libraryTitle)],
+  ['(d) Delete of a procedure', FIXTURE.manager, async (b) => { await openProcedureDelete(b); await b.click(action(ACTION.confirmDeleteProcedure)) }, ROUTE.procedure,
+    ok({ deleted: { id: LIBRARY.id } }), frameOf(2, PROJECTS, []), HOME.libraryTitle, heading(HOME.libraryTitle)],
+])
+for (const [label, sessionId, send, route, answer, next, place, inside] of WRITES) {
+  const sent = async (c) => {
+    const b = await board(c, sessionId)
+    await send(b)
+    assert.equal(await b.ask('waiting', route), 1, 'precondition: the write runs')
+    return b
+  }
+  caseTest('DFH-ST-01', label + ', page focused', label + ' answered with the page focused → ' + place + ' is on screen and the focus is on ' + inside, async (c) => {
+    if (noBrowser(c)) return
+    const b = await sent(c)
+    await b.ask('answer', route, answer)
+    assert.deepEqual({ open: await b.ask('dialogOpen'), place: await b.ask('place'), focus: await b.ask('focusName') }, { open: false, place, focus: inside })
+  })
+  caseTest('DFH-ST-02', label + ', owner in the main DSH', label + ' confirmed, then the owner types in the main DSH before the answer → ' + place + ' is on screen, no focus() takes effect in the page and the outer box keeps the focus and every key', async (c) => {
+    if (noBrowser(c)) return
+    const b = await sent(c)
+    await b.goOut()
+    await b.type('a')
+    await b.ask('answer', route, answer)
+    const shown = await b.ask('place')
+    await b.type('b')
+    await b.ask('deliver', next)
+    await b.type('c')
+    assert.deepEqual({ place: shown, takenAway: await b.ask('takenAway'), outer: await b.outer() }, { place, takenAway: [], outer: { text: 'abc', focused: true } })
+  })
+}

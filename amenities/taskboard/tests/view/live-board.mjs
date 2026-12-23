@@ -55,6 +55,14 @@ async function bootBoard({ sessionId, frame }, board) {
   const React = hostRequire('react')
   const { createRoot } = hostRequire('react-dom/client')
   for (const entry of hostModules.values()) for (const sheet of Object.values(entry.meta?.().stylesheets ?? {})) document.head.append(Object.assign(document.createElement('style'), { textContent: typeof sheet.text === 'function' ? sheet.text({ asset: (x) => x }) : sheet.text }))
+  const nameOf = (at) => at.getAttribute('data-fishball-action') ?? (at.matches('h1,h2,h3') ? at.localName + ' "' + at.textContent.trim() + '"' : at.localName)
+  // Every focus() that took effect while the page had no focus of its own, and what an Escape was heard as.
+  const takenAway = []
+  const heard = []
+  const nativeFocus = HTMLElement.prototype.focus
+  HTMLElement.prototype.focus = function focus(...args) { const away = !document.hasFocus(); nativeFocus.apply(this, args); if (away && document.activeElement === this) takenAway.push(nameOf(this)) }
+  addEventListener('keydown', (event) => { if (event.key === 'Escape') heard.push(event.target.closest('dialog') ? 'keydown in the dialog' : 'keydown outside it') }, true)
+  addEventListener('cancel', () => heard.push('cancel'), true)
   const calls = []
   window.fetch = (input) => {
     const path = new URL(String(input), document.baseURI).pathname
@@ -87,11 +95,17 @@ async function bootBoard({ sessionId, frame }, board) {
     ready: () => Boolean(document.querySelector('#board h2')),
     answer(path, value) { const [call] = waiting(path); if (!call) throw new Error('nothing waits at ' + path); call.done = true; call.answer(value); return true },
     deliver(next) { frame = next; for (const sink of sinks) sink.frame({ managerSessionId: next.managerSessionId, board: next }); return true },
-    waiting: (path) => waiting(path).length, count: (path) => calls.filter((call) => call.path === path).length,
+    waiting: (path) => waiting(path).length, sent: () => calls.length, count: (path) => calls.filter((call) => call.path === path).length,
     /** A text box's text and whether it has the focus. */
     textOf: (selector) => { const el = document.querySelector(selector); return { text: el.textContent.replaceAll('\u00a0', ' '), focused: document.activeElement === el } },
     /** The focused control's action name, else its tag. */
     focused: () => { const at = document.activeElement; return at.getAttribute('data-fishball-action') ?? at.localName },
+    /** The focused control's action name, else its tag, a heading's with its text. */
+    focusName: () => nameOf(document.activeElement),
+    takenAway: () => takenAway, heard: () => heard, blur: () => document.activeElement.blur(),
+    /** The place on screen, as its section is named, and whether a dialog is open there. */
+    place: () => document.querySelector('#board section[aria-label]')?.getAttribute('aria-label') ?? null,
+    dialogOpen: () => document.querySelector('dialog')?.matches(':modal') === true,
     /** The centre of the first drawn `selector`, scrolled into view. */
     centre(selector) { const el = [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] },
   }
@@ -139,6 +153,7 @@ export async function hostedBoard(c, { sessionId, frame }) {
     async type(text) { await tab.type(text); await settle() },
     async space() { await tab.press({ key: ' ', code: 'Space', keyCode: 32, text: ' ' }); await settle() },
     async enter() { await tab.press({ key: 'Enter', code: 'Enter', keyCode: 13, text: String.fromCharCode(13) }); await settle() },
+    async escape() { await tab.press({ key: 'Escape', code: 'Escape', keyCode: 27 }); await settle() },
     /** The owner clicks into the hosted page's composer. */
     async goCompose() { await this.click('#' + COMPOSER) },
     composer: () => ask('textOf', '#' + COMPOSER),
