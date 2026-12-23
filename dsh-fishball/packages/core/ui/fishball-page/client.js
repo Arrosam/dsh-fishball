@@ -2206,6 +2206,7 @@ window.__ModuleLoader__.load({
       // Live Project records seen through syncProjects; used only to cross-check the bound session
       // when the board supplied a projectSessionId, and to seed live name/icon on open.
       let projectRecords = []
+      const projectListeners = new Set()
       // The task target whose openSession has not yet been observed on screen; while one is in flight
       // the page stays unready instead of falling back to the main view.
       let opening = null
@@ -2328,6 +2329,8 @@ window.__ModuleLoader__.load({
           restore()
           if (opening === mine) opening = null
           mark()
+          // DSH may have dropped its own selection on the way: with nothing shown, main is, never a blank center.
+          if (viewOf() === PAGE.view.none) select()
           return false
         }
         if (shows(sessionId)) {
@@ -2409,6 +2412,8 @@ window.__ModuleLoader__.load({
         if (!sessionId.startsWith(PROJECT.sessionPrefix) || !listed(sessionId)) return false
         const known = projectRecords.find((item) => item?.id === projectId)
         if (known !== undefined && 'projectSessionId' in known && known.projectSessionId !== sessionId) return false
+        // DSH lists an archived session but shows none for it.
+        if (projectArchived({ projectId, sessionId })) return false
         const previous = approved.get()
         const previousProject = approvedProject.get()
         const mine = Object.freeze({
@@ -2617,10 +2622,8 @@ window.__ModuleLoader__.load({
       }
       /**
        * PS1/CUI2: live Project records from the board/frame update only the approved target's
-       * displayed name/icon; the verified session id never changes. A missing target Project fails
-       * closed (clears the approval) so stale conversation chrome is never shown as an approved
-       * Project; an archived target Project returns to main (the archived session cannot stay
-       * shown); a record naming another session cannot replace the verified session (see below).
+       * displayed name/icon; the verified session id never changes. A missing or archived target
+       * Project returns to main (its session cannot stay shown); a record naming another session cannot replace the verified session (see below).
        */
       function syncProjects(projects) {
         const list = Array.isArray(projects) ? projects
@@ -2628,19 +2631,13 @@ window.__ModuleLoader__.load({
             : projects !== null && typeof projects === 'object' && typeof projects.id === 'string' ? [projects] : null
         if (list === null) return
         projectRecords = list
+        for (const listener of [...projectListeners]) listener()
         const current = approvedProject.get()
         if (current === null) return
         const record = list.find((item) => item?.id === current.projectId)
-        // A missing Project fails closed (the conversation is no longer an approved Project). A
-        // record naming another session cannot replace the verified session, so it only updates
+        // A record naming another session cannot replace the verified session, so it only updates
         // the live display metadata below and leaves the approved session id untouched.
-        if (record === undefined) {
-          approvedProject.set(null)
-          if (opening !== null && opening.projectId === current.projectId) opening = null
-          mark()
-          return
-        }
-        if (record.archived === true) {
+        if (record === undefined || record.archived === true) {
           leaveProject()
           return
         }
@@ -2654,12 +2651,17 @@ window.__ModuleLoader__.load({
       /** The board's own record of a Project as last synced (syncProjects), its drawn icon fields included, or undefined. */
       const boardRecord = (projectId) => projectRecords.find((item) => item?.id === projectId)
       /**
-       * PS1-WORKER: the live `{name, icon}` of a Project the board synced (syncProjects), or undefined: the ask deck names
+       * PS1-WORKER: the live `{name, icon, archived}` of a Project the board synced (syncProjects), or undefined: the ask deck names
        * a card's Project with it, so a rename or icon change shows on the chip without a new asks frame.
        */
       function projectRecord(projectId) {
         const record = boardRecord(projectId)
-        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon) })
+        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon), archived: record.archived === true })
+      }
+      /** Calls `listener` after each new list of Project records; answers what ends that. */
+      function onProjects(listener) {
+        projectListeners.add(listener)
+        return () => { projectListeners.delete(listener) }
       }
       /** The current approved non-main conversation target (Project or task), or null when none/main. */
       function viewTarget() {
@@ -2701,6 +2703,7 @@ window.__ModuleLoader__.load({
         openProjectSession,
         syncProjects,
         projectRecord,
+        onProjects,
         boardRecord,
         viewTarget,
         reopened,
@@ -3553,6 +3556,7 @@ window.__ModuleLoader__.load({
           // the Project's live look, or `icon` (a built-in id) while the board has not synced that Project; `seat` and
           // `glyph` are the px of a palette tile and of a bare glyph.
           projectRecord: projectId => session.projectRecord(projectId),
+          onProjects: listener => session.onProjects(listener),
           projectIcon({ id, icon }, { seat, glyph }) {
             const look = iconLookOf(session.boardRecord(id) ?? { icon }, seat, glyph)
             return h(DrawnIcon, { icon: look.icon, size: look.size })

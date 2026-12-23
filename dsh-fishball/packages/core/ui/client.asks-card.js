@@ -66,16 +66,18 @@ window.__ModuleLoader__.load({
        * PS1-WORKER (owner, 2026-12-20): a card of a Project's session or of one of its tasks names its Project by its live name and icon, never its id.
        * From another conversation than that Project's own (main, or a parent Project) the chip is a button that asks the
        * page to open that Project's session (`projects`, the deck's projectPort); in the Project's own conversation, or
-       * while its session cannot be opened, it is the plain chip.
+       * while its session cannot be opened (archived meanwhile), it is the plain chip. It follows the records, which change with no new card.
        */
       function ProjectChip({ project, copy, projects }) {
+        const [, redraw] = React.useReducer((count) => count + 1, 0)
+        React.useEffect(() => projects?.follow?.(redraw), [projects])
         const live = projects?.record(project.id)
         const name = live?.name || project.name || copy.projectUnnamed
         const iconId = live?.icon || project.icon
         const icon = iconId ? projects?.icon({ id: project.id, icon: iconId }) : null
         const face = [h(React.Fragment, { key: 'icon' }, icon), h('span', { key: 'name' }, name)]
         const chip = { className: C.chip + ' ' + C.project, [HOOK.project]: project.id }
-        if (!project.openable || projects?.canOpen() !== true) return h('span', chip, face)
+        if (!project.openable || live?.archived === true || projects?.canOpen() !== true) return h('span', chip, face)
         const label = copy.openProject(name)
         return h('button', { ...chip, type: 'button', [HOOK.projectOpen]: true, 'aria-label': label, title: label, onClick: () => projects.open(project, live?.name || project.name, iconId) }, face)
       }

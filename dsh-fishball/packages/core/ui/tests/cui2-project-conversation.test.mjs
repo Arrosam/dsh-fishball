@@ -18,7 +18,7 @@
  *   themselves;
  * - sender presentation: live Project name and icon in the existing Fishball avatar/name seat, six built-in
  *   icon ids with distinct rendering and folder fallback, live syncProjects metadata, blank name safely kept,
- *   disappeared project clears and fails closed, main sender preserved and no Project-only layout or guessed
+ *   a shown Project that disappears returns to main, main sender preserved and no Project-only layout or guessed
  *   owner-row CSS hiding;
  * - PS1-WORKER (owner, 2026-12-20): projectRecord (live {name, icon} from the records last synced) and projectIcon (the
  *   Project's icon drawn as the page draws it, self-drawn included; folder for an unknown id), which the ask deck's Project chip reads.
@@ -779,7 +779,7 @@ caseTest('CUI2-OPEN-GATE-01', 'protection gate pending and failed', 'while short
   assert.deepEqual(failed.ui.log.errors, [], 'no page errors')
 })
 
-caseTest('CUI2-OPEN-FAIL-01', 'openSession failures restore prior target', 'a throwing, rejecting or not-shown openSession returns false with no throw, and restores the prior approved target (null from main, or the previously shown Project target even when the failed attempt changed the displayed session)', async (c) => {
+caseTest('CUI2-OPEN-FAIL-01', 'openSession failures restore prior target', 'a throwing, rejecting or not-shown openSession returns false with no throw, and leaves what was shown (main, or the previously shown Project with its target); when it left another session displayed, which no approved view covers, the page selects main', async (c) => {
   const listed = [MAIN, PROJECT.a, PROJECT.b, TASK.a, OTHER]
   let mode = 'show'
   const tp = await createPage(c, {
@@ -819,16 +819,14 @@ caseTest('CUI2-OPEN-FAIL-01', 'openSession failures restore prior target', 'a th
     assert.equal(tp.target()?.sessionId, PROJECT.a, failureMode + ': approved target still A after showing failed B')
     await tp.show(PROJECT.a)
   }
+  // B is displayed although its open failed: no approved view, so the page would stay blank.
   mode = 'showThenReject'
-  const changed = await tp.openProject({ projectId: 'p_cui2_b', sessionId: PROJECT.b, name: 'Beta', icon: 'flag' })
+  const before = [...tp.state.opens]
+  assert.equal(await tp.openProject({ projectId: 'p_cui2_b', sessionId: PROJECT.b, name: 'Beta', icon: 'flag' }), false, 'a rejection after showing returns false')
   await tp.ui.settle()
-  assert.equal(changed, false, 'rejection after displaying B returns false')
-  assert.equal(tp.current(), PROJECT.b, 'displayed session is still B from the failed attempt')
-  assert.equal(tp.target()?.sessionId, PROJECT.a, 'approved target restored to A')
-  assertUnready(tp, 'unapproved displayed B is not ready')
-  await tp.show(PROJECT.a)
-  assertProjectShown(tp, PROJECT.a, 'showing restored A is ready')
-  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+  assertMain(tp, 'another session was left displayed')
+  assert.deepEqual(tp.state.opens, [...before, PROJECT.b, MAIN], 'main is opened once after it')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors on failures')
 })
 
 caseTest('CUI2-OPEN-STALE-01', 'latest selection wins over pending async', 'a pending openSession for A cannot override a newer B when it rejects or resolves late; a pending Project open superseded by return-to-main cannot resurrect its target, and the page never falls back to main on its own', async (c) => {
@@ -1663,31 +1661,179 @@ caseTest('CUI2-SYNC-PROJECTS-01', 'live Project metadata updates', 'openProjectS
   assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
 })
 
-caseTest('CUI2-SYNC-DISAPPEAR-01', 'disappeared target project clears and fails closed', 'syncProjects with a record list that no longer carries the approved target project clears the approved target and fails closed (not ready, not main-view) without navigating or falling back to main; a later record does not resurrect it; explicit return to main still works', async (c) => {
+caseTest('CUI2-SYNC-DISAPPEAR-01', 'a shown Project disappears', 'syncProjects with a list that no longer carries the shown Project (deleted) returns to main, like an archived one: main opened once, no Project target; a later record does not bring it back; a list without a Project that is not shown changes nothing', async (c) => {
   const tp = await createPage(c)
   await settled(tp)
-  await tp.syncProjects([{ id: 'p_cui2_a', name: 'Alpha', icon: 'rocket', projectSessionId: PROJECT.a }])
-  await tp.ui.settle()
-  assertMain(tp, 'syncProjects on main changes nothing')
+  const [alpha, beta] = [{ id: 'p_cui2_a', name: 'Alpha', icon: 'rocket', projectSessionId: PROJECT.a }, { id: 'p_cui2_b', name: 'Beta', icon: 'flag', projectSessionId: PROJECT.b }]
+  await tp.syncProjects([alpha, beta])
   assert.equal(await tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a, name: 'Alpha', icon: 'rocket' }), true, 'open project A')
   await tp.ui.settle()
   assertProjectShown(tp, PROJECT.a, 'A shown')
   const opens = [...tp.state.opens]
-  await tp.syncProjects([{ id: 'p_other', name: 'Other', icon: 'flag', projectSessionId: PROJECT.b }])
+  await tp.syncProjects([alpha])
   await tp.ui.settle()
-  assert.equal(tp.target(), null, 'disappeared target project clears the approved Project target')
-  assert.equal(tp.current(), PROJECT.a, 'disappearance does not navigate DSH')
-  assert.deepEqual(tp.state.opens, opens, 'disappearance does not call openSession or fall back to main')
-  assertUnready(tp, 'disappeared Project target fails closed')
-  await tp.syncProjects([{ id: 'p_cui2_a', name: 'Alpha', icon: 'rocket', projectSessionId: PROJECT.a }])
+  assertProjectShown(tp, PROJECT.a, 'another Project disappeared')
+  assert.deepEqual(tp.state.opens, opens, 'nothing opened for it')
+  await tp.syncProjects([beta])
   await tp.ui.settle()
-  assert.equal(tp.target(), null, 'a later record does not resurrect a cleared target on its own')
-  assert.equal(tp.current(), PROJECT.a, 'still no navigation on the later record')
-  assertUnready(tp, 'still fail-closed without an approved target')
-  await tp.returnToMain()
-  await settled(tp)
-  assertMain(tp, 'explicit return to main after disappearance')
+  assertMain(tp, 'the shown Project disappeared')
+  assert.deepEqual(tp.state.opens, [...opens, MAIN], 'main opened once')
+  await tp.syncProjects([alpha, beta])
+  await tp.ui.settle()
+  assertMain(tp, 'a later record does not bring it back')
+  assert.deepEqual(tp.state.opens, [...opens, MAIN], 'and opens nothing')
   assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+caseTest('CUI2-SYNC-DISAPPEAR-02', 'latest selection wins', 'A\'s open is still pending when the owner opens B: a list without A changes nothing of B; A\'s late end changes nothing either; a list without a Project whose open is still pending returns to main and its late end does not show it as approved', async (c) => {
+  const pending = new Map()
+  const tp = await createPage(c, { openHandler(id, own) { const held = pending.get(id); if (held) return held.promise; own.current.set({ key: id }); return undefined } })
+  await settled(tp)
+  const records = { a: { id: 'p_cui2_a', name: 'Alpha', projectSessionId: PROJECT.a }, b: { id: 'p_cui2_b', name: 'Beta', projectSessionId: PROJECT.b } }
+  await tp.syncProjects([records.a, records.b])
+  pending.set(PROJECT.a, deferred())
+  const openingA = tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a })
+  await tp.ui.settle()
+  assert.equal(await tp.openProject({ projectId: 'p_cui2_b', sessionId: PROJECT.b }), true, 'B opens')
+  await tp.syncProjects([records.b])
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'A disappeared')
+  pending.get(PROJECT.a).reject(new Error('fbtest: too late'))
+  await openingA
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'A\'s late end')
+  assert.equal(tp.target()?.projectId, 'p_cui2_b')
+  await tp.syncProjects([records.a, records.b])
+  pending.set(PROJECT.a, deferred())
+  const again = tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a })
+  await tp.ui.settle()
+  await tp.syncProjects([records.b])
+  await tp.ui.settle()
+  assertMain(tp, 'A disappeared while it was opening')
+  pending.get(PROJECT.a).resolve()
+  await again
+  await tp.ui.settle()
+  assertMain(tp, 'its late end')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+caseTest('CUI2-ONPROJECTS-01', 'followers of the records', 'fishballPageView.onProjects(listener) is called once after each syncProjects that brought a list, when projectRecord already answers from it; not for a call without a list; not after its unsubscribe, which leaves the others; unsubscribing twice is harmless', async (c) => {
+  const tp = await createPage(c)
+  await settled(tp)
+  const service = tp.view()
+  assert.equal(typeof service?.onProjects, 'function', 'fishballPageView.onProjects is a function')
+  const heard = { one: [], two: [] }
+  const off = service.onProjects(() => heard.one.push(service.projectRecord('p_cui2_a')?.name))
+  service.onProjects(() => heard.two.push(service.projectRecord('p_cui2_a')?.archived))
+  const alpha = { id: 'p_cui2_a', name: 'Alpha', icon: 'rocket', projectSessionId: PROJECT.a, archived: false }
+  await tp.syncProjects([alpha])
+  await tp.syncProjects([{ ...alpha, name: 'Alpha Two', archived: true }])
+  assert.deepEqual(heard, { one: ['Alpha', 'Alpha Two'], two: [false, true] })
+  for (const nothing of [undefined, null, 'x']) await tp.syncProjects(nothing)
+  assert.deepEqual([heard.one.length, heard.two.length], [2, 2], 'no list, no call')
+  off()
+  off()
+  await tp.syncProjects([alpha])
+  assert.deepEqual([heard.one.length, heard.two], [2, [false, true, false]], 'only the other one')
+})
+
+// ============================================================================ an archived Project cannot be opened (W3)
+/** What an open would change: the shown session, the panel, the approval, DSH's opens. */
+const standing = (tp, panels) => ({ current: tp.current(), ready: tp.ready(), mainView: tp.mainView(), target: tp.target(), opens: [...tp.state.opens], panels: [...panels] })
+for (const [how, archivedBy] of Object.entries({ 'the board\'s record': 'record', 'DSH\'s archived list alone': 'dsh' })) caseTest('CUI2-OPEN-ARCHIVED-01', how, 'openProjectSession of a Project archived by ' + how + ' answers false and changes nothing (shown session, panel, approval; DSH\'s openSession is not called), from main\'s, another Project\'s and a task\'s view; unarchived it opens', async (c) => {
+  const panels = []
+  const archived = store({ archivedSessionIds: [] })
+  const tp = await createPage(c, {
+    prepare(_page, ctx) {
+      const { get } = ctx
+      const workspaces = { list: archived }
+      ctx.workspaces = workspaces
+      ctx.get = (name) => (name === 'workspaces' ? workspaces : typeof get === 'function' ? get.call(ctx, name) : ctx[name])
+      const { selectPanel } = ctx.layout
+      ctx.layout.selectPanel = (...args) => { panels.push(args[0]); return selectPanel?.apply(ctx.layout, args) }
+    },
+  })
+  await settled(tp)
+  const records = (isArchived) => [
+    { id: 'p_cui2_a', name: 'Alpha', projectSessionId: PROJECT.a, archived: false },
+    { id: 'p_cui2_b', name: 'Beta', projectSessionId: PROJECT.b, archived: isArchived && archivedBy === 'record' },
+  ]
+  const archive = async (on) => {
+    if (archivedBy === 'dsh') archived.set({ archivedSessionIds: on ? [PROJECT.b] : [] })
+    await tp.syncProjects(records(on))
+    await tp.ui.settle()
+  }
+  const target = { projectId: 'p_cui2_b', sessionId: PROJECT.b, name: 'Beta', icon: 'flag' }
+  await archive(true)
+  const views = {
+    main: async () => {},
+    'another Project': async () => assert.equal(await tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a }), true),
+    'a task': async () => assert.equal(await tp.openTask({ taskId: 't_cui2', sessionId: TASK.a }), true),
+  }
+  for (const [label, show] of Object.entries(views)) {
+    await show()
+    await tp.ui.settle()
+    const before = standing(tp, panels)
+    assert.equal(before.ready, true, 'harness: ' + label + ' is shown')
+    assert.equal(await tp.openProject(target), false, label + ': refused')
+    await tp.ui.settle()
+    assert.deepEqual(standing(tp, panels), before, label + ': nothing changed')
+  }
+  await archive(false)
+  assert.equal(await tp.openProject(target), true, 'unarchived')
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'unarchived')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+
+// ============================================================================ DSH drops its selection and shows nothing (W3)
+const DROPS = Object.freeze({
+  'throws': () => { throw new Error('fbtest: openSession threw') },
+  'returns without showing it': () => undefined,
+  'rejects': () => Promise.reject(new Error('fbtest: openSession rejected')),
+  'resolves without showing it': () => Promise.resolve(),
+  'rejects later': () => new Promise((_resolve, reject) => setTimeout(reject, 20, new Error('fbtest: openSession rejected later'))),
+})
+for (const [how, end] of Object.entries(DROPS)) caseTest('CUI2-OPEN-DROPPED-01', how, 'DSH drops its main selection while opening a Project and then ' + how + ', nothing is shown: openProjectSession answers false and the page shows main, never no view; from main\'s, another Project\'s and a task\'s view; the next open works', async (c) => {
+  let dropping = false
+  const tp = await createPage(c, {
+    openHandler(id, own) {
+      if (dropping && id === PROJECT.b) { own.current.set({ key: null }); return end() }
+      own.current.set({ key: id })
+      return undefined
+    },
+  })
+  await settled(tp)
+  const target = { projectId: 'p_cui2_b', sessionId: PROJECT.b, name: 'Beta', icon: 'flag' }
+  for (const [label, show] of Object.entries({
+    main: async () => {},
+    'another Project': async () => assert.equal(await tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a }), true),
+    'a task': async () => assert.equal(await tp.openTask({ taskId: 't_cui2', sessionId: TASK.a }), true),
+  })) {
+    await show()
+    await tp.ui.settle()
+    dropping = true
+    assert.equal(await tp.openProject(target), false, label + ': refused')
+    await tp.ui.settle()
+    dropping = false
+    assertMain(tp, label)
+  }
+  assert.equal(await tp.openProject(target), true, 'the next open')
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'the next open')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+caseTest('CUI2-OPEN-DROPPED-02', 'latest selection wins', 'DSH drops its selection while opening A, still pending; the owner opens B; A then fails: B stays shown and main is not opened', async (c) => {
+  const held = deferred()
+  const tp = await createPage(c, { openHandler(id, own) { if (id === PROJECT.a) { own.current.set({ key: null }); return held.promise } own.current.set({ key: id }); return undefined } })
+  await settled(tp)
+  const openingA = tp.openProject({ projectId: 'p_cui2_a', sessionId: PROJECT.a })
+  await tp.ui.settle()
+  assert.equal(await tp.openProject({ projectId: 'p_cui2_b', sessionId: PROJECT.b }), true, 'B opens')
+  const opens = [...tp.state.opens]
+  held.reject(new Error('fbtest: too late'))
+  await openingA
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'B')
+  assert.deepEqual(tp.state.opens, opens, 'nothing else opened')
 })
 
 // ============================================================================ browser presentation rows
@@ -1913,8 +2059,8 @@ caseTest('CUI2-ICONS-BROWSER-01', 'six built-in Project icons and folder fallbac
 
 // ============================================================================ 6. PS1-WORKER: projectRecord and projectIcon
 // The owner (2026-12-20): the ask deck's Project chip shows the Project's name and built-in icon, read from this service.
-const recordFields = (record) => (record === undefined ? undefined : { name: record?.name, icon: record?.icon })
-caseTest('CUI2-PS1-RECORD-01', 'live Project records from syncProjects', 'fishballPageView.projectRecord(projectId) answers undefined before any sync and for an unknown id; after syncProjects it answers the live {name, icon} of the records last given: a blank or empty name is null, a missing/unknown/miscased icon is folder; a later sync replaces the records (an id no longer listed answers undefined, a renamed one its new name and icon); it never navigates', async (c) => {
+const recordFields = (record) => (record === undefined ? undefined : { name: record?.name, icon: record?.icon, archived: record?.archived })
+caseTest('CUI2-PS1-RECORD-01', 'live Project records from syncProjects', 'fishballPageView.projectRecord(projectId) answers undefined before any sync and for an unknown id; after syncProjects it answers the live {name, icon, archived} of the records last given (archived only for exactly true): a blank or empty name is null, a missing/unknown/miscased icon is folder; a later sync replaces the records (an id no longer listed answers undefined, a renamed one its new name and icon); it never navigates', async (c) => {
   const tp = await createPage(c)
   await settled(tp)
   const service = tp.view()
@@ -1926,20 +2072,24 @@ caseTest('CUI2-PS1-RECORD-01', 'live Project records from syncProjects', 'fishba
     { id: 'p_cui2_c', name: 'Gamma', projectSessionId: PROJECT.c },
     { id: 'p_cui2_d', name: '', icon: 'FLAG', projectSessionId: null },
     { id: 'p_cui2_e', name: 'Epsilon', icon: 'flask', projectSessionId: PROJECT.d, projectSessionStatus: 'pending' },
+    { id: 'p_cui2_f', name: 'Zeta', icon: 'book', projectSessionId: PROJECT.d, archived: true },
+    { id: 'p_cui2_g', name: 'Eta', icon: 'book', projectSessionId: PROJECT.d, archived: 'yes' },
   ])
   await tp.ui.settle()
   const DT = [
-    ['named, built-in icon', 'p_cui2_a', { name: 'Alpha', icon: 'rocket' }],
-    ['blank name, unknown icon', 'p_cui2_b', { name: null, icon: 'folder' }],
-    ['no icon', 'p_cui2_c', { name: 'Gamma', icon: 'folder' }],
-    ['empty name, miscased icon', 'p_cui2_d', { name: null, icon: 'folder' }],
-    ['a Project whose session is not active is still a record', 'p_cui2_e', { name: 'Epsilon', icon: 'flask' }],
+    ['named, built-in icon', 'p_cui2_a', { name: 'Alpha', icon: 'rocket', archived: false }],
+    ['blank name, unknown icon', 'p_cui2_b', { name: null, icon: 'folder', archived: false }],
+    ['no icon', 'p_cui2_c', { name: 'Gamma', icon: 'folder', archived: false }],
+    ['empty name, miscased icon', 'p_cui2_d', { name: null, icon: 'folder', archived: false }],
+    ['a Project whose session is not active is still a record', 'p_cui2_e', { name: 'Epsilon', icon: 'flask', archived: false }],
+    ['archived', 'p_cui2_f', { name: 'Zeta', icon: 'book', archived: true }],
+    ['archived, not exactly true', 'p_cui2_g', { name: 'Eta', icon: 'book', archived: false }],
   ]
   for (const [label, id, expected] of DT) assert.deepEqual(recordFields(service.projectRecord(id)), expected, label + ' (' + id + ')')
   for (const unknown of ['p_cui2_unknown', '', null, undefined]) assert.equal(service.projectRecord(unknown), undefined, 'unknown id ' + JSON.stringify(unknown) + ' answers undefined')
   await tp.syncProjects([{ id: 'p_cui2_a', name: 'Alpha Renamed', icon: 'book', projectSessionId: PROJECT.a }])
   await tp.ui.settle()
-  assert.deepEqual(recordFields(service.projectRecord('p_cui2_a')), { name: 'Alpha Renamed', icon: 'book' }, 'a later sync gives the live name and icon')
+  assert.deepEqual(recordFields(service.projectRecord('p_cui2_a')), { name: 'Alpha Renamed', icon: 'book', archived: false }, 'a later sync gives the live name and icon')
   assert.equal(service.projectRecord('p_cui2_c'), undefined, 'an id no longer listed answers undefined')
   assert.equal(tp.target(), null, 'records change no view target')
   assert.deepEqual(tp.state.opens, [MAIN], 'records open no session')
