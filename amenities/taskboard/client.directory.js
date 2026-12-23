@@ -217,7 +217,7 @@ window.__ModuleLoader__.load({
 
         focusFallback(root, status, control) {
           const target = control ?? (status ? markedBy(root, HOOK.sectionToggle, status) : undefined) ?? this.props.heading.current
-          target?.focus({ preventScroll: true })
+          focusIfHere(target)
         }
         /**
          * The frame's CSS motions on whole rows: a row or heading seen before and after slides from where it was, a restatused
