@@ -7,7 +7,8 @@
  * - none connected since the start → the first eligible entry; the last connected one deleted, disabled or succeeded →
  *   the first remaining eligible one; another one connecting becomes current and stays so when it leaves; a single entry
  *   never changes;
- * - it is recorded when a connection changes, not when somebody reads the snapshot (LAST-HOSTED-ST-04 reads nothing).
+ * - it is recorded when a connection changes, not when somebody reads the snapshot (LAST-HOSTED-ST-04 reads nothing);
+ * - the frame pushed for a connection change already names it (LAST-HOSTED-ST-05 judges the stream's frames alone).
  * Techniques: state transitions over connect / leave / reorder / restart, with the event stream watched for a moment of
  * another entry; a decision table of how the last connected entry stops being eligible. Real DSH, real MCP clients. The
  * drawn row is ../../ui/tests/layout/look-layout.test.mjs LOOK-LAYOUT-ST-01.
@@ -44,6 +45,14 @@ async function threeHosted(t, sdk) {
   const two = await hostedAgent(t, w, NAME.two, URLS.offerNewer)
   await putFirst(w, [older.entryKey, one.entryKey, two.entryKey])
   return { w, older, one, two }
+}
+/** One and Two alone, in that order. */
+async function twoHosted(t, sdk) {
+  const w = await sidebarWorld(sdk)
+  const one = await hostedAgent(t, w, NAME.one, URLS.offer)
+  const two = await hostedAgent(t, w, NAME.two, URLS.offerNewer)
+  await putFirst(w, [one.entryKey, two.entryKey])
+  return { w, one, two }
 }
 /** Every frame of `s` from the first naming `a` on names `a`. */
 function assertNeverLeft(s, a, what) {
@@ -191,5 +200,46 @@ export function registerLastHostedCases(sdk) {
       for (const step of steps) await (step[0] === '+' ? unseen.connect(t, world.w, world[step.slice(1)]) : unseen.leave(world[step.slice(1)]))
       await firstRead(world.w, world[current], steps.join(' '))
     })
+  }
+
+  // A DSH page is open: what it is pushed must already be right (lead, 2026-12-23). The oracle is the stream's frames alone;
+  // the state route is read only after they are judged, to show that a read agrees.
+  /** [label, steps, who is current after each (null: both connected, which of them is not this requirement's)]. */
+  const PUSHED = [
+    ['one alone', ['+two', '-two'], ['two', 'two']],
+    ['A leaves, then B', ['+one', '+two', '-one', '-two'], ['one', null, 'two', 'two']],
+    ['B leaves, then A', ['+one', '+two', '-two', '-one'], ['one', null, 'one', 'one']],
+    ['B connected first, A leaves, then B', ['+two', '+one', '-one', '-two'], ['two', null, 'two', 'two']],
+    ['B connected first, B leaves, then A', ['+two', '+one', '-two', '-one'], ['two', null, 'one', 'one']],
+    ['one after the other', ['+two', '-two', '+one', '-one'], ['two', 'two', 'one', 'one']],
+  ]
+  for (const olderFirst of [false, true]) {
+    for (const [label, steps, current] of PUSHED) {
+      const list = (olderFirst ? 'an older offline entry, ' : '') + 'A, B'
+      row(sdk, 'LAST-HOSTED-ST-05', label + (olderFirst ? ', older first' : ''), 'settings order ' + list + ' (A one, B two), the event stream open: ' + steps.join(' ') + ' → every frame pushed for a change names ' + current.map((who) => who ?? 'either').join(', '), async (t) => {
+        const world = olderFirst ? await threeHosted(t, sdk) : await twoHosted(t, sdk)
+        const { w } = world
+        const s = await stream(t, w)
+        assert.ok(await eventually(() => s.all().length > 0), 'no first frame')
+        const connected = new Set()
+        const onlineIn = (frame) => ['one', 'two'].filter((who) => frame.targets.find((target) => target.key === world[who].key)?.online)
+        const wrong = []
+        for (const [i, step] of steps.entries()) {
+          const before = s.all().length, who = step.slice(1)
+          if (step[0] === '+') { await unseen.connect(t, w, world[who]); connected.add(who) } else { await unseen.leave(world[who]); connected.delete(who) }
+          /** The frames pushed since that already state this step's connections. */
+          const pushed = () => s.all().slice(before).filter((frame) => JSON.stringify(onlineIn(frame)) === JSON.stringify([...connected].sort()))
+          assert.ok(await eventually(() => pushed().length > 0), step + ': no frame states the change; online in the frames since: ' + JSON.stringify(s.all().slice(before).map(onlineIn)))
+          await sleep(BUDGET.quietMs)
+          if (current[i] === null) continue
+          const want = statedOf(world[current[i]])
+          for (const [n, frame] of pushed().entries()) {
+            if (JSON.stringify(frame.hosted) !== JSON.stringify(want)) wrong.push(`${step}: frame ${n + 1} of ${pushed().length} names ${frame.hosted?.name ?? null}, not ${want.name}`)
+          }
+        }
+        assert.deepEqual(wrong, [])
+        assert.deepEqual((await snapshot(w)).hosted, statedOf(world[current.at(-1)]), 'a read afterwards')
+      })
+    }
   }
 }
