@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
-import { CLEAR, DEEPSEEK, FIRST_WORD_MS, FIXTURE, HARNESS, ICON, LOOK, TOOL, geometry, legacy, look, stored } from './constants.mjs'
+import { CLEAR, DEEPSEEK, FIRST_WORD_MS, FIXTURE, HARNESS, ICON, LOOK, TOOL, atWaitEnd, geometry, legacy, look, stored } from './constants.mjs'
 import { iconWorld, lookTarget, notSent, relisted, sentArgs, target, untilCount } from './world.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 4 }
@@ -70,7 +70,7 @@ async function atOnce({ office, from, deadline }, args, why) {
 async function atEnd({ office, from, deadline }, args, why) {
   await sentArgs(office, from.office + 1, args, why)
   const late = office.lastAt() - deadline
-  assert.ok(late >= 0 && late < HARNESS.lateMs, why + ': sent ' + late + ' ms from the wait\'s end')
+  assert.ok(atWaitEnd(late), why + ': sent ' + late + ' ms from the wait\'s end')
 }
 /** Core started with `settings` and the board's `word` shown to `office` as `args`. */
 async function spoken(settings, word, args) {

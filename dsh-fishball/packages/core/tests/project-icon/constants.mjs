@@ -75,4 +75,6 @@ export const FIXTURE = Object.freeze({
   invalid: 'invalid-arguments',
   boardRow: 'fbtest-board-row',
 })
-export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, holdMs: 1200, lateMs: 1500, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
+export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, holdMs: 1200, earlyMs: 5, lateMs: 1500, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
+/** Whether something `late` ms from a wait's end came at that end. The wait's timer and the timestamps read different clocks, so a few ms before it still count. */
+export const atWaitEnd = (late) => late >= -HARNESS.earlyMs && late < HARNESS.lateMs

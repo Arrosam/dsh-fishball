@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { JsonSseProbe } from 'fishball-test-helpers/sse-wire'
-import { CLEAR, FIRST_WORD_MS, HARNESS, ICON, MAIN_ICON } from './constants.mjs'
+import { CLEAR, FIRST_WORD_MS, HARNESS, ICON, MAIN_ICON, atWaitEnd } from './constants.mjs'
 import { iconWorld, quiet } from './world.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 2 }
@@ -62,7 +62,7 @@ async function seen({ w, page, frames }, states, why) {
 /** The status service told `absent` at `deadline` (a row reaches it once). */
 async function absentAt({ w }, deadline) {
   const late = (await w.told()).find(({ board }) => board === absent).at - deadline
-  assert.ok(late >= 0 && late < HARNESS.lateMs, 'absent ' + late + ' ms from the wait\'s end')
+  assert.ok(atWaitEnd(late), 'absent ' + late + ' ms from the wait\'s end')
 }
 
 /** [row, the steps after the first frame]; a step: a word of the board, or `wait` (nothing said until the wait is over). */
