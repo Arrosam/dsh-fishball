@@ -263,12 +263,6 @@ window.__ModuleLoader__.load({
 
       // The pick tooltip's words, the owner's literal string in every language (2026-12-11).
       const PICK_CLEARS = '再次点击以覆盖已输入文本'
-      const queueCopy = Object.freeze({
-        queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
-        retry: 'Retry', closing: 'Finishing round…',
-        uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
-        refresh: 'Refresh to answer these questions.',
-      })
       const SKIP_CLEARS = 'click again to skip'
       const en = {
         waiting: 'Waiting for you',
@@ -281,7 +275,10 @@ window.__ModuleLoader__.load({
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         highRisk: 'High risk',
         approves: 'Approves the high-risk action',
-        ...queueCopy,
+        queued: (count) => count + (count === 1 ? ' reply queued' : ' replies queued'),
+        retry: 'Retry', closing: 'Finishing round…',
+        uncertain: 'Answer not confirmed.', closeFailed: 'Round not closed.',
+        refresh: 'Refresh to answer these questions.',
         review: 'Task review',
         task: (taskId) => 'Task ' + taskId,
         project: (projectId) => 'Project ' + projectId,
@@ -299,7 +296,10 @@ window.__ModuleLoader__.load({
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         highRisk: '高风险',
         approves: '选择此项即批准该高风险操作',
-        ...queueCopy,
+        queued: (count) => count + ' 条回复待发送',
+        retry: '重试', closing: '正在结束本轮…',
+        uncertain: '回答未确认。', closeFailed: '本轮未结束。',
+        refresh: '请刷新后回答这些问题。',
         review: '任务复核',
         task: (taskId) => '任务 ' + taskId,
         project: (projectId) => '项目 ' + projectId,
