@@ -13,7 +13,7 @@
  * Which worker the call names is checked before this, by the board's `workSession` (bridge/index.js `workTask`).
  * Every other request is one answer, so a refusal never tells a task about another task's requests.
  */
-import { MCP, STATE } from '../../contracts/constants.js'
+import { MCP, REASON, STATE } from '../../contracts/constants.js'
 import { WORK_ROUTE } from './constants.js'
 import { requestKeyOf } from './delivery.js'
 import { taskOwnerOf } from './wake.js'
@@ -53,6 +53,8 @@ const asksHostApproval = (payload) => Array.isArray(payload?.questions)
 const ROOT_EVENTS = Object.freeze([MCP.eventTypes.permission, MCP.eventTypes.question, MCP.eventTypes.planReview, MCP.eventTypes.turnFinished])
 
 const refused = (code) => Object.freeze({ ok: false, code })
+/** Whether Fishball holds that offer for its owner: queued, taken in, or handed to a turn that failed before it took it in, whose request still waits. */
+const holds = (record) => WORK_ANSWERS.held.includes(record.state) || (record.state === STATE.discarded && record.reason === REASON.claimTurnEnded)
 
 /**
  * @param options.ledger - the acceptance ledger (ledger.js).
@@ -67,7 +69,7 @@ const refused = (code) => Object.freeze({ ok: false, code })
  *     session over, or an event of it arrived before `at`. Both synchronous, writing nothing.
  *   - `uncertain({targetId, sessionId})`: whether that session may be a Project task's worker, without proof (starts.js), so
  *     main may not answer or direct it; an owner handover settles it. Synchronous, writes nothing.
- *   - `handedOverSince({targetId, endpointEpoch, sessionId, since})`: whether the owner handed that session to Fishball after
+ *   - `handedOverSince({targetId, sessionId, since})`: whether the owner handed that session to Fishball after
  *     `since` (epoch ms), so its earlier task no longer explains it. Synchronous, writes nothing.
  *   - `knownRoot({targetId, endpointEpoch, sessionId})`: whether the connector itself named that id as a managed root
  *     session, by an event it raised for it. Synchronous, writes nothing.
@@ -105,10 +107,10 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
     seenBefore({ targetId, sessionId }, at) {
       return workerRecords(targetId, sessionId).some(({ event, receivedAt }) => event.type === MCP.eventTypes.handover || (receivedAt ?? event.at) < at)
     },
-    handedOverSince({ targetId, endpointEpoch, sessionId, since }) {
-      // Given over before that DSH was removed and added again counts too, as what is known of its tasks does.
+    handedOverSince({ targetId, sessionId, since }) {
+      // Given over under an earlier address of that DSH, or before it was removed and added again, counts too, as what is known of its tasks does.
       return ledger.records().some(({ event, receivedAt }) => event.type === MCP.eventTypes.handover && event.sourceSessionId === sessionId
-        && (event.source.targetId === targetId ? event.source.endpointEpoch === endpointEpoch : sameDsh(targetId, event.source.targetId)) && (receivedAt ?? event.at) > since)
+        && sameDsh(targetId, event.source.targetId) && (receivedAt ?? event.at) > since)
     },
     needsOwner({ targetId, endpointEpoch, sessionId, requestId }) {
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
@@ -125,14 +127,14 @@ export function createWorkAnswers({ ledger, now, sameDsh = (targetId, other) => 
       const latest = revisions.reduce((newest, record) => (newest === undefined || record.event.offer.revision > newest.event.offer.revision ? record : newest), undefined)
       if (latest === undefined) return false
       // A record from before events were routed by task has no route at all; one main had taken in by then is main's.
-      return latest[WORK_ROUTE.field] === null ? WORK_ANSWERS.held.includes(latest.state)
+      return latest[WORK_ROUTE.field] === null ? holds(latest)
         : latest[WORK_ROUTE.field] === undefined && latest.state === STATE.admitted
     },
     check({ taskId, bindingId, targetId, endpointEpoch, sessionId, requestId, offerId }) {
       const onEpoch = ledger.records().filter(({ event }) => event.source.targetId === targetId && event.source.endpointEpoch === endpointEpoch)
       const request = JSON.stringify([targetId, endpointEpoch, sessionId, requestId])
       const revisions = onEpoch.filter((record) => requestKeyOf(record) === request)
-      const offer = revisions.find((record) => record.event.offer.offerId === offerId && WORK_ANSWERS.held.includes(record.state))
+      const offer = revisions.find((record) => record.event.offer.offerId === offerId && holds(record))
       // Every revision counts for the latest, held or not: an older offer never answers once a newer one arrived.
       const latest = Math.max(...revisions.map((record) => record.event.offer.revision))
       if (offer === undefined || offer.event.offer.revision !== latest || taskOwnerOf(offer) !== taskId
