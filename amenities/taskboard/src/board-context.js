@@ -899,8 +899,9 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
-      // Core withdraws a retirement notice of a task being closed; it is still owed if that close is refused.
+      // Core withdraws a retirement notice of a task being closed; it is still owed if that close is refused, and over if not.
       if (item.retiredArmId !== undefined && isWholeTaskClosing(doc, item.taskIds[0])) continue
+      if (item.retiredArmId !== undefined && !retiredNoticeCurrent(doc, item)) { stale.push(item.noticeId); continue }
       // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
       // after a later move/deletion sink: it follows the task to its current owning Project (Default resolves to
       // main at call time). So does a retirement notice whose move was committed just before a restart.
@@ -938,7 +939,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         const fact = facts[id]
         if (!fact) continue
         const task = current.tasks.find((item) => item.id === fact.taskIds?.[0])
-        if (task !== undefined && task.project_id !== fact.projectId) {
+        if (fact.retiredArmId !== undefined ? !retiredNoticeCurrent(current, fact) : task !== undefined && task.project_id !== fact.projectId) {
           delete facts[id]
           removed = true
         }
