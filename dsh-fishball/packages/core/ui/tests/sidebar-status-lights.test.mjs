@@ -17,6 +17,9 @@
  * reply and a hidden waiting question left of its unchanged spinner and count, a rail icon without an own light shows its
  * descendants' highest, and both name the child Projects concerned. The slot stays the session's own.
  *
+ * The owner (2026-12-23): a session that waits on DSH's own request is not replying, though DSH says it runs
+ * (SSL-WAIT-*; the combinations and priorities with a native request show it as shownOf says).
+ *
  * The code review's changes (2026-12-23): the name and tooltip also say the time the row shows (SSL-TIME-*),
  * with every Project name isolated and child names quoted (SSL-BIDI-*; support/tree-page.mjs rowLabel builds them all).
  *
@@ -82,6 +85,11 @@ const question = (id, extra = {}) => ({ id, question: 'FBTEST ' + id + '?', ...e
 // ------------------------------------------------------------------------------------------------ facts
 /** How the "needs an answer" fact reaches the page: DSH's own pending interaction, or a Fishball card. */
 const VIA = Object.freeze({ native: 'native', card: 'card' })
+/**
+ * The facts a row shows for what a feeder feeds it: DSH keeps a session's turn running while its own request waits, and
+ * such a session is waiting, not replying (owner, 2026-12-23, SSL-WAIT-*). A Fishball card takes nothing away.
+ */
+const shownOf = (facts, via) => (via === VIA.native && facts.includes('answer') ? facts.filter((f) => f !== 'running') : facts)
 /**
  * Feeds a page's facts by row key; set(patch) sends only the feeds that changed, so a case can order their arrival.
  * An empty fact list says so in every feed (a present false), which is what a session that has settled reads as.
@@ -150,7 +158,7 @@ async function lit(p, field = 'signal') {
 
 // ------------------------------------------------------------------------------------------------ 1. combinations
 for (const [lang, via] of [['en', VIA.native], ['zh', VIA.card]]) {
-  caseTest('SSL-COMBO-DT-01', lang + ' ' + via, '(' + lang + ', the answer needed ' + (via === VIA.card ? 'by a Fishball card' : 'by DSH') + ') all 16 combinations of replying, failed, needs an answer, unread: the lane (aria-hidden) holds one mark, the first true fact, or none; the row carries the same value; unread alone decides data-fishball-session-unread and the bold name; the aria-label, equal to the tooltip, is the path and every true fact in priority order; no title, no hidden duplicate text; the time stays', async (c) => {
+  caseTest('SSL-COMBO-DT-01', lang + ' ' + via, '(' + lang + ', the answer needed ' + (via === VIA.card ? 'by a Fishball card' : 'by DSH') + ') all 16 combinations of replying, failed, needs an answer, unread: the lane (aria-hidden) holds one mark, the first true fact, or none; the row carries the same value; unread alone decides data-fishball-session-unread and the bold name; the aria-label, equal to the tooltip, is the path and every true fact in priority order; no title, no hidden duplicate text; the time stays' + (via === VIA.native ? '; with DSH\u2019s own request open the session is not replying, whatever DSH says of its turn (changed 2026-12-23, the owner: it was)' : ''), async (c) => {
     const keyOf = (i) => 'c' + String(i).padStart(2, '0')
     const ps = forest(COMBOS.map((_f, i) => node(keyOf(i))))
     const p = await page(c, ps, { lang, activity: Object.fromEntries(ps.map((r) => [r.projectSessionId, ago(OLD)])) })
@@ -159,7 +167,7 @@ for (const [lang, via] of [['en', VIA.native], ['zh', VIA.card]]) {
     assert.ok(time?.text, 'precondition: a time')
     const rowFacts = Object.fromEntries(COMBOS.map((facts, i) => [keyOf(i), facts]))
     await feeder(p, via).set(rowFacts)
-    const rows = await assertRows(p, rowFacts, 'rows', { lang })
+    const rows = await assertRows(p, Object.fromEntries(Object.entries(rowFacts).map(([k, f]) => [k, shownOf(f, via)])), 'rows', { lang })
     assert.deepEqual(COMBOS.map((_f, i) => rows[pid(keyOf(i))].nameWeight >= BOLD), COMBOS.map((f) => f.includes('unread')), 'bold follows unread alone')
     for (const i of COMBOS.keys()) assert.deepEqual(rows[pid(keyOf(i))].time, time, show(COMBOS[i]) + ' keeps its time')
     assert.deepEqual(seenRow(rows[MAIN]), expectedRow([], TREE.copy[lang].main), 'main, with no fact of its own, stays dark')
@@ -179,7 +187,7 @@ caseTest('SSL-COMBO-DT-02', 'main', 'the main row over all 16 combinations of it
 })
 
 for (const [lang, via] of [['en', VIA.card], ['zh', VIA.native]]) {
-  caseTest('SSL-COMBO-DT-03', 'rail ' + lang, '(' + lang + ') rail: over all 16 combinations each icon (main and first-level Projects) carries in its corner one badge, the same light by the same priority, or none, and the same aria-label and tooltip; no text and no title', async (c) => {
+  caseTest('SSL-COMBO-DT-03', 'rail ' + lang, '(' + lang + ') rail: over all 16 combinations each icon (main and first-level Projects) carries in its corner one badge, the same light by the same priority, or none, and the same aria-label and tooltip; no text and no title' + (via === VIA.native ? '; with DSH\u2019s own request open the session is not replying (changed 2026-12-23, the owner: it was)' : ''), async (c) => {
     const keyOf = (i) => 'c' + String(i).padStart(2, '0')
     const p = await page(c, forest(COMBOS.map((_f, i) => node(keyOf(i)))), { lang, collapsed: true })
     if (!p) return
@@ -188,11 +196,11 @@ for (const [lang, via] of [['en', VIA.card], ['zh', VIA.native]]) {
     await feed.set(rowFacts)
     let rows = await visible(p)
     assert.equal((await p.describe()).view, TREE.view.rail, 'precondition: the rail')
-    assert.deepEqual(Object.keys(rowFacts).map((k) => [k, seenIcon(rows[pid(k)])]), Object.entries(rowFacts).map(([k, f]) => [k, expectedIcon(f, rowLabel(pathOf(k), { facts: f }, lang))]))
+    assert.deepEqual(Object.keys(rowFacts).map((k) => [k, seenIcon(rows[pid(k)])]), Object.entries(rowFacts).map(([k, f]) => [k, expectedIcon(shownOf(f, via), rowLabel(pathOf(k), { facts: shownOf(f, via) }, lang))]))
     for (const facts of COMBOS) {
       await feed.set({ [MAIN]: facts })
       rows = await visible(p)
-      assert.deepEqual(seenIcon(rows[MAIN]), expectedIcon(facts, rowLabel(TREE.copy[lang].main, { facts }, lang)), 'main ' + show(facts))
+      assert.deepEqual(seenIcon(rows[MAIN]), expectedIcon(shownOf(facts, via), rowLabel(TREE.copy[lang].main, { facts: shownOf(facts, via) }, lang)), 'main ' + show(facts))
     }
     await noErrors(p)
   })
@@ -202,7 +210,7 @@ for (const [lang, via] of [['en', VIA.card], ['zh', VIA.native]]) {
 /** Every ordered pair of two different facts: which arrives first, which second. */
 const PAIRS = Object.freeze(FACTS.flatMap((first) => FACTS.filter((f) => f !== first).map((second) => [first, second])))
 for (const via of Object.values(VIA)) {
-  caseTest('SSL-PRIO-ST-01', via, '(answer ' + via + ') each of the six priority pairs in both arrival orders: the first fact shows its light; when the second arrives the higher one shows; when the higher one clears the lower one shows again', async (c) => {
+  caseTest('SSL-PRIO-ST-01', via, '(answer ' + via + ') each of the six priority pairs in both arrival orders: the first fact shows its light; when the second arrives the higher one shows; when the higher one clears the lower one shows again' + (via === VIA.native ? '; a native request on a running session replaces the spinner in either order (changed 2026-12-23, the owner: the spinner was the higher one)' : ''), async (c) => {
     const keyOf = ([a, b]) => a + b
     const p = await page(c, forest(PAIRS.map((pair) => node(keyOf(pair)))))
     if (!p) return
@@ -210,7 +218,7 @@ for (const via of Object.values(VIA)) {
     const stage = async (what, factsOf) => {
       const rowFacts = Object.fromEntries(PAIRS.map((pair) => [keyOf(pair), factsOf(pair)]))
       await feed.set(rowFacts)
-      await assertRows(p, rowFacts, what)
+      await assertRows(p, Object.fromEntries(Object.entries(rowFacts).map(([k, f]) => [k, shownOf(f, via)])), what)
     }
     await stage('the first fact', ([first]) => [first])
     await stage('both facts', (pair) => pair)
@@ -418,6 +426,65 @@ caseTest('SSL-CARD-ST-02', 'questions of one card', 'a card with a notice and tw
   }
   await p.asks([])
   await assertRows(p, { a: [], [MAIN]: [] }, 'the card closed')
+})
+
+// ------------------------------------------------------------------------------------------------ 5b. DSH's own request is no reply
+/** What DSH says of one session as its turn asks the owner and goes on -> the facts it shows. */
+const WAITING_TURN = (kind) => [
+  ['replying', { running: true }, ['running']], ['asks', { running: true, pending: kind }, ['answer']], ['answered, replying again', { running: true }, ['running']],
+  ['asks again, an older reply unread', { running: true, pending: kind, unread: true }, ['answer', 'unread']], ['answered', { running: true, unread: true }, ['running', 'unread']],
+  ['done', { unread: true }, ['unread']], ['read', {}, []],
+]
+for (const [place, collapsed] of [['wide', false], ['rail', true], ['folded', false]]) {
+  caseTest('SSL-WAIT-ST-01', place, ({ wide: 'main and a Project row', rail: 'main\u2019s and a Project\u2019s icon, and an icon with the session below it', folded: 'a folded parent of the session' })[place] + ': while DSH\u2019s own request (question, approval, plan-review) is open the session needs an answer and is not replying, though DSH says it runs: yellow, no spinner, not said to reply' + (place === 'folded' ? ', the existing count kept, no trailing spinner and no running sentence unless another hidden session really replies' : '') + '; answered it replies again, then it is done; after a failed reply red comes first and the name says both', async (c) => {
+    const ps = forest([node('a'), node('p', {}, [node('k'), node('j')])])
+    const p = await page(c, ps, { collapsed, activity: quiet(ps) })
+    if (!p) return
+    const sessions = [TREE.main, sid('a'), sid('k')]
+    const says = async (what, facts, other = []) => {
+      const kids = { k: facts, j: other }
+      if (collapsed) {
+        const rows = await visible(p)
+        assert.deepEqual([MAIN, 'a'].map((k) => seenIcon(rows[rowKey(k)])), [MAIN, 'a'].map((k) => expectedIcon(facts, rowLabel(pathOf(k), { facts }))), what)
+        assert.deepEqual(seenIcon(rows[pid('p')]), expectedIcon([], rowLabel(pathOf('p'), { kids: kidsOf(kids) }), [...facts, ...other]), what + ', below')
+        return
+      }
+      if (place === 'folded') await fold(p, 'p')
+      const asks = facts.includes('answer') || facts.includes('unread')
+      const held = { count: asks ? '1' : undefined, running: facts.includes('running') || other.includes('running') }
+      const rows = await assertRows(p, { [MAIN]: facts, a: facts, ...(place === 'folded' ? { p: [] } : {}) }, what, place === 'folded' ? { kids: { p: kids }, held: { p: held } } : {})
+      if (place !== 'folded') return
+      const h = rows[pid('p')].held
+      assert.deepEqual([h?.running ?? false, h?.count ?? null], [held.running, held.count ?? null], what + ': the trailing spinner and count')
+    }
+    for (const kind of Object.values(TREE.pending)) {
+      for (const [what, status, facts] of WAITING_TURN(kind)) {
+        await p.status(Object.fromEntries(sessions.map((id) => [id, status])))
+        await says(kind + ', ' + what, facts)
+      }
+      await p.failed(Object.fromEntries(sessions.map((id) => [id, true])))
+      await p.status({ ...Object.fromEntries(sessions.map((id) => [id, { running: true, pending: kind }])), [sid('j')]: STATUS.running })
+      await says(kind + ', after a failure, another really replying', ['failed', 'answer'], ['running'])
+      await p.failed(Object.fromEntries(sessions.map((id) => [id, false])))
+      await p.status({ ...Object.fromEntries(sessions.map((id) => [id, STATUS.idle])), [sid('j')]: STATUS.idle })
+    }
+    await noErrors(p)
+  })
+}
+
+caseTest('SSL-WAIT-DT-01', 'what still replies', 'a running session keeps its spinner with a pending interaction of another kind, and with a Fishball card (which ranks below it); a request ends the reply also when the running state comes from the sessions list; with both a request and a card it waits', async (c) => {
+  const rows = [
+    ['other', { running: true, pending: 'permission' }, false, false, ['running']], ['card', { running: true }, false, true, ['running', 'answer']],
+    ['listed', { running: 'unknown', pending: TREE.pending.approval }, true, false, ['answer']], ['listedonly', STATUS.unknown, true, false, ['running']],
+    ['both', { running: true, pending: TREE.pending.question }, false, true, ['answer']], ['othercard', { running: true, pending: 'permission' }, false, true, ['running', 'answer']],
+  ]
+  const p = await page(c, forest(rows.map(([k]) => node(k))), {
+    status: Object.fromEntries(rows.map(([k, status]) => [sid(k), status])), running: Object.fromEntries(rows.map(([k, , listed]) => [sid(k), listed])),
+    cards: rows.filter(([, , , asked]) => asked).map(([k]) => ownCard(k)),
+  })
+  if (!p) return
+  await assertRows(p, Object.fromEntries(rows.map(([k, , , , facts]) => [k, facts])), 'rows')
+  await noErrors(p)
 })
 
 // ------------------------------------------------------------------------------------------------ 6. whose light
@@ -921,14 +988,14 @@ const RAIL_COMBOS = Object.freeze([[], ...FACTS.map((f) => [f])].flatMap((own, i
  */
 const stagingState = (facts) => ['answer', 'failed', 'unread', 'running'].find((f) => facts.includes(f)) ?? null
 for (const [lang, via] of [['en', VIA.card], ['zh', VIA.native]]) {
-  caseTest('SSL-RAIL-DT-01', lang, '(' + lang + ') rail: own light (none or each of the four) x all 16 combinations below: the badge is the own light, else the highest below (changed for R15, 2026-12-23: nothing below showed); data-fishball-session-signal is the own light only; the name says the own facts, then each of the four states below with the child\u2019s name, also when the own light is the one shown; whatever staging\u2019s roll-up showed is still the badge or in the name', async (c) => {
+  caseTest('SSL-RAIL-DT-01', lang, '(' + lang + ') rail: own light (none or each of the four) x all 16 combinations below: the badge is the own light, else the highest below (changed for R15, 2026-12-23: nothing below showed); data-fishball-session-signal is the own light only; the name says the own facts, then each of the four states below with the child\u2019s name, also when the own light is the one shown; whatever staging\u2019s roll-up showed is still the badge or in the name' + (via === VIA.native ? '; a session below that waits on DSH\u2019s own request is not replying (changed 2026-12-23, the owner: it was)' : ''), async (c) => {
     const ps = forest(RAIL_COMBOS.map(({ key }) => node(key, {}, [node(key + 'x', {}, [node(key + 'k')])])))
     const p = await page(c, ps, { lang, collapsed: true, activity: quiet(ps) })
     if (!p) return
     await feeder(p, via).set(Object.fromEntries(RAIL_COMBOS.flatMap(({ key, own, below }) => [[key, own], [key + 'k', below]])))
     const rows = await visible(p)
-    const labelOf = ({ key, own, below }) => rowLabel(pathOf(key), { facts: own, kids: kidsOf({ [key + 'k']: below }) }, lang)
-    assert.deepEqual(RAIL_COMBOS.map(({ key }) => [key, seenIcon(rows[pid(key)])]), RAIL_COMBOS.map((row) => [row.key, expectedIcon(row.own, labelOf(row), row.below)]))
+    const labelOf = ({ key, own, below }) => rowLabel(pathOf(key), { facts: own, kids: kidsOf({ [key + 'k']: shownOf(below, via) }) }, lang)
+    assert.deepEqual(RAIL_COMBOS.map(({ key }) => [key, seenIcon(rows[pid(key)])]), RAIL_COMBOS.map((row) => [row.key, expectedIcon(row.own, labelOf(row), shownOf(row.below, via))]))
     for (const { key, own, below } of RAIL_COMBOS) {
       const was = stagingState([...own, ...below])
       if (was === null) continue

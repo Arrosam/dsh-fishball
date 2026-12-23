@@ -3127,7 +3127,7 @@ window.__ModuleLoader__.load({
     const later = (a, b) => (b !== null && (a === null || b > a) ? b : a)
     /**
      * One session's facts, read as DSH's own session rows read them (dsh-client-ui-workspace): running from
-     * the status table, else the session list; `attention` what asks for the owner in DSH's own terms (waiting,
+     * the status table, else the session list, and never while DSH's own request waits (owner, 2026-12-23); `attention` what asks for the owner in DSH's own terms (waiting,
      * or an unread reply, red when its run failed), which a folded parent counts; `active` (README "折叠"):
      * running, any attention, a message within TREE.activeWindowMs, or on screen now. `lights` are the row's
      * own true facts in TREE.light's order, the first one drawn: the failure is core's projection, which stays
@@ -3138,8 +3138,9 @@ window.__ModuleLoader__.load({
     function sessionFacts(sessionId, { list, statuses, asked, now, shown }) {
       if (sessionId === null) return NO_FACTS
       const status = statuses?.get?.(sessionId)
-      const running = (status?.running ?? list?.byId?.[sessionId]?.running) === true
       const pending = TREE.waitingKinds.includes(status?.pendingInteraction?.kind)
+      // DSH's own question, approval or plan review keeps its turn open, but the session only waits for the owner then.
+      const running = (status?.running ?? list?.byId?.[sessionId]?.running) === true && !pending
       const unread = status?.completionUnread === true
       const attention = pending ? TREE.signal.waiting : unread ? (status.completionFailed === true ? TREE.signal.failed : TREE.signal.unread) : null
       const on = { running, failed: projectedOf(list, sessionId, SIDEBAR.failedKey) === true, waiting: pending || asked.has(sessionId), unread }
