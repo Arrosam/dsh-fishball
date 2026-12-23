@@ -113,6 +113,8 @@ const onPage = (p, fn, ...args) => p.tab.evaluate('(' + fn + ')(' + args.map(sho
 /** A page whose main row shows `status` (null: none), a Project tree under it. */
 async function statusPage(t, status, options = {}) {
   const p = await treePage(t, forest([node('a', {}, [node('b')])]), { ...options, dsh: true, awaitMain: status === null, start: STARTS[status] ?? {} })
+  // The main icon is an empty seat until its look is known.
+  await p.appearance({ icon: 'fishball', color: 'magenta' })
   const kind = async () => (await onPage(p, MEASURE, TREE.hooks)).kind
   assert.ok(await until(async () => (await kind()) === status, TREE.budgetMs), 'precondition: the status is ' + status + ', got ' + await kind())
   await p.settle()
