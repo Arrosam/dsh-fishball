@@ -11,6 +11,7 @@ import { PROJECT_MESSAGE_TOOL } from './project-tools.js'
 import { STATUS } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
 import { requestsView } from './exchanges.js'
+import { startsNeeded } from './project-start.js'
 import { leadFailureOf } from './view.js'
 import { MANAGER_RULES } from './manager-rules.js'
 import { unfinishedCount } from './board.js'
@@ -109,8 +110,10 @@ function renderLiveBoard(board) {
     const leadFailure = leadFailureOf(board, task)
     return leadFailure === undefined ? [] : [{ taskId: task.id, leadFailure }]
   })
-  return watching.length || dependencies.length || feedback.length || openRequests.length || leadFailures.length
-    ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, dependencies, feedback, openRequests, ...(leadFailures.length === 0 ? {} : { leadFailures }) }) : MEMO_CONTEXT.absent
+  // Projects that wait for a start (project-start.js); the notice of one may have been withdrawn, or read by an earlier main session.
+  const projectsToStart = startsNeeded(board)
+  return watching.length || dependencies.length || feedback.length || openRequests.length || leadFailures.length || projectsToStart.length
+    ? LIVE_BOARD_CONTEXT.heading + '\n' + JSON.stringify({ watching, dependencies, feedback, openRequests, ...(leadFailures.length === 0 ? {} : { leadFailures }), ...(projectsToStart.length === 0 ? {} : { projectsToStart }) }) : MEMO_CONTEXT.absent
 }
 
 /**

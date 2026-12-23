@@ -6,6 +6,8 @@
  *
  * On the Project record: `startNotice` `{noticeId, again?}`, this situation's notice; `firstTurn` (PROJECT.firstTurn), kept from
  * the start until the session completed a turn. A record without `firstTurn` had one, or is from before this rule.
+ * `startTold`: the notices given since the session last completed a turn. Main starts it again when told, so a cause that stays
+ * would tell it forever; after EXCHANGE_LIMIT.tells it is told no more (the owner's three-reminders rule), and the page still shows it.
  */
 import { randomUUID } from 'node:crypto'
 import { TURN_OUTCOME } from 'fishball-shared/wake-source'
@@ -29,17 +31,25 @@ export const needsStart = (doc, project) => project !== undefined && project.id 
 /** The notice as it is when read. */
 export const startText = (project) => (isLegacyProject(project) ? START.never(project) : START.failed(project, project.projectHandoff?.lastError ?? PROJECT.run.failedCode))
 
-/** Tells main that `projectId` needs a start, unless it was told of this situation. */
+/** Tells main that `projectId` needs a start, unless it was told of this situation, or as often as it is told in a row. */
 export function tellNeedsStart(doc, projectId) {
   const project = projectIn(doc, projectId)
-  if (!needsStart(doc, project) || project.startNotice !== undefined) return doc
+  if (!needsStart(doc, project) || project.startNotice !== undefined || (project.startTold ?? 0) >= EXCHANGE_LIMIT.tells) return doc
   return told(doc, project, 0)
 }
 function told(doc, project, again) {
   const noticeId = START.notice + project.id + START.separator + randomUUID()
-  const marked = withProject(doc, project, { ...project, startNotice: { noticeId, ...(again === 0 ? {} : { again }) } })
+  const marked = withProject(doc, project, {
+    ...project, startNotice: { noticeId, ...(again === 0 ? {} : { again }) },
+    // Told again because it was not read is the same notice.
+    startTold: (project.startTold ?? 0) + (again === 0 ? 1 : 0),
+  })
   return withNotice(marked, { noticeId, taskIds: [], wake: true, needsStart: project.id, text: startText(project), recipient: FACT_RECIPIENT.project, projectId: PROJECT.defaultId })
 }
+
+/** The Projects main's live board lists as not running for want of a start: each that failed, and one never started once main was told. */
+export const startsNeeded = (doc) => doc.projects.filter((project) => needsStart(doc, project) && (!isLegacyProject(project) || project.startNotice !== undefined))
+  .map(({ id, name, projectHandoff }) => ({ projectId: id, name, ...(projectHandoff?.lastError === undefined ? {} : { code: projectHandoff.lastError }) }))
 
 /** `doc` with main told of every Project that needs a start and has a waking fact of the board waiting. */
 export const tellWaitingStarts = (doc) => [...new Set(Object.values(doc.facts ?? {})
@@ -55,7 +65,10 @@ export function startUnread(doc, projectId, key) {
 
 /** Whether the board's queued fact `ref` about a Project's start (`needsStart`, `startedAgain`) still holds. */
 export function startFactCurrent(doc, key, ref) {
-  if (ref.startedAgain !== undefined) return projectIn(doc, ref.startedAgain)?.firstTurn === FIRST_TURN.retried
+  if (ref.startedAgain !== undefined) {
+    const again = projectIn(doc, ref.startedAgain)
+    return again?.firstTurn === FIRST_TURN.retried && again.goOn === key
+  }
   const project = projectIn(doc, ref.needsStart)
   return needsStart(doc, project) && project.startNotice?.noticeId === key
 }
@@ -69,8 +82,9 @@ export function startFailed(project, handoff, code) {
 /** `project` started, its handoff at `state`. A first turn that has already failed meanwhile stands: only a new start clears it. */
 function started(project, state) {
   if (project.firstTurn === FIRST_TURN.failed) return { ...project, projectHandoff: withProjectHandoff(project.projectHandoff, state, project.projectHandoff.lastError) }
-  const { startNotice: _over, ...rest } = project
-  return { ...rest, projectSessionStatus: STATUS.active, projectHandoff: withProjectHandoff(project.projectHandoff, state) }
+  const { startNotice: _over, startTold, ...rest } = project
+  // Only a completed turn shows that the cause is gone (`projectTurnEnded`); without one to wait for, the start itself does.
+  return { ...rest, ...(project.firstTurn === undefined || startTold === undefined ? {} : { startTold }), projectSessionStatus: STATUS.active, projectHandoff: withProjectHandoff(project.projectHandoff, state) }
 }
 
 /**
@@ -88,10 +102,14 @@ export function withStarted(doc, project, state) {
 export const retried = (project) => (project.firstTurn === FIRST_TURN.failed ? { ...project, firstTurn: FIRST_TURN.retried } : project)
 /** Whether the Project's first turn failed, so that no recovery runs its session again: only an explicit start does. */
 export const firstTurnFailed = (project) => project.projectSessionStatus === STATUS.startFailed && (project.firstTurn === FIRST_TURN.failed || project.firstTurn === FIRST_TURN.retried)
-const tellStartedAgain = (doc, projectId) => withNotice(doc, {
-  noticeId: START.again + projectId + START.separator + randomUUID(), taskIds: [], wake: true, startedAgain: projectId,
-  text: START.goOn, recipient: FACT_RECIPIENT.project, projectId,
-})
+function tellStartedAgain(doc, projectId) {
+  const project = projectIn(doc, projectId)
+  const noticeId = START.again + projectId + START.separator + randomUUID()
+  // Only the newest holds (`startFactCurrent`): one an earlier try left unread must not give the session another turn.
+  return withNotice(withProject(doc, project, { ...project, goOn: noticeId }), {
+    noticeId, taskIds: [], wake: true, startedAgain: projectId, text: START.goOn, recipient: FACT_RECIPIENT.project, projectId,
+  })
+}
 
 /**
  * A turn of a Project's session ended (core's fact). An error before it ever completed one is a failed start; the first
@@ -101,7 +119,7 @@ export function projectTurnEnded(doc, { projectId, sessionId, outcome, error, er
   const project = projectIn(doc, projectId)
   if (project?.firstTurn === undefined || project.projectSessionId !== sessionId) return doc
   if (outcome === TURN_OUTCOME.completed) {
-    const { firstTurn: _done, ...rest } = project
+    const { firstTurn: _done, startTold: _told, goOn: _goOn, ...rest } = project
     return withProject(doc, project, rest.projectSessionStatus === STATUS.startFailed ? started(rest, project.projectHandoff.state) : rest)
   }
   if (error !== true || project.firstTurn === FIRST_TURN.failed) return doc

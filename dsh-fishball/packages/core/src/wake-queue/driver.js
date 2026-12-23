@@ -1179,6 +1179,27 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         && lane.recovery === undefined && lane.withheldRequest === undefined && lane.writes.size === 0
     },
     /**
+     * Withdraws records (`match`) of a lane whose copy waits in an idle Session's inbox: handed over, never admitted (the turn
+     * failed first), and no longer wanted by their source. Left there, each would cost the Session a turn of its own later. A
+     * running Session is left alone: its step is checked as ever, and the next change asks again.
+     */
+    async withdrawIdle(rawTarget, match) {
+      const lane = closed ? undefined : lanes.get(wakeTarget(rawTarget).sessionId)
+      const agent = lane?.bound?.agent
+      if (agent === undefined || agent.status !== HOST.idle) return
+      for (const messageId of [...lane.frozen.keys()]) {
+        const members = lane.queue.members(messageId)
+        const gone = members.filter(match).map(({ seq }) => seq)
+        if (gone.length === 0 || !handover.removeCopy(agent, messageId)) continue
+        handover.forget(messageId)
+        const kept = members.filter((record) => !match(record)).map(({ seq }) => seq)
+        await track(lane, lane.queue.settle(messageId, OUTCOME.discarded, gone))
+        if (kept.length > 0) giveBack(lane, messageId, kept)
+        forgetMessage(lane, messageId)
+      }
+      postLane(lane)
+    },
+    /**
      * L06: retires one task delivery identity's queued work when its task closes: every pending, unhanded
      * record stamped with `delivery` is settled `dismissed` with `reason` (terminal, so a replay never
      * re-queues it), as is any still-handed handoff of that identity; an awaiting continuation of that

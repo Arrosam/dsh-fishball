@@ -13,7 +13,7 @@ import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
 import { FAILURE } from './constants/failures.js'
 import { failureRead, failureText, failureUnread, tellAgain, gaveUp, handled, readdressFailure, tellFailure, turnCompleted } from './failures.js'
-import { projectTurnEnded, startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
+import { needsStart, projectTurnEnded, startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -230,15 +230,16 @@ const laneTurn = (task, turn, toTask) => (turn !== undefined && (toTask
 /**
  * The follow-up of `task` at the turn end `key` (a turn's, or a restart recovery's) for its due `units`, addressed by
  * `address` (main's when empty): it takes over each unit's pending and latest key, so an older queued one turns obsolete.
+ * `restarted`: a recovery's, so what its idle sessions were doing may have been cut (wake.js cutByRestart).
  */
-function followUp({ wakes, facts }, task, key, units, address) {
+function followUp({ wakes, facts }, task, key, units, address, restarted = false) {
   if (key === undefined || units.length === 0) return
   const noticeId = FACT.repeat(key, task.id)
   for (const { id } of units) {
     wakes[id].pendingKey = noticeId
     wakes[id].latest = noticeId
   }
-  facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: key, units, ...address }
+  facts[noticeId] = { noticeId, taskIds: [task.id], wake: true, turn: key, units, ...(restarted ? { restarted } : {}), ...address }
 }
 /**
  * A derived edge told to main before its task's own Session was bound: S04 binds a new card only after the add commit,
@@ -246,14 +247,14 @@ function followUp({ wakes, facts }, task, key, units, address) {
  * copy turns obsolete (projection: its edge is no longer the unit's) before main, still in the turn that added the
  * card, is handed it. A binding never changes, so this happens at most once per edge. Not withdrawn: an owner
  * instruction (it keeps the lane it was given), and a watching task's edge, which is its fire notice (watches.js),
- * not a derived one. A fire notice carries its task recipient from the start (A04: watches.js fire; rememberNotice
+ * not a derived one; a fire its manager was told of, since the task had no Session yet, is the Session's once it has one. A fire notice carries its task recipient from the start (A04: watches.js fire; rememberNotice
  * keeps it on the wake edge).
  * The re-derived fact stays behind the task's brief (core task-handoff.js hands the brief over in the bind answer's
  * continuation): this fact reaches core only from the publisher's microtask through core's durable queue write, and
  * as an ordinary record it then waits out the quiet window before its lane takes it.
  */
 const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient !== FACT_RECIPIENT.task
-  && wake.owner === undefined && !isWatching(task)
+  && wake.owner === undefined && (!isWatching(task) || (wake.recipient === FACT_RECIPIENT.project && wake.edge === firedWatchNotice(task)))
 
 /**
  * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
@@ -427,9 +428,9 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
     // Manager-lane follow-ups always address the owning Project manager, even when the task has its own Session
     // (a pre-binding manager wake edge on a watching task, or a recovered manager follow-up); task-lane own units
     // keep the task's factAddress.
-    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, managerAddress(task))
+    followUp({ wakes, facts }, task, laneTurn(task, turn, false) ?? recovery, due, managerAddress(task), laneTurn(task, turn, false) === undefined)
     // At the task's own completed turn end, or (S05) this binding's one restart recovery of its lane.
-    followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, factAddress(task))
+    followUp({ wakes, facts }, task, laneTurn(task, turn, true) ?? recovery, ownDue, factAddress(task), laneTurn(task, turn, true) === undefined)
     // FIX-WAKELOOP: units whose backoff elapsed, under a key of their own (no turn ended for them).
     followUp({ wakes, facts }, task, resumed.length ? newId(SCHEDULE.notice.wake) : undefined, resumed, managerAddress(task))
   }
@@ -647,7 +648,8 @@ function projection(doc, { stateOf, held, stopping }, available) {
     }
     // Exchange texts (exchanges.js): the manager's words while the task is open, a Task's request while it is unanswered.
     if (ref.exchangeId) return exchangeCurrent(task, ref.exchangeId, ref.projectId !== undefined) ? { ref, task, ready: open } : undefined
-    if (ref.watchId && !watchNoticeCurrent(ref, task)) return undefined
+    // A fire addressed to the manager tells it to start the task's session: over once the task has one, which hears of the fire itself.
+    if (ref.watchId && (!watchNoticeCurrent(ref, task) || (ref.projectId !== undefined && hasTaskSession(task)))) return undefined
     if (!ref.units) return { ref, ready: open && !holds.has(ref.stepId) }
     const units = []
     let valid = false
@@ -703,7 +705,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
         const instruction = ref.blockId ? (role === HOST.role.task ? WAKE_TEXT.dependencyChangedOwn : WAKE_TEXT.dependencyChanged) : undefined
         // FIX-WAKELOOP: a manager-lane unit with ineffective answers carries the strengthened line (stall.js); a task's own lane never stalls.
         const stall = role === HOST.role.task ? undefined : doc.wakes[unit.id]?.stall
-        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction, role, stall }))
+        if (step || !followsSteps(task)) lines.push(wakeEntry({ task, step, sessions, now: at, tally, instruction, role, stall, restarted: ref.restarted === true }))
         else {
           // A running procedure's own task (its owner instruction) stalls like any unit: once it has, it gets an entry too.
           const entry = procedureStallEntry({ task, sessions, now: at, tally, role, stall })
@@ -903,6 +905,8 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         stale.push(effective.noticeId)
         continue
       }
+      // Only a start lets that Project take it (project-start.js): not tried, so no retry delay holds it back once the Project runs.
+      if (effective.recipient === FACT_RECIPIENT.project && needsStart(doc, doc.projects.find(({ id }) => id === effective.projectId))) continue
       busy.add(effective.noticeId)
       // Project facts are grouped per record stamp (projectId + taskId) so one stamped taskId is never applied to
       // another task's event on a shared Project turn end. Main/legacy grouping is unchanged.
@@ -945,6 +949,8 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
   let closed = false
   let view
   const seen = new Set()
+  /** Each Project's last turn end not yet applied to its record (`projectTurnEnded`), by Project id. */
+  const turnEnds = new Map()
   function holds(doc) {
     const ids = new Set([...held(doc), ...(claimOf(doc)?.tasks ?? [])])
     for (const closing of closingJournals(doc)) ids.add(closing.taskId)
@@ -1015,7 +1021,11 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).
       const consumedDoc = end && !repeat ? withConsumedTurn(derived, fact) : derived
-      const ended = projectId === undefined ? consumedDoc : projectTurnEnded(consumedDoc, fact)
+      // A Project being deleted takes no write: its end is kept and applied once the deletion is over, if the Project still stands.
+      const claimed = claimOf(doc)?.projects
+      // A completed one is not displaced by a later error: that first turn did complete.
+      if (projectId !== undefined && end && turnEnds.get(projectId)?.outcome !== TURN_OUTCOME.completed) turnEnds.set(projectId, fact)
+      const ended = [...turnEnds].filter(([id]) => !claimed?.has(id)).reduce((next, [id, last]) => { turnEnds.delete(id); return projectTurnEnded(next, last) }, consumedDoc)
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: turnCompleted(ended, taskId) }
       return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, now()) : ended }

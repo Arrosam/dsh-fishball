@@ -6,6 +6,7 @@
  */
 import { WAKE_ORIGIN, WAKE_PRODUCER, WAKE_REFUSAL } from 'fishball-shared/wake-source'
 import { NOTICES, observeProducers, ownedRegistration, WakeRefusal, callerOf, mapInputs, wakeInputOf } from './notices.js'
+import { messageIdOf } from './queue.js'
 import { WAKE_STORE, wakeRefusal } from './store.js'
 
 /**
@@ -130,10 +131,13 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
       return view.settle(record, outcome)
     },
   })
-  /** The board hears of a withdrawal as of any other outcome: a notice withdrawn for a close that is then refused is owed again. */
-  async function withdraw(obsolete, view) {
-    const gone = await queue.discard(obsolete)
-    for (const record of gone) await Promise.resolve(view.settle(record, WAKE_STORE.outcome.discarded)).catch(warn)
+  /**
+   * The board hears of a withdrawal as of any other outcome: a notice withdrawn for a close that is then refused is owed again.
+   * Settled through the queue, so an outcome the board could not take (a stop came between, its write failed) is replayed.
+   */
+  async function withdraw(obsolete) {
+    const seqs = obsolete.map(({ seq }) => seq)
+    await queue.settle(messageIdOf(seqs), WAKE_STORE.outcome.discarded, seqs)
   }
   function changed(next) {
     const previous = registration
@@ -147,7 +151,9 @@ export function createBoardQueue({ ctx, driver, queue, migration, journal, impor
     if (attached && queue.unapplied().some(({ members }) => members.some(board))) void queue.replayOutcomes().catch(warn)
     // Holds can lift without a new occurrence. Only a withdrawn fact loses its old deadline.
     const obsolete = queue.pending().filter((record) => board(record) && view.isObsolete(record))
-    if (obsolete.length && registration === next && next.isLive()) void withdraw(obsolete, view).catch(warn)
+    if (obsolete.length && registration === next && next.isLive()) void withdraw(obsolete).catch(warn)
+    // A fact already handed over may wait in an idle Session's inbox, whatever its lane, because the turn that took it failed first.
+    for (const target of queue.targets?.() ?? []) void Promise.resolve(driver.withdrawIdle?.(target, (record) => board(record) && view.isObsolete(record))).catch(warn)
   }
   const service = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
