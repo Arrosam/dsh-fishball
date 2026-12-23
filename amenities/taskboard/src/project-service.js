@@ -252,7 +252,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
         return done({ ok: false, code: PROJECT.run.failedCode })
       }
       await settleHandoffSuccess(projectId, sessionId, requestId, settled.state)
-      return done({ ok: true, sessionId }, !settled.admitted)
+      // `project` is from before this start: one whose first turn had failed is told to go on (withStarted).
+      return done({ ok: true, sessionId }, !settled.admitted || [PROJECT.firstTurn.failed, PROJECT.firstTurn.retried].includes(project.firstTurn))
     } catch (error) {
       const code = typeof error?.code === 'string' && error.code !== '' ? canonicalProjectCode(error.code) : PROJECT.run.failedCode
       await settleHandoffFailure(projectId, sessionId, requestId, code, how)
