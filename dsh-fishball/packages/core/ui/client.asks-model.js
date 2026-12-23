@@ -670,7 +670,8 @@ window.__ModuleLoader__.load({
         const cut = (head, tail, shown, total, unit) => Object.freeze({ head: joined(units.slice(0, head)), tail: joined(units.slice(tail)), shown, total, unit })
         if (lines > PV.lines) {
           const [head, tail] = [breaks[PV.headLines - 1], breaks.at(-1) + 1]
-          if (head - (PV.headLines - 1) + units.length - tail <= PV.chars) return cut(head, tail, PV.lines, lines, PV.unit.lines)
+          // As shown: the first lines with the line feed between them, the one before the last line, and that line.
+          if (head + 1 + units.length - tail <= PV.chars) return cut(head, tail, PV.lines, lines, PV.unit.lines)
         } else if (units.length <= PV.chars) return null
         return cut(PV.headChars, units.length - PV.tailChars, PV.chars, units.length, PV.unit.chars)
       }

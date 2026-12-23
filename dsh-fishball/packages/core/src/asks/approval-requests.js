@@ -159,7 +159,7 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
     stateOf,
 
     /** Why `approval` cannot be allowed now, read live, or undefined when it can. A rejection (`allows` false) only needs the same request, whatever it does by now. */
-    async check(approval, issuer, allows = true) {
+    async check(approval, issuer, allows) {
       const state = stateOf(approval, issuer)
       if (state !== undefined) return state
       const found = await read(approval)

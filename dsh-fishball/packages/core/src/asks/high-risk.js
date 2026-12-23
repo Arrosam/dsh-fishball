@@ -165,7 +165,8 @@ export function createHighRiskGate({ enabled, useApproval, authorize, inspect, d
       const low = found.assessment.risk === APPROVAL.risk.low
       const allow = () => send(sentArgs(args, nested, low ? APPROVAL.risk.low : APPROVAL.risk.high))
       if (decision === APPROVAL.decision.grant && !low) return refusal(HIGH_RISK.refusal.grantNeedsLowRisk)
-      const ref = refOf(args, nested)
+      // One card answer allows one call; it says nothing about a grant, which stands on the low risk alone.
+      const ref = decision === APPROVAL.decision.grant ? undefined : refOf(args, nested)
       // From here to the send nothing waits unless a card is used, so neither the switch nor a rejection can change in between.
       if (declined(request, caller)) return refusal(HIGH_RISK.refusal.rejected)
       if (ref === undefined) return low || !enabled() ? allow() : refusal(HIGH_RISK.refusal.needed)

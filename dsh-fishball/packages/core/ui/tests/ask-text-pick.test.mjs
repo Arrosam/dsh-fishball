@@ -164,8 +164,8 @@ for (const [row, make, kind, held] of NOTE_KINDS) {
     assert.equal(kinds[kind], kind, 'precondition: the card kind')
     const q = make()
     const chosen = m.pickChoice(q, '', 1, undefined, kind)
-    // An approval's or review's pick writes no label (text null), only its mark, if any (a rejecting option inserts none).
-    const draft = chosen.text ?? chosen.mark
+    // An approval's or review's pick writes no label (text null), only a mark, if any (a rejecting option adds none).
+    const draft = chosen.text ?? chosen.mark ?? ''
     if (held) {
       assert.equal(chosen.text, null, 'an approval or review pick writes no label')
       assert.deepEqual(chosen.picks, [1], 'the needsNote option is selected')

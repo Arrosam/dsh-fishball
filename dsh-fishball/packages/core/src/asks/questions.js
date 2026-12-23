@@ -576,7 +576,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (record.approval === undefined || isSkip(answer)) continue
       // Its rejection stands; words DSH gave back may be sent again.
       if (record.declined === true && !allows) continue
-      const reason = unavailableOf(record) ?? await approvals.check(record.approval, issuerOf(record), allows)
+      const reason = unavailableOf(record) ?? await approvals.check(record.approval, issuerOf(record), allows === true)
       if (reason !== undefined && (allows || APPROVAL_CARD.over.includes(reason))) return reason
     }
     return undefined
