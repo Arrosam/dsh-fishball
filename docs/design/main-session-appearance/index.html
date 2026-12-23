@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fishball · Main session appearance · Design preview</title>
+<style>
+*{box-sizing:border-box}
+body{--bg:#f5f6f8;--paper:#fff;--ink:#1c2028;--muted:#616978;--line:#dfe2e8;--soft:#f4f5f8;--error:#b32038;--focus:#1656f8;--shade:#172a4e16;--magenta:#EC0A6E;margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body.dark{color-scheme:dark;--bg:#151619;--paper:#202226;--ink:#f2f4fa;--muted:#adb4c2;--line:#3e424c;--soft:#282b31;--error:#ff98a7;--focus:#c3d5ff;--shade:#0004}
+[data-color="magenta"]{--accent:var(--magenta)}
+[data-color="coral"]{--accent:#DE5946}
+[data-color="leaf"]{--accent:#579538}
+[data-color="slate"]{--accent:#697991}
+[data-color="custom"]{--accent:var(--hex)}
+[data-color="mint"]{--accent:#009579;--tile:#c9f2e6;--glyph:#006452}
+.dark [data-color="mint"]{--tile:#123f38;--glyph:#7fe4c6}
+[data-color="blue"]{--accent:#3974ed;--tile:#d8e7ff;--glyph:#2253b6}
+.dark [data-color="blue"]{--tile:#1d375e;--glyph:#a7caff}
+[data-color="amber"]{--accent:#d78017;--tile:#ffebca;--glyph:#924700}
+.dark [data-color="amber"]{--tile:#513519;--glyph:#ffce82}
+[data-color="violet"]{--accent:#8756cb;--tile:#eddefd;--glyph:#7136af}
+.dark [data-color="violet"]{--tile:#412858;--glyph:#dcb3ff}
+svg{width:18px;height:18px;fill:currentColor;flex:none;display:block}
+button,label{cursor:pointer}
+button{border:none;border-radius:8px;background:none;color:inherit;font:inherit;font-weight:550;padding:8px 15px}
+button:disabled{cursor:default;opacity:.48}
+button:enabled:hover{background:var(--soft)}
+main{width:min(100%,900px);margin:clamp(0px,calc((100vh - 746px)/2),100px) auto 0;background:var(--bg);container-type:inline-size}
+main.narrow{max-width:390px;margin-top:clamp(0px,calc((100vh - 884px)/2),50px)}
+header,.tools,.row,footer,.word,.caption,.brand,.sample,.swatch,.controls{display:flex;align-items:center}
+header{padding:20px 32px 16px;gap:8px;font-size:13px;font-weight:500;color:var(--muted)}
+header>svg:first-child{width:26px;height:26px;color:var(--ink)}
+header>svg:not(:first-child){width:13px}
+header b{color:var(--ink)}
+.tools{margin-left:auto;gap:4px}
+.tools button{padding:9px}
+.tools button:hover,.tools button[aria-pressed=true]{background:var(--line);color:var(--ink)}
+article{margin:0 32px 32px;background:var(--paper);border:1px solid var(--line);border-radius:18px;box-shadow:0 3px 10px #151c3005;overflow:hidden}
+h1,p,figure,fieldset,legend{margin:0;padding:0}
+h1{font-size:20px;letter-spacing:-.5px;font-weight:650}
+p{margin-top:4px;color:var(--muted)}
+.heading{padding:24px 26px 0}
+.columns{display:grid;grid-template-columns:1.2fr 1fr;gap:32px;padding:24px 26px 26px}
+fieldset,figure,.options{min-width:0;border:none}
+legend,figcaption{font-size:14px;font-weight:620;margin-bottom:11px}
+.icons,.palette{display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr))}
+label{position:relative;min-width:0}
+input[type=radio]{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+input[type=radio]:focus-visible+span,button:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.choice,.swatch{flex-direction:column;justify-content:center;gap:5px;font-size:12px;line-height:17px;text-align:center;font-weight:500}
+.choice{display:flex;align-items:center;min-height:72px;padding:9px 2px;color:var(--muted);border-radius:10px;border:1px solid var(--line)}
+.choice>svg{color:var(--ink);width:26px;height:26px}
+.choice>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+label:hover .choice{background:var(--soft);border-color:var(--muted)}
+input:checked+.choice{color:var(--ink);background:color-mix(in srgb,var(--accent) 9%,var(--paper));border-color:var(--chosen);box-shadow:inset 0 0 0 .5px var(--chosen)}
+.choice>i{display:none;background:var(--chosen);color:var(--paper);border-radius:50%;padding:2px;position:absolute;top:6px;right:6px}
+.choice i svg{width:10px;height:10px}
+input:checked+.choice i{display:block}
+input:checked+.choice>svg{color:var(--chosen)}
+article{--tile:color-mix(in srgb,var(--accent) 16%,var(--paper));--glyph:color-mix(in srgb,var(--accent) 40%,var(--ink));--chosen:var(--glyph);--eye:var(--accent)}
+.custom{grid-column:1/-1}
+.custom .choice{min-height:54px;flex-direction:row;justify-content:flex-start;padding:9px 30px 9px 15px;gap:12px;text-align:left}
+.custom i{top:calc(50% - 7px);right:12px}
+.custom b,.custom small{display:block}
+.custom small{font-size:12px;font-weight:400;color:var(--muted)}
+.custom b{font-size:13px;font-weight:590;color:var(--ink)}
+fieldset+fieldset{margin-top:22px}
+.palette{grid-template-columns:repeat(3,minmax(0,1fr))}
+.swatch{flex-direction:row;justify-content:flex-start;gap:9px;min-height:42px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.swatch i{display:grid;place-items:center;flex:none;background:var(--accent);width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1px #172a4e18}
+.swatch svg{display:none;width:16px;height:16px;color:white}
+.swatch:hover{background:var(--soft);border-color:var(--muted)}
+input:checked+.swatch{font-weight:620;border-color:var(--chosen);background:color-mix(in srgb,var(--accent) 9%,var(--paper));box-shadow:inset 0 0 0 .5px var(--chosen)}
+input:checked+.swatch svg{display:block}
+input:not(:checked)+.swatch[data-color=custom] i{background:conic-gradient(var(--magenta),#edac30,#31bc86,#4288ef,#8756cb,var(--magenta))}
+input:not(:checked)+.swatch[data-color=custom] i:after{content:"+";border-radius:50%;width:15px;background:var(--paper);font:600 14px/15px system-ui}
+input:checked+.swatch[data-color=custom] svg{color:var(--ink);background:var(--paper);padding:2px;border-radius:50%}
+#editor:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin-top:14px;font-size:13px}
+#hex{font:14px/20px ui-monospace,monospace;letter-spacing:.5px;color:var(--ink);background:var(--paper);border:1px solid var(--muted);border-radius:8px;padding:7px 10px;width:104px}
+#hex:focus{outline:2px solid var(--focus);outline-offset:2px}
+#hint{color:var(--muted);font-size:12px}
+#hex[aria-invalid=true]{border-color:var(--error);outline-color:var(--error)}
+#hex[aria-invalid=true]+#hint{color:var(--error)}
+figure{display:flex;flex-direction:column}
+.caption{justify-content:space-between;gap:8px;flex-wrap:wrap}
+.caption small{color:var(--muted);font-weight:450;font-size:12px}
+.stage{flex:1;display:grid;place-items:center;min-height:286px;border-radius:13px;background-color:color-mix(in srgb,var(--accent) 7%,var(--soft));background-image:radial-gradient(color-mix(in srgb,var(--accent) 24%,transparent) .8px,transparent .9px);background-size:14px 14px;border:1px solid color-mix(in srgb,var(--accent) 13%,var(--line));padding:24px 20px;grid-template-columns:minmax(0,1fr)}
+.sidebar{width:min(100%,256px);padding:18px 10px 14px;border-radius:14px;background:var(--paper);box-shadow:0 12px 24px -6px var(--shade),0 2px 5px var(--shade),0 0 0 1px var(--shade)}
+.brand{gap:10px;padding:0 8px 23px;border-bottom:1px solid var(--line)}
+.brand>svg{margin-left:auto;color:var(--muted);width:16px}
+.word{position:relative;top:-2px;font:900 18px/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:-.5px}
+.word small{position:absolute;right:-16px;bottom:-9px;white-space:nowrap;background:var(--ink);color:var(--paper);font:800 9px/11px Arial;letter-spacing:0;padding:0 4px;border-radius:1px;box-shadow:0 0 0 1.5px var(--paper),2px 2px 0 1.5px var(--accent)}
+.group{font-size:12px;color:var(--muted);font-weight:550;padding:15px 10px 7px}
+.row{height:40px;gap:9px;font-size:13px;padding:0 10px;color:var(--muted)}
+.row strong{font-weight:600}
+.active{color:var(--ink);border-radius:8px;background:var(--soft)}
+.row time{font-size:11px;color:var(--muted);margin-left:auto}
+.truncate{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.row>svg{margin-inline:3px}
+.sample{background:var(--tile);color:var(--glyph);width:24px;height:24px;flex:none;border-radius:6px;justify-content:center}
+.sample svg{width:16px;height:16px}
+footer{padding:16px 26px;border-top:1px solid var(--line);gap:10px;flex-wrap:wrap}
+.controls{gap:7px;margin-left:auto}
+#save{color:white;background:#305fd3;min-width:82px}
+#save:enabled:hover{background:#224fbf}
+#save:disabled{background:var(--line);opacity:1;color:var(--muted)}
+#status:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+#status{font-size:13px;color:var(--muted)}
+@container(max-width:760px){.columns{gap:18px;padding:20px}
+.heading{padding:20px 20px 0}
+footer{padding:14px 20px}
+article{margin:0 14px 18px}
+header{padding:12px 15px}
+.stage{padding:16px 10px}}
+@container(max-width:665px){.columns{grid-template-columns:minmax(0,1fr);gap:18px}
+.stage{min-height:0;padding:16px}
+.row:not(.active){display:none}
+.sidebar{padding:13px 8px 8px}
+.brand{padding-bottom:18px}
+.group{display:none}
+.active{margin-top:9px}
+.icons{gap:6px}
+.swatch{padding-inline:7px;gap:6px;font-size:12px}
+.choice{min-height:62px;padding:6px 0}
+.choice>svg{width:22px;height:22px}
+.choice>i{top:3px;right:3px}
+.custom i{top:calc(50% - 7px);right:12px}
+fieldset+fieldset{margin-top:16px}
+.heading{font-size:13px}
+.controls button{padding:9px 12px}
+#save{min-width:65px}
+#status{font-size:12px}
+footer{gap:3px}}
+@container(max-width:380px){.columns,footer,.heading{padding-inline:12px}
+.choice{font-size:11px}
+.palette{gap:6px}
+.swatch{padding:5px;gap:5px;font-size:11px}
+.swatch i{width:18px;height:18px}
+.caption{flex-wrap:wrap}
+.stage{padding:10px}
+.choice i{padding:1px}
+.tools{gap:0}
+header{gap:4px}
+.brand>svg{display:none}
+.controls button{padding-inline:8px}}
+@media(forced-colors:active){input:checked+span{outline:2px solid Highlight}
+.choice i,.swatch i{forced-color-adjust:none}}
+</style></head><body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+<path id="folder" d="M3 6h6l2 2h10v10H3z"/>
+<path id="flag" d="M5 3h2v18H5z M7.5 4h10l-2.2 3.5L17.5 11h-10z"/>
+<path id="rocket" d="M12 2c2.8 2 4.2 5 4.2 8.2L19 13l-1.1 2.1-3.1-1H9.2l-3.1 1L5 13l2.8-2.8C7.8 7 9.2 4 12 2z M10.4 16h3.2l-.8 5h-1.6z"/>
+<path id="book" d="M4 4h7v15H6a2 2 0 01-2-2z M13 4h7v13a2 2 0 01-2 2h-5z"/>
+<path id="wrench" d="M14.5 3a5 5 0 00-4.9 6.3L3 15.9V21h5.1l6.6-6.6A5 5 0 0021 9.5l-2.8 2.8-2.7-.4-.4-2.7L17.9 6.4A5 5 0 0014.5 3z"/>
+<path id="flask" d="M9 3h6v2h-1v4.2l4.2 7.4A2 2 0 0116.5 20h-9a2 2 0 01-1.7-3.4L10 9.2V5H9z M8.5 14h7l1.5 2.6a1 1 0 01-.9 1.4h-8.2a1 1 0 01-.9-1.4z"/>
+<g id="fishball"><path d="M7.4 16.6 L7.4 9.9 L11.3 5.6 L18.4 5.6 L18.4 12.7 L14.1 16.6 Z M7.4 16.6 L2.6 21.4 L7.4 21.4 Z"/><path fill="var(--eye,#ec0a6e)" d="M14.6 7.4h2v2h-2z"/></g>
+<g id="chat"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" d="M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-6 4v-4.2A3 3 0 0 1 3 14V7a3 3 0 0 1 3-3Z"/><path d="M7 9.5h2v2H7z M11 9.5h2v2h-2z M15 9.5h2v2h-2z"/></g>
+<g id="drawing" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7.5"/><ellipse cx="12" cy="12" rx="11.5" ry="3.1" transform="rotate(-32 12 12)"/><path d="M4 3v3M2.5 4.5h3"/></g>
+<path id="tick" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 12l5 5L20 6"/>
+<path id="moon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20.5 14a9 9 0 0 1-10.5-11A9 9 0 1 0 20.5 14Z"/>
+<path id="sun" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 12a4 4 0 1 0-8 0 4 4 0 1 0 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/>
+<path id="phone" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2ZM11 18h2"/>
+<path id="screen" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8"/>
+<path id="panel" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16"/>
+<path id="chevron" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 6l6 6-6 6"/>
+<path id="eye" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0"/>
+</defs></svg>
+<main aria-label="Fishball settings preview">
+<header><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#fishball"/></svg> Settings <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#chevron"/></svg> <b>General</b>
+<div class="tools" role="group" aria-label="Draft controls">
+<button id="width" title="Narrow preview" aria-label="Narrow preview" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#phone"/></svg></button>
+<button id="mode" title="Dark mode" aria-label="Dark mode" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#moon"/></svg></button></div></header>
+<article data-color="magenta">
+<div class="heading"><h1>Main session appearance</h1>
+<p>Preview your main session’s icon and theme color in the sidebar.</p></div>
+<div class="columns"><div class="options">
+<fieldset><legend>Icon</legend><div class="icons">
+<label><input type="radio" name="icon" value="fishball" aria-label="Fishball" checked><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#fishball"/></svg><span>Fishball</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="chat" aria-label="Chat"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#chat"/></svg><span>Chat</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="folder" aria-label="Folder"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#folder"/></svg><span>Folder</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="flag" aria-label="Flag"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#flag"/></svg><span>Flag</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="rocket" aria-label="Rocket"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#rocket"/></svg><span>Rocket</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="book" aria-label="Book"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#book"/></svg><span>Book</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="wrench" aria-label="Wrench"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#wrench"/></svg><span>Wrench</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label><input type="radio" name="icon" value="flask" aria-label="Flask"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#flask"/></svg><span>Flask</span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+<label class="custom"><input type="radio" name="icon" value="drawing" aria-label="Session drawing"><span class="choice"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#drawing"/></svg><span><b>Session drawing</b><small>Latest icon drawn by your main session</small></span><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i></span></label>
+</div></fieldset>
+<fieldset><legend>Theme color</legend><div class="palette">
+<label><input type="radio" name="color" value="magenta" checked><span class="swatch" data-color="magenta"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Magenta</span></label>
+<label><input type="radio" name="color" value="coral"><span class="swatch" data-color="coral"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Coral</span></label>
+<label><input type="radio" name="color" value="amber"><span class="swatch" data-color="amber"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Amber</span></label>
+<label><input type="radio" name="color" value="leaf"><span class="swatch" data-color="leaf"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Leaf</span></label>
+<label><input type="radio" name="color" value="mint"><span class="swatch" data-color="mint"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Mint</span></label>
+<label><input type="radio" name="color" value="blue"><span class="swatch" data-color="blue"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Blue</span></label>
+<label><input type="radio" name="color" value="violet"><span class="swatch" data-color="violet"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Violet</span></label>
+<label><input type="radio" name="color" value="slate"><span class="swatch" data-color="slate"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Slate</span></label>
+<label><input type="radio" name="color" value="custom" aria-controls="editor"><span class="swatch" data-color="custom"><i><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#tick"/></svg></i>Custom</span></label>
+</div>
+<div id="editor" hidden><label for="hex">Hex color</label>
+<input id="hex" value="#0891B2" type="text" required pattern="#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?" aria-describedby="hint" autocomplete="off" spellcheck="false">
+<span id="hint" aria-live="polite"></span></div></fieldset></div>
+<figure><figcaption class="caption">Sidebar preview <small aria-live="polite" id="summary"></small></figcaption>
+<div class="stage"><div class="sidebar">
+<div class="brand"><span class="sample"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#fishball"/></svg></span><div class="word">FISHBALL<small>Deepseek Harness</small></div><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#panel"/></svg></div>
+<div class="group">Project sessions</div>
+<div class="row active"><span class="sample"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#fishball"/></svg></span><strong>Main session</strong><time>10:42</time></div>
+<div class="row"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#folder"/></svg><span class="truncate" title="Design system and components">Design system and components</span><time>09:18</time></div>
+<div class="row"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#book"/></svg>Research notes<time>Mon</time></div>
+<div class="row"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#flag"/></svg>Launch plan<time>Fri</time></div>
+</div></div></figure></div>
+<footer><span tabindex="-1" role="status" id="status"></span><div class="controls"><button id="discard">Discard</button><button id="save">Save</button></div></footer>
+</article></main>
+<script>
+// Review-only interactions. Reloading forgets the entire draft.
+const $ = selector => document.querySelector(selector)
+const selected = group => $(`input[name="${group}"]:checked`)
+const card = $("article")
+const hex = $("#hex"), custom = $("[value=custom]")
+const selection = () => ({ icon: selected("icon"), color: selected("color"), hex: hex.value })
+let saved = selection()
+function announce(selector, text) {
+  const node = $(selector)
+  if (node.textContent !== text) node.textContent = text
+}
+function preview(message) {
+  const { icon, color } = selection()
+  const invalid = custom.checked && !hex.validity.valid
+  const dirty = icon !== saved.icon || color !== saved.color || (custom.checked && hex.value !== saved.hex)
+  $("#editor").hidden = !custom.checked
+  hex.setAttribute("aria-invalid", String(invalid))
+  announce("#hint", invalid ? "Invalid hex. Use #RGB or #RRGGBB." : "#RGB or #RRGGBB")
+  // Both swatch and sidebar keep the last valid custom hex during an edit.
+  card.dataset.color = color.value
+  if (custom.checked && !invalid) card.style.setProperty("--hex", hex.value)
+  document.querySelectorAll(".sample use").forEach(use => use.setAttribute("href", "#" + icon.value))
+  const tone = custom.checked ? card.style.getPropertyValue("--hex") : color.labels[0].textContent
+  announce("#summary", icon.ariaLabel + " · " + tone)
+  announce("#status", message || (dirty ? "Unsaved changes" : "Up to date"))
+  $("#save").disabled = !dirty || invalid
+  $("#discard").disabled = !dirty
+}
+card.oninput = () => preview()
+custom.onclick = event => {
+  if (event.detail) queueMicrotask(() => hex.select())
+}
+$("#discard").onclick = () => {
+  saved.icon.checked = saved.color.checked = true
+  hex.value = saved.hex
+  preview("Changes discarded")
+  $("#status").focus()
+}
+$("#save").onclick = () => {
+  if (!custom.checked) hex.value = saved.hex
+  saved = selection()
+  preview("Saved in preview")
+  $("#status").focus()
+}
+function toggle(button, target, style, on, off) {
+  const active = target.classList.toggle(style)
+  button.setAttribute("aria-pressed", active)
+  button.querySelector("use").setAttribute("href", active ? on : off)
+}
+$("#mode").onclick = event => toggle(event.currentTarget, document.body, "dark", "#sun", "#moon")
+$("#width").onclick = event => toggle(event.currentTarget, $("main"), "narrow", "#screen", "#phone")
+preview()
+</script></body></html>
