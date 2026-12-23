@@ -32,7 +32,7 @@ export const ASSESS = Object.freeze({
     bash: Object.freeze([...SHELL_TAKES]), pwsh: Object.freeze([...SHELL_TAKES]), terminal_send: Object.freeze(['sessionId', 'text', 'submit', 'run_in_background']),
     read: Object.freeze(['file_path', 'offset', 'limit']), read_image: Object.freeze(['file_path']), glob: Object.freeze(['pattern', 'path']),
     write: Object.freeze(['file_path', 'content', ...ESCALATION_TAKES]), edit: Object.freeze(['file_path', 'old_string', 'new_string', 'replace_all', ...ESCALATION_TAKES]),
-    apply_patch: Object.freeze(['input', ...ESCALATION_TAKES]),
+    apply_patch: Object.freeze(['input', ...ESCALATION_TAKES]), run_code: Object.freeze(['code', 'description', 'timeoutMs', ...ESCALATION_TAKES]),
   }),
   /** The modes a call can be told to be low in. */
   modes: Object.freeze(['read-only', 'workspace-write', 'danger-full-access']),
@@ -86,7 +86,7 @@ export const ASSESS = Object.freeze({
   /** What the shell fills in or runs; beside a mask it could reach the masked value. */
   fillsIn: /[$`!]/,
   /** A value that cannot be a path, a file reference, an address or a command line. */
-  value: /^(?![./~@]|[a-z][\w+.-]*:\/\/)[^\s`$()<>|;&'"\\]+$/i,
+  value: /^(?![./~@]|[a-z][\w+.-]*:\/\/)[^\s`$()<>|;&\\{}[\]]+$/i,
   /** Files that are read, never run; and program text, where a value without quotes is an expression or a type, not a credential. */
   dataFile: /(?:^|[\\/])\.env[\w.-]*$|\.(?:json|ya?ml|toml|ini|cfg|conf|properties|xml|txt|md|csv|npmrc|netrc|pypirc)$/i,
   programFile: /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|lua|scala|dart|vue|svelte)$/i,
@@ -107,7 +107,7 @@ const oneOf = (...names) => (value) => names.includes(value)
 const gitArgs = (args) => (args[0]?.startsWith('-') ? gitArgs(args.slice(['-C', '-c'].includes(args[0]) ? 2 : 1)) : args)
 const gitDoes = (name, args, ...subcommands) => name === 'git' && subcommands.includes(gitArgs(args)[0])
 /** A label only adds a highlight, so curl's options are read by their look: sending data, or a method that is not a read. */
-const SENDS = /(?:^| )(?:-[a-zA-Z]*[TFd]|--(?:upload-file|form|data|json)|(?:-[a-zA-Z]*X|--request)[ =]?(?!(?:GET|HEAD|get|head)\b))/
+const SENDS = /(?:^| )(?:-[a-zA-Z]*[TFd]|--(?:upload-file|form|data|json)|(?:-[a-zA-Z]*X|--request)(?![ =]?(?:GET|HEAD|get|head)\b))/
 const isPackager = oneOf('npm', 'pnpm', 'yarn', 'bun')
 
 /** What a program and its arguments are known to do; every rule that fits applies. */
@@ -326,8 +326,8 @@ function joins(text, { index, groups: { open = '', name, close, sep, quote } }, 
   return open !== '' || /(?:^|[\n{,[(+-])[ \t]*$/.test(text.slice(Math.max(0, index - 80), index))
 }
 
-/** The credentials of `text` by name and by form, each a span; `free`: one that may hold anything (a header, a cookie, a URL's user). */
-function credentialsOf(text, kind) {
+/** The credentials of `text` (a command: with its `words`) by name and by form, each a span; `free`: one that may hold anything (a header, a cookie, a URL's user). */
+function credentialsOf(text, kind, words = []) {
   const spans = ASSESS.forms.flatMap((form) => [...text.matchAll(form)].map(({ indices }) => ({ start: indices.groups.secret[0], end: indices.groups.secret[1], free: true })))
   const named = new RegExp(ASSESS.named)
   for (let match = named.exec(text); match; match = named.exec(text)) {
@@ -336,12 +336,16 @@ function credentialsOf(text, kind) {
     let start = named.lastIndex
     named.lastIndex = after
     // ${NAME:-x} names a variable, it sets none.
-    if (!isCredential(name) || !joins(text, match, kind) || text.slice(match.index - 2, match.index) === '${') continue
+    if (!isCredential(name) || !joins(text, match, kind) || text.slice(match.index - 2, match.index) === '${' || (kind === TEXT.command && quote?.endsWith('`'))) continue
+    // The members of an object are told by their own names.
+    if (quote === undefined && text[start] === '{') continue
     ASSESS.scheme.lastIndex = start
     start += ASSESS.scheme.exec(text)?.[0].length ?? 0
     // A value ends at the quote it was opened with; inside the quotes of its whole word (a header, a form field), at theirs.
     const around = open !== undefined && close === undefined ? next(CLOSES[open], text, start) : text.length
-    const end = quote !== undefined ? next(CLOSES[quote], text, start) : around === text.length ? next(VALUE_END[kind], text, start) : sep.includes(':') ? around : Math.min(around, next(FORM_END, text, start))
+    let end = quote !== undefined ? next(CLOSES[quote], text, start) : text[start] === '[' ? next(/\]/g, text, start) : around === text.length ? next(VALUE_END[kind], text, start) : sep.includes(':') ? around : Math.min(around, next(FORM_END, text, start))
+    // The shell joins what stands together: a value goes on behind a quote or a backslash, to the end of its word.
+    if (kind === TEXT.command && close === undefined && (text[end - 1] === '\\' || /^["'][^\s;&|<>(),]/.test(text.slice(end, end + 2)))) end = words.find((word) => word.start <= start && start < word.end)?.end ?? end
     spans.push({ start, end, free: /^(?:authorization|cookie)$/i.test(name) })
     named.lastIndex = Math.max(end, after)
   }
@@ -413,20 +417,20 @@ function areData(text, spans, { programs, simple }) {
  * a masked value is acceptable only where it is certainly data (a program that takes it, a file that is never run) and does
  * not look like anything else. Every other place counts as hiding.
  */
-function shownFields(args, { takes, judged, command, files }) {
+function shownFields(args, { takes, judged, command, files, omit }) {
   const data = files.length > 0 && files.every((name) => ASSESS.dataFile.test(name))
   const program = files.length > 0 && files.every((name) => ASSESS.dataFile.test(name) || ASSESS.programFile.test(name))
-  const read = Object.entries(args).filter(([name]) => !(ASSESS.notShown.includes(name) && takes.includes(name))).map(([name, value]) => {
+  const read = Object.entries(args).filter(([name]) => !(omit.includes(name) && takes.includes(name))).map(([name, value]) => {
     const text = typeof value === 'string' ? value : JSON.stringify(value) ?? ''
     const own = name === judged?.field
     const kind = own && command !== undefined ? (command.posix ? TEXT.command : TEXT.program) : (own ? judged.program : program && !data) ? TEXT.program : TEXT.data
     const whole = isCredential(name) ? [{ start: 0, end: text.length, free: false }] : undefined
-    const spans = (whole ?? [...credentialsOf(text, kind), ...(own && command !== undefined ? optionCredentials(command) : [])]).filter(({ start, end }) => {
+    const spans = (whole ?? [...credentialsOf(text, kind, command?.programs.flatMap(({ words }) => words)), ...(own && command !== undefined ? optionCredentials(command) : [])]).filter(({ start, end }) => {
       ASSESS.computes.lastIndex = start
       const credential = text.slice(start, end)
       return end > start && !ASSESS.names.test(credential) && !ASSESS.plain.test(credential) && !ASSESS.computes.test(text)
     })
-    const looksData = spans.every(({ start, end, free }) => free || ASSESS.value.test(text.slice(start, end).replace(/^(["'])(.*)\1$/, '$2')))
+    const looksData = spans.every(({ start, end, free }) => free || ASSESS.value.test(text.slice(start, end).replace(/["']/g, '')))
     const headers = judged?.headers ?? []
     const placed = spans.length === 0 || (own && command !== undefined ? command.oneShot && areData(text, spans, command)
       : data && !(own && judged.headers === undefined) && !spans.some((span) => headers.some((line) => span.start < line.end && line.start < span.end)))
@@ -481,7 +485,7 @@ export function assessCall(call) {
   const command = isShell ? { ...splitCommand(given(GRANT.commandArgument[toolName]) ?? ''), posix: toolName !== ASSESS.powershell, oneShot: oneShot && toolName === ASSESS.oneShot.name } : undefined
   const judged = complete ? judgeCall(toolName, value, { place, command }) : undefined
   const files = judged?.headers?.map(({ file }) => file) ?? (judged !== undefined && !isShell && toolName !== ASSESS.program ? [given(judged.field) ?? ''] : [])
-  const { fields, credential, hidden } = shownFields(value, { takes, judged, command, files })
+  const { fields, credential, hidden } = shownFields(value, { takes, judged, command, files, omit: oneShot && !askedHidden ? [...ASSESS.notShown, workdirArgument] : ASSESS.notShown })
 
   const found = new Set((judged?.found ?? []).map(([label]) => label))
   if (fullAccess) found.add(LABEL.fullAccess)

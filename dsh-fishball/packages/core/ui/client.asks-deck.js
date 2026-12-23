@@ -313,6 +313,7 @@ window.__ModuleLoader__.load({
               if (store.get().posting === posting) {
                 if (reply) store.posted(key, taken ? null : reply)
                 else store.set({ posting: null })
+                if (reply && !taken && entry?.card.approval) dropBareMark(key)
                 const pending = store.get().pending
                 if (pending?.close) {
                   hide()
@@ -601,8 +602,11 @@ window.__ModuleLoader__.load({
           if (on) { if (key !== undefined) store.set({ reviewed: key }); return }
           const allowed = chosenOf(key)?.fresh === true
           store.set({ reviewed: null, ...(allowed ? { chosen: null } : {}) })
-          // With a note the mark stays, so the note is not read as a rejection; alone it has nothing left to stand for.
-          if (allowed && port && boundTo(key) && plainOf(port.read().draft).trim() === '') removeMarks(port.read())
+          if (allowed) dropBareMark(key)
+        }
+        /** After approval card `key` lost its Allow: with a note the mark stays, so the note is not read as a rejection; alone it has nothing left to stand for. */
+        function dropBareMark(key) {
+          if (port && boundTo(key) && plainOf(port.read().draft).trim() === '') removeMarks(port.read())
         }
         /**
          * Puts the selection `mark` at the caret of DSH's composer through its own insertText (one undo step: an undo takes

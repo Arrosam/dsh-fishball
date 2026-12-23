@@ -100,7 +100,7 @@ window.__ModuleLoader__.load({
         const cut = previewOf(field.parts)
         return h('div', { [HOOK.field]: field.name },
           h('div', { className: C.fact }, h('span', null, field.extra ? copy.approval.extra + ' ' : null,
-            !field.extra && Object.hasOwn(copy.approval.fields, field.name) ? copy.approval.fields[field.name] : h('code', { className: C.code }, h(Plain, { text: JSON.stringify(field.name) }))),
+            !field.extra && Object.hasOwn(copy.approval.fields, field.name) ? copy.approval.fields[field.name] : h('code', { className: C.code }, h(Plain, { text: '"' + field.name + '"' }))),
             cut ? h('small', null, copy.approval.shown(open ? cut.total : cut.shown, cut.total, cut.unit)) : null),
           h('pre', { className: C.call }, cut && !open
             ? [h(Parts, { key: 'head', parts: cut.head, copy }), '\n…\n', h(Parts, { key: 'tail', parts: cut.tail, copy })]
