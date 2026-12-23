@@ -443,7 +443,7 @@ export function registerProjectStartFailureLine() {
     }
   }
   for (const [label, first] of [['HTTP 503', () => refusal(PSF.code.other, TBUI.http.unavailable)], ['network failure', () => 'reject']]) {
-    caseTest('PSF-ST-17', label, 'R7 ST (first ' + label + ', then a failed handoff): the first failure keeps the form and the typed brief; the line\'s Retry answered with a failed handoff shows the new line, closes the form without a frame, puts focus on the Project title button, and ONE Escape closes the icon picker opened next', async (c) => {
+    caseTest('PSF-ST-17', label, 'R7 ST (first ' + label + ', then a failed handoff): the first failure keeps the form and the typed brief; the line\'s Retry answered with a failed handoff shows the new line, closes the form without a frame, puts focus on the new Retry (review leftovers R7; was: the Project title button), and ONE Escape closes the icon picker opened next', async (c) => {
       const tab = await BRIEF.open(c, { dom: true })
       tab.answer(TBUI.route.start, first)
       await click(tab, PSF.action.submitBrief)
@@ -452,7 +452,9 @@ export function registerProjectStartFailureLine() {
       tab.answer(TBUI.route.start, () => handoffFailed(legacy))
       await click(tab, PSF.action.retry)
       assert.deepEqual(starts(tab), Array(2).fill(startBody(BRIEF.body)), 'Retry sends the same brief')
-      assertBriefClosed(tab)
+      assertStartFailure(tab, BRIEF)
+      assert.deepEqual(briefFormParts(tab), [0, 0], 'the brief form is closed')
+      assert.ok(activeElementIs(tab, tab.action(PSF.action.retry)), 'focus is on the new Retry')
       await assertOneEscapeCloses(tab, 'the icon picker', PSF.action.icon)
       assertStartFailure(tab, BRIEF)
     })

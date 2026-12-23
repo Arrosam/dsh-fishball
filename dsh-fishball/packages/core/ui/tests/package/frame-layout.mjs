@@ -54,7 +54,7 @@ export function cssModule(pkg, name) {
   const key = pkg + '|' + name
   if (cache.has(key)) return cache.get(key)
   const source = bundle(pkg)
-  const map = new RegExp(`${name}_module_css_default\\s*=\\s*(\\{[^}]*\\})`).exec(source)
+  const map = new RegExp(`\\b${name}_module_css_default\\s*=\\s*(\\{[^}]*\\})`).exec(source)
   const sheet = Object.entries(stylesheets(pkg)).find(([key]) => key.endsWith(BUNDLE.sheet(name)))?.[1]
   if (!map || !sheet) throw new Error(`no ${name} CSS module in ${pkg} of the current DSH`)
   const classes = Object.fromEntries([...map[1].matchAll(/"([\w-]+)"\s*:\s*["\`]([^"\`]+)["\`]/g)].map((m) => [m[1], m[2]]))
