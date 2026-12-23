@@ -190,6 +190,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   /**
    * Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker.
    * Main is told (project-start.js), except of its own call (`byMain`), whose answer says it.
+   * An ensure that ends after this service's core went away (Fishball stopping, core reloading) was interrupted, not
+   * refused: nothing is written, since a recorded failure is never recovered automatically and an interruption must be.
    */
   async function settleHandoffFailure(projectId, sessionId, requestId, code, { byMain = false } = {}) {
     await board.write((doc) => {
