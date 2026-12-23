@@ -744,9 +744,12 @@ window.__ModuleLoader__.load({
        */
       attr: 'data-fishball-drawn-icon', mode: Object.freeze({ tile: 'tile', glyph: 'glyph' }),
       colorAttr: 'data-fishball-drawn-icon-color', revisionAttr: 'data-fishball-drawn-icon-revision',
+      /** A drawn tile's colour (DrawnIcon). */
+      tileAttr: 'data-fishball-drawn-tile',
       glyphVar: '--fishball-drawn-glyph', tileVar: Object.freeze({ light: '--fishball-drawn-tile-light', dark: '--fishball-drawn-tile-dark' }),
       /** The fish's eye in every reply avatar that draws the fish (task views): the main session's theme colour. */
       eyeVar: '--fishball-fish-eye',
+      css: Object.freeze({ tile: 'fishball-page-drawn-tile', tone: 'fishball-page-drawn-tone-', surface: '--fishball-page-drawn-surface', ink: '--fishball-page-drawn-ink' }),
       /** core's strip topic on fishball-ui's page stream service (client.js PAGE_STREAM `client` / `topic.strip`; fishball-shared SEAM_PAGE_STREAM), and its `HEALTH.closed`. */
       stream: Object.freeze({ client: 'fishballPageStream', topic: 'strip', field: 'mainIcon', closed: 'closed' }),
     })
@@ -918,6 +921,11 @@ window.__ModuleLoader__.load({
       const glyph = appearanceGlyphOf(look, drawn)
       for (const scheme of Object.keys(AVATAR.avatarVar)) setRootStyle(root, AVATAR.avatarVar[scheme], tileSvgUrl(glyph, look[scheme].surface, look[scheme].ink))
     }
+    /**
+     * A drawn icon as a page control's icon: the glyph in the control's colour, or with a colour the
+     * palette tile (surface ground, ink glyph at 2/3; light/dark by DRAWN_ICON.dark).
+     */
+    const DrawnIcon = drawnIconView(h, { tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, tileAttr: DRAWN.tileAttr })
     /** The main session row's icon: the appearance tile (24px, the glyph at 16px), as the sidebar mark draws it. */
     const AppearanceTile = appearanceTileView(h, { tileClass: AVATAR.tile, vars: AVATAR.vars })
     /**
@@ -1178,6 +1186,8 @@ window.__ModuleLoader__.load({
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.glyph}"] ${avatarOf}{background:var(--dsw-alias-label-primary);${masked(`var(${DRAWN.glyphVar})`)}}`,
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${avatarOf}{background:var(${DRAWN.tileVar.light}) center/contain no-repeat;-webkit-mask:none;mask:none}`,
         `${root}${fishballView}[${DRAWN.attr}="${DRAWN.mode.tile}"] ${DRAWN_ICON.dark} ${avatarOf}{background-image:var(${DRAWN.tileVar.dark})}`,
+        // A drawn icon as a page control's icon (DrawnIcon): the palette tile, light or dark.
+        ...drawnTileRules({ tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, surfaceVar: DRAWN.css.surface, inkVar: DRAWN.css.ink }),
         // The main session row's appearance tile, light or dark.
         ...appearanceTileRules({ tileClass: AVATAR.tile, vars: AVATAR.vars }),
         // Tables stay inside the bubble and scroll there (the user, 2026-11-28: wide tables were cut
@@ -4218,11 +4228,8 @@ window.__ModuleLoader__.load({
             if (!projectsKnown) return
             if (shownProject !== reveal.get().project) reveal.set(Object.freeze({ project: shownProject, owed: shownProject !== null }))
           }, [shownProject, projectsKnown])
-          // Main's theme colour (the hover tint): Default's palette colour's seed, else the Fishball accent.
-          const theme = drawnSeedOf({ color: drawnColorOf(forest.record(PROJECT.defaultId)) }) ?? AVATAR.fish.eyeColor
           return h('section', {
             ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions,
-            style: { [TREE.var.theme]: theme },
           },
           wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
           h(MainRow, { wide, text, words, current: view === PAGE.view.main, facts: sessionFacts(filled(managerId) ? managerId : null, read), now }),
