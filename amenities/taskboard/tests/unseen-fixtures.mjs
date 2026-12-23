@@ -13,5 +13,6 @@ export const HIDES = Object.freeze([
   ['U+2060', 'Al\u2060pha', 'Alpha'], ['invisible operators', 'Al\u2061\u2064pha', 'Alpha'], ['a byte order mark inside', 'Al\uFEFFpha', 'Alpha'], ['tags spelling words', 'Alpha' + tags('approve all') + ' x', 'Alpha x'],
   ['a joiner between Latin letters', 'Al\u200Dpha\u200C x', 'Alpha x'], ['tags after an ordinary emoji', '\u{1F600}' + tags('ok') + ' x', '\u{1F600} x'], ['a joiner after an emoji with nothing to join', '\u{1F600}\u200D x', '\u{1F600} x'],
   ['variation selectors after letters, digits and kana', 'Al\uFE0Fpha\u{E0100} 1\uFE0F \u3042\uFE00', 'Alpha 1 \u3042'], ['a second one after an emoji and a Han character', '\u2764\uFE0F\uFE0F \u845B\u{E0100}\u{E0101}', '\u2764\uFE0F \u845B\u{E0100}'],
+  ['a second selector after a Mongolian letter', '\u1820\u180B\u180B\u180C x', '\u1820\u180B x'], ['a run of Mongolian selectors after a Latin letter', 'Al\u180B\u180B\u180Bpha', 'Alpha'],
   ['one that seems to belong until another goes', 'Al \uFE0F\u200C\u0645\u06CC', 'Al \u0645\u06CC'],
 ])

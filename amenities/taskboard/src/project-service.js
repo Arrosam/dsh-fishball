@@ -19,7 +19,7 @@ import { PROJECT } from './constants/projects.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE, canonicalProjectCode } from './constants/transitions.js'
-import { checkFields, invalid, isRecord, nonblank, refusal, refusalValue, revisedTask } from './input.js'
+import { checkFields, codePoints, invalid, isRecord, nonblank, refusal, refusalValue, revisedTask } from './input.js'
 import { newId, taskIn } from './board-context.js'
 import { withActivity, withNotice, withStatus } from './tasks.js'
 import { sessionOut } from './close.js'
@@ -479,7 +479,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     await board.write((doc) => {
       if (claimOf(doc)?.projects.has(id)) throw refusal(CODE.projectDeleting)
       // The owner may type or paste a name with break marks (Khmer, Thai, Burmese) or others nobody sees: they are left out, not refused.
-      const name = typeof body.name === 'string' ? withoutUnseen(body.name) : body.name
+      // One over the length as given is refused as it is, so no pasted run of them is worked through.
+      const cleanable = typeof body.name === 'string' && codePoints(body.name) <= LIMITS.titleChars.max
+      const name = cleanable ? withoutUnseen(body.name) : body.name
       const result = renameProject(doc, { id, name }, field)
       return result.doc === doc ? {} : { doc: result.doc }
     })

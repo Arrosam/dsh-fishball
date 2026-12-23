@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { UNSEEN } from '../src/constants/unseen.js'
+import { UNSEEN, withoutUnseen } from '../src/constants/unseen.js'
 import { renameProject } from '../src/projects.js'
 import { TB2A, indexWorld, json, makeDoc, pid, projectRecord } from './tb2a/world.mjs'
 import { BELONGS, HIDES } from './unseen-fixtures.mjs'
@@ -51,11 +51,14 @@ test('NAME-UNSEEN-EP-03 a name that shows nothing (' + BLANK.map(([label]) => la
     assert.throws(() => rename(w.doc(), name), (error) => error.details?.hint === 'The name shows nothing.', label)
   }
 })
-test('NAME-UNSEEN-DT-01 names are compared as they look: beside a Project whose stored name holds an unseen character, the same name without it is taken, on create and rename; one that looks different is not', async (t) => {
+test('NAME-UNSEEN-DT-01 names are compared as they look: beside a Project whose stored name holds an unseen character, the same name without it is taken, on create and rename, a variation selector that does not belong included; one that looks different is not, another form of a Han character or an emoji included', async (t) => {
   const [A, B] = [pid(1), pid(2)]
-  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: A, name: 'Al\u2060pha' }), projectRecord({ id: B, name: 'Beta\u3164' })] }) })
+  const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: A, name: 'Al\u2060pha' }), projectRecord({ id: B, name: 'Beta\u3164' }),
+    projectRecord({ id: pid(3), name: 'Gam\uFE0Fma' }), projectRecord({ id: pid(4), name: '\u845B\u{E0100}' }), projectRecord({ id: pid(5), name: 'Love \u2764\uFE0F' })] }) })
   let n = 0
-  for (const [name, taken] of [['Alpha', true], ['Beta', true], ['Al pha', false], ['Alphas', false]]) {
+  for (const [name, taken] of [['Alpha', true], ['Beta', true], ['Gamma', true], ['\u845B\u{E0100}', true], ['Love \u2764\uFE0F', true], ['Al pha', false], ['Alphas', false],
+    // A selector that belongs changes what is seen: the plain character is another name.
+    ['\u845B', false], ['Love \u2764', false]]) {
     const doc = w.doc()
     const out = await w.callMain(CREATE, { action: 'create', name, ...BRIEF }, { callId: 'call-look-' + ++n, turn: 1 })
     assert.deepEqual([out.ok, out.code], taken ? [false, 'project-name-taken'] : [true, undefined], name + ': ' + json(out))
@@ -75,4 +78,11 @@ test('NAME-UNSEEN-UC-01 an existing Project with such a name still loads, is rea
 test('NAME-UNSEEN-PARITY the page\'s quotes restate the rule: client.resources.js BOARD.quote.unseen is src/constants/unseen.js UNSEEN (a browser chunk can import no module)', () => {
   const page = readFileSync(new URL('../client.resources.js', import.meta.url), 'utf8')
   assert.equal(/\bunseen: \/(.+)\/gu,\n/.exec(page)?.[1], UNSEEN.source)
+})
+test('NAME-UNSEEN-BVA-01 a run of selectors as long as a pasted text is cleaned at once: 20000 after a Latin and after a Mongolian letter each within 2 s (one pass a selector took over 20 s)', () => {
+  for (const [letter, left] of [['a', 'a'], ['\u1820', '\u1820\u180B']]) {
+    const from = performance.now()
+    assert.equal(withoutUnseen(letter + '\u180B'.repeat(20000)), left)
+    assert.ok(performance.now() - from < 2000, letter + ': ' + Math.round(performance.now() - from) + ' ms')
+  }
 })

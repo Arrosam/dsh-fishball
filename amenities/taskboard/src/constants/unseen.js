@@ -19,7 +19,7 @@ export const JOINS = [
 ].join('|')
 
 /** In what the owner names or quotes also the chosen form of a Han character and of a Mongolian letter; a suggestion's title, a model's words, has no need of one. */
-const FORMS = '\\p{Unified_Ideograph}[\\uFE00-\\uFE02\\u{E0100}-\\u{E01EF}]|(?<=\\p{Script=Mongolian})[\\u180B-\\u180D\\u180F]'
+const FORMS = '\\p{Unified_Ideograph}[\\uFE00-\\uFE02\\u{E0100}-\\u{E01EF}]|(?<=(?![\\u180B-\\u180F])\\p{Script=Mongolian})[\\u180B-\\u180D\\u180F]'
 
 /**
  * One place where they belong (captured, so a replacement keeps it), or one bidi, zero-width, invisible-operator or tag
