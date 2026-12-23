@@ -189,12 +189,9 @@ export function createProjectService({ board, closes, scheduler, instance, notif
 
   /**
    * Settle a failed ensure: start-failed; failed only before binding, bound/queued/admitted kept as the fail-closed marker.
-   * Main is told (project-start.js), except of its own call (`byMain`), whose answer says it. A `recovery` that fails as
-   * before is the same situation; an explicit start that fails is a new one.
-   * An ensure that ends after this service's core went away (Fishball stopping, core reloading) was interrupted, not
-   * refused: nothing is written, since a recorded failure is never recovered automatically and an interruption must be.
+   * Main is told (project-start.js), except of its own call (`byMain`), whose answer says it.
    */
-  async function settleHandoffFailure(projectId, sessionId, requestId, code, { recovery = false, byMain = false } = {}) {
+  async function settleHandoffFailure(projectId, sessionId, requestId, code, { byMain = false } = {}) {
     await board.write((doc) => {
       if (core() == null) return {}
       const project = doc.projects.find((item) => item.id === projectId)
@@ -202,7 +199,6 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       const current = project.projectHandoff
       const failedBeforeBind = current.state === SESSION_STATE.reserved || current.state === SESSION_STATE.failed
       const nextState = failedBeforeBind ? SESSION_STATE.failed : current.state
-      if (recovery && project.projectSessionStatus === SESSION_STATUS.startFailed && current.state === nextState && current.lastError === code) return {}
       const failed = { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), startFailed(project, nextState, code)) }
       return { doc: byMain ? failed : tellNeedsStart(failed, projectId) }
     })
@@ -258,7 +254,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     }
   }
 
-  /** `how`: `{recovery?, byMain?}`, see settleHandoffFailure. */
+  /** `how`: `{byMain?}`, see settleHandoffFailure. */
   function finishHandoff(projectId, how) {
     const running = ensuring.get(projectId)
     if (running !== undefined) return running
@@ -431,7 +427,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       && !(claim?.projects.has(project.id))
       && project.projectSessionStatus !== SESSION_STATUS.startFailed
       && !(project.projectHandoff.state === SESSION_STATE.admitted && project.projectSessionStatus === SESSION_STATUS.active))
-    return Promise.all(pending.map((project) => finishHandoff(project.id, { recovery: true }).catch((error) => (
+    return Promise.all(pending.map((project) => finishHandoff(project.id).catch((error) => (
       { ok: false, code: typeof error?.code === 'string' ? canonicalProjectCode(error.code) : CODE.unavailable }
     ))))
   }

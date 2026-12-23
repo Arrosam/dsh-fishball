@@ -27,7 +27,7 @@ const SETTLES = Object.freeze({ admitted: true, briefAdmitted: true })
 const COLD_STARTS = 3
 const sortedIds = (calls) => calls.map((call) => call.request.projectId).sort()
 /** The stored record after its start settled: same id, session, request and brief; active+admitted, no lastError. */
-/** A failed start's record without the mark that main was told of it (ps1-worker-unstarted-projects covers that mark). */
+/** A record without the marks that main was told of its failed start (ps1-worker-unstarted-projects and -round6 cover them). */
 const untold = ({ startNotice: _notice, startTold: _told, ...record }) => record
 const settledRecord = (record) => ({ ...untold(record), projectSessionStatus: STATUS.active, projectHandoff: { requestId: record.projectHandoff.requestId, state: HANDOFF.admitted } })
 /** Restart COLD_STARTS times over domain, running both recovery entry points: no core call and no board write. */
@@ -301,7 +301,7 @@ async function assertExplicitStart(cold, start, failed, original) {
   assert.deepEqual([out.session, out.handoff], [{ sessionId: failed.projectSessionId, status: STATUS.active }, { ok: true, sessionId: failed.projectSessionId }])
   assert.deepEqual(cold.calls().ensure.map((call) => call.request), [original], 'one ensure, identical to the original request')
   assert.equal(cold.calls().reserve.length, 0, 'no second session is reserved')
-  assert.deepEqual(cold.stored(failed.id), settledRecord(failed), 'the same record settles and lastError is cleared')
+  assert.deepEqual(untold(cold.stored(failed.id)), settledRecord(failed), 'the same record settles and lastError is cleared')
   assert.equal(cold.storedProjects().length, 2, 'Default and the one Project')
 }
 for (const { shape, plan, state } of FAILED_SHAPES) for (const { by, start } of STARTERS) {
