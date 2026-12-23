@@ -310,7 +310,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       })
       return { doc: result.doc, id: result.id }
     })
-    return finishHandoff(done.id)
+    return handOver(done.id)
   }
 
   /**
@@ -561,17 +561,21 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return { project }
   })
 
-  /** A manager tool's create or start answer: `next` says whether the session was just given the brief or had it before, when nothing was sent. */
-  const withNext = (answer, sent) => (answer.handoff.ok ? { ...answer, next: sent ? PROJECT.brief.taken : PROJECT.brief.had } : answer)
+  /**
+   * A manager tool's create or start answer: `next` says whether the session was just given the brief or had it before, when
+   * nothing was sent. A failed start has none for main, which can retry it; a Project session (`parents`) tells the owner.
+   */
+  function withNext({ answer, sent }, { parents }) {
+    const { taken, had, childFailed } = PROJECT.brief
+    if (answer.handoff.ok) return { ...answer, next: sent ? taken : had }
+    return parents === undefined ? answer : { ...answer, next: childFailed }
+  }
 
   async function project(args, options = {}) {
     projectArgs(args)
     switch (args.action) {
-      case PROJECT.action.create: return withNext(await createProjectWithBrief(args, options), true)
-      case PROJECT.action.start: {
-        const { answer, sent } = await startProject(args, options)
-        return withNext(answer, sent)
-      }
+      case PROJECT.action.create: return withNext(await createProjectWithBrief(args, options), options)
+      case PROJECT.action.start: return withNext(await startProject(args, options), options)
       case PROJECT.action.rename: return projectWrite((doc) => {
         if (claimOf(doc)?.projects.has(args.id)) throw refusal(CODE.projectDeleting)
         return renameProject(doc, args)

@@ -176,11 +176,13 @@ const isPlacement = (line) => /child Project/i.test(line) && /one-task chore/i.t
 
 /** The one condition for a child Project, word for word as the board's guide and create tool say it (taskboard: project-look-first LOOK-FIRST-EP-03). */
 const CHILD_RULE = 'only for part of your own Project’s work, under your own Project; under root (p_default) only if the owner asks for it in this chat'
+/** The one rule for a new Project's tasks, word for word as the board's guides and tools say it (taskboard: project-look-first LOOK-FIRST-EP-08). */
+const NEW_PROJECT = 'Put the whole request in its brief, new tasks included: its session starts on it at once, so add no task for it. Tasks that already exist are moved there after the create; name them in the brief as coming, not as work to create.'
 /** What both placement lines say: a judgement; a chore stays, larger work goes to a child Project that fits, else a new one with a brief, and its tasks move. */
 function assertPlacement(role, text) {
   const lines = linesOf(text).filter(isPlacement)
   assert.equal(lines.length, 1, role + ' has one placement line: ' + JSON.stringify(lines))
-  for (const [what, pattern] of [['created', /\bcreat|\bnew one\b/i], ['an existing one first', /exists and fits/], ['only older tasks moved', /only tasks (?:you had|that were there) before are moved there|move only tasks (?:you had|that were there) before/i], ['a brief with its tasks', /complete brief, its tasks included/i], ['a judgement', /judge?ment/i]]) assert.match(lines[0], pattern, role + ', ' + what + ': ' + lines[0])
+  for (const [what, pattern] of [['created', /\bcreat|\bnew one\b/i], ['an existing one first', /exists and fits/], ['who makes and who moves its tasks', { test: (line) => line.includes(NEW_PROJECT) }], ['a judgement', /judge?ment/i]]) assert.ok(pattern.test(lines[0]), role + ', ' + what + ': ' + lines[0])
   return lines[0]
 }
 
@@ -191,6 +193,8 @@ test('PW-PERSONA-01 placement (updated 2026-12-24: no longer one shared line): m
   const project = assertPlacement('Project', persona.PROJECT_PERSONA_ROLE)
   assert.ok(project.includes('Create a child Project ' + CHILD_RULE), project)
   assert.doesNotMatch(project, /current node/i)
+  assert.match(project, /New work for a child that already exists: add the task here, then move it there\./)
+  assert.doesNotMatch(persona.PROJECT_PERSONA_ROLE, /own direct tasks into it/)
   const elsewhere = persona.PROJECT_PERSONA_ROLE.replace(CHILD_RULE, '')
   assert.doesNotMatch(elsewhere, /under root|p_default/i, 'root is offered once, with its condition')
 })

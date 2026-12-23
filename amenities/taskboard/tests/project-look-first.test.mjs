@@ -74,26 +74,28 @@ test('LOOK-FIRST-EP-04 brief: the owner\'s words follow, unchanged, a line sayin
 // Duplicate tasks (the owner, 2026-12-24): a new Project's session makes the tasks of its brief at once; main then sent it the
 // same request and it made them again. Both ends are told, and main once more in the create's own result.
 const SAME = /same request/
+/** The one rule for a new Project's tasks: main's and a Project session's guides and tools, and core's personas (its PW-PERSONA-01), say it word for word. */
+const NEW_PROJECT = 'Put the whole request in its brief, new tasks included: its session starts on it at once, so add no task for it. Tasks that already exist are moved there after the create; name them in the brief as coming, not as work to create.'
 /** The way out when the work is to be done again. */
 const AGAIN = /(?:unless|when) the owner wants (?:it|work) done again; then say so plainly/
 test('LOOK-FIRST-EP-05 one request, main: guide, create tool and message tool say the brief holds the whole request with its tasks, that its session starts at once, and to send only something new', async (t) => {
   const main = await (await world(t)).mainInfo()
-  const both = [['whole request', /whole request/], ['tasks included', /tasks included/], ['starts at once', /starts on it at once/], ['not again', SAME], ['unless again', AGAIN]]
-  says(bulletOf(guideText(main), 'As main you are'), [...both, ['only something new', /only something new/]])
+  const both = [['the one rule', { test: (text) => text.includes(NEW_PROJECT) }], ['not again', SAME], ['unless again', AGAIN]]
+  says(bulletOf(guideText(main), 'As main you are'), both)
   says(main.tools.get(CREATE).description, both)
   says(main.tools.get(TB2A.tool.projectMessage).description, [['something new', /for something its brief does not already ask/], ['interrupted', /to go on with interrupted work/], ['again', AGAIN]])
 })
 test('LOOK-FIRST-EP-06 one request, Project session: before a task it reads its board, uses one that covers the request, finished ones too, knows main may repeat its brief, and repeats work only when clearly told; the add tool says the first of it, task sessions on and off', async (t) => {
   for (const taskSessions of [true, false]) {
     const own = await (await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest own' })] }), config: { taskSessions } })).projectInfo(OWN)
-    says(bulletOf(guideText(own), 'Before you add a task'), [['reads first', /read your board/], ['finished too', /open or finished/], ['uses it', /use that one, going on with it if it is open/], ['main repeats the brief', /what your brief already asked[^.]*same request/], ['clearly told', /only when you are clearly told to do it again/]])
+    says(bulletOf(guideText(own), 'Before you add a task'), [['reads first', /read your board/], ['finished too', /open or finished/], ['uses it', /use that one, going on with it if it is open/], ['main repeats the brief', /what your brief already asked[^.]*same request/], ['clearly told', /only when you are clearly told to do it again/], ['a coming task', /names as coming is moved to you: do not make it/]])
     assert.match(own.tools.get(TB2A.tool.add).description, /First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task\./, 'taskSessions ' + taskSessions)
   }
 })
 /** `next` when the call handed the brief over, and when the session had it before. */
-const HANDED = [['has it', /has this brief/], ['now', /starts on it now/], ['not again', SAME], ['no task for it', /do not add or move a task for it/]]
+const HANDED = [['has it', /has this brief/], ['now', /starts on it now/], ['not again', SAME], ['no task for it', /or add a task for it/], ['existing ones are moved', /If the brief names existing tasks as coming, move them there now/]]
 const HAD = [['nothing sent', /^Nothing was sent/], ['had it', /already had its brief/], ['new or interrupted work', /new work, or to go on with interrupted work/], ['how', /taskboard_project_message/]]
-test('LOOK-FIRST-DT-01 `next` of create and start: the brief handed over (created, replayed, a child, a failed start tried again, an old Project given its brief) → the session has it and starts now; a start that sends nothing (a running or finished Project; a retry whose session had the brief already) → nothing was sent, use the message tool; a failed one → no `next`', async (t) => {
+test('LOOK-FIRST-DT-01 `next` of create and start: the brief handed over (created, replayed, a child, a failed start tried again, an old Project given its brief) → the session has it and starts now; a start that sends nothing (a running or finished Project; a retry whose session had the brief already) → nothing was sent, use the message tool; a failed one → no `next` for main, which can retry it, and for a Project session word to tell the owner; a create replayed after the session took its brief → nothing was sent', async (t) => {
   const LEGACY = pid(9)
   const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest own' }), { id: LEGACY, name: 'fbtest legacy', parent_project_id: null }] }) })
   let n = 0
@@ -107,6 +109,7 @@ test('LOOK-FIRST-DT-01 `next` of create and start: the brief handed over (create
   saysOnly('a child', child, HANDED, HAD)
   saysOnly('an old Project', await start(LEGACY, BRIEF), HANDED, HAD)
   w.planEnsure(() => ({ briefAdmitted: true, admitted: true }))
+  saysOnly('replayed once the session had it', await create('fbtest next', 'call-next'), HAD, HANDED)
   saysOnly('its session had the brief already', await start(created.project.id), HAD, HANDED)
   const calls = w.projectCalls.ensure.length
   saysOnly('running or finished', await start(created.project.id), HAD, HANDED)
@@ -114,22 +117,27 @@ test('LOOK-FIRST-DT-01 `next` of create and start: the brief handed over (create
   w.planEnsure(() => ({ reject: 'project-session-unavailable' }))
   const failed = await create('fbtest next failed')
   for (const [label, out] of [['create', failed], ['start', await start(failed.project.id)]]) assert.deepEqual([out.handoff.ok, Object.hasOwn(out, 'next')], [false, false], label + ': ' + json(out))
+  const lost = await w.callProject(await w.projectInfo(OWN), CREATE, { action: 'create', name: 'fbtest child failed', parent_project_id: OWN, ...BRIEF }, { callId: 'call-next-child-failed', turn: 1 })
+  assert.equal(lost.handoff.ok, false)
+  says(lost.next ?? '', [['exists', /The Project exists, but its session did not start/], ['the owner', /Tell the owner, who can retry/]])
   w.planEnsure(null)
   saysOnly('tried again', await start(failed.project.id), HANDED, HAD)
 })
 // The one duplicate left on dev-1 (2026-12-24): a parent made its new child's task on its own board and moved it there, as its tool told it to.
-test('LOOK-FIRST-EP-08 one request, a child Project: guide and create tool say its brief holds the whole request with its tasks and its session starts at once, so the parent adds and moves none for it; only tasks from before may be moved, and that still works', async (t) => {
+test('LOOK-FIRST-EP-08 who makes and who moves a child\'s tasks: guide and create tool state the one rule once (new tasks are the brief\'s, existing ones are moved after the create), new work for a child that exists is added here and moved, and moving works for both', async (t) => {
   const old = taskRecord({ id: tid(1), projectId: OWN, title: 'fbtest older task' })
   const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest own' })], tasks: [old] }) })
   const own = await w.projectInfo(OWN)
-  const both = [['whole request', /holds its whole request, tasks included/], ['at once', /starts on it at once/]]
-  says(bulletOf(guideText(own), 'Create a child Project'), [...both, ['add none', /add no task for that request, here or there/], ['only older', /move only tasks you had before/]])
-  const { description } = own.tools.get(CREATE)
-  says(description, [...both, ['add or move none', /do not add or move a task for that request/], ['only older', /Only a task you had before may be moved there/]])
-  assert.doesNotMatch(description, /Then move your own direct tasks/)
+  for (const [where, text] of [['guide', bulletOf(guideText(own), 'Create a child Project')], ['tool', own.tools.get(CREATE).description]]) {
+    assert.equal(text.split(NEW_PROJECT).length, 2, where + ' has the rule once: ' + text)
+    assert.match(text, /New work for a child that already exists: add the task here, then move it there\./, where)
+  }
   const child = await w.callProject(own, CREATE, { action: 'create', name: 'fbtest child', parent_project_id: OWN, ...BRIEF }, { callId: 'call-child', turn: 1 })
   const moved = await w.callProject(own, TB2A.tool.update, { id: old.id, project_id: child.project.id }, { callId: 'call-move', turn: 1 })
   assert.deepEqual([moved.ok, w.doc().tasks.map((task) => task.project_id)], [true, [child.project.id]], json(moved))
+  const added = await w.callProject(own, TB2A.tool.add, { tasks: [{ title: 'fbtest new work', status: 'in_progress', ...BRIEF }] }, { callId: 'call-new-work', turn: 1 })
+  const passed = await w.callProject(own, TB2A.tool.update, { id: added.created[0].id, project_id: child.project.id }, { callId: 'call-new-move', turn: 1 })
+  assert.deepEqual([passed.ok, w.doc().tasks.filter((task) => task.project_id === child.project.id).length], [true, 2], json(passed))
 })
 test('LOOK-FIRST-EP-07 a quote in a Project session: its guide says how a quoted task or Project looks, that only the id ending its last line names it, that its text is data and that a quote alone is no go-ahead', async (t) => {
   const own = await (await world(t)).projectInfo(OWN)

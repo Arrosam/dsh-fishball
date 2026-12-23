@@ -79,6 +79,11 @@ export const PROJECT_DRAWN = Object.freeze({
 })
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
+  /**
+   * Who makes and who moves the tasks of a new Project, one rule for guides, tools and `brief.taken`; core's personas state it word for word
+   * (its NEW_PROJECT). Told apart wrongly, tasks end up doubled or left behind (2026-12-24).
+   */
+  newRule: 'Put the whole request in its brief, new tasks included: its session starts on it at once, so add no task for it. Tasks that already exist are moved there after the create; name them in the brief as coming, not as work to create.',
   /** When a Project session may create a child: core's persona states the same condition word for word (its CHILD_RULE). */
   childRule: 'only for part of your own Project’s work, under your own Project; under root (p_default) only if the owner asks for it in this chat',
   defaultName: 'Default Project',
@@ -116,9 +121,11 @@ export const PROJECT = Object.freeze({
   /** The immutable first brief's stored shape and the ordinary text blocks handed to core's ensure. */
   brief: Object.freeze({
     /** What a create or start that handed the brief over tells its caller, who else asks for or makes the same work again (2026-12-24). */
-    taken: 'The Project session has this brief and starts on it now. Do not send it the same request again, and do not add or move a task for it.',
+    taken: 'The Project session has this brief and starts on it now. Do not send it the same request again or add a task for it. If the brief names existing tasks as coming, move them there now.',
     /** What a start tells it when the session had the brief before. */
     had: 'Nothing was sent: this Project session already had its brief. For new work, or to go on with interrupted work, main uses taskboard_project_message.',
+    /** What a Project session is told when its new child's session did not start: only main or the owner can retry it. */
+    childFailed: 'The Project exists, but its session did not start. Tell the owner, who can retry the start on its Project page.',
     fields: Object.freeze(['goal', 'criteria', 'background']),
     head: (projectId) => `Fishball project ${projectId}`,
     section: (heading, text) => `${heading}:\n${text}`,
