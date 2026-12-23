@@ -166,10 +166,11 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
       if (state !== undefined) return state
       const found = await read(approval)
       if (!found.ok) return found.reason
-      if (!allows) return stateOf(approval, issuer)
+      // What core learns meanwhile is asked again where the answer is written (questions.js heldNow).
+      if (!allows) return undefined
       if (found.assessment.blocked !== undefined) return APPROVAL_CARD.blocked[found.assessment.blocked] ?? U.incomplete
       // What the card showed is what is allowed.
-      return isDeepStrictEqual(found.assessment, approval.assessment) ? stateOf(approval, issuer) : U.changed
+      return isDeepStrictEqual(found.assessment, approval.assessment) ? undefined : U.changed
     },
 
     /** The gate's reading of the request an answer names: `{ok: true, assessment}` or `{ok: false, code, reason}`. */
