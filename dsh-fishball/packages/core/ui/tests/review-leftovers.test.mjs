@@ -1,6 +1,9 @@
 /**
  * Small leftovers of the review round on the question deck, written from the requirements R1, R2 and R8 alone (no client
  * source is read), over the live deck page (support/deck-live.mjs; two cases over the deck's store):
+ *  The approval cards here are core's (2026-12-23: one question, Allow once above Reject, nothing else). R2's projected card is
+ *  a review: no other card has an approving option any more, and core never replaces an approval's options; what a changed
+ *  approval does is in approval-card-choice.test.mjs, with the rows that met it here kept beside the review's.
  *  R1 a returned answer that selected a rejecting option (needsNote, not approve) with text comes back as that text with
  *     the option shown picked, no selection mark in the draft; Enter sends exactly the same answer, no clicked flag.
  *     A returned answer that approves on the card as it is now, or whose option is gone, is never a click: its text comes back
@@ -17,6 +20,7 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { ASKED, allowBody, approvalCard, changedCard } from './support/approval-card.mjs'
 import { asksModel } from './support/asks-model.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, REVIEW, REVIEW_SOURCE, STORE, WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
@@ -25,8 +29,7 @@ import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertPosts, bodiesOf, closeD
 /** Test data. */
 const MARK = WORDS.mark
 const NOTE = 'FBTEST-RVL not this way'
-const request = (digit) => ({ sessionId: 'fbtest-s1', requestId: 'apr_' + digit.repeat(32) })
-const APPROVE = Object.freeze({ label: 'Approve', approve: true })
+const APPROVE = Object.freeze({ label: 'Accept' })
 const LATER = Object.freeze({ label: 'Later' })
 const DECLINE = Object.freeze({ label: 'Decline', needsNote: true })
 const live = deckLive()
@@ -35,10 +38,9 @@ const opened = openedWith(live)
 const nextCard = (extra) => qCard([free('q', 'FBTEST-RVL next?')], extra)
 
 // ============================================================================ R1 returned rejections
-const approvalCard = () => qCard([single('q', 'FBTEST-RVL wipe the disk?', [APPROVE, DECLINE], { choiceRequired: true, request: request('4') })])
 const REJECTIONS = Object.freeze([
   ['a review card\'s Send back', () => reviewCard('fbtest-rvl-review', 'FBTEST-RVL review'), REVIEW.option.sendBack],
-  ['an approval card\'s Decline', approvalCard, DECLINE.label],
+  ['an approval card\'s Reject', () => approvalCard(), ASKED.reject],
 ])
 const givenBack = (card, selected, custom) => ({ ...card, returnedAnswers: [{ id: card.questions[0].id, selected, ...(custom === undefined ? {} : { custom }), returnedAt: card.askedAt + 1, reason: 'FBTEST-RVL worker busy' }] })
 /** Where the card is when its answer comes back: the page with it in front at last. */
@@ -68,16 +70,11 @@ for (const [row, make, label] of REJECTIONS) {
 }
 
 // ============================================================================ R1 returned approvals (never a click)
-const NOTED_APPROVE = Object.freeze({ ...APPROVE, needsNote: true })
-const YES = Object.freeze({ label: 'Yes', approve: true })
-/** The card as it is now, once its answer came back: [row, its options, its request's digit]. What the answer selected is the approving option's label. */
+/** The approval as it is now, once its approving answer came back: [row, the card]. */
 const APPROVED = Object.freeze([
-  ['the same request', [APPROVE, DECLINE], '4'],
-  ['now about another request', [LATER, APPROVE], '7'],
-  ['options reordered', [DECLINE, APPROVE], '4'],
-  ['an old plain "Yes", now the approving option\'s label', [YES, { label: 'No' }], '4'],
-  ['approve + needsNote alone', [NOTED_APPROVE], '4'],
-  ['approve + needsNote beside Decline', [NOTED_APPROVE, DECLINE], '4'],
+  ['the same request', () => approvalCard()],
+  ['now about another call', () => changedCard(approvalCard(), { workdir: '/fbtest/other' })],
+  ['high risk', () => approvalCard({ assessment: { risk: 'high', labels: ['delete'] } })],
 ])
 const postedAnswers = async (d) => (await bodiesOf(d)).flatMap(({ cards }) => cards.flatMap((card) => card.answers))
 /** Text and selection marks of a draft. */
@@ -95,24 +92,23 @@ async function returnedShown(t, card, selected, custom) {
 const NOTHING = Object.freeze({ picked: [], sent: [] })
 deckCase('RVL-1-DT-02', 'an approval with text', 'R1 DT (the card now: ' + APPROVED.map(([row]) => row).join('; ') + '): its returned approving answer is no click: the text is the draft again with the selection mark, nothing shows picked, the card asks to choose and Enter sends nothing; the approving option clicked → ONE POST with that text and clicked: true', async (t) => {
   const seen = {}
-  for (const [row, options, digit] of APPROVED) {
-    const card = qCard([single('q', 'FBTEST-RVL wipe the disk?', options, { choiceRequired: true, request: request(digit) })])
-    const { label } = options.find((option) => option.approve)
+  for (const [row, make] of APPROVED) {
+    const card = make()
+    const label = ASKED.allow
     const { d, shown } = await returnedShown(t, card, [label], NOTE)
     seen[row] = { ...shown, asks: (await d.state()).deck?.front?.choiceNeeded?.length ?? 0 }
     if (shown.text !== NOTE || shown.sent.length || shown.picked.length) continue // already wrong; reported below with every row
     await pick(d, [label])
     await until(d, (s) => pickedLabels(s).includes(label))
     await confirmBy(d, () => d.enter())
-    await assertPosts(d, [answerBody(card, card.questions[0], [label], NOTE)], row + ', clicked afresh')
+    await assertPosts(d, [allowBody(card, NOTE)], row + ', clicked afresh')
   }
   assert.deepEqual(seen, Object.fromEntries(APPROVED.map(([row]) => [row, { text: NOTE, marks: 1, ...NOTHING, asks: 1 }])))
 })
 deckCase('RVL-1-DT-03', 'an approval without text', 'R1 DT: the same cards, the returned approving answer without a text: an empty draft, nothing picked, Enter sends nothing', async (t) => {
   const seen = {}
-  for (const [row, options, digit] of APPROVED) {
-    const card = qCard([single('q', 'FBTEST-RVL wipe the disk?', options, { choiceRequired: true, request: request(digit) })])
-    seen[row] = (await returnedShown(t, card, [options.find((option) => option.approve).label])).shown
+  for (const [row, make] of APPROVED) {
+    seen[row] = (await returnedShown(t, make(), [ASKED.allow])).shown
   }
   assert.deepEqual(seen, Object.fromEntries(APPROVED.map(([row]) => [row, { text: '', marks: 0, ...NOTHING }])))
 })
@@ -128,10 +124,10 @@ deckCase('RVL-1-ST-01', 'an option renamed since', 'R1 ST: a review sent back wi
 })
 
 // ============================================================================ R2 options replaced in place
-const BASE = Object.freeze({ options: [LATER, APPROVE], choiceRequired: true, request: request('5') })
+const BASE = Object.freeze({ options: [LATER, APPROVE], choiceRequired: true })
 /** The projected card (one cardId, one question id) with `change` over BASE, as version `version`. */
 const swapCard = (version, { options, question = 'FBTEST-RVL wipe it?', ...extra } = {}, id = 'fbtest-rvl-swap', askedAt = 5) =>
-  projectedCard([single('q', question, options ?? BASE.options, { choiceRequired: BASE.choiceRequired, request: BASE.request, ...extra })], 'fbtest-other-plugin', { cardId: id, askedAt, version })
+  projectedCard([single('q', question, options ?? BASE.options, { choiceRequired: BASE.choiceRequired, ...extra })], REVIEW_SOURCE, { cardId: id, askedAt, version })
 const selecting = async (d) => (await bodiesOf(d)).flatMap(({ cards }) => cards.flatMap((card) => card.answers)).filter((a) => a.selected.length > 0 || Object.hasOwn(a, 'clicked'))
 /** Nothing shows picked, and Enter posts no answer that selects. */
 async function assertDropped(d, label) {
@@ -160,13 +156,11 @@ const RESHAPED = Object.freeze({
     ['another option removed', {}, LATER, { options: [LATER] }],
   ],
   'an option\'s flags': [
-    ['the clicked option now approves', { options: [LATER, { label: 'Go' }, APPROVE] }, { label: 'Go' }, { options: [LATER, { label: 'Go', approve: true }, APPROVE] }],
     ['the clicked option now needs text', {}, APPROVE, { options: [LATER, { ...APPROVE, needsNote: true }] }],
   ],
   'the question': [
     ['choiceRequired dropped', {}, APPROVE, { choiceRequired: false }],
     ['now multi_select', {}, LATER, { multi_select: true }],
-    ['another request', {}, APPROVE, { request: request('6') }],
   ],
 })
 for (const [part, rows] of Object.entries(RESHAPED)) {
@@ -180,12 +174,17 @@ for (const [part, rows] of Object.entries(RESHAPED)) {
     }
   })
 }
-// A plain question's click writes the label as the draft's text, and there a text equal to a label picks it by itself
-// (ask-text-pick.test.mjs), so only the approval is asserted: that text must not become a click on it.
-deckCase('RVL-2-DT-02', 'control: a plain question\'s option now approves', 'R2 control: Go clicked on a question without approving options, then Go approves: nothing shows picked and Enter never approves', async (t) => {
-  const d = await clickedPage(t, 'Go', swapCard('v1', { options: [LATER, { label: 'Go' }] }))
-  await d.deliver(deckFrame([swapCard('v2', { options: [LATER, { label: 'Go', approve: true }] })]))
-  await assertDropped(d, 'Go now approves')
+// A plain question's click writes the label as the draft's text; that text must not become a click on an approval.
+deckCase('RVL-2-DT-02', 'control: a plain question replaced by an approval', 'R2 control: "Allow once" clicked on a plain question, then the same card and question is an approval: Allow once is not picked and Enter never approves', async (t) => {
+  const approval = approvalCard({}, { cardId: 'fbtest-rvl-plain', askedAt: 5 })
+  const plain = qCard([single(ASKED.id, 'FBTEST-RVL which?', [ASKED.allow, 'Later'])], { cardId: approval.cardId, askedAt: 5 })
+  const d = await clickedPage(t, ASKED.allow, plain)
+  await d.deliver(deckFrame([approval]))
+  await sleep(QUIET_MS)
+  assert.equal(pickedLabels(await d.state()).includes(ASKED.allow), false, 'not picked')
+  await d.enter()
+  await sleep(QUIET_MS)
+  assert.deepEqual((await postedAnswers(d)).filter((answer) => answer.selected.includes(ASKED.allow) || Object.hasOwn(answer, 'clicked')), [], 'never approved')
 })
 const REORDERED = Object.freeze({ options: [APPROVE, LATER] })
 const plainDraft = (s) => s.draft.replaceAll(MARK, '')
@@ -205,7 +204,7 @@ const MET = Object.freeze([
   }],
 ])
 for (const [row, meet] of MET) {
-  deckCase('RVL-2-ST-01', 'click and text, ' + row, 'R2 ST: Later clicked and text typed, then the card ' + row + ' gets its options reordered: the text stays, nothing shows picked, Enter sends no selection; Approve clicked afresh, Enter → ONE POST with that text and clicked: true', async (t) => {
+  deckCase('RVL-2-ST-01', 'click and text, ' + row, 'R2 ST: Later clicked and text typed, then the card ' + row + ' gets its options reordered: the text stays, nothing shows picked, Enter sends no selection; Accept clicked afresh, Enter → ONE POST with that text', async (t) => {
     const other = nextCard({ askedAt: 9 })
     const d = await clickedPage(t, LATER.label, swapCard('v1'), [other])
     await typeNote(d)
@@ -234,7 +233,7 @@ function clickedStore(...cards) {
   store.set({ chosen: Object.freeze({ key: entry.key, ...click }) })
   return { m, listed, store, entries, click }
 }
-caseTest('RVL-2-ST-02', 'gone for one frame, the deck\'s store', 'R2 ST: Later clicked on a card bound to the composer; one frame lists the card no more, the next lists the same card and question with its options reordered, the composer never bound anew: the click is gone, Approve neither shows picked nor is sent', () => {
+caseTest('RVL-2-ST-02', 'gone for one frame, the deck\'s store', 'R2 ST: Later clicked on a card bound to the composer; one frame lists the card no more, the next lists the same card and question with its options reordered, the composer never bound anew: the click is gone, Accept neither shows picked nor is sent', () => {
   const { m, listed, store, click } = clickedStore(swapCard('v1'))
   store.follow(listed())
   const [back] = listed(swapCard('v2', REORDERED))
@@ -283,28 +282,36 @@ caseTest('RVL-2-ST-04', 'control: a kept card withdrawn, the deck\'s store', 'R2
 })
 /**
  * The draft binding as the build before R2 stored it (localStorage; a fixture written by hand, so it stays that build's):
- * Approve clicked and NOTE typed on the card, still bound to DSH's composer (`chosen`) or kept while another card was open.
+ * the option at `place` clicked and NOTE typed on the card, still bound to DSH's composer (`chosen`) or kept while another card was open.
  */
 const EARLIER = Object.freeze([
-  ['bound to the composer', (key) => ({ draftKey: key, drafts: {}, home: null, chosen: { text: null, picks: [1] } }), MARK + NOTE],
-  ['kept for its card', (key) => ({ draftKey: null, drafts: { [key]: { text: MARK + NOTE, references: [], command: null, picks: [1] } }, home: null }), ''],
+  ['bound to the composer', (key, place) => ({ draftKey: key, drafts: {}, home: null, chosen: { text: null, picks: [place] } }), MARK + NOTE],
+  ['kept for its card', (key, place) => ({ draftKey: null, drafts: { [key]: { text: MARK + NOTE, references: [], command: null, picks: [place] } }, home: null }), ''],
 ])
-for (const [row, binding, composer] of EARLIER) {
-  deckCase('RVL-2-ST-03', 'a click stored by an earlier build, ' + row, 'R2 ST: the stored binding of an earlier build (' + row + ') has Approve clicked with a text, the options unchanged since: the text comes back, nothing shows picked, Enter sends no selection; clicked afresh → ONE POST with the text and clicked: true', async (t) => {
-    const card = swapCard('v1')
-    const seed = [STORE.drafts(MANAGER), JSON.stringify(binding(entryKey(card)))].map((v) => JSON.stringify(v)).join(', ')
-    const d = await live.open(t, { beforeLoad: '() => localStorage.setItem(' + seed + ')' })
-    if (composer) await d.setDraft(composer)
-    await d.deliver(deckFrame([card, nextCard({ askedAt: 9 })]))
-    if ((await d.state()).deck === null) await d.openDeck()
-    assert.equal(plainDraft(await until(d, (s) => plainDraft(s) === NOTE)), NOTE, 'the text comes back')
-    await assertDropped(d, row)
-    await clicked(d, APPROVE.label)
-    await confirmBy(d, () => d.enter())
-    await assertPosts(d, [answerBody(card, card.questions[0], [APPROVE.label], NOTE)], 'clicked afresh')
-  })
+/** [row, the card, the option an earlier build's click picked (its place), the body a fresh click posts]. */
+const CLICKED_THEN = Object.freeze([
+  ['a review', () => swapCard('v1'), 1, (card) => answerBody(card, card.questions[0], [APPROVE.label], NOTE)],
+  ['an approval', () => approvalCard({}, { askedAt: 5 }), 0, (card) => allowBody(card, NOTE)],
+])
+for (const [kind, make, place, body] of CLICKED_THEN) {
+  for (const [row, binding, composer] of EARLIER) {
+    deckCase('RVL-2-ST-03', 'a click stored by an earlier build, ' + kind + ', ' + row, 'R2 ST: the stored binding of an earlier build (' + row + ') has the accepting option of ' + kind + ' clicked with a text, the options unchanged since: the text comes back, nothing shows picked, Enter sends no selection; clicked afresh → ONE POST with the text', async (t) => {
+      const card = make()
+      const { label } = card.questions[0].options[place]
+      const seed = [STORE.drafts(MANAGER), JSON.stringify(binding(entryKey(card), place))].map((v) => JSON.stringify(v)).join(', ')
+      const d = await live.open(t, { beforeLoad: '() => localStorage.setItem(' + seed + ')' })
+      if (composer) await d.setDraft(composer)
+      await d.deliver(deckFrame([card, nextCard({ askedAt: 9 })]))
+      if ((await d.state()).deck === null) await d.openDeck()
+      assert.equal(plainDraft(await until(d, (s) => plainDraft(s) === NOTE)), NOTE, 'the text comes back')
+      await assertDropped(d, row)
+      await clicked(d, label)
+      await confirmBy(d, () => d.enter())
+      await assertPosts(d, [body(card)], 'clicked afresh')
+    })
+  }
 }
-deckCase('RVL-2-ST-05', 'control: kept behind across a reload', 'R2 control: Approve clicked with a note, the card behind another one when the page reloads: the options unchanged → the click is back and is sent; reordered → nothing shows picked and Enter sends no selection', async (t) => {
+deckCase('RVL-2-ST-05', 'control: kept behind across a reload', 'R2 control: Accept clicked with a note, the card behind another one when the page reloads: the options unchanged → the click is back and is sent; reordered → nothing shows picked and Enter sends no selection', async (t) => {
   for (const [row, change, kept] of [['unchanged', {}, true], ['reordered', REORDERED, false]]) {
     const other = nextCard({ askedAt: 9 })
     const d = await clickedPage(t, APPROVE.label, swapCard('v1'), [other])
@@ -324,7 +331,7 @@ for (const [row, change, [place, meet]] of [
   ['the version alone', {}, MET[2]],
   ['question text, detail and an option\'s description', { question: 'FBTEST-RVL wipe it now?', detail: 'FBTEST-RVL more words', options: [{ ...LATER, description: 'FBTEST-RVL in an hour' }, APPROVE] }, MET[0]],
 ]) {
-  deckCase('RVL-2-EP-01', 'control: ' + row + ', ' + place, 'R2 control: Approve clicked, then ' + row + ' changes, the card ' + place + ': the click stays; Enter → ONE POST with clicked: true and the new version', async (t) => {
+  deckCase('RVL-2-EP-01', 'control: ' + row + ', ' + place, 'R2 control: Accept clicked, then ' + row + ' changes, the card ' + place + ': the click stays; Enter → ONE POST with the new version', async (t) => {
     const d = await clickedPage(t, APPROVE.label)
     const card = swapCard('v2', change)
     await meet(d, deckFrame([card]))
@@ -333,7 +340,7 @@ for (const [row, change, [place, meet]] of [
     await assertPosts(d, [answerBody(card, card.questions[0], [APPROVE.label])], row)
   })
 }
-deckCase('RVL-2-EP-02', 'control: another card\'s click', 'R2 control: Approve clicked on two cards, the front one\'s options reordered: the other card\'s click stays and is sent', async (t) => {
+deckCase('RVL-2-EP-02', 'control: another card\'s click', 'R2 control: Accept clicked on two cards, the front one\'s options reordered: the other card\'s click stays and is sent', async (t) => {
   const other = swapCard('v1', {}, 'fbtest-rvl-other', 9)
   const d = await clickedPage(t, APPROVE.label, swapCard('v1'), [other])
   await switchTo(d, entryKey(other))
@@ -352,10 +359,10 @@ const EN_REVIEW = Object.freeze({ options: [{ label: 'Accept' }, { label: 'Send 
 const reviewOf = (version, options) => qCard([single('fbtest-rvl-mark', 'FBTEST-RVL accept?', options, { choiceRequired: true })], { cardId: 'fbtest-rvl-mark', requiresAnswer: true, source: REVIEW_SOURCE, askedAt: 5, version })
 /** A click without a note whose options then change: [row, language, the card clicked, the option, the card after, how it is met, the option clicked next]. */
 const MARK_LEFT = Object.freeze([
-  ['an approval, options reordered', 'en', swapCard('v1'), LATER.label, swapCard('v2', REORDERED), MET[0][1], APPROVE.label],
-  ['an approval, options reordered', 'zh', swapCard('v1'), APPROVE.label, swapCard('v2', REORDERED), MET[0][1], APPROVE.label],
+  ['a projected review, options reordered', 'en', swapCard('v1'), LATER.label, swapCard('v2', REORDERED), MET[0][1], APPROVE.label],
+  ['a projected review, options reordered', 'zh', swapCard('v1'), APPROVE.label, swapCard('v2', REORDERED), MET[0][1], APPROVE.label],
   ['a review, options renamed', 'zh', reviewOf('v1', [REVIEW.option.final, { label: REVIEW.option.sendBack, needsNote: true }]), REVIEW.option.final, reviewOf('v2', EN_REVIEW.options), MET[0][1], 'Accept'],
-  ['an approval, new options after a reload', 'en', swapCard('v1'), APPROVE.label, swapCard('v2', REORDERED), MET[2][1], APPROVE.label],
+  ['a projected review, new options after a reload', 'en', swapCard('v1'), APPROVE.label, swapCard('v2', REORDERED), MET[2][1], APPROVE.label],
 ])
 for (const [row, lang, before, label, after, meet, next] of MARK_LEFT) {
   deckCase('RVL-2-ST-06', row + ', ' + lang, 'F1 ST (' + row + ', ' + lang + '): an option clicked without a note, the click then dropped with the options: the card asks to choose with its existing line, Enter and Send post nothing and it stays; an option clicked → the line goes, Enter → ONE POST of it', async (t) => {
@@ -376,24 +383,25 @@ for (const [row, lang, before, label, after, meet, next] of MARK_LEFT) {
     await assertPosts(d, [answerBody(after, after.questions[0], [next])], 'the new click')
   })
 }
-deckCase('RVL-2-EP-07', 'control: no line', 'F1 control EP: an untouched approval, a valid click on an option that needs text (its own line only), a card without options and a notice with the mark alone in the draft show no choose line', async (t) => {
+deckCase('RVL-2-EP-07', 'control: no line', 'F1 control EP: an untouched review and an untouched approval, a valid click on an option that needs text (its own line only), a card without options and a notice with the mark alone in the draft show no choose line', async (t) => {
   const seen = {}
   const look = async (d) => { await sleep(QUIET_MS); const s = await d.state(); return [choiceLine(s), s.deck.front.noteNeeded] }
   seen.untouched = await look(await opened(t, deckFrame([swapCard('v1')])))
-  const noted = await opened(t, deckFrame([qCard([single('q', 'FBTEST-RVL wipe it?', [NOTED_APPROVE, DECLINE], { choiceRequired: true, request: request('5') })])]))
-  await clicked(noted, NOTED_APPROVE.label)
+  seen.approval = await look(await opened(t, deckFrame([approvalCard()])))
+  const noted = await opened(t, deckFrame([swapCard('v1', { options: [LATER, DECLINE] })]))
+  await clicked(noted, DECLINE.label)
   seen.needsText = await look(noted)
   for (const [row, question] of [['noOptions', free('q', 'FBTEST-RVL notes?')], ['notice', free('q', 'FBTEST-RVL done.', { notice: true })]]) {
     const d = await opened(t, deckFrame([qCard([question])]))
     await d.setDraft(MARK)
     seen[row] = await look(d)
   }
-  assert.deepEqual(seen, { untouched: [[], []], needsText: [[], [WORDS.noteNeeded.en(NOTED_APPROVE.label)]], noOptions: [[], []], notice: [[], []] })
+  assert.deepEqual(seen, { untouched: [[], []], approval: [[], []], needsText: [[], [WORDS.noteNeeded.en(DECLINE.label)]], noOptions: [[], []], notice: [[], []] })
 })
-deckCase('RVL-2-ST-08', 'control: Skip over the mark left alone', 'F1 control ST: an approval\'s click dropped with its options, only the mark in the draft: one Skip click skips at once, without its confirmation', async (t) => {
-  const make = (version, options) => qCard([single('q', 'FBTEST-RVL wipe it?', options, { choiceRequired: true, request: request('5') })], { cardId: 'fbtest-rvl-skip', askedAt: 5, version })
-  const card = make('v2', REORDERED.options)
-  const d = await clickedPage(t, APPROVE.label, make('v1', BASE.options))
+deckCase('RVL-2-ST-08', 'control: Skip over the mark left alone', 'F1 control ST: an approval\'s click dropped with its changed call, only the mark in the draft: one Skip click skips at once, without its confirmation', async (t) => {
+  const before = approvalCard()
+  const card = changedCard(before, { workdir: '/fbtest/other' })
+  const d = await clickedPage(t, ASKED.allow, before)
   await d.deliver(deckFrame([card]))
   await until(d, (s) => pickedLabels(s).length === 0)
   await confirmBy(d, () => d.clickOn(HOOK.skip))

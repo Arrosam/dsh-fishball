@@ -12,8 +12,8 @@
  *        answer body carries the same custom.
  *  C08-2 repeated paragraphs and repeated free items split by the multi-select list parser are kept in order with
  *        their multiplicity; option picks stay deduplicated in first-picked order.
- *  C08-3 an approval or projected review with choiceRequired holds a long text-only draft without a rejection
- *        option; a review carrying the legacy maxLength 500 accepts 500, 501 and 620 code points (non-BMP emoji
+ *  C08-3 a projected review with choiceRequired holds a long text-only draft without a rejection option; an approval
+ *        takes it as its Reject; a review carrying the legacy maxLength 500 accepts 500, 501 and 620 code points (non-BMP emoji
  *        counted as code points) with no length hold and the complete custom text; a valid ordinary long answer
  *        passes.
  * Techniques: EP (plain / approval / review; single / multi-select free text / option labels), BVA (10,000 code
@@ -21,6 +21,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
+import { approvalCard } from './support/approval-card.mjs'
 import { asksModel } from './support/asks-model.mjs'
 
 const C08 = Object.freeze({ minCodePoints: 10_000, tail: 'C08-UI-TRAILING-MARKER-🚀-END', legacyMax: 500 })
@@ -55,11 +56,6 @@ const BOUNDARY = Object.freeze({
 })
 const countOf = (text, needle) => text.split(needle).length - 1
 const plain = (extra = {}) => ({ id: 'c08-q', question: 'FBTEST-C08 请写下你的回答', ...extra })
-const approval = () => ({
-  id: 'c08-approval', question: 'FBTEST-C08 允许部署？', choiceRequired: true,
-  request: { sessionId: 'fbtest-c08-s1', requestId: 'apr_' + '8'.repeat(32) },
-  options: [{ label: '批准', approve: true }, { label: '拒绝' }],
-})
 const review = (extra = {}) => ({
   id: 'c08-review', question: 'FBTEST-C08 接受此任务？', choiceRequired: true, ...extra,
   options: [{ label: '接受' }, { label: '退回', needsNote: true }],
@@ -150,21 +146,21 @@ caseTest('C08-UI-3', 'legacy maxLength is ignored', 'a review or plain card carr
   assert.equal(m.heldOf(plain(), LONG), null, 'the ordinary long answer is not held')
 })
 
-caseTest('C08-UI-3', 'choiceRequired long text-only hold', 'a choiceRequired approval or projected review with no single needsNote rejection option holds an overlong text-only draft for a choice; a review with the legacy maxLength 500 is never held for length and sends it unchanged as Send back; a valid ordinary long answer still passes heldOf and wireAnswerOf', () => {
+caseTest('C08-UI-3', 'choiceRequired long text-only hold', 'a choiceRequired projected review with no single needsNote rejection option holds an overlong text-only draft for a choice; a review with the legacy maxLength 500 is never held for length and sends it unchanged as Send back; a valid ordinary long answer still passes heldOf and wireAnswerOf', () => {
   const m = asksModel()
   // Without a single needsNote rejection option (the auto-rejection rule is covered by approval-card.test.mjs),
-  // text with no option on a choiceRequired approval or review is held for an explicit choice.
-  assert.deepEqual(m.heldOf(approval(), LONG, undefined, 'approval'), { reason: 'choice', labels: ['批准', '拒绝'] }, 'approval long text alone held for a choice')
+  // text with no option on a choiceRequired review is held for an explicit choice.
   const heldReview = { ...review(), options: [{ label: '接受' }, { label: '退回' }] }
   assert.deepEqual(m.heldOf(heldReview, LONG, undefined, 'review'), { reason: 'choice', labels: ['接受', '退回'] }, 'review long text alone held for a choice')
   const legacy = review({ maxLength: C08.legacyMax })
   assert.equal(m.heldOf(legacy, LONG, undefined, 'review'), null, 'a review with legacy maxLength 500 is not held for length')
   assert.deepEqual(m.wireAnswerOf(legacy, LONG, undefined, 'review'), { id: legacy.id, selected: ['退回'], custom: LONG }, 'the legacy maxLength does not shorten the Send back')
-  // A core-read approval/review with a needsNote rejection reads text alone as that rejection (never approval).
-  const rejectingApproval = { ...approval(), options: [{ label: '批准', approve: true }, { label: '拒绝', needsNote: true }] }
-  assert.deepEqual(m.wireAnswerOf(rejectingApproval, LONG, undefined, 'approval'), { id: rejectingApproval.id, selected: ['拒绝'], custom: LONG }, 'long text alone on an approval is its rejection, never approval')
+  // An approval, or a review with a needsNote rejection, reads text alone as that rejection (never approval).
+  const [approval] = approvalCard().questions
+  assert.equal(m.heldOf(approval, LONG, undefined, 'approval'), null, 'long text alone on an approval is not held')
+  assert.deepEqual(m.wireAnswerOf(approval, LONG, undefined, 'approval'), { id: approval.id, selected: ['Reject'], custom: LONG }, 'long text alone on an approval is its rejection, never approval')
   assert.deepEqual(m.wireAnswerOf(review(), LONG, undefined, 'review'), { id: review().id, selected: ['退回'], custom: LONG }, 'long text alone on a review is its Send back')
-  const ordinary = plain({ options: [{ label: '批准', approve: true }, { label: '拒绝' }] })
+  const ordinary = plain({ options: [{ label: '批准' }, { label: '拒绝' }] })
   assert.equal(m.heldOf(ordinary, LONG), null, 'ordinary card is not held')
   assert.deepEqual(m.wireAnswerOf(ordinary, LONG), { id: ordinary.id, selected: [], custom: LONG }, 'ordinary long answer passes wireAnswerOf')
 })

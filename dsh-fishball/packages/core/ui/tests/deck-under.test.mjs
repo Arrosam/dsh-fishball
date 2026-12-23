@@ -30,6 +30,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard } from './support/approval-card.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, contributedRow, deckFrame, free, freeCards, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { closeDeck, deckCase, openedWith, show, sleep, stepNext, until, untilValue } from './support/deck-steps.mjs'
@@ -228,7 +229,7 @@ for (const room of [0, 5, 6, 7, 20]) {
 // ============================================================================ EP the card kinds
 const KINDS = Object.freeze([
   ['a question card with options', () => qCard([single('q', 'FBTEST-UNDER which?', ['North', 'South'])])],
-  ['an approval card', () => qCard([single('q', 'FBTEST-UNDER deploy?', [{ label: '批准', approve: true }, '拒绝'])])],
+  ['an approval card', () => approvalCard()],
   ['a review card', () => reviewCard('fbtest-under-review', 'FBTEST-UNDER review')],
 ])
 for (const [row, make] of KINDS) {
