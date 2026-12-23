@@ -32,7 +32,7 @@ const isRetired = (watch) => watch?.kind === 'poll' && watch.state === RETIRED
 function assertRetired(watch, arm, label) {
   assert.deepEqual([watch?.id, watch?.title, watch?.armedAt, watch?.kind, watch?.state], [arm.id, arm.title, arm.armedAt, 'poll', RETIRED], label + ': ' + json(watch))
   assert.ok(Number.isFinite(watch.retiredAt), label + ': when it was retired: ' + json(watch))
-  assert.deepEqual(['hookId', 'dueAt', 'attemptId'].filter((key) => Object.hasOwn(watch, key)), [], label)
+  assert.deepEqual(['hookId', 'dueAt', 'attemptId', 'reopened'].filter((key) => Object.hasOwn(watch, key)), [], label)
 }
 /** The one write that removed the scripts: the board before and after it, and the file's bytes it replaced. */
 function retiringWrite(w, disk) {
@@ -645,7 +645,9 @@ async function reopenStory(t, watch, { led, fates, end = async () => {} }) {
     story.push([fate, waiting().map(told)])
   }
   for (let i = 0; i < TURNS; i += 1) await reads('turn ' + i)
-  const standing = { watch: w.task(at(1)).watch, waiters: [2, 3].map((n) => [w.task(at(n)).status, blockIn(w.task(at(n))).unlockedAt]) }
+  // A reopen may add the board's own mark that it follows the card up again, and nothing else.
+  const { reopened = true, ...arm } = w.task(at(1)).watch ?? {}
+  const standing = { arm, reopened, waiters: [2, 3].map((n) => [w.task(at(n)).status, blockIn(w.task(at(n))).unlockedAt]) }
   await end(w)
   await w.settle(12)
   for (let i = 0; i < 3; i += 1) await reads('after ' + i)
@@ -662,12 +664,26 @@ for (const led of [true, false]) for (const fates of STORIES) {
     // The control itself follows the requirement: the words wait for the responsible session at once.
     fates.forEach((_, i) => assert.ok(plain.story.filter(([label]) => label === 'reopened')[i][2].some((r) => json(r.lane) === json(lane) && r.wake && r.words.includes(i)), 'precondition: ' + json(plain.story)))
     assert.deepEqual(story, plain.story)
-    assert.deepEqual(standing, { watch: markerOf(1), waiters: [[S.blocked, undefined], [S.blocked, undefined]] })
+    assert.deepEqual(standing, { arm: markerOf(1), reopened: true, waiters: [[S.blocked, undefined], [S.blocked, undefined]] })
     assert.equal(whys.length, plain.whys.length)
     for (const why of whys) {
       assert.match(why, /script watch[^.]*\bretired|retired script watch/i)
       assert.doesNotMatch(why, /\bfired\b|no armed watch/i)
     }
+  })
+}
+for (const led of [true, false]) {
+  test('SW-C11 a reopened retired card ' + (led ? 'with' : 'without') + ' a session shows the same watch as one never reopened: on the page, to its manager and to itself', async (t) => {
+    const shown = async (more, act = async () => {}) => {
+      const w = await world(t, { doc: boardOf({ tasks: [card(1, markerOf(1), { led, ...more })] }) })
+      await act(w)
+      await w.settle(12)
+      const reads = [await viewOf(w, at(1)), accepted(await w.manage(P.own, W1.read, { taskIds: [at(1)] })).tasks[0], ...(led ? [accepted(await w.own(at(1), 'taskboard_read_own', { taskId: at(1) })).task] : [])]
+      return reads.map(({ status, watch }) => ({ status, watch }))
+    }
+    const never = await shown({})
+    assert.ok(never.every(({ watch }) => watch.statusChip === RETIRED), json(never))
+    assert.deepEqual(await shown({ status: S.dropped, closedAt: 1 }, async (w) => accepted(await reopen(w, 1, WORDS[0]), 'reopen')), never)
   })
 }
 for (const [label, led, end] of [
