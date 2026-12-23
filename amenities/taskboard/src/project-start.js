@@ -120,7 +120,8 @@ function tellStartedAgain(doc, projectId) {
 
 /**
  * A turn of a Project's session ended (core's fact). An error before it ever completed one is a failed start; the first
- * completed one makes it started for good. A cut or stopped turn (a restart, the owner's Stop) says nothing.
+ * completed one makes it started for good. A cut or stopped turn (a restart, the owner's Stop) says nothing, unless the
+ * session was archived, here or in DSH itself: that ended the turn, and nothing runs it again (`unarchiving`).
  */
 export function projectTurnEnded(doc, { projectId, sessionId, outcome, error, errorCode }) {
   const project = projectIn(doc, projectId)
@@ -129,6 +130,7 @@ export function projectTurnEnded(doc, { projectId, sessionId, outcome, error, er
     const { firstTurn: _done, startTold: _told, goOn: _goOn, ...rest } = project
     return withProject(doc, project, rest.projectSessionStatus === STATUS.startFailed ? started(rest, project.projectHandoff.state) : rest)
   }
+  if (error !== true && project.projectSessionStatus === STATUS.active && projectSessionArchived(project)) return firstTurnLost(doc, project, START.archivedCode)
   return error !== true || project.firstTurn === FIRST_TURN.failed ? doc
     : tellNeedsStart(firstTurnLost(doc, project, errorCode ?? START.firstTurnCode), projectId)
 }
@@ -148,5 +150,5 @@ export const unarchiving = (doc, sessionIds, instructed) => doc.projects
 const runsAgain = (doc, project, sessionIds) => (sessionIds.includes(project?.projectSessionId) && project.firstTurn === FIRST_TURN.failed && project.projectHandoff.lastError === START.archivedCode
   ? withProject(doc, project, started({ ...project, firstTurn: FIRST_TURN.awaited }, project.projectHandoff.state)) : doc)
 export const tellUnarchived = (doc, sessionIds) => doc.projects
-  .filter((project) => project.projectHandoff?.lastError === START.archivedCode && sessionIds.includes(project.projectSessionId))
+  .filter((project) => project.firstTurn === FIRST_TURN.failed && sessionIds.includes(project.projectSessionId))
   .reduce((next, project) => tellNeedsStart(next, project.id), doc)

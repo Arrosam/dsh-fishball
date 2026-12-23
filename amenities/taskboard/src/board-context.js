@@ -1021,7 +1021,8 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
     const { before, after } = await store.change((doc) => {
       if (closed) return {}
       if (stopping) {
-        if (projectStop) return { doc: withConsumedTurn(doc, fact) }
+        // A Project being deleted takes no write.
+        if (projectStop) return { doc: claimOf(doc)?.projects.has(projectId) ? withConsumedTurn(doc, fact) : projectTurnEnded(withConsumedTurn(doc, fact), fact) }
         return { doc: withConsumedTurn(taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue), fact) }
       }
       const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))

@@ -1,6 +1,7 @@
-// A Project archived during its first turn (live check, 2026-12-24), written from the rule alone. Archiving cancels that turn and writes
-// nothing; before core unarchives it without an instruction, the Project is recorded as failed to start (project-first-turn-archived): its
-// page offers Retry start, main is told once core succeeded, and nothing runs by itself, wherever Fishball stops on the way. A retry goes on in the same session, without a second brief.
+// A Project archived during its first turn (live check, 2026-12-24), written from the rule alone. Archiving, by the board or by DSH itself,
+// cancels that turn; when its end arrives, or at the latest before core unarchives it without an instruction, the Project is recorded as
+// failed to start (project-first-turn-archived). Main is not told while it is archived, once afterwards; the page offers Retry start and
+// nothing runs by itself, wherever Fishball stops on the way. A retry goes on in the same session, without a second brief.
 // World: ./ps1-worker/world.mjs; fixtures and readers: ./ps1-worker/unstarted.mjs.
 // Techniques: state transition (first turn -> archived -> open -> retried -> completed), decision table (what the Project had done x how
 // it was unarchived), EP (root, descendant, never archived), BVA (three notices).
@@ -20,7 +21,7 @@ const FAILED = Object.freeze([PS.startFailed, LOST])
 const RUNS = Object.freeze([PS.active, undefined])
 const RETRIES = Object.freeze({ 'main\'s start': (w, id) => start(w, {}, id), 'the owner\'s Retry start': (w, id) => w.ownerPost(ROUTE.start, { projectId: id }) })
 const goOns = (w, id) => toProject(w, id).filter((r) => r.wake)
-/** The owner archives the Project; its running turn, if any, ends cancelled. */
+/** The owner archives the Project; core reports the end of each running turn, cancelled (none: Fishball stopped before it heard of it). */
 async function archive(w, id, running = [id]) {
   accepted(await w.ownerPost(ARCHIVE, { projectId: id }), 'archive')
   for (const each of running) await w.projectTurn(each, O.stopped)
@@ -33,13 +34,13 @@ async function child(w, parent) {
 }
 
 for (const admitted of [false, true]) for (const [who, retry] of Object.entries(RETRIES)) {
-  test('AF-1 archived in its first turn (brief ' + (admitted ? '' : 'not ') + 'taken in): archiving writes nothing; unarchived it is start-failed with its reason, main is told once and nothing runs; ' + who + ' goes on in the same session, and a completed turn ends it for good', async (t) => {
+  test('AF-1 archived in its first turn (brief ' + (admitted ? '' : 'not ') + 'taken in): start-failed with its reason once that turn ends, main not told while it is archived; unarchived main is told once and nothing runs; ' + who + ' goes on in the same session, and a completed turn ends it for good', async (t) => {
     const w = await led(t)
     const id = await created(w, { admitted })
     const { projectSessionId: session, brief } = project(w, id)
-    const record = json(project(w, id))
     await archive(w, id)
-    assert.equal(json(project(w, id)), record, 'archiving writes nothing')
+    await reread(w)
+    assert.deepEqual([standing(w, id), occurrences([w], id)], [FAILED, 0], 'archived')
     const before = ensures(w, id).length
     accepted(await unarchive(w, id), 'unarchive')
     assert.deepEqual(standing(w, id), FAILED)
@@ -212,12 +213,12 @@ async function recovers(w, id, { session, brief }) {
   await w.settle(12)
   assert.deepEqual([standing(w, id), await toStart(w)], [RUNS, []])
 }
-/** An archived Project in its first turn, and what core's unarchive finds and leaves in the stored board. */
+/** A Project archived in its first turn, whose end the board never heard of; what core's unarchive finds and leaves in the stored board. */
 async function cutUnarchive(t, during = () => {}) {
   const w = await led(t)
   const id = await created(w, { admitted: true })
   const { projectSessionId: session, brief } = project(w, id)
-  await archive(w, id)
+  await archive(w, id, [])
   const member = w.core.instance.projectSessions
   const { unarchive: real } = member
   const stored = {}
@@ -251,7 +252,7 @@ test('AF-11 Fishball stops before core unarchived it: still archived, and nobody
 test('AF-12 the board cannot write before core is asked: the owner gets the refusal, core is not asked, nothing changed', async (t) => {
   const w = await led(t)
   const id = await created(w, { admitted: true })
-  await archive(w, id)
+  await archive(w, id, [])
   const [doc, asked] = [json(w.doc()), w.projectCalls.unarchive.length]
   w.domain.global.set = async () => { throw new Error('fbtest disk full') }
   const out = await unarchive(w, id)
@@ -375,4 +376,170 @@ test('AF-17 an unarchive with an instruction of a Project that is not archived a
   await unarchive(w, id, INSTRUCTION)
   await reread(w)
   assert.deepEqual([standing(w, id), json(project(w, id)), occurrences([w], id)], [FAILED, record, 1])
+})
+
+test('AF-18 the end of the archived first turn was lost (Fishball stopped at that moment): after the restart the record is still active; the board\'s unarchive records the failed start, main is told once', async (t) => {
+  const first = await led(t)
+  const id = await created(first, { admitted: true })
+  await archive(first, id, [])
+  assert.deepEqual(standing(first, id), RUNS, 'precondition: nothing recorded yet')
+  const w = await restarted(t, first.doc(), id, true)
+  assert.deepEqual([standing(w, id), occurrences([w], id)], [RUNS, 0])
+  accepted(await unarchive(w, id))
+  await reread(w)
+  assert.deepEqual([standing(w, id), occurrences([w], id), ensures(w, id).length], [FAILED, 1, 0])
+})
+
+// ------------------------------------------------------------------------- archived and unarchived in DSH itself
+
+/** DSH's own archive of the Project's session: the board is not asked, and its session is archived before its turn stops. */
+async function archivedByDsh(w, id, ends = () => w.projectTurn(id, O.stopped)) {
+  w.archiveProject(id)
+  await ends()
+  await w.settle(12)
+}
+const unarchivedByDsh = async (w, id) => { w.state.archivedProjects.delete(id); await reread(w) }
+
+test('AF-19 archived in its first turn and unarchived by DSH itself: start-failed with its reason and Retry start, on main\'s live board, nothing runs; main is told once when something waits for it, and Retry works', async (t) => {
+  const w = await led(t)
+  const id = await created(w, { admitted: true })
+  const { projectSessionId: session } = project(w, id)
+  const before = ensures(w, id).length
+  await archivedByDsh(w, id)
+  assert.deepEqual([standing(w, id), occurrences([w], id)], [FAILED, 0], 'archived')
+  await unarchivedByDsh(w, id)
+  const entry = await pageEntry(w, id)
+  assert.deepEqual([entry.projectSessionStatus, entry.startError, entry.archived], [PS.startFailed, LOST, false], 'the page')
+  assert.deepEqual((await toStart(w)).map(({ projectId, code }) => [projectId, code]), [[id, LOST]])
+  assert.deepEqual([ensures(w, id).length - before, toProject(w, id).length], [0, 0], 'nothing runs by itself')
+  for (let i = 0; i < 3; i += 1) { accepted(await w.port().projectWaiting({ projectId: id })); await stir(w) }
+  assert.equal(occurrences([w], id), 1, 'told once, however much waits')
+  accepted(await w.ownerPost(ROUTE.start, { projectId: id }), 'Retry start')
+  await w.settle(12)
+  assert.deepEqual([ensures(w, id).slice(before).map((call) => call.request.sessionId), goOns(w, id).length], [[session], 1])
+  await w.projectTurn(id)
+  await w.settle(12)
+  assert.deepEqual([standing(w, id), await toStart(w)], [RUNS, []])
+})
+
+for (const [label, prepare, outcome, archives] of [
+  ['the owner stops its first turn, and it is not archived', async () => {}, O.stopped, false],
+  ['its first turn is cut by a restart, and it is not archived', async () => {}, O.teardown, false],
+  ['it had completed its first turn before it was archived', (w, id) => w.projectTurn(id), O.stopped, true],
+]) {
+  test('AF-20 ' + label + ': its record is unchanged, nobody is told', async (t) => {
+    const w = await led(t)
+    const id = await created(w, { admitted: true })
+    await prepare(w, id)
+    await w.settle(12)
+    const record = json(project(w, id))
+    if (archives) await archivedByDsh(w, id, () => w.projectTurn(id, outcome))
+    else await w.projectTurn(id, outcome)
+    await unarchivedByDsh(w, id)
+    assert.deepEqual([json(project(w, id)), occurrences([w], id), await toStart(w)], [record, 0, []])
+  })
+}
+
+test('AF-21 the turn end of a Project that is being deleted (its session archived by that) writes nothing of it; the deletion goes through and nobody is told', async (t) => {
+  const w = await led(t)
+  const id = await created(w, { admitted: true })
+  const member = w.core.instance.projectSessions
+  const { archive: real } = member
+  const record = json(project(w, id))
+  let during
+  member.archive = async (request) => {
+    const out = await real(request)
+    await w.projectTurn(id, O.stopped)
+    await w.settle(12)
+    during = json(project(w, id))
+    return out
+  }
+  const remove = (more = {}) => w.ownerPost(ROUTE.remove, { id, ...more })
+  const { preview } = accepted(await remove())
+  accepted(await remove({ confirm_token: preview.confirm_token }), 'deleted')
+  await stir(w)
+  assert.deepEqual([during, project(w, id), occurrences([w], id)], [record, undefined, 0])
+})
+
+test('AF-22 the first turn ends with an error of its own while its Project is archived: that reason stands, main is not told meanwhile and once after the board\'s unarchive', async (t) => {
+  const w = await led(t)
+  const id = await created(w, { admitted: true })
+  await archive(w, id, [])
+  await failFirst(w, id)
+  await reread(w)
+  assert.deepEqual([standing(w, id), occurrences([w], id)], [[PS.startFailed, CODE], 0])
+  accepted(await unarchive(w, id))
+  await reread(w)
+  assert.deepEqual([standing(w, id), occurrences([w], id)], [[PS.startFailed, CODE], 1])
+})
+
+for (const read of [false, true]) {
+  test('AF-23 a first turn that failed for another reason, its notice ' + (read ? 'read, then archived and unarchived twice: not told again' : 'unread, so the archive withdrew it: given at the unarchive though nothing waits, and that does not count toward the ' + MOST), async (t) => {
+    const w = await led(t)
+    const id = await created(w, { admitted: true })
+    await failFirst(w, id)
+    assert.equal(deliverable(w, id).length, 1, 'precondition: told')
+    if (read) await w.projectTurn(P.default)
+    for (let i = 0; i < 2; i += 1) {
+      await archive(w, id, [])
+      await stir(w)
+      assert.equal(deliverable(w, id).length, 0, 'none waits while it is archived')
+      accepted(await unarchive(w, id))
+      await reread(w)
+      assert.deepEqual([standing(w, id), deliverable(w, id).length], [[PS.startFailed, CODE], read ? 0 : 1], 'round ' + i)
+    }
+    let given = read ? 1 : 0
+    for (let i = 0; i < MOST + 2; i += 1) {
+      given += (await w.projectTurn(P.default)).filter((r) => r.wake && r.text.includes(id)).length
+      accepted(await start(w, {}, id))
+      await failFirst(w, id)
+    }
+    assert.equal(given, MOST, 'read in all')
+  })
+}
+
+test('AF-24 a start that failed in main\'s own call, archived and unarchived: main knows it from its answer and is not told', async (t) => {
+  const w = await led(t)
+  w.planEnsure(() => ({ afterBindReject: CODE }))
+  const out = await w.manage(P.default, TB2A.tool.project, { action: 'create', name: next('refused'), parent_project_id: P.own, ...BRIEF })
+  const { id } = out.project
+  assert.deepEqual([standing(w, id), occurrences([w], id)], [[PS.startFailed, CODE], 0], 'precondition')
+  const record = json(project(w, id))
+  await archive(w, id, [])
+  accepted(await unarchive(w, id))
+  await reread(w)
+  assert.deepEqual([json(project(w, id)), occurrences([w], id)], [record, 0])
+})
+
+// ------------------------------------------- Projects an archive or unarchive is not about (final review, round 3)
+
+test('AF-P1 two independent Projects archived in their first turn: unarchiving one changes nothing of the other, which is told of once when it is unarchived itself', async (t) => {
+  for (const ended of [true, false]) {
+    const w = await led(t)
+    const [one, other] = [await created(w, { admitted: true }), await created(w, { admitted: true })]
+    for (const id of [one, other]) await archive(w, id, ended ? [id] : [])
+    const before = json(project(w, other))
+    accepted(await unarchive(w, one))
+    await reread(w)
+    assert.deepEqual([json(project(w, other)), occurrences([w], other)], [before, 0], 'the other one, still archived; end heard: ' + ended)
+    accepted(await unarchive(w, other))
+    await reread(w)
+    assert.deepEqual([standing(w, other), occurrences([w], other)], [FAILED, 1])
+  }
+})
+
+test('AF-P2 a child archived in its first turn, then its parent archived too: that writes nothing of the child; unarchived with its parent it is start-failed, told once', async (t) => {
+  for (const ended of [true, false]) {
+    const w = await led(t)
+    const root = await created(w, { admitted: true })
+    await w.projectTurn(root)
+    const below = await child(w, root)
+    await archive(w, below, ended ? [below] : [])
+    const before = json(project(w, below))
+    await archive(w, root, [])
+    assert.equal(json(project(w, below)), before, 'archiving the parent; end heard: ' + ended)
+    accepted(await unarchive(w, root))
+    await reread(w)
+    assert.deepEqual([standing(w, below), occurrences([w], below)], [FAILED, 1])
+  }
 })

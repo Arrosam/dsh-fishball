@@ -169,6 +169,33 @@ for (const [who, stops, lifts] of [
   })
 }
 
+// ------------------------------------------------- where a reminder's turn goes on, or makes progress (final review, round 3)
+
+test('CAP-P1 a restart cuts the turn that read the third reminder and core runs that turn on; it completes without reading another: that reminder does not count, one more does, then the manager is told once', async (t) => {
+  let w = await led(t)
+  assert.equal((await turns(w, T1.own, 2)).length, 2, 'precondition: two count')
+  assert.equal((await takes(w, T1.own)).length, 1, 'precondition: the third is read')
+  w = await world(t, { doc: clone(w.doc()), member: recovering })
+  await w.settle(20)
+  // The turn that goes on takes nothing new: what waits stays in the queue until it has ended.
+  const waiting = w.io.task.filter((r) => r.handed === null)
+  for (const r of waiting) r.handed = 'fbtest-parked'
+  await w.taskTurn(T1.own)
+  for (const r of waiting) r.handed = null
+  await w.settle(12)
+  assert.equal((await toldInVain(w, P.own, T1.own)).length, 0, 'the cut one does not count')
+  assert.equal((await turns(w, T1.own, TURNS)).length, 1, 'one more counts')
+  assert.equal((await toldInVain(w, P.own, T1.own)).length, 1)
+})
+
+test('CAP-P2 the session makes progress (its own report) in the very turn that read a reminder: the count starts again, three more reminders before its manager is told', async (t) => {
+  const w = await led(t)
+  const first = await turns(w, T1.own, 1, () => w.own(T1.own, 'taskboard_report_own', { taskId: T1.own, text: 'fbtest progress' }))
+  assert.equal(first.length, 1, 'precondition: a reminder was read in the turn that reports')
+  assert.equal((await turns(w, T1.own, TURNS)).length, MOST, 'reminders after the progress')
+  assert.equal((await toldInVain(w, P.own, T1.own)).length, 1)
+})
+
 // ------------------------------------------------- turns longer than the queue's quiet window (measured, 2026-12-24)
 
 /** The waking records that wait for the task's session. */

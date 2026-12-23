@@ -266,7 +266,7 @@ for (const [label, payload, cut, words] of ENDS) for (const own of [true, false]
 test('F2b after Fishball restarted, the follow-up that recovers a task session says at each idle work session that a turn running then was interrupted and did not finish; not at a running one, nor in the follow-ups of its later turns', async (t) => {
   const first = await led(t)
   await first.worker(T1.own, WORKER, 'idle')
-  // The first reminder is the one the restart cuts, so that two of the three are left.
+  // The restart cuts the turn that read this one, so it does not count: all three are left.
   const [record] = first.deliverable(first.io.task, (r) => r.delivery.taskId === T1.own && r.wake)
   record.handed = 'admitted'
   await first.io.view().settle(record, 'admitted')
