@@ -65,7 +65,7 @@ export const TEST_AREAS = Object.freeze({
     sources: [
       { files: 'src/exposure/probe.js', areas: 'link' },
       { files: 'src/exposure/ src/main-icon/ client*', areas: 'link settings surface' },
-      { files: 'src/skills/ src/manager/skills* src/manager/standard-skills.js src/persona.js', areas: 'manager tasks project cards surface wake' },
+      { files: 'src/skills/ src/manager/skills* src/manager/standard-skills.js src/persona.js', areas: 'manager tasks project cards surface wake link' },
       { files: 'src/asks/ src/events/ src/wake-queue/ src/manager/project-* src/manager/task-* src/project-tool-registry.js src/task-* src/board-tools.js', areas: 'cards project tasks wake manager link surface' },
       { files: 'src/bridge/ src/identity/ src/link/ src/targets/ src/settings/ src/status/ src/main/ src/http/ src/guards/ src/page/ src/session/ src/model/ src/schedule/ src/manager/', areas: ALL },
       { files: 'src/refusal.js src/tool-* contracts/ package.json cordis.patch.yml assets/ screenshots.json THIRD_PARTY_NOTICES.md', areas: ALL },
