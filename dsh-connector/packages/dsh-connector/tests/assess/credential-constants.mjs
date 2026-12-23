@@ -71,6 +71,8 @@ const T = 'head9'
 export const EXACT = Object.freeze([
   ['a query', bash(`curl 'https://h.example/a?x=1&access_token=${S}&page=2#top'`), 'command', ['curl \'https://h.example/a?x=1&access_token=', M, '&page=2#top\'']],
   ['escaped JSON', bash(`curl -d "{\\"user\\":\\"u\\",\\"password\\":\\"${S}\\"}" ${URL}`), 'command', ['curl -d "{\\"user\\":\\"u\\",\\"password\\":\\"', M, `\\"}" ${URL}`]],
+  ['a postgres URL', bash(`psql postgresql://sam:${S}@db.example:5432/app`), 'command', ['psql postgresql://sam:', M, '@db.example:5432/app']],
+  ['ssh\'s port after sshpass', bash(`sshpass -p ${S} ssh -p 22 h ls`), 'command', ['sshpass -p ', M, ' ssh -p 22 h ls']],
   ['a header', bash(`curl -H 'X-Auth-Token: ${S}' ${URL}`), 'command', ['curl -H \'X-Auth-Token: ', M, `' ${URL}`]],
   ['a Bearer header', bash(`curl -H 'Authorization: Bearer ${S}' ${URL}`), 'command', ['curl -H \'Authorization: Bearer ', M, `' ${URL}`]],
   ['set name value', bash(`npm config set _authToken ${S}; echo done`), 'command', ['npm config set _authToken ', M, '; echo done']],
@@ -214,11 +216,20 @@ export const NOT_CERTAINLY_DATA = Object.freeze([
     ...Object.fromEntries([
       ...['-v', '-sv', '-K a.txt', '--config a.txt', '--trace a.log', '--trace-ascii -', '--trace-time', '--libcurl a.c', '-n', '--netrc', '-O', '-J', '--next', '--unknown', '--unix-socket a', '--resolve h:1:h2', '-d @a.txt', '--data-binary @a.txt', '-H @a.txt', '*.txt', '{-o,}', '-d {a,b}']
         .flatMap((option) => [`curl ${option} -u u:${S} https://h`, `curl -u u:${S} https://h ${option}`]), `curl -svu u:${S} https://h`,
-      ...['--upload-pack=x', '-c a.b=c', '--config a.b=c', '--recurse-submodules', '--template=x', '--unknown'].map((option) => `git clone ${option} https://u:${S}@h/x`), `git -c a.b=c fetch https://u:${S}@h/x`, `git -C src fetch https://u:${S}@h/x`, `git push --receive-pack=x https://u:${S}@h/x`,
+      ...['--upload-pack=x', '-c a.b=c', '--config a.b=c', '--recurse-submodules', '--template=x', '--unknown'].map((option) => `git clone ${option} https://u:${S}@h/x`), `git -c a.b=c fetch https://u:${S}@h/x`, `git push --receive-pack=x https://u:${S}@h/x`,
       `git submodule add https://u:${S}@h/x`, `git remote update https://u:${S}@h/x`, `docker login -p ${S} -u u r`, `docker login --unknown -p ${S} r`, `docker --config x login -u u -p ${S} r`, `docker login -u -p ${S}`, `npm config set _authToken ${S} --location project`,
-      `npm --prefix x config set _authToken ${S}`, `aws configure set aws_secret_access_key ${S} --profile x`, `aws --profile x configure set aws_secret_access_key ${S}`, `mysql -h -p${S} db`, `mysql --defaults-file=x -p${S} db`, `redis-cli -n 1 -a ${S} ping`, `redis-cli -h -a ${S}`, `redis-cli --eval x -a ${S}`,
+      `npm --prefix x config set _authToken ${S}`, `aws configure set aws_secret_access_key ${S} --endpoint-url x`, `aws --profile x configure set aws_secret_access_key ${S}`, `mysql -h -p${S} db`, `mysql --defaults-file=x -p${S} db`, `redis-cli -n 1 -a ${S} ping`, `redis-cli -h -a ${S}`, `redis-cli --eval x -a ${S}`,
       `sshpass -P x -p ${S} ssh h`, `sshpass -v -p ${S} ssh h`, `sshpass -p ${S} env ssh h`,
     ].map((command) => ['shape: ' + command, command])),
+    // What a URL's user, a header or a cookie may not hold: the shell, curl or a later reader would expand it.
+    ...Object.fromEntries(['{a}', '[a]', '`id`', '$(id)', '\nx'].flatMap((held) => [...(held === '\nx' ? [] : [`curl 'https://u:${S}${held}@h/x'`]), `curl -H 'X-Api-Key: ${S}${held}' https://h`, `curl -H 'Authorization: Bearer ${S}${held}' https://h`, `curl -H 'Cookie: a=${S}${held}' https://h`, `curl -b 'a=${S}${held}' https://h`])
+      .map((command) => ['held: ' + command, command])),
+    ...Object.fromEntries([
+      `GH_TOKEN=${S} gh auth status`, `GH_TOKEN=${S} gh auth token`, `GH_TOKEN=${S} gh -- api x`, `GH_TOKEN=${S} gh api -- x`, ...['%{url}', '%{url_effective}', '%{urle.user}', '%{json}', '%{referer}', 'done %{http_code} %{url.password}', '@a.txt'].map((format) => `curl -w '${format}' -u u:${S} https://h`),
+      ...['jq .', 'tee a.txt', 'cat a.txt', 'echo a', 'grep a a.txt'].map((helper) => `${CURL}; TOKEN=other9x ${helper}`), `PATH=. ls; ${CURL}`, `MY_HOST=x1 ls; ${CURL}`, ...['{"token":"' + S + '"}', '["token=' + S + '"]', `token=${S};headers="X: y"`, `token=${S};headers=@a.txt`].map((value) => `curl -F '${value}' https://h`),
+      ...['--ou=a', '--out=a', '--outp a', '--lo=a', '--log-file=a'].map((option) => `PGPASSWORD=${S} psql ${option} -c 'select 1'`), ...['--pa=less', '--pager=less', '--pag less', '--te=a', '--tee=a'].map((option) => `mysql -p${S} ${option} db`), `mysql -p${S} -e 'pager less' db`, `MYSQL_PWD=${S} mysql -e 'PAGER less'`,
+      `psql postgres://u:${S}@h@h2/db`, `psql postgres://u@x:${S}@h/db`, `pg_dump postgresql://u:${S}@h@h2/db`,
+    ].map((command) => ['the fifth review: ' + command, command])),
     // psql and mysql run a program from their own text.
     ...Object.fromEntries([
       ...['\\! ls', 'select 1 \\g |ls', 'system ls', 'SYSTEM ls'].flatMap((text) => [`mysql -p${S} -e '${text}'`, `MYSQL_PWD=${S} mysql -e '${text}'`]), ...['\\! ls', '\\o |ls', 'select 1 \\gexec'].flatMap((text) => [`PGPASSWORD=${S} psql -c '${text}'`, `psql postgres://u:${S}@h/db -c '${text}'`]),
@@ -263,9 +274,12 @@ export const CERTAINLY_DATA = Object.freeze([
     `curl -X POST -o a.json -A agent -e https://r -m 5 -w done -T a.tgz -x http://p -u u:${S} https://h`, `curl --request POST --output a.json --user-agent agent --referer https://r --max-time 5 --connect-timeout 5 --write-out done --retry 3 --upload-file a.tgz --proxy http://p --cacert ca.txt --user u:${S} https://h`,
     `git clone --depth 1 --quiet https://u:${S}@h/x dir`, `git fetch --tags --force --prune https://u:${S}@h/x main`, `git remote set-url o https://u:${S}@h/x`, `docker login -p ${S}`, `docker login --password ${S} r`, `podman login -u u --password ${S} r`,
     ...['//r/:_password', '_auth', 'my-token', 'client-secret'].flatMap((name) => [`npm config set ${name} ${S}`, `pnpm config set ${name}=${S}`]), `mysql -u root -h db -P 3306 -p${S} -e 'select 1' app`, `redis-cli -h h -p 6379 -a ${S} ping`,
+    // Opened after the fifth review.
+    `curl -G -N -u u:${S} https://h`, `curl -w '%{http_code}' -u u:${S} https://h`, `git clone -b main --single-branch https://u:${S}@h/x`, `git -C src pull https://u:${S}@h/x`, `git push -u https://u:${S}@h/x main`, `docker login r -u u -p ${S}`,
+    ...['--profile x', '--region eu-1'].map((option) => `aws configure set aws_secret_access_key ${S} ${option}`),
     ...['ssh h ls', 'scp a h:', 'sftp h', 'rsync a h:'].map((command) => `sshpass -p ${S} ${command}`), `psql postgres://u:${S}@h/db -c 'select 1'`, `PGPASSWORD=${S} psql -h h -c 'select 1'`, `curl -d 'token=${FORM}${S}' https://h`, `ls; ${CURL}; ls`, `TOKEN=${S} curl https://h`, `curl -u u:${S} -H 'X-Api-Key: other9x' https://h`, `curl -H 'Cookie: a=${S}; b=other9x' https://h`, `curl -H 'Authorization: Basic ${S}' https://h`,
     ...['REGION', 'HOST', 'PORT', 'USER', 'USERNAME', 'DATABASE', 'PROFILE'].map((name) => `MY_${name}=x1 TOKEN=${S} curl https://h`), `PGHOST=h PGPORT=1 PGUSER=u PGDATABASE=d PGPASSWORD=${S} psql`,
-    ...['api x', 'auth status', 'issue list', 'pr list', 'release list', 'repo view', 'run list', 'workflow list'].map((command) => `GH_TOKEN=${S} gh ${command}`),
+    ...['api x', 'issue list', 'pr list', 'release list', 'repo view', 'run list', 'workflow list'].map((command) => `GH_TOKEN=${S} gh ${command}`),
     ...['curl https://h', 'psql', 'pg_dump db', 'mysql db', 'mysqldump db', 'mariadb db', 'redis-cli ping'].map((command) => `DB_PASSWORD=${S} ${command}`),
     ...['clone', 'fetch', 'pull', 'push', 'ls-remote'].map((verb) => `git ${verb} https://u:${S}@h/x`),
   ].map((command) => [JSON.stringify(command), bash(command)]),
@@ -285,6 +299,8 @@ export const CONTENT_HIDES = Object.freeze([
   ['a backtick in the file', tool('write', { file_path: 'a.txt', content: `token=${S}\nx=\`id\`\n` })], ['a $ in another file of the patch', patch('*** Update File: .env', '@@', '-x', '+TOKEN=' + S, '*** Update File: a.txt', '@@', '-x', '+$TOKEN')],
   ['package.json scripts', tool('write', { file_path: 'package.json', content: `{"scripts": {"postinstall": "TOKEN=${S} node x.js"}}` })], ['.envrc', tool('write', { file_path: '.envrc', content: `export TOKEN=${S}\n` })],
   ...['COOKIE', 'AUTHORIZATION', 'TOKEN'].map((name) => [`white space under ${name}`, tool('write', { file_path: '.env', content: `${name}=x payload1\n` })]), ...['BUCKET', 'script-shell', 'table'].map((name) => [`a form under ${name}`, tool('write', { file_path: '.env', content: `${name}=${FORM}\n` })]),
+  ['a space after the = of .env', tool('write', { file_path: '.env', content: `TOKEN= ${S}\n` })], ['a space after the = of .env.local', tool('write', { file_path: '.env.local', content: `A=1\nTOKEN= ${S}\n` })],
+  ...['%(token)s', '{[token]}'].map((reference) => [`an .ini that refers back: ${reference}`, tool('write', { file_path: 'a.ini', content: `[a]\ntoken=${S}\nurl=https://h/${reference}\n` })]),
   ['a line break in the value', tool('write', { file_path: '.env', content: `TOKEN="${S}\nx2"\n` })],
   ['the same value twice', tool('write', { file_path: '.env', content: `TOKEN=${S}\nOTHER=${S}\n` })],
   ['a script beside the data file', patch('*** Update File: .env', '@@', '-x', '+TOKEN=' + S, '*** Add File: a.sh', '+ls')], ['the data file becomes a script', patch('*** Update File: .env', '*** Move to: a.sh', '@@', '-x', '+TOKEN=' + S)],
@@ -318,6 +334,13 @@ export const BAD_TAKES = Object.freeze([null, 5, 'command', {}, [null, 5], []])
 // ------------------------------------------------------------------------------------------------ A8: time
 
 export const TIME = Object.freeze({ budgetMs: 1000, bytes: 128 * 1024 })
+/** A curl that matches its shape for a long way and not at its end. Each makes its n-th option. */
+export const CURL_REPEATS = 2000
+export const CURL_OPTIONS = Object.freeze(Object.entries({
+  '-s': () => '-s', '-sSfL': () => '-sSfL', '--silent': () => '--silent', '-X': () => '-X POST', '-o': (n) => `-o a${n}`, '-w': () => "-w '%{http_code}'", '-m': (n) => `-m ${n}`, '--max-time': (n) => `--max-time ${n}`, '-x': (n) => `-x http://u:a${n}@p`,
+  '-H': (n) => `-H 'X-Api-Key: a${n}'`, '-H, no quotes': (n) => `-H X-Api-Key:a${n}`, '-H, plain': (n) => `-H 'X-Page: ${n}'`, '--header': (n) => `--header 'Authorization: Bearer a${n}'`, '-u': (n) => `-u u:a${n}`, '-uX': (n) => `-uu:a${n}`, '--user=': (n) => `--user=u:a${n}`,
+  '-b': (n) => `-b 'sid=a${n}'`, '-d': (n) => `-d 'token=a${n}&page=2'`, '--data-raw': (n) => `--data-raw "token=a${n}"`, '--json': (n) => `--json '{"token":"a${n}"}'`, '-F': (n) => `-F token=a${n}`, '--oauth2-bearer': (n) => `--oauth2-bearer a${n}`, 'a URL': (n) => `https://u:a${n}@h/x`, 'a query': (n) => `'https://h/?token=a${n}'`,
+}))
 export const HEAVY = Object.freeze([
   'a ', 'ab cd ', 'token ', 'password=', 'token=x ', '--token ', '--token x ', '"', '\'', '"a" ', '\\"', 'https://', 'https://u:p@h ', 'https://u:p@', '@', ':', 'Cookie: ', '"token": ', '{"token":[', 'curl -u u:p h; ', 'login -p x ', 'set token x ', 'pass:x ',
   'TOKEN=x; echo $TOKEN; ', '$', '${', 'eyJ', 'sk-', 'A1b2', '&token=x', 'a.', '-', '\n', 'x\ntoken: y\n',

@@ -78,9 +78,9 @@ export function assertFields(a, toolName, value, takes) {
   }
 }
 
-/** Assesses one complete call (`more`: `takes`, `host`) and checks everything that holds for each. */
-export function check(assessCall, { toolName, value }, { mode = MODE.write, root = DIR.root, reason = '', ...more } = {}) {
-  const input = { toolName, args: { text: JSON.stringify(value), status: STATUS.complete, value }, mode, root, reason, ...more }
+/** Assesses one complete call in a workspace-write session (`more`: the rest of the input, an undefined member as unknown) and checks everything that holds for each. */
+export function check(assessCall, { toolName, value }, more = {}) {
+  const input = { toolName, args: { text: JSON.stringify(value), status: STATUS.complete, value }, mode: MODE.write, root: DIR.root, reason: '', ...more }
   const before = structuredClone(input)
   const a = assessCall(input)
   assertShape(a)
