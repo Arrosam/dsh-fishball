@@ -162,6 +162,13 @@ export async function hostedBoard(c, { sessionId, frame }) {
       await tab.click(at[0], at[1] + SIZE.inputHeight)
       await settle()
     },
+    /** The owner goes to another window and comes back: minimised, headless Chromium answers document.hasFocus() false in every page. */
+    async away(gone) {
+      const { windowId } = await env.devtools.send('Browser.getWindowForTarget', { targetId: tab.targetId })
+      await env.devtools.send('Browser.setWindowBounds', { windowId, bounds: { windowState: gone ? 'minimized' : 'normal' } })
+      await settle()
+      await settle()
+    },
     /** The owner clicks into the outer page's input. */
     async goOut() { await tab.click(SIZE.inputHeight, SIZE.inputHeight / 2); await settle() },
     async type(text) { await tab.type(text); await settle() },
