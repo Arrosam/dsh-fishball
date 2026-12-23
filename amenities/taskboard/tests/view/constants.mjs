@@ -59,7 +59,7 @@ export const Q = Object.freeze({
     clean: Object.freeze(['Well done, board clean', '干得好，任务板清空了']),
     quoted: (title) => 'Quoted task: ' + title,
     quoteRefused: "Can't add a quote to this composer right now.",
-    taskLabel: Object.freeze({ en: 'Task', zh: '任务' }),
+    taskLabel: Object.freeze({ en: 'Task', zh: '任务' }), projectLabel: Object.freeze({ en: 'Project', zh: '项目' }),
     dropLabel: 'Drop task', reopenLabel: 'Reopen task', dropped: 'Task dropped', reopened: 'Task reopened',
     reopenPlaceholder: 'Why reopen / how to continue (required)',
     blank: Object.freeze(['', '   ']),

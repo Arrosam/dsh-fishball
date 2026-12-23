@@ -78,8 +78,8 @@ function assertChildBar(tab, name, why) {
 // ------------------------------------------------------------------------------- PQ: the current Project's quote (feature 2)
 /** Every quote control inside the directory nav. */
 const navQuotes = (tab) => tab.byAttr(Q.hook.quote, undefined, nav(tab))
-/** The composer's quote of Project `p`: the JSON {id, title} and a summary with no label. */
-const quoteOfProject = (p) => composerQuote(p.id, p.name)
+/** The composer's quote of Project `p`: its name's line, "— Project · id" and a summary with no label. */
+const quoteOfProject = (p, lang = 'en') => composerQuote(p.id, p.name, Q.copy.projectLabel[lang], false)
 /** The quote control of the current level: a native button in the current h2, reading and titled for Project `p`. */
 function projectQuote(tab, p) {
   const [button, more] = findAll(heading(tab) ? [heading(tab)] : [], (n) => n.props?.[Q.hook.quote] !== undefined)
@@ -209,7 +209,7 @@ export function registerDirectoryCases() {
 
   // ================================================================ PQ: the directory bar quotes the current Project (feature 2)
   for (const [label, p] of [['Default Project', DEFAULT_PROJECT], ['a root', R], ['a nested Project', C]]) {
-    caseTest('TBD-UC-01', label, label + ': the current level holds a native button [data-fishball-quote=' + p.id + '] "' + p.name + '" titled "' + DIR.copy.quoteTitle(p.name) + '"; a click inserts one quote (JSON {id, title}; summary {title, detail: id, body}, no label) and shows the "Quoted" tip; no request, no line, no move', async (c) => {
+    caseTest('TBD-UC-01', label, label + ': the current level holds a native button [data-fishball-quote=' + p.id + '] "' + p.name + '" titled "' + DIR.copy.quoteTitle(p.name) + '"; a click inserts one quote (the name, then "— Project · id"; summary {title, detail: id, body}, no label) and shows the "Quoted" tip; no request, no line, no move', async (c) => {
       const tab = await at(c, p.id)
       const before = [current(tab), crumbs(tab), tab.fetches().length]
       await clickBubbling(tab, projectQuote(tab, p), POINTER)

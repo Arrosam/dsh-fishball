@@ -400,7 +400,7 @@ export function registerWatchCSliceUiTests() {
     assert.ok(added.some((line) => line.includes(Q.copy.dropped)), 'existing dropped outcome line: ' + show(feedback(tab)))
   })
 
-  caseTest('WATCH-C-ACTION-EDIT', 'quote edit', 'watch-edit calls inputActions.insertQuote with JSON carrying the task id/title, sends no request and opens no inline editor', async (c) => {
+  caseTest('WATCH-C-ACTION-EDIT', 'quote edit', 'watch-edit calls inputActions.insertQuote with the task\'s title and, last, its id, sends no request and opens no inline editor', async (c) => {
     const active = watchDetail({ statusChip: 'active', cadence: cadence({ nextCheckAt: WATCH_AT }) })
     const title = 'fbtest edit "venue" reply'
     const tab = await onBoard(c, [watchTask(45, active, { title, version: 11 })])
@@ -412,9 +412,7 @@ export function registerWatchCSliceUiTests() {
     assert.deepEqual(tab.quotes.calls, [], 'no quote before activating edit')
     await tab.press(editButtons[0], 'watch edit')
     assert.equal(tab.quotes.calls.length, 1, 'insertQuote called once')
-    const quoted = JSON.parse(tab.quotes.calls[0].text)
-    assert.equal(quoted.id, id(45), 'quote JSON task id')
-    assert.equal(quoted.title, title, 'quote JSON task title')
+    assert.equal(tab.quotes.calls[0].text, title + '\n— ' + Q.copy.taskLabel.en + ' · ' + id(45), 'the task\'s quote')
     assert.equal(tab.all().filter((n) => ['input', 'textarea', 'select', 'form'].includes(n.tag)).length, fieldsBefore, 'no inline editor added')
     assertNoWatchEditor(panel, 'after watch-edit')
     assert.equal(tab.fetches().length, fetchesBefore, 'watch-edit sends no request')
@@ -444,9 +442,7 @@ export function registerWatchCSliceUiTests() {
     assert.deepEqual(tab.quotes.calls, [], 'no quote before Convert')
     await tab.press(convert[0], 'convert in chat')
     assert.equal(tab.quotes.calls.length, 1, 'Convert calls insertQuote once')
-    const quoted = JSON.parse(tab.quotes.calls[0].text)
-    assert.equal(quoted.id, id(50), 'convert quote task id')
-    assert.equal(quoted.title, title, 'convert quote task title')
+    assert.equal(tab.quotes.calls[0].text, title + '\n— ' + Q.copy.taskLabel.en + ' · ' + id(50), 'the task\'s quote')
     assertNoWatchEditor(panel, 'after legacy convert')
     const drop = actionsIn(panel, WA.drop)
     assert.equal(drop.length, 1, 'legacy panel has one Drop action')

@@ -48,9 +48,9 @@ window.__ModuleLoader__.load({
           query: ({ sessionId, language }) => '?' + new URLSearchParams({ sessionId, lang: language }),
           phase: Object.freeze({ loading: 'loading', ready: 'ready', none: 'none', failed: 'failed' }),
           memo: 'memo',
-          /** A quoted step's second line opens with this; what would break either of its two lines becomes a space. */
-          sourceMark: '— ', lineBreaks: /[\p{Cc}\p{Zl}\p{Zp}]+/gu,
         }),
+        /** A quote's second line, its source, opens with this; what would break either of its two lines becomes a space. */
+        quote: Object.freeze({ sourceMark: '— ', lineBreaks: /[\p{Cc}\p{Zl}\p{Zp}]+/gu }),
         pageView: Object.freeze({ client: 'fishballPageView' }),
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
         home: null,
@@ -490,7 +490,7 @@ window.__ModuleLoader__.load({
         // The emptied board's next steps.
         nextSteps: 'Next steps', 'next.loading': 'Generating suggestions…', 'next.none': 'No suggestions', 'next.failed': 'Couldn’t generate suggestions', memoSource: 'Memo',
         // A card.
-        quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quotedTip: 'Quoted',
+        quoteTask: 'Quote {title} in Fishball chat', quoteLabel: 'Task', quoteProjectLabel: 'Project', quotedTip: 'Quoted',
         quoteRefused: "Can't add a quote to this composer right now.",
         openTaskUnavailable: 'Not done: this task session is not available right now.',
         draftLeftScope: "Not saved: this procedure's Project moved out of this board, so the open draft was closed.",
@@ -583,7 +583,7 @@ window.__ModuleLoader__.load({
         refused: '被拒绝（{code}）。{hint}', failed: '未完成：无法写入任务板，请重试。',
         openByStatus: '按状态统计的未结束任务',
         nextSteps: '下一步', 'next.loading': '正在生成建议…', 'next.none': '暂无建议', 'next.failed': '建议生成失败', memoSource: '备忘',
-        quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quotedTip: '已引用',
+        quoteTask: '在 Fishball 对话中引用 {title}', quoteLabel: '任务', quoteProjectLabel: '项目', quotedTip: '已引用',
         quoteRefused: '现在无法向此输入框添加引用。',
         openTaskUnavailable: '未完成：该任务会话当前不可用。',
         draftLeftScope: '未保存：该流程所属的项目已移出此看板，打开的草稿已关闭。',

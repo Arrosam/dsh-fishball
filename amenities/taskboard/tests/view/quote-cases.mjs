@@ -1,6 +1,6 @@
 /**
- * Quoting a task (TBQ-ST-02, ST-03, TBQT-*; the lead, 2026-11-30 D; TIP, the owner, 2026-12-05): insertQuote's JSON
- * {id, title} and Task summary; a success's "Quoted" tip above the pointer, or above the control's centre for a keyboard
+ * Quoting a task (TBQ-ST-02, ST-03, TBQT-*; the lead, 2026-11-30 D; TIP, the owner, 2026-12-05): insertQuote's two
+ * plain lines (the title, then "— Task · id"; 2026-12-23, before a JSON object) and Task summary; a success's "Quoted" tip above the pointer, or above the control's centre for a keyboard
  * activation (detail 0), anchored in the board root's content coordinates (the point minus the root's origin plus its
  * scroll offset), entering and leaving with the shared motion (MOTION) and gone after ~1.5 s; a refusal's line and no tip.
  */
@@ -16,7 +16,7 @@ import { P, POINTER, assertTip, assertTipLifetime, classOn, clickBubbling, compo
 const CONTROL = Object.freeze({ left: 60, top: 300, width: 100, height: 24 })
 const ROOT = Object.freeze({ left: 10, top: 20, scrollTop: 40 })
 const px = (v) => (typeof v === 'number' ? v : Number.parseFloat(String(v)))
-/** The quote the composer gets for task n: the JSON {id, title} and the Task summary. */
+/** The quote the composer gets for task n: the title's line, "— Task · id" and the Task summary. */
 const quoteOfTask = (n, title = FIXTURE.title(n), lang = 'en') => composerQuote(id(n), title, Q.copy.taskLabel[lang])
 const noOutcomeLine = (tab) => !tab.lines(Q.role.status).some((l) => norm(l).startsWith(norm(Q.copy.quoted(''))))
 /** One bubbling activation of node with the root laid out at ROOT: a pointer click at POINTER or a keyboard one on CONTROL. */
@@ -64,19 +64,19 @@ const tipProbe = (sel) => {
 }
 
 export function registerQuoteCases() {
-  caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) each press on a quote (a closed task in Completed too) calls insertQuote once with the JSON {id, title} and the Task summary, in click order; no outcome line, the "Quoted" tip; no request, no navigation', async (c) => {
+  caseTest('TBQ-ST-02', 'insert true', '(updated, TIP) each press on a quote (a closed task in Completed too) calls insertQuote once with two plain lines (a hostile title on one, then "— Task · id") and the Task summary, in click order; no outcome line, the "Quoted" tip; no request, no navigation', async (c) => {
     const tab = await onBoard(c, [P(1, 'blocked', { title: FIXTURE.hostileTitle }), P(2, 'in_progress'), P(3, 'dropped')])
     const fetches = tab.fetches().length
     await tab.press(quoteOf(tab, 1), 'quote 1')
     assert.deepEqual(tab.quotes.calls, [quoteOfTask(1, FIXTURE.hostileTitle)])
-    assert.deepEqual(JSON.parse(tab.quotes.calls[0].text), { id: id(1), title: FIXTURE.hostileTitle }, 'proper JSON')
+    assert.equal(tab.quotes.calls[0].text.split(/[\r\n\u2028\u2029]/).length, 2, 'two lines')
     assert.ok(noOutcomeLine(tab), 'no outcome line: ' + show(tab.lines(Q.role.status)))
     assert.deepEqual(tipTexts(tab), [TIP.text.en], 'the tip')
     await tab.press(quoteOf(tab, 1), 'quote 1 again')
     await tab.press(quoteOf(tab, 2), 'quote 2')
     await openCompleted(tab)
     await tab.press(quoteOf(tab, 3), 'quote closed 3')
-    assert.deepEqual(tab.quotes.calls.map((x) => JSON.parse(x.text).id), [id(1), id(1), id(2), id(3)], 'one call per press, in click order')
+    assert.deepEqual(tab.quotes.calls.map((x) => x.text.split(' · ').at(-1)), [id(1), id(1), id(2), id(3)], 'one call per press, in click order')
     assert.equal(tab.fetches().length, fetches, 'no request: ' + show(tab.fetches().slice(fetches).map((f) => f.method + ' ' + f.path)))
     assert.ok(rowOf(tab, 2), 'still the same Project screen')
   })

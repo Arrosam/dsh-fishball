@@ -75,8 +75,13 @@ window.__ModuleLoader__.load({
           h(WakeLine, { wake: task.wake, text: wake }))
       }
 
-      /** The quote the board puts in Fishball's composer: one JSON object, the full id and the title as shown. */
-      const quoteTextOf = ({ id, title }) => JSON.stringify({ id, title })
+      /**
+       * What the board quotes into Fishball's composer, as DSH shows it once sent (the message's own text, never a summary):
+       * `words` (a title or name) on the first line, on the second its source, the kind in the page's language and last the
+       * id. One line each whatever they hold, so neither can add a line or pose as the source: the id that ends the quote is
+       * the board's own (src/prompt.js tells main so).
+       */
+      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)].map((line) => line.replace(BOARD.quote.lineBreaks, ' ')).join('\n')
       /** Whether a click on a card's plain parts quotes it: not on one of its own controls, nor when it ends a text selection. */
       function quotesOnClick(event) {
         if (event.target?.closest?.(BOARD.interactive)) return false
@@ -123,30 +128,23 @@ window.__ModuleLoader__.load({
           return () => clearTimeout(timer)
         }, [at])
         const refuse = () => write.say({ text: t('quoteRefused'), error: true })
-        /** One quote of `text`; `chip` is what the composer shows of it: its title, detail, label if any, and body (`text` unless given). */
+        /** One quote of `text`; `chip` is what the composer shows of it: its title (the body too), detail and label if any. */
         const insert = (text, chip, event) => {
           let accepted = false
-          try { accepted = inputActions?.insertQuote?.(text, { body: text, ...chip }) === true } catch { accepted = false }
+          try { accepted = inputActions?.insertQuote?.(text, { ...chip, body: chip.title }) === true } catch { accepted = false }
           // An accepted quote says so beside the pointer (the owner, 2026-12-05: the outcome line was easy to miss); a refusal stays an outcome line.
           if (accepted) { write.clear(); setAt(tipAt(rootRef.current, event)) } else refuse()
         }
-        const subjectChip = ({ id, title }) => ({ title, detail: id })
-        const quote = (task, event) => insert(quoteTextOf(task), { label: t('quoteLabel'), ...subjectChip(task) }, event)
-        // A Project's quote carries no label: its p_… id tells Fishball what it is (the owner, 2026-12-06: no new copy).
-        const quoteProject = (project, event) => {
-          const subject = { id: project.id, title: project.name }
-          insert(quoteTextOf(subject), subjectChip(subject), event)
+        const quote = ({ id, title }, event) => {
+          const label = t('quoteLabel')
+          insert(quoteTextOf(title, label, id), { label, title, detail: id }, event)
         }
-        /**
-         * A next step as DSH shows it once sent (the message's own text, never a summary): its words on the first line, on the
-         * second its source, `detail` (a Project's name, or Memo) and last its id. One line each whatever they hold, so neither
-         * can add a line or pose as the source: the id that ends the quote is the board's own (src/prompt.js tells main so).
-         */
+        // The composer shows a Project's quote without a label (the owner, 2026-12-06).
+        const quoteProject = ({ id, name }, event) => insert(quoteTextOf(name, t('quoteProjectLabel'), id), { title: name, detail: id }, event)
+        /** A next step; `detail` names its source: a Project's name, or Memo. */
         const quoteSuggestion = ({ title, source }, detail, event) => {
-          const { sourceMark, lineBreaks } = BOARD.suggestions
           const label = t('nextSteps')
-          const text = [title, sourceMark + joinText(label, detail, source.id)].map((line) => line.replace(lineBreaks, ' ')).join('\n')
-          insert(text, { label, title, detail, body: title }, event)
+          insert(quoteTextOf(title, label, detail, source.id), { label, title, detail }, event)
         }
         // Keyed by its place, so a new quote's tip enters afresh.
         const tip = at ? h('div', {

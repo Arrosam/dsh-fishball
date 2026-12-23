@@ -108,10 +108,11 @@ export const tally = (list) => V3.copy.tally(list.length, list.filter((t) => !V3
 // ------------------------------------------------------------------------------- quotes and the Quoted tip (TIP, PQ)
 // Test data: a pointer click's event members (the tip anchors at its point).
 export const POINTER = Object.freeze({ detail: 1, clientX: 150, clientY: 220 })
-// The composer's quote of {id, title}: the JSON and its summary (a task's carries the 'Task' label, a Project's none).
-export function composerQuote(qid, title, label) {
-  const text = JSON.stringify({ id: qid, title })
-  return { text, summary: { ...(label === undefined ? {} : { label }), title, detail: qid, body: text } }
+// The composer's quote of a task or Project: two plain lines, `title` (its line breaks as spaces) and "— <kind> · <id>", and its
+// summary (a task's carries the kind as its label, a Project's none: `labelled` false).
+export function composerQuote(qid, title, kind, labelled = true) {
+  const text = title.replace(/\s*[\r\n\u2028\u2029]+/g, ' ') + '\n— ' + kind + ' · ' + qid
+  return { text, summary: { ...(labelled ? { label: kind } : {}), title, detail: qid, body: title } }
 }
 export const tips = (tab) => tab.byAttr(TIP.hook)
 export const tipTexts = (tab) => tips(tab).map((n) => norm(textOf(n)))
