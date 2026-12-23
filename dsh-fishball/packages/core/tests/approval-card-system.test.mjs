@@ -12,10 +12,10 @@ import { after, before, test } from 'node:test'
 import * as K1 from 'fishball-test-helpers/connector-contract/mcp-schema'
 import { JsonSseProbe } from 'fishball-test-helpers/sse-wire'
 import { EVENTS, frame, inputText, readCardRecords, waitAdmitted, waitIdle } from './c06/fixture.mjs'
-import { CARD, OPTIONS, allowed, rejected } from './asks/approval-port.mjs'
+import { CARD, OPTIONS, allowed, picked, rejected } from './asks/approval-port.mjs'
 import { HARNESS, json, nameOf, offerEvent, requestId, retirementEvent, settlementEvent, waitTools } from './project/ps1-worker/fixture.mjs'
 import { lanesWorld } from './project/ps1-worker/lanes.mjs'
-import { REASON, allow, argsOf, decide, file, listed, notFiled, passes, prompt, raise, refuses, reject, send, switchedOff, unavailable } from './support/approval-cards.mjs'
+import { REASON, allow, argsOf, decide, file, listed, notFiled, passes, post, prompt, raise, refuses, reject, send, switchedOff, unavailable } from './support/approval-cards.mjs'
 import { ASSESSED, SECRET } from './support/live-requests.mjs'
 
 const D = K1.APPROVAL_DECISION
@@ -77,7 +77,7 @@ for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-UC offer, ' + wh
 test('AC-SYS-UC prompt, main: a prompt DSH is showing gets a card without offerId by its promptId; nothing passes before the allow, one prompt_answer as high after it, a replay is refused', TIMED, async () => {
   const { sessionId } = await w.worker(null)
   const request = prompt(w, sessionId)
-  await refuses(w, main, request, argsOf(request, D.allow, LOW), CARD.proof.required, 'no card, named low')
+  await refuses(w, main, request, argsOf(request, D.allow, LOW), CARD.proof.required, 'no card, named low, by the model', { model: true })
   const cardId = await file(w, main, request)
   const { approval } = await listed(w, cardId)
   assert.equal(Object.hasOwn(approval, 'offerId'), false)
@@ -212,6 +212,21 @@ test('AC-SYS-SEND-DT the list cannot be read: a reject is taken', TIMED, async (
   w.fake.live.broken = true
   try { assert.equal((await send(w, main, cardId, rejected(WHY)))?.ok, true) } finally { w.fake.live.broken = false }
 })
+for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-SEND-DT ' + who + ', through the route: "Allow once" unclicked, "Reject" without text (none, blank, the mark alone) and text alone, "Allow once" included → each 400 with nothing sent and the card open; "Reject" with text → 200', TIMED, async () => {
+  const me = asker()
+  const cardId = await file(w, me, await raisedFor(me))
+  const before = json(await listed(w, cardId))
+  for (const [answer, body] of [
+    [picked([CARD.allow]), { ok: false, code: 'invalid-arguments', reason: CARD.notClicked }], [picked([CARD.allow], '\u2060'), { ok: false, code: 'invalid-arguments', reason: CARD.notClicked }],
+    ...[undefined, '  ', '\u2060'].map((text) => [rejected(text), { ok: false, code: 'invalid-arguments' }]),
+    [picked([], WHY, true), { ok: false, code: 'invalid-arguments' }], [picked([], CARD.allow, true), { ok: false, code: 'invalid-arguments' }],
+  ]) {
+    const out = await post(w, me, cardId, answer)
+    assert.deepEqual([out.status, out.json], [400, body], json(answer))
+    assert.equal(json(await listed(w, cardId)), before, json(answer))
+  }
+  assert.equal((await post(w, me, cardId, rejected(WHY))).status, 200)
+})
 
 // ================================================================================== the owner's reject (B8, ST)
 for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-REJECT-ST ' + who + ': a reject goes to the connector by itself, once, for that request, its text cut to ' + CARD.rejectMax + ' characters; the issuer reads the whole text; were the request still live, no allow or grant of it passes, switch on or off, though it is assessed low', TIMED, async () => {
@@ -220,7 +235,11 @@ for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-REJECT-ST ' + wh
   const row = structuredClone(w.fake.live.rows.get(request.requestId))
   const text = WHY + 'x'.repeat(CARD.rejectMax) + 'END'
   const cardId = await file(w, me, request)
-  assert.deepEqual(await reject(w, me, cardId, text), [{ name: K1.TOOL.approvalAnswer, args: argsOf(request, D.reject, undefined, text.slice(0, CARD.rejectMax)) }])
+  const sent = await reject(w, me, cardId, text)
+  const reason = sent[0]?.args.answer.reason ?? ''
+  assert.deepEqual(sent, [{ name: K1.TOOL.approvalAnswer, args: argsOf(request, D.reject, undefined, reason) }])
+  // The last few characters may say that it was cut.
+  assert.ok(reason.length <= CARD.rejectMax && text.startsWith(reason.slice(0, CARD.rejectMax - 5)) && reason.length > CARD.rejectMax - 5, 'cut to ' + CARD.rejectMax + ': ' + reason.length)
   await waitAdmitted(w.h, me.sessionId, text, 'the reject')
   await waitIdle(w.h, me.sessionId, 'the reject')
   w.fake.live.rows.set(request.requestId, row)
@@ -232,9 +251,10 @@ for (const [who, asker] of Object.entries(ASKERS)) test('AC-SYS-REJECT-ST ' + wh
   await switchedOff(w, () => tries('off'))
   await notFiled(w, me, request, 'a card for a rejected request')
 })
-test('AC-SYS-REJECT-ST a prompt: the reject is one prompt_answer without a risk', TIMED, async () => {
+test('AC-SYS-REJECT-ST a prompt: the reject is one prompt_answer without a risk; a text of exactly ' + CARD.rejectMax + ' characters goes whole', TIMED, async () => {
   const request = prompt(w, (await w.worker(null)).sessionId)
-  assert.deepEqual(await reject(w, main, await file(w, main, request), WHY), [{ name: K1.TOOL.promptAnswer, args: argsOf(request, D.reject, undefined, WHY) }])
+  const text = WHY.padEnd(CARD.rejectMax, 'x')
+  assert.deepEqual(await reject(w, main, await file(w, main, request), text), [{ name: K1.TOOL.promptAnswer, args: argsOf(request, D.reject, undefined, text) }])
 })
 test('AC-SYS-REJECT-ST the rejected request named with another session id (a subagent\'s, whose list shows it) → no allow or grant passes, on or off', TIMED, async () => {
   const request = await raisedFor(main, { assessment: ASSESSED.low })
