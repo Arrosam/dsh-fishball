@@ -1197,12 +1197,14 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (kept.length > 0) giveBack(lane, messageId, kept)
         forgetMessage(lane, messageId)
       }
-      // DSH gives a failed turn's claim back to the inbox after its records were settled here: that copy is nobody's any more.
+      // DSH gives a failed turn's claim back to the inbox after its records were settled here. An item its source no longer wants,
+      // or an answer already given back to its card, is nobody's any more. Any other (a worker's event, the manager's words, a
+      // requirement) exists only in that copy now, so a copy that holds one stays and is read by the next turn.
       const pending = new Set(lane.queue.pending().map(({ seq }) => seq))
+      const over = (item) => !pending.has(item.seq) && (isDeck(item) || match({ ...item, payloadRef: item.ref, target: lane.target }))
       for (const message of restoredMessages(agent)) {
         if (!isWakeMessageId(message.id) || lane.frozen.has(message.id)) continue
-        const items = ownedItems(lane, message)
-        if (items !== undefined && items.every(({ seq }) => !pending.has(seq))) handover.removeCopy(agent, message.id)
+        if (ownedItems(lane, message)?.every(over)) handover.removeCopy(agent, message.id)
       }
       postLane(lane)
     },
