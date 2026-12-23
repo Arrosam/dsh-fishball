@@ -85,6 +85,12 @@ export async function restarted(t, w, disk) { w.stopRow(); await w.settle(2); re
 
 /** Every record of either lane the board queued about a retirement; `id`: one task's (the card's or a waiting task's). */
 export const notices = (w, id = '') => [...w.io.task, ...w.io.project].filter((r) => r.key.startsWith(NOTICE + id))
+/** A record that left core's queue without its session having read it. */
+export async function lose(w, record, outcome = 'dismissed') {
+  record.handed = outcome
+  await w.io.view().settle(record, outcome)
+  await w.settle(12)
+}
 /** What its session reads of a record, now or when it was handed to it. */
 export const textOf = (w, r) => r.text ?? w.io.view().present(r, [r]).map((part) => part.text ?? '').join('\n')
 /** Where a record goes: the task's own session, a Project's, or main's. */

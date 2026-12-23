@@ -9,15 +9,15 @@ import path from 'node:path'
 import test from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { scenario } from 'fishball-test-helpers/dsh-world'
-import { sleep } from 'fishball-test-helpers/wait'
 import { FAKE_CORE, WAIT } from './system/constants.mjs'
 import { Taskboard, worldOptions } from './system/world.mjs'
 import { TB2A, clone, evaluateContexts, indexWorld } from './tb2a/world.mjs'
 import { P, T1, W1, accepted, json, procedureTask, refused, settle, until, work, world } from './ps1-worker/world.mjs'
 import { ROUTE, heldDeletion } from './ps1-worker/unstarted.mjs'
+import { move } from './ps1-worker/failures.mjs'
 import { coordinatorHarness, makeWatchInput } from './watch-slice-a/helpers.mjs'
 import {
-  DOMAIN, FAR, LANE, NOTICE, POLL_DEF, REFUSED, RETIRED, SECRET, armOf, at, blockIn, blockOn, board, boardOf, card, firedOf, laneOf, markerOf, notices,
+  DOMAIN, FAR, LANE, NOTICE, POLL_DEF, REFUSED, RETIRED, SECRET, armOf, at, blockIn, blockOn, board, boardOf, card, firedOf, laneOf, lose, markerOf, notices,
   pollHook, restarted, route, sessionOf, start, stepOf, storedBoard, textOf, timerHook, upgraded, viewOf, waiter,
 } from './script-watch/world.mjs'
 
@@ -154,6 +154,9 @@ for (const [label, hold, holds] of [
     assert.ok(holds(after), 'the claim stands')
     assertRetired(after.tasks.find((x) => x.id === at(1)).watch, armOf(H1), label)
     assert.equal(disk.backups().length, 1)
+    await until(() => w.task(at(1)).status === S.dropped, 'the restart finishes what held it')
+    await w.settle(12)
+    assert.deepEqual(notices(w), [], 'held, then closed: nobody is told')
   })
 }
 
@@ -182,8 +185,6 @@ for (const [label, breaks, mends, backups] of [
     assert.deepEqual([failed.w.state.mainSetups.length, failed.w.queueCalls.enqueueForTask.length + failed.w.queueCalls.enqueueForProject.length], [0, 0], 'no tool, nobody told')
     assert.match(json(failed.w.warnings), /script watch|upgrade|migrat|retire/i)
     assert.equal(disk.backups().length, backups)
-    // A backup may be named by the second it was made in.
-    await sleep(1100)
     const w = await start(t, disk)
     assert.ok(isRetired(w.task(at(1)).watch))
     assert.equal(disk.backups().length, backups + 1, 'a new backup of its own')
@@ -191,9 +192,11 @@ for (const [label, breaks, mends, backups] of [
 }
 
 test('SW-U9 a backup never overwrites a file that has its name', async (t) => {
+  // Two boards started at one instant: the name the first one's backup got is taken at the second.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const taken = (await upgraded(t, one())).disk.backups()
+  assert.equal(taken.length, 1, 'precondition: a name')
   const disk = storedBoard(t, boardOf(one()))
-  // The board's earlier backups are named by the UTC second; every second the start may fall in is taken.
-  const taken = Array.from({ length: 30 }, (_, i) => DOMAIN + '.pre-script-watch-' + new Date(Date.now() + (i - 2) * 1000).toISOString().replace(/[-:]|\.\d+/g, '') + '.json.bak')
   for (const name of taken) fs.writeFileSync(path.join(disk.dir, name), 'fbtest ' + name)
   const w = await indexWorld(t, { disk, attaches: false })
   await until(() => disk.backups().length > taken.length || w.warnings.length > 0 || w.state.mainSetups.length > 0, 'the start ended')
@@ -311,13 +314,14 @@ const update = (w, id, args, manager = P.own) => w.manage(manager, T.update, { i
 /** [what changes, the board, whose notice, the change]. */
 const OVER = Object.freeze([
   ['the card is armed again', [], 1, (w) => w.own(at(1), 'taskboard_watch_own', { taskId: at(1), hook: ownTimer })],
+  ['the card is dropped', [], 1, (w) => update(w, at(1), { status: S.dropped })],
   ['the waiting task\'s block is replaced', [waiter(2, at(1))], 2, (w) => update(w, at(2), { status: S.blocked, block: TIMER_BLOCK })],
   ['the waiting task is dropped', [waiter(2, at(1))], 2, (w) => update(w, at(2), { status: S.dropped })],
   ['the waiting step is blocked anew', [waiter(2, at(1), { step: true })], 2, (w) => w.manage(P.own, T.step, { taskId: at(2), stepId: stepOf(2), action: 'block', block: TIMER_BLOCK })],
   ['the waiting step is skipped', [waiter(2, at(1), { step: true })], 2, (w) => w.manage(P.own, T.step, { taskId: at(2), stepId: stepOf(2), action: 'skip' })],
 ])
 for (const [label, tasks, whose, change] of OVER) {
-  test('SW-N6 a notice still waiting is withdrawn once ' + label, async (t) => {
+  test('SW-N6 a notice still waiting is withdrawn, and not told again, once ' + label, async (t) => {
     const { w } = await upgraded(t, one({ led: true }, tasks))
     const [told] = notices(w, at(whose))
     assert.ok(told, 'precondition: told')
@@ -327,13 +331,105 @@ for (const [label, tasks, whose, change] of OVER) {
     assert.equal(w.io.view().isObsolete(told), true)
     await w.taskTurn(at(1))
     await w.projectTurn(P.own)
-    assert.equal(told.handed, 'discarded')
+    assert.deepEqual([told.handed, notices(w, at(whose)).length], ['discarded', 1], 'and it is not told again')
   })
 }
 test('SW-N7 a notice stands through a change that leaves the arm and the wait as they are', async (t) => {
   const { w } = await upgraded(t, one({}, [waiter(2, at(1))]))
   for (const n of [1, 2]) accepted(await update(w, at(n), { note: 'fbtest another note' }), 'note')
   assert.deepEqual(notices(w).map((r) => [w.io.view().isCurrent(r), w.io.view().isObsolete(r)]), [[true, false], [true, false]])
+})
+
+/** Told once and, while it leaves core's queue unread, three times more. */
+const TOLD = 4
+/** `list()` holds one record; it is lost unread, and every one told in its place, until nothing is told any more. */
+async function loseAll(w, list, outcome) {
+  const [first] = list()
+  assert.ok(first, 'precondition: told')
+  for (let round = 1; round <= TOLD; round += 1) {
+    const waiting = list().filter((r) => r.handed === null)
+    assert.equal(waiting.length, 1, 'round ' + round + ': ' + json(list().map((r) => [r.key, r.handed])))
+    await lose(w, waiting[0], outcome)
+  }
+  const keys = list().map((r) => r.key)
+  assert.equal(new Set(keys).size, TOLD, 'told ' + TOLD + ' times, each under a new id: ' + json(keys))
+  assert.ok(keys.every((key) => key.startsWith(first.key)), json(keys))
+  assert.ok(list().every((r) => r.wake && json(laneOf(r)) === json(laneOf(first))))
+}
+for (const outcome of ['dismissed', 'discarded']) for (const [label, whose, tasks, options] of [
+  ['the card\'s session', 1, [], { led: true }],
+  ['the card\'s Project', 1, [], {}],
+  ['a waiting task\'s session', 2, [waiter(2, at(1), { led: true })], { led: true }],
+  ['a waiting step\'s Project', 2, [waiter(2, at(1), { step: true })], { led: true }],
+]) {
+  test('SW-N8 a notice to ' + label + ' that is ' + outcome + ' unread is told again three times at most, over a restart too', async (t) => {
+    const { w, disk } = await upgraded(t, one(options, tasks))
+    await loseAll(w, () => notices(w, at(whose)), outcome)
+    assert.ok(notices(w, at(whose)).every((r) => r.payloadRef.retiredArmId === armOf(H1).id), 'each is the same matter')
+    assert.deepEqual(notices(await restarted(t, w, disk), at(whose)), [])
+  })
+}
+test('SW-N9 once one of them is read, nothing is told again', async (t) => {
+  const { w, disk } = await upgraded(t, one({ led: true }))
+  await lose(w, notices(w)[0])
+  const read = []
+  for (let i = 0; i < 3; i += 1) read.push(...await w.taskTurn(at(1)))
+  assert.deepEqual([read.filter((r) => r.key.startsWith(NOTICE)).length, notices(w).length], [1, 2])
+  assert.deepEqual(notices(await restarted(t, w, disk)), [])
+})
+
+for (const refusedClose of [true, false]) {
+  test('SW-N10 a notice lost to a close of the card is ' + (refusedClose ? 'told again once that close was refused, not before' : 'not told again when the card closed'), async (t) => {
+    const { w } = await upgraded(t, one({ led: true }))
+    const gate = Promise.withResolvers()
+    const { withdrawTask } = w.core.instance.taskCards
+    w.core.instance.taskCards.withdrawTask = async (id) => { await gate.promise; return refusedClose ? { ok: false, code: 'fbtest-refused' } : withdrawTask(id) }
+    const closing = drop(w, 1)
+    await until(() => w.doc().closing?.taskId === at(1), 'the close is in progress')
+    await w.settle(12)
+    for (const record of notices(w).filter((r) => r.handed === null)) await lose(w, record)
+    assert.equal(notices(w).length, 1, 'nothing is told while the close holds the card')
+    gate.resolve()
+    assert.equal((await closing).ok, !refusedClose)
+    await w.settle(12)
+    assert.equal(notices(w).length, refusedClose ? 2 : 1, json([w.task(at(1)).status, notices(w).map((r) => [r.key, r.handed])]))
+  })
+}
+test('SW-N11 a notice lost while a Project deletion holds its task is told again only when the deletion failed', async (t) => {
+  const { w } = await upgraded(t, one({ projectId: P.child, led: true }))
+  const deletion = await heldDeletion(w, P.child)
+  for (const record of notices(w).filter((r) => r.handed === null)) await lose(w, record)
+  assert.equal(notices(w).length, 1, 'nothing is told while it holds the card')
+  await deletion.fail()
+  assert.equal(w.task(at(1)).status, S.watching, 'precondition: still open')
+  assert.deepEqual(notices(w).map((r) => r.handed === null), [false, true])
+})
+
+/** What the managers of Own and Child and the card's own session read about task `id` over their next turns: [who, text]. */
+async function readers(w, id, led) {
+  const read = []
+  for (let i = 0; i < 2; i += 1) {
+    for (const project of [P.own, P.child]) read.push(...(await w.projectTurn(project)).map((r) => [project, r]))
+    if (led) read.push(...(await w.taskTurn(at(1))).map((r) => ['task', r]))
+  }
+  return read.filter(([, r]) => r.key.startsWith(NOTICE + id)).map(([who, r]) => [who, r.text])
+}
+for (const [led, reader] of [[false, P.child], [true, 'task']]) {
+  test('SW-N12 a card ' + (led ? 'with' : 'without') + ' a session moved before its notice was read: ' + (led ? 'that session' : 'the new Project alone') + ' reads it, once, with who waits in the present Project', async (t) => {
+    const { w } = await upgraded(t, one({ led }, [waiter(2, at(1)), waiter(3, at(1), { projectId: P.child })]))
+    accepted(await move(w, at(1), P.own, P.child), 'move')
+    await w.settle(12)
+    const read = await readers(w, at(1), led)
+    assert.deepEqual(read.map(([who]) => who), [reader])
+    const [[, text]] = read
+    assert.deepEqual([at(3), at(2)].map((id) => text.includes(id)), [true, false], text)
+  })
+}
+test('SW-N13 a waiting task moved before its notice was read: the new Project alone reads it, once', async (t) => {
+  const { w } = await upgraded(t, one({ led: true }, [waiter(2, at(1))]))
+  accepted(await move(w, at(2), P.own, P.child), 'move')
+  await w.settle(12)
+  assert.deepEqual((await readers(w, at(2), false)).map(([who]) => who), [P.child])
 })
 
 // ------------------------------------------------------------------------------------------------ R3, R5, R6: a retired card
@@ -357,6 +453,14 @@ test('SW-C2 the board shows it as retired, on the page, to its managers and to i
     const text = evaluateContexts(await w.infoOf(manager)).map((context) => context.text).join('\n')
     for (const words of [at(n), /script watch/i, /retired/i, /attention/i]) assert.match(text, new RegExp(words))
   }
+})
+
+test('SW-C10 whatever still waits on a retired card shows the wake state watch-retired, a task or a step, of its Project or another; one waiting on a timer watch still waits', async (t) => {
+  const waits = [waiter(2, at(1)), waiter(3, at(1), { step: true }), waiter(4, at(1), { projectId: P.sib }), waiter(5, at(6)), waiter(7, at(6), { step: true })]
+  const { w } = await upgraded(t, { hooks: [H1, TIMER], tasks: [card(1, armOf(H1)), card(6, armOf(TIMER)), ...waits] })
+  const states = []
+  for (const n of [2, 3, 4, 5, 7]) { const view = await viewOf(w, at(n)); states.push((view.procedure?.stages[0].steps[0] ?? view).wake.state) }
+  assert.deepEqual(states, ['watch-retired', 'watch-retired', 'watch-retired', 'waiting', 'waiting'])
 })
 
 /** A retired card on a running board; `tasks`, its waiters. */
@@ -430,6 +534,26 @@ for (const led of [true, false]) {
     const read = []
     for (let i = 0; i < 3; i += 1) read.push(...await (led ? w.taskTurn(at(1)) : w.projectTurn(P.own)))
     assert.equal(read.filter((r) => r.text.includes(WORDS)).length, 1, json(read.map((r) => r.text)))
+  })
+}
+for (const led of [true, false]) {
+  const reopened = async (t) => {
+    const WORDS = 'fbtest check the page yourself'
+    const w = await world(t, { doc: boardOf({ tasks: [card(1, markerOf(1), { led, status: S.dropped, closedAt: 1 })] }) })
+    accepted(await reopen(w, 1, WORDS), 'reopen')
+    await w.settle(12)
+    return { w, words: () => [...w.io.task, ...w.io.project].filter((r) => json(r).includes(WORDS)) }
+  }
+  const who = led ? 'its session' : 'its Project'
+  test('SW-C8 the owner\'s words on reopening a retired card that ' + who + ' did not read are told again three times at most', async (t) => {
+    const { w, words } = await reopened(t)
+    await loseAll(w, words)
+  })
+  test('SW-C9 the owner\'s words lost once are read by ' + who + ' once', async (t) => {
+    const { w, words } = await reopened(t)
+    await lose(w, words()[0])
+    for (let i = 0; i < 3; i += 1) await (led ? w.taskTurn(at(1)) : w.projectTurn(P.own))
+    assert.deepEqual(words().map((r) => r.handed), ['dismissed', 'admitted'])
   })
 }
 for (const [label, arm] of [['an armed timer', armOf(TIMER)], ['a script watch that had fired', firedOf(H1, { hookId: undefined, dueAt: undefined })]]) {
