@@ -90,7 +90,7 @@ function a9(sdk) {
     assert.equal(await r.outcome, D.outcome.allowed)
     assert.deepEqual([x.settlements.map((s) => s.risk), highRiskLines(x)], [[RISK.low], []])
   })
-  for (const [part, at] of [['mode unknown', { mode: undefined }], ['directory unknown', { root: undefined }], ['a full-access session', { mode: FULL.sandbox_permissions }]]) {
+  for (const [part, at] of [['mode unknown', { mode: undefined }], ['directory unknown', { root: undefined }], ['a full-access session', { mode: FULL.sandbox_permissions }], ['another machine', { host: RX.host }]]) {
     row(sdk, 'APPR-A9', `EP (${part})`, `a read-only command is not assessed low: a grant → ${REFUSAL.grantNeedsLowRisk}`, async (t) => {
       const x = await managedWorld(t, sdk)
       Object.assign(x.policy, at)
@@ -98,6 +98,12 @@ function a9(sdk) {
       assert.deepEqual(await answer(x, r, exactGrant()), { ok: false, code: REFUSAL.grantNeedsLowRisk })
     })
   }
+  row(sdk, 'APPR-A9', 'EP (another machine: the offer)', 'the descriptor\'s workdir names the machine and the directory there', async (t) => {
+    const x = await managedWorld(t, sdk)
+    x.policy.host = RX.host
+    const r = await asked(x, S, LOW)
+    assert.equal(r.offer.descriptor.assessment?.workdir, `${RX.host.id}:${RX.host.cwd}`)
+  })
 }
 
 // ------------------------------------------------------------------------------------------------ A10
@@ -119,7 +125,7 @@ function a10(sdk) {
       assert.equal(await fateOf(x, S, command, extra), fate)
     })
   }
-  for (const [part, at] of [['the mode turns to full access', { mode: FULL.sandbox_permissions }], ['the mode is unknown', { mode: undefined }], ['the directory is unknown', { root: undefined }]]) {
+  for (const [part, at] of [['the mode turns to full access', { mode: FULL.sandbox_permissions }], ['the mode is unknown', { mode: undefined }], ['the directory is unknown', { root: undefined }], ['the calls run on another machine', { host: RX.host }]]) {
     row(sdk, 'APPR-A10', `ST (exact and prefix grants; ${part}; back again)`, 'neither covers while the call is not assessed low; both cover again after', async (t) => {
       const x = await managedWorld(t, sdk)
       const exact = await grantFor(x, S, RX.lowCommand(2))

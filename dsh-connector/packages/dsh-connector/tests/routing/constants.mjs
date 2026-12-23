@@ -329,7 +329,9 @@ export const REVIEW_X = Object.freeze({
   shellArgument: 'command',
   /** DSH's one-shot bash always carries a description (its persistent shell never does). */
   shellDescription: 'fbtest: run the fixture command',
-  policy: Object.freeze({ mode: 'workspace-write', root: '/fbtest/rx/project' }),
+  policy: Object.freeze({ mode: 'workspace-write', root: '/fbtest/rx/project', host: undefined }),
+  /** An execution host the session's calls run on (DSH's workingDirectory.host). */
+  host: Object.freeze({ id: 'fbtest-rx-box', cwd: '/srv/project' }),
   /** A program nobody knows: assessed unknown. */
   command: (n) => `fbtest-rx-command-${n}`,
   /** A read-only command: assessed low, so a grant may cover it (approval cards, SPEC A3, A9). */

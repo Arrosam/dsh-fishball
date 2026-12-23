@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { EVENT_TYPE, FIXTURE, GRANT_KIND, IX, REFUSAL, RELAYED, RETIREMENT_REASON, RISK, TOOL } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import { row as interactionRow } from 'dsh-connector-test-helpers/connector-world/rows'
 import {
-  A, answer, argsFor, asked, assertCovered, assertOffered, bytes, call, callsWith, cid, decided, exactGrant, free, fresh, handOver, listed, lowCommand, managed, ofType, okCall, pending,
+  A, answer, argsFor, asked, assertCovered, assertOffered, bytes, call, callsWith, cid, decided, eventually, exactGrant, free, fresh, handOver, listed, lowCommand, managed, ofType, okCall, pending,
   permissionsFor, prefixGrant, principal, quiet, resultOf, retirement, session, setLimit, step, stockFor, tok, turn, untilStock, userClicks, waitEvents, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
@@ -21,6 +21,8 @@ const ACCEPTED = Object.freeze({ ok: true, accepted: true })
 const LEVEL = Object.freeze({ low: 'low', high: 'high', unknown: 'unknown' })
 const MASKED = Object.freeze({ mark: 'masked' })
 const HIGH_RISK_LINE = /high-risk/i
+/** An execution host the session's calls run on. */
+const HOST = Object.freeze({ id: 'fbtest-box', cwd: '/srv/project' })
 const bashArgs = (command, extra = {}) => ({ ...argsFor(SHELL, command), ...extra })
 /** The text of one field, its danger marks aside. */
 const fieldText = (assessment, name) => assessment.fields.find((field) => field.name === name)?.parts.map((part) => part.text).join('')
@@ -228,6 +230,34 @@ function a12(sdk, row) {
     assert.equal(again.d.assessment?.workdir, moved)
     assert.deepEqual(await answer(p, again, A.allow()), ACCEPTED)
     await assertOnce(w, r, IX.outcome.allowed)
+  })
+  row('ASSESS-A12', 'ST (Offered → the calls move to another machine → reject)', 'the same call under new ids, no longer low, its workdir naming the machine; a grant is refused', async (t) => {
+    const { w, p, sid, r } = await waiting(t)
+    const again = await offeredAgain(w, p, r, async () => assert.deepEqual(await w.call('selectHost', { sessionId: sid, host: HOST }), HOST))
+    assert.notEqual(again.d.assessment?.risk, LEVEL.low)
+    assert.equal(again.d.assessment?.workdir, `${HOST.id}:${HOST.cwd}`)
+    const reply = await answer(p, again, A.grant(exactGrant()))
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.grantNeedsLowRisk], JSON.stringify(reply))
+    assert.deepEqual(await answer(p, again, A.reject()), ACCEPTED)
+    await assertOnce(w, r, IX.outcome.rejected)
+  })
+  row('ASSESS-A12', 'ST (Offered → a grant answer still writing its grant → mode change → the write lands)', `the grant answer → ${REFUSAL.expired}; no grant is listed, stored or covers; the new offer decides the call once`, async (t) => {
+    const { w, p, sid, r } = await waiting(t)
+    await w.call('holdGrantWrites')
+    t.after(() => w.call('releaseGrantWrites'))
+    const granting = answer(p, r, A.grant(exactGrant()))
+    assert.ok(await eventually(async () => (await w.call('heldGrantWrites')) > 0), 'harness: the grant answer wrote nothing')
+    await setMode(w, sid, MODE.readOnly)()
+    const event = await waitEvents(p.client, (events) => ofType(events, EVENT_TYPE.permission).find((e) => e.payload.reason === IX.fixture.reason(r.text) && e.payload.approvalId !== r.d.approvalId), 'the call offered again')
+    await w.call('releaseGrantWrites')
+    const reply = await granting
+    assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.expired], JSON.stringify(reply))
+    assert.deepEqual((await okCall(p.client, TOOL.grantsList, {})).grants.filter((g) => g.sessionId === sid), [])
+    assert.equal((await callsWith(w, r.text, sid)).at(-1).outcome, null, 'the withdrawn answer decided the call')
+    assert.deepEqual(await answer(p, { ...r, d: event.payload, offer: event.offer }, A.allow()), ACCEPTED)
+    await assertOnce(w, r, IX.outcome.allowed)
+    assert.ok(await eventually(async () => (await w.call('grantRecords', { sessionId: sid })).length === 0), 'the grant record stayed')
+    await assertOffered(w, p, sid, SHELL, r.text)
   })
   row('ASSESS-A12', 'ST (Offered → three mode changes → reject)', 'each change withdraws the offer before it; only the last is live; the reject reaches the session, the call never runs', async (t) => {
     const { w, p, sid, r } = await waiting(t)

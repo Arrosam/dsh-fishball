@@ -134,11 +134,11 @@ function stubServices(ctx) {
 
 /**
  * DSH's sandbox policy and working directory as the domain reads them: `policy.mode` and `policy.root` (undefined:
- * DSH cannot tell), which a row may change. The assessment of a call needs both (approval cards, SPEC A3).
+ * DSH cannot tell), and `policy.host` (`{id, cwd}`: the session's calls run on that machine), which a row may change. The assessment of a call needs both (approval cards, SPEC A3).
  */
 function policyServices(ctx, policy) {
   ctx.provide(D.sandboxPolicy, { resolve: () => ({ mode: policy.mode, workspaceRoot: policy.root }) })
-  ctx.provide(D.workingDirectory, { get: () => policy.root })
+  ctx.provide(D.workingDirectory, { get: () => policy.root, host: () => policy.host })
 }
 
 /**

@@ -139,6 +139,24 @@ export async function ops({ ctx, model, agentOf, eventSummary, plain, createUser
       const done = await ctx.commands.execute(live(sessionId), off ? IX.dsh.planOff : IX.dsh.planOn, [], new AbortController().signal)
       return done === undefined ? null : plain(done.result)
     },
+    /** Selects an execution host for the session's calls (`{id, cwd}`), as DSH's own host switch records it. */
+    selectHost({ sessionId, host }) {
+      const { session } = live(sessionId)
+      session.append(IX.dsh.rootChange, { cwd: ctx.get(IX.dsh.workingDirectoryService).get(session), host })
+      return ctx.get(IX.dsh.workingDirectoryService).host(session) ?? null
+    },
+    /** Holds every write of a grant record until `releaseGrantWrites`; `heldGrantWrites` counts those waiting. */
+    holdGrantWrites() {
+      const table = ctx.storageDomain.get(IX.grants.domain).table(IX.grants.table)
+      const gate = Promise.withResolvers()
+      store.grantHold = { waiting: 0, release() { delete table.put; gate.resolve() } }
+      const { put } = table
+      table.put = async (...args) => { store.grantHold.waiting += 1; await gate.promise; return put.apply(table, args) }
+      return true
+    },
+    heldGrantWrites: () => store.grantHold?.waiting ?? 0,
+    releaseGrantWrites() { store.grantHold?.release(); return true },
+    grantRecords: ({ sessionId }) => plain([...ctx.storageDomain.get(IX.grants.domain).table(IX.grants.table).entries()].filter(([, r]) => r.sessionId === sessionId)),
     /** DSH pins a subagent's policy to never; `on` switches every new agent back to ask (APR-17). */
     askInNewAgents({ on }) {
       store.askOff?.()

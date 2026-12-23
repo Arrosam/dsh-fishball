@@ -83,7 +83,7 @@ export const IX = Object.freeze({
     askRow: 'tool-ask-user', askPackage: '@deepseek-ai/dsh-tool-ask-user', timedMode: 'timed',
     sandboxPolicyPackage: 'dsh-sandbox-policy',
     approvalService: 'approval',
-    workingDirectoryService: 'workingDirectory',
+    workingDirectoryService: 'workingDirectory', rootChange: 'workspace-root/change',
     approvalEvent: 'approval/request', questionEvent: 'user-questions/request', agentCreated: 'agent/created',
     toolResult: 'tool/result', userMessage: 'user/message',
     userSource: 'user', running: 'running', idle: 'idle',
@@ -103,6 +103,8 @@ export const IX = Object.freeze({
     ptcInner: /:ptc:/,
   }),
   fake: FAKE,
+  /** Where the connector keeps its grants (its durable storage domain). */
+  grants: Object.freeze({ domain: 'dsh_connector_grants', table: 'grants' }),
   /** The V2 surface the user removed (decision list item 9): its services and routes. */
   v2: Object.freeze({
     sessionState: 'fishballSessionState',

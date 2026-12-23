@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url'
 import { caseTest } from 'dsh-connector-test-helpers/cases'
 import { importBound } from 'dsh-connector-test-helpers/sdk'
 import {
-  bash, BLOCKED, DIR, FIELDS, HIDDEN, HIGH_COMMANDS, HIGH_TOOLS, HOSTILE, INCOMPLETE, KEYS, KNOWN_TOOLS, L, LOW, MARK, MASKED, MODE, NAMED, NEVER_LOW,
-  NOT_FIELDS, NOT_HIGH, NOT_MASKED, PATCH_CONTENT, REASONS, RISK, run, STATUS, UNDERSTOOD, WORKDIRS,
+  bash, BLOCKED, DIR, FIELDS, HEADERS, HIDDEN, HIGH_COMMANDS, HIGH_TOOLS, HOST, HOSTILE, INCOMPLETE, KEYS, KNOWN_TOOLS, L, LOW, MARK, MASKED, MODE, NAMED, NEVER_LOW,
+  NOT_FIELDS, NOT_HIGH, NOT_MASKED, ON_HOST, PATCH_CONTENT, REASONS, RISK, run, STATUS, UNDERSTOOD, WORKDIRS,
 } from './constants.mjs'
 
 const MODULE = fileURLToPath(new URL('../../src/domain/assess.js', import.meta.url))
@@ -133,6 +133,19 @@ export function registerAssessCases(sdk) {
     })
   }
 
+  // ---------------------------------------------------------------- A3 / A4: another machine
+  for (const [command, labels] of ON_HOST) for (const root of [undefined, HOST.cwd]) {
+    row('ASSESS-A4-HOST', `${command}${root === undefined ? '' : ', a root given too'}`, `on ${HOST.id}: never low, its own labels kept; workdir names the machine`, (assessCall) => {
+      const { value } = bash(command)
+      const a = assessCall({ toolName: 'bash', args: { text: show(value), status: STATUS.complete, value }, mode: MODE.write, reason: '', host: HOST, ...(root === undefined ? {} : { root }) })
+      assertShape(a)
+      assertFields(a, 'bash', value)
+      assert.notEqual(a.risk, RISK.low)
+      assert.deepEqual(dangersOf(a), labels)
+      if (root === undefined) assert.equal(a.workdir, `${HOST.id}:${HOST.cwd}`)
+    })
+  }
+
   // ---------------------------------------------------------------- A5
   const high = (id, part, call, labels, word) => row(id, part, `high: ${labels.join(', ')}`, (assessCall) => {
     const a = check(assessCall, call)
@@ -191,19 +204,20 @@ export function registerAssessCases(sdk) {
   })
 
   // ---------------------------------------------------------------- A7
-  for (const [part, command, visible, secrets, parts] of MASKED) row('ASSESS-A7-MASK', part, 'the credential is masked, the rest readable; high with the credential label; not blocked', (assessCall) => {
+  for (const [part, command, visible, secrets, parts] of [...MASKED, ...HEADERS]) row('ASSESS-A7-MASK', part, 'the credential is masked, the rest readable; high with the credential label; a plain one does not block', (assessCall) => {
     const a = check(assessCall, bash(command))
     assertAbsent(a, secrets)
     for (const text of visible) assert.ok(textOf(a).includes(text), `${text} is hidden: ${show(a.fields)}`)
     assert.ok(a.labels.includes(L.credential), show(a.labels))
     assert.ok(partsOf(a).some((p) => p.mark === MARK.masked))
     if (parts !== undefined) assert.deepEqual(plainParts(a.fields.find((field) => field.name === 'command')), parts)
-    assert.equal(Object.hasOwn(a, 'blocked'), false, 'a credential position reads as hidden')
+    if (!HEADERS.some(([header]) => header === part)) assert.equal(Object.hasOwn(a, 'blocked'), false, 'a credential position reads as hidden')
   })
   for (const command of NOT_MASKED) row('ASSESS-A7-PLAIN', show(command), 'no credential position: no masked part, no credential label', (assessCall) => {
     const a = check(assessCall, bash(command))
     assert.deepEqual(a.fields.flatMap(maskedParts), [])
     assert.equal(a.labels.includes(L.credential), false)
+    assert.equal(Object.hasOwn(a, 'blocked'), false)
   })
   for (const [part, value, masked, secrets, visible] of NAMED) row('ASSESS-A7-NAME', part, 'an argument named as a credential is one masked part; a nested credential is masked in its JSON', (assessCall) => {
     const a = check(assessCall, { toolName: 'mcp__board__login', value })
@@ -214,11 +228,12 @@ export function registerAssessCases(sdk) {
   })
 
   // ---------------------------------------------------------------- A8
-  for (const [part, call, blocked, masked] of HIDDEN) row('ASSESS-A8-HIDDEN', part, blocked === undefined ? 'not blocked' : 'blocked hidden', (assessCall) => {
+  for (const [part, call, blocked, masked, gone = []] of HIDDEN) row('ASSESS-A8-HIDDEN', part, blocked === undefined ? 'not blocked' : 'blocked hidden', (assessCall) => {
     const a = check(assessCall, call)
     assert.equal(a.blocked, blocked)
     assert.equal(Object.hasOwn(a, 'blocked'), blocked !== undefined)
     assert.equal(partsOf(a).some((p) => p.mark === MARK.masked), masked)
+    assertAbsent(a, gone)
     if (masked) assertAbsent(a, [run(32)])
   })
   for (const [part, status, value] of INCOMPLETE) row('ASSESS-A8-INCOMPLETE', part, 'blocked incomplete, never low; full access is still named', (assessCall) => {
