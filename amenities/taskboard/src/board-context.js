@@ -628,7 +628,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
     if (ref.projectId !== undefined && task.project_id !== ref.projectId) return undefined
     // Kept while a close is in flight, unlike what follows: that close may be refused.
-    if (ref.retiredArmId) return retiredNoticeCurrent(doc, task, ref) ? { ref, task, ready: open } : undefined
+    if (ref.retiredArmId) return retiredNoticeCurrent(doc, ref) ? { ref, task, ready: open } : undefined
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
     // PS1: an owner Drop notice stays deliverable only while its task is still dropped in that same Project.
     if (ref.outcome === STATUS.dropped) return task.status === STATUS.dropped ? { ref, task, ready: open } : undefined
@@ -781,7 +781,7 @@ function settleFact(doc, record, outcome, at) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
     if (outcome !== FACT.admitted && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
     // Nobody read it (a stopped or failed turn, a move, a close that began): told again unless it is over by now.
-    if (ref.retiredArmId !== undefined && outcome !== FACT.admitted && retiredNoticeCurrent(next, next.tasks.find((task) => task.id === taskId), ref)) next = redeliver(next, record)
+    if (ref.retiredArmId !== undefined && outcome !== FACT.admitted && retiredNoticeCurrent(next, ref)) next = redeliver(next, record)
     // A project-stamped fact from a Project that no longer owns the task cannot settle the destination's wake state.
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, outcome === FACT.admitted)
@@ -897,8 +897,14 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
-      // Core takes nothing for a task being closed; this notice is owed again if that close is refused.
-      if (item.retiredArmId !== undefined && isWholeTaskClosing(doc, item.taskIds[0])) continue
+      if (item.retiredArmId !== undefined) {
+        // Core takes nothing for a task being closed; this notice is still owed if that close is refused.
+        if (isWholeTaskClosing(doc, item.taskIds[0])) continue
+        if (!retiredNoticeCurrent(doc, item)) {
+          stale.push(item.noticeId)
+          continue
+        }
+      }
       // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
       // after a later move/deletion sink: it follows the task to its current owning Project (Default resolves to
       // main at call time).
@@ -936,7 +942,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         const fact = facts[id]
         if (!fact) continue
         const task = current.tasks.find((item) => item.id === fact.taskIds?.[0])
-        if (task !== undefined && task.project_id !== fact.projectId) {
+        if (fact.retiredArmId !== undefined ? !retiredNoticeCurrent(current, fact) : task !== undefined && task.project_id !== fact.projectId) {
           delete facts[id]
           removed = true
         }

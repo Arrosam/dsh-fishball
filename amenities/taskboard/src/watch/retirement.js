@@ -32,8 +32,9 @@ function waitOf(doc, task, blockId) {
   return { unit, card: doc.tasks.find(({ id }) => id === (unit && pendingHook(unit)?.taskId)) }
 }
 
-/** Whether a retirement notice still holds: the card, or the one the named block of `task` waits on, has that retired arm. */
-export function retiredNoticeCurrent(doc, task, { retiredArmId, blockId }) {
+/** Whether a retirement notice still holds: its task is open and is the card, or its named block waits on the card, that has that retired arm. */
+export function retiredNoticeCurrent(doc, { taskIds: [taskId], retiredArmId, blockId }) {
+  const task = doc.tasks.find(({ id }) => id === taskId)
   if (task === undefined || isClosed(task)) return false
   return retiredWatch(blockId === undefined ? task : waitOf(doc, task, blockId).card)?.id === retiredArmId
 }
