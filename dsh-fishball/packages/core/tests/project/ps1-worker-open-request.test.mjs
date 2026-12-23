@@ -86,6 +86,7 @@ test('RV2-R6-ST the requests could not be read when the brief\'s turn ended: not
 test('RV2-R6-DT no open request: a task whose worker\'s request was settled meanwhile, one whose worker asked nothing and one without a worker are told nothing, after the brief and after a message; no Project lane ever got a reminder', OPTIONS, async () => {
   const settled = await waiting('r6settled')
   w.fake.box.requests.delete(settled.worker)
+  w.fake.live.end(settled.request)
   const quiet = await w.card('r6quiet')
   await w.worker(quiet)
   for (const taskId of [settled.taskId, quiet, await w.card('r6none')]) {
