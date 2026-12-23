@@ -435,7 +435,6 @@ window.__ModuleLoader__.load({
         `.${S.briefField}{display:grid;gap:3px;min-width:0;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.briefField} .${S.input}{min-width:0;width:100%}`,
         `.${S.briefArea}{box-sizing:border-box;width:100%;min-height:56px;padding:6px 8px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
-        `.${S.dialogText}{margin:0;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
         `.${S.archiveHead}{color:var(--dsw-alias-label-secondary)}`,
         // Home Project tiles: each list item holds its one tile button (no shortcut or icon overlay, no reserved end space),
         // and the board's root also the branch of the tiles beneath it, across the grid's whole width.

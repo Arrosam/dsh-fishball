@@ -103,6 +103,8 @@ export const CODE = Object.freeze({
   projectCreateMainOnly: 'project-create-main-only',
   /** A Project deeper than PROJECT.maxDepth. */
   projectDepthLimit: 'project-depth-limit',
+  /** A reclaim of a Project that still has open work (`reason`, `count`; project-reclaim.js). */
+  projectOpenWork: 'project-open-work',
   notManager: 'not-manager',
   /**
    * set_project_icon (docs/project-icon.md): the owner-approved snake_case codes of the self-drawn icon tool. A refusal

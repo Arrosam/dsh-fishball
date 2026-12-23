@@ -103,7 +103,7 @@ export const PROJECT = Object.freeze({
   dotSegments: Object.freeze(['.', '..']),
   normalForm: 'NFC',
   idSpelling: /^p_(?:default|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
-  action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete' }),
+  action: Object.freeze({ create: 'create', start: 'start', rename: 'rename', list: 'list', delete: 'delete', archive: 'archive' }),
   /** The create argument naming the new Project's parent. */
   parentField: 'parent_project_id',
   /**
@@ -158,6 +158,22 @@ export const PROJECT = Object.freeze({
     failed: ({ id, name }, code) => `Project ${JSON.stringify(name)} (${id}) needs to be started: its session could not be started (${code}), so what comes for it waits there. Start it again with ${TOOL.project} {action: "start", id: "${id}"}, or, when the cause is not yours to fix (such as an unavailable model or used-up quota), tell the owner. Do not retry again and again. You cannot answer or decide what waits: its own session does once it runs.`,
     never: ({ id, name }) => `Project ${JSON.stringify(name)} (${id}) needs to be started: it is from before Projects had sessions of their own, and something now waits for it. Start it with ${TOOL.project} {action: "start", id: "${id}", goal, criteria, background}: a complete brief from what the board and the owner say; ask the owner if you do not know. You cannot answer or decide what waits: its own session does once it runs.`,
     goOn: 'Your first turn did not finish, and you were started again. Your brief is above: check what is already there, then carry it out.',
+  }),
+  /** A parent takes a child Project back (project-reclaim.js): what its session is told, and why it is refused while work is open. */
+  reclaim: Object.freeze({
+    notice: 'project-reclaimed:',
+    /** The whole final status, in code points. */
+    statusChars: 600,
+    head: ({ id, name }) => `Project ${JSON.stringify(name)} (${id}) was reclaimed and archived. Its final status:`,
+    goal: (goal) => `Goal: ${goal}`,
+    counts: (done, dropped) => `Tasks: ${done} done, ${dropped} dropped.`,
+    task: (title, report) => (report === undefined ? `- ${title}` : `- ${title}: ${report}`),
+    reason: Object.freeze({ projects: 'projects', tasks: 'tasks', running: 'running' }),
+    hint: Object.freeze({
+      projects: 'It has sub-Projects that are not archived. Reclaim those first.',
+      tasks: 'It has open tasks. Finish, drop or move them first.',
+      running: 'Its Project session is still working. Try again once it is idle.',
+    }),
   }),
   run: Object.freeze({
     /** A Project session start failure without a core typed code. */

@@ -231,6 +231,8 @@ Consequences: archive state is DSH's `archivedSessionIds`, read on use; there is
 
 ### 6.2 Project archive: simply suspend the Project and sub-Project Project sessions
 
+> Replaced on 2026-12-24: archiving a Project is its reclaim by its parent, one Project at a time (Fishball DESIGN.md §42.1, item 4).
+
 **Owner answer (Q1, verbatim):** 「不多做设计，和之前保持一致，只是挂起当前这个 Project 及子 Project 的会话」
 
 `Archive project` is an owner action on the Project page/server route (not a main tool, not a Project-session tool). It keeps the existing DSH session-archive behavior and does only this:

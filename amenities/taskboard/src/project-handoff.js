@@ -55,8 +55,7 @@ export function projectSessionIdOf(project) {
 
 /**
  * The Project's bound Session id, or null when it has none yet (Default, legacy, or a reserved Session that
- * was never bound to a created Session). Descendants without one are skipped by archive; a current Project
- * without one refuses project-session-unavailable.
+ * was never bound to a created Session). Archive and unarchive refuse one without it project-session-unavailable.
  */
 export function boundProjectSessionId(project) {
   if (!project || project.id === DEFAULT_PROJECT) return null

@@ -95,16 +95,19 @@ export function ownProjectText(taskSessions = TASK_SESSIONS_SETTING.defaultValue
 
 const NOT_HERE = 'Not available here.'
 
+/** The reclaim in the words main's tool and a Project session's share. */
+export const RECLAIM_TEXT = 'reclaim one of your direct child Projects whose work is over. Its session is archived and its short final status comes to you. Refused project-open-work while it has unarchived sub-Projects, open tasks or a running session. Only the owner can unarchive it.'
+
 /**
- * Refusal-only tools a Project session may call (never mounted on main): they answer project-not-allowed.
- * taskboard_project is one since the owner's decision of 2026-12-23: only main creates Projects. It stays visible, with
- * the arguments it used to take, so that a session that tries reads why and what to do instead of a missing tool.
+ * Tools a Project session has only in part or not at all (never mounted on main): they answer project-not-allowed.
+ * taskboard_project only archives a child since the owner's decision of 2026-12-23: only main creates Projects. It keeps
+ * the arguments a create takes, so that a session that tries reads why and what to do instead.
  */
 export const PROJECT_REFUSED_TOOLS = Object.freeze([
   Object.freeze({
     name: TOOL.project,
-    description: `Not available in a Project session. ${PROJECT.createHint}`,
-    fields: Object.freeze(Object.fromEntries(CREATE_ARGS.map((name) => [name, NOT_HERE]))),
+    description: `action "archive" {id}: ${RECLAIM_TEXT} No other action is available in a Project session. ${PROJECT.createHint}`,
+    fields: Object.freeze({ ...Object.fromEntries(CREATE_ARGS.map((name) => [name, NOT_HERE])), action: 'archive.', id: 'The direct child Project ID (p_…) to reclaim.' }),
   }),
   Object.freeze({
     name: TOOL.writeWatchHook,

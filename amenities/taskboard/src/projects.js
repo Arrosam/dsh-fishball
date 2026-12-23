@@ -172,6 +172,7 @@ const ARGS = Object.freeze({
   [PROJECT.action.rename]: Object.freeze(['action', 'id', 'name']),
   [PROJECT.action.list]: Object.freeze(['action']),
   [PROJECT.action.delete]: Object.freeze(['action', 'id', 'confirm_token']),
+  [PROJECT.action.archive]: Object.freeze(['action', 'id']),
 })
 export const projectArgs = (args) => actionArgs(args, ARGS)
 /** What a create takes; a Project session's refusal-only entry still declares them (project-tools.js). */

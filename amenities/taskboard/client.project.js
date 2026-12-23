@@ -3,7 +3,7 @@
  * Open Project session), the icon picker, inline rename, Archive confirmation, Unarchive with an
  * optional instruction, the archived banner/read-only cues, overflow Delete, legacy Start with brief and the
  * failure/retry line. A part of client.js. The server routes are authoritative; refusals show their lowercase
- * canonical code. Project archive only suspends Project/Project-session sessions; tasks/cards are untouched.
+ * canonical code. Archive gives the Project back to its parent and is refused while it has open work.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -43,6 +43,7 @@ window.__ModuleLoader__.load({
         const code = typeof body?.code === 'string' && body.code !== '' ? body.code.toLowerCase() : undefined
         if (code === BOARD.code.unavailable) return { copy: 'unavailable', error: true }
         if (code === BOARD.code.stale) return { copy: staleText ?? 'projectChanged', error: true }
+        if (code === BOARD.code.projectOpenWork) return { copy: 'archiveOpen.' + body.reason, vars: { count: body.count }, error: true }
         if (code) return { copy: 'refused', vars: { code, hint: body.hint ?? '' }, error: true }
         return { copy: 'failed', error: true }
       }
@@ -192,7 +193,7 @@ window.__ModuleLoader__.load({
           }, h(ProjectIcon, { icon: id, size: BOARD.projectIcons.pickerPx }), h('span', null, t('projectIcon.' + id))))))
       }
 
-      /** Archive confirmation: short operation summary, Cancel and primary Archive project; Escape/Cancel closes. */
+      /** Archive confirmation: Cancel and primary Archive project; Escape/Cancel closes. */
       function ArchiveDialog({ t, project, onConfirm, onCancel, busy, titleId }) {
         const ref = React.useRef(null)
         useDialogFocus(ref)
@@ -202,7 +203,6 @@ window.__ModuleLoader__.load({
           onKeyDown: (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); event.stopPropagation(); onCancel() } },
         },
           h('div', { className: classes(S.dialogHead, S.archiveHead) }, h(IconArchiveOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, t('archiveTitle', { name: project.name }))),
-          h('p', { className: S.dialogText }, t('archiveBody')),
           h('div', { className: S.dialogActions },
             button(t('cancel'), onCancel, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
             button(t('archiveProject'), onConfirm, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.confirmArchive })))

@@ -48,10 +48,16 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Retry start or `start`; a restart finishes only interrupted starts and never retries a failed one (owner,
   2026-12-22).
   `taskboard_project_message {project, text}` delivers one coordinator message to a non-Default
-  Project session (`fishball-project-message` source, not owner words, no board revision). Project
-  archive/unarchive suspend/resume the bound Project sessions of the Project and its descendants via
-  DSH's archive/unarchive; Default refuses `default-project`. After the core archive/unarchive call
-  the route publishes a fresh board frame (the same board revision, even on core failure/refusal), so
+  Project session (`fishball-project-message` source, not owner words, no board revision).
+  **Depth**: Projects nest at most 4 levels deep, Default Project being level 1 (a Home Project is level 2);
+  a deeper `create` is refused `project-depth-limit` {maxDepth, attemptedDepth}. **Reclaim**
+  (`src/project-reclaim.js`): archiving a Project gives it back to its direct parent, by the owner route or by
+  `taskboard_project {action: "archive", id}` in the parent's own session (main for Home's Projects; any other
+  caller `project-not-owned`). It archives that Project's own session, then the parent's session is woken once
+  with its short final status (goal, task counts, done tasks with their latest reports). While the Project has
+  unarchived sub-Projects, open tasks or a running session it is refused `project-open-work` {reason, count}
+  and nothing changes. Unarchive (owner only) restores that one Project. Default refuses `default-project`.
+  After the core archive/unarchive call the route publishes a fresh board frame (even on core failure/refusal), so
   an open Project page updates Archived/active without reload; archive state is still read live from
   DSH. Unarchive on a real archived → unarchived transition queues one durable record on the Project
   wake lane (`source: fishball-core-project-sessions`, delivery `{projectId, taskId: null}`): the exact
@@ -172,7 +178,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
   form for goal, criteria and background and POSTs the flat fields; both use the registered owner
-  start route. Archive/unarchive change no board revision or task/card/watch state and publish a fresh
+  start route. Archive/unarchive change no task/card/watch state and publish a fresh
   board frame so open pages update Archived/active without reload. A watching task's card shows a Watch badge and
   a Watching or Fired chip. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
