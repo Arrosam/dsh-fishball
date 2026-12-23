@@ -15,9 +15,9 @@ import { GRANT } from './constants.js'
 const { risk: RISK, label: LABEL, mark: MARK, blocked: BLOCKED } = ASSESSMENT
 
 const PASSED = { option: /^(?:-p|--password(?:=|$))/ }
-const LOGIN = { first: /^login$/, ...PASSED }
+const LOGIN = { first: /^login\b/, ...PASSED }
 /** `npm config set name value`, `aws configure set name value`. */
-const CONFIG = { first: /^config(?:ure)?$/, option: /^(?:set|\S*(?:token|key|password|secret|auth))$/i }
+const CONFIG = { first: /^config(?:ure)? set$/, option: /^\S*(?:token|key|password|secret|auth)(?:=|$)/i }
 const MYSQL = { option: /^(?:-p(?=.)|--password=)/, env: true }
 const ESCALATION_TAKES = Object.freeze(['sandbox_permissions', 'justification'])
 const SHELL_TAKES = Object.freeze(['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', ...ESCALATION_TAKES])
@@ -84,16 +84,16 @@ export const ASSESS = Object.freeze({
     [/^(?:un)?zip$|^sqlcmd$/, /^-P/], [/^7z/, /^-p(?=.)/], [/^ldapsearch$/, /^-w/], [/^security$/, /^-[wp]/], [/^openssl$/, /^pass:(?=.)/]]),
   cookieOption: /b$|cookie=?$/,
   /**
-   * Where a credential is certainly data, by program: `first`, what its first argument must be; `option`, whose own rest or
+   * Where a credential is certainly data, by program: `first`, what its first two arguments must be; `next`, what must follow it; `option`, whose own rest or
    * next word it may be; `url`, in a URL as the user or in the query; `env`, in an assignment before the program. Nothing else
    * is: what merely looks like a token may be a script, a host, a table or a command there.
    */
   places: Object.freeze({ __proto__: null,
     curl: { option: /^(?:-[sSfLkvigjnN]*[HuUbdF]|--(?:header|user|proxy-user|cookie|oauth2-bearer|data(?:-raw|-binary|-urlencode)?|form|json)(?:=|$))/, url: true, env: true },
-    wget: { option: /^--(?:header|(?:http-|ftp-|proxy-)?password)(?:=|$)/, url: true }, git: { first: /^(?:clone|fetch|pull|push|ls-remote|remote)$/, url: true },
-    docker: LOGIN, podman: LOGIN, npm: CONFIG, pnpm: CONFIG, aws: CONFIG, 'redis-cli': { option: /^(?:-a|--pass)$/, env: true }, sshpass: PASSED, mongosh: PASSED, twine: PASSED, helm: { first: /^(?:registry|repo)$/, ...PASSED },
+    wget: { option: /^--(?:header|(?:http-|ftp-|proxy-)?password)(?:=|$)/, url: true }, git: { first: /^(?:clone|fetch|pull|push|ls-remote|remote)(?: |$)/, url: true },
+    docker: LOGIN, podman: LOGIN, npm: CONFIG, pnpm: CONFIG, aws: CONFIG, 'redis-cli': { option: /^(?:-a|--pass)$/, env: true }, sshpass: { first: /^-p/, next: /^(?:ssh|scp|sftp|rsync)$/, ...PASSED }, mongosh: PASSED, twine: PASSED, helm: { first: /^(?:registry|repo) /, ...PASSED },
     gpg: { option: /^--passphrase(?:=|$)/ }, openssl: { option: /^pass:/ }, psql: { url: true, env: true }, pg_dump: { url: true, env: true },
-    mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL, gh: { first: /^(?:api|auth|issue|pr|release|repo|run|workflow)$/, env: true } }),
+    mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL, gh: { first: /^(?:api|auth|issue|pr|release|repo|run|workflow)(?: |$)/, env: true } }),
   /** Programs that may stand beside such a one: they never run what they read, so nothing left behind can run. */
   besides: Object.freeze(['cd', 'mkdir', 'jq', 'tee', 'true', 'cat', 'ls', 'head', 'tail', 'wc', 'grep', 'echo', 'pwd']),
   /** What else may be set for it: anything more (PATH, BASH_ENV, PAGER) could change what runs. */
@@ -435,10 +435,10 @@ function areData(text, spans, { programs, simple }) {
   const { words } = programs[at] ?? { words: [] }
   const main = words.findIndex((word) => !ASSESS.assignment.test(word.text))
   const place = ASSESS.places[words[main]?.text]
-  if (place === undefined || (place.first && !place.first.test(words[main + 1]?.text ?? ''))) return false
+  if (place === undefined || (place.first && !place.first.test(words.slice(main + 1, main + 3).map((word) => word.text).join(' ')))) return false
   if (!programs.every((program, index) => index === at || ASSESS.besides.includes(program.words[0]?.text))) return false
   const masked = new Set(spans.map((span) => holding(words, span)))
-  if (!words.slice(0, main).every((word) => (masked.has(word) ? place.env : ASSESS.setting.test(word.text)))) return false
+  if (!words.slice(0, main).every((word) => (masked.has(word) ? place.env && isCredential(word.text.split('=', 1)[0]) : ASSESS.setting.test(word.text)))) return false
   return spans.every((span) => {
     const word = holding(words, span)
     const index = words.indexOf(word)
@@ -446,7 +446,10 @@ function areData(text, spans, { programs, simple }) {
     if (place.url && /:\/\//.test(word.text)) return text[span.end] === '@' || /\?|hooks\.slack\.com\/services\/$/i.test(text.slice(word.start, span.start))
     const own = place.option?.exec(word.text)?.[0]
     const before = words[index - 1].text
-    return (own !== undefined && own.length < word.text.length) || place.option?.exec(before)?.[0].length === before.length
+    const taken = own !== undefined && own.length < word.text.length ? own : place.option?.exec(before)?.[0].length === before.length ? before : undefined
+    // Not a file it names: @file, <file, a cookie option without a =.
+    return taken !== undefined && !/[@<][^\s=&]*$/.test(text.slice(word.start, span.start)) && !(ASSESS.cookieOption.test(taken) && !word.text.includes('='))
+      && (place.next === undefined || place.next.test(words[index + 1]?.text ?? ''))
   })
 }
 
