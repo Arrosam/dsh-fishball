@@ -50,7 +50,7 @@ const taskSummary = (task) => isClosed(task)
       id: task.id, title: task.title, kind: task.kind, status: task.status, version: task.version,
       ...(task.review ? { review: task.review } : {}),
       ...(task.leadFailure ? { leadFailure: task.leadFailure } : {}),
-      ...(task.watch?.statusChip === WATCH_STATUS_CHIP.retired ? { watch: task.watch.statusChip } : {}),
+      ...(task.watch?.statusChip === WATCH_STATUS_CHIP.retired ? { watch: SCRIPT_WATCH.mark } : {}),
       ...(task.block?.hook ? { block: { reason: task.block.reason, hook: task.block.hook.kind } } : {}),
       ...(task.procedure ? {
         procedure: {

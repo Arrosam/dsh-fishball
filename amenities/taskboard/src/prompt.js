@@ -96,7 +96,7 @@ function renderLiveBoard(board) {
     if (watch) {
       watching.push({ id: task.id, title: task.title, project_path: projects.path(task.project_id), hook: watch.kind, ...(watch.dueAt === undefined ? {} : { dueAt: watch.dueAt }) })
     }
-    if (!isClosed(task) && retiredWatch(task)) retired.push({ id: task.id, title: task.title, project_path: projects.path(task.project_id) })
+    if (!isClosed(task) && retiredWatch(task)) retired.push({ id: task.id, title: task.title, project_path: projects.path(task.project_id), watch: SCRIPT_WATCH.mark })
     // A blocked step carries its own block (a step is an internal task); `id` names it.
     for (const unit of unitsOf(task)) {
       if (unit.status !== STATUS.blocked) continue

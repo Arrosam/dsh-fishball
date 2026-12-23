@@ -68,8 +68,9 @@ export function withoutScriptWatches(doc, at, backup) {
   for (const card of tasks.filter(({ id }) => ids.has(id))) {
     next = withActivity(next, card.id, ACTIVITY.status, SCRIPT_WATCH.activity(scripts.size, backup), at)
     const arm = retiredWatch(card)
-    if (arm === undefined || isClosed(card)) continue
-    next = waitersOn(next, card.id).reduce((told, { task, unit }) => tell(told, task, arm.id, unit.block.id), tell(next, card, arm.id))
+    if (arm === undefined) continue
+    if (!isClosed(card)) next = tell(next, card, arm.id)
+    next = waitersOn(next, card.id).reduce((told, { task, unit }) => tell(told, task, arm.id, unit.block.id), next)
   }
   return next
 }
