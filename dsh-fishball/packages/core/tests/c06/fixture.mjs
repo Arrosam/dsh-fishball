@@ -14,6 +14,7 @@ import { JsonSseProbe } from 'fishball-test-helpers/sse-wire'
 import { until } from 'fishball-test-helpers/wait'
 import { bootCore } from '../support/core-world.mjs'
 import { SEAM_TARGETS, connectorTools, credentialNamesOf } from '../support/targets-oracle.mjs'
+import { ASSESSED, listLiveRequests } from '../support/live-requests.mjs'
 import { C06 } from './names.mjs'
 import { epochOf, json, marker, nameOf, offerEvent, requestId, workerId, observed, mark, since, quiet } from '../w03/fixture.mjs'
 
@@ -76,7 +77,7 @@ export async function fakeTarget(name) {
     }
     return original(caller, name, args)
   }
-  return Object.assign(fake, { box, label: name })
+  return Object.assign(listLiveRequests(fake), { box, label: name })
 }
 
 /** Adds a fake's URL as a target, enters its token, waits until connected; answers its view. */
@@ -207,8 +208,8 @@ export async function seedWork(h, taskId, view, worker) {
   return h.call('w03Seed', { binding: { taskId, ...epochOf(view), stepId: null, sessionId: worker } })
 }
 /** Enqueues one permission offer of `worker`/`approvalId` and waits until it is routed to `owner` task Session. */
-export async function raised(h, fake, owner, { type = K1.EVENT_TYPE.permission, worker, approvalId, revision = K1.OFFER_ID.firstRevision, label } = {}) {
-  const event = offerEvent(fake, type, { worker, approvalId, revision })
+export async function raised(h, fake, owner, { type = K1.EVENT_TYPE.permission, worker, approvalId, revision = K1.OFFER_ID.firstRevision, label, assessment = ASSESSED.high } = {}) {
+  const event = offerEvent(fake, type, { worker, approvalId, revision, assessment })
   fake.enqueue(event)
   let seen = []
   const ok = await until(async () => {

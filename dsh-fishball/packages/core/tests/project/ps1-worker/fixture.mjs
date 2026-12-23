@@ -12,6 +12,7 @@ import { until } from 'fishball-test-helpers/wait'
 import { connectorTools } from '../../support/targets-oracle.mjs'
 import { bootCore } from '../../support/core-world.mjs'
 import { HARNESS, json, nameOf, recordsOf } from '../../w03/fixture.mjs'
+import { listLiveRequests } from '../../support/live-requests.mjs'
 import { PS1W_WORLD } from './names.mjs'
 
 export * from '../../w03/fixture.mjs'
@@ -38,7 +39,7 @@ export async function createTaskSession(h, taskId) {
 /**
  * One fake target DSH listing `tools` (default: every connector tool). session_start answers a fresh worker id (or the
  * next of `box.next`) and lists it in sessions_list until released; approvals_list answers `box.requests` per worker
- * (none by default); `box.titles` names a listed session (session_start keeps its title there), `box.listGate` holds and
+ * (none by default) and the live permissions the case enqueued (../../support/live-requests.mjs); `box.titles` names a listed session (session_start keeps its title there), `box.listGate` holds and
  * `box.listBroken` fails sessions_list (`box.approvalsBroken` approvals_list); `box.loseStart` drops the connection of the next session_start before it is answered; the follow-ups and both answer tools answer success. Every call is recorded by the fake (`calls`).
  */
 export async function workerTarget(name, tools = connectorTools(K1.TOOLS)) {
@@ -60,7 +61,7 @@ export async function workerTarget(name, tools = connectorTools(K1.TOOLS)) {
       return undefined
     },
   })
-  return Object.assign(fake, { box, label: name })
+  return Object.assign(listLiveRequests(fake), { box, label: name })
 }
 
 /** Waits until `sessionId`'s Agent resolves every name of `wanted`; answers every name it resolves. */
