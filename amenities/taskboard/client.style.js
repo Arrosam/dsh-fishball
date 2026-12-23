@@ -33,6 +33,8 @@ window.__ModuleLoader__.load({
        */
       const paletteRules = Object.entries(DRAWN.palette).map(([key, tone]) => `.${S.root} [${HOOK.iconColor}="${key}"]{`
         + `${BOARD.cssVar.seatSurface}:light-dark(${tone.light.surface},${tone.dark.surface});${BOARD.cssVar.seatInk}:light-dark(${tone.light.ink},${tone.dark.ink})}`)
+      /** A coloured drawn icon's seat (paletteRules): its surface and ink. */
+      const colouredSeat = `border-color:transparent;background-color:${cssVar(BOARD.cssVar.seatSurface)};color:${cssVar(BOARD.cssVar.seatInk)}`
       /** With a colour the glyph sits at the share of its seat the contract names. */
       const seatGlyph = (seat) => `width:${seat * DRAWN.glyphShare}px;height:${seat * DRAWN.glyphShare}px`
       const warnVar = cssVar(BOARD.token.warn)
@@ -172,7 +174,7 @@ window.__ModuleLoader__.load({
         `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.ancestor}{display:flex;width:100%;padding:6px 8px;text-align:start;border-radius:var(--dsw-radius-xs)}`,
         `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
-        `.${S.headingIcon}{flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:var(--dsw-radius-sm);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentVar}}`,
+        `.${S.headingIcon}{flex:none;display:grid;place-items:center;width:${SEAT.heading}px;height:${SEAT.heading}px;border-radius:var(--dsw-radius-sm);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentVar}}`,
         `.${S.folders}{display:grid;gap:6px}`,
         `.${S.reveal}{padding:3px 6px;border-radius:var(--dsw-radius-xs)}`,
         `:is(.${S.reveal},.${S.zoneToggle})[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
@@ -304,6 +306,15 @@ window.__ModuleLoader__.load({
         `.${S.cockpit}{gap:12px;padding-bottom:14px;background:${page}}`,
         `.${S.cockpit} .${S.heading}{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.title}px}`,
         `.${S.cockpit} .${S.headingIcon}{background:${accentVar};color:${BOARD.cockpit.ink}}`,
+        // Main's mark while fishball-page is there: its published tile, light or dark, or an empty seat until the look is
+        // known; the fish keeps its size but stays unseen (kit MainMark).
+        `.${S.mainMark}{flex:none;display:grid;place-items:center}`,
+        `[${BOARD.pageHook.root}] .${S.root} .${S.mainMark}{background:none}`,
+        `[${BOARD.pageHook.root}] .${S.root} .${S.mainMark}>svg{visibility:hidden}`,
+        `[${BOARD.pageHook.root}][${BOARD.pageHook.look}] .${S.root} .${S.mainMark}{background:${cssVar(BOARD.pageTile.light)} center/contain no-repeat}`,
+        `[${BOARD.pageHook.root}][${BOARD.pageHook.look}] ${BOARD.pageTile.darkMode} .${S.root} .${S.mainMark}{background-image:${cssVar(BOARD.pageTile.dark)}}`,
+        // A Project's own icon there: bare, or on its colour (the coloured seat rule below).
+        `.${S.cockpit} .${S.projectMark}:not([${HOOK.iconColor}]){background:none;color:var(--dsw-alias-label-secondary)}`,
         `.${S.pulse}{display:grid;grid-template-columns:repeat(${BOARD.open.length},minmax(0,1fr));gap:6px}`,
         `.${S.pulseTile}{display:grid;align-content:start;justify-items:start;gap:2px;min-width:0;padding:8px 8px 7px;text-align:start;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);border-top:3px solid ${toneVar};background:none;color:inherit;font:inherit;cursor:pointer}`,
         `.${S.pulseTile} strong{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.numeral}px;line-height:${BOARD.homePx.numeralLine}px;font-variant-numeric:tabular-nums}`,
@@ -372,8 +383,10 @@ window.__ModuleLoader__.load({
         `.${S.projectAvatar}:hover{background-color:${themeHoverOn(avatarFace)}}`,
         `.${S.projectAvatar}[${HOOK.iconColor}]:hover{background-color:${themeHoverOn(cssVar(BOARD.cssVar.seatSurface))}}`,
         ...paletteRules,
-        `:is(.${S.folderIcon},.${S.projectAvatar})[${HOOK.iconColor}]{border-color:transparent;background-color:${cssVar(BOARD.cssVar.seatSurface)};color:${cssVar(BOARD.cssVar.seatInk)}}`,
+        `:is(.${S.folderIcon},.${S.projectAvatar})[${HOOK.iconColor}]{${colouredSeat}}`,
+        `.${S.cockpit} .${S.projectMark}[${HOOK.iconColor}]{${colouredSeat}}`,
         `.${S.folderIcon}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.folder)}}`,
+        `.${S.projectMark}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.heading)}}`,
         `.${S.projectAvatar}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.avatar)}}`,
         `.${S.projectIcon}{display:block;flex:none}`,
         // A name's own width before the actions share its row: where both do not fit, the actions wrap under it whole.

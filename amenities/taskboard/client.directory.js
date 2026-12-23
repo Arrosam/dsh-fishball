@@ -6,24 +6,24 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, MainMark, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
       /** The screen header's corner controls, icon-only and quiet until hovered, at the top right of every screen. */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
 
       /**
-       * Every screen's frame: its heading (focused on open), `corner` and `lines`; Home's bar is the fish in the cockpit
-       * band, a child's is Back and its directory (the owner, 2026-12-05). `quote` (`{ id, onClick }`, a Project's
+       * Every screen's frame: its heading (focused on open), `corner` and `lines`; Home's bar is main's mark in the
+       * cockpit band, a Project's own board has that Project's (`mark`), a child's is Back and its directory (the owner, 2026-12-05). `quote` (`{ id, onClick }`, a Project's
        * screen) makes the directory's current level quote that Project.
        */
-      function Screen({ t, title, back, trail, quote, corner, band, focus, headingRef, lines, extra, children }) {
+      function Screen({ t, title, mark, back, trail, quote, corner, band, focus, headingRef, lines, extra, children }) {
         const own = React.useRef(null)
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
         React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
         const top = h('div', { className: S.top }, ...(back
           ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, quote, headingRef: heading })]
-          : [h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
+          : [mark ?? h(MainMark, { size: BOARD.headingIconPx, className: S.headingIcon }), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
         // A child screen enters whole; Home's zones enter on their own (client.board.js Zone).
         return h('section', { className: classes(S.screen, back && S.enter), 'aria-label': title, ...extra },
           h('header', { className: back ? S.sticky : S.cockpit, [HOOK.sticky]: true }, top, band),
@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
         const folded = trail.length + 1 > BOARD.shortPath ? trail.slice(1, -1) : []
         const jump = (level, className) => native({
           key: level.key, className, title: level.name, [HOOK.crumb]: level.key, onClick: level.onOpen, ...(level.home ? { 'aria-label': level.name } : {}),
-        }, level.home ? h(Fish, { size: BOARD.smallIcon }) : level.name)
+        }, level.home ? h(MainMark, { size: BOARD.smallIcon }) : level.name)
         // A separator's key is the level's after it, marked so it never collides with that level's own.
         const separator = (key) => h('span', { key: BOARD.pathSeparator + key, className: S.separator, 'aria-hidden': true }, BOARD.pathSeparator)
         const parts = trail.filter((level) => !folded.includes(level)).flatMap((level, index) => [

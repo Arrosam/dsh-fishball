@@ -250,6 +250,15 @@ window.__ModuleLoader__.load({
       const Fish = ({ size }) => h('svg', { width: size, height: size, viewBox: BOARD.fish.viewBox, 'aria-hidden': true, [HOOK.fish]: true },
         h('path', { d: BOARD.fish.body, fill: BOARD.fish.fill }), h('path', { d: BOARD.fish.smileEye, fill: BOARD.accent.fishball }))
 
+      /**
+       * The main session's mark, for its board's header and the way back to it: the look the owner chose, as the tile
+       * fishball-page publishes (client.style.js paints it over an unseen fish, so it follows a save by itself; the seat is
+       * empty until the look is known). The fish shows only where no page is there to publish one.
+       */
+      const MainMark = ({ size, className }) => h('span', { className: classes(S.mainMark, className), 'aria-hidden': true }, h(Fish, { size }))
+      /** A Project's own icon in the same seat, for the header of that Project's own board. */
+      const ProjectMark = ({ project }) => h('span', { className: classes(S.headingIcon, S.projectMark), 'aria-hidden': true, ...seatAttrs(project) }, h(ProjectIcon, { project, size: BOARD.headingIconPx }))
+
       const codePoints = (text) => [...text].length
       /**
        * Past the host's bound for an owner's required text, counted as the host counts it: trimmed, in code
@@ -416,7 +425,7 @@ window.__ModuleLoader__.load({
         statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, projectIconOf, ProjectIcon, projectStateOf,
         projectIconKey, projectIconLabel, seatAttrs, ProjectSeat,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
-        Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, Fish, codePoints, overChars, sendable,
+        Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, MainMark, ProjectMark, codePoints, overChars, sendable,
         SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,
       }

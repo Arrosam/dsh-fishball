@@ -201,7 +201,7 @@ window.__ModuleLoader__.load({
           default: 'folder',
           box: 24, size: 19, avatarPx: 28, pickerPx: 20,
           /** The seats a Project icon sits in (CSS px): the rounded box of a tile or folder row, the round avatar of the header. */
-          seatPx: Object.freeze({ folder: 30, avatar: 36 }),
+          seatPx: Object.freeze({ folder: 30, avatar: 36, heading: 26 }),
           /** The picker/label key of a Project whose self-drawn icon is shown (no built-in option is pressed then). */
           drawn: 'drawn',
           shapes: Object.freeze({
@@ -293,6 +293,8 @@ window.__ModuleLoader__.load({
         cssVar: Object.freeze({ pageTheme: '--fishball-theme', accent: '--fb-tb-accent', accentText: '--fb-tb-accent-text', tone: '--fb-tb-tone', fill: '--fb-tb-fill', theme: '--fb-tb-theme', seatSurface: '--fb-tb-seat-surface', seatInk: '--fb-tb-seat-ink' }),
         /** fishball-page's hooks on <html> (its PAGE.root and AVATAR.iconAttr, restated): the page is there, and it has published main's look. */
         pageHook: Object.freeze({ root: 'data-fishball-page', look: 'data-fishball-main-icon' }),
+        /** Main's appearance tile as fishball-page draws and publishes it on <html> (its AVATAR.avatarVar, restated: a data: URL per mode), and DSH's dark-palette hook that picks one. */
+        pageTile: Object.freeze({ light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark', darkMode: 'body[data-ds-dark-theme]' }),
         token: Object.freeze({
           secondary: '--dsw-alias-label-secondary', tertiary: '--dsw-alias-label-tertiary',
           warn: '--dsw-alias-state-warn-primary', success: '--dsw-alias-state-success-primary', error: '--dsw-alias-state-error-primary',
@@ -378,7 +380,7 @@ window.__ModuleLoader__.load({
           clamp: 'fb-tb-clamp', link: 'fb-tb-link',
           chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', scope: 'fb-tb-scope', tally: 'fb-tb-tally',
           sticky: 'fb-tb-sticky', homeCrumb: 'fb-tb-home-crumb', crumbs: 'fb-tb-crumbs', crumb: 'fb-tb-crumb', current: 'fb-tb-current', separator: 'fb-tb-separator',
-          more: 'fb-tb-more', ancestors: 'fb-tb-ancestors', ancestor: 'fb-tb-ancestor', headingIcon: 'fb-tb-heading-icon',
+          more: 'fb-tb-more', ancestors: 'fb-tb-ancestors', ancestor: 'fb-tb-ancestor', headingIcon: 'fb-tb-heading-icon', mainMark: 'fb-tb-main-mark', projectMark: 'fb-tb-project-mark',
           folders: 'fb-tb-folders', sectionBar: 'fb-tb-section-bar', reveal: 'fb-tb-reveal', folder: 'fb-tb-folder', folderIcon: 'fb-tb-folder-icon', grow: 'fb-tb-grow', ahead: 'fb-tb-ahead',
           dialog: 'fb-tb-dialog', dialogHead: 'fb-tb-dialog-head', dialogActions: 'fb-tb-dialog-actions', danger: 'fb-tb-danger',
           suggestion: 'fb-tb-suggestion', source: 'fb-tb-source', nextStatus: 'fb-tb-next-status', spin: 'fb-tb-spin', failedMark: 'fb-tb-failed-mark',

@@ -2,7 +2,8 @@
 // the board's hover emphasis follows the theme colour fishball-page publishes on <html> as --fishball-theme. The board
 // root's CSS binds --fb-tb-theme to var(--fishball-theme); hover rules overlay 30% of it on the button's own background
 // (no extra element), falling back to #EC0A6E when nothing is published. The Default Project's drawing colour no longer
-// decides the theme (no inline --fb-tb-theme, no data-fishball-theme), and nothing else is recoloured: the brand accent
+// decides the theme (no inline --fb-tb-theme, no data-fishball-theme), and nothing else at rest is recoloured but main's
+// mark, which is the page's published tile (MM rows, the owner, 2026-12-23): the brand accent
 // --fb-tb-accent stays #EC0A6E with no DeepSeek override. Black-box over the generated sheets, the rendered tree and
 // Chromium (computed colours); EP / BVA / DT / ST. Written from the requirements, not from client internals.
 import assert from 'node:assert/strict'
@@ -35,6 +36,12 @@ const MT = Object.freeze({
   defaultDrawing: Object.freeze({ key: 'mint', seed: '#009579' }),
   drawnIcon: Object.freeze({ viewBox: Object.freeze([0, 0, 24, 24]), shapes: Object.freeze([Object.freeze({ tag: 'circle', attrs: Object.freeze({ cx: '12', cy: '12', r: '8', fill: 'none', stroke: 'currentColor' }) })]) }),
   hoverState: 'hover',
+  /** The marks (the owner, 2026-12-23): main's in its board's header and as the way back to it, a Project's own board's. */
+  mark: Object.freeze({
+    names: Object.freeze({ root: 'data-fishball-page', look: 'data-fishball-main-icon', light: '--fishball-main-avatar-light', dark: '--fishball-main-avatar-dark' }),
+    heading: '.fb-tb-heading-icon', crumb: 'nav .fb-tb-main-mark', px: Object.freeze({ heading: 26, crumb: 14, glyph: 18, tileShare: 2 / 3 }),
+    violet: Object.freeze({ light: Object.freeze(['#eddefd', '#7136af']), dark: Object.freeze(['#412858', '#dcb3ff']) }), clear: 'rgba(0, 0, 0, 0)',
+  }),
   /** fishball-page on <html> while DSH's settings have not answered: its root hook without the look's; the neutral it hovers with. */
   wait: Object.freeze({ root: 'data-fishball-page', look: 'data-fishball-main-icon', selector: '[data-fishball-page]:not([data-fishball-main-icon])', neutral: '--dsw-alias-label-tertiary' }),
   /** Declarations a hover emphasis rule must not carry: no extra paint (pseudo content, border, outline, ring, shadow). */
@@ -93,6 +100,23 @@ const PAINT = ({ props }) => [...document.querySelectorAll('body *')].map((el) =
   return [el.tagName.toLowerCase(), ...props.map((p) => cs.getPropertyValue(p)), getComputedStyle(el, '::before').content, getComputedStyle(el, '::after').content].join('|')
 })
 const SET_ATTR = ({ name, value }) => { if (value === null) document.documentElement.removeAttribute(name); else document.documentElement.setAttribute(name, value) }
+
+/** A mark's seat as painted: its box, background and whether anything it holds is seen. */
+const MARK = ({ selector }) => {
+  const el = document.querySelector(selector)
+  if (!el) return null
+  const [cs, box, svg] = [getComputedStyle(el), el.getBoundingClientRect(), el.querySelector('svg')]
+  return { image: cs.backgroundImage, colour: cs.backgroundColor, ink: cs.color, size: cs.backgroundSize, box: [box.x, box.y, box.width, box.height], glyph: svg.getBoundingClientRect().width, fish: svg.hasAttribute('data-fishball-fish'), seen: getComputedStyle(svg).visibility === 'visible' }
+}
+/** fishball-page's side: the page's root hook, and the look's hook with its two tiles (null: not known). */
+const PUBLISH = ({ page, look, names }) => {
+  const root = document.documentElement
+  if (page) root.setAttribute(names.root, ''); else root.removeAttribute(names.root)
+  if (look) root.setAttribute(names.look, look.icon); else root.removeAttribute(names.look)
+  for (const mode of ['light', 'dark']) { if (look) root.style.setProperty(names[mode], look[mode]); else root.style.removeProperty(names[mode]) }
+}
+const tile = (icon, colour) => 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>' + icon + '</title><rect width="24" height="24" fill="' + colour + '"/></svg>') + '")'
+const lookOf = (icon, light, dark) => Object.freeze({ icon, light: tile(icon, light), dark: tile(icon, dark) })
 
 /** The overlay oracle: `theme` (hex or null → the fallback) at 30% over the resting background. */
 const overlayOf = (theme, rest) => srgbMix(parseColour(theme ?? MAIN_THEME.fallback), parseColour(rest), MAIN_THEME.share)
@@ -199,6 +223,51 @@ export function registerMainTheme() {
       })
       assert.deepEqual(errors, [], 'tile hover over the published theme')
     })
+
+    // The marks: fishball-page's published tile (the owner, 2026-12-23).
+    for (const [place, selector, side] of [['header', MT.mark.heading, MT.mark.px.heading], ['way back', MT.mark.crumb, MT.mark.px.crumb]]) {
+      tr('MM-MAIN-ST-01', theme.id + ', ' + place, '(' + theme.id + ') ST on main\'s mark (' + place + '): no page → the fish; the page waits for the look → an empty seat; the look known, saved anew, the default look → exactly the tile published for this theme; the page gone → the fish. Its box never changes and the board asks nothing', async (c) => {
+        const tab = await home(c)
+        if (place === 'way back') await tab.openProject(alpha.id)
+        const from = tab.fetches().length
+        const looks = [lookOf('rocket', '#eddefd', '#412858'), lookOf('drawing', '#d7edf3', '#1c3a44'), lookOf('fishball', '#fcd8e8', '#451a30')]
+        const steps = [['no page', false, null], ['waiting', true, null], ...looks.map((look) => [look.icon, true, look]), ['waiting again', true, null], ['page gone', false, null]]
+        const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
+          const out = []
+          for (const [, there, look] of steps) { await page.evaluate(PUBLISH, { page: there, look, names: MT.mark.names }); out.push(await page.evaluate(MARK, { selector })) }
+          return out
+        })
+        steps.forEach(([step, there, look], at) => {
+          const { image, colour, size, box, fish, seen } = reads[at]
+          assert.deepEqual([box, box[2], box[3]], [reads[0].box, side, side], step + ': the box')
+          assert.deepEqual([fish, seen, image], [true, !there, look ? look[theme.dark ? 'dark' : 'light'] : 'none'], step)
+          if (there) assert.equal(colour, MT.mark.clear, step + ': no colour of its own')
+          if (look) assert.equal(size, 'contain', step)
+        })
+        assert.equal(tab.fetches().length, from, 'requests')
+      })
+    }
+    for (const [seat, project] of AVATARS) {
+      tr('MM-PROJECT-EP-01', theme.id + ', ' + seat, '(' + theme.id + ') EP on ' + project.name + '\'s own board (' + seat + '): the header has that Project\'s icon in main\'s seat (a drawn colour its palette tile, else bare), never main\'s look or the fish, whether the page has published a look or not', async (c) => {
+        const tab = await boardTab(c, { open: null, sessionId: project.projectSessionId })
+        installPageView(tab)
+        await tab.deliver(frameOf())
+        const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
+          const out = []
+          for (const look of [null, lookOf('rocket', '#d7edf3', '#1c3a44')]) { await page.evaluate(PUBLISH, { page: true, look, names: MT.mark.names }); out.push(await page.evaluate(MARK, { selector: MT.mark.heading })) }
+          return out
+        })
+        assert.deepEqual(reads[1], reads[0], 'main\'s look changes nothing')
+        const [{ image, colour, ink, box, glyph, fish, seen }] = reads
+        const { px, violet, clear } = MT.mark
+        assert.deepEqual([image, fish, seen, box[2], box[3]], ['none', false, true, px.heading, px.heading])
+        const coloured = project === alpha
+        assert.ok(Math.abs(glyph - (coloured ? px.heading * px.tileShare : px.glyph)) < 0.1, 'glyph ' + glyph)
+        if (!coloured) return assert.equal(colour, clear)
+        const [surface, tint] = violet[theme.dark ? 'dark' : 'light']
+        assert.ok(near(parseColour(colour), parseColour(surface)) && near(parseColour(ink), parseColour(tint)), show([colour, ink]))
+      })
+    }
 
     // The page is there but has not published main's look yet: a delayed settings answer (2026-12-23).
     tr('MT-WAIT-ST-01', theme.id, '(' + theme.id + ') ST on Home and a Project page, :hover forced: while <html> has data-fishball-page without data-fishball-main-icon the tile and both avatars mix 30% of DSH\'s neutral --dsw-alias-label-tertiary into their own background, never the default magenta; once the look is published they mix its colour', async (c) => {

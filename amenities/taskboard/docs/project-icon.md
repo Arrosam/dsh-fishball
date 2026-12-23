@@ -75,6 +75,13 @@ or a Custom hex), independent of the icon. Before the owner saves one it is the 
 hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow and the fish eye. While the page still waits for the saved look
 (`data-fishball-page` on `<html>` without `data-fishball-main-icon`) the tint is DSH's `--dsw-alias-label-tertiary`, so no default colour flashes.
 
+## The board's mark
+Main's board header (26px) and the way back to it in a directory (14px) show the main session's look, icon and colour (owner, 2026-12-23), not
+`p_default`'s icon, which stays on Default's tile. fishball-page publishes the finished tile on `<html>` (`--fishball-main-avatar-light` / `-dark`);
+the board only paints it, so it follows a save, a drawing and the light or dark mode without a request or a rule of its own. While the page waits
+for the look the seat is empty at its size; the board's fish shows only where no fishball-page is there. The header of a Project's own board
+has that Project's icon in the same seat (with a colour its tile, else bare).
+
 ## Clearing (versioned)
 - Picking a built-in icon over a drawing (or `set_project_icon` with `svg: null`) clears the drawing and its colour and advances `iconRevision` by one (every drawing and every
   clear takes the next revision; a Project without a drawing keeps its revision).

@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, Summary, StatusSections, FolderRows,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      ProjectSeat, useProjectWrite, ProjectLine, useEntryRefusal,
+      ProjectSeat, ProjectMark, useProjectWrite, ProjectLine, useEntryRefusal,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconLoadingOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular } = ui
       /** All statuses' total in a computed counts object. */
@@ -561,7 +561,7 @@ window.__ModuleLoader__.load({
           back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
         }
         return framed(h(Screen, {
-          ...frame, title: project.name, ...parentPlace,
+          ...frame, title: project.name, mark: h(ProjectMark, { project }), ...parentPlace,
           band: h(React.Fragment, null,
             h(ProjectHeader, {
               key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,

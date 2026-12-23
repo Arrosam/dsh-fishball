@@ -148,7 +148,7 @@ test('HOST-PARITY-09 the sidebar\'s projection keys equal core\'s, and its cards
   ])
 })
 
-test('HOST-PARITY-10 the Task board\'s pageHook and pageTheme equal fishball-page\'s PAGE.root, AVATAR.iconAttr and AVATAR.themeVar', () => {
+test('HOST-PARITY-10 the Task board\'s pageHook, pageTheme and pageTile equal fishball-page\'s PAGE.root, AVATAR (iconAttr, themeVar, avatarVar) and DRAWN_ICON.dark', () => {
   const avatar = constantOf(read.page(), 'AVATAR')
   const board = sourceOf('amenities/taskboard/client.resources.js')
   const restated = (pattern) => pattern.exec(board)?.[1]
@@ -156,5 +156,6 @@ test('HOST-PARITY-10 the Task board\'s pageHook and pageTheme equal fishball-pag
     { label: 'root', got: restated(/\bpageHook: Object\.freeze\(\{ root: '([^']+)'/), expected: stringKeyOf(read.page(), 'PAGE', 'root') },
     { label: 'look', got: restated(/\bpageHook: Object\.freeze\(\{ [^}]*look: '([^']+)'/), expected: avatar.iconAttr },
     { label: 'theme', got: restated(/\bpageTheme: '([^']+)'/), expected: avatar.themeVar },
+    ...['light', 'dark', 'darkMode'].map((key) => ({ label: 'tile ' + key, got: restated(new RegExp('\\bpageTile: Object\\.freeze\\(\\{[^}]*\\b' + key + ": '([^']+)'")), expected: key === 'darkMode' ? stringKeyOf(read.page(), 'DRAWN_ICON', 'dark') : avatar.avatarVar[key] })),
   ])
 })

@@ -1154,7 +1154,8 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
 - **No bars** (the owner, 2026-12-05): counts are numbers only, except a Project page's summary, which keeps
   the v3 stacked status bar (the owner, 2026-12-06).
 - **Home is the cockpit** ([Home design](<../../../docs/design/taskboard-home/README.md>), approved
-  2026-12-05). There is no breadcrumb. A sticky dark band holds the title, Procedures and Settings, and
+  2026-12-05). There is no breadcrumb. A sticky dark band holds the main session's mark (its chosen look, owner 2026-12-23;
+  [the board's mark](<../../../amenities/taskboard/docs/project-icon.md>)), the title, Procedures and Settings, and
   four numerals (v4): In progress, Blocked and Awaiting review (work tasks by status) and **Watching**
   (open watching tasks, armed and fired; a number only). Pressing a numeral lists those open tasks
   across Projects. With none pressed, Home shows these zones in order:
