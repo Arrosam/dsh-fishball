@@ -25,6 +25,7 @@ const long = () => wide({}, { fields: [field('command', word(900)), field('patch
 const STATES = Object.freeze([
   ['short', () => wide()], ['long, collapsed', long], ['long, expanded', long, (d) => pressOn(d, PRESS.expand)],
   ['blocked', () => wide({}, { blocked: 'incomplete' })], ['over', () => unavailableCard(wide(), 'request-ended')],
+  ['over, its rejected call whole', () => unavailableCard(long(), 'rejection-undelivered'), (d) => pressOn(d, PRESS.expand)],
 ])
 /** Page-side: how far the page scrolls sideways (px). */
 const PAGE_OVERFLOW = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'
@@ -59,7 +60,7 @@ for (const dark of [false, true]) {
         const { past, sideways, area, options } = await d.run('(' + LAYOUT + ')(' + PX + ')')
         const page = await d.run(PAGE_OVERFLOW)
         assert.deepEqual({ past, sideways, area: Math.max(area, 0), page }, { past: [], sideways: [], area: 0, page: before }, row)
-        if (row === 'over') continue
+        if (row.startsWith('over')) { assert.deepEqual(options, [], row); continue }
         const [first, second] = options
         assert.deepEqual([options.map(({ label }) => label), first.left === second.left && first.width === second.width, first.bottom <= second.top], [[ASKED.allow, ASKED.reject], true, true], row + ': ' + show(options))
       }
