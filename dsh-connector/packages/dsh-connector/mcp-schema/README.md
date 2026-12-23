@@ -679,6 +679,10 @@ connector sends only what no tool result already said. Fishball core batches wha
   last assistant text, at most `TURN_FINISHED.finalMessageBytes` (4096) UTF-8 bytes including the
   `TURN_FINISHED.truncationMarker` when cut (`truncated: true`).
 - **`outcome: stopped`**: any other end (an error, the user's Stop, a hook, an interruption); `stop = {kind, message}` says why.
+- **A turn cut by a stop of its DSH** (2026-12-24): DSH unloads the connector before it ends the running turns, and a kill logs
+  no end at all, so this one is reported at the connector's next start, once, as `stopped` with a message that it was
+  interrupted and did not finish. The managed record's optional `turn` marks the running turn until then. A root turn that had
+  completed while its subagents still ran when DSH stopped is not reported.
 - **The manager's own stop** (`session_stop`, the cancel of `session_redirect`) reports nothing.
   Since the user's decision of 2026-11-21 it stops the whole session tree: the root's running turn,
   every running subagent (cancelled as DSH cancels a subagent with its parent) and every running
