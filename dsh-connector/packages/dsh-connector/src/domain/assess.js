@@ -37,11 +37,11 @@ const words = (...refused) => '(?:(?:(?!' + refused.join('|') + ')[^M ]+)(?: |$)
 const POSTGRES = shape('(?:postgres(?:ql)?://[^M @:]*:M@[^M @ ]+(?: |$))?', words('-\\w*[oL]', '--ou', '--lo'))
 const MYSQL = shape('(?:-[uhP] ?[^M -][^M ]* )*(?:(?:-pM|--password=M)(?: |$))?', words('--pa', '--te'))
 const LOGIN = shape('login (?:[^M -][^M ]* )?(?:(?:-u|--username)[ =][^M -][^M ]* )?(?:-p |--password[ =])M(?: [^M -][^M ]*)?')
-const NPM = shape('config set [^M -][^M ]*(?:[Tt]oken|[Pp]assword|[Aa]uth|[Kk]ey|[Ss]ecret)[ =]M')
+const NPM = shape('config set [^M =-][^M =]*(?:[Tt]oken|[Pp]assword|[Aa]uth|[Kk]ey|[Ss]ecret)[ =]M')
 const SHAPES = Object.freeze({ __proto__: null, docker: LOGIN, podman: LOGIN, npm: NPM, pnpm: NPM, curl: CURL, psql: POSTGRES, pg_dump: POSTGRES, mysql: MYSQL, mysqldump: MYSQL, mysqladmin: MYSQL, mariadb: MYSQL,
   git: shape('(?:-C [^M -][^M ]* )?(?:clone|fetch|pull|push(?: -u)?|ls-remote|remote (?:add|set-url) [^M -][^M ]*)(?: (?:--(?:depth[ =]\\d+|quiet|tags|force|prune|single-branch)|-q|(?:-b|--branch) [^M -][^M ]*))* https?://M@[^M ]+(?: [^M -][^M ]*)*'),
   sshpass: shape('-p ?M (?:ssh|scp|sftp|rsync) ', words('-\\w*[oeFS]', '--rs')),
-  aws: shape('configure set [^M -][^M ]*(?:token|password|key|key_id|secret) M(?: --(?:profile|region) [^M -][^M ]*)*'),
+  aws: shape('configure set (?:profile\\.[^M .]+\\.)?aws_(?:session_token|access_key_id|secret_access_key) M(?: --(?:profile|region) [^M -][^M ]*)*'),
   'redis-cli': shape('(?:-[hp] [^M -][^M ]* )*(?:-a M(?: |$))?', words('-a')), gh: shape('(?:api|issue|pr|release|repo|run|workflow)(?: |$)', words('-\\w*[qt]', '--jq', '--template', '--(?: |$)')) })
 const ESCALATION_TAKES = Object.freeze(['sandbox_permissions', 'justification'])
 const SHELL_TAKES = Object.freeze(['command', 'description', 'timeoutMs', 'workdir', 'run_in_background', ...ESCALATION_TAKES])
@@ -488,7 +488,8 @@ function areData(text, spans, { programs, simple }) {
   const inside = new Map()
   for (const span of spans) {
     const word = holding(all, span)
-    if (word === undefined) return false
+    // Hidden text the shell would still change may become other arguments.
+    if (word === undefined || (!word.plain && EXPANDS.test(text.slice(span.start, span.end)))) return false
     inside.set(word, [...inside.get(word) ?? [], span])
   }
   const names = new Set()
