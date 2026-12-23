@@ -343,7 +343,7 @@ window.__ModuleLoader__.load({
         `.${S.rowState}{flex:none;max-width:${BOARD.rowStateShare};overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-primary)}`,
         // The emptied board's next steps: each is one whole-row quote button in the Home row's frame; its title wraps, never cut.
         `.${S.suggestion}{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-height:36px;padding:6px 8px;text-align:start;overflow-wrap:anywhere;border-radius:var(--dsw-radius-sm);border:1px solid var(--dsw-alias-border-l2);background-color:${layer};color:inherit;font:inherit;cursor:pointer}`,
-        `.${S.suggestion}:hover{${hoverTint}}`,
+        `.${S.suggestion}:hover{background-color:${themeHoverOn(layer)}}`,
         `.${S.suggestion} .${S.quoteMark}{color:${accentTextVar}}`,
         `.${S.source}{flex:none;max-width:32%;box-sizing:border-box;padding:1px 6px;border-radius:var(--dsw-radius-xs);background:var(--dsw-alias-interactive-bg-hover);font:var(--dsw-font-xxs-strong-12)}`,
         `.${S.nextStatus}{display:flex;align-items:center;gap:8px;padding-block:4px;color:var(--dsw-alias-label-secondary)}`,

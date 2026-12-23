@@ -14,6 +14,7 @@ import { BOUND, FIXTURE, HOME, HOOK, Q, THEME, V3 } from './view/constants.mjs'
 import { board, inChromium, quoteSpy, task, themed, throwingQuoteSpy } from './view/page.mjs'
 import { P, assertTip, norm, pulseOf, show, tips, tr, zoneOf } from './view/board-readers.mjs'
 import { tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { MAIN_THEME, near, srgbMix } from './view/theme-readers.mjs'
 import { accessibleName } from './view/tbui-readers.mjs'
 
 const { phase: PHASE } = SUG
@@ -208,14 +209,14 @@ const LOOK = (arg) => {
   let backdrop = button
   while (backdrop && ['transparent', 'rgba(0, 0, 0, 0)'].includes(getComputedStyle(backdrop).backgroundColor)) backdrop = backdrop.parentElement
   return {
-    image: s.backgroundImage, ring: pick(['outline-style', 'outline-width', 'box-shadow']),
-    still: pick(['border-top-style', 'border-top-width', 'border-top-color', 'border-bottom-width', 'border-left-width', 'outline-style', 'box-shadow', 'background-color', 'border-top-left-radius', 'width', 'height']),
+    image: s.backgroundImage, face: s.backgroundColor, ring: pick(['outline-style', 'outline-width', 'box-shadow']),
+    still: pick(['border-top-style', 'border-top-width', 'border-top-color', 'border-bottom-width', 'border-left-width', 'outline-style', 'box-shadow', 'border-top-left-radius', 'width', 'height']),
     pseudo: ['::before', '::after'].map((p) => getComputedStyle(button, p).content), count: button.querySelectorAll('*').length,
     color: getComputedStyle(title).color, background: backdrop ? getComputedStyle(backdrop).backgroundColor : null,
   }
 }
 for (const theme of Object.values(THEME)) {
-  tr('TBNS-V-EP-03', 'hover and focus, ' + theme.id, 'rendered: hover only layers the main theme colour at 30% as background-image (no border, outline, shadow, pseudo-element, size or background-color change); keyboard focus draws a ring; the title reads at 4.5:1 in this theme', async (c) => {
+  tr('TBNS-V-EP-03', 'hover and focus, ' + theme.id, 'rendered: hover only mixes the main theme colour at 30% into the button\'s own background colour (no image layer, border, outline, shadow, pseudo-element or size change); keyboard focus draws a ring; the title reads at 4.5:1 in this theme', async (c) => {
     const tab = await home(c)
     const arg = { button: FIRST, title: ITEM.task.title }
     const [rest, hover, focus] = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
@@ -224,10 +225,9 @@ for (const theme of Object.values(THEME)) {
       return looks
     })
     assert.equal(rest.image, 'none')
-    const tints = [...hover.image.matchAll(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+) \/ ([\d.]+)\)/g)].map((m) => m.slice(1).map(Number))
-    const seed = parseColour('#EC0A6E')
-    assert.equal(tints.length, 2, 'two equal stops: ' + hover.image)
-    for (const tint of tints) [seed.r, seed.g, seed.b, 0.3].forEach((want, i) => assert.ok(Math.abs(tint[i] - want) < 0.01, hover.image))
+    assert.equal(hover.image, 'none')
+    // No page publishes a theme here, so the tint is the board's magenta fallback.
+    assert.ok(near(parseColour(hover.face), srgbMix(parseColour(MAIN_THEME.fallback), parseColour(rest.face), MAIN_THEME.share)), show([rest.face, hover.face]))
     assert.deepEqual([hover.still, hover.pseudo, hover.count], [rest.still, rest.pseudo, rest.count])
     const ringed = (focus.ring['outline-style'] !== 'none' && parseFloat(focus.ring['outline-width']) > 0) || focus.ring['box-shadow'] !== 'none'
     assert.ok(ringed && show(focus.ring) !== show(rest.ring), 'a focus ring: ' + show([rest.ring, focus.ring]))
