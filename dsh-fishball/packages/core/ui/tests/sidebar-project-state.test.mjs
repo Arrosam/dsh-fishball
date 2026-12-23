@@ -4,13 +4,19 @@
  * 2026-12-21; design note docs/design/sidebar-project-tree-v2). Black-box rows over ./support/tree-page.mjs (the
  * real fishball-page client in LITE's Chromium on DSH's real sidebar frame); fishball-page/client.js is not read.
  * Session state is DSH's ctx.uiSession.sessionStatus (scripted), with the sessions list's byId[id].running as the
- * fallback while running is undefined; the waiting words are DSH's own (dsh-client-ui-workspace's bundle).
+ * fallback while running is undefined.
+ *
+ * Changed for the status lights (owner requirements, 2026-12-23; their own rows are sidebar-status-lights.test.mjs):
+ * the red light is the session's own failed reply, no longer completionFailed; the compact waiting word is gone (the
+ * time stays); the spinner's ink is the approved design's reply ink; a rail badge is the icon's own light, else the
+ * highest below it. A folded row's trailing summary is unchanged, but for this: a running session that waits on DSH's
+ * own request is waiting, not replying (the owner, 2026-12-23), so it lights yellow and spins nowhere.
  *
  * Techniques:
  * - decision tables: a session's {running, pendingInteraction kind, completionUnread, completionFailed, list
- *   fallback} -> its signal; hidden descendants -> the folded row's spinner / count / colour; a branch's states ->
- *   the rail badge (warning > error > done > ongoing); the saved main-session appearance x
- *   p_default.iconColor -> the theme colour;
+ *   fallback} -> its signal; hidden descendants -> the folded row's spinner / count / colour; own and descendant
+ *   states -> the rail badge (own first); the saved main-session appearance x p_default.iconColor -> the
+ *   theme colour;
  * - EP: waiting kinds x en / zh; the lane x at every level; the running spinner's stroke and tone; the hover rule
  *   and the hovered colour (normal and current rows, two themes); visible text pieces;
  * - BVA: the viewport at 769 / 768 (DSH's rail) and 767 / 481 / 480 / 390 px (drawer; bottom bar from 480) closed
@@ -22,15 +28,15 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { stopFrameEnvironment } from './package/narrow-frame.mjs'
 import { COLORS } from './main-appearance/constants.mjs'
 import { SEED } from './project-icon/constants.mjs'
-import { STATUS, TREE, ago, defaultProject, forest, node, pid, sameColour, sid, treePage, waitingWord } from './support/tree-page.mjs'
+import { STATUS, TREE, ago, defaultProject, forest, node, pid, sameColour, sid, treePage } from './support/tree-page.mjs'
 
 after(stopFrameEnvironment)
 
 const S = TREE.signal
 const show = (v) => JSON.stringify(v)
 const OLD = 72
-/** DSH's label tokens from the most to the least prominent (one step dimmer = the next one). */
-const LABEL_TOKENS = Object.freeze(['--dsw-alias-label-primary', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary', '--dsw-alias-label-caption'])
+/** The approved design's ink of the replying ring (docs/design/sidebar-status-lights/PLAN.md, Presentation). */
+const REPLY_INK = Object.freeze({ light: '#465264', dark: '#D1D7E0' })
 const BOLD = 600
 const PX = Object.freeze({ epsilon: 0.5 })
 /** The hover rule's background as the requirement writes it (whitespace removed for comparison). */
@@ -59,12 +65,13 @@ const OWN_ROWS = Object.freeze([
   ['question', STATUS.waiting(TREE.pending.question), false, S.warning, false],
   ['otherkind', STATUS.waiting('permission'), false, null, false],
   ['unread', STATUS.unread, false, S.done, true],
-  ['failed', STATUS.failed, false, S.error, true],
+  ['failed', STATUS.failed, false, S.done, true],
   ['failedread', { failed: true }, false, null, false],
   ['all', { running: true, pending: TREE.pending.question, unread: true, failed: true }, false, S.warning, true],
+  ['waitunread', { pending: TREE.pending.question, unread: true }, false, S.warning, true],
   ['rununread', { running: true, unread: true }, false, S.ongoing, true],
 ])
-caseTest('STATE-DOT-DT-01', 'own signal', 'a row\u2019s own state: waiting (approval / plan-review / question) -> warning over running -> ongoing over unread -> done (error when completionFailed); idle, other pending kinds, a read failure -> nothing; running undefined falls back to the sessions list, an explicit false does not; the lane holds DSH StateDot with the same state; unread rows carry data-fishball-session-unread and a bold name; main has the same hooks', async (c) => {
+caseTest('STATE-DOT-DT-01', 'own signal', 'a row\u2019s own state: running -> ongoing over waiting (approval / plan-review / question) -> warning over unread -> done (changed for the status lights, 2026-12-23: completionFailed alone is an ordinary unread), a running session that waits on such a request -> warning, as it is not replying (the owner, 2026-12-23); idle, other pending kinds, a read failure -> nothing; running undefined falls back to the sessions list, an explicit false does not; the lane holds DSH StateDot with the same state; unread rows carry data-fishball-session-unread and a bold name; main has the same hooks', async (c) => {
   const ps = forest(OWN_ROWS.map(([k]) => node(k)))
   const status = { [TREE.main]: STATUS.unread }
   const running = {}
@@ -81,10 +88,10 @@ caseTest('STATE-DOT-DT-01', 'own signal', 'a row\u2019s own state: waiting (appr
   assert.equal(main.unread, true, 'main unread hook')
 })
 
-caseTest('STATE-DOT-ST-01', 'live', 'a row\u2019s signal follows the status table live: idle -> running (ongoing) -> waiting (warning) -> unread (done) -> read (nothing)', async (c) => {
+caseTest('STATE-DOT-ST-01', 'live', 'a row\u2019s signal follows the status table live: idle -> running (ongoing) -> running and waiting on DSH\u2019s own request (warning; the owner, 2026-12-23) -> waiting (warning) -> unread (done) -> read (nothing)', async (c) => {
   const p = await page(c, forest([node('a')]), { activity: { [sid('a')]: ago(OLD) } })
   if (!p) return
-  for (const [st, signal] of [[STATUS.idle, null], [STATUS.running, S.ongoing], [{ running: true, pending: TREE.pending.approval }, S.warning], [STATUS.unread, S.done], [null, null]]) {
+  for (const [st, signal] of [[STATUS.idle, null], [STATUS.running, S.ongoing], [{ running: true, pending: TREE.pending.approval }, S.warning], [STATUS.waiting(), S.warning], [STATUS.unread, S.done], [null, null]]) {
     await p.status({ [sid('a')]: st })
     const r = await p.row(pid('a'))
     assert.equal(r.signal, signal, show(st))
@@ -93,7 +100,7 @@ caseTest('STATE-DOT-ST-01', 'live', 'a row\u2019s signal follows the status tabl
 })
 
 for (const lang of ['en', 'zh']) {
-  caseTest('STATE-WAIT-EP-01', lang, '(' + lang + ') while a row\u2019s own session waits, DSH\u2019s compact word replaces its time: approval ' + show(waitingWord('approval', lang)) + ', plan-review ' + show(waitingWord('plan-review', lang)) + ', question ' + show(waitingWord('question', lang)) + '; another pending kind keeps the time', async (c) => {
+  caseTest('STATE-WAIT-EP-01', lang, '(' + lang + ') while a row\u2019s own session waits (approval, plan-review, question) its time stays in place and no compact waiting word is drawn (changed for the status lights, 2026-12-23: the word replaced the time); another pending kind keeps the time too', async (c) => {
     const kinds = Object.values(TREE.pending)
     const ps = forest([...kinds.map((k) => node('w' + k)), node('other')])
     const status = Object.fromEntries(kinds.map((k) => [sid('w' + k), STATUS.waiting(k)]))
@@ -102,13 +109,14 @@ for (const lang of ['en', 'zh']) {
     const p = await page(c, ps, { status, activity, lang })
     if (!p) return
     const rows = await visible(p)
+    const time = rows[pid('other')].time
+    assert.ok(time?.text, 'another kind keeps its time')
+    assert.equal(rows[pid('other')].waiting, null, 'another kind is not waiting')
     for (const k of kinds) {
       const r = rows[pid('w' + k)]
-      assert.deepEqual(r.waiting, { kind: k, text: waitingWord(k, lang) }, k)
-      assert.equal(r.time, null, k + ' still shows its time')
+      assert.equal(r.waiting, null, k + ' shows a compact waiting word')
+      assert.deepEqual(r.time, time, k + ' keeps its time')
     }
-    assert.equal(rows[pid('other')].waiting, null, 'another kind is not waiting')
-    assert.ok(rows[pid('other')].time?.text, 'another kind keeps its time')
   })
 }
 
@@ -123,16 +131,16 @@ caseTest('STATE-LANE-EP-01', 'one column', 'the state lane sits at one x for mai
   for (const [k, x] of xs) assert.ok(typeof x === 'number' && Math.abs(x - g[TREE.kind.main].lane.x) <= PX.epsilon, 'lane x of ' + k + ': ' + show(xs))
 })
 
-caseTest('STATE-SPIN-EP-01', 'spinner', 'the running StateDot in the lane is drawn with a 2px stroke (DSH StateDot --dsh-state-dot-stroke) in the label token one step dimmer than the row label colour', async (c) => {
+caseTest('STATE-SPIN-EP-01', 'spinner', 'the running StateDot in the lane is drawn with a 2px stroke (DSH StateDot --dsh-state-dot-stroke) in the approved design\u2019s reply ink, light and dark (changed for the status lights, 2026-12-23: PLAN.md Presentation; it was the label token one step dimmer than the row label)', async (c) => {
   const p = await page(c, forest([node('a')]), { status: { [sid('a')]: STATUS.running }, activity: { [sid('a')]: ago(OLD) } })
   if (!p) return
-  const dot = await p.call('laneDot', pid('a'))
-  assert.ok(dot, 'a lane StateDot')
-  assert.equal(dot.stroke, '2px', 'stroke')
-  const tokens = await p.call('labelTokens', LABEL_TOKENS)
-  const at = tokens.findIndex((t) => sameColour(t, dot.nameColor))
-  assert.ok(at >= 0 && at < tokens.length - 1, 'the row label is a DSH label token: ' + show({ name: dot.nameColor, tokens }))
-  assert.ok(sameColour(dot.color, tokens[at + 1]), 'spinner colour ' + dot.color + ', expected ' + LABEL_TOKENS[at + 1] + ' ' + tokens[at + 1])
+  for (const [theme, ink] of Object.entries(REPLY_INK)) {
+    await p.call('darkTheme', theme === 'dark')
+    const dot = await p.call('laneDot', pid('a'))
+    assert.ok(dot, theme + ': a lane StateDot')
+    assert.equal(dot.stroke, '2px', theme + ' stroke')
+    assert.ok(sameColour(dot.color, await p.call('colour', ink)), theme + ' spinner colour ' + dot.color + ', expected ' + ink)
+  }
 })
 
 // ------------------------------------------------------------------------------------------------ 3. folded rows
@@ -140,7 +148,7 @@ caseTest('STATE-SPIN-EP-01', 'spinner', 'the running StateDot in the lane is dra
 const HELD_ROWS = Object.freeze([
   Object.freeze({ key: 'hrun', tree: ['k1'], status: { k1: STATUS.running }, held: { running: true, count: null, state: null } }),
   Object.freeze({ key: 'hwait', tree: ['k1'], status: { k1: STATUS.waiting() }, held: { running: false, count: '1', state: S.warning } }),
-  Object.freeze({ key: 'hrunwait', tree: ['k1'], status: { k1: { running: true, pending: TREE.pending.question } }, held: { running: true, count: '1', state: S.warning } }),
+  Object.freeze({ key: 'hrunwait', tree: ['k1'], status: { k1: { running: true, pending: TREE.pending.question } }, held: { running: false, count: '1', state: S.warning } }),
   Object.freeze({ key: 'hdone', tree: ['k1', 'k2'], status: { k1: STATUS.unread, k2: STATUS.unread }, held: { running: false, count: '2', state: S.done } }),
   Object.freeze({ key: 'herr', tree: ['k1', 'k2'], status: { k1: STATUS.failed, k2: STATUS.unread }, held: { running: false, count: '2', state: S.error } }),
   Object.freeze({ key: 'hmix', tree: ['k1', 'k2', 'k3', 'k1g'], status: { k1: STATUS.running, k2: STATUS.waiting(TREE.pending.planReview), k3: STATUS.failed, k1g: STATUS.unread }, held: { running: true, count: '3', state: S.warning } }),
@@ -149,7 +157,7 @@ const HELD_ROWS = Object.freeze([
 ])
 /** The parent's children: k1 (with k1g below when listed), k2, k3. */
 const heldNode = (row) => node(row.key, {}, row.tree.filter((k) => !k.endsWith('g')).map((k) => node(row.key + k, {}, row.tree.includes(k + 'g') ? [node(row.key + k + 'g')] : [])))
-caseTest('HELD-DT-01', 'folded summary', 'a folded row shows, before its time, a spinner while a hidden descendant runs and a count of hidden waiting or unread sessions coloured by the most urgent (warning > error > done); nothing when no hidden session runs or asks; an expanded row shows none', async (c) => {
+caseTest('HELD-DT-01', 'folded summary', 'a folded row shows, before its time, a spinner while a hidden descendant runs (one that waits on DSH\u2019s own request does not, the owner, 2026-12-23) and a count of hidden waiting or unread sessions coloured by the most urgent (warning > error > done); nothing when no hidden session runs or asks; an expanded row shows none', async (c) => {
   const ps = forest(HELD_ROWS.map(heldNode))
   const status = {}
   const activity = {}
@@ -172,18 +180,18 @@ caseTest('HELD-DT-01', 'folded summary', 'a folded row shows, before its time, a
 })
 
 // ------------------------------------------------------------------------------------------------ 3. rail
-/** First-level branches: own status, descendants and their statuses, the expected corner badge. */
+/** First-level branches: own status, descendants and their statuses, the expected corner badge (the own light, else the highest below). */
 const RAIL_ROWS = Object.freeze([
   Object.freeze({ key: 'r1', own: STATUS.waiting(), kids: { k: STATUS.running }, badge: S.warning }),
-  Object.freeze({ key: 'r2', kids: { k: STATUS.failed, kg: STATUS.unread }, badge: S.error }),
+  Object.freeze({ key: 'r2', kids: { k: STATUS.failed, kg: STATUS.unread }, badge: S.done }),
   Object.freeze({ key: 'r3', kids: { kg: STATUS.unread }, badge: S.done }),
   Object.freeze({ key: 'r4', kids: { k: STATUS.running }, badge: S.ongoing }),
   Object.freeze({ key: 'r5', kids: {}, badge: null }),
-  Object.freeze({ key: 'r6', own: STATUS.running, kids: { kgg: STATUS.waiting(TREE.pending.question) }, badge: S.warning }),
+  Object.freeze({ key: 'r6', own: STATUS.running, kids: { kgg: STATUS.waiting(TREE.pending.question) }, badge: S.ongoing }),
   Object.freeze({ key: 'r7', own: STATUS.unread, kids: { k: STATUS.running }, badge: S.done }),
-  Object.freeze({ key: 'r8', own: STATUS.failed, kids: {}, badge: S.error, underDefault: true }),
+  Object.freeze({ key: 'r8', own: STATUS.failed, kids: {}, badge: S.done, underDefault: true }),
 ])
-caseTest('RAIL-DT-01', 'badges', 'collapsed sidebar (rail): buttons for main and first-level Projects only (p_default children included, no deeper rows); each icon carries in its seat a corner badge of the most urgent state of its whole branch (warning > error > done > ongoing), none when idle; main\u2019s from its own state', async (c) => {
+caseTest('RAIL-DT-01', 'badges', 'collapsed sidebar (rail): buttons for main and first-level Projects only (p_default children included, no deeper rows); each icon carries in its seat a corner badge of its own session\u2019s light, else the highest of its descendants\u2019 (running > failed > waiting > unread; changed for the status lights R15, 2026-12-23: it was the most urgent state of the whole branch, own and below alike), none when the branch is idle; main\u2019s from its own state', async (c) => {
   const ps = [defaultProject(), ...forest(RAIL_ROWS.map((r) => node(r.key, r.underDefault ? { parent_project_id: TREE.defaultProject } : {}, [node(r.key + 'k', {}, [node(r.key + 'kg', {}, [node(r.key + 'kgg')])])])))]
   const status = { [TREE.main]: STATUS.waiting() }
   for (const r of RAIL_ROWS) {
@@ -289,12 +297,12 @@ for (const width of [768, 769]) {
 }
 
 // ------------------------------------------------------------------------------------------------ 9. no small print
-caseTest('PRINT-EP-01', 'visible text', 'every visible text piece of the list is a title or datum: the list title, main\u2019s label, a name, a time, a waiting word, a held count or a starting / start-failed word (screen-reader-only text excluded)', async (c) => {
+caseTest('PRINT-EP-01', 'visible text', 'every visible text piece of the list is a title or datum: the list title, main\u2019s label, a name, a time, a held count or a starting / start-failed word (screen-reader-only text excluded; a waiting word is no longer one, status lights 2026-12-23)', async (c) => {
   const ps = forest([node('a', {}, [node('a1'), node('a2')]), node('g', { projectSessionId: null }, [node('g1')]), node('s', { projectSessionStatus: TREE.projectStatus.starting }), node('f', { projectSessionStatus: TREE.projectStatus.failed }), node('w')])
   const p = await page(c, ps, { activity: { [sid('a1')]: ago(1), [sid('a2')]: ago(30), [sid('g1')]: ago(2), [sid('w')]: ago(3) }, status: { [sid('w')]: STATUS.waiting(), [sid('a2')]: STATUS.unread, [sid('a1')]: STATUS.running } })
   if (!p) return
   await p.click(pid('a'), 'twistie')
   const allowed = new Set(Object.values(TREE.copy.en))
-  const extra = (await p.call('texts')).filter((t) => !(t.inName || t.inTime || t.inWaiting || t.inHeld || allowed.has(t.text)))
+  const extra = (await p.call('texts')).filter((t) => !(t.inName || t.inTime || t.inHeld || allowed.has(t.text)))
   assert.deepEqual(extra.map((t) => t.text), [], 'explanatory text shown')
 })

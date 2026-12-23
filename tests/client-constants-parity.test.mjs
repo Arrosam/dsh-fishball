@@ -18,6 +18,7 @@ const read = {
   appearance: () => sourceOf(PKG + 'core/ui/src/main-appearance.js'),
   seam: () => sourceOf(PKG + 'shared/ui-seam.js'),
   asks: () => sourceOf(PKG + 'core/src/asks/constants.js'),
+  activity: () => sourceOf(PKG + 'core/src/session/activity.js'),
   contracts: () => sourceOf(PKG + 'core/contracts/constants.js'),
   notice: () => sourceOf(PKG + 'core/src/manager/notice-source.js'),
   taskboard: () => sourceOf('amenities/taskboard/src/constants/host.js'),
@@ -134,5 +135,15 @@ test('HOST-PARITY-08 the connector\'s UI_APPEARANCE takes exactly the main-sessi
     { label: 'icons', got: accepted.icons, expected: appearanceMember('icons') },
     { label: 'drawing', got: accepted.drawing, expected: stringKeyOf(read.appearance(), 'MAIN_APPEARANCE', 'drawing') },
     { label: 'colors', got: accepted.colors, expected: Object.keys(appearanceMember('colors')) },
+  ])
+})
+
+test('HOST-PARITY-09 the sidebar\'s projection keys equal core\'s, and its cards topic equals ui-seam\'s', () => {
+  const sidebar = constantOf(read.page(), 'SIDEBAR')
+  const activity = read.activity()
+  assertRows([
+    { label: 'SIDEBAR.activityKey', got: sidebar.activityKey, expected: stringKeyOf(activity, 'SESSION_ACTIVITY', 'key') },
+    { label: 'SIDEBAR.failedKey', got: sidebar.failedKey, expected: stringKeyOf(activity, 'REPLY_FAILED', 'key') },
+    { label: 'SIDEBAR.asks.topic', got: sidebar.asks.topic, expected: constantOf(read.seam(), 'SEAM_PAGE_STREAM').topic.asks },
   ])
 })

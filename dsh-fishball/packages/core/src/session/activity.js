@@ -11,9 +11,13 @@
  * board and Project messages), as DSH logs them all as `user/message`. Only an `append` counts: a
  * compaction `replace` rewrites history and is no new message. Clicks, renames, task updates and
  * running-state changes log no message, so they never move it.
+ *
+ * A second projection, REPLY_FAILED, says whether a Session's latest decided reply failed, for the red
+ * light of the same rows (docs/design/sidebar-status-lights). DSH's own `completionFailed` cannot: it ends
+ * when the reply is read and is lost when the Host restarts.
  */
 
-/** The projection's wire vocabulary; fishball-page restates `key` (a classic module imports nothing). */
+/** The last-message projection's wire vocabulary; fishball-page restates `key` (a classic module imports nothing). */
 export const SESSION_ACTIVITY = Object.freeze({
   name: 'fishball-core-session-activity',
   inject: Object.freeze(['sessionProjections']),
@@ -26,18 +30,32 @@ export const SESSION_ACTIVITY = Object.freeze({
   invalid: 'fishball session activity: a last message time is null or a finite number',
 })
 
-const valid = (value) => value === null || Number.isFinite(value)
+/** The reply-outcome projection's wire vocabulary; fishball-page restates `key` as well. */
+export const REPLY_FAILED = Object.freeze({
+  key: 'fishballReplyFailed',
+  stateVersion: 1,
+  turnEnd: 'turn/end',
+  /**
+   * The turn end reasons (dsh-session `TurnEndReasonMap`) that decide the outcome. Every other one (a stop,
+   * a crash, a blocked or cut-off turn) proves neither a failure nor a recovery, so it keeps the last.
+   */
+  outcomes: Object.freeze({ error: true, completed: false }),
+  invalid: 'fishball session activity: a reply outcome is a boolean',
+})
+
 /**
- * The state and view schema: DSH reads only `parse` of either (dsh-session-data's checkpoint seed,
+ * A state and view schema: DSH reads only `parse` of either (dsh-session-data's checkpoint seed,
  * dsh-session-projection's view publication), and core carries no zod of its own (package.json
  * `//bundleDependencies`), so this object implements just that method.
  */
-const timeSchema = Object.freeze({
+const schemaOf = (valid, invalid) => Object.freeze({
   parse(value) {
-    if (!valid(value)) throw new TypeError(SESSION_ACTIVITY.invalid)
+    if (!valid(value)) throw new TypeError(invalid)
     return value
   },
 })
+const timeSchema = schemaOf((value) => value === null || Number.isFinite(value), SESSION_ACTIVITY.invalid)
+const failedSchema = schemaOf((value) => typeof value === 'boolean', REPLY_FAILED.invalid)
 
 /** The projection definition: null until the first message, then that message's epoch milliseconds. */
 export function lastMessageProjection() {
@@ -55,10 +73,25 @@ export function lastMessageProjection() {
   })
 }
 
+/** The projection definition: whether the last turn that failed or completed failed; false before either. */
+export function replyFailedProjection() {
+  return Object.freeze({
+    key: REPLY_FAILED.key,
+    stateSchema: failedSchema,
+    stateVersion: REPLY_FAILED.stateVersion,
+    init: () => false,
+    apply(state, event) {
+      const kind = event?.type === REPLY_FAILED.turnEnd ? event.data?.reason?.kind : undefined
+      return typeof kind === 'string' && Object.hasOwn(REPLY_FAILED.outcomes, kind) ? REPLY_FAILED.outcomes[kind] : state
+    },
+    wire: Object.freeze({ viewSchema: failedSchema, view: (state) => state }),
+  })
+}
+
 export const name = SESSION_ACTIVITY.name
 export const inject = SESSION_ACTIVITY.inject
 
-/** Registers the projection on this row's fiber; disposing the row releases it. */
+/** Registers both projections on this row's fiber; disposing the row releases them. */
 export async function apply(ctx) {
-  await ctx.sessionProjections.register(lastMessageProjection())
+  await Promise.all([lastMessageProjection(), replyFailedProjection()].map((definition) => ctx.sessionProjections.register(definition)))
 }

@@ -9,7 +9,8 @@
  *   parent/sibling, unrelated sees only itself, task/unknown see none, main sees all incl Default; rounds are
  *   scoped by the issuer's live Project; Default p_default has no Project session.
  * - Audit gap: a task-issued card and its round carry the task's live current projectId read from the real board
- *   port, moves update live scope/viewers without changing the stored issue snapshot or version, and main sees all.
+ *   port, moves update live scope/viewers without changing the stored issue snapshot or version, and main sees all;
+ *   windows already open receive the move itself (the sidebar's session lights, 2026-12-23).
  * - Audit gap: task-card Q&A silent copies are pinned at send to the owning Project session's log (non-Default)
  *   and to main's log for Default; answering from main/a parent Project does not redirect the copy to the viewer;
  *   a later move does not reroute an earlier round; one answer settles the card everywhere and duplicates/stale
@@ -18,7 +19,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PS1, copyRecordsOf, entryCardIds, frameCardOf, roundOf, uiModel, withPs1World } from './ps1-world.mjs'
-import { waitFor } from './p4-world.mjs'
+import { openAsks, waitFor } from './p4-world.mjs'
 
 const P = PS1.defaultProject
 const sorted = (list) => [...list].sort()
@@ -202,6 +203,36 @@ test('PS1-W10-TASK-SCOPE-MOVE-01 task-issued card and round follow the task live
     assert.deepEqual([sees(frame, w.mainId), sees(frame, root.sessionId), sees(frame, child.sessionId), sees(frame, grand.sessionId), sees(frame, other.sessionId)], [true, true, true, false, false], 'other -> child viewer truth table')
     assert.equal(roundIdsFor(frame, child.sessionId).includes(task.taskSessionId), true, 'child viewer regains the task round')
     assert.equal(roundIdsFor(frame, other.sessionId).includes(task.taskSessionId), false, 'old destination no longer sees the task round')
+  })
+})
+
+test('PS1-W10-LIVE-MOVE-01 two windows left open each receive one asks frame with the task card\'s new projectId when taskboard_update moves the task and nothing else changes; an unrelated note sends none', { timeout: 180000 }, async (t) => {
+  await withPs1World(t, { taskSessions: true }, async (w) => {
+    const from = await w.createProject('fbtest From')
+    const to = await w.createProject('fbtest To')
+    const task = await w.addTask(from.id, 'fbtest live move task')
+    const cardId = await w.taskCard(task, 'FBTEST-LIVE where am I?')
+    const windows = [await openAsks(t, w.raw), await openAsks(t, w.raw)]
+    await w.quiet()
+    for (const { frames } of windows) assert.equal(frameCardOf(frames.at(-1), cardId, 'task card').projectId, from.id, 'precondition: every window shows the task in From')
+    const before = windows.map(({ frames }) => ({ count: frames.length, last: frames.at(-1) }))
+
+    await w.updateTask(from.id, task.taskId, { project_id: to.id })
+    for (const [i, { frames }] of windows.entries()) {
+      await waitFor(() => frames.length > before[i].count, { label: 'window ' + (i + 1) + ' receives a frame for the move' })
+      // Only where the task is now differs: the card's Project and its round's.
+      const moved = (list) => list.map((item) => (item.taskId === task.taskId || item.sessionId === task.taskSessionId ? { ...item, projectId: to.id } : item))
+      const { cards, decks, ...rest } = frames.at(-1)
+      const { cards: cards0, decks: decks0, ...rest0 } = before[i].last
+      assert.equal(frameCardOf(frames.at(-1), cardId, 'moved card').projectId, to.id, 'window ' + (i + 1) + ': the new Project')
+      assert.deepEqual({ cards, decks, rest }, { cards: moved(cards0), decks: moved(decks0), rest: rest0 }, 'window ' + (i + 1) + ': nothing else changed')
+    }
+    await w.quiet()
+    const settled = windows.map(({ frames }) => frames.length)
+    assert.deepEqual(settled, before.map(({ count }) => count + 1), 'one frame each')
+    await w.updateTask(to.id, task.taskId, { note: 'fbtest unrelated note' })
+    await w.quiet()
+    assert.deepEqual(windows.map(({ frames }) => frames.length), settled, 'a note sends no frame')
   })
 })
 

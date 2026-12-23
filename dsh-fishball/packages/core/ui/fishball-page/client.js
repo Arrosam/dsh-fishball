@@ -45,7 +45,8 @@ window.__ModuleLoader__.load({
        */
       icon: Object.freeze({ wide: 16, rail: 18 }),
       // The rail's tooltips open to its right, as DSH's own rail rows do; in the bottom bar, above it.
-      tooltip: Object.freeze({ rail: Object.freeze({ side: 'right', portal: true }), bar: Object.freeze({ side: 'top', portal: true }) }),
+      // A wide session row already shows its name, so its tooltip waits (`row`) and does not flash along a moving pointer or arrow key.
+      tooltip: Object.freeze({ rail: Object.freeze({ side: 'right', portal: true }), bar: Object.freeze({ side: 'top', portal: true }), row: Object.freeze({ delayMs: 500, focusDelayMs: 500 }) }),
       navKind: 'data-fishball-nav', statusKind: 'data-fishball-nav-status',
       /**
        * Narrow windows (PLAN-MULTI §6.4, the user: the bottom row "实际上就是侧边栏，只是被重度修改了
@@ -219,6 +220,12 @@ window.__ModuleLoader__.load({
        * here, so the list never needs the board open.
        */
       pageStream: 'fishballPageStream', topic: 'fishball-taskboard', projects: 'projects',
+      /**
+       * Fishball's cards: core's topic on the same stream (fishball-shared SEAM_PAGE_STREAM.topic.asks) with every
+       * issuer's open cards, each listing only its still pending questions (core src/asks/questions.js `list`,
+       * CARD_STATE.open, QUESTION_CARD.kind), restated.
+       */
+      asks: Object.freeze({ topic: 'asks', open: 'open', question: 'question' }),
       /** Taskboard's Project session states (src/constants/projects.js PROJECT.session.status). */
       status: Object.freeze({ active: 'active', starting: 'starting', startFailed: 'start-failed' }),
       /**
@@ -229,14 +236,23 @@ window.__ModuleLoader__.load({
        * failing would otherwise loop with the list change it publishes; DSH reads again on reconnect.
        */
       activityKey: 'fishballLastMessageAt',
+      /** Core's reply-outcome projection beside it (REPLY_FAILED.key): true while the latest decided reply failed. */
+      failedKey: 'fishballReplyFailed',
       loaded: Object.freeze(['ready', 'error', 'migration-required']),
       /** The states of a projection no read has asked for yet (none, or seeded by DSH's live frames only). */
       unread: Object.freeze([undefined, 'idle']),
       /** Row kinds and states (`data-fishball-session-kind`, `data-fishball-session-state`). */
       kind: Object.freeze({ main: 'main', project: 'project' }),
       unavailable: 'unavailable',
-      /** A rail row's accessible name: its title, then its state word. */
+      /** A row's accessible name and tooltip (labelOf): its full path, then its state word and lights. */
       nameJoin: ' · ',
+      /** The separator of a Project's path (taskboard PROJECT.separator), never part of a name. */
+      pathJoin: '/',
+      /**
+       * Unicode's first-strong isolate around each Project name in that text, so a name with its own direction
+       * marks (U+202E) turns nothing outside it; isolates inside a name could end ours early, so they are dropped.
+       */
+      isolate: Object.freeze({ open: '\u2068', close: '\u2069', inner: /[\u2066-\u2069]/g }),
       /** Calendar days back that still show a weekday; older times show a date (the design's 周四). */
       weekdayDays: 6,
       /** The Intl date formats of a row's time (activityLabel). */
@@ -253,7 +269,7 @@ window.__ModuleLoader__.load({
         // The tree (TREE).
         treeRow: 'fishball-tree-row', lines: 'fishball-tree-lines', line: 'fishball-tree-line', hook: 'fishball-tree-hook',
         lane: 'fishball-tree-lane', twistie: 'fishball-tree-twistie', seat: 'fishball-tree-seat', face: 'fishball-tree-face',
-        activity: 'fishball-tree-activity', wait: 'fishball-tree-wait', held: 'fishball-tree-held', heldRun: 'fishball-tree-held-run',
+        activity: 'fishball-tree-activity', light: 'fishball-tree-light', held: 'fishball-tree-held', heldLights: 'fishball-tree-held-lights', heldLight: 'fishball-tree-held-light', heldRun: 'fishball-tree-held-run',
         heldCount: 'fishball-tree-held-count', badge: 'fishball-tree-badge',
       }),
       hook: Object.freeze({
@@ -262,7 +278,7 @@ window.__ModuleLoader__.load({
         // The tree (TREE).
         step: 'data-fishball-tree-step', level: 'data-fishball-session-level', signal: 'data-fishball-session-signal',
         lane: 'data-fishball-session-lane', unread: 'data-fishball-session-unread', twistie: 'data-fishball-twistie',
-        waiting: 'data-fishball-session-waiting', held: 'data-fishball-session-held', heldRunning: 'data-fishball-held-running',
+        held: 'data-fishball-session-held', heldLight: 'data-fishball-held-light', heldRunning: 'data-fishball-held-running',
         heldCount: 'data-fishball-held-count', currentInside: 'data-fishball-current-inside', lines: 'data-fishball-tree-lines',
         line: 'data-fishball-tree-line', hookLine: 'data-fishball-tree-hook', icon: 'data-fishball-session-icon',
         preset: 'data-fishball-preset', badge: 'data-fishball-session-badge', seatBadge: 'data-fishball-seat-badge', dotState: 'data-state',
@@ -309,21 +325,26 @@ window.__ModuleLoader__.load({
       iconFadeMs: 180,
       /** Hover: this share of main's theme colour mixed into the row's own background (no second layer). */
       hoverMixPercent: 30,
-      /** DSH StateDot states: what each session signal draws. */
+      /** DSH StateDot states, one per session signal: a light's `data-state` and the tone of a folded row's count. */
       signal: Object.freeze({ waiting: 'warning', running: 'ongoing', unread: 'done', failed: 'error' }),
-      /** Which signal is most urgent in a branch (a folded row's count, the rail badge): what needs the owner first. */
-      urgency: Object.freeze({ warning: 4, error: 3, done: 2, ongoing: 1 }),
       /**
-       * DSH's own words for a session's state (dsh-client-ui-workspace `workspace` dictionary): `compact` the
-       * trailing word of a session waiting for the owner by its pending kind (DSH shows only these kinds),
-       * `spoken` what a screen reader hears for each signal.
+       * A session's own light (docs/design/sidebar-status-lights): `order` is the owner's priority, only the first
+       * true fact is drawn, in one 12px slot. Each has its own shape, so none is told by colour alone; the inks keep
+       * their contrast on every row fill (current, hovered) in both palettes. `cross` is the failed square's x.
+       * `held`: the lights a folded row repeats for the sessions it hides, beside its spinner and count, which
+       * already tell the others. `namesMax`: how many of those sessions' Projects a row's name lists.
        */
-      words: Object.freeze({
-        namespace: 'workspace',
-        compact: Object.freeze({ approval: 'status.compact.approval', 'plan-review': 'status.compact.planReview', question: 'status.compact.answer' }),
-        waiting: Object.freeze({ approval: 'status.waitingApproval', 'plan-review': 'status.planReview', question: 'status.waitingAnswer' }),
-        spoken: Object.freeze({ ongoing: 'status.running', done: 'status.unread', error: 'status.failed' }),
+      light: Object.freeze({
+        order: Object.freeze(['running', 'failed', 'waiting', 'unread']), held: Object.freeze(['failed', 'waiting']), namesMax: 3,
+        px: 12, crossPx: 8, crossBox: '0 0 8 8', cross: 'M2 2l4 4m0-4L2 6', crossStroke: 1.6,
+        var: (ink) => '--fishball-light-' + ink,
+        ink: Object.freeze({ running: '#465264', failed: '#B51C36', cross: '#FFFFFF', waiting: '#FFCD32', edge: '#765000', unread: '#006F40' }),
+        inkDark: Object.freeze({ running: '#D1D7E0', failed: '#FF858E', cross: '#360711', waiting: '#FFD455', edge: '#FFD455', unread: '#4DDF99' }),
       }),
+      /** Which signal is most urgent in a branch (a folded row's count): what needs the owner first. */
+      urgency: Object.freeze({ warning: 4, error: 3, done: 2 }),
+      /** The kinds of DSH's own pending interactions that wait for the owner (DSH's session rows show only these). */
+      waitingKinds: Object.freeze(['approval', 'plan-review', 'question']),
       /** The page's own hold (rule "上浮"): the native events that mark the pointer or the keyboard inside the list. */
       event: Object.freeze({ enter: 'pointerenter', leave: 'pointerleave', focusIn: 'focusin', focusOut: 'focusout', key: 'keydown' }),
       /** role=tree keys (the design's keyboard rules). */
@@ -332,10 +353,13 @@ window.__ModuleLoader__.load({
       tabbable: 0, untabbable: -1,
       /** The list's custom properties: main's theme colour, a row's own background, a row's content start, the line colour. */
       var: Object.freeze({ theme: '--fishball-theme', rowBg: '--fishball-row-bg', start: '--fishball-tree-start', line: '--fishball-tree-line' }),
-      /** The rail badge's centre on the 24px seat (a dot; the spinner's sits 1px in), where the face is cut around it. */
-      badgeCut: Object.freeze({ dot: 'circle at 24px 1px,transparent 6.5px,#000 7px', spinner: 'circle at 23px 2px,transparent 7.5px,#000 8px' }),
-      /** Narrow lists give up the time before the name (the 240px drawer), first on a folded row that shows what it hides. */
-      narrow: Object.freeze({ heldPx: 230, allPx: 200 }),
+      /** The rail badge's centre on the 24px seat, where the face is cut around the light's slot. */
+      badgeCut: 'circle at 23px 2px,transparent 7.5px,#000 8px',
+      /**
+       * Narrow lists give up the time before the name (the 240px drawer): first on a folded row with the red or
+       * yellow light of what it hides (also in the default 280px sidebar), then on any that shows what it hides.
+       */
+      narrow: Object.freeze({ lightsPx: 260, heldPx: 230, allPx: 200 }),
     })
     /** The count of live page-copy substitutions (see mountLanguageSwaps). */
     const LANGUAGE_SWAPS = Object.freeze({ none: 0, step: 1 })
@@ -962,14 +986,20 @@ window.__ModuleLoader__.load({
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
         sessions: 'Project sessions', main: 'Main session', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
         // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
-        inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects', listJoin: ', ',
+        inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects',
+        // The lights' names (TREE.light), in a row's tooltip and accessible name.
+        lights: { running: 'Replying', failed: 'Reply failed', waiting: 'Needs an answer', unread: 'Unread' },
+        // A light of hidden child Projects: the first names, how many more, and the light's name.
+        children: (names, more, light) => `${names.length + more > 1 ? 'Child Projects' : 'Child Project'} ${names.map(name => `“${name}”`).join(', ')}${more > 0 ? ` and ${more} more` : ''}: ${light}`,
         // A row's state word; the main row's long status stays its live region's text (navStatus).
         state: { starting: 'Starting', 'start-failed': 'Start failed', unavailable: 'Unavailable', failed: 'Unavailable', pending: 'Preparing' },
         starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', shortcuts: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry', reopenFailed: 'Could not reopen this task. The message was not sent.', reopenAttachments: 'Remove attachments before sending the first message to a closed task.' },
       zh: {
         settings: '设置',
         sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
-        inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话', listJoin: '，',
+        inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话',
+        lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
+        children: (names, more, light) => `子项目${names.map(name => `「${name}」`).join('、')}${more > 0 ? `等 ${names.length + more} 个` : ''}：${light}`,
         state: { starting: '启动中', 'start-failed': '启动失败', unavailable: '不可用', failed: '不可用', pending: '准备中' },
         starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', shortcuts: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试', reopenFailed: '无法重开该任务，消息未发送。', reopenAttachments: '向已关闭任务发送首条消息前，请先移除附件。' },
     })
@@ -3307,29 +3337,33 @@ window.__ModuleLoader__.load({
     const urgent = (a, b) => (b !== null && (a === null || TREE.urgency[b] > TREE.urgency[a]) ? b : a)
     /** The later of two times, either possibly null. */
     const later = (a, b) => (b !== null && (a === null || b > a) ? b : a)
-    /** A session's pending kind when DSH shows it as waiting for the owner (TREE.words.compact), else null. */
-    const waitingOf = status => (Object.hasOwn(TREE.words.compact, status?.pendingInteraction?.kind ?? '') ? status.pendingInteraction.kind : null)
     /**
      * One session's facts, read as DSH's own session rows read them (dsh-client-ui-workspace): running from
-     * the status table, else the session list; `signal` the leading mark by DSH's precedence (waiting, then
-     * running, then an unread reply, red when its run failed); `attention` what asks for the owner
-     * (waiting or unread); `active` (README "折叠"): any signal, a message within TREE.activeWindowMs, or on
-     * screen now. `null` session: a grouping row's empty facts.
+     * the status table, else the session list, and never while DSH's own request waits (owner, 2026-12-23); `attention` what asks for the owner in DSH's own terms (waiting,
+     * or an unread reply, red when its run failed), which a folded parent counts; `active` (README "折叠"):
+     * running, any attention, a message within TREE.activeWindowMs, or on screen now. `lights` are the row's
+     * own true facts in TREE.light's order, the first one drawn: the failure is core's projection, which stays
+     * after the reply is read, and `asked` (askedSessions) adds Fishball's cards to DSH's own requests. Neither
+     * moves `attention` or `active`: folds and a folded parent's count stay DSH's, and childLights repeats these beside it. `null` session: a grouping
+     * row's empty facts.
      */
-    function sessionFacts(sessionId, { list, statuses, now, shown }) {
+    function sessionFacts(sessionId, { list, statuses, asked, now, shown }) {
       if (sessionId === null) return NO_FACTS
       const status = statuses?.get?.(sessionId)
-      const running = (status?.running ?? list?.byId?.[sessionId]?.running) === true
-      const waiting = waitingOf(status)
+      const pending = TREE.waitingKinds.includes(status?.pendingInteraction?.kind)
+      // DSH's own question, approval or plan review keeps its turn open, but the session only waits for the owner then.
+      const running = (status?.running ?? list?.byId?.[sessionId]?.running) === true && !pending
       const unread = status?.completionUnread === true
-      const attention = waiting !== null ? TREE.signal.waiting : unread ? (status.completionFailed === true ? TREE.signal.failed : TREE.signal.unread) : null
-      const signal = waiting !== null ? attention : running ? TREE.signal.running : attention
+      const attention = pending ? TREE.signal.waiting : unread ? (status.completionFailed === true ? TREE.signal.failed : TREE.signal.unread) : null
+      const on = { running, failed: projectedOf(list, sessionId, SIDEBAR.failedKey) === true, waiting: pending || asked.has(sessionId), unread }
       const at = activityOf(list, sessionId)
       const current = sessionId === shown
-      return Object.freeze({ at, waiting, unread, running, attention, signal, current,
-        active: signal !== null || current || (at !== null && now - at < TREE.activeWindowMs) })
+      return Object.freeze({ at, unread, running, attention, lights: TREE.light.order.filter(light => on[light]), current,
+        active: running || attention !== null || current || (at !== null && now - at < TREE.activeWindowMs) })
     }
-    const NO_FACTS = Object.freeze({ at: null, waiting: null, unread: false, running: false, attention: null, signal: null, current: false, active: false })
+    const NO_FACTS = Object.freeze({ at: null, unread: false, running: false, attention: null, lights: Object.freeze([]), current: false, active: false })
+    /** The signal of a session's one drawn light, or undefined without one. */
+    const lightOf = facts => TREE.signal[facts.lights[0]]
     /**
      * What a branch holds (the Project's own session with every descendant's, or the descendants' alone):
      * its latest message, whether anything is active or on screen, how many sessions run, how many ask for
@@ -3376,12 +3410,22 @@ window.__ModuleLoader__.load({
       walk(TREE.home, 0, [])
       return rows
     }
-    /** Every shown Project record of the tree, depth first (folded branches included). */
-    function recordsOf(tree) {
+    /** Every shown Project record of a forest or tree below `from`, depth first (folded branches included). */
+    function recordsOf(tree, from = TREE.home) {
       const records = []
       const walk = key => { for (const id of tree.children(key)) { records.push(tree.record(id)); walk(id) } }
-      walk(TREE.home)
+      walk(from)
       return records
+    }
+    /** A Project's name, or '' without one. */
+    const nameOf = record => (typeof record.name === 'string' ? record.name : '')
+    /**
+     * The lights of every session below a Project, in TREE.light's order, each `{light, names}` with the names
+     * of the Projects that show it: what an ancestor repeats for the rows it hides (a folded row, a rail icon).
+     */
+    function childLights(tree, id) {
+      const records = recordsOf(tree, id)
+      return TREE.light.order.map(light => ({ light, names: records.filter(record => tree.facts(record.id).lights.includes(light)).map(nameOf) })).filter(({ names }) => names.length > 0)
     }
     /** Where a row's own content starts at `level` (after the lane and the level's indent), px. */
     const startOf = (level, step) => TREE.padPx + TREE.lanePx + level * step
@@ -3434,18 +3478,20 @@ window.__ModuleLoader__.load({
       const animation = element?.animate?.(FLOAT_IN.fade, { duration: TREE.iconFadeMs, easing: SURFACE.fadeEasing })
       return () => animation?.cancel()
     }
-    /** A session's last message time from DSH's session list (core's projection), or null. */
+    /** One of core's projections of a session from DSH's session list, or undefined. */
+    const projectedOf = (list, sessionId, key) => list?.projectionsBySession?.[sessionId]?.values?.[key]
+    /** A session's last message time (core's projection), or null. */
     function activityOf(list, sessionId) {
-      const value = list?.projectionsBySession?.[sessionId]?.values?.[SIDEBAR.activityKey]
+      const value = projectedOf(list, sessionId, SIDEBAR.activityKey)
       return Number.isFinite(value) ? value : null
     }
     /**
-     * Whether a session's last message time is known: DSH holds the projection's value (null before
-     * any message), or a finished read came back without it.
+     * Whether one of core's projections of a session is known: DSH holds its value (null before any
+     * message, false without a failure), or a finished read came back without it.
      */
-    const activityKnown = (list, sessionId) => {
+    const projectionKnown = (list, sessionId, key) => {
       const projection = list?.projectionsBySession?.[sessionId]
-      return Object.hasOwn(projection?.values ?? {}, SIDEBAR.activityKey) || SIDEBAR.loaded.includes(projection?.state)
+      return Object.hasOwn(projection?.values ?? {}, key) || SIDEBAR.loaded.includes(projection?.state)
     }
     /** The local midnight `daysBack` days before `ms`'s day, in epoch ms. */
     function startOfDay(ms, daysBack = 0) {
@@ -3464,30 +3510,30 @@ window.__ModuleLoader__.load({
       return format(new Date(at).getFullYear() === new Date(now).getFullYear() ? SIDEBAR.format.date : SIDEBAR.format.fullDate)
     }
     /**
-     * The board's Project records as one view of fishball-taskboard's page-stream topic (SIDEBAR):
-     * null until the first frame with a `projects` list (loading is never shown as empty), then the
-     * last such list; a malformed frame or a lost stream keeps it (README: a failed read never empties
-     * the list). `stream` is fishball-ui's page stream service, or undefined without it.
+     * One view of a page-stream topic (SIDEBAR): null until the first frame `read` takes (loading is never
+     * shown as empty), then what it read last; a frame it refuses (null) or a lost stream keeps that (README:
+     * a failed read never empties the list). `stream` is fishball-ui's page stream service, or undefined
+     * without it.
      */
-    function projectFeed(stream) {
-      let projects = null
+    function topicFeed(stream, topic, read) {
+      let value = null
       let leave
       const listeners = new Set()
       const member = Object.freeze({
-        frame(value) {
-          const list = value?.[SIDEBAR.projects]
-          if (!Array.isArray(list)) return false
-          projects = list
+        frame(frame) {
+          const next = read(frame)
+          if (next === null) return false
+          value = next
           for (const listener of [...listeners]) listener()
           return true
         },
         health() {},
       })
       return Object.freeze({
-        get: () => projects,
+        get: () => value,
         subscribe(listener) {
           listeners.add(listener)
-          leave ??= stream?.subscribe?.(SIDEBAR.topic, member)
+          leave ??= stream?.subscribe?.(topic, member)
           return () => {
             listeners.delete(listener)
             if (listeners.size > 0) return
@@ -3496,6 +3542,37 @@ window.__ModuleLoader__.load({
           }
         },
       })
+    }
+    /** The board's Project records of a fishball-taskboard frame, or null. */
+    const boardProjects = frame => (Array.isArray(frame?.[SIDEBAR.projects]) ? frame[SIDEBAR.projects] : null)
+    /**
+     * A reader of asks frames, null without their cards. After a DSH restart core names no main session until
+     * something opens it again, though its cards are still listed; a frame that names none therefore keeps the
+     * main session named last, so a page left open keeps main's lights.
+     */
+    function asksReader() {
+      let main = null
+      return (frame) => {
+        if (!Array.isArray(frame?.cards)) return null
+        if (filled(frame.managerSessionId)) main = frame.managerSessionId
+        return { ...frame, managerSessionId: main }
+      }
+    }
+    /**
+     * The sessions a Fishball card waits on (TREE.light `waiting`), each card naming exactly one: main's and a
+     * Project's own cards the session that asked, a task's card the Project its task is in now (task sessions
+     * have no row). A card whose Project has no openable row (archived, not started) is main's, which can
+     * answer every card. A card with nothing but notices asks for nothing, and contributed `rows` only inform.
+     * `main` is the main session's id, or null while nothing names it.
+     * `openable` are the active shown Project records, or null before the board's first frame: until then only
+     * main's own cards can be placed.
+     */
+    function askedSessions(cards, main, openable) {
+      const { open, question } = SIDEBAR.asks
+      const asking = card => card?.state === open && card.kind === question && Array.isArray(card.questions) && card.questions.some(item => item?.notice !== true)
+      const rowOf = card => openable.find(record => (typeof card.taskId === 'string' ? record.id === card.projectId : record.projectSessionId === card.sessionId))
+      const sessionOf = card => (card.sessionId === main ? main : openable === null ? null : rowOf(card)?.projectSessionId ?? main)
+      return new Set(cards.filter(asking).map(sessionOf).filter(filled))
     }
     /**
      * The sidebar's split while the foot holds the list (SIDEBAR `lowerShare`): the foot takes its
@@ -3522,11 +3599,17 @@ window.__ModuleLoader__.load({
       const rail = `.${C.root}[${H.root}="${SIDEBAR.view.rail}"]`
       const disabled = `:is(:disabled,[aria-disabled="true"])`
       const spinner = `[${H.dotState}="${TREE.signal.running}"]`
+      const L = TREE.light
+      const ink = name => `var(${L.var(name)})`
+      const inks = palette => Object.entries(palette).map(([name, value]) => L.var(name) + ':' + value).join(';')
+      const light = signal => `.${C.light}[${H.dotState}="${signal}"]`
       return [
         // The lower half of the sidebar: it fills the foot's actions region above Settings
         // (sessionFootRules) and scrolls its Project rows on its own. The line is a neutral grey at every
         // level: a Project's colour marks identity only (amenities/taskboard/docs/project-icon.md).
         `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;margin:0 8px 0 4px;border-top:.5px solid var(--dsw-alias-border-l3);${V.line}:color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent)}`,
+        `.${C.root}{${inks(L.ink)}}`,
+        `${DRAWN_ICON.dark} .${C.root}{${inks(L.inkDark)}}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
@@ -3544,7 +3627,7 @@ window.__ModuleLoader__.load({
         `.${C.row}${disabled}{cursor:default;color:var(--dsw-alias-label-tertiary)}`,
         `.${C.icon}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
         `.${C.row}[aria-current="true"] .${C.icon}{color:inherit}`,
-        // A long, RTL or Unicode name is cut visually; its full path stays its title.
+        // A long, RTL or Unicode name is cut visually; its full path is in its tooltip and accessible name.
         `.${C.name}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:plaintext}`,
         `.${C.meta}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         `.${C.row}[${H.state}="${SIDEBAR.unavailable}"] .${C.meta}{color:var(--dsw-alias-state-error-primary)}`,
@@ -3556,12 +3639,19 @@ window.__ModuleLoader__.load({
         `.${C.lines}{position:absolute;inset:0;pointer-events:none}`,
         `.${C.line}{position:absolute;width:0;border-inline-start:1px solid var(${V.line})}`,
         `.${C.hook}{position:absolute;box-sizing:border-box;border-inline-start:1px solid var(${V.line});border-block-end:1px solid var(${V.line})}`,
-        // The state lane: DSH's leading status cell at the same x on every level. Running reads as a solid
-        // mark (owner, 2026-12-21): DSH's loader with a 2px stroke, one step dimmer than the label colour,
-        // where DSH's own 1px tertiary ring reads as an empty circle beside the dots. Marked important to
-        // outrank the custom properties StateDot writes inline.
+        // The state lane: the light's 12px slot at the same x on every level, kept while empty. Running is DSH's
+        // loader with a 2px stroke (owner, 2026-12-21: DSH's own 1px tertiary ring reads as an empty circle);
+        // marked important to outrank the custom properties StateDot writes inline.
         `.${C.lane}{position:absolute;inset-inline-start:${TREE.padPx}px;top:0;bottom:0;width:${TREE.lanePx}px;display:inline-flex;align-items:center;justify-content:center;pointer-events:none}`,
         `:is(.${C.lane},.${C.heldRun},.${C.badge}) ${spinner}{color:var(--dsw-alias-label-secondary);--dsh-state-dot-stroke:2px!important;--dsh-state-dot-inset:1px!important}`,
+        `:is(.${C.lane},.${C.badge}) ${spinner}{color:${ink('running')};--dsh-state-dot-inset:0px!important}`,
+        // The other lights (TREE.light): a circle, a rounded square with an x, a diamond. They keep their inks
+        // where the system forces its own colours, which would otherwise erase a shape made of its background.
+        `.${C.light}{flex:none;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;forced-color-adjust:none}`,
+        `${light(TREE.signal.unread)}{width:8px;height:8px;border-radius:50%;corner-shape:round;background:${ink('unread')}}`,
+        `${light(TREE.signal.failed)}{width:10px;height:10px;border-radius:2.5px;background:${ink('failed')};color:${ink('cross')}}`,
+        // 8.48px on its corner is 12px across.
+        `${light(TREE.signal.waiting)}{width:8.48px;height:8.48px;transform:rotate(45deg);background:${ink('waiting')};border:1px solid ${ink('edge')}}`,
         // The triangle: DSH's workspace-tree triangle, a quarter turn when open; its hit area reaches past
         // the glyph without moving the layout. A folded branch holding the open session wears DSH's active tint.
         `.${C.twistie}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:${TREE.twistiePx}px;height:20px;margin-inline-end:${TREE.twistieGapPx}px;color:var(--dsw-alias-label-tertiary)}`,
@@ -3580,21 +3670,23 @@ window.__ModuleLoader__.load({
         `.${C.activity}{flex:none;display:inline-flex;align-items:center;gap:6px;margin-inline-start:8px;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}`,
         `.${C.row}[${H.unread}] [${H.time}]:not([${H.time}="${SIDEBAR.inherited}"]){color:var(--dsw-alias-label-primary);font-weight:600}`,
         `[${H.time}="${SIDEBAR.inherited}"]{color:var(--dsw-alias-label-caption)}`,
-        `.${C.wait}{color:var(--dsw-alias-state-warn-primary);font-weight:600}`,
         `.${C.row}[aria-current="true"] .${C.activity}{color:inherit}`,
-        // What a folded branch hides: a spinner while a hidden session runs, and how many ask for the owner.
+        // What a folded branch hides: the hidden sessions' own red and yellow lights, a spinner while one runs, and
+        // how many ask for the owner. The lights come first, so the spinner, the count and the time keep their places.
+        `.${C.heldLights}{flex:none;display:inline-flex;gap:2px}`,
+        `.${C.heldLight}{width:${L.px}px;height:${L.px}px;display:inline-flex;align-items:center;justify-content:center}`,
         `.${C.heldRun}{display:inline-flex;line-height:0}`,
         `.${C.heldCount}{--fishball-tone:var(--dsw-alias-state-success-primary);display:inline-flex;align-items:center;gap:4px;height:16px;padding:0 6px;border-radius:8px;box-sizing:border-box;font:600 11px/16px var(--dsw-font-family);color:var(--fishball-tone);background:color-mix(in srgb,var(--fishball-tone) 14%,transparent)}`,
         `.${C.heldCount}::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}`,
         `.${C.heldCount}[${H.dotState}="${TREE.signal.waiting}"]{--fishball-tone:var(--dsw-alias-state-warn-primary)}`,
         `.${C.heldCount}[${H.dotState}="${TREE.signal.failed}"]{--fishball-tone:var(--dsw-alias-state-error-primary)}`,
-        // The rail: each icon's corner badge (the rail has no time column), the face cut around it so nothing
+        // The rail: each icon's light on its corner, the face cut around its slot so nothing
         // shows behind it on any fill; a first-level icon whose branch holds the open session wears DSH's fill.
-        `.${C.badge}{position:absolute;top:-4px;right:-5px;display:inline-flex;line-height:0}`,
+        `.${C.badge}{position:absolute;top:-4px;right:-5px;width:${L.px}px;height:${L.px}px;display:inline-flex;align-items:center;justify-content:center;line-height:0}`,
         `${rail} .${C.face}{width:${TREE.railSeatPx}px;height:${TREE.railSeatPx}px}`,
-        `.${C.seat}[${H.seatBadge}] .${C.face}{-webkit-mask:radial-gradient(${TREE.badgeCut.dot});mask:radial-gradient(${TREE.badgeCut.dot})}`,
-        `.${C.seat}[${H.seatBadge}="${TREE.signal.running}"] .${C.face}{-webkit-mask:radial-gradient(${TREE.badgeCut.spinner});mask:radial-gradient(${TREE.badgeCut.spinner})}`,
+        `.${C.seat}[${H.seatBadge}] .${C.face}{-webkit-mask:radial-gradient(${TREE.badgeCut});mask:radial-gradient(${TREE.badgeCut})}`,
         `${rail} .${C.row}[${H.currentInside}]:not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}`,
+        `@container (max-width:${TREE.narrow.lightsPx}px){.${C.heldLights}~[${H.time}]{display:none}}`,
         `@container (max-width:${TREE.narrow.heldPx}px){[${H.held}]~[${H.time}]{display:none}}`,
         `@container (max-width:${TREE.narrow.allPx}px){.${C.treeRow} [${H.time}]{display:none}}`,
         `@media ${SURFACE.reducedQuery}{.${C.twistie} svg{transition:none}}`,
@@ -3760,7 +3852,7 @@ window.__ModuleLoader__.load({
         own(unopened.clear)
         // DSH's session list, for the rows' last message times; stable, so React subscribes once.
         const sessionList = { subscribe: listener => ctx.sessions.list.subscribe(listener), get: () => ctx.sessions.list.getSnapshot() }
-        // DSH's session status table (running, waiting, unread) for the tree's state lane; stable likewise.
+        // DSH's session status table (running, waiting, unread) for the rows' lights; stable likewise.
         const sessionStatus = { subscribe: listener => ctx.uiSession.sessionStatus.subscribe(listener), get: () => ctx.uiSession.sessionStatus.getSnapshot() }
         // The tree's manual folds (README "折叠"): Project id -> {expanded, basis}, page memory only (never
         // persisted), held here so a remount (rail <-> wide column, drawer) keeps them.
@@ -3783,7 +3875,7 @@ window.__ModuleLoader__.load({
          * a row with its icon and name; in the rail and the bar the icon alone, named by `label`
          * (aria-label) and shown in DSH's Tooltip. `kind` is its `data-fishball-nav` hook.
          */
-        /** DSH's Tooltip naming a page control in the rail and the bar; off in the wide column, where the control shows its name. */
+        /** DSH's Tooltip naming a page control in the rail and the bar; off in the wide column, where the control shows its name (a session row turns it on). */
         const railTooltip = (narrow, wide, label, child, props) => h(Tooltip, { ...(narrow ? PAGE.tooltip.bar : PAGE.tooltip.rail), label, disabled: wide, ...props }, child)
         function PageControl({ wide, kind, label, Icon, shortcutKeys, className, controlRef, ...props }) {
           const narrow = useNarrow()
@@ -3796,66 +3888,78 @@ window.__ModuleLoader__.load({
          * One row of the Project sessions list (SIDEBAR) drawn as a native button: the main session,
          * and in the rail each first-level Project. In the wide column: the state lane, an empty
          * triangle column (so main's icon and name line up with the tree's first level), the icon, name
-         * and time or state word, with its full name as title; in the rail its icon alone, with its
-         * branch's most urgent state on the corner (`badge`), named by `title` and its state word
-         * (`stateText`, aria-label) in DSH's Tooltip, so a disabled or unavailable row says why there
-         * too. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
+         * and time or state word; in the rail its icon alone, with its light on the corner, or without one
+         * `childLight`, that of the sessions the rail hides. Both are
+         * named by `label` (labelOf: aria-label and DSH's Tooltip), so a row says there what its light
+         * means and why it is disabled or unavailable. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function SessionRow({ wide, kind, sessionId, projectId, name, title, stateText, icon, current, meta, state, disabled, navKind, navIcon, rowRef, onClick, signal, unread, currentInside, badge, spoken }) {
+        function SessionRow({ wide, kind, sessionId, projectId, name, label, icon, current, meta, state, disabled, navKind, navIcon, rowRef, onClick, light, childLight, unread, currentInside }) {
           const narrow = useNarrow()
           const { hook, css } = SIDEBAR
-          const label = stateText === undefined ? title : title + SIDEBAR.nameJoin + stateText
           const row = h('button', {
-            ref: rowRef, type: 'button', className: wide ? css.row + ' ' + css.treeRow : css.row, disabled, onClick, title: wide ? title : undefined, 'aria-label': wide ? undefined : label,
+            ref: rowRef, type: 'button', className: wide ? css.row + ' ' + css.treeRow : css.row, disabled, onClick, 'aria-label': label,
             'aria-current': current ? 'true' : undefined, [hook.kind]: kind, [hook.session]: sessionId ?? undefined, [hook.project]: projectId,
             [hook.state]: state, [PAGE.navKind]: navKind, [AVATAR.navAttr]: navIcon,
-            [hook.signal]: signal ?? undefined, [hook.unread]: unread ? '' : undefined, [hook.currentInside]: currentInside ? '' : undefined,
+            [hook.signal]: light, [hook.unread]: unread ? '' : undefined, [hook.currentInside]: currentInside ? '' : undefined,
             style: wide ? { [TREE.var.start]: startOf(0, TREE.stepMaxPx) + 'px' } : undefined,
           },
-          wide ? h(Lane, { signal }) : null,
+          wide ? h(Lane, { light }) : null,
           wide ? h(Twistie, { state: SIDEBAR.twistie.none }) : null,
-          h(Seat, { size: wide ? TREE.seatPx : TREE.railSeatPx, badge }, icon),
+          h(Seat, { size: wide ? TREE.seatPx : TREE.railSeatPx, badge: wide ? undefined : light ?? childLight }, icon),
           wide ? h('span', { className: css.name }, name) : null,
-          wide ? meta : null,
-          wide && spoken ? h('span', { className: PAGE.css.hidden }, spoken) : null)
-          return railTooltip(narrow, wide, label, row)
+          wide ? meta : null)
+          return railTooltip(narrow, wide, label, row, { disabled: false, ...(wide ? PAGE.tooltip.row : {}) })
         }
         /** A state word in place of the time (starting, start failed, unavailable). */
         const stateWord = (text, state) => h('span', { className: SIDEBAR.css.meta }, text.state[state])
-        /** A row's time (a `time` element), dimmed when it is a visible descendant's message, or null. */
-        function timeOf(text, at, now, inherited) {
+        /** A row's time (a `time` element drawing `label`), dimmed when it is a visible descendant's message, or null. */
+        function timeOf(at, label, inherited) {
           if (at === null) return null
-          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: inherited ? SIDEBAR.inherited : '' }, activityLabel(at, now, text))
+          return h('time', { className: SIDEBAR.css.meta, dateTime: new Date(at).toISOString(), [SIDEBAR.hook.time]: inherited ? SIDEBAR.inherited : '' }, label)
+        }
+        /** A folded row's red and yellow lights for the sessions it hides (`below`: childLights), or nothing. */
+        function HeldLights({ below }) {
+          return below.length === 0 ? null : h('span', { className: SIDEBAR.css.heldLights },
+            below.map(({ light }) => h('span', { key: light, className: SIDEBAR.css.heldLight, [SIDEBAR.hook.heldLight]: TREE.signal[light] }, h(Light, { signal: TREE.signal[light] }))))
         }
         /**
-         * The right edge (README "状态"): on a folded row first what it hides (a spinner while a hidden
-         * session runs, the count of hidden sessions that ask for the owner in the most urgent colour),
-         * then DSH's compact word while the row's own session waits for the owner, else the time.
+         * The right edge (README "状态"): on a folded row first what it hides (HeldLights, a spinner while a
+         * hidden session runs, the count of hidden sessions that ask for the owner in the most urgent
+         * colour), then the time, whatever the row's own light.
          */
-        function Activity({ text, words, facts, hidden, time }) {
+        function Activity({ hidden, below = [], time }) {
           const { css, hook } = SIDEBAR
           const held = hidden !== null && (hidden.running > 0 || hidden.asks > 0)
           return h('span', { className: css.activity },
+            h(HeldLights, { below }),
             held ? h('span', { [hook.held]: '' },
               hidden.running > 0 ? h('span', { className: css.heldRun, [hook.heldRunning]: '' }, h(StateDot, { state: TREE.signal.running, size: TREE.heldSpinPx })) : null,
               hidden.asks > 0 ? h('span', { className: css.heldCount, [hook.heldCount]: '', [hook.dotState]: hidden.tone }, String(hidden.asks)) : null) : null,
-            facts.waiting !== null
-              ? h('span', { className: css.wait, [hook.waiting]: facts.waiting }, words(TREE.words.compact[facts.waiting]))
-              : time)
+            time)
         }
-        /** What a screen reader hears for a row's marks (the row shows only the marks). */
-        function spokenOf(text, words, facts, hidden) {
-          const said = []
-          if (facts.waiting !== null) said.push(words(TREE.words.waiting[facts.waiting]))
-          else if (facts.signal !== null) said.push(words(TREE.words.spoken[facts.signal]))
-          if (facts.signal !== TREE.signal.running && facts.running) said.push(words(TREE.words.spoken[TREE.signal.running]))
-          if (hidden !== null && hidden.asks > 0) said.push(text.inside(hidden.asks))
-          if (hidden !== null && hidden.running > 0) said.push(text.insideRunning)
-          return said.join(text.listJoin)
+        /** A Project name inside a longer text (SIDEBAR.isolate). */
+        const isolated = name => SIDEBAR.isolate.open + name.replace(SIDEBAR.isolate.inner, '') + SIDEBAR.isolate.close
+        /** A Project's full path, else its name, each name isolated. */
+        const pathOf = record => (filled(record.project_path) ? record.project_path : nameOf(record)).split(SIDEBAR.pathJoin).map(isolated).join(SIDEBAR.pathJoin)
+        /**
+         * A row's accessible name and tooltip: its full path, its state word or else the time it shows (`time`,
+         * also where a narrow list hides it), every true fact of its own session
+         * (those its one light hides too), and what it hides: the lights of child Projects with their names
+         * (`below`: childLights), and a folded row's count and spinner (`hidden`).
+         */
+        const labelOf = (text, path, { state, time, facts = NO_FACTS, below = [], hidden = null } = {}) => [path, text.state[state] ?? time, ...facts.lights.map(light => text.lights[light]),
+          ...below.map(({ light, names }) => text.children(names.slice(0, TREE.light.namesMax).map(isolated), Math.max(0, names.length - TREE.light.namesMax), text.lights[light])),
+          hidden?.asks > 0 ? text.inside(hidden.asks) : null, hidden?.running > 0 ? text.insideRunning : null].filter(Boolean).join(SIDEBAR.nameJoin)
+        /** A session's light (TREE.light) by its signal: DSH's loader while running, else its own shape. */
+        function Light({ signal }) {
+          const L = TREE.light
+          if (signal === TREE.signal.running) return h(StateDot, { state: signal, size: L.px })
+          return h('span', { className: SIDEBAR.css.light, [SIDEBAR.hook.dotState]: signal }, signal === TREE.signal.failed
+            ? h('svg', { width: L.crossPx, height: L.crossPx, viewBox: L.crossBox, fill: 'none', stroke: 'currentColor', strokeWidth: L.crossStroke, strokeLinecap: 'round' }, h('path', { d: L.cross })) : null)
         }
-        /** The state lane: the session's own mark at the row's start, the same place at every level. */
-        function Lane({ signal }) {
-          return h('span', { className: SIDEBAR.css.lane, 'aria-hidden': 'true', [SIDEBAR.hook.lane]: '' }, signal ? h(StateDot, { state: signal }) : null)
+        /** The state lane: the session's own light at the row's start, the same place at every level. */
+        function Lane({ light }) {
+          return h('span', { className: SIDEBAR.css.lane, 'aria-hidden': 'true', [SIDEBAR.hook.lane]: '' }, light ? h(Light, { signal: light }) : null)
         }
         /** The triangle: DSH's tree triangle, or its empty column; pressing it only folds or unfolds. */
         function Twistie({ state, onToggle }) {
@@ -3865,12 +3969,12 @@ window.__ModuleLoader__.load({
             onClick: shown && onToggle ? event => { event.stopPropagation(); onToggle() } : undefined,
           }, shown ? h(IconTriangleRightFillRegular, { size: TREE.triPx }) : null)
         }
-        /** The icon seat, with a rail badge on its corner (the face is cut around it, so nothing shows behind it). */
+        /** The icon seat, with the rail's light on its corner (the face is cut around it, so nothing shows behind it). */
         function Seat({ size, badge, children }) {
           const { css, hook } = SIDEBAR
           return h('span', { className: css.icon + ' ' + css.seat, 'aria-hidden': 'true', style: { width: size, height: size }, [hook.seatBadge]: badge ?? undefined },
             children,
-            badge ? h('span', { className: css.badge, [hook.badge]: badge }, h(StateDot, { state: badge, size: badge === TREE.signal.running ? TREE.heldSpinPx : undefined })) : null)
+            badge ? h('span', { className: css.badge, [hook.badge]: badge }, h(Light, { signal: badge })) : null)
         }
         /**
          * An icon face (iconLookOf): the drawn or built-in glyph, on the palette tile with a colour. A new
@@ -3895,7 +3999,7 @@ window.__ModuleLoader__.load({
          * conversation (the "Fishball" entry it replaces), and, while the page is not protected,
          * its status and Retry beside it (in the rail below it).
          */
-        function MainRow({ wide, text, words, current, facts, now }) {
+        function MainRow({ wide, text, current, facts, now }) {
           // Every hook runs on every render (no short-circuit between them).
           const lookupFailed = useCell(session.lookupFailed)
           const selectFailed = useCell(session.selectFailed)
@@ -3926,16 +4030,16 @@ window.__ModuleLoader__.load({
             measure: () => parts().filter(painted).map(part => part.getBoundingClientRect()),
             live: settled,
           })
+          const time = wide && status === null && facts.at !== null ? activityLabel(facts.at, now, text) : undefined
           return h('div', { ref: box, className: SIDEBAR.css.main },
             h(SessionRow, {
-              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, title: text.main, current, navKind: NAV.fishball,
+              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, label: labelOf(text, text.main, { time, facts }), current, navKind: NAV.fishball,
               // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
               navIcon: shown?.look.icon,
               // Its seat stays empty, at its size, until the look is certain (mountAppearance).
               icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, shown ?? {})),
-              meta: status === null ? h(Activity, { text, words, facts, hidden: null, time: timeOf(text, facts.at, now, false) }) : null,
-              signal: facts.signal, unread: facts.unread, spoken: spokenOf(text, words, facts, null),
-              badge: wide ? undefined : (urgent(facts.attention, facts.running ? TREE.signal.running : null) ?? undefined),
+              meta: status === null ? h(Activity, { hidden: null, time: timeOf(facts.at, time, false) }) : null,
+              light: lightOf(facts), unread: facts.unread,
               onClick: () => session.back(),
             }),
             status === null ? null : h(React.Fragment, null,
@@ -3955,7 +4059,7 @@ window.__ModuleLoader__.load({
          * grouping row only folds or unfolds; a starting or failed one is disabled; pressing any other
          * opens its session through the page's own approval (openProject).
          */
-        function TreeRow({ tree, row, step, text, words, live, now, unavailable, tabbable, onToggle }) {
+        function TreeRow({ tree, row, step, text, live, now, unavailable, tabbable, onToggle }) {
           const ref = React.useRef(null)
           const was = React.useRef(row.rank)
           useLiveChange(row.rank, () => (row.rank < was.current ? floatIn([ref.current]) : null), { live })
@@ -3969,29 +4073,32 @@ window.__ModuleLoader__.load({
           const facts = tree.facts(row.id)
           const folded = row.has && !row.open
           const hidden = folded ? tree.below(row.id) : null
+          const below = folded ? childLights(tree, row.id).filter(({ light }) => TREE.light.held.includes(light)) : []
           const at = row.has ? tree.branch(row.id).latest : facts.at
-          const name = typeof record.name === 'string' ? record.name : ''
+          const time = at === null ? undefined : activityLabel(at, now, text)
           const toggle = () => onToggle(row.id, row.open)
-          return h('li', {
+          const light = lightOf(facts)
+          const label = labelOf(text, pathOf(record), disabled ? { state, below } : { state, time, facts, below, hidden })
+          return h(Tooltip, { ...PAGE.tooltip.rail, ...PAGE.tooltip.row, label }, h('li', {
             ref, role: TREE.role.item, className: css.row + ' ' + css.treeRow, tabIndex: tabbable ? TREE.tabbable : TREE.untabbable,
-            title: filled(record.project_path) ? record.project_path : name,
+            'aria-label': label,
             'aria-level': row.level + 1, 'aria-expanded': row.has ? String(row.open) : undefined,
             'aria-current': facts.current ? 'true' : undefined, 'aria-disabled': disabled ? 'true' : undefined,
             [hook.kind]: grouping ? SIDEBAR.groupKind : SIDEBAR.kind.project, [hook.project]: row.id,
             [hook.session]: grouping ? undefined : record.projectSessionId, [hook.state]: state, [hook.level]: row.level,
-            [hook.signal]: disabled ? undefined : (facts.signal ?? undefined), [hook.unread]: !disabled && facts.unread ? '' : undefined,
+            [hook.signal]: disabled ? undefined : light, [hook.unread]: !disabled && facts.unread ? '' : undefined,
             [hook.currentInside]: folded && hidden.current ? '' : undefined,
             style: { [TREE.var.start]: startOf(row.level, step) + 'px' },
             onClick: () => (grouping ? toggle() : disabled ? null : openProject(record)),
           },
           h(Lines, { row, step }),
-          disabled ? null : h(Lane, { signal: facts.signal }),
+          disabled ? null : h(Lane, { light }),
           h(Twistie, { state: !row.has ? SIDEBAR.twistie.none : row.open ? SIDEBAR.twistie.open : SIDEBAR.twistie.closed, onToggle: toggle }),
           h(Seat, { size: TREE.seatPx }, h(Face, { look: iconLookOf(record, TREE.seatPx, TREE.glyphPx) })),
-          h('span', { className: css.name }, name),
-          state !== undefined ? h('span', { className: css.activity }, stateWord(text, state))
-            : h(Activity, { text, words, facts, hidden, time: timeOf(text, at, now, row.open && at !== facts.at) }),
-          disabled ? null : h('span', { className: PAGE.css.hidden }, spokenOf(text, words, facts, hidden)))
+          // Chromium drops the ellipsis of a name that shrinks in place, so a changed right edge remounts it.
+          h('span', { key: [...below.map(({ light }) => light), hidden?.running > 0, hidden?.asks].join(), className: css.name }, nameOf(record)),
+          state !== undefined ? h('span', { className: css.activity }, h(HeldLights, { below }), stateWord(text, state))
+            : h(Activity, { hidden, below, time: timeOf(at, time, row.open && at !== facts.at) })))
         }
         /** Open a Project's session; a refused or failed open marks the row (`unopened`), a success clears it. */
         function openProject(record) {
@@ -4004,22 +4111,30 @@ window.__ModuleLoader__.load({
           }
           let result
           try {
-            result = session.openProjectSession({ projectId: record.id, sessionId, name: typeof record.name === 'string' ? record.name : '', icon: projectIconOf(record.icon) })
+            result = session.openProjectSession({ projectId: record.id, sessionId, name: nameOf(record), icon: projectIconOf(record.icon) })
           } catch {
             result = false
           }
           Promise.resolve(result).then(opened => settle(opened === true), () => settle(false))
         }
+        // Held here, not in the list, so a remount (rail <-> wide column, drawer) keeps the main session it knows.
+        const readAsks = asksReader()
         /**
-         * The board's Project records for the list, followed live (projectFeed); each new list also
+         * What `read` takes of a page-stream topic, followed live (topicFeed). Re-read when fishball-ui's
+         * stream service comes or goes (the page can mount before it).
+         */
+        function useTopic(topic, read) {
+          const stream = ctx.get?.(SIDEBAR.pageStream)
+          const feed = React.useMemo(() => topicFeed(stream, topic, read), [stream, topic, read])
+          return React.useSyncExternalStore(feed.subscribe, feed.get)
+        }
+        /**
+         * The board's Project records for the list, followed live; each new list also
          * reaches the page's own records (syncProjects), so an approved Project conversation follows
-         * a rename or an archive with the board closed. Re-read when fishball-ui's stream service
-         * comes or goes (the page can mount before it).
+         * a rename or an archive with the board closed.
          */
         function useProjects() {
-          const stream = ctx.get?.(SIDEBAR.pageStream)
-          const feed = React.useMemo(() => projectFeed(stream), [stream])
-          const projects = React.useSyncExternalStore(feed.subscribe, feed.get)
+          const projects = useTopic(SIDEBAR.topic, boardProjects)
           React.useEffect(() => { if (projects !== null) session.syncProjects(projects) }, [projects])
           return projects
         }
@@ -4089,7 +4204,7 @@ window.__ModuleLoader__.load({
          * folds the owner last saw: rows that arrive join its end, rows that go leave; the newest order,
          * folds and step apply once at release. The step follows the deepest visible level.
          */
-        function TreeList({ tree, text, words, live, now, failed }) {
+        function TreeList({ tree, text, live, now, failed }) {
           const [list, setList] = React.useState(null)
           const held = useHold(list)
           const [focused, setFocused] = React.useState(null)
@@ -4145,13 +4260,14 @@ window.__ModuleLoader__.load({
             ref: setList, className: SIDEBAR.css.list, role: TREE.role.tree, 'aria-label': text.sessions, [SIDEBAR.hook.step]: step,
             onKeyDown, onFocus: (event) => { const id = event.target?.getAttribute?.(SIDEBAR.hook.project); if (id) setFocused(id) },
           }, rows.map(row => h(TreeRow, {
-            key: row.id, tree, row, step, text, words, live, now, unavailable: failed.has(tree.record(row.id).projectSessionId),
+            key: row.id, tree, row, step, text, live, now, unavailable: failed.has(tree.record(row.id).projectSessionId),
             tabbable: row.id === tabbableId, onToggle: toggle,
           })))
         }
         /**
-         * The rail (README "窄屏和图标栏"): main and the first-level Projects, each icon with its branch's
-         * most urgent state on its corner. A grouping icon widens the sidebar onto its branch.
+         * The rail (README "窄屏和图标栏"): main and the first-level Projects, each icon with its own session's
+         * light on its corner, or without one the first of the sessions below it, which the rail never shows
+         * as rows. A grouping icon widens the sidebar onto its branch.
          */
         function RailList({ tree, text, failed }) {
           return h('ul', { className: SIDEBAR.css.list }, tree.sorted(TREE.home).map(id => {
@@ -4161,13 +4277,11 @@ window.__ModuleLoader__.load({
             const disabled = !grouping && sessionState !== SIDEBAR.status.active
             const state = disabled ? sessionState : !grouping && failed.has(record.projectSessionId) ? SIDEBAR.unavailable : undefined
             const facts = tree.facts(id)
-            const branch = tree.branch(id)
-            const badge = disabled ? null : urgent(branch.tone, branch.running > 0 ? TREE.signal.running : null)
-            const name = typeof record.name === 'string' ? record.name : ''
+            const below = childLights(tree, id)
             return h('li', { key: id }, h(SessionRow, {
               wide: false, kind: grouping ? SIDEBAR.groupKind : SIDEBAR.kind.project, sessionId: grouping ? undefined : record.projectSessionId, projectId: id,
-              name, title: name, current: facts.current, currentInside: branch.current && !facts.current,
-              stateText: state === undefined ? undefined : text.state[state], state, disabled, badge: badge ?? undefined,
+              name: nameOf(record), label: labelOf(text, pathOf(record), disabled ? { state, below } : { state, facts, below }), current: facts.current, currentInside: tree.branch(id).current && !facts.current,
+              state, disabled, light: disabled ? undefined : lightOf(facts), childLight: TREE.signal[below[0]?.light],
               icon: h(Face, { look: iconLookOf(record, TREE.railSeatPx, TREE.railGlyphPx) }),
               onClick: () => {
                 if (!grouping) return openProject(record)
@@ -4183,10 +4297,10 @@ window.__ModuleLoader__.load({
          */
         function SessionList({ wide }) {
           const text = useText(locale)
-          const words = ctx.locale.bind(TREE.words.namespace)
           const list = React.useSyncExternalStore(sessionList.subscribe, sessionList.get)
           const statuses = React.useSyncExternalStore(sessionStatus.subscribe, sessionStatus.get)
           const projects = useProjects()
+          const asks = useTopic(SIDEBAR.asks.topic, readAsks)
           const managerId = useCell(manager)
           const view = useCell(viewKind)
           const projectTarget = useCell(approvedProject)
@@ -4199,21 +4313,28 @@ window.__ModuleLoader__.load({
           const root = React.useRef(null)
           useLanguageSwap(root)
           const shown = view === PAGE.view.main ? managerId : view === PAGE.view.project ? projectTarget?.sessionId ?? null : null
-          const read = { list, statuses, now, shown }
           const forest = projectForest(projects)
+          // The main row's own session: while the page's lookup of it fails or finds none (a page left open over a
+          // DSH restart), its lights are still true, so the one core named last (asksReader) stands in.
+          const cardsMain = asks?.managerSessionId ?? managerId
+          const mainId = filled(managerId) ? managerId : cardsMain
+          const withSession = recordsOf(forest).filter(record => sessionStateOf(record) !== null)
+          const openable = withSession.filter(record => sessionStateOf(record) === SIDEBAR.status.active)
+          const read = { list, statuses, asked: askedSessions(asks?.cards ?? [], cardsMain, projects === null ? null : openable), now, shown }
           const tree = projectTree(forest, read)
           const top = tree.children(TREE.home)
-          const dated = [managerId, ...recordsOf(tree).filter(record => sessionStateOf(record) === SIDEBAR.status.active).map(record => record.projectSessionId)].filter(filled)
-          // A session's time comes with DSH's live projection frames once it is in memory; a cold one
-          // is read once (DSH keeps the read and its live frames from then on).
+          const dated = [mainId, ...withSession.map(record => record.projectSessionId)].filter(filled)
+          // A session's time and reply outcome come with DSH's live projection frames once it is in memory;
+          // a cold one is read once (DSH keeps the read and its live frames from then on), also one that cannot
+          // be opened: a Project that failed to start still shows its failed reply on its ancestors (childLights).
           React.useEffect(() => {
             for (const sessionId of dated) {
-              if (!activityKnown(list, sessionId) && SIDEBAR.unread.includes(list?.projectionsBySession?.[sessionId]?.state)) {
+              if (![SIDEBAR.activityKey, SIDEBAR.failedKey].every(key => projectionKnown(list, sessionId, key)) && SIDEBAR.unread.includes(list?.projectionsBySession?.[sessionId]?.state)) {
                 void Promise.resolve(ctx.sessions.refreshProjections?.(sessionId)).catch(() => {})
               }
             }
           }, [list, dated.join()])
-          const live = dated.every(sessionId => activityKnown(list, sessionId))
+          const live = dated.every(sessionId => projectionKnown(list, sessionId, SIDEBAR.activityKey))
           // Manual folds lapse here, in the wide list and the rail alike; only once the Projects are known,
           // since a list not yet read is no sign that a branch has gone.
           React.useEffect(() => { if (projects !== null) lapseFolds(tree) })
@@ -4232,10 +4353,10 @@ window.__ModuleLoader__.load({
             ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions,
           },
           wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
-          h(MainRow, { wide, text, words, current: view === PAGE.view.main, facts: sessionFacts(filled(managerId) ? managerId : null, read), now }),
+          h(MainRow, { wide, text, current: view === PAGE.view.main, facts: sessionFacts(mainId, read), now }),
           wide && projects !== null && top.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
           top.length === 0 ? null : wide
-            ? h(TreeList, { tree, text, words, live, now, failed })
+            ? h(TreeList, { tree, text, live, now, failed })
             : h(RailList, { tree, text, failed }))
         }
         // Consume the native launcher owner callback instead of inventing a global settings API: the

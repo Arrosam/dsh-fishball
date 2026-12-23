@@ -127,6 +127,34 @@ test('TB2b-PANEL-PROJ-01 projected review (final and step) and feedback cards ex
   assert.equal(panels.review.questions.list().find((item) => item.cardId === reviewIdA)?.projectId, P_DEFAULT, 'moved into Default card projectId p_default')
 })
 
+test('TB2b-PANEL-MOVE-01 the feedback provider reports a move of any open task once, also one without a card of its own (core places a task Session\'s card by the task\'s Project); a note, a title or a status change of such a task is not reported', async (t) => {
+  const w = await openTb2b(t)
+  const panels = panelsOn(w)
+  t.after(() => panels.dispose())
+  const plain = await w.add(A, TB2B.title('panel plain task'))
+  await w.tick()
+  await w.flush()
+  assert.deepEqual(panels.feedback.questions.list(), [], 'precondition: no feedback card')
+  let changes = 0
+  const off = panels.feedback.onChange(() => { changes += 1 })
+  t.after(() => off?.())
+  for (const [what, args, expected] of [
+    ['a note', { id: plain, note: 'fbtest note' }, 0],
+    ['a title', { id: plain, title: TB2B.title('panel plain task renamed') }, 0],
+    ['a move', { id: plain, project_id: B }, 1],
+    ['a note after the move', { id: plain, note: 'fbtest another note' }, 0],
+    ['a move to the default Project', { id: plain, project_id: P_DEFAULT }, 1],
+    ['a move back', { id: plain, project_id: A }, 1],
+    ['a status', { id: plain, status: STATUS.awaitingReview, review: TB2B.review('panel plain') }, 0],
+  ]) {
+    changes = 0
+    await w.update({ ...args, expectedVersion: w.task(plain).version })
+    await w.tick()
+    await w.flush()
+    assert.equal(changes, expected, what)
+  }
+})
+
 test('TB2b-PANEL-Q10-01 viewer scope filter: main all incl p_default; Project viewer own+descendants only; child excludes parent/sibling/Default; task viewer none', async (t) => {
   const w = await openTb2b(t)
   const panels = panelsOn(w)

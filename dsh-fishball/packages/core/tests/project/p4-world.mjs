@@ -9,6 +9,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readdir, stat } from 'node:fs/promises'
 import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
+import { sseEvents } from 'fishball-test-helpers/sse-wire'
 import { until } from 'fishball-test-helpers/wait'
 import { ManagerHostWorld, executeTool } from '../manager/ptc-host.mjs'
 import { installLoader, loadCaller } from '../manager/traced-receiver.mjs'
@@ -357,6 +358,32 @@ export async function pageFrame(w, { accept = () => true, timeoutMs = 5_000 } = 
       if (parsed.topic === SEAM_PAGE_STREAM.topic.asks && accept(parsed.frame)) return parsed.frame
     }
   } finally { await reader.cancel().catch(() => {}) }
+}
+
+/**
+ * One asks view left open, as a window keeps it: every asks frame its page stream receives, in order, in `frames`.
+ * Resolves with the first one; closes with the test.
+ */
+export async function openAsks(t, w) {
+  const stop = new AbortController()
+  const response = await w.routes.get('GET ' + SEAM_PAGE_STREAM.route)(new Request('http://127.0.0.1' + SEAM_PAGE_STREAM.route, { signal: stop.signal }))
+  assert.ok(response.ok, 'page stream refused: ' + response.status)
+  const frames = []
+  const reader = response.body.getReader()
+  const pump = (async () => {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return
+      const { data, rest } = sseEvents(buffer + decoder.decode(value, { stream: true }))
+      buffer = rest
+      for (const { topic, frame } of data.map((text) => JSON.parse(text))) if (topic === SEAM_PAGE_STREAM.topic.asks) frames.push(frame)
+    }
+  })().catch((error) => { if (!stop.signal.aborted) throw error })
+  t.after(async () => { stop.abort(); await reader.cancel().catch(() => {}); await pump })
+  await waitFor(() => frames.length > 0, { label: 'first asks frame of an open window' })
+  return { frames }
 }
 
 /** Recursively lists paths under `root` (files and directories) whose basename ends with `suffix`. */
