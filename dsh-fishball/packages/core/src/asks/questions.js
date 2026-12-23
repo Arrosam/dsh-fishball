@@ -429,6 +429,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   markers.sort((a, b) => a.seq - b.seq).forEach(rememberClose)
 
+  const upgraded = new Set()
   // An earlier build's open approval questions are withdrawn (isOutdatedApproval); openOf already hides them, whether or not
   // this write lands. Other questions of the same card stay.
   void run(async () => {
@@ -438,9 +439,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (next === undefined) continue
       await save(record, next)
       publish()
-      await finishIfComplete(record.sessionId)
+      upgraded.add(record.sessionId)
     }
+    await finishUpgraded()
   })
+  /** Ends the rounds that withdrawal completed; a task's waits until the board's port can name its issuer (bindingsChanged). */
+  async function finishUpgraded() {
+    for (const sessionId of upgraded) {
+      if (issuerOfSession(sessionId) === undefined) continue
+      upgraded.delete(sessionId)
+      await finishIfComplete(sessionId)
+    }
+  }
 
   const held = (round) => [...claims.values()].filter((ref) => roundKey(ref) === roundKey(round))
   /**
@@ -566,7 +576,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (record.approval === undefined || isSkip(answer)) continue
       // Its rejection stands; words DSH gave back may be sent again.
       if (record.declined === true && !allows) continue
-      const reason = unavailableOf(record) ?? await approvals.check(record.approval, issuerOf(record))
+      const reason = unavailableOf(record) ?? await approvals.check(record.approval, issuerOf(record), allows)
       if (reason !== undefined && (allows || APPROVAL_CARD.over.includes(reason))) return reason
     }
     return undefined
@@ -1246,8 +1256,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
   function cardItem(record, pending) {
     const { cardId, askedAt, sessionId, taskId, approval, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    // A rejection DSH gave back is shown as open, so its words can be sent again; an allow of it stays refused (approvalHeld).
     const { shown: _shown, bindingId: _bindingId, ...listed } = approval ?? {}
-    const unavailable = approval === undefined || pending.length === 0 ? undefined : unavailableOf(record)
+    const unavailable = approval === undefined || pending.length === 0 || (record.declined === true && record.returnedAnswers?.length > 0) ? undefined : unavailableOf(record)
     const projectId = scopeProjectOf(record)
     const issuer = { sessionId, ...(taskId === undefined ? {} : { taskId }), ...(projectId === undefined ? {} : { projectId }) }
     // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
@@ -1320,7 +1331,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     /** Main's silent copies of every task round sent so far (C05): only closed rounds'; unchecked stored data. */
     answerCopies: () => [...copied].flatMap(([key, kept]) => (ended.has(key) && Array.isArray(kept) ? kept : [])),
     /** The board's task bindings may have changed (its port came or went): which task cards are listed may differ (C01). */
-    bindingsChanged: publish,
+    bindingsChanged() {
+      publish()
+      if (upgraded.size > 0) void run(finishUpgraded)
+    },
     replayAnswers, taskQuestionOpen,
     answer, closeDeck, deck, wakeSources, prepare, recover,
     /**

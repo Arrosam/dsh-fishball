@@ -92,7 +92,7 @@ window.__ModuleLoader__.load({
         : h('span', { key: index, className: C.code, [HOOK.code]: true }, piece.code))))
       const Parts = ({ parts, copy }) => parts.map((part, index) => (part.mark === AP.masked
         ? h('mark', { key: index, className: C.masked, [HOOK.masked]: true }, copy.approval.masked)
-        : h(part.mark === AP.danger ? 'strong' : 'span', { key: index, ...(part.mark === AP.danger ? { className: C.danger, [HOOK.danger]: true } : {}) }, h(Plain, { text: part.text }))))
+        : h('span', { key: index, ...(part.mark === AP.danger ? { className: C.danger, [HOOK.danger]: true } : {}) }, h(Plain, { text: part.text }))))
       const Fact = ({ name, children }) => h('div', { className: C.fact }, h('span', null, name), h('code', null, children))
 
       /** One argument of the call: whole, or its preview (previewOf) while `open` is false. */
@@ -122,7 +122,7 @@ window.__ModuleLoader__.load({
         return h(React.Fragment, null,
           risk === AP.low ? null : h('div', { className: C.risk, [HOOK.risk]: risk },
             h('svg', { width: ASKS_UI.icon.size, height: ASKS_UI.icon.size, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: ALERT, fill: 'none', stroke: 'currentColor', strokeWidth: ASKS_UI.icon.stroke, strokeLinejoin: 'round' })),
-            h('b', null, words.highRisk), h('span', null, labels.map((label) => wordOf(words.labels, label)).join(' · '))),
+            h('b', null, words.highRisk), h('span', null, h(Plain, { text: labels.map((label) => wordOf(words.labels, label)).join(' · ') }))),
           h('div', { className: C.facts, [HOOK.approval]: true },
             h('div', { className: C.ids }, [[words.dsh, approval.target ?? approval.targetId], [words.session, approval.sessionId], [words.request, approval.requestId]]
               .map(([name, value]) => h('span', { key: name }, name, h('b', null, h(Plain, { text: value }))))),

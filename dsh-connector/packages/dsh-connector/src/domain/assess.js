@@ -33,7 +33,7 @@ export const ASSESS = Object.freeze({
     write: Object.freeze({ path: 'file_path', label: LABEL.overwrite }),
     edit: Object.freeze({ path: 'file_path', label: LABEL.overwrite }),
   }),
-  patch: Object.freeze({ tool: 'apply_patch', argument: 'input', header: /^\*\*\* (Add|Delete|Update) File: .*$/gm, label: Object.freeze({ Delete: LABEL.delete, Update: LABEL.overwrite }) }),
+  patch: Object.freeze({ tool: 'apply_patch', argument: 'input', header: /^\*\*\* (?:(Add|Delete|Update) File|Move to): .*$/gm, label: Object.freeze({ Delete: LABEL.delete, Update: LABEL.overwrite }) }),
   /** Programs that only print, and the short options that make one of them read more than its words name. */
   readOnly: Object.freeze({ cat: '', ls: '', head: '', tail: '', wc: '', stat: '', du: '', pwd: '', echo: '', grep: 'rRfd' }),
   /** Its words are printed, not opened. */
@@ -52,7 +52,9 @@ export const ASSESS = Object.freeze({
   /** An option or variable that holds a credential although the shared rules do not split its name. */
   secretName: /(?:password|passwd|passphrase|passwort|_pwd|secret|token|api_?key)$/i,
   /** A name that is certainly the credential's own. Any other the shared rules take for one (key, secret-id, delete-secret-keys) may name what the call acts on. */
-  clearName: /(?:tokens?|secrets?|passwords?|passwd|passphrase|_pwd|credentials?|authorization|cookie|(?:api|access|private|secret|auth)[ _-]?key)$/i,
+  clearName: /(?:tokens?|secrets?|passwords?|passwd|passphrase|_pwd|credentials?|authorization|cookie|(?:api|access|private|secret|auth)[ _-]?key|access[ _-]?key[ _-]?id)$/i,
+  /** Words after which NAME=value sets a variable, as it does before the program. */
+  assigns: Object.freeze(['export', 'env', 'declare', 'typeset', 'local', 'readonly', 'sudo']),
   /** Headers whose value is one credential, spaces and all. */
   header: /(?:authorization|cookie)$/i,
   /** Options whose value is a credential although their name does not say so. apart: the value may be the next word; flags: short options clustered before it; only: with this word. */
@@ -274,7 +276,7 @@ function judgeCommand(command, place) {
 function judgePatch(patch) {
   const headers = [...patch.matchAll(ASSESS.patch.header)].map((match) => ({ kind: match[1], start: match.index, end: match.index + match[0].length }))
   const labelled = headers.filter(({ kind }) => Object.hasOwn(ASSESS.patch.label, kind))
-  return { found: labelled.map(({ kind, ...at }) => [ASSESS.patch.label[kind], at]), understood: labelled.length > 0 && labelled.length === headers.length }
+  return { headers, found: labelled.map(({ kind, ...at }) => [ASSESS.patch.label[kind], at]), understood: labelled.length > 0 && labelled.length === headers.length }
 }
 
 /** What the call does, by argument name: {field, found, understood}, or undefined for a tool this module does not know. */
@@ -306,7 +308,9 @@ function optionSecrets(command) {
     const next = words[index + 1]
     const apart = next === undefined ? [] : [{ start: next.start, end: next.end, name: word.start }]
     const [named, value] = [word.text.split('=', 1)[0], word.text.indexOf('=')]
-    if (word.text.startsWith('--') || ASSESS.assignment.test(word.text)) {
+    // Elsewhere name=value is data of the program (a form field): the shared rules mask its value alone.
+    const sets = ASSESS.assignment.test(word.text) && words.slice(0, index).every(({ text }) => ASSESS.assignment.test(text) || ASSESS.assigns.includes(text) || text.startsWith('-'))
+    if (word.text.startsWith('--') || sets) {
       if (value < 0 && (isCredentialName(named) || ASSESS.secretName.test(named))) return apart
       if (value >= 0 && ASSESS.secretName.test(named)) return [{ start: word.start + value + 1, end: word.end, name: word.start }]
     }
@@ -315,7 +319,8 @@ function optionSecrets(command) {
     const option = flags === 0 ? word.text : '-' + word.text.slice(flags)
     const name = program.names.find((candidate) => option === candidate || option.startsWith(candidate.startsWith('--') ? candidate + '=' : candidate))
     if (name === undefined) return []
-    if (option !== name) return [{ start: word.end - (option.length - name.length) + (name.startsWith('--') ? 1 : 0), end: word.end }]
+    // From the word's start: its text has no quotes, so counting back from its end would show part of a quoted value.
+    if (option !== name) return [{ start: word.start + flags + name.length - (flags === 0 ? 0 : 1) + (name.startsWith('--') ? 1 : 0), end: word.end }]
     return program.apart ? apart.map(({ start, end }) => ({ start, end })) : []
   }))
 }
@@ -337,14 +342,13 @@ function fitted(text, span, words) {
   const value = text.slice(start, end)
   if (value === '' || ASSESS.variable.test(value)) return []
   const name = span.name === undefined ? undefined : text.slice(span.name, span.start).replace(/[\s:=>"'\\]+$/, '')
-  const enclosed = ASSESS.quotes.includes(text[start - 1]) && text[end] === text[start - 1]
   const word = words?.find((candidate) => candidate.start <= start && end <= candidate.end)
   const bare = value.replace(/^["']|["']$/g, '')
   const spaced = /\s/.test(bare)
-  const single = words === undefined ? enclosed || !spaced
+  const single = words === undefined ? !spaced
     : word !== undefined && !ASSESS.substitution.test(text.slice(start - 1, end + 1)) && !bare.startsWith('!') && (!spaced || ASSESS.header.test(name ?? ''))
-  // A variable set here and used further on is whatever the command makes of it.
-  const used = words !== undefined && name !== undefined && ASSESS.assignment.test(name + '=') && new RegExp('\\$\\{?' + name + '\\b').test(text)
+  // A name the command holds twice may be a variable it uses further on, for anything, however it refers to it.
+  const used = words !== undefined && name !== undefined && ASSESS.assignment.test(name + '=') && text.split(new RegExp('\\b' + name.replace(/\W/g, '') + '\\b')).length > 2
   return [{ start, end, wide: !single, opaque: !single || used || (name !== undefined && !ASSESS.clearName.test(name)) }]
 }
 
@@ -402,7 +406,9 @@ function shownFields(args, { isKnown, judged, isCommand, root }) {
     const dangers = judgedField ? judged.found.map(([, at]) => at) : []
     credential ||= certain
     // What a file tool writes may hold any name and any long run; what the call acts on must stay readable, and no mask may cover more than a value.
-    hidden ||= wide || ((!isKnown || judgedField) && masks.some((mask) => mask.opaque && (name !== ASSESS.patch.argument || dangers.some((at) => mask.start < at.end && at.start < mask.end))))
+    const names = judged?.headers ?? [{ start: 0, end: text.length }]
+    hidden ||= wide || (isKnown && !isCommand ? judgedField && masks.some((mask) => names.some((at) => mask.start < at.end && at.start < mask.end))
+      : (!isKnown || judgedField) && masks.some(({ opaque }) => opaque))
     for (const mask of masks) if (mask.end - mask.start >= ASSESS.repeatChars) values.add(text.slice(mask.start, mask.end))
     return { name, text, masks, dangers }
   })

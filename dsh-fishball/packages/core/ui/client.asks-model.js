@@ -702,7 +702,7 @@ window.__ModuleLoader__.load({
       const LATIN = /\p{Script=Latin}/u
       const LOOKALIKE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}]/gu
       // After a scheme (and a user name), or where a part starts behind a masked one.
-      const HOST = /(?:[a-z]:\/\/(?:[^\s/@]*@)?|^@)([^\s/@:?#'"\\]*[^\x00-\x7F][^\s/@:?#'"\\]*)/gu
+      const HOST = /(?:[a-z]:\/\/(?:[^\s/@]*@)?|^@)([^\s/@:?#'"\\]*[^\x00-\x7F][^\s/@:?#'"\\]*)/giu
       const codePoint = (char) => 'U+' + char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')
       function asciiHost(host) {
         try { return new URL('http://' + host).hostname } catch { return undefined }
@@ -773,13 +773,13 @@ window.__ModuleLoader__.load({
         ...draft, text: plainOf(draft.text),
         references: draft.references.map((reference) => Object.freeze({ ...reference, offset: reference.offset - marksIn(draft.text.slice(0, reference.offset)) })),
       }) : draft)
-      // Chips are part of the text, so text and attachments say whether anything is there.
       /** `draft` with the one mark in first place (APPROVAL_PICK). A command chip only stands first, so it becomes its text. */
       const markFirst = (draft) => {
         const free = markFree(draft)
         return draftOf({ ...free, text: MARK + free.text, command: null,
           references: free.references.map((reference) => Object.freeze({ ...reference, offset: reference.offset + MARK.length })) })
       }
+      // Chips are part of the text, so text and attachments say whether anything is there.
       const isEmptyDraft = (draft) => draft.text === '' && draft.attachmentIds.length === 0
       /** DSH's composer state (InputState: `draft`, `occurrences`, `claim`, `attachmentIds`) as a draft with `picks`. */
       const composerDraftOf = ({ draft, occurrences, claim, attachmentIds }, picks = null) => draftOf({
@@ -868,6 +868,8 @@ window.__ModuleLoader__.load({
       }
 
       const isId = (value) => typeof value === 'string' && value !== ''
+      /** Whether an answer body carries the owner's click on Allow. It lives in this page only: a reload must never post it again. */
+      const allowsIn = (body) => body?.cards?.some((card) => card.answers?.some((answer) => answer[ASKS_UI.clickedFlag] === true)) === true
       // One guarded send per tab. Keep the exact wire body (including serialized attachments)
       // until core confirms or refuses it. A close can outlive both its window and its POST.
       // Kept per conversation `scope` (the composer that sent it); its `sessionId` and `deckId` are the issuer round it was
@@ -876,6 +878,7 @@ window.__ModuleLoader__.load({
         const pending = readJson(S.pendingOf(scope), null)
         if (!isRecord(pending) || !isId(pending.sessionId) || !isId(pending.deckId)) return null
         const { sessionId, deckId, body, key, draft } = pending
+        if (allowsIn(body)) return null
         if (!body) return pending.close === true ? { sessionId, deckId, close: true } : null
         const card = body.cards?.[0]
         if (body.sessionId !== sessionId || body.deckId !== deckId || typeof body.submissionId !== 'string'
@@ -947,7 +950,7 @@ window.__ModuleLoader__.load({
           const rebound = next.draftKey !== state.draftKey || next.drafts !== state.drafts || next.chosen !== state.chosen
           if (rebound && next.draftScope !== null && next.draftScope === state.draftScope) writeBinding(next.draftScope, next)
           if (next.pending !== state.pending && next.draftScope === state.draftScope && next.draftScope !== null) {
-            write(S.pendingOf(next.draftScope), next.pending ? JSON.stringify(next.pending) : null)
+            write(S.pendingOf(next.draftScope), next.pending && !allowsIn(next.pending.body) ? JSON.stringify(next.pending) : null)
           }
           state = next
           for (const listener of [...listeners]) listener()

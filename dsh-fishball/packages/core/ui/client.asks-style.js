@@ -192,6 +192,8 @@ window.__ModuleLoader__.load({
         `.${C.fact}{display:flex;align-items:baseline;gap:10px}`,
         `.${C.fact}>span{flex:none;min-width:60px;max-width:50%}`,
         `.${C.fact} code,.${C.call}{color:var(--dsw-alias-label-primary);font:13px/1.6 var(--ds-font-family-code,monospace);white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr}`,
+        // The characters in the order the shell reads them: right-to-left letters must not swap a command's words.
+        `.${C.fact} code bdi,.${C.call} bdi,.${C.ids} bdi{direction:ltr;unicode-bidi:isolate-override}`,
         `.${C.fact} code{min-width:0}`,
         `.${C.call}{margin:5px 0 0;padding:9px 12px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:var(--dsw-specific-selector)}`,
         `.${C.danger}{background:color-mix(in srgb,var(--fb-kind) 14%,transparent);color:var(--fb-kind);font-weight:700;text-decoration:underline;text-underline-offset:3px}`,

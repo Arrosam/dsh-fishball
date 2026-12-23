@@ -334,8 +334,9 @@ export const approvingOptionOf = (question, { selected }) => question?.options?.
 export const approvesUnclicked = (questions, answers) => Array.isArray(answers) && answers.some((item) => Array.isArray(item?.selected)
   && item[QUESTION_CARD.clickedFlag] !== true && approvingOptionOf(questions.find(({ id }) => id === item.id), item) !== undefined)
 
-/** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
+/** Text with at least one character that shows. */
 const SHOWS = /[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+/** A note as core keeps it: trimmed, without the deck's composer mark (QUESTION_CARD.composerMark). */
 const noteOf = (custom) => custom?.replaceAll(QUESTION_CARD.composerMark, '').trim()
 /**
  * Whether `answer` (`{selected, custom}`, custom normalized) is one `question` takes (the owner, 2026-12-15): its

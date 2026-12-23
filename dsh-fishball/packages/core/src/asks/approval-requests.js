@@ -21,7 +21,7 @@ const T = MCP.tools
 const EVERY_SESSION = Object.freeze({ reads: () => true })
 const no = (reason) => Object.freeze({ ok: false, reason })
 
-/** DSH's own marks of a call that runs with full access: its session's mode, the reason of an escalation (dsh-sandbox), the call's argument. */
+/** A second lock beside the connector's own judgement (the owner: such a request is never low). DSH's marks of a call that runs with full access: its session's mode, the reason of an escalation (dsh-sandbox), the call's argument. */
 const FULL_ACCESS = Object.freeze({ mode: 'danger-full-access', argument: 'sandbox_permissions', reason: 'escalate sandbox to danger-full-access' })
 function asksFullAccess(row) {
   if (row.sandboxMode === FULL_ACCESS.mode) return true
@@ -158,12 +158,13 @@ export function createApprovalRequests({ answers, authorize, ownerOf, targets, c
 
     stateOf,
 
-    /** Why `approval` cannot be allowed now, read live, or undefined when it can. */
-    async check(approval, issuer) {
+    /** Why `approval` cannot be allowed now, read live, or undefined when it can. A rejection (`allows` false) only needs the same request, whatever it does by now. */
+    async check(approval, issuer, allows = true) {
       const state = stateOf(approval, issuer)
       if (state !== undefined) return state
       const found = await read(approval)
       if (!found.ok) return found.reason
+      if (!allows) return stateOf(approval, issuer)
       if (found.assessment.blocked !== undefined) return APPROVAL_CARD.blocked[found.assessment.blocked] ?? U.incomplete
       // What the card showed is what is allowed.
       return isDeepStrictEqual(found.assessment, approval.assessment) ? stateOf(approval, issuer) : U.changed

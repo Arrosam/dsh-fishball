@@ -386,6 +386,8 @@ window.__ModuleLoader__.load({
           return post(EXIT.answer, async (entry) => {
             const attachments = await attachmentsOf(sent.attachmentIds)
             if (attachments === undefined || !boundTo(key) || !holdsDraft(port?.read(), sent)) return undefined
+            // An Allow dropped meanwhile stays dropped, also when the card looks as before again (follow).
+            if (chosen?.fresh && chosenOf(key) !== chosen) return undefined
             return answerBodyOf(entry, wireAnswerOf(entry.question, text, chosen, entry.kind), attachments, sent.sessionId)
           }, sent)
         }
@@ -638,8 +640,9 @@ window.__ModuleLoader__.load({
           const { sessionId, draft, draftRev } = composer
           if (fence?.sessionId === sessionId) fence.retained?.observe(composer)
           if (fence?.rev === null && fence.sessionId === sessionId && fence.text === draft) fence.rev = draftRev
-          if (!live) return
           const { chosen } = store.get()
+          // An approval's Allow lapses for good even on a stale stream; any other pick is judged once the stream is back.
+          if (!live && !chosen?.fresh) return
           const entry = entryOf(chosen?.key)
           if (lapsedChoice(entry?.question, chosen, draft, entry?.kind)) store.set({ chosen: null })
         }
@@ -766,6 +769,8 @@ window.__ModuleLoader__.load({
             readers -= 1
             if (readers === 0) {
               release?.(); release = null; connected = false
+              // The owner went to another conversation: an Allow chosen here, and the review it stood on, are not theirs any more.
+              store.set({ reviewed: null, ...(store.get().chosen?.fresh ? { chosen: null } : {}) })
               // A conversation that never resolved an owner scope (task dock) needs no retained controller.
               if (!hadScope) evict?.()
             }
