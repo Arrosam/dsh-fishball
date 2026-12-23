@@ -35,14 +35,14 @@ import { routeWorld } from './subject.mjs'
 const T = Object.freeze({ timeout: WAIT.testMs })
 const D = RX.dsh
 const S = RX.sessions
-const row = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), T, fn)
+export const row = (sdk, id, part, title, fn) => test(caseName(sdk, id, part, title), T, fn)
 
 // ------------------------------------------------------------------------------------------------
 // Modules
 
 const loaded = new Map()
 /** A connector module bound to `sdk`, with `names` required as exports. */
-function moduleOf(sdk, entry, names = []) {
+export function moduleOf(sdk, entry, names = []) {
   const key = sdk + '\0' + entry
   if (!loaded.has(key)) {
     loaded.set(key, (async () => {
@@ -133,18 +133,30 @@ function stubServices(ctx) {
 }
 
 /**
- * One world for `t`: A (and B) paired, sessions S and T, the session domain composed over the real
- * routing. Returns `{w, d, seam, switches, settlements, A, B, call(...)}`.
+ * DSH's sandbox policy and working directory as the domain reads them: `policy.mode` and `policy.root` (undefined:
+ * DSH cannot tell), and `policy.host` (`{id, cwd}`: the session's calls run on that machine), which a row may change. The assessment of a call needs both (approval cards, SPEC A3).
  */
-async function domainWorld(t, sdk, { removed = RX.requestSettings } = {}) {
+function policyServices(ctx, policy) {
+  ctx.provide(D.sandboxPolicy, { resolve: () => ({ mode: policy.mode, workspaceRoot: policy.root }) })
+  ctx.provide(D.workingDirectory, { get: () => policy.root, host: () => policy.host })
+}
+
+/**
+ * One world for `t`: A (and B) paired, sessions S and T, the session domain composed over the real
+ * routing. `before(w, {seam, A, B})` runs once the routing is open and before the domain first opens (a row seeds
+ * an earlier connector's records there). Returns `{w, d, seam, policy, switches, settlements, A, B, call(...),
+ * restart()}`; `restart(arm)` is a connector restart over the same files, `arm(x)` running before the domain opens.
+ */
+export async function domainWorld(t, sdk, { removed = RX.requestSettings, before = async () => {} } = {}) {
   const mod = await moduleOf(sdk, RX.domainEntry, [RX.domainFactory])
   // `removed`: request switches the connector no longer has (H1 / H2), handed over anyway to show they change nothing.
   const switches = { failSettlement: false, failStage: false, removed }
+  const policy = { ...RX.policy }
   let seam
-  const w = await routeWorld(t, sdk, { port: reviewPort(switches), prepare: (ctx) => { seam = storageSeam(ctx); stubServices(ctx) } })
+  const w = await routeWorld(t, sdk, { port: reviewPort(switches), prepare: (ctx) => { seam = storageSeam(ctx); stubServices(ctx); policyServices(ctx, policy) } })
   // Every settlement the domain hands routing (HIGH-RISK-APPROVAL: a principal's carries risk and reason).
   const settlements = []
-  const routing = new Proxy(w.routing, {
+  const recording = (routing) => new Proxy(routing, {
     get(target, key) {
       if (key === 'settle') return (offerId, settlement, options) => { settlements.push(settlement); return target.settle(offerId, settlement, options) }
       const value = target[key]
@@ -152,27 +164,32 @@ async function domainWorld(t, sdk, { removed = RX.requestSettings } = {}) {
     },
   })
   const readSettings = () => ({ ...switches.removed })
-  const d = await mod[RX.domainFactory](w.ctx, {
-    storageDomain: w.helpers, readLimits: () => RX.readLimits, readSettings, routing, logger: w.logger,
-  })
-  w.beforeClose(() => d.close())
-  // Registered after the domain, so it runs first: every call still waiting is aborted before the domain closes.
   const calls = []
-  w.beforeClose(() => { for (const c of calls) c.control.abort() })
+  let d
+  const open = async () => {
+    d = await mod[RX.domainFactory](w.ctx, {
+      storageDomain: w.helpers, readLimits: () => RX.readLimits, readSettings, routing: recording(w.routing), logger: w.logger,
+    })
+    w.beforeClose(() => d.close())
+    // Registered after the domain, so it runs first: every call still waiting is aborted before the domain closes.
+    w.beforeClose(() => { for (const c of calls) c.control.abort() })
+  }
   const A = w.principal(RX.ids.a)
   const B = w.principal(RX.ids.b)
   for (const s of Object.values(S)) w.session(s)
+  await before(w, { seam, A, B })
+  await open()
   let n = 0
   /**
    * A permission request through DSH's approval waterfall for one shell call of `command` in
-   * `sessionId`. The stock prompt (the waterfall's `next`) waits until the call is aborted.
+   * `sessionId` (`extra`: more arguments of the call). The stock prompt (the waterfall's `next`) waits until the call is aborted.
    * Returns `{outcome, settled(), control, command}`.
    */
-  function call(sessionId, command) {
+  function call(sessionId, command, extra = {}) {
     n += 1
     const callId = `call_fbtest_rx_${n}`
-    const events = [{ type: D.assistantEvent, data: { message: { content: [{ type: D.toolCallBlock, id: callId, name: RX.shellTool, arguments: JSON.stringify({ [RX.shellArgument]: command }) }] } } }]
-    const agent = { id: sessionId, session: { snapshotEvents: () => events } }
+    const events = [{ type: D.assistantEvent, data: { message: { content: [{ type: D.toolCallBlock, id: callId, name: RX.shellTool, arguments: JSON.stringify({ description: RX.shellDescription, [RX.shellArgument]: command, ...extra }) }] } } }]
+    const agent = { id: sessionId, session: { id: sessionId, header: { cwd: policy.root }, snapshotEvents: () => events } }
     const control = new AbortController()
     // `stockShown()`: whether the request reached the stock prompt (NO-DIRECT-TO-USER part 2: never for a managed session).
     let shown = false
@@ -184,15 +201,20 @@ async function domainWorld(t, sdk, { removed = RX.requestSettings } = {}) {
     calls.push(c)
     return c
   }
-  return { w, d, seam, switches, settlements, A, B, call }
+  return {
+    w, policy, switches, settlements, A, B, call,
+    get d() { return d },
+    get seam() { return seam },
+    async restart(arm = () => {}) { await w.reopen(); arm(this); await open() },
+  }
 }
 
 /** The live offer of `sessionId` whose arguments carry `command`, or undefined. */
-const offerFor = (x, sessionId, command) => x.w.routing.liveOffers(sessionId).find((o) => o.descriptor.arguments.includes(command))
+export const offerFor = (x, sessionId, command) => x.w.routing.liveOffers(sessionId).find((o) => o.descriptor.arguments.includes(command))
 
 /** A call that is offered: the request and its live offer. */
-async function asked(x, sessionId, command) {
-  const c = x.call(sessionId, command)
+export async function asked(x, sessionId, command, extra) {
+  const c = x.call(sessionId, command, extra)
   await until(() => offerFor(x, sessionId, command) !== undefined || c.settled(), `an offer for ${command}`)
   const offer = offerFor(x, sessionId, command)
   // The outcome is read only when there is no offer: a message is built eagerly, and the call waits while offered.
@@ -201,8 +223,8 @@ async function asked(x, sessionId, command) {
 }
 
 /** What a call of `command` in `sessionId` meets now: `covered` (allowed once, no offer) or `offered` (then aborted). */
-async function fateOf(x, sessionId, command) {
-  const c = x.call(sessionId, command)
+export async function fateOf(x, sessionId, command, extra) {
+  const c = x.call(sessionId, command, extra)
   await until(() => c.settled() || offerFor(x, sessionId, command) !== undefined, `${command} to be covered or offered`)
   if (offerFor(x, sessionId, command) !== undefined) {
     c.control.abort()
@@ -212,12 +234,12 @@ async function fateOf(x, sessionId, command) {
   return 'covered'
 }
 
-const answer = (x, request, a, principalKey = x.A) => x.d.interactions.answerApproval({ approvalId: request.approvalId, answer: a, principalKey })
-const allow = () => ({ decision: APPROVAL_DECISION.allow, risk: RISK.low, reason: RX.allowReason })
-const exactGrant = (expiresAt = Date.now() + RX.grantMs) => ({ decision: APPROVAL_DECISION.grant, risk: RISK.low, reason: RX.allowReason, grant: { kind: GRANT_KIND.exact, expiresAt } })
+export const answer = (x, request, a, principalKey = x.A) => x.d.interactions.answerApproval({ approvalId: request.approvalId, answer: a, principalKey })
+export const allow = () => ({ decision: APPROVAL_DECISION.allow, risk: RISK.low, reason: RX.allowReason })
+export const exactGrant = (expiresAt = Date.now() + RX.grantMs) => ({ decision: APPROVAL_DECISION.grant, risk: RISK.low, reason: RX.allowReason, grant: { kind: GRANT_KIND.exact, expiresAt } })
 
 /** A grant of A's for one exact call of `command` in `sessionId` (A manages it): returns `{grantId, command}`. */
-async function grantFor(x, sessionId, command) {
+export async function grantFor(x, sessionId, command) {
   const r = await asked(x, sessionId, command)
   const reply = await answer(x, r, exactGrant())
   assert.equal(reply?.ok, true, `harness: the grant answer was refused: ${JSON.stringify(reply)}`)
@@ -225,10 +247,10 @@ async function grantFor(x, sessionId, command) {
   assert.equal(await fateOf(x, sessionId, command), 'covered', 'harness: the new grant does not cover its own call')
   return { grantId: reply.grantId, command }
 }
-async function manage(x, sessionId, key) {
+export async function manage(x, sessionId, key) {
   assert.deepEqual(await x.w.managed.manage(sessionId, key), { ok: true }, 'harness: manage refused')
 }
-const listed = async (x) => (await x.d.interactions.listGrants()).map((g) => g.grantId)
+export const listed = async (x) => (await x.d.interactions.listGrants()).map((g) => g.grantId)
 
 /** A promise's end as data: `{value}` or `{error}`. */
 const ended = (promise) => Promise.resolve(promise).then((value) => ({ value }), (error) => ({ error }))
@@ -242,12 +264,13 @@ const grantDeletes = (x, options = {}) => x.seam.fail({ ...RX.grantsDomain, op: 
 
 // ------------------------------------------------------------------------------------------------
 // F01 — the domain over real storage
+// (the grants of these rows are of read-only commands: only a call assessed low is granted, approval cards SPEC A9)
 
 function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (a, b) revoke with a failed delete', 'revoke of A\'s active grant whose durable delete fails → never success (rejects / operation-failed); from then on the grant covers no call and is not listed', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const failing = grantDeletes(x)
     const end = await ended(x.d.interactions.revokeGrant({ grantId: g.grantId, reason: RX.reason, principalKey: x.A }))
     assert.ok(failing.count() > 0, 'harness: the revoke never tried to delete the record')
@@ -258,7 +281,7 @@ function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (c) retry after a failed delete', 'a later revoke of the same id, the delete now working → success ({ok: true}); the record is gone from storage; still covers nothing', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const failing = grantDeletes(x)
     assertFailed(await ended(x.d.interactions.revokeGrant({ grantId: g.grantId, reason: RX.reason, principalKey: x.A })), 'the first revoke')
     failing.stop()
@@ -269,7 +292,7 @@ function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (d) the successful path', 'revoke with a working delete → {ok: true}; the call is offered again; a second revoke → ended', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     assert.deepEqual(await x.d.interactions.revokeGrant({ grantId: g.grantId, reason: RX.reason, principalKey: x.A }), { ok: true })
     assert.equal(await fateOf(x, S.s, g.command), 'offered')
     assert.ok(!(await listed(x)).includes(g.grantId))
@@ -278,7 +301,7 @@ function f01Domain(sdk) {
   row(sdk, 'RX-F01', 'ST (e) end of management with a failed delete', 'Take back sweeps A\'s grant while its delete fails; S handed back to A → the grant still covers nothing and is not listed (never revived)', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const failing = grantDeletes(x)
     assert.deepEqual(await x.w.handover.takeBack(S.s), { ok: true })
     await until(() => failing.count() > 0, 'the sweep to try the grant\'s delete')
@@ -452,7 +475,7 @@ function f04(sdk) {
   row(sdk, 'RX-F04', 'DT (principal grant while settlement commits fail)', 'every settlement commit rejects; the principal\'s grant → accepted; the grant is listed and covers a later matching call', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const r = await asked(x, S.s, RX.command(1))
+    const r = await asked(x, S.s, RX.lowCommand(1))
     x.switches.failSettlement = true
     const reply = await answer(x, r, exactGrant())
     x.switches.failSettlement = false
@@ -484,7 +507,7 @@ function f05(sdk) {
   row(sdk, 'RX-F05', 'DT (stage fails)', 'A → B succession fails at the mailbox staging step → S managed by A again; A\'s grant still stored as A\'s, listed, covering', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     x.switches.failStage = true
     assert.ok((await ended(x.w.routing.succeedPrincipal(x.A, x.B, committed))).error !== undefined, 'the succession did not fail')
     x.switches.failStage = false
@@ -493,7 +516,7 @@ function f05(sdk) {
   row(sdk, 'RX-F05', 'DT (caller commit fails)', 'the caller\'s commit rejects → S managed by A again; the grant kept, covering A\'s call', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     assert.ok((await ended(x.w.routing.succeedPrincipal(x.A, x.B, async () => { throw injected() }))).error !== undefined, 'the succession did not fail')
     await assertKept(x, [S.s], [g])
   })
@@ -501,7 +524,7 @@ function f05(sdk) {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
     await manage(x, S.t, x.A)
-    const gs = [await grantFor(x, S.s, RX.command(1)), await grantFor(x, S.t, RX.command(2))]
+    const gs = [await grantFor(x, S.s, RX.lowCommand(1)), await grantFor(x, S.t, RX.lowCommand(2))]
     const failing = x.seam.fail({ ...RX.managedDomain, op: 'put', skip: 1, times: 1 })
     const end = await ended(x.w.routing.succeedPrincipal(x.A, x.B, committed))
     failing.stop()
@@ -512,7 +535,7 @@ function f05(sdk) {
   row(sdk, 'RX-F05', 'UC (succession succeeds)', 'A → B succeeds → S managed by B; the grant is B\'s (stored as B\'s, listed) and covers the call under B\'s management; no grant ends', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const g = await grantFor(x, S.s, RX.command(1))
+    const g = await grantFor(x, S.s, RX.lowCommand(1))
     const result = await x.w.routing.succeedPrincipal(x.A, x.B, committed)
     assert.equal(result?.ok, true, JSON.stringify(result))
     await x.w.routing.afterChanges?.(async () => {})
@@ -542,7 +565,7 @@ function f08(sdk) {
   row(sdk, 'RX-F08', 'DT (approval refusal matrix)', 'invalid answers do not resolve a managed offer', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const r = await asked(x, S.s, RX.command(1))
+    const r = await asked(x, S.s, RX.lowCommand(1))
     for (const [label, a, code] of [
       ['reject, no reason, no risk', { decision: APPROVAL_DECISION.reject }, REFUSAL.reasonRequired],
       ['reject, blank reason, no risk', { decision: APPROVAL_DECISION.reject, reason: ' \t ' }, REFUSAL.reasonRequired],
@@ -639,7 +662,7 @@ function f02Settle(sdk) {
 // that is recorded; a grant stays low risk; the owner's switch restores the strict rule.
 
 /** The domain's info lines recording a high-risk allow (permissions.js auditHighRisk). */
-const highRiskLines = (x) => x.w.logger.lines.filter((line) => line.level === 'info' && line.text.includes(RX.highRisk.logMarker))
+export const highRiskLines = (x) => x.w.logger.lines.filter((line) => line.level === 'info' && line.text.includes(RX.highRisk.logMarker))
 const allowHigh = (reason = RX.highRisk.reason) => ({ decision: APPROVAL_DECISION.allow, risk: RISK.high, reason })
 
 function highRisk(sdk) {
@@ -687,7 +710,7 @@ function highRisk(sdk) {
   row(sdk, 'HR-03', 'DT (grant + low + reason)', 'accepted as before; the settlement records risk low and the reason; no high-risk record', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const { grantId } = await grantFor(x, S.s, RX.command(1))
+    const { grantId } = await grantFor(x, S.s, RX.lowCommand(1))
     assert.deepEqual(await listed(x), [grantId])
     assert.deepEqual(x.settlements.map((s) => [s.by, s.risk, s.reason]), [[SETTLED_BY.principal, RISK.low, RX.allowReason]])
     assert.deepEqual(highRiskLines(x), [])
@@ -702,7 +725,7 @@ function highRisk(sdk) {
       assert.deepEqual(await answer(x, r, allowHigh()), { ok: true })
       assert.equal(await r.outcome, D.outcome.allowed)
       assert.equal(highRiskLines(x).length, 1)
-      const low = await asked(x, S.s, RX.command(2))
+      const low = await asked(x, S.s, RX.lowCommand(2))
       assert.deepEqual(await answer(x, low, allow()), { ok: true })
       assert.equal(await low.outcome, D.outcome.allowed)
       assert.equal(highRiskLines(x).length, 1)
@@ -731,7 +754,7 @@ function highRisk(sdk) {
   row(sdk, 'HR-06', 'EP (allow + low; reject + high)', 'accepted; each settlement records its risk and reason; neither writes a high-risk record', async (t) => {
     const x = await domainWorld(t, sdk)
     await manage(x, S.s, x.A)
-    const a = await asked(x, S.s, RX.command(1))
+    const a = await asked(x, S.s, RX.lowCommand(1))
     assert.deepEqual(await answer(x, a, allow()), { ok: true })
     const b = await asked(x, S.s, RX.command(2))
     assert.deepEqual(await answer(x, b, { decision: APPROVAL_DECISION.reject, risk: RISK.high, reason: RX.reason }), { ok: true })

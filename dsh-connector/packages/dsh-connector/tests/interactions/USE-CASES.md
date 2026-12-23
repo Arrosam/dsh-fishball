@@ -85,8 +85,8 @@ handing over again does not revive them; after a restart unexpired grants keep u
 
 ### IX-UC-05 The principal answers a prompt already showing
 Pre: U's stock prompt shows in S (e.g. it showed before S was handed over to P). Main: 1. P's
-`prompts_list` lists it (exactly `{promptId, sessionId, title, toolName, argumentsStatus, since,
-managed}`). 2. P answers `prompt_answer` allow (low risk, reason, complete arguments) or reject (reason)
+`prompts_list` lists it (exactly `{promptId, sessionId, title, toolName, argumentsStatus, assessment,
+since, managed}`). 2. P answers `prompt_answer` allow (low risk, reason, complete arguments) or reject (reason)
 → `{promptId, decision, managed: true}`; the prompt closes. E1 refusals; E2 unmanaged → `not-managed`,
 Q → `forbidden`; closed / answered / U clicked → `expired`. Post: answering never changes management;
 every prompt showing in a session P manages is listed (q7's escalated-prompt exclusion is superseded by
@@ -174,10 +174,10 @@ the code, the offer still listed, the call still waiting.
 | VAL-08 ×2 | EP | another session's id; Q | refused; stays open |
 | CHD-01 | EP | subagent's question | refused by DSH; no event, no card |
 | GRT-01 / 02 | UC, ST | prefix grant then two covered runs | accepted, grantId, listed; uses 2, lastUsedAt |
-| GRT-03 / 04 ×8 / 05 / 06 | BVA, EP | raw command vs prefix; other tool; other session | covered / offered |
+| GRT-03 / 04 ×10 / 05 / 06 | BVA, EP | raw command vs prefix (a chained publish: offered); other tool; other session | covered / offered |
 | GRT-07 ×3 | DT | exact grant: same, other key order, changed | covered, covered, offered |
-| GRT-08 ×3, 08s | EP | prefix on pwsh, terminal_send; trailing `*` | accepted and covers; `*` dropped |
-| GRT-09 ×2, 09x | EP | prefix on fbtest_ask, terminal_open; exact on terminal_open | prefix-not-shell-tool / covers |
+| GRT-08 ×2, 08s | EP | prefix on pwsh, terminal_send; trailing `*` | `grant-needs-low-risk`; `*` dropped |
+| GRT-09, 09x ×3 | EP | prefix on read; exact on read; exact on fbtest_ask, terminal_open | prefix-not-shell-tool / covers / `grant-needs-low-risk` ×2 |
 | GRT-10 ×18 | DT | refusals (grant-invalid ×3, expires-at-past ×2, expires-at-invalid ×2, prefix-empty ×3, prefix-not-in-call, allow rules ×5 (risk high → `grant-needs-low-risk`), schema ×3) | each code, nothing granted, still listed |
 | GRT-10b ×4 | BVA | prefix 512 / 513; reason 500 / 501 | accepted / limit-exceeded |
 | GRT-11 | BVA | a year out; three at once | accepted; all listed |
@@ -230,6 +230,15 @@ manager's allow + high + reason is always accepted, prompt_answer likewise; gran
 A stored value of any removed switch loads and changes nothing. APR-05 "allow on truncated arguments",
 APR-13 L − 1 / L − 8, APR-14 and GRT-10 "allow on truncated arguments" are withdrawn (no offer exists);
 IX-SET-01/02 check there is no `requests` section.
+
+Re-baselined by the approval cards contract (server side, SPEC A1, A9, A10): every permission descriptor and
+`prompts_list` row carries the connector's own `assessment`; a grant answers only a call assessed low and covers
+only such calls, and an incomplete call is rejected before any grant is looked at. The grant rows (GRT-*, END-*,
+X-08, DUR-06, NODIRECT-PERM-DT-01) therefore ask with read-only commands (`lowCommand`); GRT-08, GRT-09x, GRT-12
+and RV-C6-01 now refuse what they used to grant (pwsh, terminal_send, a tool nobody knows, full access), and the
+auto-reject row "excerpt boundary and grant" rejects the truncated call a grant used to cover. The new rows are
+assessment-cases.mjs (a manager's view, re-offers), tests/assess (the rules) and
+tests/routing/approval-assessment-cases.mjs (settlements, old grants, storage faults).
 
 ## R-FIX-CUI (cui-cases.mjs)
 

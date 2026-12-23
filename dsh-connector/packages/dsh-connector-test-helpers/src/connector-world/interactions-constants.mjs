@@ -53,7 +53,7 @@ export const RELAYED = Object.freeze({
   deletedTools: Object.freeze(['ask_agent', 'list_user_messages']),
   /** Prefix grants apply to these tools only, on these argument fields. */
   prefixTools: Object.freeze({ bash: 'command', pwsh: 'command', terminal_send: 'text' }),
-  promptKeys: Object.freeze(['argumentsStatus', 'managed', 'promptId', 'sessionId', 'since', 'title', 'toolName']),
+  promptKeys: Object.freeze(['argumentsStatus', 'assessment', 'managed', 'promptId', 'sessionId', 'since', 'title', 'toolName']),
   settlementWithAnswers: 'answers',
   /** X-SEC X-02: the member approval_answer no longer declares. */
   questionMember: 'question',
@@ -83,6 +83,7 @@ export const IX = Object.freeze({
     askRow: 'tool-ask-user', askPackage: '@deepseek-ai/dsh-tool-ask-user', timedMode: 'timed',
     sandboxPolicyPackage: 'dsh-sandbox-policy',
     approvalService: 'approval',
+    workingDirectoryService: 'workingDirectory', rootChange: 'workspace-root/change',
     approvalEvent: 'approval/request', questionEvent: 'user-questions/request', agentCreated: 'agent/created',
     toolResult: 'tool/result', userMessage: 'user/message',
     userSource: 'user', running: 'running', idle: 'idle',
@@ -102,6 +103,8 @@ export const IX = Object.freeze({
     ptcInner: /:ptc:/,
   }),
   fake: FAKE,
+  /** Where the connector keeps its grants (its durable storage domain). */
+  grants: Object.freeze({ domain: 'dsh_connector_grants', table: 'grants' }),
   /** The V2 surface the user removed (decision list item 9): its services and routes. */
   v2: Object.freeze({
     sessionState: 'fishballSessionState',
@@ -124,13 +127,16 @@ export const IX = Object.freeze({
     askTool: 'fbtest_ask',
     echoTool: 'fbtest_echo',
     terminalOpen: 'terminal_open',
+    shell: 'bash',
+    shellDescription: 'fbtest: run the fixture command',
+    readTool: 'read',
     otherTool: 'fbtest_other_tool',
     /** [name, asks] — the root fixture tools the extension registers. */
-    tools: Object.freeze([['bash', true], ['pwsh', true], ['terminal_send', true], ['terminal_open', true], ['fbtest_ask', true], ['fbtest_echo', false]]),
+    tools: Object.freeze([['bash', true], ['pwsh', true], ['terminal_send', true], ['terminal_open', true], ['read', true], ['fbtest_ask', true], ['fbtest_echo', false]]),
     parameters: Object.freeze({
       type: 'object',
       properties: Object.freeze({
-        command: Object.freeze({ type: 'string' }), text: Object.freeze({ type: 'string' }), pad: Object.freeze({ type: 'string' }),
+        command: Object.freeze({ type: 'string' }), text: Object.freeze({ type: 'string' }), file_path: Object.freeze({ type: 'string' }), pad: Object.freeze({ type: 'string' }),
         nocall: Object.freeze({ type: 'boolean' }), fakecall: Object.freeze({ type: 'boolean' }), as: Object.freeze({ type: 'string' }),
       }),
     }),
@@ -171,12 +177,13 @@ export const FIXTURE = Object.freeze({
   wideBytesPad: 200,
   shortExcerpt: 40,
   /** Grants. */
-  npmTest: 'npm test',
+  /** A read-only command a prefix grant may name (SPEC A9). */
+  lowPrefix: 'echo alpha',
+  shortWords: ' ab',
   hourMs: 3600 * 1000,
   yearMs: 365 * 24 * 3600 * 1000,
   secondMs: 1000,
   beyondTimeRange: 8.64e15 + 1,
-  gitPush: 'npm test && git push',
   single: (t) => [{ id: 'color', question: 'Which colour? ' + t, options: [{ label: 'Red' }, { label: 'Blue' }] }],
   mixed: (t) => [
     { id: 'color', question: 'Which colour? ' + t, options: [{ label: 'Red' }, { label: 'Blue' }] },
@@ -200,10 +207,11 @@ export const FIXTURE = Object.freeze({
   manyOptions: (t, n) => [{ id: 'many', question: 'Pick ' + t, multi_select: true, options: Array.from({ length: n }, (_, i) => ({ label: 'L' + (i + 1) })) }],
   free: (t) => [{ id: 'free', question: 'Anything? ' + t }],
   longLabel: (t, n) => [{ id: 'long', question: 'Long? ' + t, options: [{ label: 'c'.repeat(n) }, { label: 'short' }] }],
-  /** Prefix-grant table (GRT-04): the command after the prefix `npm test`, and whether it is covered. */
+  /** Prefix-grant table (GRT-04): the command after the prefix `echo alpha`, and whether it is covered. */
   prefixTable: Object.freeze([
-    ['exact', 'npm test', true], ['longer', 'npm test --watch', true], ['npm testing', 'npm testing', true], ['chained', 'npm test && git push', true],
-    ['shorter', 'npm tes', false], ['other word', 'npx test', false], ['other case', 'NPM test', false], ['double space', 'npm  test', false], ['not at start', 'run npm test', false],
+    ['exact', 'echo alpha', true], ['longer', 'echo alpha beta', true], ['a longer word', 'echo alphabet', true], ['chained', 'echo alpha && ls', true],
+    ['chained with a publish', 'echo alpha && git push', false],
+    ['shorter', 'echo alph', false], ['other word', 'ls alpha', false], ['other case', 'ECHO alpha', false], ['double space', 'echo  alpha', false], ['not at start', 'pwd; echo alpha', false],
   ]),
 })
 

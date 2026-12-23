@@ -24,7 +24,7 @@ import assert from 'node:assert/strict'
 import { row as interactionRow } from 'dsh-connector-test-helpers/connector-world/rows'
 import { EVENT_TYPE, FIXTURE, IX, NO_DIRECT, REFUSAL, RELAYED, RISK } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import {
-  A, answer, asked, batchOf, decided, exactGrant, free, isListed, managed, pending, permissionOption, planned, principal, qAnswer,
+  A, answer, asked, batchOf, decided, exactGrant, free, isListed, lowCommand, managed, pending, permissionOption, planned, principal, qAnswer,
   questioned, quiet, resultOf, stockFor, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
@@ -36,9 +36,9 @@ const ACCEPTED = { ok: true, accepted: true }
 /** Any notice of the removed code, anywhere in the principal's mailbox. */
 const handoffs = (events) => events.filter((e) => e.type === EVENT_TYPE.notice && e.payload.code === NO_DIRECT.permissionEscalated)
 
-async function start(t, w) {
+async function start(t, w, request) {
   const p = await principal(t, w)
-  const r = await asked(w, p, await managed(w, p))
+  const r = await asked(w, p, await managed(w, p), request)
   t.after(() => free(w, r.sid))
   return { p, r }
 }
@@ -84,7 +84,9 @@ export function registerPermissionHandoffCases(sdk) {
     })
   }
 
-  // Every accepted answer settles its request; each needs its non-empty reason.
+  // Every accepted answer settles its request; each needs its non-empty reason. A grant also needs a call the
+  // connector assesses low (approval cards, SPEC A9), so these rows ask with a read-only command.
+  const lowRequest = () => ({ tool: IX.fixture.shell, text: lowCommand('dt01') })
   const DECISIONS = Object.freeze([
     ['allow', (reason) => A.allow(reason), IX.outcome.allowed],
     ['grant', (reason) => A.grant(exactGrant(), reason), IX.outcome.allowed],
@@ -93,14 +95,14 @@ export function registerPermissionHandoffCases(sdk) {
   for (const [label, make, outcome] of DECISIONS) {
     row(ID.dt01, `${label} × reason ''`, `${label} with a given empty reason → ${REFUSAL.reasonRequired}; still listed and undecided, no stock prompt`, async (t) => {
       const w = await world(sdk)
-      const { p, r } = await start(t, w)
+      const { p, r } = await start(t, w, lowRequest())
       const reply = await answer(p, r, make(''))
       assert.deepEqual([reply.ok, reply.code], [false, REFUSAL.reasonRequired], JSON.stringify(reply))
       await assertManagersOnly(w, p, r)
     })
     row(ID.dt01, `${label} × reason given`, `${label} with a reason → accepted and settled: the call ends ${outcome}; unlisted; a second answer → ${REFUSAL.alreadySettled}; no stock prompt`, async (t) => {
       const w = await world(sdk)
-      const { p, r } = await start(t, w)
+      const { p, r } = await start(t, w, lowRequest())
       assert.equal((await answer(p, r, make(FIXTURE.reason))).accepted, true)
       assert.equal((await decided(w, r.text)).outcome, outcome)
       assert.equal(await isListed(p, r), false, 'an accepted answer left the request listed')

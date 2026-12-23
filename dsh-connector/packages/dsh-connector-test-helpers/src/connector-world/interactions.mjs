@@ -121,8 +121,18 @@ export async function turn(w, sid, steps, text = tok('turn')) {
   await w.call('driveStart', { sessionId: sid, text, script: [...steps, [{ text: 'done' }]] })
   assert.ok(await w.call('idle', { sessionId: sid }), 'the turn did not end')
 }
-/** The arguments a fixture tool's call carries for `text` (terminal_send reads `text`, the shells `command`). */
-export const argsFor = (tool, text) => (RELAYED.prefixTools[tool] ? { [RELAYED.prefixTools[tool]]: text } : { text })
+/**
+ * The arguments a fixture tool's call carries for `text` (terminal_send reads `text`, the shells `command`, read
+ * `file_path`). DSH's one-shot bash always carries a `description`; only its persistent shell, whose state nobody
+ * knows, does not (approval cards, SPEC A3).
+ */
+export const argsFor = (tool, text) => {
+  if (tool === IX.fixture.readTool) return { file_path: text }
+  if (RELAYED.prefixTools[tool] === undefined) return { text }
+  return { ...(tool === IX.fixture.shell ? { description: IX.fixture.shellDescription } : {}), [RELAYED.prefixTools[tool]]: text }
+}
+/** A read-only shell command that names `label` uniquely: assessed low, so a grant may cover it (SPEC A3, A9). */
+export const lowCommand = (label) => 'echo ' + tok(label)
 /** One model step calling `tool` with `args` under call id `id`. */
 export const step = (tool, args, id) => [{ tool, args, id }]
 
