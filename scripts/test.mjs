@@ -3,13 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { changedPackages, git } from './test-changes.mjs'
+import { hasFast, pickAreas, previewAreas } from './test-areas.mjs'
+import { changedFiles, changedPackages, git } from './test-changes.mjs'
 import { withWorkers } from './test-workers.mjs'
 import { checkPackage, formatProblems } from './test-independence.mjs'
 import { staleMessage, staleStamps } from './client-stamps.mjs'
 import { ROOT, MANIFEST, linkWorkspaces, suites, within, workspaces } from './test-workspaces.mjs'
 
-const OPTIONS = { changed: { type: 'boolean' }, base: { type: 'string' }, list: { type: 'boolean' }, serial: { type: 'boolean' }, against: { type: 'string' }, file: { type: 'string', multiple: true } }
+const OPTIONS = { changed: { type: 'boolean' }, base: { type: 'string' }, list: { type: 'boolean' }, serial: { type: 'boolean' }, against: { type: 'string' }, file: { type: 'string', multiple: true }, area: { type: 'string', multiple: true }, fast: { type: 'boolean' } }
 
 function pickFiles(pkg, wanted, paths) {
   let files = suites(pkg)
@@ -32,7 +33,8 @@ export async function runPackage(pkg, catalog, opts = {}) {
   const stale = staleStamps(pkg.abs, pkg.excludes)
   if (stale.length) throw new Error(staleMessage(pkg.root, stale))
   if (opts.args?.some((arg) => !arg.startsWith('-') || arg === '--')) throw new Error('Pass Node test options as --option=value and select files with --file')
-  const files = pickFiles(pkg, opts.file, opts.paths ?? [])
+  let files = pickFiles(pkg, opts.file, opts.paths ?? [])
+  if (opts.area || opts.fast) files = pickAreas(pkg, files, opts)
   if (opts.list) {
     console.log(pkg.name + ': ' + files.length + ' test file(s)')
     for (const file of files) console.log('  ' + path.relative(pkg.root, file))
@@ -74,22 +76,36 @@ export async function runWorker(pkg, catalog, opts) {
   catch (error) { console.error(pkg.name + ': ' + error.message); return 1 }
 }
 
+/** --changed --fast is a quick look, never the check of a change: say what it leaves out. */
+function fastPackages(selected) {
+  console.error('--fast is advisory: it does not replace the areas or packages a change needs')
+  return selected.filter((pkg) => {
+    const left = hasFast(pkg) ? suites(pkg).length - pickAreas(pkg, suites(pkg), { fast: true }).length + ' test file(s) not run' : 'not run, it has no fast list'
+    console.error('  ' + pkg.name + ': ' + left)
+    return hasFast(pkg)
+  })
+}
+
 export async function main(argv, root = !within(ROOT, process.cwd()) && fs.existsSync(path.resolve(MANIFEST)) ? process.cwd() : ROOT) {
   const end = argv.indexOf('--')
   const { values, positionals } = parseArgs({ args: end < 0 ? argv : argv.slice(0, end), allowPositionals: true, options: OPTIONS })
   const args = end < 0 ? [] : argv.slice(end + 1)
   const catalog = workspaces(root)
   if (values.changed) {
-    if (positionals.length || args.length || values.serial || values.against !== undefined || values.file) throw new Error('Usage: node scripts/test.mjs --changed [--base <ref>] [--list]')
-    const selected = changedPackages(root, catalog, values.base)
-    if (values.list) { for (const pkg of selected) console.log(pkg.name); return 0 }
+    if (positionals.length || args.length || values.serial || values.against !== undefined || values.file || values.area) throw new Error('Usage: node scripts/test.mjs --changed [--base <ref>] [--list] [--fast]')
+    let selected = changedPackages(root, catalog, values.base)
+    if (values.fast) selected = fastPackages(selected)
+    if (values.list) {
+      for (const pkg of selected) console.log(pkg.name)
+      return previewAreas(catalog, changedFiles(root, values.base))
+    }
     if (!selected.length) { console.log('No changed package tests selected'); return 0 }
     console.log('Testing changed packages: ' + selected.map((pkg) => pkg.name).join(', '))
     if (process.env.DSH_TEST_NAMES) throw new Error('DSH_TEST_NAMES requires a single package run')
-    const { result: results, cancelled } = await withWorkers((run) => Promise.all(selected.map((pkg) => run(pkg, {}))))
+    const { result: results, cancelled } = await withWorkers((run) => Promise.all(selected.map((pkg) => run(pkg, { fast: values.fast }))))
     return cancelled || results.includes(130) ? 130 : results.some(Boolean) ? 1 : 0
   }
-  if (values.base !== undefined || positionals.length !== 1) throw new Error('Usage: node scripts/test.mjs <package> [--list] [--file=<entry>] [-- <node --test flags>]')
+  if (values.base !== undefined || positionals.length !== 1) throw new Error('Usage: node scripts/test.mjs <package> [--list] [--area=<name>] [--fast] [--file=<entry>] [-- <node --test flags>]')
   const target = positionals[0]
   const pkg = catalog.find((p) => p.name === target || p.abs === path.resolve(root, target))
   if (!pkg) throw new Error('Unknown package: ' + target)
