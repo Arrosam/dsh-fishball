@@ -4,7 +4,8 @@
  * The rule itself is proven on the pure model in Node (./support/asks-model.mjs: pickChoice, pickedOf, heldOf, wireAnswerOf
  * for kind 'approval'); what a click writes, and every way back into the editor, on the live deck page (./support/deck-live.mjs).
  * Techniques: DT (chosen × text × send way; mark's place × click; refusal reason), EP (invisible text; ways to bring a mark
- * in; ways to leave the card), ST (click → type → clear → click; mark lost → brought back), attack rows without a click.
+ * in; ways to leave the card), ST (click → type → clear → click; mark lost → brought back, also on a stale
+ * stream; an unanswered POST → Retry / a reload), attack rows without a click.
  * A note of invisible characters alone is not sent with Allow once, and an attachment without text is no rejection (the lead,
  * 2026-12-24).
  */
@@ -13,9 +14,9 @@ import { after } from 'node:test'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { asksModel } from './support/asks-model.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
-import { HOOK, REVIEW, deckFrame, entryKey, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, REDO, SEND_WAYS, UNDO, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, gestureOn, pick, pickedLabels, show, sleep, switchTo, transferTo, until, untilDraft, untilValue } from './support/deck-steps.mjs'
-import { ASKED, FACE_WORDS, MARK, NOTE, PRESS, allow, allowBody, approvalCard, assertNeverAllows, assertNothingChosen, changedCard, faceOf, marksIn, nextCard, openApproval, optionOf, pressOn, reject, rejectBody, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
+import { HOOK, REVIEW, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { QUIET_MS, REDO, SEND_WAYS, UNDO, assertNoPost, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, dshSaw, gestureOn, outsideSpot, pick, pickedLabels, show, sleep, switchTo, transferTo, until, untilDraft, untilValue } from './support/deck-steps.mjs'
+import { ASKED, FACE_WORDS, MARK, NOTE, PRESS, allow, allowBody, allowsOf, approvalCard, assertNeverAllows, assertNothingChosen, changedCard, faceOf, marksIn, nextCard, openApproval, optionOf, pressOn, reject, rejectBody, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -385,6 +386,108 @@ for (const [row, change] of MEANWHILE) {
     assert.equal(await d.settleSerialize(true), true, 'precondition: the send was still in hand')
     if (row.includes('control')) await assertPosts(d, [{ ...allowBody(card, NOTE), attachments: [IMAGE.part] }], row)
     else await assertNoPost(d, row)
+  })
+}
+/** The mark lost while the page is cut off from core: Allow once lapses then too, though nothing can be sent. */
+for (const [row, lost] of LOST) {
+  deckCase('APPR-C6-ST-10', row + ' on a stale stream', 'C6 ST: Allow once chosen with a note, the stream stale, the mark ' + row + ', the draft put back, the stream live again → nothing chosen, a send posts nothing; clicked afresh → allowed', async (t) => {
+    const { d, card, next } = await openApproval(live, t)
+    await d.setDraft(NOTE)
+    await allow(d)
+    await d.fail(false)
+    await d.setDraft(lost)
+    await d.setDraft(MARK + NOTE)
+    await d.deliver(deckFrame([card, next]))
+    await assertNothingChosen(d, NOTE, 'live again')
+    assert.deepEqual(await bodiesOf(d), [])
+    await allow(d)
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [allowBody(card, NOTE)], 'clicked afresh')
+  })
+}
+
+// ============================================================================ C6 an Allow once nobody answered for
+/** How core leaves the POST without an answer: [row, the reply, whether the page then offers its Retry]. */
+const UNANSWERED = Object.freeze([['no answer', { network: true }, true], ['a 500', { status: 500, json: { error: 'fbtest' } }, true], ['still waiting', { hold: true, status: 200, json: { ok: true } }, false]])
+const rawPosts = (d) => d.run('deckProbe.posts.map((post) => post.body)')
+/** Every value either browser storage holds, as one text. */
+const storageOf = (d) => d.run('[sessionStorage, localStorage].flatMap((area) => Object.keys(area).map((key) => key + "=" + area.getItem(key))).join("\\n")')
+const retryShown = (d) => d.run('document.querySelector(' + show(HOOK.answerRetry) + ') !== null')
+/** Click Retry once it has stopped moving and takes the pointer (after a reload the window slides open): a click beside it would prove nothing. */
+async function pressRetry(d) {
+  const spot = () => d.run('(() => { const el = document.querySelector(' + show(HOOK.answerRetry) + '); if (!el || document.querySelector("[data-fishball-deck-opening]")) return null; const r = el.getBoundingClientRect(); const p = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; return el.contains(document.elementFromPoint(p.x, p.y)) ? p : null })()')
+  let last = null
+  const at = await untilValue(async () => { const now = await spot(); const steady = now !== null && show(now) === show(last); last = now; return steady ? now : null }, Boolean)
+  assert.ok(at, 'Retry can be pressed')
+  await d.click(at.x, at.y)
+}
+/** The send by Enter has posted, and its Retry shows where one is due. */
+async function posted(d, retry) {
+  await d.enter()
+  await untilValue(() => rawPosts(d), (bodies) => bodies.length > 0)
+  if (retry) assert.equal(await untilValue(() => retryShown(d), Boolean), true, 'an unanswered send offers its Retry')
+  return rawPosts(d)
+}
+async function reloaded(d, frame) {
+  await sleep(QUIET_MS)
+  await d.reload()
+  await d.deliver(frame)
+  await sleep(QUIET_MS)
+}
+for (const [row, reply, retry] of UNANSWERED) {
+  for (const closed of [false, true]) {
+    deckCase('APPR-C6-ST-11', row + (closed ? ', the window closed' : '') + ', a reload', 'C6 ST: Allow once with a note sent, ' + row + (closed ? ', the window closed' : '') + ' → no browser storage holds the approval; after a reload nothing is posted by itself, a Retry (if any) posts no approval, nothing is chosen on the card; a send without a click allows nothing', async (t) => {
+      const { d, card, next } = await openApproval(live, t)
+      await d.setDraft(NOTE)
+      await allow(d)
+      await d.reply(reply)
+      const [{ submissionId }] = await posted(d, retry)
+      // While the POST is still out, the same click outside only asks for the close: the window waits for the answer.
+      if (closed && retry) await closeDeck(d)
+      else if (closed) { const { x, y } = await outsideSpot(d); await d.click(x, y) }
+      await sleep(QUIET_MS)
+      const stored = await storageOf(d)
+      assert.deepEqual([submissionId, 'clicked', ASKED.allow].filter((word) => stored.includes(word)), [], 'nothing of the approval is stored: ' + stored)
+      await reloaded(d, deckFrame([card, next]))
+      assert.deepEqual(await rawPosts(d), [], 'nothing is posted by itself')
+      if (await retryShown(d)) { await pressRetry(d); await sleep(QUIET_MS) }
+      assert.deepEqual(await rawPosts(d), [], 'Retry posts nothing')
+      await reopen(d)
+      await switchTo(d, entryKey(card))
+      assert.equal(pickedLabels(await d.state()).includes(ASKED.allow), false, 'not chosen')
+      await d.enter()
+      await sleep(QUIET_MS)
+      assert.deepEqual(await allowsOf(d), [], 'a send without a click allows nothing')
+    })
+  }
+}
+for (const text of ['', NOTE]) {
+  deckCase('APPR-C6-ST-12', 'Retry on the same page' + (text ? ', with a note' : ''), 'C6 ST: Allow once' + (text ? ' with a note' : '') + ' sent, no answer; Retry on the same page → the very same body again, clicked and submission id included', async (t) => {
+    const { d, card } = await openApproval(live, t)
+    if (text) await d.setDraft(text)
+    await allow(d)
+    await d.reply({ network: true })
+    const [first] = await posted(d, true)
+    await d.reply({ status: 200, json: { ok: true } })
+    await pressRetry(d)
+    const bodies = await untilValue(() => rawPosts(d), (all) => all.length === 2)
+    assert.deepEqual(bodies, [first, first], 'the same body')
+    await assertPosts(d, [allowBody(card, text || undefined), allowBody(card, text || undefined)], 'both')
+  })
+}
+/** Answers without a click, kept as ever: [row, the card]. */
+const KEPT = Object.freeze([['a rejection', () => approvalCard()], ['a question\'s answer', () => qCard([free('q', 'FBTEST-AC notes?')])]])
+for (const [row, make] of KEPT) {
+  deckCase('APPR-C6-EP-05', 'control: ' + row, 'C6 control EP: ' + row + ' sent, no answer, a reload → it is still in hand: Retry offered, and it posts the very same body', async (t) => {
+    const card = make()
+    const { d, next } = await openApproval(live, t, card)
+    await d.setDraft(NOTE)
+    await d.reply({ network: true })
+    const [first] = await posted(d, true)
+    await reloaded(d, deckFrame([card, next]))
+    assert.equal(await untilValue(() => retryShown(d), Boolean), true, 'Retry after the reload')
+    await pressRetry(d)
+    assert.deepEqual(await untilValue(() => rawPosts(d), (all) => all.length > 0), [first])
   })
 }
 deckCase('APPR-C6-ST-09', 'Reject comes back', 'C6 ST: Reject clicked with a reason, another card and back → the reason is there; Enter → ONE POST of the rejection, no clicked', async (t) => {
