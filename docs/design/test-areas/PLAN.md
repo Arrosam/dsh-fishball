@@ -23,6 +23,22 @@ Controls: T `rules` (672 cases) took 0.22 s and `watch-contract` (26) 0.13 s; ne
 
 **Not mainly startup here:** 23 starts / 58.3 s (14% of 427 s), ≥142 s waits (33%), ≤227 s other (53%: real work, e.g. journal writes, plus teardown and uncounted polling). Not a package extrapolation. T counts only `retire()` per row (100 ms + 1.5 s stable; C07 also calls `quiet()` inside cases). C05 fired ten 2.5 s sleeps. W01-DT-01 alone: 16 cells × 3 tools × 3 quiet windows × 700 ms. The journal is the exception: almost half startup, much of it deliberate restart coverage.
 
+## Corrections made while building step 1
+
+The map now lives in [scripts/test-area-map.mjs](../../../scripts/test-area-map.mjs), and wins over the tables below. The test ownership tables were right. These points were not:
+
+- **Source rows:** "union, not first match" contradicts the rows' own "except above", "other" and "remaining". The first matching row wins; the union is over the changed files.
+- **T project sources** left out procedure, but `src/procedures.js` and `src/procedure-service.js` import `src/projects.js`. The row is now ALL.
+- **T `client.*`:** only view, review, project, session and watch have a test that renders the page. The page loads every chunk together, and each chunk edit restamps `client.js`, so "`client.js` → ALL" would have cancelled the per-chunk rows. One row now selects those five areas. The core chunks and `client.js` likewise share one row.
+- **T server changes → core** left out link, whose `exposure` and `wire` tests also boot core's patch with the task board in it. All core areas are selected. The same `uses` walk covers heartbeat and consultant, which core installs in the same way. Client chunks and the two private watch files select core's surface, whose `members` test scans every shipped task board file.
+- **C `src/skills/confined-reader.js`** was narrowed to manager, but `manager/skills-store.js` and `standard-reader.js` import it. It now follows the other skill files.
+- **C `tests/asks/`** is imported by cards, tasks, manager, project, wake and link tests, and by no surface test.
+- **C `contracts/README.md`** is not plain documentation: the `contracts` test checks its text, so it selects surface.
+- **T watch sources** left out review, whose `review-regressions-reaction` tests `fire()` in `src/watches.js`.
+- **Core → T** was missing: two T files (project, watch) load core's `src/wake-queue/` and `src/task-admission.js`, and `watch-integration` reads core's patch and `dsh-fishball/docs/plugins/fishball-taskboard.md`. Taskboard's manifest does not declare core, so only a map row can show this.
+- **fishball-ui → core** was missing: `tests/project/ps1-world.mjs` loads `client.asks-model.js` and `client.asks-resources.js`; they select C cards and project.
+- **Fast list:** C `identity` takes 14 s, so it is not on it.
+
 ## One map; no file moves
 
 T = `amenities/taskboard` (fishball-taskboard), C = `dsh-fishball/packages/core` (fishball-core; exclude nested workspaces, especially `ui`). First matching row owns `tests/<stem>.test.mjs`; trailing `*` means prefix including subpaths. Checked against all 350 staging entries. Second count = likely standalone DSH files by tracing local helper calls (`sharedWorld`, `scenario`, `bootCore`, `bootWorld`), excluding utility-only imports and in-process SDK mounts. Static estimate, not executed coverage: **77/204 T, 59/146 C**; expect +7 suggestions and +2 core on the logged tree.
