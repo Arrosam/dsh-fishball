@@ -20,6 +20,8 @@ export const L13 = Object.freeze({
     reportOwn: 'taskboard_report_own', submitOwn: 'taskboard_submit_own',
   }),
   status: Object.freeze({ blocked: 'blocked', awaitingReview: 'awaiting_review', done: 'done', dropped: 'dropped' }),
+  /** The phases of the board's suggestion record that a later write of its own follows. */
+  suggesting: Object.freeze(['pending', 'running']),
   /** Keys that would mean a transcript, history or process payload is exposed on the task record. */
   forbiddenKeys: Object.freeze(['transcript', 'transcripts', 'rawTranscript', 'sessionLog', 'sessionTranscript', 'sessionHistory']),
   /** DSH/connector session actions a read must not perform. */
@@ -128,6 +130,17 @@ export async function readStoredBoardRaw(h) {
   const files = await Array.fromAsync(fs.glob('**/fishball_task_scopes_v4.json', { cwd: h.home }))
   assert.ok(files.length > 0, 'the task board has a stored domain file')
   return fs.readFile(path.join(h.home, files[0]), 'utf8')
+}
+
+/**
+ * The stored board once its next-step suggestions have settled: the board asks for them seconds after its last task closed and stores each
+ * step (pending, running, an end), a write of its own that a slow run would otherwise take for one of the reads it checks.
+ */
+export async function readSettledBoardRaw(h) {
+  let raw
+  const settled = async () => { raw = await readStoredBoardRaw(h); return !L13.suggesting.includes(parseStoredBoard(raw).suggestions?.phase) }
+  assert.ok(await until(settled, L13.budget.untilMs, L13.budget.pollMs), 'harness: the suggestion round settled')
+  return raw
 }
 
 /** The board document in the persisted storage unit (the unit file wraps it in `global`). */

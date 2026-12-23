@@ -17,7 +17,7 @@ import { after, before, test } from 'node:test'
 import { newHome, removeHome } from 'fishball-test-helpers/dsh-world'
 import {
   L13, approveTask, assertNoMarkers, assertNoTranscriptKeys, assertPassage, bootL13, createTask, dropTask,
-  fullToolResult, hasPassage, mainTurn, marker, parseStoredBoard, queueRecords, readBoard, readStoredBoardRaw, readTask, settleMain,
+  fullToolResult, hasPassage, mainTurn, marker, parseStoredBoard, queueRecords, readBoard, readSettledBoardRaw, readStoredBoardRaw, readTask, settleMain,
   taskSessionTurn, until, updateTask,
 } from './l13/support.mjs'
 
@@ -225,7 +225,7 @@ test('L13-CORE-2 L13-3 repeated taskboard_read (task, subset, whole board, board
   const b = await droppedClosed(h, 'warm-b')
   await settleMain(h, H.main)
   const taskIds = [a.sessionId, b.sessionId]
-  const beforeStored = await readStoredBoardRaw(h)
+  const beforeStored = await readSettledBoardRaw(h)
   const archivedBefore = await h.call('l13Archived')
   assert.ok(archivedBefore.includes(a.sessionId) && archivedBefore.includes(b.sessionId), 'precondition: both closed task Sessions archived')
   const cardsBefore = json({ a: await readTask(h, a.id), b: await readTask(h, b.id) })
@@ -286,7 +286,7 @@ test('L13-CORE-3 L13-3 after a cold start over the same home, asking main again 
     await settleMain(h1, main1)
     const beforeArchived = await h1.call('l13Archived')
     assert.ok(beforeArchived.includes(a.sessionId) && beforeArchived.includes(b.sessionId), 'precondition: both task Sessions archived before the cold start')
-    const beforeStored = await readStoredBoardRaw(h1)
+    const beforeStored = await readSettledBoardRaw(h1)
     const logsBefore = { a: await h1.call('l13LogCount', { sessionId: a.sessionId }), b: await h1.call('l13LogCount', { sessionId: b.sessionId }) }
     await h1.stop()
     h1 = null
