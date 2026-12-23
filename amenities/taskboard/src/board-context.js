@@ -13,7 +13,7 @@ import { checkVersion, invalid, isRecord, refusal } from './input.js'
 import { cancelClosedHandoffs, HANDOFF, handoffInFlight, markHandoffError, openHandoffOf, tellStartFailure } from './handoff.js'
 import { FAILURE } from './constants/failures.js'
 import { failureRead, failureText, failureUnread, tellAgain, gaveUp, handled, readdressFailure, tellFailure, turnCompleted } from './failures.js'
-import { needsStart, projectTurnEnded, startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
+import { notStarted, projectTurnEnded, startFactCurrent, startText, startUnread, tellWaitingStarts } from './project-start.js'
 import { claimOf } from './projects.js'
 import { runOf } from './procedures.js'
 import { followsSteps } from './rules.js'
@@ -905,8 +905,8 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, se
         stale.push(effective.noticeId)
         continue
       }
-      // Only a start lets that Project take it (project-start.js): not tried, so no retry delay holds it back once the Project runs.
-      if (effective.recipient === FACT_RECIPIENT.project && needsStart(doc, doc.projects.find(({ id }) => id === effective.projectId))) continue
+      // That Project cannot take it before it is started (project-start.js): not tried, so no retry delay holds it back once it runs.
+      if (effective.recipient === FACT_RECIPIENT.project && notStarted(doc, doc.projects.find(({ id }) => id === effective.projectId))) continue
       busy.add(effective.noticeId)
       // Project facts are grouped per record stamp (projectId + taskId) so one stamped taskId is never applied to
       // another task's event on a shared Project turn end. Main/legacy grouping is unchanged.
