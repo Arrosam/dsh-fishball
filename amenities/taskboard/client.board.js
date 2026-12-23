@@ -284,7 +284,7 @@ window.__ModuleLoader__.load({
       function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
-        // One navigation at a time: a later one (a report, a tile, the header's Open or Back), a board move, leaving the session
+        // One navigation at a time: a later choice (a report, a tile, the header's Open, Back, Archive or Delete), a board move, leaving the session
         // or unmount (`dropLookups`) makes an earlier async lookup stale, so a slow answer can never switch the page away from the owner's newest choice.
         const reportAttempt = React.useRef(0)
         /** U13a: the viewed state the page keeps for the approved task target (open/closed, version, status). */
@@ -321,16 +321,15 @@ window.__ModuleLoader__.load({
         // supersede it, and its lookup is checked against it before the page is asked to switch, so a slow answer never
         // overrides the owner's later choice.
         const entryAttempt = React.useRef(0)
-        // What drops the Project header's own pending lookup (its Open or Back).
+        // What drops the Project header's own pending lookup (its Open or Back); a deletion preview still asked for goes by the
+        // count of moves (useProjectDelete): its modal must open neither off screen nor over a newer choice.
         const dropHeaderLookup = React.useRef(undefined)
-        const dropLookups = () => { reportAttempt.current += 1; entryAttempt.current += 1; entering.current = false; dropHeaderLookup.current?.() }
+        const dropLookups = () => { reportAttempt.current += 1; entryAttempt.current += 1; entering.current = false; places.moves.current += 1; dropHeaderLookup.current?.() }
         React.useEffect(() => {
           // The line of an abandoned entry goes with it, as it does when the entry itself is what leaves.
           const off = onLeave(() => {
             const abandoned = entering.current
             dropLookups()
-            // A deletion preview asked for here is dropped as after a move (useProjectDelete): its modal must not open off screen.
-            places.moves.current += 1
             if (abandoned) entry.clear()
           })
           return () => { off(); dropLookups() }
@@ -455,8 +454,8 @@ window.__ModuleLoader__.load({
             return undefined
           }
           if (entering.current || entry.busy) return undefined
-          if (!canOpenProjectSession(project, board.defaultProjectId)) return refuseEntry(project)
           dropLookups()
+          if (!canOpenProjectSession(project, board.defaultProjectId)) return refuseEntry(project)
           const attempt = entryAttempt.current
           const current = () => entryAttempt.current === attempt
           entering.current = true
@@ -522,7 +521,7 @@ window.__ModuleLoader__.load({
             h(ProjectHeader, {
               key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
               own, parent: forest.byId.get(project.parent_project_id), toMain,
-              onOpen: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
+              supersede: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
             }),
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
@@ -576,6 +575,9 @@ window.__ModuleLoader__.load({
         return t('title')
       }
 
+      /** The board's tab in `sessionId`'s right column, displayed or not; undefined without one, or on an SDK without `tabsIn`. */
+      const boardTabIn = (ctx, sessionId) => ctx.sidebarRight.tabsIn?.(sessionId)?.find((tab) => tab.kind === BOARD.kind)
+
       /** Nothing on screen: the session `mounted` reads where DSH offers none. */
       const OFF_SCREEN = Object.freeze({ subscribe: () => () => {}, getSnapshot: () => undefined })
       /**
@@ -595,7 +597,8 @@ window.__ModuleLoader__.load({
         let served
         // A session whose next entry opens its board whatever its root (Back's target).
         let expected
-        // The on-screen session still awaiting the board's data, whether its column was expanded when it came up, and whether
+        // The on-screen session still awaiting the board's data, whether its column was expanded and held the board's
+        // tab when it came up (DSH mounts a tab's body only once displayed, so `closed` alone misses one never shown), and whether
         // its board was closed since (`closed`).
         let awaiting
         // The sessions whose board is displayed, as last seen while each was on screen.
@@ -636,7 +639,7 @@ window.__ModuleLoader__.load({
            */
           enter(sessionId, root) {
             if (mounted.getSnapshot() !== sessionId || served === sessionId) return
-            if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded() }; return }
+            if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded(), held: Boolean(boardTabIn(ctx, sessionId)) }; return }
             served = sessionId
             const asked = expected === sessionId
             if (asked) expected = undefined
@@ -644,7 +647,7 @@ window.__ModuleLoader__.load({
               counts.set(sessionId, countOf(sessionId) + 1)
               for (const listener of listeners) listener()
               // The owner closed the board or collapsed the column while the data was on its way: that is their word on this entry.
-              const dismissed = awaiting?.closed === true || (awaiting?.expanded === true && !isExpanded())
+              const dismissed = awaiting?.closed === true || (awaiting?.held === true && !boardTabIn(ctx, sessionId)) || (awaiting?.expanded === true && !isExpanded())
               awaiting = undefined
               if (dismissed || displayed.has(sessionId)) return
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
@@ -684,7 +687,7 @@ window.__ModuleLoader__.load({
         // controller but not in its declared interface, hence optional: without it the plain open still shows a board.
         const showBoard = () => {
           const sidebar = ctx.sidebarRight
-          const held = sidebar.tabsIn?.(sidebar.mounted?.getSnapshot())?.find((tab) => tab.kind === BOARD.kind)
+          const held = boardTabIn(ctx, sidebar.mounted?.getSnapshot())
           sidebar.openTab(BOARD.kind, ...(held ? [{ replaceTab: held.id }] : []))
         }
         const arrivals = createArrivals(ctx, showBoard)

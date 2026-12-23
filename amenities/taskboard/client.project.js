@@ -21,6 +21,8 @@ window.__ModuleLoader__.load({
         Object.freeze({ key: 'background', label: 'briefBackground', area: true }),
       ])
       const EMPTY_BRIEF = Object.freeze({ goal: '', criteria: '', background: '' })
+      /** The controls that start a Project here and go once it has started. */
+      const STARTERS = `${marked(HOOK.startBrief)},[${HOOK.action}="${BOARD.action.retryStart}"]`
 
       /** A failed handoff's code as shown: a plain code token only, so an error message or path in its place is never rendered. */
       const handoffCodeOf = (code) => {
@@ -75,6 +77,15 @@ window.__ModuleLoader__.load({
         return { busy, outcome: started ? undefined : outcome, send, say: setOutcome, clear: () => setOutcome(undefined) }
       }
 
+      /**
+       * Whether the page's keyboard focus has no place of its own: on nothing, on the board's heading (BoardPane's fallback) or on a
+       * control that is about to go (`going`, a selector). Never while the page has no focus at all: it may be a frame of the main
+       * DSH, whose owner is typing outside it, and a focus call here would take the keyboard from there.
+       */
+      const focusLost = (doc, going) => {
+        const focused = doc?.activeElement
+        return doc?.hasFocus?.() !== false && (!focused || focused === doc.body || focused.classList?.contains(S.heading) === true || Boolean(going && focused.closest?.(going)))
+      }
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
       const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
       /**
@@ -122,13 +133,10 @@ window.__ModuleLoader__.load({
        */
       function ProjectLine({ t, outcome, disabled, name }) {
         const ref = React.useRef(null)
-        // A pressed Retry goes with its line while it runs, and the focus with it: to the body, or the board's heading
-        // (BoardPane's fallback). A further failure puts it on the new Retry, unless it is anywhere else by then (the composer, say).
+        // A pressed Retry goes with its line while it runs, and the focus with it. A further failure puts it on the new Retry,
+        // unless it is anywhere else by then (the composer, say).
         React.useEffect(() => {
-          const doc = ref.current?.ownerDocument
-          const focused = doc?.activeElement
-          const lost = !focused || focused === doc.body || focused.classList?.contains(S.heading) === true
-          if (outcome?.retried && lost) ref.current?.querySelector?.(marked(HOOK.action))?.focus?.({ preventScroll: true })
+          if (outcome?.retried && focusLost(ref.current?.ownerDocument)) ref.current?.querySelector?.(marked(HOOK.action))?.focus?.({ preventScroll: true })
         }, [outcome])
         return outcome
           ? h('div', { ref, className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
@@ -204,9 +212,10 @@ window.__ModuleLoader__.load({
        * there is no Open of itself; in its place a non-root Project (`parent`, its parent_project_id's record) returns
        * to its direct parent's session, one level per press, never by history; `toMain` asks the page for main (the
        * session of a Default parent) and answers whether it could.
-       * `onOpen` takes what drops the Open or Back lookup starting here, for the board to call once the owner goes elsewhere.
+       * `supersede` is called at each choice here that an earlier pending lookup must not override (Open, Back, Archive, Delete);
+       * it takes what drops the header's own lookup, for the board to call once the owner goes elsewhere.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, onOpen }) {
+      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, supersede }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
@@ -295,7 +304,7 @@ window.__ModuleLoader__.load({
         /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
         const openSession = async (target, retried = false) => {
           if (lookup.current) return
-          onOpen(dropLookup)
+          supersede(dropLookup)
           const mine = lookup.current = {}
           const current = () => lookup.current === mine
           setOpening(true)
@@ -312,6 +321,7 @@ window.__ModuleLoader__.load({
          */
         const goBack = () => {
           if (lookup.current) return
+          supersede(dropLookup)
           if (backTo.id === defaultId) {
             if (toMain?.() === true) write.clear()
             else write.say({ copy: 'openProjectUnavailable', error: true, projectId: backTo.id, retry: goBack })
@@ -320,14 +330,16 @@ window.__ModuleLoader__.load({
           if (!canOpenProjectSession(backTo, defaultId)) { refuseEntry(backTo); return }
           void openSession(backTo)
         }
+        /** A finished start takes its control away (the brief form, a Retry start): the focus lost with it goes to the title. */
+        const focusTitleIfLost = () => { if (focusLost(titleRef.current?.ownerDocument, STARTERS)) titleRef.current?.focus?.({ preventScroll: true }) }
         const retryStart = async () => {
-          await write.send(projectStartRequest(project.id, { after: () => { titleRef.current?.focus?.({ preventScroll: true }) } }))
+          await write.send(projectStartRequest(project.id, { retried: true, after: focusTitleIfLost }))
         }
         const submitBrief = async (event) => {
           event?.preventDefault?.()
           if (!briefReady || write.busy) return
           const closeBrief = () => { setBriefOpen(false); setBrief(EMPTY_BRIEF) }
-          const finish = () => { closeBrief(); titleRef.current?.focus?.({ preventScroll: true }) }
+          const finish = () => { closeBrief(); focusTitleIfLost() }
           await write.send({
             path: BOARD.route.projectStart,
             payload: { projectId: project.id, goal: brief.goal, criteria: brief.criteria, background: brief.background },
@@ -351,7 +363,7 @@ window.__ModuleLoader__.load({
             after: () => { pendingFocus.current = true; setInstruction(''); titleRef.current?.focus?.({ preventScroll: true }) },
           })
         }
-        const askDelete = () => { setMenuOpen(false); write.clear(); void deletion?.ask?.() }
+        const askDelete = () => { setMenuOpen(false); supersede(dropLookup); write.clear(); void deletion?.ask?.() }
         const closeMenu = () => { setMenuOpen(false); menuRef.current?.querySelector?.('button')?.focus?.({ preventScroll: true }) }
         const onKeyDown = (event) => {
           if (event.key !== BOARD.key.escape) return
@@ -446,7 +458,7 @@ window.__ModuleLoader__.load({
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
           }) : null,
           state === BOARD.projectState.startFailed ? button(t('retryStart'), () => { void retryStart() }, { key: 'retry-start', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.retryStart }) : null,
-          canArchive ? button(t('archiveProject'), () => { write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject }) : null,
+          canArchive ? button(t('archiveProject'), () => { supersede(dropLookup); write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject }) : null,
           !archived ? h('span', { key: 'more', className: S.projectMore, ref: menuRef },
             iconButton(t('moreProjectActions'), IconChevronDownOutlineRegular, () => setMenuOpen((open) => !open), {
               [HOOK.action]: BOARD.action.moreProject, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, 'aria-controls': menuId, disabled: write.busy,
