@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
+import { TEST_AREAS } from './test-area-map.mjs'
 import { owner } from './test-workspaces.mjs'
 
 const ROOT_FILES = /^(?:tests\/|assets\/|locale\/|index\.js$|client(?:\.amenities)?\.js$|cordis\.patch\.yml$|scripts\/(?:test[.-]|module-specifiers\.mjs$|amenity-boundaries\.mjs$|client-stamps\.mjs$))/
@@ -47,7 +48,8 @@ export function changedPackages(root, catalog, base, report = console.error) {
       else {
         selected.add(pkg)
         if (pkg.helper) {
-          const dependents = consumers(catalog, pkg)
+          // test:changed selects the areas of the mapped ones (test-areas.mjs, selectAreas).
+          const dependents = consumers(catalog, pkg).filter((name) => !Object.hasOwn(TEST_AREAS, name))
           if (dependents.length) impact(file, dependents)
         }
       }

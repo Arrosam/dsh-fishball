@@ -24,7 +24,6 @@ const RUNTIME = [
 ];
 const GHOST = 'ghost';
 const USAGE = 'Usage';
-const PREVIEW = 'test:changed still selects whole packages';
 const EDITED = 'export const changed = true;\n';
 const BRANCH = Object.freeze({ base: 'staging', feature: 'feature' });
 
@@ -39,6 +38,7 @@ const PLAIN = Object.freeze({ name: '@fixture/plain', dir: 'packages/plain' });
 const SUITE_ONLY = Object.freeze({ name: 'fishball-integration-suite', dir: 'dsh-fishball/packages/integration-suite' });
 const at = (pkg, file) => pkg.dir + '/' + file;
 const testFile = (name) => 'tests/' + name + SUITE;
+const command = (pkg, ...areas) => [`node ${CLI} ${pkg.name}`, ...areas.map((area) => '--area=' + area)].join(' ');
 
 // Different counts per package and area, so a count on stderr can only mean one selection.
 const STEMS = Object.freeze({
@@ -46,6 +46,7 @@ const STEMS = Object.freeze({
   [CORE.name]: { one: ['core-a', 'core-b', 'core-c'], two: ['core-d'] },
 });
 const PLAIN_STEMS = ['left-one', 'left-two', 'right-one'];
+const plainTest = (stem) => `import test from 'node:test';\ntest('ran ${stem}', () => {});\n`;
 const FAST = ['alpha-one', 'beta-one'];
 const BOARD_STEMS = Object.values(STEMS[BOARD.name]).flat();
 const CORE_STEMS = Object.values(STEMS[CORE.name]).flat();
@@ -145,7 +146,7 @@ function createRepo({ stagingFiles = [], maps = MAPS } = {}) {
     if (file.endsWith('.mjs') && !file.endsWith(SUITE)) cpSync(join(ROOT, 'scripts', file), join(root, 'scripts', file));
   }
   for (const file of RUNTIME) cpSync(join(ROOT, file), join(root, file));
-  for (const stem of PLAIN_STEMS) write(at(PLAIN, testFile(stem)), `import test from 'node:test';\ntest('ran ${stem}', () => {});\n`);
+  for (const stem of PLAIN_STEMS) write(at(PLAIN, testFile(stem)), plainTest(stem));
   write(MAP_FILE, `export const ALL = ${JSON.stringify(ALL)}\nexport const TEST_AREAS = ${JSON.stringify(maps)}\n`);
   for (const file of stagingFiles) write(file);
   git('init', '--initial-branch', BRANCH.base, '--template=');
@@ -370,7 +371,7 @@ test('changedAreas: real map examples', async (t) => {
     [at(pkg, file), pkg.name, TEST_AREAS[pkg.name].sources.find(({ files }) => files.split(' ').includes(pattern)).areas.split(' ')];
   await changedTable(t, real, [
     ['reviews', [rowOf(BOARD, 'src/reviews.js'), all(CORE, at(BOARD, 'src/reviews.js'))]],
-    ['client chunk', [[at(BOARD, 'client.board.js'), BOARD.name, ['view', 'review', 'project', 'session', 'watch']], [at(BOARD, 'client.board.js'), CORE.name, ['surface']]]],
+    ['client chunk', [[at(BOARD, 'client.board.js'), BOARD.name, ['view', 'review', 'project', 'session', 'watch', 'suggestions']], [at(BOARD, 'client.board.js'), CORE.name, ['surface']]]],
     ['wake queue, read by the task board', [rowOf(CORE, 'src/wake-queue/store.js', 'src/wake-queue/'), [at(CORE, 'src/wake-queue/store.js'), BOARD.name, ['project', 'watch']]]],
     ['product documentation outside both packages', [[BOARD_DOC, BOARD.name, ['watch']]]],
     ['test', [[at(BOARD, testFile('rules')), BOARD.name, ['board']]]],
@@ -445,18 +446,33 @@ function assertSelected({ status, stdout, stderr }, names, tokens, expectedStatu
 }
 const countOfFiles = (count) => new RegExp(`\\b${count}\\b[^\\n]*\\bfiles?\\b`);
 
-test('CLI --changed --list: explains every changed path but still selects whole packages', () => {
+test('CLI --changed --list: explains every changed path and selects the areas of its package and users', () => {
   const changed = createRepo();
   const source = at(BOARD, 'src/alpha.js');
   changed.edit(source);
-  const stderr = assertSelected(changed.cli('--changed --list'), [BOARD.name],
-    [PREVIEW, source, BOARD.name, 'alpha', CORE.name, ...changedAreas(changed.catalog, [source], MAPS).map(({ why }) => why)]);
+  const stderr = assertSelected(changed.cli('--changed --list'), [CORE.name, BOARD.name],
+    [source, command(BOARD, 'alpha'), command(CORE), ...changedAreas(changed.catalog, [source], MAPS).map(({ why }) => why)]);
   assert.match(stderr, countOfFiles(STEMS[BOARD.name].alpha.length));
   assert.match(stderr, countOfFiles(CORE_STEMS.length));
+  assert.ok(!stderr.includes(command(CORE) + ' --area'), stderr);
+  assert.doesNotMatch(stderr, /still selects whole packages/);
 
   const [from, to] = [testFile('alpha-two'), testFile('beta-two')].map((file) => at(BOARD, file));
   changed.git('mv', from, to);
-  assertSelected(changed.cli('--changed --list'), [BOARD.name], [source, from, to, 'alpha', 'beta']);
+  assertSelected(changed.cli('--changed --list'), [CORE.name, BOARD.name], [source, from, to, command(BOARD, 'alpha', 'beta')]);
+});
+
+test('CLI --changed --list: documentation selects no mapped package; a used package selects its users', async (t) => {
+  const changed = createRepo();
+  // Cumulative: each step changes one more file.
+  await each(t, [
+    ['documentation of a mapped package', at(BOARD, 'README.md'), [], []],
+    ['documentation of a package without a map, read by one user', at(SHARED, 'README.md'), [SHARED, BOARD], [command(BOARD, 'beta')]],
+    ['a source of a package without a map', at(SHARED, 'index.js'), [CORE, SHARED, BOARD], [command(CORE), command(BOARD)]],
+  ], (_name, file, selected, commands) => {
+    changed.edit(file);
+    assertSelected(changed.cli('--changed --list'), selected.map(({ name }) => name), commands);
+  });
 });
 
 test('CLI --changed --list: only the broken map of a touched package fails, after the names', () => {
@@ -466,6 +482,14 @@ test('CLI --changed --list: only the broken map of a touched package fails, afte
   assertSelected(changed.cli('--changed --list'), [CORE.name], [CORE.name]);
   changed.edit(unmapped);
   assertSelected(changed.cli('--changed --list'), [CORE.name, BOARD.name], ['src/unmapped.js', MAP_FILE], 1);
+});
+
+test('CLI --changed: a broken map of a touched package fails the run', () => {
+  const changed = createRepo({ maps: { ...MAPS, [PLAIN.name]: { ...MAPS[PLAIN.name], fast: GHOST } } });
+  changed.edit(at(PLAIN, 'index.js'));
+  const { status, stdout, stderr } = changed.cli('--changed');
+  assert.equal(status, 1, stdout + stderr);
+  assertIncludes(stderr, [GHOST, MAP_FILE]);
 });
 
 for (const fast of ['', undefined]) {
@@ -487,6 +511,16 @@ for (const fast of ['', undefined]) {
 
 test('CLI without --list runs exactly the selected files', async (t) => {
   const changed = createRepo();
+  const check = (line, expected) => {
+    const { status, stdout, stderr } = changed.cli(line);
+    assert.equal(status, 0, stdout + stderr);
+    assert.deepEqual(PLAIN_STEMS.filter((stem) => stdout.includes('ran ' + stem)), expected, stdout);
+  };
+  changed.write(at(PLAIN, testFile('left-one')), plainTest('left-one') + EDITED);
+  await each(t, [
+    ['--changed', ['left-one', 'left-two']],
+    ['--changed --fast', ['left-one', 'right-one']],
+  ], check);
   changed.edit(at(PLAIN, 'index.js'));
   await each(t, [
     [PLAIN.name + ' --area=left', ['left-one', 'left-two']],
@@ -494,9 +528,5 @@ test('CLI without --list runs exactly the selected files', async (t) => {
     [PLAIN.name, PLAIN_STEMS],
     ['--changed --fast', ['left-one', 'right-one']],
     ['--changed', PLAIN_STEMS],
-  ], (line, expected) => {
-    const { status, stdout, stderr } = changed.cli(line);
-    assert.equal(status, 0, stdout + stderr);
-    assert.deepEqual(PLAIN_STEMS.filter((stem) => stdout.includes('ran ' + stem)), expected, stdout);
-  });
+  ], check);
 });

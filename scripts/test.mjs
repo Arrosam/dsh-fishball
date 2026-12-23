@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
-import { hasFast, pickAreas, previewAreas } from './test-areas.mjs'
+import { checkAreas, hasAreas, hasFast, pickAreas, selectAreas } from './test-areas.mjs'
 import { changedFiles, changedPackages, git } from './test-changes.mjs'
 import { withWorkers } from './test-workers.mjs'
 import { checkPackage, formatProblems } from './test-independence.mjs'
@@ -93,16 +93,19 @@ export async function main(argv, root = !within(ROOT, process.cwd()) && fs.exist
   const catalog = workspaces(root)
   if (values.changed) {
     if (positionals.length || args.length || values.serial || values.against !== undefined || values.file || values.area) throw new Error('Usage: node scripts/test.mjs --changed [--base <ref>] [--list] [--fast]')
-    let selected = changedPackages(root, catalog, values.base)
+    // A package with areas runs those its changes select, also when only a package it uses changed; the others run whole.
+    const whole = changedPackages(root, catalog, values.base).filter((pkg) => !hasAreas(pkg))
+    const areas = selectAreas(catalog, changedFiles(root, values.base))
+    let selected = [...whole, ...areas.keys()].sort((a, b) => a.name < b.name ? -1 : 1)
     if (values.fast) selected = fastPackages(selected)
     if (values.list) {
       for (const pkg of selected) console.log(pkg.name)
-      return previewAreas(catalog, changedFiles(root, values.base))
+      return checkAreas([...areas.keys()])
     }
     if (!selected.length) { console.log('No changed package tests selected'); return 0 }
     console.log('Testing changed packages: ' + selected.map((pkg) => pkg.name).join(', '))
     if (process.env.DSH_TEST_NAMES) throw new Error('DSH_TEST_NAMES requires a single package run')
-    const { result: results, cancelled } = await withWorkers((run) => Promise.all(selected.map((pkg) => run(pkg, { fast: values.fast }))))
+    const { result: results, cancelled } = await withWorkers((run) => Promise.all(selected.map((pkg) => run(pkg, values.fast ? { fast: true } : { area: areas.get(pkg) }))))
     return cancelled || results.includes(130) ? 130 : results.some(Boolean) ? 1 : 0
   }
   if (values.base !== undefined || positionals.length !== 1) throw new Error('Usage: node scripts/test.mjs <package> [--list] [--area=<name>] [--fast] [--file=<entry>] [-- <node --test flags>]')

@@ -25,6 +25,7 @@ const rowOf = (rows, name) => rows.find((row) => matches(row.pattern, name))
 /** A folder or prefix row does not cover the documentation in it; only a row naming the document does. */
 const sourceRowOf = (rows, name) => DOCS.test(name) ? rows.find((row) => row.pattern === name) : rowOf(rows, name)
 
+export const hasAreas = (pkg) => Object.hasOwn(TEST_AREAS, pkg.name)
 export const hasFast = (pkg) => Boolean(TEST_AREAS[pkg.name]?.fast)
 
 /** What is wrong with one package's map, as messages that say what to change; empty when every file has its place. */
@@ -96,24 +97,28 @@ export function changedAreas(catalog, files, maps = TEST_AREAS) {
   })
 }
 
-/** Show what changedAreas would select; test:changed itself still runs whole packages. Returns the exit status. */
-export function previewAreas(catalog, files, report = console.error) {
-  const entries = changedAreas(catalog, files)
-  if (!entries.length) return 0
+/** What is wrong with the maps of these packages, reported. Returns the exit status. */
+export function checkAreas(pkgs, report = console.error) {
+  const problems = pkgs.flatMap((pkg) => areaProblems(pkg))
+  if (problems.length) report(problems.join('\n'))
+  return problems.length ? 1 : 0
+}
+
+/** The areas that test:changed runs of each mapped package (package -> area names), reported with the reasons. */
+export function selectAreas(catalog, files, report = console.error) {
+  const selected = new Map()
   const count = (pkg, areas) => {
     const rows = testRows(TEST_AREAS[pkg.name])
     const all = suites(pkg)
     return all.filter((file) => areas.includes(rowOf(rows, testName(pkg, file))?.area)).length + ' of ' + all.length + ' test files'
   }
-  report('Areas this change touches (a preview: test:changed still selects whole packages):')
-  for (const { file, pkg, areas, why } of entries) report('  ' + file + ' -> ' + pkg.name + ': ' + areas.join(', ') + ' (' + why + '; ' + count(pkg, areas) + ')')
-  let status = 0
-  for (const pkg of new Set(entries.map((entry) => entry.pkg))) {
-    const areas = [...new Set(entries.filter((entry) => entry.pkg === pkg).flatMap((entry) => entry.areas))]
-    const every = areas.length === areasIn(TEST_AREAS[pkg.name]).length
-    report('To run them (' + count(pkg, areas) + '): node scripts/test.mjs ' + pkg.name + (every ? '' : areas.map((area) => ' --area=' + area).join('')))
-    const problems = areaProblems(pkg)
-    if (problems.length) { report(problems.join('\n')); status = 1 }
+  for (const { file, pkg, areas, why } of changedAreas(catalog, files)) {
+    report(file + ' -> ' + pkg.name + ': ' + areas.join(', ') + ' (' + why + '; ' + count(pkg, areas) + ')')
+    selected.set(pkg, [...new Set([...selected.get(pkg) ?? [], ...areas])])
   }
-  return status
+  for (const [pkg, areas] of selected) {
+    const every = areas.length === areasIn(TEST_AREAS[pkg.name]).length
+    report('Selected ' + count(pkg, areas) + ': node scripts/test.mjs ' + pkg.name + (every ? '' : areas.map((area) => ' --area=' + area).join('')))
+  }
+  return selected
 }

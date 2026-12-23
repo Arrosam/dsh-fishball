@@ -20,7 +20,8 @@ export const TEST_AREAS = Object.freeze({
       procedure: 'b07-* parallel-steps procedure-* step-*',
       review: 'acceptance-review-actions approved-review review-* send-back',
       project: 'l00-project-delete-prune project-* projects ps1* tb2*',
-      view: 'acceptance-board-* home-* host-binding sidebar-* tab-* taskboard-* tbui-* u12-report-view u13-report-open-view view',
+      suggestions: 'suggestions-*',
+      view: 'acceptance-board-* board-roots home-* host-binding main-theme sidebar-* tab-* taskboard-* tbui-* u12-report-view u13-report-open-view view',
       wake: 'b05-* v4-wakes wake* w0*',
       session: 'l03-* l06-* l07 l08-* l09-* l10-* l11/* l13-* main-session-change s0* t06-* task-session* u1* work-*',
       owner: 'acceptance-block-* c0* own-* owner-* p01-* required-start-wording',
@@ -33,12 +34,13 @@ export const TEST_AREAS = Object.freeze({
       { files: 'src/procedures.js src/procedure-service.js src/updater.js src/updater-constants.js', areas: 'procedure board review session owner wake project view' },
       { files: 'src/reviews.js', areas: 'review owner board session procedure project wake view' },
       { files: 'src/project-icon.js', areas: 'project view board' },
+      { files: 'src/suggestions.js src/constants/suggestions.js', areas: 'suggestions board project view wake' },
       // One row: the page loads every chunk together, and each chunk edit restamps client.js (client-stamps.mjs).
       // These are the areas with a test that renders it.
-      { files: 'client*', areas: 'view review project session watch' },
+      { files: 'client*', areas: 'view review project session watch suggestions' },
       // The shared lifecycle. Files are named one by one so that a new one has to choose its areas.
-      { files: 'src/project-entries.js src/project-handoff.js src/project-prompt.js src/project-service.js src/project-tools.js src/projects.js', areas: ALL },
-      { files: 'src/owner.js src/owner-words.js src/blocks.js src/close.js src/whole-close.js src/handoff.js src/sessions.js src/task-entries.js src/scheduler.js src/stall.js src/wake.js', areas: ALL },
+      { files: 'src/project-entries.js src/project-exchange.js src/project-handoff.js src/project-prompt.js src/project-reclaim.js src/project-service.js src/project-start.js src/project-tools.js src/projects.js', areas: ALL },
+      { files: 'src/owner.js src/owner-words.js src/blocks.js src/close.js src/whole-close.js src/exchanges.js src/failures.js src/handoff.js src/manager-rules.js src/sessions.js src/task-entries.js src/task-lead.js src/scheduler.js src/stall.js src/wake.js', areas: ALL },
       { files: 'src/board.js src/board-context.js src/config.js src/constants.js src/constants/ src/input.js src/language.js src/limits.js src/migration.js src/model.js src/panels.js', areas: ALL },
       { files: 'src/prompt.js src/prune.js src/routes.js src/rules.js src/service.js src/store.js src/tasks.js src/tools.js src/view.js', areas: ALL },
       { files: 'index.js package.json cordis.patch.yml assets/', areas: ALL },
@@ -51,13 +53,13 @@ export const TEST_AREAS = Object.freeze({
   },
   'fishball-core': {
     tests: {
-      cards: 'asks* c0* native-ask-* question-* u13* project/card* project/ps1-asks-*',
+      cards: 'asks* c0* dsh-escalation-reason native-ask-* question-* status-lights-system u13* project/card* project/ps1-asks-*',
       project: 'project/*',
       tasks: 'a03* b05* l0* l13* main-task-* restart-* s0* t06* targets-runtime-* task* work-tools',
       wake: 'events* journal-* legacy-* notify-* p01-pending-* pending-* q0* retire-* w0* wake-*',
       manager: 'direct-reply f06a* manager* native-calls own-* owner-* p01-role-* persona private-* role-* scoped-* session-* skills* standard-*',
       link: 'bridge* exposure identity link* wire',
-      settings: 'icons native-fishball-* project-icon settings* start-* status',
+      settings: 'icons native-fishball-* project-icon project-icon-look settings* start-* status',
       surface: 'child-* contracts members package ui-*',
     },
     sources: [

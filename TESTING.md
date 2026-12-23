@@ -19,6 +19,7 @@ A full fishball-taskboard run takes about 20 minutes, a fishball-core run longer
 
 ```sh
 npm run --silent test:changed -- --list                    # the areas your change touches, why, and the command
+npm run test:changed                                       # run them
 node scripts/test.mjs fishball-taskboard --area=review     # repeat --area for more areas
 node scripts/test.mjs fishball-taskboard --fast            # only the listed one-second files
 npm test -w fishball-taskboard                             # the whole package, before a merge
@@ -36,9 +37,9 @@ npm run test:changed
 npm run test:changed -- --base <ref>
 ```
 
-The default base is the merge base of HEAD and local `staging`; an explicit base is compared directly with HEAD. Staged, unstaged and nonignored untracked changes are included. A file belongs to its deepest workspace. Renames report both old and new paths. Integration workspaces are never selected. Selected packages start in parallel, one worker per package.
+The default base is the merge base of HEAD and local `staging`; an explicit base is compared directly with HEAD. Staged, unstaged and nonignored untracked changes are included. A file belongs to its deepest workspace. Renames report both old and new paths. Integration workspaces are never selected. Of a package with areas only the areas the changed files select run, and it is also selected when only a package it uses changed; documentation selects none of it. Other packages run whole. Selected packages start in parallel, one worker per package.
 
-Shared changes are reported with affected packages, not silently fanned out. Root package sources/tests select only the bundle; shared runner scripts select its runner tests and list other affected workspaces. Root manifests/lock/config list affected packages for manual selection. Helper edits select the helper itself and list its declared consumers. Unmapped paths are reported. The areas in the `--list` output are a preview: `test:changed` itself still runs whole packages. With `--list`, the Node entry prints selected npm names to stdout and impact diagnostics to stderr. Use `npm run --silent test:changed -- --list` to omit npm’s banner.
+Shared changes are reported with affected packages, not silently fanned out. Root package sources/tests select only the bundle; shared runner scripts select its runner tests and list other affected workspaces. Root manifests/lock/config list affected packages for manual selection. Helper edits select the helper itself and every area of the consumers that have areas, and list the other declared consumers. Unmapped paths are reported. With `--list`, the Node entry prints selected npm names to stdout and impact diagnostics to stderr. Use `npm run --silent test:changed -- --list` to omit npm’s banner.
 
 ## Agent browser and UI testing
 
