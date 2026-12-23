@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.directory.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, marked, attr, Root }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, reducedMotion, iconButton, native, QuoteGlyph, PRESENCE, usePresence, presenceClass, Notice, Fish, moveFocus, ANY_CONTROL, marked, attr, Root }) {
       const { IconChevronLeftOutlineRegular } = ui
       /** The screen header's corner controls, icon-only and quiet until hovered, at the top right of every screen. */
       const Corner = ({ children }) => h('span', { className: S.corner }, children)
@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
         const own = React.useRef(null)
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
-        React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
+        React.useEffect(() => { if (focus) moveFocus(() => heading.current, ANY_CONTROL) }, [])
         const top = h('div', { className: S.top }, ...(back
           ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, quote, headingRef: heading })]
           : [h('span', { className: S.headingIcon, 'aria-hidden': true }, h(Fish, { size: BOARD.headingIconPx })), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
@@ -210,14 +210,13 @@ window.__ModuleLoader__.load({
             this.focusFallback(root, movedWriteFocus.status)
           } else if (active && (!root.contains(active) || active.getClientRects().length === 0) && (focused === root.ownerDocument.body || focused === active)) {
             const identity = IDENTITIES.find((hook) => active.hasAttribute(hook))
-            this.focusFallback(root, status, identity && markedBy(root, identity, attr(active, identity)))
+            this.focusFallback(root, status, () => identity && markedBy(root, identity, attr(active, identity)))
           }
           if (snapshot.animate) this.animateChanges(root, snapshot, live)
         }
 
         focusFallback(root, status, control) {
-          const target = control ?? (status ? markedBy(root, HOOK.sectionToggle, status) : undefined) ?? this.props.heading.current
-          target?.focus({ preventScroll: true })
+          moveFocus(() => control?.() || (status ? markedBy(root, HOOK.sectionToggle, status) : undefined) || this.props.heading.current, ANY_CONTROL)
         }
         /**
          * The frame's CSS motions on whole rows: a row or heading seen before and after slides from where it was, a restatused
@@ -345,7 +344,7 @@ window.__ModuleLoader__.load({
         React.useLayoutEffect(() => {
           if (!navigated.current) return
           navigated.current = false
-          heading.current?.focus({ preventScroll: true })
+          moveFocus(() => heading.current, ANY_CONTROL)
         }, [screen, here])
         const placeOf = (name, at) => (name === BOARD.screen.board ? JSON.stringify([name, at]) : name)
         /** Every move between places (a screen, or a board location `at`): a move `back` returns to the target's own offset, any other opens at the top. */

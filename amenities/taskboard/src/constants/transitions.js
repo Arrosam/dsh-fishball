@@ -118,8 +118,8 @@ export const CODE = Object.freeze({
   taskNotOwned: 'task-not-owned',
   /** A task-role entry asked to set its own task done (the owner's approval) or dropped (a discard): never a task's. */
   selfCloseNotAllowed: 'SELF_CLOSE_NOT_ALLOWED',
-  watchAuthorUnavailable: 'WATCH_AUTHOR_UNAVAILABLE',
-  watchNotWritten: 'WATCH_NOT_WRITTEN',
+  /** A new wait on a retired script watch, or a new trigger for one something still waits on (watch/retirement.js). */
+  scriptWatchRetired: 'SCRIPT_WATCH_RETIRED',
   dependencyCycle: 'DEPENDENCY_CYCLE',
   /** A task's own block (B03) over its card's pending owner question, which only the owner's answer resolves. */
   ownerQuestionPending: 'OWNER_QUESTION_PENDING',

@@ -114,8 +114,10 @@ window.__ModuleLoader__.load({
     const SETTINGS_VIEW = 'settings'
     const CONTINUATION = Object.freeze({
       view: Object.freeze({ name: 'view', settings: SETTINGS_VIEW, values: Object.freeze([SETTINGS_VIEW]) }),
-      lang: Object.freeze({ name: 'lang', values: Object.freeze(['zh', 'en']), settingsNamespace: 'locale', settled: Symbol.for('fishball:admission-language-settled') }),
+      lang: Object.freeze({ name: 'lang', values: Object.freeze(['zh', 'en']), settingsNamespace: 'locale' }),
       query: '?',
+      separator: '&',
+      changed: 'hashchange',
     })
     /**
      * LITE shortcut policy (v2-final-scope §4.3, the user's rule "全部设置到一个非常复杂的键位作为临时解决方案").
@@ -1915,24 +1917,48 @@ window.__ModuleLoader__.load({
       return Object.freeze({ view: pick(CONTINUATION.view), lang: pick(CONTINUATION.lang) })
     }
 
-    /** Apply this admission once, not as a permanent override of the child's Settings. */
-    function applyLanguage(ctx, lang, own) {
-      if (lang === null || document[CONTINUATION.lang.settled]) return
-      const apply = () => {
-        const snapshot = ctx.locale.getLocale()
-        if (snapshot.active !== lang && snapshot.locales.some(locale => locale.id === lang)) ctx.locale.setLocale(lang)
-      }
-      const settle = () => {
-        apply()
-        // Only completion belongs to the document: a replacement mount must take over a pending read.
-        document[CONTINUATION.lang.settled] = true
-      }
+    /**
+     * Take the applied language out of the address: a refresh loads the address again, and would put the
+     * link's language over a choice made in Settings since. The other members keep their exact text, as
+     * the fragment may carry login data. The main DSH does not need it to stay: a language change there
+     * opens a new document at a new address.
+     */
+    function forgetLinkLanguage() {
+      const url = new URL(window.location.href)
+      const isLanguage = member => new URL(CONTINUATION.query + member, document.baseURI).searchParams.has(CONTINUATION.lang.name)
+      url.hash = url.hash.slice(1).split(CONTINUATION.separator).filter(member => !isLanguage(member)).join(CONTINUATION.separator)
+      window.history.replaceState(window.history.state, '', url)
+    }
+
+    /**
+     * Apply a link's language once, not as a permanent override of the child's Settings. The address itself says whether
+     * a link is still to be applied: `lang` leaves it only once that is done, so a replacement mount takes over a pending
+     * read. A link opened again in this tab changes the fragment alone, which loads no new document.
+     */
+    function applyLanguage(ctx, own) {
       // DSH starts with the browser language, then adopts the saved child preference from this
       // form. A match before that first read (e.g. browser en, saved zh) is only provisional.
       const form = ctx.configForms.get(CONTINUATION.lang.settingsNamespace)
-      if (formRead(form)) return settle()
-      own(onFirstRead(form, settle))
-      apply()
+      const follow = () => {
+        const { lang } = readContinuation()
+        if (lang === null) return
+        const snapshot = ctx.locale.getLocale()
+        if (snapshot.active !== lang && snapshot.locales.some(locale => locale.id === lang)) ctx.locale.setLocale(lang)
+        if (formRead(form)) forgetLinkLanguage()
+      }
+      if (!formRead(form)) own(onFirstRead(form, follow))
+      follow()
+      window.addEventListener(CONTINUATION.changed, follow)
+      own(() => window.removeEventListener(CONTINUATION.changed, follow))
+      // Before that read, a change to another language than the link's is the owner's pick, newer than the link, unless
+      // the list of languages changed with it: a language plugin can move the page to the browser's own first language.
+      let last = ctx.locale.getLocale()
+      own(ctx.locale.subscribe(() => {
+        const before = last
+        last = ctx.locale.getLocale()
+        const picked = last.active !== before.active && last.locales === before.locales
+        if (picked && !formRead(form) && ![null, last.active].includes(readContinuation().lang)) forgetLinkLanguage()
+      }))
     }
 
     /**
@@ -2206,6 +2232,7 @@ window.__ModuleLoader__.load({
       // Live Project records seen through syncProjects; used only to cross-check the bound session
       // when the board supplied a projectSessionId, and to seed live name/icon on open.
       let projectRecords = []
+      const projectListeners = new Set()
       // The task target whose openSession has not yet been observed on screen; while one is in flight
       // the page stays unready instead of falling back to the main view.
       let opening = null
@@ -2328,6 +2355,8 @@ window.__ModuleLoader__.load({
           restore()
           if (opening === mine) opening = null
           mark()
+          // DSH may have dropped its own selection on the way: with nothing shown, main is, never a blank center.
+          if (viewOf() === PAGE.view.none) select()
           return false
         }
         if (shows(sessionId)) {
@@ -2409,6 +2438,8 @@ window.__ModuleLoader__.load({
         if (!sessionId.startsWith(PROJECT.sessionPrefix) || !listed(sessionId)) return false
         const known = projectRecords.find((item) => item?.id === projectId)
         if (known !== undefined && 'projectSessionId' in known && known.projectSessionId !== sessionId) return false
+        // DSH lists an archived session but shows none for it.
+        if (projectArchived({ projectId, sessionId })) return false
         const previous = approved.get()
         const previousProject = approvedProject.get()
         const mine = Object.freeze({
@@ -2617,10 +2648,8 @@ window.__ModuleLoader__.load({
       }
       /**
        * PS1/CUI2: live Project records from the board/frame update only the approved target's
-       * displayed name/icon; the verified session id never changes. A missing target Project fails
-       * closed (clears the approval) so stale conversation chrome is never shown as an approved
-       * Project; an archived target Project returns to main (the archived session cannot stay
-       * shown); a record naming another session cannot replace the verified session (see below).
+       * displayed name/icon; the verified session id never changes. A missing or archived target
+       * Project returns to main (its session cannot stay shown); a record naming another session cannot replace the verified session (see below).
        */
       function syncProjects(projects) {
         const list = Array.isArray(projects) ? projects
@@ -2628,19 +2657,13 @@ window.__ModuleLoader__.load({
             : projects !== null && typeof projects === 'object' && typeof projects.id === 'string' ? [projects] : null
         if (list === null) return
         projectRecords = list
+        for (const listener of [...projectListeners]) listener()
         const current = approvedProject.get()
         if (current === null) return
         const record = list.find((item) => item?.id === current.projectId)
-        // A missing Project fails closed (the conversation is no longer an approved Project). A
-        // record naming another session cannot replace the verified session, so it only updates
+        // A record naming another session cannot replace the verified session, so it only updates
         // the live display metadata below and leaves the approved session id untouched.
-        if (record === undefined) {
-          approvedProject.set(null)
-          if (opening !== null && opening.projectId === current.projectId) opening = null
-          mark()
-          return
-        }
-        if (record.archived === true) {
+        if (record === undefined || record.archived === true) {
           leaveProject()
           return
         }
@@ -2654,12 +2677,17 @@ window.__ModuleLoader__.load({
       /** The board's own record of a Project as last synced (syncProjects), its drawn icon fields included, or undefined. */
       const boardRecord = (projectId) => projectRecords.find((item) => item?.id === projectId)
       /**
-       * PS1-WORKER: the live `{name, icon}` of a Project the board synced (syncProjects), or undefined: the ask deck names
+       * PS1-WORKER: the live `{name, icon, archived}` of a Project the board synced (syncProjects), or undefined: the ask deck names
        * a card's Project with it, so a rename or icon change shows on the chip without a new asks frame.
        */
       function projectRecord(projectId) {
         const record = boardRecord(projectId)
-        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon) })
+        return record === undefined ? undefined : Object.freeze({ name: nonblank(record.name) ? record.name : null, icon: projectIconOf(record.icon), archived: record.archived === true })
+      }
+      /** Calls `listener` after each new list of Project records; answers what ends that. */
+      function onProjects(listener) {
+        projectListeners.add(listener)
+        return () => { projectListeners.delete(listener) }
       }
       /** The current approved non-main conversation target (Project or task), or null when none/main. */
       function viewTarget() {
@@ -2701,6 +2729,7 @@ window.__ModuleLoader__.load({
         openProjectSession,
         syncProjects,
         projectRecord,
+        onProjects,
         boardRecord,
         viewTarget,
         reopened,
@@ -2990,7 +3019,7 @@ window.__ModuleLoader__.load({
         copy = next
         if (!restoring) swaps.set(swaps.get() + LANGUAGE_SWAPS.step)
       })
-      // DSH's adoption and applyLanguage's settle publish synchronously inside the form's first
+      // DSH's adoption and applyLanguage's follow publish synchronously inside the form's first
       // notification with a value, in subscription order; ending restoration a microtask later
       // covers both whichever of the form's listeners runs first.
       const stopForm = restoring ? onFirstRead(form, () => queueMicrotask(() => { restoring = false })) : null
@@ -3480,8 +3509,7 @@ window.__ModuleLoader__.load({
         // also not while the styles or the rest of the page mount or unwind (PLAN-MULTI §6.1).
         const occupy = (name, Component) => ctx.slots.inject(name, () => ctx.slots.register({ name, priority: PAGE.priority }, Component))
         for (const name of SHADOWED_SLOTS) own(occupy(name, Empty))
-        const continuation = readContinuation()
-        applyLanguage(ctx, continuation.lang, own)
+        applyLanguage(ctx, own)
         const language = mountLanguageSwaps(ctx)
         own(language.dispose)
         own(mountStyles())
@@ -3553,6 +3581,7 @@ window.__ModuleLoader__.load({
           // the Project's live look, or `icon` (a built-in id) while the board has not synced that Project; `seat` and
           // `glyph` are the px of a palette tile and of a bare glyph.
           projectRecord: projectId => session.projectRecord(projectId),
+          onProjects: listener => session.onProjects(listener),
           projectIcon({ id, icon }, { seat, glyph }) {
             const look = iconLookOf(session.boardRecord(id) ?? { icon }, seat, glyph)
             return h(DrawnIcon, { icon: look.icon, size: look.size })

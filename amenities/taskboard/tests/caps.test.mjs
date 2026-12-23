@@ -139,8 +139,7 @@ test('R2 state transition: once the open task that depended on it is closed, a l
 })
 
 // ---- R3: saved watch-hook definitions are capped
-const POLL = {}
-const saveAll = (b, n) => Array.from({ length: n }, () => b.saveWatch(POLL).hook.id)
+const saveAll = (b, n) => Array.from({ length: n }, () => b.saveWatch().hook.id)
 test('R3 BVA: cap-1 and cap definitions are kept as written; cap+1 prunes exactly the oldest unreferenced one', () => {
   const b = board()
   const first = saveAll(b, CAP.hooks)
@@ -160,17 +159,17 @@ test('R3 decision table: every definition referenced — the write is refused li
   const hooks = saveAll(b, CAP.hooks)
   hooks.forEach((id) => b.watching(id))
   const before = b.doc
-  assert.equal(b.saveWatch(POLL).code, LIMIT_REACHED)
+  assert.equal(b.saveWatch().code, LIMIT_REACHED)
   assert.deepEqual(b.doc, before)
 })
 test('R3 state transition: re-arming a watching task on another definition releases the old one, which can then be pruned so the write succeeds', () => {
   const b = board()
   const hooks = saveAll(b, CAP.hooks)
   const armed = hooks.map((id) => b.watching(id))
-  assert.equal(b.saveWatch(POLL).code, LIMIT_REACHED)
+  assert.equal(b.saveWatch().code, LIMIT_REACHED)
   // "Arm or replace a watch": the second arm of a task replaces its first, so hooks[1] has no arm left once armed[1] moves to hooks[0].
   b.arm(armed[1], hooks[0])
-  assert.equal(b.saveWatch(POLL).code, null)
+  assert.equal(b.saveWatch().code, null)
   assert.ok(!b.hookIds().includes(hooks[1]) && b.hookIds().includes(hooks[0]) && b.hookIds().includes(hooks[2]))
 })
 test('R3 equivalence (confirmed with the lead): a closed (dropped) watching task that still carries its watch keeps the definition protected from pruning', () => {

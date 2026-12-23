@@ -205,3 +205,77 @@ test('RV6-MUT-P12 an ordinary failed start (its first turn never failed, its bri
   assert.equal((await h.call('w03Queue')).some((record) => record.key.startsWith('project-again:' + project.id)), false, 'no such fact')
   assert.deepEqual(await goOns(project.session), [])
 })
+
+/** A new Project in its first turn, which is held; `archive(id, session)` archives it then. Answers {id, session, goal}. */
+async function archivedInFirstTurn(archive) {
+  const [name, words] = [next('Archived'), brief()]
+  // Its session is held while DSH makes it, so its first turn can be held too.
+  await h.call('oaCreateRule', { prefix: 'session-fishball-project-', how: 'hold' })
+  const creating = h.call('call', { sessionId: main, name: 'taskboard_project', via: 'native', args: { action: 'create', name, ...words } })
+  await when(() => h.call('oaCreateHeld'), 'its session is being made')
+  const { id, projectSessionId: session } = (await board()).projects.find((project) => project.name === name)
+  await h.call('oaHoldNext', { sessionId: session })
+  await h.call('oaReleaseCreate')
+  await creating
+  await when(() => h.call('oaHeld', { sessionId: session }), 'its first turn runs')
+  const archiving = archive(id, session)
+  // The held answer does not hear DSH's cancel, as a real one would: it is let go, and the turn ends as cancelled.
+  await sleep(1_000)
+  await h.call('oaRelease', { sessionId: session })
+  assert.equal(await archiving, true, 'harness: archived')
+  await quiet(main)
+  return { id, session, goal: words.goal }
+}
+const byBoard = async (id) => (await h.request('/api/fishball-taskboard/project/archive', { method: 'POST', body: { projectId: id } })).json?.ok
+const byDsh = (_id, session) => h.call('oaNativeArchive', { sessionId: session, archived: true })
+const briefsRead = async (session, goal) => (await carrying(session, goal)).filter((message) => !message.text.startsWith('<system-reminder>')).length
+const ARCHIVED_CODE = 'project-first-turn-archived'
+/** It has failed to start because it was archived, and nothing runs by itself; the owner's Retry start goes on in the same session. */
+async function failedThenRetried({ id, session, goal }, where) {
+  await when(async () => (await projectOf(id)).projectSessionStatus === 'start-failed', where + ': start-failed: ' + json(await projectOf(id)))
+  assert.equal((await projectOf(id)).projectHandoff.lastError, ARCHIVED_CODE, where)
+  const { started } = await history(session)
+  await sleep(BUDGET.quietMs)
+  assert.equal((await history(session)).started, started, where + ': nothing runs by itself')
+  assert.equal((await retry(id)).json?.ok, true, where + ': Retry start')
+  await when(async () => (await history(session)).started > started, where + ': it runs')
+  await idle(session)
+  await when(async () => (await projectOf(id)).projectSessionStatus === 'active', where + ': active')
+  const row = await projectOf(id)
+  assert.deepEqual([row.projectSessionId, row.projectHandoff.lastError], [session, undefined], where + ': the same session, the error over')
+  assert.equal(await briefsRead(session, goal), 1, where + ': one brief')
+}
+
+test('AF-REAL a Project archived while its first turn ran has failed to start (project-first-turn-archived); unarchived with an instruction, the same session runs, reads the instruction once and has its brief once; the Project is active, main is told nothing', OPTIONS, async () => {
+  const { id, session, goal } = await archivedInFirstTurn(byBoard)
+  const failed = await projectOf(id)
+  assert.deepEqual([failed.projectSessionStatus, failed.projectHandoff.lastError], ['start-failed', ARCHIVED_CODE], 'the archive ended its first turn')
+  const instruction = next('go on with')
+  const out = await h.request('/api/fishball-taskboard/project/unarchive', { method: 'POST', body: { projectId: id, instruction } })
+  assert.equal(out.json?.ok, true, json(out.json))
+  await when(async () => (await carrying(session, instruction)).length > 0, 'the instruction is read')
+  await sleep(BUDGET.quietMs)
+  await idle(session)
+  assert.equal((await carrying(session, instruction)).length, 1, 'once')
+  assert.equal(await briefsRead(session, goal), 1, 'one brief')
+  const row = await projectOf(id)
+  assert.deepEqual([row.projectSessionStatus, row.projectSessionId, row.projectHandoff.lastError], ['active', session, undefined])
+  assert.deepEqual(await heard(id), [], 'main')
+})
+
+test('AF-REAL-DSH a Project archived during its first turn by DSH\'s own archive and unarchived there, past Fishball: it has failed to start (project-first-turn-archived), nothing runs by itself, and Retry start goes on in the same session with one brief', OPTIONS, async () => {
+  const project = await archivedInFirstTurn(byDsh)
+  assert.equal(await h.call('oaNativeArchive', { sessionId: project.session, archived: false }), false, 'harness: unarchived')
+  await failedThenRetried(project, 'by DSH itself')
+})
+
+test('AF-REAL-KILL a Project archived during its first turn is unarchived and Fishball is killed after DSH did it, before the board hears: after the restart it has failed to start, nothing runs by itself, and Retry start goes on in the same session with one brief', OPTIONS, async () => {
+  const project = await archivedInFirstTurn(byBoard)
+  await h.call('oaStickUnarchive')
+  void h.request('/api/fishball-taskboard/project/unarchive', { method: 'POST', body: { projectId: project.id } }).catch(() => {})
+  await when(() => h.call('oaUnarchiveStuck'), 'DSH has unarchived it')
+  ;({ h, main } = await restart(undefined, { kill: true }))
+  target = await connected(h, target.targetId)
+  await quiet(main)
+  await failedThenRetried(project, 'killed')
+})

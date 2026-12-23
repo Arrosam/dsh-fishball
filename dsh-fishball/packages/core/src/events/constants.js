@@ -78,6 +78,8 @@ export const HOST = Object.freeze({
   assistantAttempt: 'assistant/attempt',
   turnStart: 'turn/start',
   turnEnd: 'turn/end',
+  /** The kind of a turn's end that is an error of the turn itself. */
+  error: 'error',
   /** A crash-recovery synthetic `turn/end` (dsh-session `interruptedTurnClosers`), not a live turn end. */
   turnInterrupted: 'interrupted',
   /** A turn took a pending message, `{agent, message, turn}`. */

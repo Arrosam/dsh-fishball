@@ -34,8 +34,22 @@ released, and update the links to this file.
 - **`ask_user` takes no `approve` option and no `request` any more.** To ask about a permission request a session gives only
   `approval: {requestRef, reason}`. Approvals given or asked before the upgrade no longer count.
 
+- **The task board no longer runs saved Bash scripts to watch for something (script watches, `poll`).** The rest of a task
+  session's own command use is unchanged, and so are scheduled watches, timer, time and task-done triggers.
+  - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
+    (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
+    Use a scheduled watch on a connected source, or a plugin (below), or change those tasks and drop the card.
+  - **A copy of the board from before is kept** as `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak`. It and
+    the old `.fishball-taskboard-watches` folders may hold sensitive content; delete them by hand.
+  - **For plugin authors:** the refusal entry `taskboard_write_watch_hook` and `WATCH_TOOL.writeWatchHook`
+    (`fishball-taskboard/watch`) are gone, and so are the example script and `TASKBOARD_WATCH_STATE_DIR`. Keys starting with
+    `fishball-task-wake:` are now refused by `manager.enqueueWake` and `manager.notify`.
+
 ## Changes
 
+- **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
+  grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
+  never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
@@ -54,10 +68,19 @@ released, and update the links to this file.
 
 ## Upgrade notes
 
+- **After an upgrade from 1.3.1, a model you chose only in Fishball's own setting is no longer used.** Fishball follows the
+  default model of the DSH it runs in, which is `deepseek-flash` unless you changed it. To keep your earlier model, open
+  Fishball, go to **Settings → Fishball → General** and choose it once under **DSH default model → Model** (in Chinese:
+  **设置 → Fishball → 常规**, **DSH 默认模型 → 模型**). Until you choose a model, a Fishball without a DeepSeek key cannot
+  run any turn, and the error asks for a DeepSeek key.
+
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
   when it fires.
+- **Do not open an upgraded task board with an older version that still accepts it** (a development build from before script watches were
+  removed). It takes a retired script watch for a card that only needs a new trigger, and that trigger would release the tasks that
+  wait for it, though nothing showed the condition was met. To go back, stop Fishball and restore the backup of the board first.
 - **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
   formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.

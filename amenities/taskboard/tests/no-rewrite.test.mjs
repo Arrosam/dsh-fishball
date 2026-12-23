@@ -24,8 +24,8 @@ test('R4: after the stop is recorded, repeated evaluations of an idle board of a
   assert.deepEqual(fixture.doc(), settled, 'also after time passes with nothing due')
   assert.equal(seen.rewrites, 0, 'no evaluation replaced the stored document')
 })
-test('R4: a watching task whose poll is not yet due is evaluated without a rewrite (1 ms before due), and rewritten at due', async (t) => {
-  const { fixture, seen } = counted(t, { run: async () => false })
+test('R4: a watching task whose watch is not yet due is evaluated without a rewrite (1 ms before due), and rewritten at due', async (t) => {
+  const { fixture, seen } = counted(t)
   await fixture.arm()
   await fixture.evaluate('stop-1')
   const settled = structuredClone(fixture.doc())
@@ -35,8 +35,8 @@ test('R4: a watching task whose poll is not yet due is evaluated without a rewri
   assert.deepEqual(fixture.doc(), settled)
   assert.equal(seen.rewrites, 0)
 })
-test('R4 positive control: an evaluation that does change something (a poll watch firing) does change the document', async (t) => {
-  const { fixture, seen } = counted(t, { run: async () => true })
+test('R4 positive control: an evaluation that does change something (a watch firing) does change the document', async (t) => {
+  const { fixture, seen } = counted(t)
   await fixture.arm()
   const before = structuredClone(fixture.doc())
   seen.rewrites = 0

@@ -21,6 +21,10 @@ const WATCH_AT = Date.UTC(2026, 11, 19, 20, 5)
 const CHECK_AT = Date.UTC(2026, 11, 19, 22, 15)
 const LEGACY_DUE = Date.UTC(2026, 11, 20, 0, 30)
 const LEGACY_FIRED = Date.UTC(2026, 11, 20, 1, 45)
+/** R7: the kind of a script watch that had fired, and what no script watch says any more. */
+const FIRED_SCRIPT = Object.freeze({ en: { kind: 'script watch (retired)', keeps: /keeps? (?:its|their) old trigger/i }, zh: { kind: '脚本监视（已停用）', keeps: /保留原触发器/ } })
+/** R7: the words of a retired script watch, on its chip and line and at a dependency on it. */
+const RETIRED_WORDS = Object.freeze({ en: 'Script watch retired — needs attention', zh: '脚本监视已停用，需处理' })
 
 const cadence = (overrides = {}) => ({ label: 'Every hour', everyMinutes: 60, window: { start: '09:00', end: '21:00' }, timeZone: TIME_ZONE, nextCheckAt: WATCH_AT, ...overrides })
 
@@ -462,15 +466,39 @@ export function registerWatchCSliceUiTests() {
     assert.ok(added.some((line) => line.includes(Q.copy.dropped)), 'legacy drop existing outcome line: ' + show(feedback(tab)))
   })
 
-  caseTest('WATCH-C-LEGACY-FIRED', 'legacy fired time', 'a fired legacy panel shows its poll hook kind/state and the fired time', async (c) => {
+  for (const [lang, { kind, keeps }] of Object.entries(FIRED_SCRIPT)) caseTest('WATCH-C-LEGACY-FIRED', 'legacy fired time ' + lang, '(' + lang + ') a script watch that fired before scripts were removed shows its kind as "' + kind + '" with its fired time, and no text that it keeps its old trigger until converted', async (c) => {
     const legacy = legacyWatch({ legacy: { hookTitle: 'fbtest fired dispatch hook', hookKind: 'poll', state: 'fired', dueAt: null, firedAt: LEGACY_FIRED } })
-    const tab = await onBoard(c, [watchTask(51, legacy)])
+    const tab = await onBoard(c, [watchTask(51, legacy)], { lang })
     const panel = await openPanel(tab, 51)
     const text = readable(panel)
-    assert.match(text, /poll/i, 'legacy poll hook kind')
-    assert.match(text, /fired/i, 'legacy fired state')
-    assertShowsTime(text, LEGACY_FIRED, 'legacy fired time')
+    for (const node of [rowOf(tab, 51), panel]) {
+      assert.ok(readable(node).includes(kind), readable(node))
+      assert.doesNotMatch(readable(node), /\bpoll\b/i)
+      assert.doesNotMatch(readable(node), keeps)
+    }
+    assert.ok(text.includes('fbtest fired dispatch hook'), 'its title: ' + text)
+    if (lang === 'en') assert.match(text, /fired/i, 'legacy fired state')
+    if (lang === 'en') assertShowsTime(text, LEGACY_FIRED, 'legacy fired time')
+    else assert.match(text, /已于 .*\d.* 触发/, 'legacy fired time')
   })
+
+  // Script watches were removed (docs/design/remove-script-watch R7): one that had not fired is shown as retired.
+  for (const [lang, words] of Object.entries(RETIRED_WORDS)) {
+    caseTest('WATCH-C-RETIRED', 'retired ' + lang, '(' + lang + ') a retired script watch has the chip [' + WH.status + '=retired] and a line and panel reading "' + words + '", names no poll trigger and no next time; a task blocked on it reads the same words, one blocked on a timer watch does not', async (c) => {
+      const retired = legacyWatch({ statusChip: 'retired', legacy: { hookTitle: 'fbtest release page', hookKind: 'poll', state: 'retired', dueAt: null, firedAt: null } })
+      // The board says in the wake state that what a task waits on was retired; the page only words it.
+      const blockedOn = (n, on, state) => task(n, { status: 'blocked', wake: { state, reason: state }, block: { id: 'block:fbtest-' + n, reason: 'fbtest after the watch', hook: { kind: 'dependency', taskId: id(on) }, createdAt: 1 } })
+      const tab = await onBoard(c, [watchTask(60, retired), blockedOn(61, 60, 'watch-retired'), watchTask(62, legacyWatch()), blockedOn(63, 62, 'waiting')], { lang })
+      const row = rowOf(tab, 60)
+      assert.deepEqual(chipNodes(row).map((node) => [node.props[WH.status], readable(node)]), [['retired', words]])
+      const line = ownBy(row, V4.hook.watch)[0]
+      assert.ok(line && readable(line).includes(words), 'its line: ' + readable(row))
+      const panel = await openPanel(tab, 60)
+      assert.ok(readable(panel).includes(words), 'its panel: ' + readable(panel))
+      for (const node of [row, panel]) for (const old of [/\bpoll\b/i, FIRED_SCRIPT[lang].keeps]) assert.doesNotMatch(readable(node), old)
+      assert.deepEqual([61, 62, 63].map((n) => readable(rowOf(tab, n)).includes(words)), [true, false, false], readable(rowOf(tab, 61)))
+    })
+  }
 
   caseTest('WATCH-C-RECENT-CAP', 'recent checks order/cap', 'recentChecks fed with 25 out-of-order entries render newest first, capped to the latest 20', async (c) => {
     const N = 25

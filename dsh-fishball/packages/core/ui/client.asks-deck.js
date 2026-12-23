@@ -1308,6 +1308,7 @@ window.__ModuleLoader__.load({
         return Object.freeze({
           record: (projectId) => view()?.projectRecord?.(projectId),
           icon: (project) => view()?.projectIcon?.(project, ASKS_UI.icon.project),
+          follow: (listener) => view()?.onProjects?.(listener),
           canOpen: () => typeof view()?.openProjectSession === 'function',
           open(project, name, icon) {
             try { void Promise.resolve(view()?.openProjectSession?.({ projectId: project.id, sessionId: project.sessionId, ...(name ? { name } : {}), ...(icon ? { icon } : {}) })).catch(() => {}) } catch { /* the page refused: nothing opens */ }

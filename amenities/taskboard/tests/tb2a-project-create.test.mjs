@@ -244,13 +244,10 @@ for (const taskSessions of [true, false]) {
       assertStates(await read(w, info), INSTEAD, where)
     })
   }
-  test('TB2A-PROJ-CREATE-WORD-02 ' + mode + ': no text of a Project session offers creating a child Project; its taskboard_write_watch_hook entry stays refusal-only', async (t) => {
+  test('TB2A-PROJ-CREATE-WORD-02 ' + mode + ': no text of a Project session offers creating a child Project', async (t) => {
     const { info } = await world(t, { taskSessions })
     const guide = guideText(info)
     assert.deepEqual(offers(guide + '\n' + [...info.tools.values()].map(definitionOf).join('\n')), [], 'offers')
-    const hook = guide.split('\n').find((line) => line.includes(T.writeWatchHook))
-    assert.ok(hook, 'the guide names taskboard_write_watch_hook')
-    assert.match(hook.slice(hook.indexOf(T.writeWatchHook)), /refusal-only[^.]*project-not-allowed|project-not-allowed/i)
     assert.doesNotMatch(guide, /session-control/i, 'no blanket denial of session-control tools')
   })
   test('TB2A-MAIN-CREATE-WORD-01 ' + mode + ': main\'s taskboard_project says only main creates Projects, and main every level the owner asked for itself, the outer one first, its ID as parent_project_id', async (t) => {

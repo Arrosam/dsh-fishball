@@ -126,7 +126,7 @@ export async function boardWorld(t, { stop = 'ok', release = 'ok', doc } = {}) {
   await importFacts(store, stateOf, core.manager)
   const scheduler = createScheduler({
     store, stateOf, manager: core.manager, enqueueForTask: async () => {}, changed: core.changed,
-    now: () => at, newId, logger: { warn: () => {} }, runPoll: async () => false,
+    now: () => at, newId, logger: { warn: () => {} },
   })
   t.after(() => scheduler.dispose())
   const sessions = Object.freeze({

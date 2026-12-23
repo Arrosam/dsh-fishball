@@ -247,24 +247,29 @@ for (const [label, progress] of Object.entries(PROGRESS)) {
   })
 }
 
-for (const [label, ends] of [
-  ['is interrupted', async (w) => { await w.taskTurn(T1.own, O.interrupted); return w }],
-  ['is cut by a restart', async (w, t) => world(t, { doc: w.doc() })],
-]) {
-  test('S14d (updated, round 7, 2026-12-23) a reminder whose turn ' + label + ' was given all the same: as the third it is the last, and after a completed turn the manager is told once', async (t) => {
-    let w = await led(t)
-    assert.equal(await reminded(w, T1.own, LIMIT - 1), LIMIT - 1)
-    const taken = waking(w, T1.own)
-    assert.equal(taken.length, 1, 'precondition: the third waits')
-    for (const r of taken) { r.handed = 'admitted'; await w.io.view().settle(r, 'admitted') }
-    w = await ends(w, t)
-    await w.settle(12)
-    assert.equal((await w.taskTurn(T1.own)).filter((r) => r.wake).length, 0, 'no fourth')
-    await w.settle(12)
-    assert.deepEqual(waking(w, T1.own), [], 'nor later')
-    assert.equal(gaveUp(w, P.own, T1.own).length, 1)
-  })
-}
+test('S14d turns that do not complete are not counted: a reminder whose turn is interrupted, or cut by a restart, is no reminder answered', async (t) => {
+  let w = await led(t)
+  assert.equal(await reminded(w, T1.own, LIMIT - 1), LIMIT - 1)
+  /** Takes the waiting reminder into a turn that ends with outcome. */
+  const cut = async (world, end) => {
+    const taken = waking(world, T1.own)
+    assert.equal(taken.length, 1, 'precondition: a reminder waits')
+    for (const r of taken) { r.handed = 'admitted'; await world.io.view().settle(r, 'admitted') }
+    await end()
+  }
+  await cut(w, () => w.taskTurn(T1.own, O.interrupted))
+  await w.settle(12)
+  assert.deepEqual(gaveUp(w, P.own, T1.own), [], 'interrupted')
+  await w.taskTurn(T1.own)
+  assert.deepEqual(gaveUp(w, P.own, T1.own), [], 'a completed turn without a reminder')
+  await cut(w, async () => { w = await world(t, { doc: w.doc() }) })
+  await w.settle(12)
+  assert.deepEqual(gaveUp(w, P.own, T1.own), [], 'restarted')
+  assert.equal(await reminded(w, T1.own, 1), 1, 'the third that counts')
+  await w.taskTurn(T1.own)
+  await w.settle(12)
+  assert.deepEqual([waking(w, T1.own), gaveUp(w, P.own, T1.own).length], [[], 1], 'then it ends')
+})
 
 test('S14e each open step counts for itself: the step that waits is not reminded, the other one ends after its own ' + LIMIT + ' reminders with one notice naming the task and that step', async (t) => {
   const w = await led(t)

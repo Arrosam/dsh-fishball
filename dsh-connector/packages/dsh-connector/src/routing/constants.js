@@ -80,6 +80,7 @@ export const LOG = Object.freeze({
   followUpFailed: 'routing: the handover or takeback event of a stored change failed; the change stands',
   listenerFailed: 'routing: a change listener threw',
   watchFailed: 'routing: producing a turn-finished event failed',
+  turnFailed: 'routing: recording a running turn failed; a restart that cuts it may go unreported',
   moveUndoFailed: 'routing: moving managed sessions back after a failed succession step failed; they still name the successor',
   succeedUndoFailed: 'routing: undoing a failed succession step failed; managed state or events may still name the successor',
   reissueFailed: 'routing: retiring a re-issued offer\'s old event failed; it stays pending, and answers to it are refused expired',

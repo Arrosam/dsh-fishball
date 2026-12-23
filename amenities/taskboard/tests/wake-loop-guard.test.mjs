@@ -41,6 +41,9 @@
 // | WLG-M2-01     | state transition (M2)      | a passed deadline across a turn-end reschedule before its timer ran still fires;  |
 // |               |                            | a later deadline fires only once it passes                                         |
 // | WLG-M2-02/03  | BVA (M2)                   | paused board / hard cap: no follow-up and no zero-delay timer re-arming           |
+// | WLG-LONG-01   | state transition, both     | turns longer than the quiet window: a notice replaced at the turn end is read      |
+// |               | lanes, three tasks         | anyway; count, backoff, strengthened notice and card come as with short turns      |
+// | WLG-LONG-02..04 | EP                       | a replaced notice not read, one of an older edge, an older one read late: no change |
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { addTasks } from '../src/board.js'
@@ -891,3 +894,102 @@ test('WLG-M2-03 (no zero-delay spin at the hard cap): an unarmed watching task a
   assert.deepEqual(factsFor(w, mark, id).waking, [], 'no follow-up at the cap')
   assert.ok(zeroDelays(delays, armed) <= 1, 'no zero-delay re-arming at the cap: ' + json(delays.slice(armed)))
 })
+
+// ------------------------------------------ turns longer than the queue's quiet window (measured, 2026-12-24)
+
+/** Units of one manager lane whose notices the case hands over itself. */
+async function longWorld(t, lane, count = 1) {
+  const w = await openTb2b(t, { holdProjects: [lane.project] })
+  const questions = feedbackProvider(t, w)
+  const taskIds = []
+  for (let i = 0; i < count; i += 1) taskIds.push(await w.add(lane.project, TB2B.title('wlg long ' + i)))
+  await w.tick()
+  return { w, questions, taskIds, project: lane.project }
+}
+/** The waking notices waiting now, which core would hand over. */
+const waitingNotices = (f) => [...f.w.projectRecords.values()].filter((record) => !record.handed && record.wake === true && f.w.viewOf().isCurrent(record))
+/** What is judged and waits; the tally of how often and when the task was told (lastAt, streak) counts every reading. */
+const judgement = (f) => json(Object.values(f.w.doc().wakes).map(({ edge, pendingKey, admission, admittedMark, judgedSeq, stall }) => ({ edge, pendingKey, admission, admittedMark, judgedSeq, stall })))
+const read = async (f, record) => { record.handed = 'admitted'; await f.w.viewOf().settle(record, 'admitted'); await f.w.flush() }
+/** One lane turn that outlasts the quiet window: core took the waiting notices while it ran; the board hears of its end first. */
+async function longTurn(f) {
+  const taken = waitingNotices(f)
+  for (const record of taken) record.text = f.w.viewOf().present(record, [record]).map((part) => part.text).join('\n')
+  await turnEnd(f.w, f.project)
+  const judgedAt = f.w.now()
+  for (const record of taken) await read(f, record)
+  await f.w.tick()
+  return { taken, judgedAt }
+}
+const counts = (f) => f.taskIds.map((id) => countOf(f.w, id))
+const statuses = (f) => f.taskIds.map((id) => f.w.task(id).status)
+const strengthened = (records) => records.map((record) => stillLines(record.text).length)
+
+for (const lane of LANES) {
+  test('WLG-LONG-01 (' + lane.label + '): three tasks and turns that end before the board hears of the reading: end 2 counts 1 for each, the notice read during the backoff does not count, after ' + GUARD.backoff.firstMs + ' ms one strengthened notice each, then the card', async (t) => {
+    const f = await longWorld(t, lane, 3)
+    const all = (value) => f.taskIds.map(() => value)
+    const first = await longTurn(f)
+    assert.deepEqual([strengthened(first.taken), counts(f)], [all(0), all(0)], 'the first notice is read after end 1')
+    const second = await longTurn(f)
+    assert.deepEqual([strengthened(second.taken), counts(f)], [all(0), all(1)], 'end 2 judges the first; the one written before is read too')
+    for (let i = 0; i < 3; i += 1) {
+      const quiet = await longTurn(f)
+      assert.deepEqual([quiet.taken.length, counts(f), statuses(f)], [0, all(1), all(STATUS.inProgress)], 'backing off, end ' + (i + 3))
+    }
+    await f.w.tick(second.judgedAt + delayAfter(1) - 1 - f.w.now())
+    assert.equal(waitingNotices(f).length, 0, 'not 1 ms before the backoff ends')
+    await f.w.tick(2)
+    assert.equal(waitingNotices(f).length, 3, 'one each after it')
+    const third = await longTurn(f)
+    assert.deepEqual([strengthened(third.taken), counts(f), statuses(f)], [all(1), all(1), all(STATUS.inProgress)], 'strengthened, read after that end')
+    assert.equal(f.questions.list().length, 0, 'no card before it was read')
+    await longTurn(f)
+    assert.deepEqual([statuses(f), f.questions.list().length], [all(STATUS.blocked), 3], 'the turn that read it changed nothing: one card each')
+    for (let i = 0; i < 3; i += 1) { await longTurn(f); await f.w.tick(TEST.hours) }
+    assert.deepEqual([waitingNotices(f).length, f.questions.list().length], [0, 3], 'and quiet')
+  })
+
+  test('WLG-LONG-02 (' + lane.label + '): a notice replaced at a turn end and not read changes nothing: the next turn judges nothing for it', async (t) => {
+    const f = await longWorld(t, lane)
+    const [old] = waitingNotices(f)
+    await turnEnd(f.w, f.project)
+    const before = judgement(f)
+    old.handed = 'discarded'
+    await f.w.viewOf().settle(old, 'discarded')
+    await f.w.flush()
+    assert.equal(judgement(f), before)
+    assert.equal(waitingNotices(f).length, 1, 'its successor still waits')
+    await turnEnd(f.w, f.project)
+    assert.deepEqual(counts(f), [0])
+  })
+
+  test('WLG-LONG-03 (' + lane.label + '): a notice of an older edge (the task waited and went on since) read late changes nothing', async (t) => {
+    const f = await longWorld(t, lane)
+    const [id] = f.taskIds
+    const [old] = waitingNotices(f)
+    await f.w.update({ id, status: STATUS.blocked, block: { reason: 'fbtest later', hook: { kind: 'time', at: new Date(f.w.now() + TEST.hookMs).toISOString() } } })
+    await f.w.tick(TEST.hookMs + 1)
+    assert.ok(f.w.task(id).block?.unlockedAt, 'precondition: the wait is over')
+    assert.equal(waitingNotices(f).length, 1, 'precondition: a notice of the new edge waits')
+    const before = judgement(f)
+    await read(f, old)
+    assert.equal(judgement(f), before)
+    await turnEnd(f.w, f.project)
+    assert.deepEqual(counts(f), [0])
+  })
+
+  test('WLG-LONG-04 (' + lane.label + '): an older notice the board hears of after a newer one was read changes nothing: that turn counts once', async (t) => {
+    const f = await longWorld(t, lane)
+    const [old] = waitingNotices(f)
+    await turnEnd(f.w, f.project)
+    const [newer] = waitingNotices(f)
+    assert.ok(newer.seq > old.seq, 'precondition')
+    await read(f, newer)
+    const before = judgement(f)
+    await read(f, old)
+    assert.equal(judgement(f), before)
+    await turnEnd(f.w, f.project)
+    assert.deepEqual(counts(f), [1])
+  })
+}

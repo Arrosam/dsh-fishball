@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { RECORD_KEY, ROUTING_STORE } from './constants.js'
 
-const managedRecord = z.object({ sessionId: z.string().min(1), principalKey: z.string().min(1) })
+/** `turn`: the number of the turn that runs in that session, until its end is known to have been seen (managed.js `turnStarted`). */
+const managedRecord = z.object({ sessionId: z.string().min(1), principalKey: z.string().min(1), turn: z.number().int().optional() })
 
 /** The managed table's key for a session id: a digest, because a session id need not be path-safe. */
 export const managedKeyOf = (sessionId) => createHash(RECORD_KEY.algorithm).update(sessionId).digest(RECORD_KEY.encoding)

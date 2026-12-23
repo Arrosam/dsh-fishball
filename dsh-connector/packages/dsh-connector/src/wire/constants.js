@@ -37,6 +37,8 @@ export const TURN_END_REASON = Object.freeze({
   completedKinds: Object.freeze(['completed', 'max-tokens']),
   aborted: 'aborted',
   error: 'error',
+  /** How DSH closes, when the session is next opened, a turn that has no end in its log. */
+  interrupted: 'interrupted',
 })
 
 /** `stop.message` of a turn-finished `stopped` (English; data for the agent, never shown as UI). */
@@ -46,7 +48,7 @@ export const STOP_TEXT = Object.freeze({
   hostCause: 'disposed',
   aborted: (cause) => cause?.kind === STOP_TEXT.hostCause ? STOP_TEXT.interrupted : `the turn was cancelled (${cause?.kind ?? 'unknown'}${typeof cause?.reason === 'string' ? ': ' + cause.reason : ''})`,
   blocked: 'a hook blocked the turn',
-  interrupted: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish',
+  interrupted: 'the turn was interrupted: its DSH stopped or restarted, and it did not finish; any request it was waiting on is closed',
   other: (kind) => `the turn ended: ${kind}`,
 })
 

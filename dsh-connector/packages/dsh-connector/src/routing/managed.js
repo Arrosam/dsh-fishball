@@ -44,15 +44,32 @@ const assertPrincipal = (principalKey) => { if (!isNonEmptyString(principalKey))
  *   after a session stopped being managed (its live offers are retired with `reason`); it must not
  *   reject. `leaveOptions` is `endAllOf`'s, passed through unread (it is the offer ledger's to
  *   judge); what `leave` resolves to is handed back as `left`.
+ * @param {(sessionId: string) => number|undefined} [deps.runningTurnOf] - the turn that runs in a live session now
  * @returns `{state, assign, end, endAllOf, moveAllNow, withState, drain}`: `state` is the K1c `ManagedState`;
  *   the rest is for the hand-over service, revocation and the offer path, never handed to C-TOOLS.
  */
-export function createManagedState({ table, logger, leave, authorityEpochOf }) {
+export function createManagedState({ table, logger, leave, authorityEpochOf, runningTurnOf = () => undefined }) {
   const serial = serialChain()
   const changes = listenerSet(logger, LOG.format, LOG.listenerFailed)
   /** Root session id → its manager's principal key; derived from the table, which stays the authority. */
   const managers = new Map()
-  for (const [, record] of table.entries()) managers.set(record.sessionId, record.principalKey)
+  /**
+   * Root session id → the turn that runs in it, stored with its manager. This DSH may stop before that turn's end can be
+   * reported (the connector goes away first, or nothing is logged at all), so the next start finds what was cut here.
+   */
+  const turns = new Map()
+  for (const [, record] of table.entries()) {
+    managers.set(record.sessionId, record.principalKey)
+    if (record.turn !== undefined) turns.set(record.sessionId, record.turn)
+  }
+  const inherited = Object.freeze([...turns].map(([sessionId, turn]) => Object.freeze({ sessionId, turn })))
+  async function putTurn(sessionId, turn) {
+    const principalKey = managers.get(sessionId)
+    if (principalKey === undefined || turns.get(sessionId) === turn) return
+    await table.put(managedKeyOf(sessionId), { sessionId, principalKey, ...(turn === undefined ? {} : { turn }) })
+    if (turn === undefined) turns.delete(sessionId)
+    else turns.set(sessionId, turn)
+  }
 
   // Only the native MCP start classifies a new root as work. This evidence is scoped to this
   // routing instance: a restored row or an arbitrary handover cannot establish its purpose.
@@ -71,8 +88,11 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     // Prepare proof before writing, then publish it together with the manager after the write.
     const assignment = authorityEpoch !== undefined && (startsWork || workRoots.has(sessionId))
       ? Object.freeze({ id: randomUUID(), purpose: TURN_PROVENANCE.workPurpose }) : undefined
-    await table.put(managedKeyOf(sessionId), { sessionId, principalKey })
+    // A session may be handed over, or its manager succeeded, while a turn runs.
+    const turn = turns.get(sessionId) ?? runningTurnOf(sessionId)
+    await table.put(managedKeyOf(sessionId), { sessionId, principalKey, ...(turn === undefined ? {} : { turn }) })
     managers.set(sessionId, principalKey)
+    if (turn !== undefined) turns.set(sessionId, turn)
     if (startsWork) workRoots.add(sessionId)
     // The previous id never comes back, even on same-principal handover or succession undo.
     if (assignment === undefined) workAssignments.delete(sessionId)
@@ -117,6 +137,7 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     if (by !== undefined && by !== manager) return OTHER_MANAGER
     await table.delete(managedKeyOf(sessionId))
     managers.delete(sessionId)
+    turns.delete(sessionId)
     workAssignments.delete(sessionId)
     changes.fire()
     // `followUp` logs instead of throwing; the `finally` keeps "always retire" true if that ever
@@ -218,6 +239,12 @@ export function createManagedState({ table, logger, leave, authorityEpochOf }) {
     end,
     endAllOf,
     moveAllNow,
+    /** `{sessionId, turn}` of every turn that ran when this connector was last stopped. */
+    inheritedTurns: () => inherited,
+    turnOf: (sessionId) => turns.get(sessionId),
+    turnStarted: (sessionId, turn) => serial(() => putTurn(sessionId, turn)),
+    /** That turn's end was reported, or needs no report; a newer turn's mark stays. */
+    turnOver: (sessionId, turn) => serial(async () => { if (turns.get(sessionId) === turn) await putTurn(sessionId, undefined) }),
     /**
      * Runs `step` on the managed chain: no change can land between its read of the manager and its end.
      * A step must never await another managed-chain call (`assign`, `end`, `endAllOf`, or routing's

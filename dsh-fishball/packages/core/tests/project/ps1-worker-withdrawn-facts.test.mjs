@@ -20,7 +20,7 @@ const KEY = 'fbtest-withdrawn'
 
 /** One start of core with the board attached to it: `answer` is what the board's settle does. */
 async function world(t) {
-  const state = { obsolete: false, heard: [], answer: undefined }
+  const state = { obsolete: false, heard: [], failed: [], answer: undefined }
   let host
   const attach = async (w) => {
     host = await callerHost(t)
@@ -36,7 +36,7 @@ async function world(t) {
     state.board.setSource({
       isCurrent: () => !state.obsolete, isObsolete: () => state.obsolete,
       present: (record) => [{ type: 'text', text: record.summary }],
-      settle: (record, outcome) => { state.heard.push([record.key, outcome]); return state.answer?.() },
+      settle: (record, outcome, failed) => { state.heard.push([record.key, outcome]); state.failed.push(failed); return state.answer?.() },
     })
     await w.clock.flush()
   }
@@ -95,4 +95,25 @@ for (const running of [true, false]) test('RV7-ROW5 a board fact handed to main,
   if (!running) await stored(() => inbox(w.main).length === 0, 'withdrawn')
   await calm()
   assert.deepEqual(inbox(w.main), running ? before : [])
+})
+
+/** How main's turn ends (DSH's reason) and whether the board hears that it failed. */
+const ENDS = Object.freeze([
+  ['ended in an error', { kind: 'error', error: { code: 'QUOTA' } }, true],
+  ['was stopped by the owner', { kind: 'aborted', reason: { kind: 'user' } }, false],
+])
+for (const [how, reason, failed] of ENDS) test('BQ-DT main had claimed a board fact and not read it when its turn ' + how + ': the board hears once that it was dismissed, ' + (failed ? 'by a turn that failed' : 'and of no failure') + '; no copy of it stays in the inbox', async (t) => {
+  const { w, state } = await world(t)
+  await w.queue.enqueue([{ origin: WAKE_ORIGIN.board, source: BOARD, key: KEY, wake: true, summary: 'fbtest fact', payloadRef: {}, target: MAIN_TARGET }])
+  await w.clock.advance(20_000)
+  await stored(async () => { await w.clock.flush(); return w.main.followups.length === 1 }, 'harness: handed over')
+  const [message] = w.main.followups
+  await w.main.claim([message])
+  // DSH puts what the turn had not read back into the inbox before it logs the end.
+  w.main.inbox.nextTurn.push(message)
+  await w.main.endTurn(reason)
+  await stored(() => state.heard.length > 0, 'the board hears')
+  await calm()
+  assert.deepEqual([state.heard, state.failed], [[[KEY, 'dismissed']], [failed]])
+  assert.deepEqual(inbox(w.main), [], 'no copy is left')
 })

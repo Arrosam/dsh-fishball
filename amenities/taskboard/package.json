@@ -39,7 +39,6 @@
     "client.resources.js",
     "client.style.js",
     "src/",
-    "examples/",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -60,10 +59,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/dsh-bash-local": "*",
     "@deepseek-ai/dsh-commands": "*",
     "@deepseek-ai/dsh-llm": "*",
-    "@deepseek-ai/dsh-sandbox": "*",
     "@deepseek-ai/dsh-storage-domain": "*",
     "@deepseek-ai/dsh-tool-registry-native": "*",
     "@deepseek-ai/dsh-tools": "*",

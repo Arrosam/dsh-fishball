@@ -159,9 +159,11 @@ window.__ModuleLoader__.load({
       }
 
       /** The editor's screen and its Delete confirmation; `done()` returns to the library once a write finished, unless the owner has left the editor by then. A refused field stays marked until the next edit. */
-      function ProcedureEditorScreen({ t, board, draft, setDraft, write, frame, titleId, done }) {
+      function ProcedureEditorScreen({ t, board, draft, setDraft, write, frame, visible, titleId, done }) {
         const [invalidField, setInvalidField] = React.useState(undefined)
         const [removing, setRemoving] = React.useState(false)
+        // As the Archive dialog (ProjectHeader): never behind a board out of sight.
+        React.useEffect(() => { if (!visible) setRemoving(false) }, [visible])
         const alive = React.useRef(true)
         React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
         const finish = () => { if (alive.current) done() }

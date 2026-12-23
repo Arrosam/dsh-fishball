@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { FIXTURE, PROJECT, ROUTE } from '../system/constants.mjs'
 import { row } from '../system/cases.mjs'
 import { json, sharedWorld } from '../system/world.mjs'
-import { archiveRoute, createSettledProject, entryOf, ps1Calls, resetPs1, sessionCalls, storedProject, unarchiveRoute } from './system-helpers.mjs'
+import { archiveRoute, createSettledProject, entryOf, firstTurnsDone, ps1Calls, resetPs1, sessionCalls, storedProject, unarchiveRoute } from './system-helpers.mjs'
 
 const world = sharedWorld('tb-ps1-w1-registered-port')
 
@@ -34,6 +34,7 @@ row(world, 'PS1-W1-REGISTERED-PORT-01', 'real index composition', 'create Projec
     assert.equal(stored.projectSessionStatus, PROJECT.status.active)
     assert.ok([PROJECT.handoff.queued, PROJECT.handoff.admitted].includes(stored.projectHandoff.state), 'stored handoff advanced after bind/ensure: ' + json(stored.projectHandoff))
 
+    await firstTurnsDone(tb, [p])
     // Archive the Project through the owner route and core's projectSessions archive.
     const archiveFrom = (await ps1Calls(tb)).archive.length
     const archived = await archiveRoute(tb, { projectId: p.id })

@@ -26,6 +26,7 @@ import { isScheduledWatch } from './classification.js'
 import { evaluateStop, STOP_REASON } from './stop.js'
 import { fingerprintReply, isDuplicateFingerprint, notifyFingerprint, pendingNotifications, runForFingerprint } from './dedupe.js'
 import { resolveProviderId } from './trusted-provider-ids.js'
+import { checkNoRetiredWaiters } from './retirement.js'
 import { buildReplyReport, buildReportEvent, enqueueManagerReport } from './notification.js'
 import { sourceHealthOf, validateFinishResult, validateWatchInput } from './validation.js'
 import { listWatchSources, readLiveSourceInventory, sourceHealth as resolveSourceHealth, WATCH_SOURCE_MANIFESTS } from './sources/index.js'
@@ -1469,6 +1470,7 @@ export function createWatchCoordinator(input = {}) {
       if (task.kind !== 'watching' || isScheduledWatch(task)) throw refusal(CODE.invalidInput, 'id', undefined, { hint: 'Only a legacy watching task can be converted.' })
       if (body.expectedVersion !== undefined) checkVersion(task, body.expectedVersion)
       if (isClosed(task)) throw refusal(CODE.taskClosed, 'id')
+      checkNoRetiredWaiters(doc, task)
       const at = now()
       const title = Object.hasOwn(body, 'title') ? taskText(body.title, LIMITS.titleChars, 'title') : task.title
       const note = Object.hasOwn(body, 'note') ? trimmedText(body.note, 'note') : (task.note ?? '')
@@ -1561,6 +1563,8 @@ export function createWatchCoordinator(input = {}) {
           const live = current.tasks[index]
           if (live.kind !== 'watching' || isScheduledWatch(live)) throw refusal(CODE.stale, 'id')
           if (body.expectedVersion !== undefined && live.version !== body.expectedVersion) throw refusal(CODE.stale, 'expectedVersion')
+          // Again: a waiting task may have been reopened since the first check.
+          checkNoRetiredWaiters(current, live)
           const nextTask = revisedTask(live, { title, note, watch: nextWatch }, at)
           let nextDoc = { ...current, tasks: current.tasks.with(index, nextTask) }
           // Clear the converted legacy hook when no other task references it.

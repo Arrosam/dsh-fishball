@@ -9,7 +9,7 @@ import { CODE, FAKE_CORE, FIXTURE, PROJECT, ROUTE } from './system/constants.mjs
 import { refusedWith, row, sortedKeys } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import {
-  BRIEF, archiveRoute, createBody, createSettledProject, entryOf, ps1Calls, ps1Wait, refusedRoute, resetPs1,
+  BRIEF, archiveRoute, createBody, createSettledProject, entryOf, firstTurnsDone, ps1Calls, ps1Wait, refusedRoute, resetPs1,
   sessionCalls, setPs1, sorted, startRoute, storedProject, storedProjects, unarchiveRoute,
 } from './ps1/system-helpers.mjs'
 
@@ -503,6 +503,7 @@ row(world, 'PS1-W16-START-NESTED-01', 'project/start nested brief support and va
 row(world, 'PS1-W16-ARCHIVE-FRAME-01', 'archive/unarchive publish a live board frame', 'POST project/archive and project/unarchive publish a new board/page-topic frame after the core call so an open page sees archived true/false without reload, while the board revision, tasks, cards, memos and watch hooks stay unchanged', async (tb) => {
   try {
     const p = await createSettledProject(tb, FIXTURE.name('w16 archive frame'))
+    await firstTurnsDone(tb, [p])
     const task = await tb.addOne(FIXTURE.title('w16 archive frame task'), {}, p.id)
     await tb.quiet()
     const before = {

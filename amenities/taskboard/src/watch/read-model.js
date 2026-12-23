@@ -9,6 +9,8 @@ export const WATCH_RECENT_CHECKS_LIMIT = 20
 
 export const WATCH_STATUS_CHIP = Object.freeze({
   active: 'active', paused: 'paused', stopped: 'stopped', legacy: 'legacy', starting: 'starting', error: 'error',
+  /** A removed script watch that never matched: the card needs attention (watch/retirement.js). */
+  retired: 'retired',
 })
 
 export const WATCH_CHECK_OUTCOME = Object.freeze({ found: 'found', none: 'none', error: 'error', duplicate: 'duplicate' })
@@ -54,7 +56,7 @@ export const WATCH_READ_MODEL_SHAPE = Object.freeze({
  * @typedef {Object} WatchSummaryView
  * @property {'scheduled'|'legacy'} model
  * @property {string|null} watchId
- * @property {'active'|'paused'|'stopped'|'legacy'|'starting'|'error'} statusChip
+ * @property {'active'|'paused'|'stopped'|'legacy'|'starting'|'error'|'retired'} statusChip
  * @property {string|null} statusReason
  * @property {WatchCadenceView|null} cadence - null for legacy watches
  * @property {WatchLastCheckView|null} lastCheck - null when never checked/legacy
@@ -97,8 +99,8 @@ export const WATCH_READ_MODEL_SHAPE = Object.freeze({
  *
  * @typedef {Object} WatchLegacyView
  * @property {string} hookTitle
- * @property {'timer'|'time'|'taskDone'|'poll'|null} hookKind
- * @property {'armed'|'fired'|'none'} state
+ * @property {'timer'|'time'|'taskDone'|'poll'|null} hookKind - `poll`: a removed script watch, fired earlier or retired
+ * @property {'armed'|'fired'|'retired'|'none'} state
  * @property {number|null} dueAt
  * @property {number|null} firedAt
  *

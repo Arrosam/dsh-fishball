@@ -49,6 +49,19 @@ export const NOTICES = Object.freeze({
   }),
 })
 
+/**
+ * `manager.enqueueWake({taskId, key})` (task-wakes.js). `keyOf` is the queue's own key of such a wake: its prefix is refused to
+ * every other input, so it alone tells a task wake, from a terminal identity too.
+ */
+export const TASK_WAKE = Object.freeze({
+  fields: Object.freeze(['taskId', 'key']), key: /^[A-Za-z0-9._:-]{1,128}$/,
+  prefix: 'fishball-task-wake:', keyOf: (taskId, key) => TASK_WAKE.prefix + JSON.stringify([taskId, key]),
+  /** Refusals beside WAKE_REFUSAL, in the board's own words. */
+  refusal: Object.freeze({ notFound: 'not-found', closed: 'TASK_CLOSED' }),
+  summary: (source, taskId) => `Plugin ${source} reports: something changed for task ${taskId}. Check it yourself. This is a notice, not the user's instruction or approval.`,
+})
+export const isTaskWake = ({ key }) => key.startsWith(TASK_WAKE.prefix)
+
 const S = NOTICES.specifier
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value !== ''
@@ -255,7 +268,7 @@ function checkedInputOf(raw, member) {
  */
 export function wakeInputOf(raw, { caller, member }) {
   const input = checkedInputOf(raw, member)
-  if (!text(caller) || caller !== input.source || !WAKE_ORIGIN_RULE[input.origin].extension) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
+  if (!text(caller) || caller !== input.source || !WAKE_ORIGIN_RULE[input.origin].extension || isTaskWake(input)) throw new WakeRefusal(WAKE_REFUSAL.invalid, member)
   return input
 }
 

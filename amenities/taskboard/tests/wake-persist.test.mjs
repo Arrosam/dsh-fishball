@@ -37,7 +37,7 @@ const handled = (fixture, id) => fixture.update(undefined, id, { note: 'fbtest h
  */
 async function standingTask(t, { gate = { idle: true }, ...options } = {}) {
   t.mock.timers.enable({ apis: SEAM.mockApis })
-  const fixture = schedulerFixture(t, { kind: FIXTURE_KIND.work, run: async () => false, deliverable: () => gate.idle, ...options })
+  const fixture = schedulerFixture(t, { kind: FIXTURE_KIND.work, deliverable: () => gate.idle, ...options })
   await fixture.evaluate('s1')
   await settle()
   assert.equal(fixture.read().status, STATUS.inProgress, 'precondition: the standing in_progress work task')
@@ -47,7 +47,7 @@ async function standingTask(t, { gate = { idle: true }, ...options } = {}) {
 /** An in_progress work task (v4: created so, no session) woken at stop 's1'. */
 async function workTask(t) {
   t.mock.timers.enable({ apis: SEAM.mockApis })
-  const fixture = schedulerFixture(t, { kind: FIXTURE_KIND.work, run: async () => false })
+  const fixture = schedulerFixture(t, { kind: FIXTURE_KIND.work })
   await fixture.evaluate('s1')
   await settle()
   assert.equal(fixture.read().status, STATUS.inProgress, 'precondition: created in_progress')
@@ -198,7 +198,7 @@ test('TBWP-FACT-SIBLING: retry after hold and close admits only the surviving si
   t.mock.timers.enable({ apis: SEAM.mockApis })
   const titles = ['Closing sibling', 'Valid sibling']
   let rejectNext = false
-  const f = schedulerFixture(t, { titles, kind: FIXTURE_KIND.work, run: async () => false, refuse: () => {
+  const f = schedulerFixture(t, { titles, kind: FIXTURE_KIND.work, refuse: () => {
     const reject = rejectNext
     rejectNext = false
     return reject
@@ -235,11 +235,11 @@ test('TBWP-FACT-SIBLING: retry after hold and close admits only the surviving si
 // fires again (a new trigger notice on the same Session's lane), and dropped it never fires again.
 test('TBWP-ST-03 (updated, A04): a bound fired watching task\'s notice goes to its own task Session lane only; main is not woken at the fire or at later stops; re-armed it is quiet (armed, old notice stale) until its watch fires again (a new arm\'s notice on the same lane), and dropped it never fires again', async (t) => {
   t.mock.timers.enable({ apis: SEAM.mockApis })
-  const fixture = schedulerFixture(t, { run: async () => true })
+  const fixture = schedulerFixture(t)
   const taskId = fixture.taskIds[0]
   const SESSION = 'session-fbtest-wp-watch'
   await fixture.bind(taskId, SESSION)
-  fixture.advance(WATCH.intervalMs)
+  fixture.advance(WATCH.delayMs)
   await fixture.evaluate('s1')
   await settle()
   const firstTask = fixture.read(taskId)
@@ -249,7 +249,7 @@ test('TBWP-ST-03 (updated, A04): a bound fired watching task\'s notice goes to i
   assert.equal(lane.length, 1, 'one fire notice on the card\'s lane: ' + json(lane))
   const firstNotice = lane[0]
   assert.deepEqual([firstNotice.wake, firstNotice.target.sessionId, firstNotice.delivery.taskId, fixture.isCurrent(firstNotice), fixture.isObsolete(firstNotice)], [true, SESSION, taskId, true, false])
-  assert.ok(fixture.present(firstNotice).includes(WATCH_TEXT.evidence.poll) && fixture.present(firstNotice).includes('React as its title says.'), fixture.present(firstNotice))
+  assert.ok(fixture.present(firstNotice).includes(WATCH_TEXT.evidence.timer) && fixture.present(firstNotice).includes('React as its title says.'), fixture.present(firstNotice))
   // Main's next settled stop adds nothing for the bound fired task.
   fixture.advance(TEST_INTERVAL_MS)
   await fixture.evaluate('s2')
@@ -263,7 +263,7 @@ test('TBWP-ST-03 (updated, A04): a bound fired watching task\'s notice goes to i
   await fixture.evaluate('s3')
   assert.equal(fixture.notices.length, 0, 'an armed watching task is quiet on main')
   assert.equal(fixture.laneOf(taskId).length, 1, 'an armed watching task gets no new notice')
-  fixture.advance(WATCH.intervalMs)
+  fixture.advance(WATCH.delayMs)
   await fixture.evaluate('s4')
   const task = fixture.read(taskId)
   assert.equal(task.watch?.state, WATCH_TEXT.state.fired, 'the re-armed watch fired again')
@@ -272,7 +272,7 @@ test('TBWP-ST-03 (updated, A04): a bound fired watching task\'s notice goes to i
   assert.equal(lane.length, 2, 'the second fire adds one new notice on the same task lane: ' + json(lane))
   const secondNotice = lane[1]
   assert.deepEqual([secondNotice.wake, secondNotice.target.sessionId, secondNotice.delivery.taskId, fixture.isCurrent(secondNotice), secondNotice.key !== firstNotice.key], [true, SESSION, taskId, true, true])
-  assert.ok(fixture.present(secondNotice).includes(WATCH_TEXT.evidence.poll) && fixture.present(secondNotice).includes('React as its title says.'), fixture.present(secondNotice))
+  assert.ok(fixture.present(secondNotice).includes(WATCH_TEXT.evidence.timer) && fixture.present(secondNotice).includes('React as its title says.'), fixture.present(secondNotice))
   assert.equal(fixture.notices.length, 0, 'the second fire wakes main not at all')
   assert.equal((await fixture.update(STATUS.dropped)).status, STATUS.dropped)
   fixture.advance(TEST_INTERVAL_MS)

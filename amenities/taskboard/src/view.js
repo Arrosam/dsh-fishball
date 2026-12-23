@@ -3,7 +3,7 @@ import { PROJECT } from './constants/projects.js'
 import { isClosed, SESSION_STATE, isWatching, taskKind } from './constants/statuses.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
-import { armedWatch, publicWatch, savedWatches } from './watches.js'
+import { armedWatch, retiredWatch, savedWatches } from './watches.js'
 import { allowedTargets, lockView } from './rules.js'
 import { dueUnits, isStopped, isUnstaffed, ownerStands } from './wake.js'
 import { libraryEntry, procedureView } from './procedures.js'
@@ -23,6 +23,8 @@ const WAKE_STATE = Object.freeze({
   waitingForOwner: 'waiting-for-owner',
   /** A due procedure step with no session (the card's "Needs a session"). */
   nextStep: 'next-step',
+  /** A block on a retired script watch, which never resolves: its plan must change. */
+  watchRetired: 'watch-retired',
 })
 /** A task's wake, or a `step`'s of its running procedure, read like its own task's (the owner, m06860): by its own sessions and last wake. */
 function wakeOf(doc, task, sessions, step) {
@@ -44,6 +46,7 @@ function wakeOf(doc, task, sessions, step) {
   const watch = armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
   const hook = pendingHook(unit)
+  if (hook?.kind === HOOK.dependency && retiredWatch(doc.tasks.find((item) => item.id === hook.taskId))) return at(WAKE_STATE.watchRetired)
   return hook ? at(WAKE_STATE.waiting, hook.kind === HOOK.time ? hook.at : undefined) : at(WAKE_STATE.notActionable)
 }
 /**
@@ -111,7 +114,7 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     unassigned: listed.filter((session) => !attached.has(sessionKey(session)))
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
     unfinished: unfinishedCount(doc),
-    memos: doc.memos, watchHooks: savedWatches(doc).map(publicWatch),
+    memos: doc.memos, watchHooks: savedWatches(doc),
     defaultProjectId: PROJECT.defaultId,
     projects: projects.entries(),
     procedures: doc.procedures.map((item) => libraryEntry(doc, projects, item)),

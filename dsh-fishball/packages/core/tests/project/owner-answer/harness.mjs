@@ -51,10 +51,10 @@ export async function boot(config, { quietWindowSeconds } = {}) {
   return { h, main }
 }
 
-/** The host closed and booted again on the same home; `whileDown(home)` runs in between. Answers as `boot`. */
-export async function restart(whileDown) {
+/** The host closed and booted again on the same home; `whileDown(home)` runs in between; `kill`: at once, without a shutdown. Answers as `boot`. */
+export async function restart(whileDown, { kill = false } = {}) {
   const { home } = h
-  await h.stop()
+  await (kill ? h.kill() : h.stop())
   await whileDown?.(home)
   h = await bootCore(home, booting)
   main = (await h.call('ensure')).id
@@ -68,12 +68,13 @@ export async function createProject() {
   await idle(project.projectSessionId)
   return { id: project.id, session: project.projectSessionId }
 }
-/** A work task of the manager, led by its own session; with step, one running a procedure (`parallel`: both its steps open at once). */
-export async function createTask(manager, step = false, { parallel = false } = {}) {
+/** A work task of the manager, led by its own session; with step, one running a procedure (`parallel`: both its steps open at once; `during(task)`: done while its brief's turn may still run). */
+export async function createTask(manager, step = false, { parallel = false, during } = {}) {
   const procedure = { name: 'fbtest inline', stages: parallel ? [{ steps: [{ name: 'One' }, { name: 'Two' }] }] : [{ steps: [{ name: 'One' }] }, { steps: [{ name: 'Two' }] }] }
   const out = await call(manager, 'taskboard_add', { tasks: [{ title: next('task'), ...BRIEF, status: 'in_progress', ...(step ? { procedure } : {}) }] })
   const task = await taskOf(out.created[0].id)
   assert.ok(task.taskSessionId, 'harness: led: ' + json(out.created))
+  await during?.({ id: task.id, session: task.taskSessionId })
   await idle(task.taskSessionId)
   return { id: task.id, session: task.taskSessionId, ...(step ? { stepId: task.procedure.stages[0].steps[0].id } : {}) }
 }

@@ -21,17 +21,18 @@ import { OWNER_TEXT, wakeEntry } from './wake.js'
 import { newId, ownerLifted, sessionsOut, taskAt, taskIn, taskResumed } from './board-context.js'
 import { REVIEW, decisionRefusal } from './reviews.js'
 import { approvedStep, sentBackStep, stepReviewOf } from './procedures.js'
-import { isScheduledWatch } from './watches.js'
+import { isScheduledWatch, retiredWatch } from './watches.js'
 
 const ALLOWED = Object.freeze({ drop: Object.freeze([STATUS.dropped]), approve: Object.freeze([STATUS.done]) })
 /**
  * What a Reopen makes of a closed task (Task Board v4): work goes back to in_progress; a watching task to watching
- * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it.
+ * with no arm, so it wakes Fishball with the instruction until it re-arms or drops it. A retired script watch does
+ * the same but stays marked as one: a cleared arm would read as a card that only has to be armed, whatever still waits for it.
  */
 const taskGeneration = (task) => task?.[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration
 const reopenedChange = (task, advanceGeneration = false) => ({
   // A scheduled Watch reopens with its v2 definition preserved but still paused/stopped until an explicit Resume.
-  ...(isWatching(task) ? { status: STATUS.watching, ...(isScheduledWatch(task) ? {} : { watch: undefined }) } : { status: STATUS.inProgress }),
+  ...(isWatching(task) ? { status: STATUS.watching, ...(isScheduledWatch(task) ? {} : { watch: retiredWatch(task) && { ...task.watch, reopened: true } }) } : { status: STATUS.inProgress }),
   ...(advanceGeneration && hasTaskSession(task) ? { [TASK_SESSION.generationField]: taskGeneration(task) + TASK_SESSION.generationStep } : {}),
 })
 /** L08: one stable owner-operation identity per task at the version the owner saw, so a replay cannot queue twice. */

@@ -690,3 +690,49 @@ test('RV7-ROW6 the reopen waits for the turn of the Session DSH opened; meanwhil
   assert.equal((out.value ?? out.error)?.code, 'task-reopen-resume-failed', json(out))
   assert.equal(await call('l08Live', { sessionId: task.sessionId }), true, 'still open')
 })
+
+// ================================================================================ F10: a copy DSH opened is closing slowly
+// The final review of 2026-12-24, finding 10: a copy that is being closed is idle and still listed until its teardown is over.
+/** A dropped task whose Session DSH opened for the owner's words; its turn is over, the copy idle. */
+async function idleCopyOf(label) {
+  const task = await newTask(label)
+  await openedByOwner(task, marker('owner-' + label))
+  await call('release', { sessionId: task.sessionId })
+  assert.ok(await until(async () => (await call('s07Agent', { sessionId: task.sessionId })).status === 'idle', B.applyMs, 50), 'harness: idle')
+  return task
+}
+const reopenOf = (task) => call('l08Reopen', { taskId: task.taskId, sessionId: task.sessionId, generation: L08_CORE.generation.first })
+/** The board's instruction after the reopen is read once. */
+async function instructed(task) {
+  const instruction = marker('instruction')
+  await enqueue(task.taskId, instructionEvent(task.taskId, 'reopen:' + randomUUID(), instruction))
+  const read = async () => (await call('l08UserMessages', { sessionId: task.sessionId })).filter((message) => message.text.includes(instruction)).length
+  assert.ok(await until(async () => await read() > 0, B.applyMs, 100), 'the instruction is read')
+  await sleep(2_000)
+  assert.equal(await read(), 1, 'once')
+}
+
+for (const ms of [300, 600, 1_500]) test('F10-BVA the Session copy DSH opened is closing, its teardown takes ' + ms + ' ms: the reopen is refused task-reopen-resume-failed and the card stays closed; once the copy is gone the next one works, the instruction is read once', OPTIONS, async () => {
+  const task = await idleCopyOf('closing' + ms)
+  assert.equal(await call('l08SlowClose', { sessionId: task.sessionId, ms }), true)
+  assert.equal(await call('l08Live', { sessionId: task.sessionId }), true, 'harness: still listed while it closes')
+  const refused = await reopenOf(task)
+  assert.equal((refused.value ?? refused.error)?.code, 'task-reopen-resume-failed', json(refused))
+  assert.equal((await call('l08Standing', { taskId: task.taskId })).open, false, 'the card stays closed')
+  assert.equal(await call('l08Closed', { sessionId: task.sessionId }), true, 'harness: gone')
+  const out = await reopenOf(task)
+  assert.equal(out.value?.ok, true, json(out))
+  assert.equal(out.value.sessionId, task.sessionId)
+  await call('l08SetStanding', { taskId: task.taskId, open: true, generation: out.value.generation })
+  await instructed(task)
+})
+
+test('F10-EP control: the copy DSH opened is open and idle: the reopen takes that very copy over, the instruction is read once', OPTIONS, async () => {
+  const task = await idleCopyOf('idlecopy')
+  const mark = await call('l08SpyMark')
+  const out = await reopenOf(task)
+  assert.equal(out.value?.ok, true, json(out))
+  assert.equal(countOf(await spySince(mark), 'agents.resume'), 0, 'no other copy is opened')
+  await call('l08SetStanding', { taskId: task.taskId, open: true, generation: out.value.generation })
+  await instructed(task)
+})
