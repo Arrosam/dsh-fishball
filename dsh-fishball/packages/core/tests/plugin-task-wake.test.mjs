@@ -322,12 +322,12 @@ test('C8 ST a pending wake is recorded once: repeated, raced, and repeated after
     await w.wake('t-session', 'k')
     w.patch('t-session', { taskSessionId: SESSION })
     await w.wake('t-session', 'k')
-    assert.equal(w.entries('t-session', 'k').length, 1, 'the task got its own Session: still one record')
+    assert.equal(w.pending('t-session', 'k').length, 1, 'the task got its own Session: still one waiting record')
 
     const first = w.wake('t-session-race', 'k')
     w.patch('t-session-race', { taskSessionId: SESSION + 2 })
     await Promise.all([first, w.wake('t-session-race', 'k')])
-    assert.equal(w.entries('t-session-race', 'k').length, 1, 'raced across the two lanes: one record')
+    assert.equal(w.pending('t-session-race', 'k').length, 1, 'raced across the two lanes: one waiting record')
 
     await w.wake('t-moves', 'k')
     w.patch('t-moves', { projectId: TW.P })
