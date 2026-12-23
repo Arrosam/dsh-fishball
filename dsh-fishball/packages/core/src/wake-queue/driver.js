@@ -1197,6 +1197,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         if (kept.length > 0) giveBack(lane, messageId, kept)
         forgetMessage(lane, messageId)
       }
+      // DSH gives a failed turn's claim back to the inbox after its records were settled here: that copy is nobody's any more.
+      const pending = new Set(lane.queue.pending().map(({ seq }) => seq))
+      for (const message of restoredMessages(agent)) {
+        if (!isWakeMessageId(message.id) || lane.frozen.has(message.id)) continue
+        const items = ownedItems(lane, message)
+        if (items !== undefined && items.every(({ seq }) => !pending.has(seq))) handover.removeCopy(agent, message.id)
+      }
       postLane(lane)
     },
     /**
