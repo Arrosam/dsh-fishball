@@ -7,6 +7,7 @@
  *     with the selection mark, nothing picked, and only a new click can send it.
  *  R2 a projected card whose options are replaced in place drops the click made on the old ones, for good: nothing shows
  *     picked because of it and Enter sends nothing selecting from it; typed text stays. Display-only changes keep it.
+ *     A click dropped without a note leaves the selection mark alone in the draft: the card then asks to choose (F1).
  *  R8 the queue line, its notes and its Retry are Chinese in a Chinese interface, and follow a language switch.
  * Techniques: DT (card × place; what changed in the answer shape), ST (click → replaced → changed back → clicked again;
  * behind; reload), BVA (1 and 2 queued replies), EP (the notes). Controls are marked "control". Already covered elsewhere
@@ -19,7 +20,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { asksModel } from './support/asks-model.mjs'
 import { DECK_LIVE, deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, REVIEW, REVIEW_SOURCE, STORE, WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { QUIET_MS, answer, assertDraft, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
+import { QUIET_MS, SEND_WAYS, answer, assertDraft, assertPosts, bodiesOf, closeDeck, confirmBy, deckCase, openedWith, pick, pickedLabels, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
 
 /** Test data. */
 const MARK = WORDS.mark
@@ -343,6 +344,61 @@ deckCase('RVL-2-EP-02', 'control: another card\'s click', 'R2 control: Approve c
   assert.deepEqual(pickedLabels(await until(d, (s) => pickedLabels(s).length > 0)), [APPROVE.label], 'still picked')
   await confirmBy(d, () => d.enter())
   await assertPosts(d, [answerBody(other, other.questions[0], [APPROVE.label])], 'the other card')
+})
+
+// ============================================================================ the selection mark left alone
+const choiceLine = (s) => s.deck?.front?.choiceNeeded ?? []
+const EN_REVIEW = Object.freeze({ options: [{ label: 'Accept' }, { label: 'Send back', needsNote: true }] })
+const reviewOf = (version, options) => qCard([single('fbtest-rvl-mark', 'FBTEST-RVL accept?', options, { choiceRequired: true })], { cardId: 'fbtest-rvl-mark', requiresAnswer: true, source: REVIEW_SOURCE, askedAt: 5, version })
+/** A click without a note whose options then change: [row, language, the card clicked, the option, the card after, how it is met, the option clicked next]. */
+const MARK_LEFT = Object.freeze([
+  ['an approval, options reordered', 'en', swapCard('v1'), LATER.label, swapCard('v2', REORDERED), MET[0][1], APPROVE.label],
+  ['an approval, options reordered', 'zh', swapCard('v1'), APPROVE.label, swapCard('v2', REORDERED), MET[0][1], APPROVE.label],
+  ['a review, options renamed', 'zh', reviewOf('v1', [REVIEW.option.final, { label: REVIEW.option.sendBack, needsNote: true }]), REVIEW.option.final, reviewOf('v2', EN_REVIEW.options), MET[0][1], 'Accept'],
+  ['an approval, new options after a reload', 'en', swapCard('v1'), APPROVE.label, swapCard('v2', REORDERED), MET[2][1], APPROVE.label],
+])
+for (const [row, lang, before, label, after, meet, next] of MARK_LEFT) {
+  deckCase('RVL-2-ST-06', row + ', ' + lang, 'F1 ST (' + row + ', ' + lang + '): an option clicked without a note, the click then dropped with the options: the card asks to choose with its existing line, Enter and Send post nothing and it stays; an option clicked → the line goes, Enter → ONE POST of it', async (t) => {
+    const d = await opened(t, deckFrame([before]), { lang })
+    await clicked(d, label)
+    assert.deepEqual([(await d.state()).draft, choiceLine(await d.state())], [MARK, []], 'precondition: the mark alone; a valid click shows no line')
+    await meet(d, deckFrame([after]))
+    const line = [WORDS.choiceNeeded[lang](after.questions[0].options.map((option) => option.label))]
+    for (const [way, send] of [['at first', async () => {}], ...SEND_WAYS]) {
+      await send(d)
+      await sleep(QUIET_MS)
+      const s = await d.state()
+      assert.deepEqual([s.draft, pickedLabels(s), choiceLine(s), await bodiesOf(d)], [MARK, [], line, []], way)
+    }
+    await clicked(d, next)
+    assert.deepEqual(choiceLine(await d.state()), [], 'the line goes with a click')
+    await confirmBy(d, () => d.enter())
+    await assertPosts(d, [answerBody(after, after.questions[0], [next])], 'the new click')
+  })
+}
+deckCase('RVL-2-EP-07', 'control: no line', 'F1 control EP: an untouched approval, a valid click on an option that needs text (its own line only), a card without options and a notice with the mark alone in the draft show no choose line', async (t) => {
+  const seen = {}
+  const look = async (d) => { await sleep(QUIET_MS); const s = await d.state(); return [choiceLine(s), s.deck.front.noteNeeded] }
+  seen.untouched = await look(await opened(t, deckFrame([swapCard('v1')])))
+  const noted = await opened(t, deckFrame([qCard([single('q', 'FBTEST-RVL wipe it?', [NOTED_APPROVE, DECLINE], { choiceRequired: true, request: request('5') })])]))
+  await clicked(noted, NOTED_APPROVE.label)
+  seen.needsText = await look(noted)
+  for (const [row, question] of [['noOptions', free('q', 'FBTEST-RVL notes?')], ['notice', free('q', 'FBTEST-RVL done.', { notice: true })]]) {
+    const d = await opened(t, deckFrame([qCard([question])]))
+    await d.setDraft(MARK)
+    seen[row] = await look(d)
+  }
+  assert.deepEqual(seen, { untouched: [[], []], needsText: [[], [WORDS.noteNeeded.en(NOTED_APPROVE.label)]], noOptions: [[], []], notice: [[], []] })
+})
+deckCase('RVL-2-ST-08', 'control: Skip over the mark left alone', 'F1 control ST: an approval\'s click dropped with its options, only the mark in the draft: one Skip click skips at once, without its confirmation', async (t) => {
+  const make = (version, options) => qCard([single('q', 'FBTEST-RVL wipe it?', options, { choiceRequired: true, request: request('5') })], { cardId: 'fbtest-rvl-skip', askedAt: 5, version })
+  const card = make('v2', REORDERED.options)
+  const d = await clickedPage(t, APPROVE.label, make('v1', BASE.options))
+  await d.deliver(deckFrame([card]))
+  await until(d, (s) => pickedLabels(s).length === 0)
+  await confirmBy(d, () => d.clickOn(HOOK.skip))
+  assert.deepEqual((await d.state()).tooltips, [])
+  await assertPosts(d, [answerBody(card, card.questions[0], [])], 'skipped at once')
 })
 
 // ============================================================================ R8 the queue line's language

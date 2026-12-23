@@ -16,6 +16,8 @@ const SIZE = Object.freeze({ width: 600, height: 900, frameWidth: 460, frameHeig
 const BUDGET_MS = 5000
 const OUTER_INPUT = 'fbtest-outer-input'
 const CHILD = 'fbtest-hosted'
+/** DSH's composer in the hosted page, a contenteditable text box under the board. */
+const COMPOSER = 'fbtest-composer'
 const CLIENT = /^client(\.[\w-]+)?\.js$/
 const DIRS = Object.freeze({
   react: path.join(dshPackageDir('dsh-client-ui-react'), 'lib'), primitives: path.join(dshPackageDir('dsh-client-ui-primitives'), 'lib'),
@@ -84,7 +86,10 @@ async function bootBoard({ sessionId, frame }, board) {
   window.hosted = {
     ready: () => Boolean(document.querySelector('#board h2')),
     answer(path, value) { const [call] = waiting(path); if (!call) throw new Error('nothing waits at ' + path); call.done = true; call.answer(value); return true },
+    deliver(next) { frame = next; for (const sink of sinks) sink.frame({ managerSessionId: next.managerSessionId, board: next }); return true },
     waiting: (path) => waiting(path).length, count: (path) => calls.filter((call) => call.path === path).length,
+    /** A text box's text and whether it has the focus. */
+    textOf: (selector) => { const el = document.querySelector(selector); return { text: el.textContent.replaceAll('\u00a0', ' '), focused: document.activeElement === el } },
     /** The focused control's action name, else its tag. */
     focused: () => { const at = document.activeElement; return at.getAttribute('data-fishball-action') ?? at.localName },
     /** The centre of the first drawn `selector`, scrolled into view. */
@@ -93,7 +98,7 @@ async function bootBoard({ sessionId, frame }, board) {
   return true
 }
 const hostedPage = () => ['<!doctype html><html lang="en"><head><meta charset="utf-8"><base href="/">', ...[...frontendStyles().sheets, ...themeSheets()].map((css) => '<style>' + css + '</style>'),
-  '</head><body style="margin:0"><div id="board" style="height:' + SIZE.frameHeight + 'px;display:flex;flex-direction:column;position:relative"></div><script>(' + installLoader + ')()</script>',
+  '</head><body style="margin:0"><div id="board" style="height:' + (SIZE.frameHeight - SIZE.inputHeight) + 'px;display:flex;flex-direction:column;position:relative"></div><div id="' + COMPOSER + '" contenteditable role="textbox" style="height:' + SIZE.inputHeight + 'px;white-space:pre-wrap"></div><script>(' + installLoader + ')()</script>',
   ...scripts().map((src) => '<script src="' + src + '"></script>'),
   '<script>const boot = ' + bootBoard + '; addEventListener("message", async ({ data, source }) => { if (!data?.ask) return; const [name, args] = data.ask; const out = name === "loaded" ? true : name === "boot" ? await boot(...args) : hosted[name](...args); source.postMessage({ id: data.id, out }, "*") }); parent.postMessage({ loaded: true }, "*")</script></body></html>'].join('')
 const outerPage = (child) => '<!doctype html><html><head><script>let loaded = false; addEventListener("message", ({ data }) => { if (data?.loaded) loaded = true }); window.ask = (name, args) => new Promise((resolve) => { const id = Math.random(); const on = ({ data }) => { if (data?.id !== id) return; removeEventListener("message", on); resolve(data.out) }; addEventListener("message", on); document.getElementById("' + CHILD + '").contentWindow.postMessage({ ask: [name, args], id }, "*") })</script></head>'
@@ -133,6 +138,10 @@ export async function hostedBoard(c, { sessionId, frame }) {
     async goOut() { await tab.click(SIZE.inputHeight, SIZE.inputHeight / 2); await settle() },
     async type(text) { await tab.type(text); await settle() },
     async space() { await tab.press({ key: ' ', code: 'Space', keyCode: 32, text: ' ' }); await settle() },
+    async enter() { await tab.press({ key: 'Enter', code: 'Enter', keyCode: 13, text: String.fromCharCode(13) }); await settle() },
+    /** The owner clicks into the hosted page's composer. */
+    async goCompose() { await this.click('#' + COMPOSER) },
+    composer: () => ask('textOf', '#' + COMPOSER),
     outer: () => tab.evaluate('({ text: document.getElementById("' + OUTER_INPUT + '").value, focused: document.activeElement.id === "' + OUTER_INPUT + '" })'),
   }
 }

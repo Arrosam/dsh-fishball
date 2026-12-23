@@ -1,5 +1,6 @@
 /**
- * The keyboard focus while Fishball's page is hosted in the main DSH's iframe (review closing round Q1 and the hosted part of Q6),
+ * The keyboard focus while Fishball's page is hosted in the main DSH's iframe (review closing round Q1, the hosted part of Q6, and F2:
+ * a rename, Archive and Unarchive),
  * from the requirements alone, in a real Chromium (view/live-board.mjs): the focus belongs to the outer page while the owner types
  * there, although nothing in the hosted page has it. An end of a Retry or of a start never takes it: the keys stay in the outer
  * input and Space sends no second request. Control: with the focus lost inside the hosted page it goes to the new Retry (a brief's
@@ -11,7 +12,7 @@ import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE, V3 } from './view/constants.mjs'
 import { hostedBoard, stopLiveBoard } from './view/live-board.mjs'
-import { DEFAULT, TCP, failBay, failKid } from './view/project-sessions.mjs'
+import { DEFAULT, TCP, failBay, failKid, release, shelf } from './view/project-sessions.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { tbuiFrame } from './view/tbui-page.mjs'
 
@@ -47,5 +48,42 @@ for (const [label, sessionId, arrive, button, answer, inside] of ENDS) {
       seen.outside = { ...await b.outer(), sentAgain: await b.ask('count', TBUI.route.start) - before }
     }
     assert.deepEqual(seen, { inside, outside: { text: 'abcdef ', focused: true, sentAgain: 0 } })
+  })
+}
+
+// ================================================================ F2: a rename, Archive and Unarchive
+const hosted = { ...tbuiFrame([], [DEFAULT, release, shelf]), managerSessionId: FIXTURE.manager }
+const TITLE = 'rename-project'
+const RENAMED = 'fbtest renamed'
+const ARCHIVE = Object.freeze({ trigger: 'archive-project', confirm: 'confirm-archive-project' })
+/** The writes: [label, the Project, the presses that send it, its route, its answer, what the later frame changes, whether the page beside it can be used meanwhile]. */
+const WRITES = Object.freeze([
+  ['a rename saved', release, async (b) => { await b.click(action(TITLE)); await b.type(RENAMED); await b.click(action('save-project-name')) }, TBUI.route.rename, { project: { id: release.id } }, { name: RENAMED }, true],
+  ['Archive confirmed', release, async (b) => { await b.click(action(ARCHIVE.trigger)); await b.click(action(ARCHIVE.confirm)) }, TBUI.route.archive, { projectId: release.id, sessions: [] }, { archived: true }, false],
+  ['Unarchive pressed', shelf, (b) => b.click(action('unarchive-project')), TBUI.route.unarchive, { projectId: shelf.id, sessions: [] }, { archived: false }, true],
+  ['Unarchive by Enter', shelf, async (b) => { await b.click('[data-fishball-unarchive-input]'); await b.type('fbtest go on'); await b.enter() }, TBUI.route.unarchive, { projectId: shelf.id, sessions: [] }, { archived: false }, true],
+])
+const changed = (project, patch, revision) => ({ ...hosted, revision, projects: hosted.projects.map((p) => (p.id === project.id ? { ...p, ...patch } : p)) })
+for (const [label, project, send, route, answer, patch, besides] of WRITES) {
+  caseTest('RVL-H-ST-02', label, 'F2 ST (' + label + ', the page hosted): the owner types in the outer page' + (besides ? ', or in the page\'s composer,' : '') + ' while it runs → that box keeps the focus and every key through the answer, the frame with the change and a later unrelated frame; control: with nothing else focused the title gets it', async (c) => {
+    if (!chromeBinary()) { c.skip(BROWSER.skipNoChrome); return }
+    const seen = {}
+    const places = { outer: ['goOut', 'outer'], ...(besides ? { composer: ['goCompose', 'composer'] } : {}) }
+    for (const place of ['lost', ...Object.keys(places)]) {
+      const b = await hostedBoard(c, { sessionId: project.projectSessionId, frame: hosted })
+      const [go, read] = places[place] ?? []
+      await send(b)
+      assert.equal(await b.ask('waiting', route), 1, 'precondition: the write runs')
+      if (go) { await b[go](); await b.type('a') }
+      await b.ask('answer', route, { json: { ok: true, revision: 2, ...answer } })
+      if (go) await b.type('b')
+      await b.ask('deliver', changed(project, patch, 2))
+      if (!go) { seen[place] = await b.ask('focused'); continue }
+      await b.type('c')
+      await b.ask('deliver', changed(project, { ...patch, name: 'fbtest from elsewhere' }, 3))
+      await b.type('d')
+      seen[place] = await b[read]()
+    }
+    assert.deepEqual(seen, { lost: TITLE, ...Object.fromEntries(Object.keys(places).map((place) => [place, { text: 'abcd', focused: true }])) })
   })
 }

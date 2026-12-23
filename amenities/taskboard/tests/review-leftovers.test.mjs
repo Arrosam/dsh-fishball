@@ -27,7 +27,7 @@ import { openOverflowDelete, previewAnswer } from './view/project-cases.mjs'
 import { dshSidebar, savedLayouts } from './view/dsh-sidebar.mjs'
 import {
   DEFAULT, LIBRARY, TCP, api, assertClean, assertHome, bare, bareKid, browse, docs, failBay, failKid, frameOf, heading, inBoardBack, leaveAll, lineButton, lineText, longParent,
-  notes, openLibrary, opensOf, orphan, pressBack, projectLines, release, scene, shelfKid, startBay, startDraft, startKid, tileOf, verified, visit,
+  notes, openLibrary, opensOf, orphan, pressBack, projectLines, release, scene, shelf, shelfKid, startBay, startDraft, startKid, tileOf, verified, visit,
 } from './view/project-sessions.mjs'
 
 /** The requirements' contract (hooks, routes, copy); test data, not read from the client. */
@@ -721,9 +721,9 @@ function focusAt(tab, owner) {
 }
 const startOk = (p) => () => okJson({ project: { id: p.id, projectSessionStatus: 'active' }, session: {}, handoff: { ok: true } })
 /** Focus and press `action`, its request held; answers what lets it end. */
-async function heldPress(tab, action) {
+async function heldPress(tab, action, route = TBUI.route.start) {
   const held = deferred()
-  tab.answer(TBUI.route.start, () => held.promise)
+  tab.answer(route, () => held.promise)
   await pressFocused(tab, action)
   return async (answer) => { held.resolve(answer()); await tab.settle() }
 }
@@ -749,21 +749,25 @@ const LOST = Object.freeze([
   ['on the board heading', (tab) => { tab.elementOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0]).focus() }],
 ])
 const ELSEWHERE = Object.freeze([['in DSH\'s composer', focusComposer], ['on the icon button', (tab) => { focusOn(tab, RVL.action.icon) }]])
+/** Whatever `press` sent ends with `answer`: a focus in LOST or `more` goes to `target`, one in ELSEWHERE stays. */
+async function assertLostOnly(press, answer, target, more) {
+  const seen = {}
+  const expected = {}
+  for (const [places, wanted] of [[[...LOST, ...more], target], [ELSEWHERE, 'owner']]) {
+    for (const [place, focus] of places) {
+      const [tab, end] = await press()
+      focus(tab)
+      const owner = tab.activeElement()
+      await end(answer)
+      seen[place] = focusAt(tab, owner)
+      expected[place] = wanted
+    }
+  }
+  assert.deepEqual(seen, expected)
+}
 for (const [label, press, answer, target, more] of STARTS) {
   caseTest('RVL-7-DT-07', label, 'Q6 DT (' + label + '): a focus lost with what goes (' + [...LOST, ...more].map(([place]) => place).join(', ') + ') goes to ' + (target === 'title' ? 'the Project title' : 'the line\'s Retry') + '; an owner who is ' + ELSEWHERE.map(([place]) => place).join(' or ') + ' stays', async (c) => {
-    const seen = {}
-    const expected = {}
-    for (const [places, wanted] of [[[...LOST, ...more], target], [ELSEWHERE, 'owner']]) {
-      for (const [place, focus] of places) {
-        const [tab, end] = await press(c)
-        focus(tab)
-        const owner = tab.activeElement()
-        await end(answer)
-        seen[place] = focusAt(tab, owner)
-        expected[place] = wanted
-      }
-    }
-    assert.deepEqual(seen, expected)
+    await assertLostOnly(() => press(c), answer, target, more)
   })
 }
 caseTest('RVL-7-EP-08', 'control: a first failure that is no Retry', 'Q6/Q10g control EP: the first failure of a rename and of an icon write, the focus lost: the line shows and its Retry does not take the focus', async (c) => {
@@ -780,5 +784,54 @@ caseTest('RVL-7-EP-08', 'control: a first failure that is no Retry', 'Q6/Q10g co
     await tab.settle()
     assert.equal(tab.action(RVL.action.retry).length, 1, row + ': the line\'s Retry')
     assert.notEqual(focusAt(tab), 'retry', row + ': the focus')
+  }
+})
+
+// ================================================================ F2: so do a rename and an unarchive
+const byHook = (tab, hook) => tab.byAttr(hook)[0]
+const RENAME = Object.freeze({ input: 'data-fishball-project-name-input', save: 'save-project-name', cancel: 'cancel-project-name' })
+const UNARCHIVE = Object.freeze({ input: 'data-fishball-unarchive-input', send: 'unarchive-project' })
+const pageOn = async (c, p) => (await scene(c, { ...own(p), dom: true })).tab
+async function renaming(c) {
+  const tab = await pageOn(c, release)
+  await pressFocused(tab, RVL.action.title)
+  await tab.type(byHook(tab, RENAME.input), 'fbtest renamed')
+  return tab
+}
+/** The writes: [label, the page with it pending and its end (the answer, then the frame with the change), its answer, its form's field]. */
+const thenFrame = (tab, end, id, patch) => async (answer) => { await end(answer); await tab.deliver(patchedFrame(tab, id, patch)) }
+const FORMS = Object.freeze([
+  ['a rename saved', async (c) => { const tab = await renaming(c); return [tab, thenFrame(tab, await heldPress(tab, RENAME.save, TBUI.route.rename), release.id, { name: 'fbtest renamed' })] }, () => okJson({ project: { id: release.id } }), RENAME.input],
+  ['Unarchive', async (c) => { const tab = await pageOn(c, shelf); return [tab, thenFrame(tab, await heldPress(tab, UNARCHIVE.send, TBUI.route.unarchive), shelf.id, { archived: false })] }, () => okJson({ projectId: shelf.id, sessions: [] }), UNARCHIVE.input],
+])
+for (const [label, press, answer, field] of FORMS) {
+  caseTest('RVL-7-DT-09', label, 'F2 DT (' + label + ' succeeds): a focus lost with what goes (' + [...LOST.map(([place]) => place), 'in its field'].join(', ') + ') goes to the Project title; an owner who is ' + ELSEWHERE.map(([place]) => place).join(' or ') + ' stays', (c) =>
+    assertLostOnly(() => press(c), answer, 'title', [['in its field', (tab) => { tab.elementOf(byHook(tab, field)).focus() }]]))
+}
+caseTest('RVL-7-ST-10', 'an unarchived Project renamed from elsewhere', 'F2 ST: Unarchive succeeded, its answer and its frame in either order, the owner in the composer or nowhere; the focus then lost, and a later frame with another name: the title does not take it', async (c) => {
+  const [, , answer] = FORMS[1]
+  const seen = {}
+  const expected = {}
+  for (const [row, focus] of [['in the composer', focusComposer], ['lost', () => {}]]) {
+    for (const frameFirst of [false, true]) {
+      const tab = await pageOn(c, shelf)
+      const end = await heldPress(tab, UNARCHIVE.send, TBUI.route.unarchive)
+      focus(tab)
+      const steps = [() => end(answer), () => tab.deliver(patchedFrame(tab, shelf.id, { archived: false }))]
+      for (const step of frameFirst ? steps.reverse() : steps) await step()
+      tab.activeElement().blur?.()
+      await tab.deliver(patchedFrame(tab, shelf.id, { name: 'fbtest from elsewhere' }))
+      const at = row + (frameFirst ? ', the frame before the answer' : ', the answer before the frame')
+      seen[at] = focusAt(tab)
+      expected[at] = 'body'
+    }
+  }
+  assert.deepEqual(seen, expected)
+})
+caseTest('RVL-7-EP-11', 'control: a rename cancelled', 'F2 control EP: Cancel pressed and Escape in the field close the rename and focus the title; nothing is sent', async (c) => {
+  for (const [way, leave] of [['Cancel', (tab) => pressFocused(tab, RENAME.cancel)], ['Escape', async (tab) => { const input = byHook(tab, RENAME.input); tab.elementOf(input).focus(); await tab.keyBubbling(input, TBUI.key.escape) }]]) {
+    const tab = await renaming(c)
+    await leave(tab)
+    assert.deepEqual([focusAt(tab), callsTo(tab, TBUI.route.rename).length], ['title', 0], way)
   }
 })
