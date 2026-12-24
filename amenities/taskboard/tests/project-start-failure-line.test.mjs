@@ -1,23 +1,21 @@
 // Project start failure line: POST project/start may answer 200 {ok:true, ..., handoff:{ok:false, code}} when the Project
 // was committed but its Project session could not start (dsh-fishball/docs/plugins/fishball-taskboard.md, Project start
 // route). Written from the requirements R1-R8 alone, black-box over the rendered Task board tab: such an answer is a
-// failure on the Project header (Retry start, Start with brief) and on a Home tile's Start failed line. N1: Home's line
-// names the Project that failed. N2: a failed Project write's line follows a language switch. EP/BVA/DT/ST.
+// failure on the Project header (Retry start, Start with brief). N2: a failed Project write's line follows a language
+// switch. EP/BVA/DT/ST.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { deferred } from 'fishball-test-helpers/wait'
-import { DIR, HOME } from './view/constants.mjs'
 import { SUG } from './suggestions/names.mjs'
 import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, activate, activeElementIs, archiveDialog, archivedDisclosure, confirmArchiveIn, ensurePicker, findControls, formFields, inputValue, isDisabled, norm, optionForIcon, pressEscape, projectEntryNode, renameProject, show } from './view/tbui-readers.mjs'
-import { zoneOf } from './view/board-readers.mjs'
+import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, activate, activeElementIs, archiveDialog, confirmArchiveIn, ensurePicker, findControls, formFields, inputValue, isDisabled, norm, optionForIcon, pressEscape, renameProject, show } from './view/tbui-readers.mjs'
 
 /** The requirements' contract (hooks, copy, codes); test data, not read from the client. */
 const PSF = Object.freeze({
-  hook: Object.freeze({ line: 'data-fishball-project-line', name: 'data-fishball-project-line-name' }),
+  hook: Object.freeze({ line: 'data-fishball-project-line' }),
   action: Object.freeze({ retryStart: 'retry-start', retry: 'retry-project', openBrief: 'start-with-brief', submitBrief: 'confirm-start-brief', title: 'rename-project', icon: 'change-icon', more: 'more-project' }),
   cls: Object.freeze({ error: 'fb-tb-error', header: 'fb-tb-project-header' }),
   role: Object.freeze({ alert: 'alert' }),
@@ -29,7 +27,6 @@ const PSF = Object.freeze({
       stale: 'Not done: this project changed meanwhile. Check it and try again.',
       boardUnavailable: 'The task board is unavailable: Fishball is not running here.',
       network: 'Not done: the board could not be written. Try again.',
-      sessionUnavailable: 'Not done: this Project session is not available right now.',
     }),
     zh: Object.freeze({
       failed: (code) => '未完成：项目会话无法启动（' + code + '），请重试。',
@@ -37,7 +34,6 @@ const PSF = Object.freeze({
       stale: '未完成：此项目已发生变化。请核对后重试。',
       boardUnavailable: '任务板不可用：此处没有运行 Fishball。',
       network: '未完成：无法写入任务板，请重试。',
-      sessionUnavailable: '未完成：该项目会话当前不可用。',
     }),
   }),
   code: Object.freeze({ os: 'EACCES', osShown: 'eacces', fallback: 'handoff-failed', other: 'project-session-unavailable', stale: 'stale', boardUnavailable: 'board-unavailable' }),
@@ -113,7 +109,7 @@ async function mounted(c, projects, { lang = 'en', tasks = [], dom = false } = {
 }
 
 /**
- * The three places a Project start is sent from. open() answers a tab ready to send; send() sends it; where() is the
+ * The two places a Project start is sent from. open() answers a tab ready to send; send() sends it; where() is the
  * part of the page its failure line belongs in; retry is that line's button; body is the request.
  */
 const headerPart = (tab) => findAll(tab.tree(), (n) => hasClass(n, PSF.cls.header))
@@ -128,23 +124,11 @@ const HEADER = Object.freeze({
   },
   send: (tab) => pressAsUser(tab, retryStartButtons(tab)[0], 'Retry start'),
 })
-const TILE = Object.freeze({
-  name: 'Home tile Retry start', named: true, project: failed, body: Object.freeze({ projectId: failed.id }),
-  retry: Object.freeze({ action: PSF.action.retryStart, label: 'retryStart' }), where: (tab) => [zoneOf(tab, HOME.zone.projects)].filter(Boolean),
-  async open(c, options) {
-    const tab = await mounted(c, [DEFAULT, alpha, other, failed], options)
-    await tab.press(projectEntryNode(tab, failed), 'the Start failed tile')
-    assert.equal(retryStartButtons(tab).length, 1, 'the tile line offers Retry start')
-    return tab
-  },
-  send: (tab) => pressAsUser(tab, retryStartButtons(tab)[0], 'Retry start'),
-})
 const BRIEF = Object.freeze({
   name: 'Start with brief', project: legacy, body: Object.freeze({ projectId: legacy.id, ...PSF.brief }),
   retry: Object.freeze({ action: PSF.action.retry, label: 'retry' }), where: headerPart,
   async open(c, options) {
-    // A legacy root's page opens on main only from a task row's Project path (taskboard-project-entry).
-    const tab = await mounted(c, [DEFAULT, alpha, other, legacy], { ...options, tasks: [openTaskIn(1, legacy)] })
+    const tab = await mounted(c, [DEFAULT, alpha, other, legacy], options)
     await tab.openProject(legacy.id)
     await tab.press(tab.action(PSF.action.openBrief)[0], 'Start with brief')
     const values = Object.values(PSF.brief)
@@ -154,27 +138,17 @@ const BRIEF = Object.freeze({
   },
   send: (tab) => pressAsUser(tab, tab.action(PSF.action.submitBrief)[0], 'Start'),
 })
-const PLACES = Object.freeze([HEADER, TILE, BRIEF])
+const PLACES = Object.freeze([HEADER, BRIEF])
 
-/** A named place's (Home's) line leads its alert with the Project's whole live name; the header's never has one. Answers the alert's children after it. */
-function sentenceNodes(tab, place, notice, name, label) {
-  const names = tab.byAttr(PSF.hook.name)
-  if (!place.named) { assert.equal(names.length, 0, label + ': no Project name element'); return notice.children }
-  assert.equal(names.length, 1, label + ': the line names its Project, expected [' + PSF.hook.name + '] ' + show(name))
-  assert.equal(notice.children[0], names[0], label + ': the name leads the alert')
-  assert.deepEqual([names[0].children.filter((n) => typeof n !== 'string').length, textOf(names[0]), names[0].props.title], [0, name, name], label + ': the full literal name as text and title')
-  return notice.children.slice(1)
-}
-/** The one failure line's alert: its place, error style, Project name (Home) and exact sentence. Answers the line. */
-function assertNotice(tab, place, copy, { label = place.name, name = place.project.name } = {}) {
+/** The one failure line's alert: its place, error style and exact sentence. Answers the line. */
+function assertNotice(tab, place, copy, { label = place.name } = {}) {
   const lines = linesOf(tab)
   assert.equal(lines.length, 1, label + ': one failure line is shown, expected ' + show(copy))
   assert.equal(linesOf(tab, place.where(tab)).length, 1, label + ': in its usual place')
   const notices = findAll(lines, (n) => n.props?.role === PSF.role.alert)
   assert.equal(notices.length, 1, label + ': one alert')
-  assert.ok(norm(textOf(notices[0])).includes(copy), label + ': the sentence, expected ' + show(copy) + ', got ' + show(norm(textOf(notices[0]))))
   assert.ok(hasClass(notices[0], PSF.cls.error), label + ': the error style')
-  assert.equal(norm(sentenceNodes(tab, place, notices[0], name, label).map(textOf).join('')), copy, label + ': the exact sentence')
+  assert.equal(norm(textOf(notices[0])), copy, label + ': the exact sentence')
   return lines
 }
 /** The failure line with its enabled native retry button, which it answers. */
@@ -275,17 +249,6 @@ export function registerProjectStartFailureLine() {
       assert.deepEqual(retryStartButtons(tab).map(isDisabled), [false], 'Retry start is enabled again')
     })
   }
-  caseTest('PSF-ST-04', 'Home tile', 'R4 ST (Home tile): while the retry is in flight the old error is gone and another press sends nothing; failing again shows the new code with an enabled Retry start', async (c) => {
-    const tab = await sent(c, TILE, handoffFailed(failed))
-    assertStartFailure(tab, TILE)
-    const held = await sendHeld(tab, TILE.send)
-    assert.deepEqual(alertsOf(tab), [], 'the old error is gone in flight')
-    // The tile's button lives in its line, so in flight it is either gone or disabled.
-    assert.ok(retryStartButtons(tab).every(isDisabled), 'no enabled Retry start in flight')
-    assert.equal(starts(tab).length, 2, 'one request for the retry')
-    await held.answer(handoffFailed(failed, PSF.code.other))
-    assertStartFailure(tab, TILE, PSF.code.other)
-  })
   for (const place of PLACES) {
     caseTest('PSF-ST-05', place.name, 'R4 ST (' + place.name + '): four failures in a row (same code twice, then new ones), each retried from the line: the line is shown after every one and each retry sends the same request', async (c) => {
       const codes = [PSF.code.os, PSF.code.os, PSF.code.other, PSF.code.fallback]
@@ -357,8 +320,6 @@ export function registerProjectStartFailureLine() {
       assertNoLine(tab, 'active')
       await tab.deliver(startedFrame(tab, place.project, PSF.status.startFailed))
       assertNoLine(tab, 'start-failed again by a frame')
-      // On Home the tile is pressed again for its Retry start; a header offers it by itself.
-      if (place === TILE) await tab.press(projectEntryNode(tab, failed), 'the Start failed tile')
       tab.answer(TBUI.route.start, () => handoffFailed(place.project, PSF.code.other))
       await HEADER.send(tab)
       assertStartFailure(tab, place, PSF.code.other, { label: 'a new failed answer' })
@@ -371,23 +332,6 @@ export function registerProjectStartFailureLine() {
       assertNoLine(tab, 'the started Project is active')
     })
   }
-  for (const [label, opener] of [['Settings', DIR.action.settings], ['Procedures', DIR.action.procedures]]) {
-    caseTest('PSF-ST-13', label, 'R6 ST (Home tile, ' + label + '): Retry start is pressed, the owner opens ' + label + ' and comes Back, then the failed answer arrives: the line shows; the Project active clears it for good', async (c) => {
-      const tab = await TILE.open(c)
-      const held = await sendHeld(tab, TILE.send)
-      await tab.press(tab.action(opener)[0], label)
-      assert.deepEqual(TILE.where(tab), [], label + ' replaced Home')
-      await tab.press(tab.action(DIR.action.back)[0], 'Back')
-      assert.equal(TILE.where(tab).length, 1, 'Home again')
-      await held.answer(handoffFailed(failed))
-      assertStartFailure(tab, TILE)
-      await tab.deliver(startedFrame(tab, failed, PSF.status.active))
-      assertNoLine(tab, 'active')
-      await tab.deliver(startedFrame(tab, failed, PSF.status.startFailed))
-      assertNoLine(tab, 'start-failed again by a frame')
-    })
-  }
-
   // ================================================================ R7: Start with brief
   caseTest('PSF-ST-10', 'brief handoff failure', 'R7 ST: Start with brief whose handoff fails, then the start-failed frame: the line shows and the form does not; its Retry sends the same request with the same brief', async (c) => {
     const tab = await sent(c, BRIEF, handoffFailed(legacy))
@@ -479,7 +423,6 @@ export function registerProjectStartFailureLine() {
   }
 
   // ================================================================ R8: unchanged
-  // The Home tile's is PSF-NAME-DT-01, refusal with a hint.
   for (const lang of LANGS) {
     caseTest('PSF-CHAR-02', HEADER.name + ' ' + lang, 'R8 characterisation (' + HEADER.name + ', ' + lang + '): a 409 refusal of Retry start keeps its refusal copy and retry button', async (c) => {
       const tab = await sent(c, HEADER, refusal(), { lang })
@@ -496,10 +439,7 @@ export function registerProjectStartFailureLine() {
   /** Fail `write` on `project`'s page with `answer`. */
   async function failedWrite(c, [, route, project, write], answer, options) {
     const tab = await mounted(c, [DEFAULT, alpha, archived], options)
-    if (project.archived) {
-      await activate(tab, archivedDisclosure(tab, 1), 'Archived (1)')
-      await tab.press(projectEntryNode(tab, project), project.name)
-    } else await tab.openProject(project.id)
+    await tab.openProject(project.id)
     tab.answer(route, answer)
     await write(tab)
     return tab
@@ -525,118 +465,6 @@ export function registerProjectStartFailureLine() {
       assert.equal(calls.length, 2, 'the write and its retry')
       assert.deepEqual(calls[1], calls[0], 'Retry sends the same request')
       assertNoLine(tab, name + ' succeeded')
-    })
-  }
-
-  // ================================================================ N1: Home's line names the Project that failed
-  for (const lang of LANGS) {
-    for (const [label, answer, copyOf] of WRITE_FAILURES) {
-      caseTest('PSF-NAME-DT-01', label + ' ' + lang, 'N1 DT (Retry start, ' + label + ', ' + lang + '): Home\'s line leads with the failed Project\'s name, then the unchanged sentence', async (c) => {
-        assertLine(await sent(c, TILE, answer(), { lang }), TILE, copyOf(lang), { lang })
-      })
-    }
-  }
-  /** Press `p`'s tile with its Project-session lookup answered by `answer`. */
-  async function lookupFails(tab, p, answer) {
-    tab.answer(TBUI.route.session, answer)
-    await tab.press(projectEntryNode(tab, p), p.name)
-  }
-  const onTile = (p) => ({ ...TILE, name: p.name + '\'s tile', project: p })
-  const LOOKUP_FAILURES = [
-    ['refusal with a hint', () => refusal(PSF.code.other), (lang) => PSF.copy[lang].refused(PSF.code.other, PSF.hint)],
-    ['refusal without a hint', () => refused(PSF.code.other), (lang) => norm(PSF.copy[lang].refused(PSF.code.other, ''))],
-    ['network failure', () => 'reject', (lang) => PSF.copy[lang].sessionUnavailable],
-    ['malformed answer', () => ({ status: TBUI.http.ok, text: 'not json' }), (lang) => PSF.copy[lang].sessionUnavailable],
-  ]
-  for (const lang of LANGS) {
-    for (const [label, answer, copyOf] of LOOKUP_FAILURES) {
-      caseTest('PSF-NAME-DT-02', label + ' ' + lang, 'N1 DT (active tile, ' + label + ', ' + lang + '): a failed Project-session lookup\'s line leads with that Project\'s name, then the unchanged sentence', async (c) => {
-        const tab = await mounted(c, [DEFAULT, alpha, other, failed], { lang })
-        await lookupFails(tab, alpha, answer)
-        assertNotice(tab, onTile(alpha), copyOf(lang))
-      })
-    }
-  }
-  // First, middle and last tile: the line sits under the last one, whichever failed.
-  const threeTiles = (status) => ['First', 'Middle', 'Last'].map((name) => tbuiProject('p_psf_' + status + '_' + name.toLowerCase(), name + ' ' + status, { status }))
-  caseTest('PSF-NAME-ST-01', 'each start-failed tile', 'N1 ST: three start-failed tiles, each one\'s Retry start fails in turn, then the first again: the line always names the one that failed', async (c) => {
-    const [first, middle, last] = threeTiles(PSF.status.startFailed)
-    const tab = await mounted(c, [DEFAULT, first, middle, last])
-    for (const p of [first, middle, last, first]) {
-      tab.answer(TBUI.route.start, () => handoffFailed(p))
-      await tab.press(projectEntryNode(tab, p), p.name)
-      await TILE.send(tab)
-      assertStartFailure(tab, onTile(p))
-    }
-  })
-  caseTest('PSF-NAME-ST-02', 'each active tile', 'N1 ST: three active tiles, each one\'s lookup is refused in turn, then the first again: the line always names the one pressed', async (c) => {
-    const [first, middle, last] = threeTiles(PSF.status.active)
-    const tab = await mounted(c, [DEFAULT, first, middle, last])
-    for (const p of [first, middle, last, first]) {
-      await lookupFails(tab, p, () => refusal(PSF.code.other))
-      assertNotice(tab, onTile(p), PSF.copy.en.refused(PSF.code.other, PSF.hint))
-    }
-  })
-  const RENAMED = [
-    ['failed Retry start', failed, (c) => sent(c, TILE, handoffFailed(failed)), PSF.copy.en.failed(PSF.code.osShown)],
-    ['refused lookup', alpha, async (c) => { const tab = await mounted(c, [DEFAULT, alpha, other, failed]); await lookupFails(tab, alpha, () => refusal(PSF.code.other)); return tab }, PSF.copy.en.refused(PSF.code.other, PSF.hint)],
-  ]
-  for (const [label, p, open, copy] of RENAMED) {
-    caseTest('PSF-NAME-ST-03', label, 'N1 ST (' + label + '): the name is live: a frame renaming the failed Project updates its text and title, twice; renaming a neighbour does not; no request', async (c) => {
-      const tab = await open(c)
-      const from = requestCount(tab)
-      for (const [id, renamed, name] of [[p.id, 'Renamed once', 'Renamed once'], [other.id, 'Renamed neighbour', 'Renamed once'], [p.id, 'Renamed twice', 'Renamed twice']]) {
-        await tab.deliver(patchedFrame(tab, id, { name: renamed, project_path: renamed }))
-        assertNotice(tab, onTile(p), copy, { name, label: 'after a frame naming ' + id + ' ' + show(renamed) })
-      }
-      assert.equal(requestCount(tab), from, 'no request')
-    })
-  }
-  const NAMES = [
-    ['1 character (min)', 'x'], ['200 characters (max)', 'x'.repeat(PSF.nameMax)], ['200 emoji (max)', '🚀'.repeat(PSF.nameMax)],
-    ['markup characters', '<b>Bold & "quoted" \'x\' &amp;'], ['inner double space', 'two  spaces'], ['Chinese', '发布与文档'],
-  ]
-  for (const [label, name] of NAMES) {
-    caseTest('PSF-NAME-BVA-01', label, 'N1 BVA/EP (' + label + '): the whole name is shown literally as the name\'s text and title', async (c) => {
-      const p = tbuiProject('p_psf_named', name, { status: PSF.status.startFailed })
-      const tab = await mounted(c, [DEFAULT, p, other])
-      tab.answer(TBUI.route.start, () => handoffFailed(p))
-      await tab.press(projectEntryNode(tab, p), label)
-      await TILE.send(tab)
-      assertStartFailure(tab, onTile(p))
-    })
-  }
-  /** The declarations of the injected rules whose subject (last compound) is `node` by a class or by its hook attribute. */
-  function ruleDecls(tab, node, hook) {
-    const css = tab.sheets().join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
-    const tokens = [...String(node.props.className ?? '').split(/\s+/).filter(Boolean).map((cls) => '.' + cls), ...(hook ? ['[' + hook + ']'] : [])]
-    const isSubject = (selector) => {
-      const subject = selector.trim().split(/[\s>+~]+/).at(-1)
-      return !subject.includes(':') && tokens.some((token) => (subject + '\n').split(token).slice(1).some((next) => !/^[\w-]/.test(next)))
-    }
-    const rules = [...css.matchAll(/([^{};]+)\{([^{}]*)\}/g)].filter(([, selectors]) => selectors.split(',').some(isSubject))
-    return Object.fromEntries(rules.flatMap(([, , body]) => body.split(';')).filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]))
-  }
-  caseTest('PSF-NAME-CSS-01', 'one line, ellipsis', 'N1: the injected stylesheet cuts the name to one line: ' + show(PSF.truncated) + ', on an element that is not inline', async (c) => {
-    const tab = await sent(c, TILE, handoffFailed(failed))
-    assertStartFailure(tab, TILE)
-    const [name] = tab.byAttr(PSF.hook.name)
-    const decls = ruleDecls(tab, name, PSF.hook.name)
-    assert.deepEqual(Object.fromEntries(Object.keys(PSF.truncated).map((k) => [k, decls[k]])), PSF.truncated, 'the name\'s rule: ' + show(decls))
-    const alert = findAll(linesOf(tab), (n) => n.props?.role === PSF.role.alert)[0]
-    assert.ok(PSF.boxed.test(decls.display ?? '') || (decls.display === undefined && PSF.blockTags.includes(name.tag)) || PSF.flexed.test(ruleDecls(tab, alert).display ?? ''), 'the name is not an inline box: ' + show([name.tag, decls]))
-  })
-  const ENTER = [
-    ['starting', tbuiProject('p_psf_starting', 'Starting shelf', { status: PSF.status.starting })], ['start-failed', failed], ['no session', legacy],
-  ]
-  for (const [label, p] of ENTER) {
-    caseTest('PSF-NAME-EP-01', label, 'N1 EP (' + label + ' tile pressed): its line already contains the Project\'s name, once, and has no name element', async (c) => {
-      const tab = await mounted(c, [DEFAULT, alpha, p])
-      await tab.press(projectEntryNode(tab, p), p.name)
-      const lines = linesOf(tab, TILE.where(tab))
-      assert.equal(lines.length, 1, 'one line')
-      assert.equal(textOf(lines[0]).split(p.name).length - 1, 1, 'the name once: ' + show(textOf(lines[0])))
-      assert.equal(tab.byAttr(PSF.hook.name).length, 0, 'no name element')
     })
   }
 
@@ -691,16 +519,14 @@ export function registerProjectStartFailureLine() {
       })
     }
   }
-  for (const place of [HEADER, TILE]) {
-    caseTest('PSF-LANG-ST-04', place.name, 'N2 ST (' + place.name + '): the language is switched while Retry start is in flight, then the handoff fails: the line is in the new language', async (c) => {
-      const tab = await place.open(c)
-      const held = await sendHeld(tab, place.send)
-      tab.world.setLang('zh')
-      await tab.settle()
-      await held.answer(handoffFailed(failed))
-      assertStartFailure(tab, place, PSF.code.osShown, { lang: 'zh' })
-    })
-  }
+  caseTest('PSF-LANG-ST-04', HEADER.name, 'N2 ST (' + HEADER.name + '): the language is switched while Retry start is in flight, then the handoff fails: the line is in the new language', async (c) => {
+    const tab = await HEADER.open(c)
+    const held = await sendHeld(tab, HEADER.send)
+    tab.world.setLang('zh')
+    await tab.settle()
+    await held.answer(handoffFailed(failed))
+    assertStartFailure(tab, HEADER, PSF.code.osShown, { lang: 'zh' })
+  })
 }
 
 registerProjectStartFailureLine()

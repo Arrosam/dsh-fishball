@@ -6,11 +6,11 @@ import { after } from 'node:test'
 import { stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
-import { BOUND, FIXTURE, HOME, HOOK, MOTION, THEME, V3 } from './view/constants.mjs'
+import { BOUND, MOTION, THEME } from './view/constants.mjs'
 import { boardTab, inChromium } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { installPageView, openTaskIn, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, archivedDisclosure, buttonsIn, cancelIn, changeIconTextButtons, dialogs, ensurePicker, findControls, formFields, headerIconTrigger, headerScope, iconOptions, isDisabled, norm, openBrief, overflowControl, projectEntryNode, projectStateChip, show, truthy, visibleText } from './view/tbui-readers.mjs'
+import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, accessibleName, activate, buttonsIn, cancelIn, changeIconTextButtons, dialogs, ensurePicker, findControls, formFields, headerIconTrigger, headerScope, isDisabled, norm, openBrief, overflowControl, projectStateChip, show, truthy } from './view/tbui-readers.mjs'
 import { reducedMotion, tr } from './view/board-readers.mjs'
 
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
@@ -30,22 +30,16 @@ async function openArched(c) {
   const tab = await boardTab(c, { open: null })
   const pv = installPageView(tab)
   await tab.deliver(frame([DEFAULT, alpha, archived]))
-  const toggle = archivedDisclosure(tab, 1)
-  await activate(tab, toggle, 'Archived')
-  const entry = projectEntryNode(tab, archived)
-  if (typeof entry?.props?.onClick === 'function') await tab.press(entry, archived.name)
-  else await activate(tab, buttonsIn(tab, entry)[0] ?? entry, archived.name)
+  await tab.openProject(archived.id)
   return { tab, pv }
 }
 
 export function registerTbuiA11yMotion() {
   after(stopBrowser)
-  caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, the icon avatar trigger, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief, Home Archived (N) disclosure and (updated, taskboard-project-entry) each Home Project tile, itself one native button; the header renders no separate Change icon text button; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
+  caseTest('TBUI-A11Y-EP-01', 'native named controls and text state chip', 'All new Project controls are native buttons with accessible names: Open Project session, the icon avatar trigger, Archive project, overflow, the archive dialog Cancel/Archive project, archived Unarchive project and Delete, legacy Start with brief; the header renders no separate Change icon text button; picker options are native buttons with names and aria-pressed; the state chip is text', async (c) => {
     const tab = await boardTab(c, { open: null })
     installPageView(tab)
-    // An open task in Alpha: main's board reaches Alpha's page through its row; Alpha's own Project-session board no
-    // longer offers Open Project session for Alpha itself (taskboard-child-persistence B1).
-    await tab.deliver(tbuiFrame([openTaskIn(1, alpha)], [DEFAULT, alpha, archived, legacy]))
+    await tab.deliver(frame([DEFAULT, alpha, archived, legacy]))
     // Active Project page controls.
     await tab.openProject(alpha.id)
     assertNamedNativeButtons(tab, [findControls(tab, PATTERN.openSession).find((n) => n.tag === 'button')], 'Open Project session')
@@ -79,10 +73,7 @@ export function registerTbuiA11yMotion() {
     // Legacy page controls and brief fields.
     const legacyTab = await boardTab(c, { open: null })
     installPageView(legacyTab)
-    // taskboard-project-entry: the legacy tile is a named native button that enters nothing; its page opens on main from a
-    // task row's Project path.
-    await legacyTab.deliver(tbuiFrame([openTaskIn(1, legacy)], [DEFAULT, legacy]))
-    assertNamedNativeButtons(legacyTab, [projectEntryNode(legacyTab, legacy)], 'Home Project tile')
+    await legacyTab.deliver(frame([DEFAULT, legacy]))
     await legacyTab.openProject(legacy.id)
     assertNamedNativeButtons(legacyTab, [findControls(legacyTab, PATTERN.startWithBrief).find((n) => n.tag === 'button')], 'Start with brief')
     assert.equal(norm(textOf(projectStateChip(legacyTab, legacy.name)[0])), TBUI.state.unavailable, 'Unavailable chip is text')

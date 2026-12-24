@@ -10,9 +10,9 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { FIXTURE, V3 } from './view/constants.mjs'
+import { FIXTURE } from './view/constants.mjs'
 import { hostedBoard, stopLiveBoard } from './view/live-board.mjs'
-import { DEFAULT, TCP, failBay, failKid, release, shelf } from './view/project-sessions.mjs'
+import { DEFAULT, TCP, failBay, release, shelf } from './view/project-sessions.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { tbuiFrame } from './view/tbui-page.mjs'
 
@@ -22,12 +22,10 @@ const RETRY = 'retry-project'
 const START = action(TCP.action.retryStart)
 const failed = { json: { ok: true, project: { id: failBay.id }, session: {}, handoff: { ok: false, code: 'EACCES' } } }
 const done = { json: { ok: true, project: { id: failBay.id, projectSessionStatus: 'active' }, session: {}, handoff: { ok: true } } }
-const frame = { ...tbuiFrame([], [DEFAULT, failBay, failKid]), managerSessionId: FIXTURE.manager }
+const frame = { ...tbuiFrame([], [DEFAULT, failBay]), managerSessionId: FIXTURE.manager }
 /** The starts: [label, the session, the clicks to the button, the button, its answer, where a focus lost inside the page goes]. */
 const ENDS = Object.freeze([
   ['the header\'s Retry fails', failBay.projectSessionId, async (b) => { await b.click(START); await b.ask('answer', TBUI.route.start, failed) }, action(RETRY), failed, RETRY],
-  ['Back\'s Retry start fails', failKid.projectSessionId, (b) => b.click(action(TCP.action.back)), START, failed, TCP.action.retryStart],
-  ['Home\'s Retry start fails', FIXTURE.manager, (b) => b.click('[' + V3.hook.project + '="' + failBay.id + '"]'), START, failed, TCP.action.retryStart],
   ['the header\'s Retry start succeeds', failBay.projectSessionId, async () => {}, START, done, 'rename-project'],
 ])
 for (const [label, sessionId, arrive, button, answer, inside] of ENDS) {

@@ -33,7 +33,7 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
 - **Unit**: the pure `rules.js` and `wake.js` ([unit/subject.mjs](<unit/subject.mjs>)) against an oracle derived from C §3.1.
 - **View**: the published `./client` alone in `fishball-test-helpers/scripted-page` ([view/page.mjs](<view/page.mjs>)), fed
   page-stream frames `{managerSessionId, board}`; the card rows' readers are [view/board-readers.mjs](<view/board-readers.mjs>). Home draws no task card, so `boardTab` opens the Default Project (or
-  `open`) through its folder rows after the first frame; the v3 rows find folders, breadcrumb, toggle and delete dialog by
+  `open`) through the board's client service, as DSH's sidebar does, after the first frame; the v3 rows find breadcrumb, section toggles and delete dialog by
   the hooks in `view/constants.mjs` `V3`. Rendered rows skip without Chromium. Where the board's tab stands in the right
   column matters (`taskboard-entry-sidebar`), the page gets DSH's own served sidebar client instead of the double
   ([view/dsh-sidebar.mjs](<view/dsh-sidebar.mjs>), which also says what it does not prove).

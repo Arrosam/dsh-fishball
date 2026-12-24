@@ -4,11 +4,11 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { AP, DIR, FIXTURE, HARNESS, HOOK, HOME, Q, V3 } from './view/constants.mjs'
+import { AP, DIR, FIXTURE, HOOK, HOME, Q, V3 } from './view/constants.mjs'
 import { boardTab, session, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, briefFields, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, descriptorsOf, dialogs, ensurePicker, failureRetry, fieldFor, findControls, formFields, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, inputValue, isDisabled, norm, openBrief, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameInput, renameProject, show, stateChips, statusLines, submitBrief, titleActions, truthy, unarchiveInput, visibleIn, visibleText, writeControls } from './view/tbui-readers.mjs'
+import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, assertFailureShown, briefFields, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, descriptorsOf, dialogs, ensurePicker, failureRetry, findControls, formFields, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, inputValue, isDisabled, norm, openBrief, optionForIcon, overflowControl, pressedOptions, projectStateChip, renameProject, show, statusLines, submitBrief, titleActions, truthy, unarchiveInput, visibleIn, visibleText, writeControls } from './view/tbui-readers.mjs'
 import { openCompleted, reducedMotion } from './view/board-readers.mjs'
 
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
@@ -32,22 +32,10 @@ async function archivedPage(c, { project, child, tasks = [], projects = [], extr
   const tab = await boardTab(c, { open: null, ...options })
   const pageView = installPageView(tab)
   await tab.deliver(frameOf(all, tasks, 1, extra))
-  const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
-  if (home) await tab.press(home, 'Home')
-  const toggle = archivedDisclosure(tab, 1)
-  assert.ok(toggle, 'the Archived (1) disclosure')
-  if (!truthy(toggle.props?.['aria-expanded'])) await activate(tab, toggle, 'Archived disclosure')
-  const entry = projectEntryNode(tab, arch)
-  assert.ok(entry, 'the archived Project entry')
-  if (typeof entry.props?.onClick === 'function') await tab.press(entry, arch.name)
-  else {
-    const button = controlsIn(tab, entry)[0]
-    assert.ok(button, 'a control to open the archived Project')
-    await activate(tab, button, arch.name)
-  }
+  await tab.openProject(arch.id)
   return { tab, pageView, arch, kid }
 }
-const controlsIn = (root) => findAll([root], (n) => n.tag === 'button' || n.props?.role === 'button' || n.props?.role === 'menuitem')
+const controlsIn = (tab) => visibleIn(tab).filter((n) => n.tag === 'button' || n.props?.role === 'button' || n.props?.role === 'menuitem')
 const taskRow = (tab, n) => tab.byAttr(Q.hook.task, FIXTURE.id(n))[0]
 
 export function registerTbuiArchiveLegacy() {
@@ -231,7 +219,7 @@ export function registerTbuiArchiveLegacy() {
     assert.deepEqual(calls2.map(callShape), [{ method: 'POST', path: TBUI.route.start, body: { projectId: failed.id } }, { method: 'POST', path: TBUI.route.start, body: { projectId: failed.id } }], 'same start body on Retry')
   })
 
-  caseTest('TBUI-ARCHIVED-EP-01', 'archived read-only page, editable metadata', 'An archived Project page shows the read-only banner + Unarchive project primary and optional instruction input; tasks, child folders and summary stay visible, but no task Drop/Approve/Reopen owner write control and no procedure library edit is available; icon and name remain editable (project-icon and project/rename work while archived)', async (c) => {
+  caseTest('TBUI-ARCHIVED-EP-01', 'archived read-only page, editable metadata', 'An archived Project page shows the read-only banner + Unarchive project primary and optional instruction input; tasks and summary stay visible, but no task Drop/Approve/Reopen owner write control and no procedure library edit is available; icon and name remain editable (project-icon and project/rename work while archived)', async (c) => {
     const review = { id: 'r_fbtest_arch', whatToReview: 'fbtest review', howToVerify: 'fbtest verify', createdAt: 1 }
     const tasks = [
       task(1, { project: tbuiProject('p_arch', 'Archived box', { icon: 'book', archived: true }), status: 'in_progress' }),
@@ -240,16 +228,15 @@ export function registerTbuiArchiveLegacy() {
     ]
     const proc = { id: 'pr_fbtest_arch', project_id: 'p_arch', name: 'fbtest archived procedure', stages: [{ steps: [{ name: 'fbtest step', instruction: 'fbtest do', review: false }] }], version: 1, createdAt: 1, updatedAt: 1, scope: null, tasks_using: 1 }
     const run = await archivedPage(c, { tasks, extra: { procedures: [proc] }, options: { media: reducedMotion } })
-    const { tab, arch, kid } = run
+    const { tab, arch } = run
     assert.deepEqual(projectStateChip(tab, arch.name).map((n) => norm(textOf(n))), [TBUI.state.archived], 'Archived chip')
     const visible = visibleText(tab)
     assert.ok(visible.split(/\s+/).length > 10 && /archiv/i.test(visible), 'read-only archived banner copy shown: ' + show(visible.slice(0, 400)))
     assert.ok(findControls(tab, PATTERN.unarchive).some((n) => n.tag === 'button' && !isDisabled(n)), 'Unarchive project primary native control')
     assert.ok(unarchiveInput(tab), 'optional unarchive instruction input')
-    // Tasks, folders and summary remain visible.
+    // Tasks and summary remain visible.
     await openCompleted(tab)
     for (const n of [1, 2, 3]) assert.ok(taskRow(tab, n), 'task ' + n + ' remains visible on the archived Project page')
-    assert.ok(tab.folder(kid.id) ?? projectEntryNode(tab, kid), 'child folder remains visible')
     assert.ok(tab.byAttr(HOOK.summary)[0], 'summary remains visible')
     // No task owner write controls.
     assert.deepEqual(writeControls(tab).map((n) => [n.tag, norm(textOf(n))]), [], 'no Drop/Approve/Reopen owner write controls')
@@ -351,9 +338,7 @@ export function registerTbuiArchiveLegacy() {
     const legacy = tbuiProject('p_legacy', 'Legacy bay', { icon: 'flag', legacy: true })
     const tab = await boardTab(c, { open: null })
     installPageView(tab)
-    // taskboard-project-entry: a legacy tile enters nothing; its page opens on main from a task row's Project path.
-    await tab.deliver(frameOf([DEFAULT, legacy], [openTaskIn(1, legacy)]))
-    assert.ok(projectEntryNode(tab, legacy), 'legacy Project tile')
+    await tab.deliver(frameOf([DEFAULT, legacy]))
     await tab.openProject(legacy.id)
     assert.deepEqual(projectStateChip(tab, legacy.name).map((n) => norm(textOf(n))), [TBUI.state.unavailable], 'Unavailable state chip')
     const startAction = findControls(tab, PATTERN.startWithBrief).find((n) => n.tag === 'button')
@@ -420,7 +405,7 @@ export function registerTbuiArchiveLegacy() {
     assert.equal(findControls(tab, PATTERN.startWithBrief).length, 0, 'Start with brief action disappears after start')
   })
 
-  caseTest('TBUI-ARCHIVED-PROCEDURE-01', 'archived procedure step review Approve hidden', 'An archived Project with a procedure task whose current step awaits review renders the read-only banner/Unarchive and keeps its task, child folder and summary visible, but shows no step Approve button (CardProcedure step review control); on a non-archived frame of the same Project the step Approve button is available again and enabled', async (c) => {
+  caseTest('TBUI-ARCHIVED-PROCEDURE-01', 'archived procedure step review Approve hidden', 'An archived Project with a procedure task whose current step awaits review renders the read-only banner/Unarchive and keeps its task and summary visible, but shows no step Approve button (CardProcedure step review control); on a non-archived frame of the same Project the step Approve button is available again and enabled', async (c) => {
     const arch = tbuiProject('p_arch', 'Archived box', { icon: 'book', archived: true })
     const kid = tbuiProject('p_arch_child', 'Archived child', { parent: arch, icon: 'flag', archived: true })
     const step = {
@@ -434,13 +419,12 @@ export function registerTbuiArchiveLegacy() {
     const { tab, kid: archivedKid } = run
     const stepApprovesIn = (row) => findAll([row], (n) => n.tag === HOOK.button && [AP.action, HOME.action.approveStep].includes(n.props?.[HOOK.action]))
     const namedApprovesIn = (row) => findAll([row], (n) => n.tag === HOOK.button && /^approve\b/i.test(accessibleName(tab, n)))
-    // Archived: the read-only step review control is not drawn; banner/Unarchive and task/folder/summary remain.
+    // Archived: the read-only step review control is not drawn; banner/Unarchive and task/summary remain.
     assert.deepEqual(projectStateChip(tab, arch.name).map((n) => norm(textOf(n))), [TBUI.state.archived], 'Archived chip')
     assert.ok(/archiv/i.test(visibleText(tab)) && visibleText(tab).split(/\s+/).length > 10, 'read-only archived banner shown')
     assert.ok(findControls(tab, PATTERN.unarchive).some((n) => n.tag === 'button' && !isDisabled(n)), 'Unarchive project remains')
     const archivedRow = taskRow(tab, 1)
     assert.ok(archivedRow, 'procedure task remains visible on the archived page')
-    assert.equal(tab.folder(archivedKid.id) ?? projectEntryNode(tab, archivedKid) ? true : false, true, 'child folder remains visible')
     assert.ok(tab.byAttr(HOOK.summary)[0], 'summary remains visible')
     assert.deepEqual(stepApprovesIn(archivedRow).map((n) => accessibleName(tab, n)), [], 'no step Approve button on the archived page')
     assert.deepEqual(namedApprovesIn(archivedRow).map((n) => accessibleName(tab, n)), [], 'no button named Approve in the archived procedure task')
@@ -456,7 +440,7 @@ export function registerTbuiArchiveLegacy() {
     assert.equal(approves.length, 1, 'one step Approve button available on the open frame: ' + show(approves.map((n) => accessibleName(tab, n))))
     assert.equal(isDisabled(approves[0]), false, 'step Approve is enabled')
     assert.match(accessibleName(tab, approves[0]), /approve/i, 'step review control reads Approve')
-    assert.ok(tab.byAttr(HOOK.summary)[0] && (tab.folder(archivedKid.id) ?? projectEntryNode(tab, archivedKid)), 'task folder and summary remain on the open frame')
+    assert.ok(tab.byAttr(HOOK.summary)[0], 'summary remains on the open frame')
   })
 }
 
@@ -480,6 +464,25 @@ for (const lang of ['en', 'zh']) {
     assert.ok(norm(textOf(lines[0])).startsWith(REASON[lang](code)), textOf(lines[0]))
     assert.equal(tab.byAttr('data-fishball-action').filter((n) => /retry-start|start/.test(n.props['data-fishball-action']) && !isDisabled(n)).length > 0, true, 'Retry start beside it')
     for (const options of [{ status: 'start-failed' }, { status: 'active', startError: code }]) assert.deepEqual((await pageOf(options)).byAttr(START_ERROR), [], show(options))
+  })
+}
+
+/** The owner, 2026-12-24: Archive and Unarchive are icon buttons, named for a screen reader and by their tooltip. */
+const ICON_ONLY = Object.freeze({ en: Object.freeze({ archive: 'Archive project', unarchive: 'Unarchive project' }), zh: Object.freeze({ archive: '归档项目', unarchive: '取消归档项目' }) })
+for (const [lang, names] of Object.entries(ICON_ONLY)) {
+  caseTest('TBUI-ARCHIVE-ICON-01', lang, '(' + lang + ') "' + names.archive + '" on a Project\'s page and "' + names.unarchive + '" on an archived one are icon-only buttons with that accessible name; the first opens the confirmation, the second posts project/unarchive', async (c) => {
+    const iconButton = (tab, name) => {
+      const button = tab.action(name + '-project')[0]
+      assert.deepEqual([button?.tag, button?.props['aria-label'], norm(textOf(button)), findAll([button], (n) => n.tag === 'svg').length], ['button', names[name], '', 1], name)
+      return button
+    }
+    const { tab } = await activePage(c, alpha, [DEFAULT, alpha], { lang })
+    await tab.press(iconButton(tab, 'archive'), names.archive)
+    assert.equal(dialogs(tab).length, 1, 'the confirmation')
+    const archived = await archivedPage(c, { options: { lang } })
+    archived.tab.answer(TBUI.route.unarchive, () => okJson({ projectId: archived.arch.id, sessions: [] }))
+    await archived.tab.press(iconButton(archived.tab, 'unarchive'), names.unarchive)
+    assert.deepEqual(callsTo(archived.tab, TBUI.route.unarchive).map((call) => call.json()), [{ projectId: archived.arch.id }])
   })
 }
 

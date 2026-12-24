@@ -259,7 +259,7 @@ export function titleActions(tab, projectName) {
   const excluded = (node) => {
     for (let at = node; at; at = parents.get(at)) {
       if (typeof at === 'string') continue
-      if (at.props?.[V3.hook.project] !== undefined || at.props?.[V3.hook.crumb] !== undefined) return true
+      if (at.props?.[V3.hook.crumb] !== undefined) return true
       if (at.props?.[HOME.hook.zone] !== undefined) return true
     }
     return false
@@ -303,13 +303,6 @@ export function overflowControl(tab) {
   if (popup) return popup
   return controls.find((n) => matchesAnyName(tab, n, [/^more\b/i, /\bmore project actions\b/i, /\bproject actions\b/i, /^overflow$/i]) || namesOf(tab, n).some((v) => ['▾', '…', '⋯'].includes(v))) ?? null
 }
-export async function openOverflow(tab) {
-  const trigger = overflowControl(tab)
-  if (!trigger) throw new Error('no overflow control')
-  await activate(tab, trigger, 'overflow')
-  return trigger
-}
-
 export function formFields(tab, root = tab.tree()) {
   const blocked = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'file', 'range', 'color'])
   return visibleIn(tab, root).filter((n) => {
@@ -427,24 +420,6 @@ export async function submitBrief(tab, sent = () => false) {
 export function unarchiveInput(tab) {
   const fields = formFields(tab)
   return fields.find((f) => descriptorsOf(tab, f).some((v) => /\binstruction\b|\bunarchive\b|\boptional\b/i.test(v))) ?? (fields.length === 1 ? fields[0] : null)
-}
-
-export function projectEntryNode(tab, project, root = tab.tree()) {
-  const byHook = visibleIn(tab, root).filter((n) => n.props?.[V3.hook.project] !== undefined && String(n.props[V3.hook.project]) === project.id)
-  if (byHook.length) return byHook[0]
-  return visibleIn(tab, root).find((n) => (n.tag === 'button' || typeof n.props?.onClick === 'function') && (norm(textOf(n)) === project.name || norm(textOf(n)).startsWith(project.name))) ?? null
-}
-
-export function archivedDisclosure(tab, count) {
-  const buttons = controlsIn(tab).filter((n) => n.props?.['aria-expanded'] !== undefined && n.props?.['aria-expanded'] !== null)
-  const named = buttons.filter((n) => matchesAnyName(tab, n, [/\barchived\s*[\(（]\s*\d+\s*[\)）]/i]))
-  if (named.length) return named[0]
-  const numbered = buttons.filter((n) => { const t = norm(textOf(n)); return /[\(（]\s*\d+\s*[\)）]/.test(t) && !/completed|show|hide/i.test(t) })
-  if (count !== undefined) {
-    const withCount = numbered.filter((n) => new RegExp('[\\(（]\\s*' + count + '\\s*[\\)）]').test(norm(textOf(n))))
-    if (withCount.length === 1) return withCount[0]
-  }
-  return numbered[0]
 }
 
 export function writeControls(tab) {

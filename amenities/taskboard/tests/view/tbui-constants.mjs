@@ -16,7 +16,6 @@ export const TBUI = Object.freeze({
     retry: 'Retry', cancel: 'Cancel',
   }),
   brief: Object.freeze({ goal: 'goal', criteria: 'criteria', background: 'background' }),
-  archivedDisclosure: (n) => 'Archived (' + n + ')',
   route: Object.freeze({
     session: '/api/fishball-taskboard/project-session', icon: '/api/fishball-taskboard/project-icon',
     rename: '/api/fishball-taskboard/project/rename', archive: '/api/fishball-taskboard/project/archive',

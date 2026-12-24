@@ -1,6 +1,6 @@
 // The Project strip at real widths (taskboard-child-persistence M3, L1, L4), laid out by headless Chromium (page.mjs
 // `inChromium`) from the drawn board, its own sheet and DSH's sheets; DSH's Button is drawn by a stand-in, so its rules are
-// read from the DSH version under test. The declared rules behind it: taskboard-child-persistence TCP-40 to TCP-44. BVA.
+// read from the DSH version under test. BVA.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,12 +8,12 @@ import { after } from 'node:test'
 import { stopBrowser } from 'fishball-test-helpers/browser'
 import { dshPackageDir } from 'fishball-test-helpers/dsh'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
-import { THEME } from './view/constants.mjs'
+import { FIXTURE, THEME } from './view/constants.mjs'
 import { inChromium } from './view/page.mjs'
 import { tr } from './view/board-readers.mjs'
 import { tbuiProject } from './view/tbui-page.mjs'
 import { show } from './view/tbui-readers.mjs'
-import { TCP, release, frameOf, scene, declared } from './view/project-sessions.mjs'
+import { TCP, release, frameOf, scene } from './view/project-sessions.mjs'
 
 /** Widths are the board container's (its content box: what @container measures). */
 const SL = Object.freeze({
@@ -83,22 +83,12 @@ export function registerStripLayout() {
   after(stopBrowser)
   for (const [lang, name] of Object.entries(SL.names)) {
     const own = tbuiProject('p_tcp_drawn', name, { parent: release })
-    const onOwn = (c) => scene(c, { onScreen: own.projectSessionId, kept: true, lang, frame: frameOf(1, { projects: [own] }) })
-    const onRelease = async (c) => { const s = await scene(c, { onScreen: release.projectSessionId, kept: true, lang, frame: frameOf(1, { projects: [own] }) }); await s.tab.press(s.tab.folder(own.id), 'its row'); return s }
-    for (const [label, action_, open] of [['Back', TCP.action.back, onOwn], ['Open Project session', TCP.action.open, onRelease]]) {
-      for (const width of SL.widths) {
-        tr(width <= TCP.strip.narrow.at(-1) ? 'TCP-46' : 'TCP-47', label + ' ' + lang + ', ' + width + ' px', '(rewritten, M3: laid out, not declared) M3/L4 BVA (' + lang + ', ' + label + ', a ' + width + ' px board container): the short name "' + name + '" is on one line in an area of at least ' + SL.namePx + ' px, ' + label + ' and Archive share a row, the actions end at the strip\'s right edge clear of the name, nothing overflows sideways and the board fills its pane', async (c) => {
-          const boxes = await boxesAt(await open(c), width, action_)
-          const { nameLines, ...facts } = factsOf(boxes)
-          assert.deepEqual({ nameLines, ...facts }, GOOD, label + ' at ' + width + ' px: ' + show({ nameLines, name: Math.round(boxes.area.width), button: Math.round(boxes.button.width), ...facts }))
-        })
-      }
-    }
+    const onMain = async (c) => { const s = await scene(c, { onScreen: FIXTURE.manager, kept: true, lang, frame: frameOf(1, { projects: [own] }) }); await s.tab.openProject(own.id); return s }
     for (const width of SL.widths) {
-      tr('TCP-48', lang + ', ' + width + ' px', '(rewritten, M3: one place at every width) L1/L4 BVA (' + lang + ', a ' + width + ' px board container): Back on the Project\'s own session is drawn exactly where Open Project session is on the page it is browsed from, at the same size', async (c) => {
-        const back = (await boxesAt(await onOwn(c), width, TCP.action.back)).button
-        const open = (await boxesAt(await onRelease(c), width, TCP.action.open)).button
-        assert.ok(Object.keys(back).every((side) => near(back[side], open[side])), 'Back ' + show(back) + ', Open Project session ' + show(open))
+      tr(width <= TCP.strip.narrow.at(-1) ? 'TCP-46' : 'TCP-47', lang + ', ' + width + ' px', 'M3/L4 BVA (' + lang + ', a ' + width + ' px board container): the short name "' + name + '" is on one line in an area of at least ' + SL.namePx + ' px, Open Project session and Archive share a row, the actions end at the strip\'s right edge clear of the name, nothing overflows sideways and the board fills its pane', async (c) => {
+        const boxes = await boxesAt(await onMain(c), width, TCP.action.open)
+        const facts = factsOf(boxes)
+        assert.deepEqual(facts, GOOD, width + ' px: ' + show({ ...facts, name: Math.round(boxes.area.width), button: Math.round(boxes.button.width) }))
       })
     }
   }

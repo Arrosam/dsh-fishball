@@ -1,11 +1,9 @@
-// Project self-drawn icon and colour on the Task board (docs/project-icon.md): drawn-icon rendering on the Home tile
-// seat, Project page folder rows and the Project header avatar; whitelist fallback for malicious/invalid data; palette
-// seat colours and glyph size; picker state with a drawn icon (the Project header avatar is the only icon-change entry:
-// no tile picker, overlay or session shortcut); the board root no longer derives a theme colour from the Default
+// Project self-drawn icon and colour on the Task board (docs/project-icon.md): drawn-icon rendering on the Project header
+// avatar; whitelist fallback for malicious/invalid data; palette
+// seat colours and glyph size; picker state with a drawn icon (the Project header avatar is the only icon-change entry); the board root no longer derives a theme colour from the Default
 // Project (main-session appearance: the theme is the page's published --fishball-theme, main-theme.test.mjs); and the
 // avatar hover rule (no new element/pseudo content/border/outline/shadow/image layer; the theme mixed 30% into its own
-// background, lead's D3). The
-// Home tile's own hover face (a 30% theme background mix) is project-tile-entry PTE-EP-06.
+// background, lead's D3).
 // Written from the requirements (boundary values, equivalence partitions, decision tables, state transitions), not
 // from client internals.
 import assert from 'node:assert/strict'
@@ -18,7 +16,7 @@ import { boardTab, inChromium, themed } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { activate, ensurePicker, headerIconTrigger, iconOptions, optionForIcon, parentMap, show, truthy, visibleIn } from './view/tbui-readers.mjs'
-import { tilesOf, tr } from './view/board-readers.mjs'
+import { tr } from './view/board-readers.mjs'
 import { parseColour } from 'fishball-test-helpers/wcag'
 import { splitTop } from './view/css-cascade.mjs'
 import { MAIN_THEME, near, overlayOver, publishTheme, sameCss, sheetRules, srgbMix, subjectOf } from './view/theme-readers.mjs'
@@ -26,10 +24,9 @@ import { MAIN_THEME, near, overlayOver, publishTheme, sameCss, sheetRules, srgbM
 // Contract data (docs/project-icon.md and the lead's requirements); test data only.
 const ICON = Object.freeze({
   hook: Object.freeze({
-    seat: 'data-fishball-project-seat', avatar: 'data-fishball-project-avatar', drawn: 'data-fishball-drawn-icon',
+    avatar: 'data-fishball-project-avatar', drawn: 'data-fishball-drawn-icon',
     glyph: 'data-fishball-project-glyph', color: 'data-fishball-icon-color', current: 'data-fishball-icon-current',
     mark: 'data-fbtest-mark',
-    project: 'data-fishball-project',
   }),
   currentDrawn: 'drawn',
   tags: Object.freeze(['path', 'circle', 'rect', 'line', 'polyline', 'polygon']),
@@ -40,7 +37,7 @@ const ICON = Object.freeze({
     amber: Object.freeze(['#d78017', '#ffebca', '#924700', '#513519', '#ffce82']),
     violet: Object.freeze(['#8756cb', '#eddefd', '#7136af', '#412858', '#dcb3ff']),
   }),
-  seatPx: 30, seatGlyphPx: 20, avatarPx: 36, avatarGlyphPx: 24,
+  avatarPx: 36, avatarGlyphPx: 24,
   maxShapes: 64,
   hostileTags: Object.freeze(['script', 'foreignObject', 'foreignobject', 'image', 'use', 'iframe', 'a', 'g', 'animate', 'set']),
 })
@@ -77,11 +74,9 @@ async function onHome(c, icons, options = {}) {
   await tab.deliver(iconFrame(icons, options))
   return { tab, pageView }
 }
-const goHome = async (tab) => { const home = tab.byAttr('data-fishball-crumb', 'home')[0]; if (home) await tab.press(home, 'Home') }
 
 const visibleBy = (tab, attr, value) => visibleIn(tab).filter((n) => n.props?.[attr] !== undefined && n.props[attr] !== null && (value === undefined || String(n.props[attr]) === String(value)))
 const one = (list, label) => { assert.equal(list.length, 1, label + ': exactly one node, got ' + list.length); return list[0] }
-const seat = (tab, id, label) => one(visibleBy(tab, ICON.hook.seat, id), label + ' seat [' + ICON.hook.seat + '=' + id + ']')
 const avatar = (tab, id, label) => one(visibleBy(tab, ICON.hook.avatar).filter((n) => [id, true, ''].includes(n.props[ICON.hook.avatar]) || String(n.props[ICON.hook.avatar]) === id), label + ' avatar [' + ICON.hook.avatar + ']')
 const drawnSvgs = (node) => findAll([node], (n) => n.tag === 'svg' && n.props?.[ICON.hook.drawn] !== undefined && n.props[ICON.hook.drawn] !== null && n.props[ICON.hook.drawn] !== false)
 const glyphs = (node) => findAll([node], (n) => n.props?.[ICON.hook.glyph] !== undefined && n.props[ICON.hook.glyph] !== null && n.props[ICON.hook.glyph] !== false)
@@ -139,16 +134,14 @@ function assertNothingHostile(tab, surfaces, label) {
   }
 }
 
-/** The three identity surfaces for alpha (Home seat, own page avatar) and beta (alpha page folder row). */
+/** The header avatars of alpha's page and of beta's, its sub-Project's; alpha's page is on screen. */
 async function surfacesOf(tab) {
-  await goHome(tab)
-  const home = seat(tab, alpha.id, 'Home tile')
+  await tab.openProject(beta.id)
+  const other = avatar(tab, beta.id, 'Beta\'s header')
   await tab.openProject(alpha.id)
-  return { home, avatar: avatar(tab, alpha.id, 'Project header'), row: seat(tab, beta.id, 'Project page folder row') }
+  return { avatar: avatar(tab, alpha.id, 'Alpha\'s header'), other }
 }
 
-/** The Home tile of a Project: the one whole-card native button. */
-const homeTile = (tab, id) => tilesOf(tab).find((n) => String(n.props?.[ICON.hook.project]) === id)
 /** Open the Project page of `id` and its header avatar picker; the six built-in options. */
 async function openHeaderPicker(tab, id) {
   await tab.openProject(id)
@@ -282,27 +275,25 @@ const coloredSubject = (selector) => subjectOf(selector).includes('[' + MAIN_THE
 export function registerTbuiProjectIcon() {
   after(stopBrowser)
 
-  caseTest('TBUI-ICON-EP-01', 'valid drawn icon renders on Home tile seat, folder row and header avatar', 'A Project entry carrying a valid drawnIcon (all six whitelisted tags, decimal/negative viewBox origin) renders <svg data-fishball-drawn-icon=<iconRevision>> with exactly its shapes in the Home tile seat, the Project page folder row seat and the Project header avatar, with no built-in glyph beside it', async (c) => {
+  caseTest('TBUI-ICON-EP-01', 'valid drawn icon renders on the header avatar', 'A Project entry carrying a valid drawnIcon (all six whitelisted tags, decimal/negative viewBox origin) renders <svg data-fishball-drawn-icon=<iconRevision>> with exactly its shapes in the Project header avatar, with no built-in glyph beside it', async (c) => {
     const icon = drawn(SIX, [-1.5, 0.25, 24, 24])
     const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: icon, iconColor: 'mint', iconRevision: 7 }, [beta.id]: { drawnIcon: icon, iconColor: null, iconRevision: 1 } })
     const s = await surfacesOf(tab)
-    assertDrawn(s.home, icon, 7, 'Home tile seat')
     assertDrawn(s.avatar, icon, 7, 'Project header avatar')
-    assertDrawn(s.row, icon, 1, 'Project page folder row')
-    assertNothingHostile(tab, [s.avatar, s.row], 'valid icon')
+    assertDrawn(s.other, icon, 1, 'the sub-Project\'s header avatar')
+    assertNothingHostile(tab, [s.avatar, s.other], 'valid icon')
   })
 
-  caseTest('TBUI-ICON-EP-02', 'no drawn icon partitions show the built-in glyph', 'drawnIcon null (revision 0) and a legacy entry without the three fields both render the built-in [data-fishball-project-glyph=<icon>] and no drawn svg on all three surfaces', async (c) => {
+  caseTest('TBUI-ICON-EP-02', 'no drawn icon partitions show the built-in glyph', 'drawnIcon null (revision 0) and a legacy entry without the three fields both render the built-in [data-fishball-project-glyph=<icon>] and no drawn svg on the header avatar', async (c) => {
     for (const [label, patch] of [['null', {}], ['legacy (fields absent)', null]]) {
       const tab = await boardTab(c, { open: null })
       installPageView(tab)
       const frame = patch ? iconFrame({}) : tbuiFrame([], PROJECTS)
       await tab.deliver(frame)
       const s = await surfacesOf(tab)
-      assertBuiltIn(s.home, alpha.icon, label + ' Home tile seat')
       assertBuiltIn(s.avatar, alpha.icon, label + ' Project header avatar')
-      assertBuiltIn(s.row, beta.icon, label + ' Project page folder row')
-      assert.equal(s.home.props[ICON.hook.color] ?? null, null, label + ': no icon colour on the seat')
+      assertBuiltIn(s.other, beta.icon, label + ' the sub-Project\'s header avatar')
+      assert.equal(s.avatar.props[ICON.hook.color] ?? null, null, label + ': no icon colour on the avatar')
     }
   })
 
@@ -310,7 +301,8 @@ export function registerTbuiProjectIcon() {
     for (const count of [1, ICON.maxShapes]) {
       const icon = drawn(Array.from({ length: count }, (_, i) => SIX[i % SIX.length]))
       const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: icon, iconColor: null, iconRevision: count } })
-      assertDrawn(seat(tab, alpha.id, count + ' shapes'), icon, count, count + ' shapes Home seat')
+      await tab.openProject(alpha.id)
+      assertDrawn(avatar(tab, alpha.id, count + ' shapes'), icon, count, count + ' shapes')
     }
   })
 
@@ -341,30 +333,27 @@ export function registerTbuiProjectIcon() {
     ['drawnIcon a string', '<svg onload="alert(1)"></svg>'],
   ])
 
-  caseTest('TBUI-ICON-DT-01', 'malicious or invalid drawn data falls back whole to the built-in icon', 'For each hostile/invalid drawnIcon (script/foreignObject/unknown/image tags, on* / href / xlink:href / style / transform attributes, url() or javascript: or markup in values, a fill outside the keyword set, non-numeric/string/short/NaN viewBox, non-array shapes, a string icon) the Home tile seat, folder row and header avatar show the built-in glyph, no drawn svg and no hostile node or attribute is created', async (c) => {
+  caseTest('TBUI-ICON-DT-01', 'malicious or invalid drawn data falls back whole to the built-in icon', 'For each hostile/invalid drawnIcon (script/foreignObject/unknown/image tags, on* / href / xlink:href / style / transform attributes, url() or javascript: or markup in values, a fill outside the keyword set, non-numeric/string/short/NaN viewBox, non-array shapes, a string icon) the header avatar shows the built-in glyph, no drawn svg and no hostile node or attribute is created', async (c) => {
     for (const [label, icon] of HOSTILE) {
       const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: icon, iconColor: 'violet', iconRevision: 4 }, [beta.id]: { drawnIcon: icon, iconColor: null, iconRevision: 2 } })
       const s = await surfacesOf(tab)
-      assertBuiltIn(s.home, alpha.icon, label + ' Home tile seat')
       assertBuiltIn(s.avatar, alpha.icon, label + ' Project header avatar')
-      assertBuiltIn(s.row, beta.icon, label + ' Project page folder row')
-      assertNothingHostile(tab, [s.home, s.avatar, s.row], label)
+      assertBuiltIn(s.other, beta.icon, label + ' the sub-Project\'s header avatar')
+      assertNothingHostile(tab, [s.avatar, s.other], label)
     }
   })
 
-  caseTest('TBUI-ICON-DT-02', 'iconColor decision table on the seat and avatar', 'With a drawn icon, each palette key puts data-fishball-icon-color=<key> on the Home tile seat and the header avatar; iconColor null or an unknown key carries no data-fishball-icon-color', async (c) => {
+  caseTest('TBUI-ICON-DT-02', 'iconColor decision table on the avatar', 'With a drawn icon, each palette key puts data-fishball-icon-color=<key> on the header avatar; iconColor null or an unknown key carries no data-fishball-icon-color', async (c) => {
     for (const key of [...KEYS, null, 'magenta']) {
       const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: VALID, iconColor: key, iconRevision: 2 } })
       const s = await surfacesOf(tab)
       const want = KEYS.includes(key) ? key : null
-      for (const [where, node] of [['Home tile seat', s.home], ['Project header avatar', s.avatar]]) {
-        assert.equal(node.props[ICON.hook.color] ?? null, want, show(key) + ' ' + where + ': ' + ICON.hook.color)
-      }
-      assert.equal(s.row.props[ICON.hook.color] ?? null, null, show(key) + ': the uncoloured folder row has no icon colour')
+      assert.equal(s.avatar.props[ICON.hook.color] ?? null, want, show(key) + ' avatar: ' + ICON.hook.color)
+      assert.equal(s.other.props[ICON.hook.color] ?? null, null, show(key) + ': the uncoloured sub-Project\'s avatar has no icon colour')
     }
   })
 
-  caseTest('TBUI-ICON-ST-01', 'live frames move between drawn, built-in and colour states', 'Live frames: built-in -> drawn mint (rev 1) -> drawn amber (rev 2, revision attribute follows) -> colour cleared (no data-fishball-icon-color) -> drawn cleared (built-in glyph again) update the Home tile seat without reload', async (c) => {
+  caseTest('TBUI-ICON-ST-01', 'live frames move between drawn, built-in and colour states', 'Live frames: built-in -> drawn mint (rev 1) -> drawn amber (rev 2, revision attribute follows) -> colour cleared (no data-fishball-icon-color) -> drawn cleared (built-in glyph again) update the header avatar without reload', async (c) => {
     const { tab } = await onHome(c, {})
     const steps = [
       [{}, null],
@@ -374,9 +363,10 @@ export function registerTbuiProjectIcon() {
       [{ drawnIcon: null, iconColor: null, iconRevision: 3, icon: 'book' }, null],
     ]
     let revision = 1
+    await tab.openProject(alpha.id)
     for (const [patch, color] of steps) {
       await tab.deliver(iconFrame({ [alpha.id]: patch }, { revision: revision++ }))
-      const node = seat(tab, alpha.id, 'step ' + revision)
+      const node = avatar(tab, alpha.id, 'step ' + revision)
       if (patch.drawnIcon) assertDrawn(node, patch.drawnIcon, patch.iconRevision, 'step ' + revision)
       else assertBuiltIn(node, patch.icon ?? alpha.icon, 'step ' + revision)
       assert.equal(node.props[ICON.hook.color] ?? null, color, 'step ' + revision + ': icon colour')
@@ -440,47 +430,27 @@ export function registerTbuiProjectIcon() {
     assertNoRootTheme(tab, 'live colour cleared')
   })
 
-  caseTest('TBUI-ICON-HOVER-01', 'hover draws no new element', '(rewritten: the tile icon-change button and session shortcut are retired) Mouse-entering the Home Project tile (the one whole-card button) and the Project header avatar leaves the drawn element count unchanged', async (c) => {
+  caseTest('TBUI-ICON-HOVER-01', 'hover draws no new element', 'Mouse-entering the Project header avatar leaves the drawn element count unchanged', async (c) => {
     const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: VALID, iconColor: 'mint', iconRevision: 1 } })
-    const hoverAddsNothing = async (node, label) => {
-      assert.ok(node, label + ' exists')
-      const count = tab.all().length
-      await tab.hover(node)
-      assert.equal(tab.all().length, count, label + ': hover adds no element')
-    }
-    await hoverAddsNothing(homeTile(tab, alpha.id), 'Home tile')
     await tab.openProject(alpha.id)
-    await hoverAddsNothing(avatar(tab, alpha.id, 'hover'), 'header avatar')
+    const count = tab.all().length
+    await tab.hover(avatar(tab, alpha.id, 'hover'))
+    assert.equal(tab.all().length, count, 'hover adds no element')
   })
 
-  tr('TBUI-ICON-RENDER-01', 'palette seat colours and glyph sizes in light and dark', 'Rendered: a mint/amber/blue/violet seat (30px) has the palette surface background and ink glyph colour for light and dark, with a 20px glyph; the 36px round header avatar with colour has the surface background and a 24px glyph; a seat without iconColor keeps the same background as a built-in seat', async (c) => {
+  tr('TBUI-ICON-RENDER-01', 'palette colours and glyph size in light and dark', 'Rendered: the 36px round header avatar with a mint/amber/blue/violet icon has the palette surface background and ink glyph colour for light and dark, and a 24px glyph', async (c) => {
     // Collect every palette/size mismatch so one run reports them all.
     const errors = []
     const soft = (fn) => { try { fn() } catch (e) { errors.push(e.message) } }
     for (const key of KEYS) {
       for (const theme of [THEME.light, THEME.dark]) {
-        const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: VALID, iconColor: key, iconRevision: 1 }, [beta.id]: { drawnIcon: VALID, iconColor: null, iconRevision: 1 } })
+        const { tab } = await onHome(c, { [alpha.id]: { drawnIcon: VALID, iconColor: key, iconRevision: 1 } })
         const [, , , dSurf, dInk] = ICON.palette[key]
         const [surface, ink] = theme.dark ? [dSurf, dInk] : ICON.palette[key].slice(1, 3)
-        const homeSeat = seat(tab, alpha.id, key)
-        mark(homeSeat, 'seat'); mark(drawnSvgs(homeSeat)[0], 'seat-svg')
-        const plain = seat(tab, TBUI.defaultId, key + ' default')
-        mark(plain, 'plain-seat')
-        const home = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => ({
-          seat: await page.box('[data-fbtest-mark="seat"]'), svg: await page.box('[data-fbtest-mark="seat-svg"]'),
-          styles: await page.evaluate(SNAP),
-        }))
         const label = key + ' ' + theme.id
-        const st = byMark(home.styles, 'seat')
-        soft(() => assertColor(st['background-color'], surface, 1, label + ' Home seat surface'))
-        soft(() => assertColor(byMark(home.styles, 'seat-svg').color, ink, 1, label + ' Home seat ink glyph'))
-        soft(() => assert.ok(Math.abs(home.seat.width - ICON.seatPx) <= TOL.px && Math.abs(home.seat.height - ICON.seatPx) <= TOL.px, label + ': 30px seat ' + show(home.seat)))
-        soft(() => assert.ok(Math.abs(home.svg.width - ICON.seatGlyphPx) <= TOL.px && Math.abs(home.svg.height - ICON.seatGlyphPx) <= TOL.px, label + ': 20px glyph (2/3 of 30px) ' + show(home.svg)))
         await tab.openProject(alpha.id)
         const av = avatar(tab, alpha.id, label)
         mark(av, 'avatar'); mark(drawnSvgs(av)[0], 'avatar-svg')
-        const row = seat(tab, beta.id, label + ' row')
-        mark(row, 'row')
         const pageRender = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => ({
           avatar: await page.box('[data-fbtest-mark="avatar"]'), svg: await page.box('[data-fbtest-mark="avatar-svg"]'), styles: await page.evaluate(SNAP),
         }))
@@ -490,8 +460,6 @@ export function registerTbuiProjectIcon() {
         soft(() => assert.ok(Math.abs(pageRender.avatar.width - ICON.avatarPx) <= TOL.px && Math.abs(pageRender.avatar.height - ICON.avatarPx) <= TOL.px, label + ': 36px avatar ' + show(pageRender.avatar)))
         soft(() => assert.match(avs['border-radius'], /50%|18px|9999|999px/, label + ': the avatar is round: ' + avs['border-radius']))
         soft(() => assert.ok(Math.abs(pageRender.svg.width - ICON.avatarGlyphPx) <= TOL.px && Math.abs(pageRender.svg.height - ICON.avatarGlyphPx) <= TOL.px, label + ': 24px glyph (2/3 of 36px) ' + show(pageRender.svg)))
-        // Uncoloured drawn folder row vs an uncoloured built-in seat: no custom background.
-        soft(() => assert.equal(byMark(pageRender.styles, 'row')['background-color'], byMark(home.styles, 'plain-seat')['background-color'], label + ': an uncoloured drawn seat has the ordinary seat background'))
       }
     }
     assert.deepEqual(errors, [], 'palette and size mismatches')
@@ -504,7 +472,7 @@ export function registerTbuiProjectIcon() {
   /** The avatar's two seats (D3): coloured (Alpha drawn violet: its palette surface) and plain (Alpha undrawn: its accent tint). */
   const HOVER_SEATS = Object.freeze([['coloured seat (Alpha drawn violet)', alpha, HOVER_ICONS], ['plain seat (Alpha without a drawing)', alpha, { [TBUI.defaultId]: HOVER_ICONS[TBUI.defaultId] }]])
 
-  caseTest('TBUI-ICON-HOVER-CSS-01', 'generated avatar hover rule mixes the 30% theme into its own background', '(lead\'s D3, 2026-12-21; the tile\'s own hover face is project-tile-entry PTE-EP-06 and main-theme MT-CSS-02) In the generated board stylesheet the Project page avatar carries class ' + MAIN_THEME.avatar.cls + '; its :hover rules declare no background-image and no gradient, and no content, border, outline or box-shadow, and no ::before/::after rule is tied to its hover; the plain avatar\'s :hover background is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its resting background, the accent tint>) and the coloured seat\'s ([' + MAIN_THEME.avatar.colored + ']) is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, ' + MAIN_THEME.avatar.seatSurface + '), the same 30% mix as the tile', async (c) => {
+  caseTest('TBUI-ICON-HOVER-CSS-01', 'generated avatar hover rule mixes the 30% theme into its own background', '(lead\'s D3, 2026-12-21) In the generated board stylesheet the Project page avatar carries class ' + MAIN_THEME.avatar.cls + '; its :hover rules declare no background-image and no gradient, and no content, border, outline or box-shadow, and no ::before/::after rule is tied to its hover; the plain avatar\'s :hover background is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its resting background, the accent tint>) and the coloured seat\'s ([' + MAIN_THEME.avatar.colored + ']) is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, ' + MAIN_THEME.avatar.seatSurface + ')', async (c) => {
     const { tab } = await onHome(c, HOVER_ICONS)
     await tab.openProject(alpha.id)
     const node = avatar(tab, alpha.id, 'css')

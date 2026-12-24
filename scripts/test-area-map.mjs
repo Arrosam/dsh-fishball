@@ -21,7 +21,7 @@ export const TEST_AREAS = Object.freeze({
       review: 'acceptance-review-actions approved-review review-* send-back',
       project: 'l00-project-delete-prune project-* projects ps1* tb2*',
       suggestions: 'suggestions-*',
-      view: 'acceptance-board-* board-roots home-* host-binding main-theme sidebar-* tab-* taskboard-* tbui-* u12-report-view u13-report-open-view view',
+      view: 'acceptance-board-* board-roots host-binding main-theme sidebar-* tab-* taskboard-* tbui-* u12-report-view u13-report-open-view view',
       wake: 'b05-* v4-wakes wake* w0*',
       session: 'l03-* l06-* l07 l08-* l09-* l10-* l11/* l13-* main-session-change s0* t06-* task-session* u1* work-*',
       owner: 'acceptance-block-* c0* own-* owner-* p01-* required-start-wording',

@@ -1,14 +1,13 @@
-// TBUI verified Project-session lookup (Project page + Home tile), Home icons, the collapsed Archived (N)
-// disclosure, open counts excluding archived tasks and zero-count-free tiles. Written from the requirements.
+// TBUI verified Project-session lookup on the Project page, and Home's counts without archived Projects' tasks. Written
+// from the requirements.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { FIXTURE, HOME, V3 } from './view/constants.mjs'
+import { FIXTURE, HOME } from './view/constants.mjs'
 import { boardTab, session, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, openTaskIn, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, activate, archivedDisclosure, buttonsIn, containsShape, controlsIn, ensurePicker, findControls, iconShapesFromPicker, isDisabled, norm, parentMap, pressedOptions, projectEntryNode, projectStateChip, show, statusLines, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
-import { pulseCounts, pulseOf, tilesOf, tileIds, openCounts, zoneOf } from './view/board-readers.mjs'
+import { callsTo, installPageView, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, activate, findControls, show, statusLines, visibleText } from './view/tbui-readers.mjs'
+import { pulseCounts, pulseOf, openCounts } from './view/board-readers.mjs'
 
 const alpha = tbuiProject('p_alpha', 'Alpha lab', { icon: 'rocket', running: true })
 const beta = tbuiProject('p_beta', 'Beta bench', { icon: 'flag', running: false })
@@ -19,50 +18,17 @@ const archived = tbuiProject('p_archived', 'Archived bay', { icon: 'book', archi
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
 const frameOf = (projects, tasks = [], revision = 1) => tbuiFrame(tasks, projects, { revision })
 
-function matchesShortcut(tab, node) {
-  return PATTERN.openSession.some((re) => [node.props?.['aria-label'], norm(textOf(node)), ...(node.props?.title ? [node.props.title] : [])].some((v) => typeof v === 'string' && re.test(v)))
-}
-/** The session shortcut belonging to one Home tile/entry: named for the Project or the sibling shortcut of its tile. */
-function sessionShortcutFor(tab, project, container) {
-  const parents = parentMap(tab)
-  // The root's tile holds the other Projects' tiles as its branch (the owner's tree): another Project's own tile is no shortcut of this one.
-  const otherTile = (n) => ![undefined, project.id].includes(n.props?.[V3.hook.project])
-  const isShortcut = (n) => n.tag === 'button' && n !== container && !isDisabled(n) && !otherTile(n) && matchesShortcut(tab, n)
-  const named = (n) => [n.props?.['aria-label'], norm(textOf(n)), n.props?.title].some((v) => typeof v === 'string' && (v.includes(project.name) || v.includes(project.id)))
-  if (container) {
-    const parent = parents.get(container)
-    if (parent && typeof parent !== 'string') {
-      const namedInParent = controlsIn(tab, parent).filter((n) => isShortcut(n) && named(n))
-      if (namedInParent.length === 1) return namedInParent[0]
-      const siblings = parent.children ?? []
-      const at = siblings.indexOf(container)
-      if (at >= 0) {
-        for (let i = at + 1; i < siblings.length; i++) {
-          const sibling = siblings[i]
-          if (typeof sibling === 'string') continue
-          if (sibling.props?.[V3.hook.project] !== undefined) break
-          const found = controlsIn(tab, sibling).filter(isShortcut)
-          if (found.length) return found[0]
-        }
-      }
-    }
-  }
-  return controlsIn(tab, tab.tree()).find((n) => isShortcut(n) && named(n)) ?? null
-}
-function tileOf(tab, id) { return tilesOf(tab).find((n) => String(n.props?.[V3.hook.project]) === id) }
-
 async function homePage(c, frame, options = {}) {
   const tab = await boardTab(c, { open: null, ...options })
   const pageView = installPageView(tab)
   await tab.deliver(frame)
   return { tab, pageView }
 }
-// An open task in `p` lets main's board reach p's page through its row (taskboard-child-persistence B1: p's own
-// Project-session board never offers Open Project session for p itself, so the page must be p's place on main).
+// p's place on main: p's own Project-session board never offers Open Project session for p itself.
 async function projectPage(c, p, projects, options = {}) {
   const tab = await boardTab(c, { open: null, ...options })
   const pageView = installPageView(tab)
-  await tab.deliver(tbuiFrame([openTaskIn(1, p)], projects))
+  await tab.deliver(tbuiFrame([], projects))
   await tab.openProject(p.id)
   return { tab, pageView }
 }
@@ -128,7 +94,7 @@ export function registerTbuiSessionHome() {
     assert.ok(pageView.openCalls.length > opens, 'service was asked again')
     assertLookupFailure(tab, { label: 'service throw' })
     const bare = await boardTab(c, { open: null })
-    await bare.deliver(tbuiFrame([openTaskIn(1, alpha)], [DEFAULT, alpha]))
+    await bare.deliver(tbuiFrame([], [DEFAULT, alpha]))
     await bare.openProject(alpha.id)
     bare.answer(TBUI.route.session, () => ({ status: 200, json: { ok: true, projectId: alpha.id, sessionId: sid } }))
     const bareButton = findControls(bare, PATTERN.openSession).find((n) => n.tag === 'button')
@@ -137,123 +103,7 @@ export function registerTbuiSessionHome() {
     assertLookupFailure(bare, { label: 'missing page service' })
   })
 
-  caseTest('TBUI-SESSION-HOME-01', 'no session shortcut beside a Home tile; the tile itself is the entry', '(rewritten, taskboard-project-entry: was the tile shortcut decision table; the full entry table is project-tile-entry.test.mjs) No open tile (active, starting, start-failed, legacy, Default) nor archived entry has a separate session shortcut beside it; pressing the active Alpha tile itself GETs project-session for alpha only and opens the verified target; a refusal shows a failure line and opens nothing; the Default tile performs no lookup, opens nothing and calls no fishballPageView.back() (main is Default\'s session), the board staying at its root (Default Project heading, tiles, no breadcrumb)', async (c) => {
-    const { tab, pageView } = await homePage(c, frameOf([DEFAULT, alpha, beta, starting, failed, legacy, archived]))
-    const byId = new Map([alpha, beta, starting, failed, legacy, DEFAULT, archived].map((p) => [p.id, p]))
-    for (const id of [alpha.id, beta.id, starting.id, failed.id, legacy.id, DEFAULT.id]) {
-      const tile = tileOf(tab, id)
-      assert.ok(tile, id + ': open Home tile shown')
-      assert.equal(sessionShortcutFor(tab, byId.get(id), tile), null, id + ': no session shortcut beside the tile')
-    }
-    const toggle = archivedDisclosure(tab, 1)
-    await activate(tab, toggle, 'Archived disclosure')
-    const archivedEntry = projectEntryNode(tab, archived)
-    assert.ok(archivedEntry, 'archived entry shown when expanded')
-    assert.equal(sessionShortcutFor(tab, archived, archivedEntry), null, 'archived Project has no session shortcut')
-    await activate(tab, toggle, 'collapse archived')
-
-    const sidA = 'session-fishball-project-alpha-home'
-    tab.answer(TBUI.route.session, (call) => ({ status: 200, json: { ok: true, projectId: new URL(call.url).searchParams.get('projectId'), sessionId: sidA } }))
-    const from = tab.fetches().length
-    await tab.press(tileOf(tab, alpha.id), 'Alpha tile')
-    const calls = callsTo(tab, TBUI.route.session, from)
-    assert.deepEqual(calls.map((call) => [call.method, new URL(call.url).search]), [['GET', '?projectId=' + encodeURIComponent(alpha.id)]], 'one GET lookup naming the tile id only')
-    assert.deepEqual(pageView.openCalls, [{ projectId: alpha.id, sessionId: sidA, name: alpha.name, icon: alpha.icon }], 'verified target opened')
-
-    tab.answer(TBUI.route.session, () => refused(TBUI.code.sessionUnavailable))
-    const opens = pageView.openCalls.length
-    await tab.press(tileOf(tab, alpha.id), 'Alpha tile refused')
-    assert.equal(pageView.openCalls.length, opens, 'a refused lookup opens nothing')
-    assertLookupFailure(tab, { code: TBUI.code.sessionUnavailable, label: 'Home tile refusal' })
-
-    const sessionFetches = callsTo(tab, TBUI.route.session).length
-    await tab.press(tileOf(tab, DEFAULT.id), 'Default tile')
-    assert.equal(callsTo(tab, TBUI.route.session).length, sessionFetches, 'Default tile performs no project-session lookup')
-    assert.equal(pageView.openCalls.length, opens, 'Default opens no Project session')
-    assert.equal(pageView.backCalls, 0, 'Default calls no back(): main is already shown')
-    assert.ok(tileOf(tab, alpha.id) && tab.byAttr(V3.hook.breadcrumb).length === 0, 'the board stays at its root (tiles, no breadcrumb)')
-    assert.equal(norm(textOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0] ?? { children: [] })), DEFAULT.name, 'the root heading is the Default Project name')
-  })
-
-  caseTest('TBUI-HOME-EP-ICONS', 'Home Project SVG icons and live update', 'Every open Project tile and expanded archived row draws its Project SVG icon (the same distinct built-in shape the picker uses); a frame changing a Project icon and name updates the Home tile live', async (c) => {
-    const { tab } = await projectPage(c, alpha, [DEFAULT, alpha, beta])
-    await ensurePicker(tab)
-    const shapes = iconShapesFromPicker(tab)
-    assert.equal(Object.keys(shapes).length, TBUI.icons.length, 'six picker shapes')
-    await tab.goHome()
-    const aTile = tileOf(tab, alpha.id)
-    const bTile = tileOf(tab, beta.id)
-    const dTile = tileOf(tab, DEFAULT.id)
-    assert.ok(aTile && bTile && dTile, 'Home tiles')
-    assert.ok(containsShape(tab, aTile, shapes.rocket), 'Alpha tile shows rocket')
-    assert.ok(containsShape(tab, bTile, shapes.flag), 'Beta tile shows flag')
-    assert.ok(containsShape(tab, dTile, shapes.folder), 'Default tile shows folder')
-    const view = tbuiFrame([], [DEFAULT, alpha, beta], { revision: 2 })
-    const changed = { ...view, revision: 3, projects: view.projects.map((p) => p.id === alpha.id ? { ...p, icon: 'flask', name: 'Alpha new name' } : p) }
-    await tab.deliver(changed)
-    const updated = tileOf(tab, alpha.id)
-    assert.ok(updated, 'Alpha tile still present')
-    assert.ok(containsShape(tab, updated, shapes.flask), 'Alpha tile shows the live flask icon')
-    assert.ok(visibleText(tab, updated).includes('Alpha new name'), 'Alpha tile shows the live name')
-  })
-
-  caseTest('TBUI-HOME-EP-ARCHIVED', 'Home Archived (N) disclosure', 'Archived Projects, including archived descendants under an archived ancestor, are listed under a collapsed native Archived (N) disclosure outside open counts, zones and tiles; N counts top-most archived Projects only (archived children stay hidden inside their archived ancestor); toggling expands/collapses; the disclosure is hidden at N=0 and follows frame changes', async (c) => {
-    const studio = tbuiProject('p_studio', 'Studio notes', { icon: 'wrench' })
-    const archLeaf = tbuiProject('p_arch_leaf', 'Archived leaf', { parent: studio, icon: 'flag', archived: true })
-    const archRoot = tbuiProject('p_arch_root', 'Archived root', { icon: 'book', archived: true })
-    const archChild = tbuiProject('p_arch_child', 'Archived child', { parent: archRoot, icon: 'rocket', archived: true })
-    const archGrand = tbuiProject('p_arch_grand', 'Archived grandchild', { parent: archChild, icon: 'flask', archived: true })
-    const projects = [DEFAULT, alpha, studio, archRoot, archChild, archGrand, archLeaf]
-    const { tab } = await homePage(c, frameOf(projects))
-    const disclosure = () => archivedDisclosure(tab, 2)
-    const toggle = disclosure()
-    assert.ok(toggle, 'Archived (2) disclosure exists')
-    assert.equal(toggle.tag, 'button', 'disclosure is a native button')
-    assert.equal(norm(textOf(toggle)), TBUI.archivedDisclosure(2), 'names the top-most archived count')
-    assert.equal(String(toggle.props?.['aria-expanded']), 'false', 'collapsed by default')
-    const archivedProjects = [archRoot, archChild, archGrand, archLeaf]
-    for (const p of archivedProjects) assert.equal(projectEntryNode(tab, p), null, p.name + ' hidden while collapsed')
-    const parents = parentMap(tab)
-    for (let at = parents.get(toggle); at; at = parents.get(at)) {
-      if (typeof at === 'string') continue
-      assert.equal(at.props?.[HOME.hook.zone], undefined, 'Archived disclosure sits outside Home zones/tiles')
-    }
-    assert.ok(!tileIds(tab).includes(archRoot.id) && !tileIds(tab).includes(archLeaf.id), 'archived Projects are not open tiles')
-    await activate(tab, toggle, 'expand Archived')
-    assert.equal(String(disclosure().props?.['aria-expanded']), 'true', 'expanded')
-    const shownRoot = projectEntryNode(tab, archRoot)
-    const shownLeaf = projectEntryNode(tab, archLeaf)
-    assert.ok(shownRoot && shownLeaf, 'top-most archived Projects shown')
-    assert.equal(projectEntryNode(tab, archChild), null, 'archived child not shown separately')
-    assert.equal(projectEntryNode(tab, archGrand), null, 'archived grandchild not shown separately')
-    const visibleTextAfter = visibleText(tab)
-    assert.ok(!visibleTextAfter.includes(archChild.name) && !visibleTextAfter.includes(archGrand.name), 'archived children names not shown inside the ancestor entry')
-    assert.ok(!visibleText(tab, shownRoot).includes(archChild.name), 'ancestor entry does not list its archived child')
-    for (const [entry, p] of [[shownRoot, archRoot], [shownLeaf, archLeaf]]) {
-      assert.equal(sessionShortcutFor(tab, p, entry), null, 'archived entry has no session shortcut')
-      for (let at = parents.get(entry); at; at = parents.get(at)) {
-        if (typeof at === 'string') continue
-        assert.equal(at.props?.[HOME.hook.zone], undefined, 'archived entry is outside Home zones/tiles')
-      }
-    }
-    const visibleArchivedIds = new Set(visibleIn(tab).map((n) => n.props?.[V3.hook.project]).filter((id) => archivedProjects.some((p) => p.id === id)))
-    assert.deepEqual([...visibleArchivedIds].sort(), [archLeaf.id, archRoot.id].sort(), 'only the two top-most archived entries')
-    await activate(tab, disclosure(), 'collapse Archived')
-    assert.equal(String(disclosure().props?.['aria-expanded']), 'false', 'collapsed again')
-    for (const p of archivedProjects) assert.equal(projectEntryNode(tab, p), null, p.name + ' hidden after collapse')
-    // Count follows the frame: only archRoot archived -> Archived (1); none -> no disclosure.
-    const one = projects.map((p) => p.id === archRoot.id ? p : (p.archived ? tbuiProject(p.id, p.name, { parent: p.parent, icon: p.icon, archived: false }) : p))
-    await tab.deliver(tbuiFrame([], one, { revision: 2 }))
-    const oneToggle = archivedDisclosure(tab, 1)
-    assert.ok(oneToggle, 'Archived (1) after frame')
-    assert.equal(norm(textOf(oneToggle)), TBUI.archivedDisclosure(1), 'count updated to one top-most archived Project')
-    const none = [DEFAULT, alpha, studio]
-    await tab.deliver(tbuiFrame([], none, { revision: 3 }))
-    assert.equal(archivedDisclosure(tab), undefined, 'no Archived disclosure at N=0')
-    assert.ok(!buttonsIn(tab).some((b) => /archived\s*[\(（]\s*0\s*[\)）]/i.test(norm(textOf(b)))), 'no Archived (0) drawn')
-  })
-
-  caseTest('TBUI-HOME-EP-COUNTS', 'Home counts exclude archived tasks and open tiles show no zero counts', 'Archived Projects\' tasks are excluded from the Home pulse open status counts and every Home task zone/filter; open Project tiles show no zero counts', async (c) => {
+  caseTest('TBUI-HOME-EP-COUNTS', 'Home counts exclude archived tasks', 'Archived Projects\' tasks are excluded from the Home pulse open status counts and every Home task zone/filter', async (c) => {
     const zeta = tbuiProject('p_zeta', 'Zeta empty', { icon: 'flag' })
     const archRoot = tbuiProject('p_arch_root', 'Archived root', { icon: 'book', archived: true })
     const archChild = tbuiProject('p_arch_child', 'Archived child', { parent: archRoot, icon: 'rocket', archived: true })
@@ -286,16 +136,6 @@ export function registerTbuiSessionHome() {
         if (clear) await tab.press(clear, 'clear filter')
       }
     }
-    const openTiles = tilesOf(tab)
-    assert.ok(openTiles.length > 0, 'open Project tiles present')
-    for (const tile of openTiles) {
-      const text = visibleText(tab, tile)
-      assert.ok(!/(^|\D)0(\D|$)/.test(text), 'open tile shows no zero count: ' + show(text))
-      const zeroTexts = findAll([tile], (n) => norm(textOf(n)) === '0' && !findAll([n], (m) => m !== n && norm(textOf(m)) === '0').length)
-      assert.deepEqual(zeroTexts.map((n) => n.tag), [], 'no zero-count element inside an open tile')
-    }
-    const zetaTile = tileOf(tab, zeta.id)
-    assert.ok(zetaTile, 'empty Project tile still open')
   })
 }
 

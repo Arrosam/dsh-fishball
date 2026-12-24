@@ -71,7 +71,7 @@ async function bootBoard({ sessionId, frame }, board) {
     fishballPageStream: { subscribe(_topic, sink) { sinks.add(sink); sink.health?.('live'); return () => sinks.delete(sink) } },
   }
   const ctx = {
-    get: (name) => services[name], logger: { warn() {} }, effect: (fn) => { fn() }, plugin: (plugin) => plugin.apply(ctx),
+    get: (name) => services[name], provide: (name, value) => { services[name] = value }, logger: { warn() {} }, effect: (fn) => { fn() }, plugin: (plugin) => plugin.apply(ctx),
     locale: { register: (ns, table) => { tables.set(ns, table); return () => {} }, bind: (ns) => (key, params) => translate(ns, key, params), getLocale: () => ({ active: 'en' }), subscribe: nothing },
     slots: { inject: (_name, fn) => fn(), register: (options, Component) => { slots.set(options.name, Component); return () => {} } },
     sidebarRight: { mounted: hostStore(sessionId), isExpanded: () => true, openTab() {}, tabsIn: () => [] }, sidebarRightTabs: { register: nothing },

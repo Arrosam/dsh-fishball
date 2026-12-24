@@ -13,7 +13,7 @@ import { board, boardTab, mountHeader, project, task } from './page.mjs'
 import { norm, show } from './board-readers.mjs'
 
 const review = (n) => ({ id: 'r_fbtest_r3_feed' + n, whatToReview: 'fbtest r3 what ' + n, howToVerify: 'fbtest r3 how ' + n, createdAt: 1 })
-/** One awaiting_review task in its own root folder: Home draws its row, its Approve and its tile. */
+/** One awaiting_review task in its own root folder: Home draws its row (with its Project's name) and its Approve. */
 function boardOf(n, name) {
   const folder = project('p_fbtest_r3_' + name, 'fbtest R3 ' + name + ' folder')
   const only = task(n, { title: 'fbtest R3 ' + name + ' task', status: 'awaiting_review', review: review(n), project: folder })

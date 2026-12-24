@@ -11,18 +11,17 @@ import { after } from 'node:test'
 import { stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { parseColour } from 'fishball-test-helpers/wcag'
-import { BOUND, FIXTURE, HOOK, THEME, V3 } from './view/constants.mjs'
+import { BOUND, FIXTURE, HOOK, THEME } from './view/constants.mjs'
 import { boardTab, inChromium, session, task, themed } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { show } from './view/tbui-readers.mjs'
-import { tilesOf, tr } from './view/board-readers.mjs'
+import { tr } from './view/board-readers.mjs'
 import { splitTop } from './view/css-cascade.mjs'
 import { MAIN_THEME, OVERLAY, esc, near, publishTheme, sheetRules, srgbMix, subjectOf } from './view/theme-readers.mjs'
 
 // ------------------------------------------------------------------------------- contract data (test data only)
 const MT = Object.freeze({
-  cls: Object.freeze({ tile: 'fb-tb-tile' }),
   hook: Object.freeze({ avatar: 'data-fishball-project-avatar', mark: 'data-fbtest-mark' }),
   /** Published theme partitions: preset keys (and a drawn-palette seed), a custom hex, and the channel boundaries. */
   published: Object.freeze([
@@ -82,7 +81,6 @@ async function home(c, { frame = frameOf(), ...options } = {}) {
 }
 const rootsOf = (tab) => tab.byAttr(HOOK.root)
 const classesOf = (n) => String(n?.props?.className ?? '').split(/\s+/).filter(Boolean)
-const tileSelector = (id) => 'button.' + MT.cls.tile + '[' + V3.hook.project + '="' + id + '"]'
 /** Selectors of a rule's list whose subject is a hovered element of class `cls`. */
 const hoveredOf = (rule, cls) => splitTop(rule.selector, /,/).filter((sel) => /:hover\b/.test(subjectOf(sel)) && new RegExp('\\.' + esc(cls) + '(?![\\w-])').test(subjectOf(sel)))
 
@@ -140,7 +138,7 @@ export function registerMainTheme() {
     assert.deepEqual(declaring.filter((r) => !BINDING.test(r.decls[MAIN_THEME.boardVar]) || !onRoot.includes(r)).map((r) => [r.selector, r.decls[MAIN_THEME.boardVar]]), [], 'no other rule declares ' + MAIN_THEME.boardVar)
   })
 
-  caseTest('MT-CSS-02', 'hover rules overlay 30% of the theme', 'Every use of var(--fb-tb-theme) in the board\'s sheets is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <own background>) inside a :hover rule declaring only background paint (no content, border, outline or box-shadow, no ::before/::after subject); the Project tile\'s :hover rule mixes it into its background', async (c) => {
+  caseTest('MT-CSS-02', 'hover rules overlay 30% of the theme', 'Every use of var(--fb-tb-theme) in the board\'s sheets is color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <own background>) inside a :hover rule declaring only background paint (no content, border, outline or box-shadow, no ::before/::after subject); the Project page avatar\'s :hover rule mixes it into its background', async (c) => {
     const tab = await home(c)
     const rules = sheetRules(tab)
     const errors = []
@@ -159,9 +157,9 @@ export function registerMainTheme() {
       }
       for (const k of Object.keys(r.decls)) if (MT.forbidden.test(k)) errors.push(r.selector + ': hover emphasis declares ' + k)
     }
-    const tile = rules.filter((r) => hoveredOf(r, MT.cls.tile).length > 0)
+    const avatar = rules.filter((r) => hoveredOf(r, MAIN_THEME.avatar.cls).length > 0)
     const mixesIn = (r) => ['background', 'background-color'].some((k) => new RegExp(OVERLAY, 'i').test(r.decls[k] ?? ''))
-    if (!tile.some(mixesIn)) errors.push('the tile :hover rule does not mix the theme into its background: ' + show(tile))
+    if (!avatar.some(mixesIn)) errors.push('the avatar :hover rule does not mix the theme into its background: ' + show(avatar))
     assert.deepEqual(errors, [], 'theme hover rule violations')
   })
 
@@ -195,35 +193,6 @@ export function registerMainTheme() {
 
   // ================================================================ rendered in Chromium
   for (const theme of [THEME.light, THEME.dark]) {
-    tr('MT-TILE-ST-01', theme.id, '(' + theme.id + ') EP x ST on one mounted Home, Default Project drawn ' + MT.defaultDrawing.key + ', :hover forced on Alpha\'s tile while <html> --fishball-theme goes unpublished -> ' + MT.published.map(([, hex]) => hex).join(' -> ') + ' -> unpublished: the tile inherits --fb-tb-theme = the published hex (empty when unpublished, never the Default drawing ' + MT.defaultDrawing.seed + '); its hovered background-color is color-mix(in srgb, <published or #EC0A6E> 30%, <its resting background-color>), following each change live; the resting background is the same under every theme; no background-image', async (c) => {
-      const tab = await home(c)
-      const arg = { selector: tileSelector(alpha.id), vars: [MAIN_THEME.boardVar] }
-      assert.ok(tilesOf(tab).some((n) => String(n.props?.[V3.hook.project]) === alpha.id), 'Alpha\'s tile is drawn')
-      const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
-        const rests = []
-        for (const [, hex] of SEQUENCE) { await publishTheme(page, hex); rests.push(await page.evaluate(READ, arg)) }
-        await publishTheme(page, null)
-        await page.forcePseudo(arg.selector, [MT.hoverState])
-        const hovers = []
-        for (const [, hex] of SEQUENCE) { await publishTheme(page, hex); hovers.push(await page.evaluate(READ, arg)) }
-        return { rests, hovers }
-      })
-      const errors = []
-      const rest = reads.rests[0]
-      assert.ok(rest, 'Alpha\'s tile in the document')
-      SEQUENCE.forEach(([label, hex], i) => {
-        const r = reads.rests[i]; const h = reads.hovers[i]
-        if (r.background !== rest.background) errors.push(label + ': the resting tile changed with the theme: ' + r.background + ' vs ' + rest.background)
-        const inherited = h.vars[MAIN_THEME.boardVar].toLowerCase()
-        if (inherited !== (hex ?? '')) errors.push(label + ': --fb-tb-theme is ' + show(inherited) + ', want ' + show(hex ?? ''))
-        const want = overlayOf(hex, rest.background)
-        if (!near(parseColour(h.background), want)) errors.push(label + ': hovered ' + h.background + ' is not ' + (hex ?? MAIN_THEME.fallback) + ' at 30% over ' + rest.background + ' ' + show(want))
-        if (hex === null && near(parseColour(h.background), overlayOf(MT.defaultDrawing.seed, rest.background))) errors.push(label + ': the Default drawing colour themes the hover')
-        for (const [state, x] of [['rest', r], ['hover', h]]) if (x.image !== 'none') errors.push(label + ': background-image at ' + state + ': ' + x.image)
-      })
-      assert.deepEqual(errors, [], 'tile hover over the published theme')
-    })
-
     // The marks: fishball-page's published tile (the owner, 2026-12-23).
     for (const [place, selector, side] of [['header', MT.mark.heading, MT.mark.px.heading], ['way back', MT.mark.crumb, MT.mark.px.crumb]]) {
       tr('MM-MAIN-ST-01', theme.id + ', ' + place, '(' + theme.id + ') ST on main\'s mark (' + place + '): no page → the fish; the page waits for the look → an empty seat; the look known, saved anew, the default look → exactly the tile published for this theme; the page gone → the fish. Its box never changes and the board asks nothing', async (c) => {
@@ -270,13 +239,13 @@ export function registerMainTheme() {
     }
 
     // The page is there but has not published main's look yet: a delayed settings answer (2026-12-23).
-    tr('MT-WAIT-ST-01', theme.id, '(' + theme.id + ') ST on Home and a Project page, :hover forced: while <html> has data-fishball-page without data-fishball-main-icon the tile and both avatars mix 30% of DSH\'s neutral --dsw-alias-label-tertiary into their own background, never the default magenta; once the look is published they mix its colour', async (c) => {
+    tr('MT-WAIT-ST-01', theme.id, '(' + theme.id + ') ST on a Project page, :hover forced: while <html> has data-fishball-page without data-fishball-main-icon both avatars mix 30% of DSH\'s neutral --dsw-alias-label-tertiary into their own background, never the default magenta; once the look is published they mix its colour', async (c) => {
       const errors = []
       const hexOf = '#3974ed'
-      const targets = [['tile', undefined, tileSelector(alpha.id)], ...AVATARS.map(([seat, project]) => [seat, project, '.' + MAIN_THEME.avatar.cls])]
-      for (const [label, project, selector] of targets) {
+      const selector = '.' + MAIN_THEME.avatar.cls
+      for (const [label, project] of AVATARS) {
         const tab = await home(c)
-        if (project) await tab.openProject(project.id)
+        await tab.openProject(project.id)
         const reads = await inChromium(themed(tab, theme), { theme, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
           const read = () => page.evaluate(READ, { selector, vars: [MT.wait.neutral] })
           await page.evaluate(SET_ATTR, { name: MT.wait.root, value: '' })
@@ -297,7 +266,7 @@ export function registerMainTheme() {
     })
 
     for (const [seat, project] of AVATARS) {
-      tr('MT-AVATAR-ST-01', theme.id + ', ' + seat, '(' + theme.id + ') EP x ST on ' + project.name + '\'s Project page (' + seat + '; Default drawn ' + MT.defaultDrawing.key + '), :hover forced on the header avatar while <html> --fishball-theme goes unpublished -> ' + MT.published.map(([, hex]) => hex).join(' -> ') + ' -> unpublished: the avatar\'s hovered background-color is color-mix(in srgb, <published or #EC0A6E> 30%, <its own resting background-color>), following each change live, the same mix as the Home tile; no background-image at rest or on hover (lead\'s D3: no gradient overlay)', async (c) => {
+      tr('MT-AVATAR-ST-01', theme.id + ', ' + seat, '(' + theme.id + ') EP x ST on ' + project.name + '\'s Project page (' + seat + '; Default drawn ' + MT.defaultDrawing.key + '), :hover forced on the header avatar while <html> --fishball-theme goes unpublished -> ' + MT.published.map(([, hex]) => hex).join(' -> ') + ' -> unpublished: the avatar\'s hovered background-color is color-mix(in srgb, <published or #EC0A6E> 30%, <its own resting background-color>), following each change live; no background-image at rest or on hover (lead\'s D3: no gradient overlay)', async (c) => {
         const tab = await home(c)
         await tab.openProject(project.id)
         const avatar = tab.byAttr(MT.hook.avatar)[0]

@@ -2,12 +2,11 @@
 // failures/retry and focus. Written from the TBUI requirements and design contract, not client internals.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { findAll, textOf } from 'fishball-test-helpers/react-shim'
-import { FIXTURE, HOOK, V3 } from './view/constants.mjs'
-import { boardTab, task } from './view/page.mjs'
+import { textOf } from 'fishball-test-helpers/react-shim'
+import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { TBUI_DEFAULT, callShape, callsTo, installPageView, okJson, openTaskIn, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, activeElementIs, archiveDialog, archivedDisclosure, assertFailureShown, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, containsShape, dialogs, emptyHeaderPlaceholders, ensurePicker, failureRetry, findControls, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, isDisabled, norm, openOverflow, optionForIcon, overflowControl, parentMap, pressedOptions, projectEntryNode, projectStateChip, renameProject, show, stateChips, statusLines, titleActions, truthy, visibleIn, visibleText } from './view/tbui-readers.mjs'
+import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, accessibleName, activate, assertFailureShown, changeIconTextButtons, containsShape, emptyHeaderPlaceholders, ensurePicker, failureRetry, findControls, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, isDisabled, norm, optionForIcon, overflowControl, pressedOptions, projectStateChip, renameProject, show, stateChips, visibleText } from './view/tbui-readers.mjs'
 
 const alpha = tbuiProject('p_alpha', 'Alpha lab', { icon: 'rocket', running: true })
 const beta = tbuiProject('p_beta', 'Beta bench', { parent: alpha, icon: 'flag', running: false })
@@ -26,28 +25,9 @@ async function atPage(c, projectId, { frameValue = frame(), options = {} } = {})
   return { tab, pageView }
 }
 
-async function openArchivedPage(tab, project, count = 1) {
-  const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
-  if (home) await tab.press(home, 'Home')
-  const toggle = archivedDisclosure(tab, count)
-  assert.ok(toggle, 'the Archived disclosure')
-  if (!truthy(toggle.props?.['aria-expanded'])) await activate(tab, toggle, 'Archived disclosure')
-  const entry = projectEntryNode(tab, project)
-  assert.ok(entry, 'archived entry for ' + project.name)
-  if (typeof entry.props?.onClick === 'function') await tab.press(entry, project.name)
-  else {
-    const control = findControls(tab, [new RegExp(project.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')], { root: entry })[0] ?? controlsIn(entry)[0]
-    assert.ok(control, 'a control to open ' + project.name)
-    await activate(tab, control, project.name)
-  }
-}
-const controlsIn = (root) => findAll([root], (n) => n.tag === 'button' || n.props?.role === 'button' || n.props?.role === 'menuitem')
-
 export function registerTbuiProjectPage() {
   caseTest('TBUI-PAGE-DT-01', 'state chip decision table and strip', 'A non-Default Project strip shows its icon avatar trigger, live Project name, a text state chip and Open Project session; the header renders no separate Change icon text button and no empty actions placeholder; the avatar has an accessible name and toggles the icon picker open and closed; the chip derives: archived wins over everything, starting -> Starting, start-failed -> Start failed, active+running -> Running, active+not-running -> Idle, active with running missing may show Active; state changes follow live frames', async (c) => {
-    // An open task in Alpha: main's board reaches Alpha's page through its row; Alpha's own Project-session board no
-    // longer offers Open Project session for Alpha itself (taskboard-child-persistence B1).
-    const { tab } = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, [openTaskIn(1, alpha)]) })
+    const { tab } = await atPage(c, alpha.id)
     const strip = () => headerScope(tab, alpha.name)
     const chip = () => projectStateChip(tab, alpha.name).map((n) => norm(textOf(n)))
     assert.ok(strip(), 'the Project header strip')
@@ -138,7 +118,7 @@ export function registerTbuiProjectPage() {
     assert.equal(findControls(tab, PATTERN.openSession).length, 0, 'still no Open session after rename')
   })
 
-  caseTest('TBUI-PAGE-ICON-EP-01', 'picker accessibility and live icon change', 'The picker has six native button options with distinct non-empty accessible names and aria-pressed true only for the current icon, each drawing a distinct SVG; choosing flag immediately POSTs project-icon {projectId, icon} once with the canonical id, the frame updates picker avatar and Home tile live, syncProjects receives board.projects, and the Project folder rows show their own Project icon', async (c) => {
+  caseTest('TBUI-PAGE-ICON-EP-01', 'picker accessibility and live icon change', 'The picker has six native button options with distinct non-empty accessible names and aria-pressed true only for the current icon, each drawing a distinct SVG; choosing flag immediately POSTs project-icon {projectId, icon} once with the canonical id, the frame updates the header avatar live, and syncProjects receives board.projects', async (c) => {
     const { tab, pageView } = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, [], 1) })
     const headerTrigger = headerIconTrigger(tab)
     assert.ok(headerTrigger && accessibleName(tab, headerTrigger).length > 0, 'header icon avatar trigger has an accessible name')
@@ -154,11 +134,6 @@ export function registerTbuiProjectPage() {
     assert.equal(Object.keys(shapes).length, TBUI.icons.length, 'six rendered SVGs')
     assert.equal(new Set(Object.values(shapes)).size, TBUI.icons.length, 'six distinct SVG shapes: ' + show(shapes))
     assert.deepEqual(pressedOptions(tab).map((n) => n === optionForIcon(tab, 'rocket')), [true], 'only the current icon rocket is pressed')
-    const folder = tab.folder(beta.id)
-    const folder2 = tab.folder(gamma.id)
-    assert.ok(folder && folder2, 'child folder rows')
-    assert.ok(containsShape(tab, folder, shapes.flag), 'Beta folder row shows flag')
-    assert.ok(containsShape(tab, folder2, shapes.book), 'Gamma folder row shows book')
     assert.ok(containsShape(tab, headerScope(tab, alpha.name), shapes.rocket), 'header avatar shows rocket')
     assert.equal(isDisabled(optionForIcon(tab, 'flag')), false, 'flag option enabled')
     tab.answer(TBUI.route.icon, () => okJson({ project: { ...alpha, icon: 'flag' } }))
@@ -171,11 +146,6 @@ export function registerTbuiProjectPage() {
     assert.deepEqual(pressedOptions(tab).map((n) => n === optionForIcon(tab, 'flag')), [true], 'flag is pressed after the frame')
     assert.ok(containsShape(tab, headerScope(tab, alpha.name), shapes.flag), 'header avatar updates to flag from the frame')
     assert.deepEqual(pageView.syncCalls.at(-1), changed.projects, 'syncProjects gets the new board.projects')
-    // taskboard-project-entry: Alpha's page is on its own Project session's board (rooted there, no Home); main shows the tile.
-    await tab.goHome()
-    const tile = projectEntryNode(tab, alpha)
-    assert.ok(tile, 'Alpha Home tile')
-    assert.ok(containsShape(tab, tile, shapes.flag), 'Home tile shows the live flag icon')
   })
 
   caseTest('TBUI-PAGE-ICON-ST-01', 'icon change in every lifecycle state and refusal', 'Every non-Default lifecycle state (active, starting, start-failed, archived, legacy) and Default keeps the six-option picker enabled and POSTs the selected icon; only a server project-deleting refusal fails, showing its lowercase canonical code and a Retry action that re-sends the same request and recovers on the next frame', async (c) => {
@@ -191,12 +161,8 @@ export function registerTbuiProjectPage() {
       const projects = [DEFAULT, project]
       const tab = await boardTab(c, { open: null })
       const pageView = installPageView(tab)
-      // A legacy root's page opens on main only from a task row's Project path (taskboard-project-entry).
-      await tab.deliver(frame(projects, project.id !== TBUI.defaultId && project.projectSessionId === null ? [openTaskIn(1, project)] : []))
-      const archived = Boolean(project.archived)
-      if (project.id === TBUI.defaultId) await tab.openProject(project.id)
-      else if (archived) await openArchivedPage(tab, project, 1)
-      else await tab.openProject(project.id)
+      await tab.deliver(frame(projects))
+      await tab.openProject(project.id)
       const headerTrigger = headerIconTrigger(tab)
       assert.ok(headerTrigger && accessibleName(tab, headerTrigger).length > 0, project.id + ': header icon avatar trigger has an accessible name')
       assert.equal(changeIconTextButtons(tab, headerScope(tab, project.name) ?? tab.tree()).length, 0, project.id + ': no separate Change icon text button in the Project header')
@@ -233,7 +199,7 @@ export function registerTbuiProjectPage() {
     assert.deepEqual(pressedOptions(tab).map((n) => n === optionForIcon(tab, 'flask')), [true], 'recovered on the next frame')
   })
 
-  caseTest('TBUI-PAGE-RENAME-ST-01', 'rename live and failure', 'Editing a Project name POSTs project/rename {projectId, name} with the canonical id, updates the page and Home tile live from the frame and calls fishballPageView.syncProjects(board.projects); a project-name-taken refusal shows its lowercase code and Retry re-sends the same body with no partial update', async (c) => {
+  caseTest('TBUI-PAGE-RENAME-ST-01', 'rename live and failure', 'Editing a Project name POSTs project/rename {projectId, name} with the canonical id, updates the page live from the frame and calls fishballPageView.syncProjects(board.projects); a project-name-taken refusal shows its lowercase code and Retry re-sends the same body with no partial update', async (c) => {
     const { tab, pageView } = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, [], 1) })
     const newName = 'fbtest alpha renamed'
     tab.answer(TBUI.route.rename, () => okJson({ project: { ...alpha, name: newName } }))
@@ -245,10 +211,6 @@ export function registerTbuiProjectPage() {
     assert.ok(visibleText(tab).includes(newName), 'page shows the live name')
     assert.ok(!visibleText(tab).includes(alpha.name), 'old name gone from the page')
     assert.deepEqual(pageView.syncCalls.at(-1), renamed.projects, 'syncProjects gets renamed board.projects for the conversation header')
-    await tab.goHome()
-    const tile = projectEntryNode(tab, { ...alpha, name: newName })
-    assert.ok(tile && visibleText(tab, tile).includes(newName), 'Home tile shows the live renamed Project')
-    assert.ok(!visibleText(tab, tile).includes(alpha.name), 'Home tile no longer shows the old name')
     // Failure and Retry on a fresh page.
     const second = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, [], 1) })
     const rejected = 'fbtest taken name'

@@ -180,14 +180,14 @@ export function registerDirectoryCases() {
     await pressBack(inC)
     assert.equal(current(inC), C.name, 'the task flow → Child two')
   })
-  caseTest('TBD-ST-05', 'Back and scroll', '(updated, taskboard-project-entry: a root\'s Home tile enters its Project session, so the root is entered through a task row\'s Project path) forward moves (a row\'s Project path, a folder row) open at the top; Back goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no Back or directory); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
+  caseTest('TBD-ST-05', 'Back and scroll', 'forward moves (a Project opened from the sidebar) open at the top; Back goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no Back or directory); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
     const tab = await at(c, null)
     scrollport(tab).scrollTop = 250
     await tab.openProject(R.id)
-    await offsetIs(tab, 0, 'a row\'s Project path opens at the top')
+    await offsetIs(tab, 0, 'Root one opens at the top')
     scrollport(tab).scrollTop = 300
-    await tab.press(tab.folder(C.id), 'folder Child two')
-    await offsetIs(tab, 0, 'a folder row opens at the top')
+    await tab.openProject(C.id)
+    await offsetIs(tab, 0, 'Child two opens at the top')
     blurAll(tab)
     await pressBack(tab)
     assert.ok(current(tab) === R.name && headingFocused(tab), 'Back → Root one, its h2 focused: ' + current(tab))
@@ -197,7 +197,7 @@ export function registerDirectoryCases() {
     await offsetIs(tab, 250, 'Back restores Home')
     await tab.openProject(R.id)
     await offsetIs(tab, 0, 'a forward move opens at the top, not at the old offset')
-    await tab.press(tab.folder(C.id), 'folder Child two')
+    await tab.openProject(C.id)
     await tab.press(homeCrumb(tab), 'Home crumb')
     await offsetIs(tab, 250, 'a crumb jump restores Home')
     scrollport(tab).scrollTop = 180

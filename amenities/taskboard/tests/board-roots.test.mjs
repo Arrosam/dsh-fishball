@@ -1,20 +1,17 @@
-// Every conversation's task board is rooted at its own Project and drawn as a tree (owner decisions 2026-12-20/22),
-// black box over the rendered Task board tab. Main: Default Project is the root node and every top-level Project is
-// drawn beneath it, for display only. A Project session: the board of that Project with its sub-Projects beneath, no way
-// above it, everything counted over its subtree, the owner's actions through the existing routes. EP / DT / BVA / ST.
+// Every conversation's task board is rooted at its own Project (owner decision 2026-12-20) and lists no Projects: the
+// sidebar's list is the only one (owner, 2026-12-24). Black box over the rendered Task board tab. Main: Home. A Project
+// session: the board of that Project, no way above it, everything counted over its subtree, the owner's actions through
+// the existing routes. Any other session: a note. EP / DT / ST.
 import assert from 'node:assert/strict'
-import { after } from 'node:test'
-import { stopBrowser } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { findAll } from 'fishball-test-helpers/react-shim'
-import { BOUND, HOME, HOOK, Q, THEME, V3 } from './view/constants.mjs'
-import { boardTab, inChromium, task } from './view/page.mjs'
+import { findAll, textOf } from 'fishball-test-helpers/react-shim'
+import { FIXTURE, HOME, HOOK, Q, V3 } from './view/constants.mjs'
+import { boardTab, mountHeader, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { show, visibleText } from './view/tbui-readers.mjs'
-import { actionIn, evidence, hasClass, rowOf, summary, tally, tileIds, zoneOf } from './view/board-readers.mjs'
+import { norm, visibleText } from './view/tbui-readers.mjs'
+import { actionIn, onHome, openCounts, pulseCounts, rowOf, summary, tally } from './view/board-readers.mjs'
 
-const BRANCH = 'ul.fb-tb-branch'
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true })
 const alpha = tbuiProject('p_roots_alpha', 'Alpha lab')
 const kid = tbuiProject('p_roots_kid', 'Kid bench', { parent: alpha })
@@ -29,92 +26,79 @@ const TASKS = [
   task(4, { project: grand, status: 'blocked' }), task(5, { project: beta, status: 'in_progress' }), task(6, { project: kid, status: 'done' }),
 ]
 
-async function board(c, { sessionId, projects = ALL, tasks = TASKS } = {}) {
+async function board(c, { sessionId, projects = ALL, tasks = TASKS, extra } = {}) {
   const tab = await boardTab(c, { open: null, ...(sessionId ? { sessionId } : {}) })
   installPageView(tab)
-  await tab.deliver(tbuiFrame(tasks, projects))
+  await tab.deliver(tbuiFrame(tasks, projects, extra))
   return tab
 }
-/** The Projects zone's tree: {id: [ids in the list beside that tile in its item]}, the first level under ''. */
-function treeOf(tab) {
-  const tiles = (list) => [...list.children].map((item) => {
-    const [tile, branch] = item.children
-    return [String(tile.props[V3.hook.project]), branch ? tiles(branch) : []]
-  })
-  const [list] = findAll([zoneOf(tab, HOME.zone.projects)], (n) => n.tag === 'ul')
-  return tiles(list)
-}
+const BACK = /\bback\b/i
+const MEMOS = [{ id: 'm_roots', text: 'fbtest roots memo', createdAt: 1, updatedAt: 1 }]
+const heading = (tab) => norm(textOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0] ?? { children: [] }))
+/** The board names a Project only on a task's Project path. */
+const namesNone = (tab, projects, label) => { for (const p of projects) assert.ok(!visibleText(tab).includes(p.name), label + ': ' + p.name + ' is not listed') }
 
-after(stopBrowser)
-
-caseTest('ROOTS-DT-01', 'main: Default is the root node', 'On main the Projects tree has one root node, Default Project, and every other top-level Project (stored parent null or Default) beneath it, each once; a deeper sub-Project is no node of its own', async (c) => {
-  const tab = await board(c)
-  const tree = treeOf(tab)
-  assert.equal(tree.length, 1, 'one root: ' + show(tree))
-  assert.equal(tree[0][0], DEFAULT.id)
-  assert.deepEqual(tree[0][1].map(([id]) => id).sort(), [alpha.id, beta.id, under.id].sort())
-  assert.ok(tree[0][1].every(([, below]) => below.length === 0), 'one level beneath the root')
-  assert.equal(new Set(tileIds(tab)).size, tileIds(tab).length, 'no Project twice')
+caseTest('ROOTS-EP-03', 'Home lists no Projects', 'Home with a Project tree, one of it completed and one archived, and no open task: no Project is named and no control but the numerals, corner tools and next steps is there; the numerals and the memos are; with open tasks the numerals count them all and the zones are Running, Blocked and Memos', async (c) => {
+  const shelf = tbuiProject('p_roots_shelf', 'Shelf dock', { archived: true })
+  const idle = await board(c, { projects: [...ALL, shelf], tasks: [TASKS[5]], extra: { memos: MEMOS } })
+  assert.ok(onHome(idle), 'Home')
+  namesNone(idle, [alpha, kid, grand, sister, beta, under, shelf], 'no open task')
+  assert.ok(visibleText(idle).includes(MEMOS[0].text), 'the memo')
+  const busy = await board(c, { extra: { memos: MEMOS } })
+  assert.deepEqual(pulseCounts(busy), openCounts(TASKS), 'the numerals')
+  assert.ok(!busy.byAttr(HOME.hook.zone).some((n) => n.props[HOME.hook.zone] === 'projects'), 'no Projects zone')
+  namesNone(busy, [sister, under], 'with open tasks')
 })
 
-caseTest('ROOTS-BVA-01', 'no other Project / all completed', 'Default alone → the root node with nothing beneath it; every other top-level Project completed → still the root node, Show completed draws them beneath it; a completed Default is still drawn', async (c) => {
-  const alone = await board(c, { projects: [DEFAULT], tasks: [] })
-  assert.deepEqual(treeOf(alone), [[DEFAULT.id, []]])
-  const done = await board(c, { projects: [DEFAULT, beta], tasks: [task(1, { project: beta, status: 'done' }), task(2, { project: DEFAULT, status: 'done' })] })
-  assert.deepEqual(treeOf(done), [[DEFAULT.id, []]])
-  await done.press(done.action(V3.action.toggleCompleted)[0], 'Show completed')
-  assert.deepEqual(treeOf(done), [[DEFAULT.id, [[beta.id, []]]]])
-})
-
-caseTest('ROOTS-EP-01', 'display only', 'Drawing Default as the root sends no write, and Default\'s tile counts only what its stored subtree holds: not the tasks of a Project whose stored parent is null', async (c) => {
-  const tab = await board(c)
-  const [root] = tab.byAttr(V3.hook.project, DEFAULT.id)
-  const counts = findAll([root], (n) => n.props?.[HOME.hook.count] === 'in_progress')
-  assert.equal(visibleText(tab, counts[0]), '1', 'Default\'s own task only')
-  assert.deepEqual(tab.fetches().filter((call) => call.method === 'POST'), [], 'no write')
-})
-
-caseTest('ROOTS-UI-01', 'the branch is drawn beneath', 'In Chromium, on main every top-level tile lies below Default\'s tile and starts to its right, within the pane; on Alpha\'s session each sub-Project row lies below the summary, indented the same way', async (c) => {
-  const main = await board(c)
-  const project = await board(c, { sessionId: alpha.projectSessionId })
-  const boxes = (tab, name, above, below) => inChromium(tab, { theme: THEME.light, width: BOUND.tabPx, reducedMotion: true }, async (page) => {
-    const file = evidence('board-roots-' + name + '.png')
-    if (file) await page.screenshot(file)
-    return { pane: await page.box('[' + HOOK.root + ']'), above: await page.box(above), below: await Promise.all(below.map((p) => page.box(BRANCH + ' button[' + V3.hook.project + '="' + p.id + '"]'))) }
-  })
-  for (const [name, seen] of [
-    ['main', await boxes(main, 'main', 'button[' + V3.hook.project + '="' + DEFAULT.id + '"]', [alpha, beta, under])],
-    ['project', await boxes(project, 'project', '[' + HOOK.summary + ']', [kid, sister])],
-  ]) {
-    for (const box of seen.below) {
-      assert.ok(box, name + ': drawn in the branch')
-      assert.ok(box.top >= seen.above.bottom, name + ': below its parent: ' + show([box, seen.above]))
-      assert.ok(box.left > seen.above.left, name + ': indented')
-      assert.ok(box.right <= seen.pane.right, name + ': within the pane')
-    }
-  }
-})
-
-/** Session → root, direct sub-Projects, the subtree's tasks, and names that must not appear. */
+/** Session → root, the subtree's tasks. */
 const PROJECT_TABS = [
-  ['a top-level Project', alpha, [kid, sister], [2, 3, 4, 6], [DEFAULT, beta, under]],
-  ['a child Project', kid, [grand], [3, 4, 6], [DEFAULT, alpha, sister, beta, under]],
-  ['a leaf Project', grand, [], [4], [DEFAULT, alpha, kid, sister, beta, under]],
+  ['a top-level Project', alpha, [2, 3, 4, 6]],
+  ['a child Project', kid, [3, 4, 6]],
+  ['a leaf Project', grand, [4]],
 ]
-for (const [label, root, children, numbers, hidden] of PROJECT_TABS) {
-  caseTest('ROOTS-DT-02', label, 'The tab on ' + root.name + '\'s Project session shows ' + root.name + ' with its direct sub-Projects beneath; its summary counts its subtree alone; no ancestor, sibling, Default or Home is named or linked, and there is no Back or breadcrumb', async (c) => {
+for (const [label, root, numbers] of PROJECT_TABS) {
+  caseTest('ROOTS-DT-02', label, 'The tab on ' + root.name + '\'s Project session shows ' + root.name + ' and its direct tasks; its summary counts its subtree alone; no other Project, its sub-Projects included, is named; there is no Back and no breadcrumb', async (c) => {
     const tab = await board(c, { sessionId: root.projectSessionId })
-    const branch = findAll(tab.tree(), (n) => n.tag === 'ul' && hasClass(n, BRANCH.split('.')[1]))
-    const folders = [...findAll(branch, (n) => n.props?.[V3.hook.project] !== undefined && n.tag === 'button')].map((n) => n.props[V3.hook.project])
-    assert.deepEqual(folders.toSorted(), children.map((p) => p.id).toSorted())
-    const text = visibleText(tab)
-    assert.ok(text.includes(root.name))
-    // The direct parent alone is named, on the way back to its session (docs/design/taskboard-child-persistence).
-    for (const p of hidden) assert.equal(text.includes(p.name), p.id === root.parent?.id, p.name)
+    assert.equal(heading(tab), root.name)
+    namesNone(tab, ALL.filter((p) => p !== root), root.name + '\'s board')
+    assert.deepEqual(tab.byAttr(Q.hook.task).map((n) => n.props[Q.hook.task]), TASKS.filter((t) => t.project_id === root.id && t.status !== 'done').map((t) => t.id), 'its open direct tasks')
     assert.ok(visibleText(tab, summary(tab)).includes(tally(TASKS.filter((_, at) => numbers.includes(at + 1)))), visibleText(tab, summary(tab)))
-    assert.deepEqual([tab.action('back').length, tab.byAttr(V3.hook.breadcrumb).length, zoneOf(tab, HOME.zone.projects)], [0, 0, undefined])
+    assert.ok(!tab.buttons().some((n) => BACK.test([n.props[HOOK.ariaLabel], n.props[HOOK.action], textOf(n)].join(' '))), 'no Back')
+    assert.equal(tab.byAttr(V3.hook.breadcrumb).length, 0, 'no breadcrumb')
   })
 }
+
+const FOREIGN = 'data-fishball-foreign'
+const starting = tbuiProject('p_roots_starting', 'Starting bay', { status: 'starting' })
+const failed = tbuiProject('p_roots_failed', 'Failed bay', { status: 'start-failed' })
+const CLAIMED = 'session-fbtest-roots-default-claim'
+const SESSIONS = [
+  ['main', FIXTURE.manager, DEFAULT.name], ['an active Project\'s session', alpha.projectSessionId, alpha.name],
+  ['a starting Project\'s session', starting.projectSessionId, starting.name], ['a start-failed Project\'s session', failed.projectSessionId, failed.name],
+  ['some other session', FIXTURE.otherSession, null], ['a session Default claims', CLAIMED, null],
+]
+for (const [label, sessionId, root] of SESSIONS) {
+  caseTest('ROOTS-DT-03', label, 'The Task board tab and the header checklist entry on ' + label + ': ' + (root ? 'the board headed ' + root + ' and one header button' : 'the foreign note, no controls and no header button'), async (c) => {
+    const tab = await board(c, { sessionId, projects: [{ ...DEFAULT, projectSessionId: CLAIMED }, alpha, starting, failed] })
+    const header = mountHeader(tab, sessionId)
+    await tab.settle()
+    if (root) assert.equal(heading(tab), root)
+    else assert.deepEqual([tab.byAttr(FOREIGN).length, tab.byAttr(HOOK.action).length], [1, 0], 'the note alone')
+    assert.equal(findAll(header.nodes(), (n) => n.tag === HOOK.button).length, root ? 1 : 0, 'header button')
+  })
+}
+
+caseTest('ROOTS-ST-01', 'one tab, session after session', 'main left at a Project\'s page → Alpha\'s session → main → another session: each board starts at its own root, the last is the foreign note', async (c) => {
+  const tab = await board(c)
+  await tab.openProject(under.id)
+  assert.equal(heading(tab), under.name)
+  await tab.remount(alpha.projectSessionId)
+  assert.equal(heading(tab), alpha.name)
+  await tab.remount(FIXTURE.manager)
+  assert.ok(onHome(tab), 'Home')
+  await tab.remount(FIXTURE.otherSession)
+  assert.equal(tab.byAttr(FOREIGN).length, 1)
+})
 
 caseTest('ROOTS-EP-02', 'owner actions inside a Project root', 'On Alpha\'s Project session the owner drops a direct task through the existing owner drop route with the task\'s id and version', async (c) => {
   const tab = await board(c, { sessionId: alpha.projectSessionId })

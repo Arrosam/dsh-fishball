@@ -1,21 +1,23 @@
-// An entry into a Project session (or Back to main) on DSH's own right sidebar (taskboard-child-persistence M1, M1b, M1c):
+// An entry into a Project session (or into main for an archived Project the sidebar asks for) on DSH's own right sidebar (taskboard-child-persistence M1, M1b, M1c):
 // exactly one board per session, displayed, where the owner had it; nothing opened or flashed when it is displayed already;
 // a column the owner collapsed while the board's data was on its way stays collapsed. DSH's controller, layout store and tab
 // information are the served client of the DSH under test (view/dsh-sidebar.mjs). EP / DT / ST, from the requirements alone.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE } from './view/constants.mjs'
-import { show } from './view/tbui-readers.mjs'
+import { TBUI } from './view/tbui-constants.mjs'
+import { callShape, callsTo, okJson } from './view/tbui-page.mjs'
+import { PATTERN, findControls, show } from './view/tbui-readers.mjs'
 import { dshSidebar, savedLayouts } from './view/dsh-sidebar.mjs'
-import { TCP, docs, api, notes, frameOf, scene, visit, assertHome, backToMain, browse, assertClean, rootOf, assertPlace } from './view/project-sessions.mjs'
+import { LIBRARY, TCP, docs, notes, shelf, frameOf, scene, visit, askMain, assertArchivedPage, openLibrary, assertClean, rootOf, assertPlace } from './view/project-sessions.mjs'
 
-/** The entry's session (docs, whose board is left at api), and where its board is reached from. */
+/** The entry's session (docs, whose board is left at its procedure library), and main. */
 const D = docs.projectSessionId
 const M = FIXTURE.manager
 
 /** A page on DSH's own right sidebar with `onScreen`'s session entered; its board is opened when the entry did not. */
 async function onDsh(c, onScreen, { storage, tabsIn, ...options } = {}) {
-  const s = await scene(c, { onScreen, kept: true, sidebar: dshSidebar({ storage, tabsIn }), ...options })
+  const s = await scene(c, { onScreen, kept: true, frame: frameOf(1, { procedures: [LIBRARY] }), sidebar: dshSidebar({ storage, tabsIn }), ...options })
   if (options.deliver !== false && s.sidebar.boards(onScreen).length === 0) { s.sidebar.owner.open(); await s.tab.settle() }
   return s
 }
@@ -49,8 +51,8 @@ const CLOSED = ['closed', (o, sid) => { o.close(sid) }, false]
 const CLOSED_IN_SPLIT = ['closed, the other half of the split left', (o, sid) => { o.split(sid); o.close(sid) }, false]
 /** The entries, each: session, browse away from the root, leave and enter again, root check. */
 const ENTRIES = [
-  ['docs\' session', D, (s) => browse(s, api), async (s) => { await visit(s, notes.projectSessionId); await visit(s, D) }, (s, label) => assertPlace(s, rootOf(docs), label)],
-  ['main by Back', M, (s) => s.tab.openProject(docs.id), backToMain, assertHome],
+  ['docs\' session', D, openLibrary, async (s) => { await visit(s, notes.projectSessionId); await visit(s, D) }, (s, label) => assertPlace(s, rootOf(docs), label)],
+  ['main asked for an archived Project', M, (s) => s.tab.openProject(docs.id), (s) => askMain(s, shelf), (s, label) => assertArchivedPage(s, shelf, label)],
 ]
 
 export function registerEntrySidebar() {
@@ -117,6 +119,21 @@ export function registerEntrySidebar() {
     }
   })
 
+  // ================================================================ the sidebar's archived list, main on screen already
+  for (const [label, leave] of [['displayed', () => {}], ['closed', (o) => { o.close(M) }]]) {
+    caseTest('TES-08', 'the board ' + label, 'EP (main on screen, its board ' + label + '): the sidebar asks for an archived Project: main holds exactly one board, displayed, at that Project\'s archived page; Unarchive posts project/unarchive for it', async (c) => {
+      const s = await onDsh(c, M)
+      await moved(s, leave)
+      await s.tab.openProject(shelf.id)
+      assertOneBoard(s, M, null, 'asked')
+      assertArchivedPage(s, shelf, 'asked')
+      s.tab.answer(TBUI.route.unarchive, () => okJson({ projectId: shelf.id, sessions: [] }))
+      await s.tab.press(findControls(s.tab, PATTERN.unarchive)[0], 'Unarchive project')
+      assert.deepEqual(callsTo(s.tab, TBUI.route.unarchive).map(callShape), [{ method: 'POST', path: TBUI.route.unarchive, body: { projectId: shelf.id } }], 'one unarchive')
+      assertClean(s.tab, label)
+    })
+  }
+
   // ================================================================ M1: the header checklist
   for (const [session, sid] of ENTRIES) {
     for (const [label, leave] of [...LEFT, CLOSED, CLOSED_IN_SPLIT]) {
@@ -139,7 +156,7 @@ export function registerEntrySidebar() {
     caseTest('TES-05', 'the board ' + label, 'M1 EP (sidebarRight without tabsIn, the board ' + label + '): the entry still leaves the session\'s board displayed at docs; no page error', async (c) => {
       const s = await onDsh(c, D, { tabsIn: false })
       assert.equal(s.sidebar.service.tabsIn, undefined, 'the host offers no tabsIn')
-      await browse(s, api)
+      await openLibrary(s)
       await moved(s, (o) => leave(o, D))
       await visit(s, notes.projectSessionId)
       await visit(s, D)

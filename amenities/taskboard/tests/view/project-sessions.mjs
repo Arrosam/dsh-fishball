@@ -7,8 +7,8 @@ import { DIR, FIXTURE, HOME, V3 } from './constants.mjs'
 import { boardTab, task } from './page.mjs'
 import { TBUI } from './tbui-constants.mjs'
 import { callsTo, installPageView, mountHeaderEntry, tbuiFrame, tbuiProject } from './tbui-page.mjs'
-import { accessibleName, formFields, inputValue, norm, show } from './tbui-readers.mjs'
-import { parentsOf, tilesOf, zoneOf } from './board-readers.mjs'
+import { PATTERN, accessibleName, findControls, formFields, inputValue, norm, show } from './tbui-readers.mjs'
+import { onHome, parentsOf } from './board-readers.mjs'
 import { cascadeOf } from './css-cascade.mjs'
 
 /** The requirement's contract (page kind, hooks, classes, copy); test data, not read from the client. */
@@ -16,25 +16,16 @@ export const TCP = Object.freeze({
   kind: 'fishball-taskboard',
   /** Every way a sidebar controller could be asked to show something; only openTab(kind) is allowed (A8). */
   openers: Object.freeze(['openTab', 'openResource', 'openContent', 'open', 'reveal']),
-  hook: Object.freeze({ action: 'data-fishball-action', backTarget: 'data-fishball-back-target', projectLine: 'data-fishball-project-line', foreign: 'data-fishball-foreign' }),
-  action: Object.freeze({ back: 'back-session', open: 'open-project-session', retryStart: 'retry-start' }),
-  cls: Object.freeze({ backLabel: 'fb-tb-back-label' }),
-  chevronLeft: /chevron.?left/i,
+  hook: Object.freeze({ action: 'data-fishball-action', projectLine: 'data-fishball-project-line', foreign: 'data-fishball-foreign', archivedBanner: 'data-fishball-archived-banner' }),
+  action: Object.freeze({ open: 'open-project-session', retryStart: 'retry-start' }),
   copy: Object.freeze({
     en: Object.freeze({
-      backTo: (name) => 'Back to ' + name, main: 'Main session',
       unavailable: 'Not done: this Project session is not available right now.',
-      starting: (name) => name + '’s Project session is starting. Open it again once it is ready.',
-      startFailed: (name) => name + '’s Project session has not started. Retry start, then open it.',
-      noSession: (name) => 'Not done: ' + name + ' has no Project session to open.',
       retry: 'Retry', retryStart: 'Retry start',
     }),
-    zh: Object.freeze({ backTo: (name) => '返回' + name, main: '主会话', unavailable: '未完成：该项目会话当前不可用。' }),
+    zh: Object.freeze({ unavailable: '未完成：该项目会话当前不可用。' }),
   }),
   sid: Object.freeze({ foreign: 'session-fbtest-tcp-foreign' }),
-  /** BVA: a parent name far longer than the strip (the visible label ellipsizes, the title keeps it whole). */
-  longName: 'Release engineering shelf with a very long Project name that cannot fit in the narrow task board strip at all',
-  missingParent: 'p_tcp_gone',
   /** What the owner typed over the procedure's name (R8). */
   draftName: 'fbtest tcp half-typed name',
   /** R3: the first entry, and two later ones. */
@@ -44,8 +35,8 @@ export const TCP = Object.freeze({
     hook: 'data-fishball-project-strip', archive: 'archive-project',
     narrow: Object.freeze([379, 380]), wide: Object.freeze([381, 480]), homeGapPx: 12,
   }),
-  /** L2's BVA on the parent's name: short, about as long as the slot, far longer, one unbroken word, CJK. */
-  parentNames: Object.freeze({
+  /** BVA on a Project's name: short, about as long as the strip's button, far longer, one unbroken word, CJK. */
+  names: Object.freeze({
     short: 'A', 'about the slot': 'Desktop release', 'very long': 'Release engineering shelf with a very long Project name that cannot fit in the narrow task board strip at all',
     'long unbroken': 'releaseengineeringshelfwithoutasinglebreakopportunityanywhereinitsname', CJK: '桌面版发布与文档站点以及接口示例的年度整理项目',
   }),
@@ -57,24 +48,15 @@ export const release = tbuiProject('p_tcp_release', 'release', { icon: 'rocket',
 export const docs = tbuiProject('p_tcp_docs', 'docs', { parent: release, icon: 'book' })
 export const api = tbuiProject('p_tcp_api', 'api', { parent: docs, icon: 'flag' })
 export const notes = tbuiProject('p_tcp_notes', 'notes', { parent: DEFAULT, icon: 'wrench' })
-export const orphan = tbuiProject('p_tcp_orphan', 'orphan', { icon: 'flask' })
 export const startBay = tbuiProject('p_tcp_start', 'Starting bay', { icon: 'book', status: 'starting' })
-export const startKid = tbuiProject('p_tcp_start_kid', 'Start kid', { parent: startBay })
 export const failBay = tbuiProject('p_tcp_fail', 'Failed bay', { icon: 'wrench', status: 'start-failed' })
-export const failKid = tbuiProject('p_tcp_fail_kid', 'Fail kid', { parent: failBay })
 export const shelf = tbuiProject('p_tcp_shelf', 'Shelf', { icon: 'flag', archived: true })
-export const shelfKid = tbuiProject('p_tcp_shelf_kid', 'Shelf kid', { parent: shelf })
-export const bare = tbuiProject('p_tcp_bare', 'Bare bay', { icon: 'flask', legacy: true })
-export const bareKid = tbuiProject('p_tcp_bare_kid', 'Bare kid', { parent: bare })
-export const longParent = tbuiProject('p_tcp_long', TCP.longName, { icon: 'book' })
-export const longKid = tbuiProject('p_tcp_long_kid', 'Long kid', { parent: longParent })
-export const ALL = [DEFAULT, release, docs, api, notes, orphan, startBay, startKid, failBay, failKid, shelf, shelfKid, bare, bareKid, longParent, longKid]
-/** One open task in each of release, docs and api, so main's board reaches their places through a task row. */
+export const ALL = [DEFAULT, release, docs, api, notes, startBay, failBay, shelf]
+/** One open task in each of release, docs and api, for Home's rows. */
 export const TASKS = () => [task(1, { project: release }), task(2, { project: docs }), task(3, { project: api })]
-/** The board frame; orphan's parent points at a Project the board does not hold. */
+/** The board frame. */
 export function frameOf(revision = 1, { more = [], procedures = [], projects = [] } = {}) {
-  const frame = tbuiFrame([...TASKS(), ...more], [...ALL, ...projects], { revision, procedures })
-  return { ...frame, projects: frame.projects.map((p) => (p.id === orphan.id ? { ...p, parent_project_id: TCP.missingParent } : p)) }
+  return tbuiFrame([...TASKS(), ...more], [...ALL, ...projects], { revision, procedures })
 }
 /** A closed task of docs, so its page has a Done section. */
 export const DONE = task(4, { project: docs, status: V3.closed[0] })
@@ -163,7 +145,6 @@ export async function enterBy(s, control, to, label) {
   assert.deepEqual(s.pageView.openCalls.slice(opened).map((call) => call.projectId), [to.id], label + ' opens ' + to.name + '\'s session, once')
   await visit(s, to.projectSessionId)
 }
-export const tileOf = (s, p) => tilesOf(s.tab).find((n) => String(n.props?.[V3.hook.project]) === p.id)
 export const libraryRow = (s) => s.tab.byAttr(DIR.procedure, LIBRARY.id)[0]
 /** The board's Procedures button, then its library. */
 export async function openLibrary(s) {
@@ -184,33 +165,27 @@ export function assertHome(s, label) {
   assert.ok(onHome(s.tab), label + ': main shows Home, but the board shows ' + show(placeOf(s.tab)))
   assert.equal(s.tab.byAttr(V3.hook.breadcrumb).length, 0, label + ': no directory on Home')
 }
-/** Notes' session (parent Default) → its Back, which returns to main → main on screen. */
-export async function backToMain(s) {
+/** From notes' session the owner picks `p` in the sidebar's archived list: main's board is asked for it, then main comes on screen. */
+export async function askMain(s, p) {
   await visit(s, notes.projectSessionId)
-  const returned = s.pageView.backCalls
-  await pressBack(s, 'Back to main')
-  assert.equal(s.pageView.backCalls, returned + 1, 'one return to main')
+  await s.tab.openProject(p.id)
   await visit(s, FIXTURE.manager)
 }
-/** Press the board rows of `chain` in turn: each browses the board in place. */
-export async function browse(s, ...chain) {
-  for (const p of chain) {
-    await s.tab.press(s.tab.folder(p.id), p.name + ' row')
-    assertPlace(s, browsedAt(p), 'after the ' + p.name + ' row')
-  }
+/** Main's board shows archived `p`'s page: its banner with the Unarchive form. */
+export function assertArchivedPage(s, p, label) {
+  assertPlace(s, { board: p.name, open: [] }, label)
+  assert.equal(s.tab.byAttr(TCP.hook.archivedBanner).length, 1, label + ': the archived banner')
+  assert.equal(findControls(s.tab, PATTERN.unarchive).length, 1, label + ': Unarchive project')
 }
 
 // ------------------------------------------------------------------------------- readers
 export const classesOf = (n) => String(n?.props?.className ?? '').split(/\s+/).filter(Boolean)
 export const heading = (tab) => norm(textOf(findAll(tab.tree(), (n) => n.tag === 'h2')[0] ?? { children: [] }))
-export const backs = (tab) => tab.action(TCP.action.back)
 export const opensOf = (tab) => tab.action(TCP.action.open)
 export const projectLines = (tab) => tab.byAttr(TCP.hook.projectLine)
 export const lineText = (tab) => norm(projectLines(tab).map(textOf).join(' '))
 export const lineButton = (tab, label) => findAll(projectLines(tab), (n) => n.tag === 'button' && accessibleName(tab, n) === label)[0]
 export const lookups = (tab, from = 0) => callsTo(tab, TBUI.route.session, from)
-export const lookupIds = (tab, from = 0) => lookups(tab, from).map((call) => new URL(call.url).searchParams.get('projectId'))
-export const onHome = (tab) => Boolean(zoneOf(tab, HOME.zone.projects))
 /**
  * Every sidebar call so far was openTab('fishball-taskboard'), and there were `n` of them. A `replaceTab` naming the board's
  * own tab is the same request: DSH then reveals that tab where it is.
@@ -223,46 +198,17 @@ export function assertClean(tab, label) {
   assert.deepEqual([tab.world.errors, tab.world.failedFibers], [[], []], label + ': no page error or failed fiber')
 }
 /** What the on-screen board shows: its current level, and the session buttons it offers. */
-export const placeOf = (tab) => ({ board: heading(tab), back: backs(tab).map((n) => accessibleName(tab, n)), open: opensOf(tab).map((n) => accessibleName(tab, n)) })
-/** Session board of `p` at its own Project: Back to its direct parent (none for a root Project), no Open. */
-export const rootOf = (p) => ({ board: p.name, back: p.parent ? [TCP.copy.en.backTo(p.parent.id === DEFAULT.id ? TCP.copy.en.main : p.parent.name)] : [], open: [] })
-/** A board browsed in place to `p`, which is not its session's own Project. */
-export const browsedAt = (p) => ({ board: p.name, back: [], open: [TBUI.label.openSession] })
+export const placeOf = (tab) => ({ board: heading(tab), open: opensOf(tab).map((n) => accessibleName(tab, n)) })
+/** Session board of `p` at its own Project: no Open of itself. */
+export const rootOf = (p) => ({ board: p.name, open: [] })
+/** Main's board at `p`'s place. */
+export const placedAt = (p) => ({ board: p.name, open: [TBUI.label.openSession] })
 export const assertPlace = (s, place, label) => assert.deepEqual(placeOf(s.tab), place, label + ': the board shows ' + show(placeOf(s.tab)) + ', expected ' + show(place))
-// ------------------------------------------------------------------------------- the Project strip's declared layout (L1-L4)
-/** What decides where a box and its items go (declared values: the harness has no layout engine here). */
-export const LAYOUT = Object.freeze(['display', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-self', 'order', 'row-gap', 'column-gap', 'flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width', 'height', 'box-sizing',
-  ...['margin', 'padding'].flatMap((box) => ['top', 'right', 'bottom', 'left'].map((side) => box + '-' + side))])
-export const layoutOf = (css, node) => Object.fromEntries(LAYOUT.map((name) => [name, css(node, name) ?? null]))
-export const PX = /^\d+(\.\d+)?px$/
-export const childrenOf = (node) => node.children.filter((n) => typeof n !== 'string')
+// ------------------------------------------------------------------------------- declared layout
+const PX = /^\d+(\.\d+)?px$/
+const childrenOf = (node) => node.children.filter((n) => typeof n !== 'string')
 /** From `node` up to, not including, `top`. */
-export function pathUp(parents, node, top) { const out = []; for (let at = node; at !== top; at = parents.get(at)) { assert.ok(at, 'inside its container'); out.push(at) } return out }
-/** The nearest element holding both nodes. */
-export function holderOf(parents, a, b) { const above = new Set(); for (let at = a; at; at = parents.get(at)) above.add(at); let at = b; while (at && !above.has(at)) at = parents.get(at); return at }
-/**
- * The strip on screen with the board `width` px wide: the strip, the actions box (what holds the session button and
- * Archive) and the slot (the actions' item that is, or holds, the session button).
- */
-export function stripAt(s, width) {
-  const css = cascadeOf(s.tab, width)
-  const parents = parentsOf(s.tab)
-  const [strip, ...more] = s.tab.byAttr(TCP.strip.hook)
-  const [button, ...others] = [...backs(s.tab), ...opensOf(s.tab)]
-  const [archive] = s.tab.action(TCP.strip.archive)
-  assert.ok(strip && button && archive && !more.length && !others.length, 'one strip with one session button and Archive')
-  const actions = holderOf(parents, button, archive)
-  assert.ok(actions !== strip && pathUp(parents, actions, strip).length === 1, 'the actions are one item of the strip')
-  return { css, parents, strip, actions, button, archive, slot: pathUp(parents, button, actions).at(-1) }
-}
-/** The slot's size in the actions row, and what could grow or shrink it. */
-export function slotOf({ css, slot }) {
-  const basis = css(slot, 'flex-basis')
-  return { size: basis === 'auto' ? css(slot, 'width') : basis, grow: css(slot, 'flex-grow'), shrink: css(slot, 'flex-shrink') }
-}
-export function assertFixed(slot, label) {
-  assert.ok(PX.test(slot.size) && Number(slot.grow) === 0 && Number(slot.shrink) === 0, label + '\'s slot is not a fixed px length that neither grows nor shrinks: ' + show(slot))
-}
+function pathUp(parents, node, top) { const out = []; for (let at = node; at !== top; at = parents.get(at)) { assert.ok(at, 'inside its container'); out.push(at) } return out }
 export const declared = (css, node, names) => Object.fromEntries(names.map((name) => [name, css(node, name)]))
 /** How a text is laid on its line: ONE_LINE, or PLAIN (it wraps, nothing is cut). */
 export const LINE = Object.freeze(['white-space', 'overflow-x', 'text-overflow'])
@@ -281,36 +227,15 @@ export function titleLine(s, width, name) {
   const boxes = pathUp(parents, text, row)
   return { row: css(row, 'flex-wrap'), line: declared(css, text, LINE), canShrink: boxes.every((n) => css(n, 'flex-shrink') !== '0' && (css(n, 'overflow-x') !== 'visible' || Number.parseFloat(css(n, 'min-width')) === 0)) }
 }
-/** The px between the title row and `next` (default: whatever the header draws under it): the header's gap and the boxes' own edges. */
-export function titleGap(s, width, next) {
+/** The px between the title row and whatever the header draws under it: the header's gap and the boxes' own edges. */
+export function titleGap(s, width) {
   const css = cascadeOf(s.tab, width)
   const parents = parentsOf(s.tab)
   const [h2] = findAll(s.tab.tree(), (n) => n.tag === 'h2')
   const header = s.tab.byAttr(HOME.hook.sticky)[0]
   const title = pathUp(parents, h2, header).at(-1)
   const below = childrenOf(header)[childrenOf(header).indexOf(title) + 1]
-  const boxes = pathUp(parents, next ?? below, header)
-  assert.equal(boxes.at(-1), below, 'nothing is drawn between them')
-  const [, ...around] = boxes
-  const px = [css(header, 'row-gap'), css(title, 'margin-bottom'), css(title, 'padding-bottom'), ...boxes.map((n) => css(n, 'margin-top')), ...around.map((n) => css(n, 'padding-top'))]
+  const px = [css(header, 'row-gap'), css(title, 'margin-bottom'), css(title, 'padding-bottom'), css(below, 'margin-top')]
   assert.ok(px.every((v) => v === '0' || PX.test(v)), 'px lengths: ' + show(px))
   return px.reduce((sum, v) => sum + Number.parseFloat(v), 0)
-}
-/** Back did nothing on the page: no back(), no Project session opened, still `p`'s own board. */
-export function assertStayed(s, p, label, opened = 0) {
-  if (s.pageView) {
-    assert.equal(s.pageView.backCalls, 0, label + ': no back()')
-    assert.equal(s.pageView.openCalls.length, opened, label + ': openProjectSession calls')
-  }
-  assert.equal(heading(s.tab), p.name, label + ': still ' + p.name + '\'s board')
-}
-/** `node` does nothing when pressed but keeps the keyboard focus: aria-disabled, without the disabled attribute. */
-export function assertInactive(node, label) {
-  assert.deepEqual({ aria: String(node?.props['aria-disabled']), disabled: Boolean(node?.props.disabled) }, { aria: 'true', disabled: false }, label + ': aria-disabled="true" and no disabled attribute')
-}
-/** Press `p`'s Back on its own board (it must be there and enabled). */
-export async function pressBack(s, label = 'Back') {
-  const [button] = backs(s.tab)
-  assert.ok(button, label + ': a back-session button')
-  await s.tab.press(button, label)
 }

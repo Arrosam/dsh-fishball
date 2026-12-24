@@ -281,18 +281,16 @@ Rendered rows publish the theme inline on `<html>` in Chromium ([view/theme-read
 | id | file | technique | case |
 |---|---|---|---|
 | MT-CSS-01 | main-theme | EP | the root's own rule declares `--fb-tb-theme: var(--fishball-theme)`, the only declaration of it |
-| MT-CSS-02 | main-theme | EP | every use of the theme is the 30% color-mix with the #EC0A6E fallback, in :hover rules declaring no content/border/outline/box-shadow and no pseudo-element; the tile's hover mixes it into its background |
+| MT-CSS-02 | main-theme | EP | every use of the theme is the 30% color-mix with the #EC0A6E fallback, in :hover rules declaring no content/border/outline/box-shadow and no pseudo-element; the Project page avatar's hover mixes it into its background |
 | MT-CSS-03 | main-theme | EP | every `--fb-tb-accent` is #EC0A6E; no page-brand / theme-attribute / DeepSeek rule in the sheets |
 | MT-ROOT-DT-01 | main-theme | DT | Default drawn mint / drawn without colour / undrawn, main and a Project session: no root theme attribute or inline theme/accent property |
-| MT-TILE-ST-01 | main-theme | EP, BVA, ST | light/dark, one mounted page: unpublished → magenta, blue, custom, #000000, #ffffff → unpublished; the tile inherits the published hex and hovers to it at 30% over its rest colour (fallback #EC0A6E, never the Default drawing) |
-| MT-AVATAR-ST-01 (updated, D3) | main-theme | EP, BVA, ST | the same sequence on the header avatar, a coloured seat (Alpha violet) and a plain one (Kid): its hovered background-color is the theme mixed 30% into its resting background, as the tile's; no background-image at rest or on hover |
+| MT-AVATAR-ST-01 (updated, D3) | main-theme | EP, BVA, ST | the same sequence on the header avatar, a coloured seat (Alpha violet) and a plain one (Kid): its hovered background-color is the theme mixed 30% into its resting background; no background-image at rest or on hover |
 | MT-REST-EP-01 | main-theme | EP | a published theme (and the retired deepseek page brand) recolours nothing at rest on Home or a Project page; `--fb-tb-accent` stays #EC0A6E |
-| MT-WAIT-ST-01 | main-theme | ST | light/dark: the page there without a look → tile and avatars hover with DSH's neutral grey, never magenta; the look published → its colour |
+| MT-WAIT-ST-01 | main-theme | ST | light/dark: the page there without a look → the avatars hover with DSH's neutral grey, never magenta; the look published → its colour |
 | MM-MAIN-ST-01 | main-theme | ST | light/dark × header (26px) / way back (14px): no page → the fish; waiting → an empty seat; three looks in turn → exactly the published tile of that mode; the page gone → the fish; one box throughout, no request |
 | MM-PROJECT-EP-01 | main-theme | EP | light/dark × a coloured and a plain Project's own board: its icon in the header's seat, unchanged by main's look, never the fish |
 | TBUI-ICON-THEME-DT-01 (rewritten) | tbui-project-icon | DT, ST | was the Default colour seed on the root; now no root theme attribute or inline property for any Default colour, live frames included |
 | TBUI-ICON-HOVER-CSS-01 / -04 (rewritten, D3) | tbui-project-icon | EP | the generated sheets: `.fb-tb-project-avatar` :hover rules carry no background-image or gradient; the plain avatar mixes `color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its resting background>)`, the coloured seat (`[data-fishball-icon-color]`) mixes into `var(--fb-tb-seat-surface)`; rendered (coloured and plain seat, a published custom theme while Default is drawn mint): only the avatar's background-color changes, to that mix |
-| PTE-EP-06 (updated) | project-tile-entry | EP | partitions are now published on `<html>` / unpublished (was set on / removed from the root), with a violet Default drawing as a distractor |
 
 ## Empty-board next steps (the lead's requirements of 2026-12-22, SUG n; design docs/design/empty-board-suggestions)
 

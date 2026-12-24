@@ -36,13 +36,6 @@ export function tbuiFrame(tasks, projects, { revision = 1, ...extra } = {}) {
   return { ok: true, revision, timeZone: FIXTURE.timeZone, paused: null, targets: [], tasks, memos: [], updater: { model: null }, defaultProjectId: TBUI.defaultId, projects: entries, home, procedures: [], ...extra }
 }
 
-/**
- * An open task in `p` (test data). A legacy root Project has no Project session and its Home tile enters nothing
- * (taskboard-project-entry), so on main its page opens only from a task row's Project path: fixtures that need a
- * legacy Project page carry one of these.
- */
-export const openTaskIn = (n, p) => task(n, { project: p, status: 'in_progress' })
-
 /** Mount the task board tab (Home or a Project page). */
 export function tbuiTab(c, options = {}) {
   return boardTab(c, options)
@@ -51,7 +44,7 @@ export function tbuiTab(c, options = {}) {
 /**
  * Install fishball-page's public view service (CUI2) for the tab. Records every openProjectSession target, every
  * syncProjects argument and every back() (its return to main). The board asks it to open a verified Project
- * session, to sync live Projects and (the Default tile on main's Home) to return to main.
+ * session and to sync live Projects.
  */
 export function installPageView(tab, { openResult = true, throwOpen = false } = {}) {
   const state = { openCalls: [], syncCalls: [], backCalls: 0, openResult, throwOpen }

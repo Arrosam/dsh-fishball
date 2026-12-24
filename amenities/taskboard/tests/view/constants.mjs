@@ -3,7 +3,7 @@ import { SEAM_PAGE_STREAM } from 'fishball-shared/ui-seam'
 
 export const TASKBOARD = Object.freeze({
   package: 'fishball-taskboard', clientExport: './client', moduleId: 'fishball-taskboard', bodySlot: 'sidebar.right.pane.tab',
-  topic: 'fishball-taskboard', models: '/api/fishball-taskboard/models', headerSlot: 'conversation.session.header.actions',
+  topic: 'fishball-taskboard', models: '/api/fishball-taskboard/models', headerSlot: 'conversation.session.header.actions', service: 'fishballTaskboardView',
   /** What a session that is neither main nor a bound Project session shows instead of the board. */
   foreign: 'The task board belongs to Fishball.',
 })
@@ -107,14 +107,13 @@ export const REVIEW_COPY = Object.freeze({
 export const V3 = Object.freeze({
   defaultId: 'p_default', defaultName: 'Default Project', separator: '/', home: 'home',
   hook: Object.freeze({
-    project: 'data-fishball-project', crumb: 'data-fishball-crumb', breadcrumb: 'data-fishball-breadcrumb', deleteDialog: 'data-fishball-delete-dialog',
+    crumb: 'data-fishball-crumb', breadcrumb: 'data-fishball-breadcrumb', deleteDialog: 'data-fishball-delete-dialog',
     section: 'data-fishball-status-section', sectionToggle: 'data-fishball-section-toggle', current: 'aria-current', pressed: 'aria-pressed', expanded: 'aria-expanded',
   }),
-  action: Object.freeze({ toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project', cancel: 'cancel' }),
+  action: Object.freeze({ ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project', cancel: 'cancel' }),
   copy: Object.freeze({
     scope: 'Project + subprojects',
     tally: (n, m) => n + ' task' + (n === 1 ? '' : 's') + ' · ' + m + ' unfinished',
-    toggle: (shown, n) => (shown ? 'Hide' : 'Show') + ' completed (' + n + ')',
     deleteTitle: 'Delete ',
     deleted: (name) => 'Project deleted: ' + name + '.',
     deletedUnstopped: (name, ids) => 'Project deleted: ' + name + '. These sessions could not be stopped or released and were only detached: ' + ids.join(', ') + '. A notice is queued for Fishball.',
@@ -130,11 +129,11 @@ export const V3 = Object.freeze({
 export const HOME = Object.freeze({
   hook: Object.freeze({
     sticky: 'data-fishball-sticky', pulse: 'data-fishball-pulse', zone: 'data-fishball-zone', row: 'data-fishball-home-row',
-    completed: 'data-fishball-completed', needs: 'data-fishball-needs', memo: 'data-fishball-memo', unassigned: 'data-fishball-unassigned',
+    memo: 'data-fishball-memo', unassigned: 'data-fishball-unassigned',
     count: 'data-fishball-count', pressed: 'aria-pressed', disabled: 'aria-disabled', strong: 'strong',
   }),
-  zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', projects: 'projects', memos: 'memos', filter: 'filter' }),
-  zoneOrder: Object.freeze(['needs', 'running', 'blocked', 'projects', 'memos']),
+  zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', memos: 'memos', filter: 'filter' }),
+  zoneOrder: Object.freeze(['needs', 'running', 'blocked', 'memos']),
   // ZONE: proceduresTile is the removed Global procedures tile (none may be drawn); procedures is Home's corner button.
   action: Object.freeze({ clearFilter: 'clear-filter', approveStep: 'approve-step', proceduresTile: 'procedures-tile', procedures: 'procedures', expandZone: 'expand-zone' }),
   // v4: four numerals, Watching last (a number only); the To do numeral is gone.

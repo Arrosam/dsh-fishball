@@ -53,7 +53,7 @@ for (const lang of LANGS) {
     await tab.deliver(board([]))
     for (const copy of Object.values(SUG_VIEW.status)) assert.ok(!tab.text().includes(copy[lang]), 'ready shows no ' + copy[lang])
     const order = tab.byAttr(HOME.hook.zone).map((n) => n.props[HOME.hook.zone])
-    assert.deepEqual(order.slice(0, 2), [SUG_VIEW.zone, HOME.zone.projects])
+    assert.equal(order[0], SUG_VIEW.zone)
     const pending = deferred()
     const early = await home(c, { lang, next: () => pending.promise })
     assert.equal(section(early), undefined, 'no answer yet')

@@ -21,7 +21,7 @@ export const MAIN_THEME = Object.freeze({
   tolerance: 1.5 / 255,
   /**
    * The Project page avatar (lead's defect list D3, 2026-12-21): its hover mixes the theme into its own background, as
-   * the Home tile's does; a coloured seat's own background is the seat surface property.
+   * a next step's does; a coloured seat's own background is the seat surface property.
    */
   avatar: Object.freeze({ cls: 'fb-tb-project-avatar', colored: 'data-fishball-icon-color', seatSurface: 'var(--fb-tb-seat-surface)' }),
 })

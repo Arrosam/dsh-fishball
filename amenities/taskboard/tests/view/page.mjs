@@ -4,18 +4,12 @@ import path from 'node:path'
 import { BROWSER, documentOf, sharedBrowser } from 'fishball-test-helpers/browser'
 import { STAND_IN, iconProps } from 'fishball-test-helpers/dsh-primitives'
 import { exportPath } from 'fishball-test-helpers/packages'
-import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
+import { findAll, snapshotStore, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { createWorld, loadPage } from 'fishball-test-helpers/scripted-page'
-import { BOUND, FIXTURE, HARNESS, HOME, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, SHARE, TASKBOARD, V3, V4 } from './constants.mjs'
+import { BOUND, FIXTURE, HARNESS, HOME, HOOK, MOTION, PAGE_STREAM, RIGHT_SIDEBAR, TASKBOARD, V3, V4 } from './constants.mjs'
 
 export const project = (id, name, parent = null) => Object.freeze({ id, name, parent })
 export const DEFAULT_PROJECT = project(V3.defaultId, V3.defaultName)
-/**
- * The Default tile returns to main instead of opening Default's place (taskboard-project-entry), so on main Default's
- * page is reached only through an open task row's Project path. A fixture with no open Default task gets a passing
- * frame carrying this harness-only open task, is walked in by its row path, then gets its own frame back.
- */
-const DEFAULT_ENTRY = Object.freeze({ anchor: 9_901 })
 export const pathOf = (p) => (p.parent ? pathOf(p.parent) + V3.separator : '') + p.name
 // C §3 TaskView test data; the default wake view (NTW): "due" for in_progress, else the status. v4: no todo, so a task is
 // in_progress unless given a status; status watching makes a watching-kind task (kind is listed on every task) with an
@@ -132,9 +126,10 @@ function pageDom(w) {
 // MOTION: `media` is what the page's matchMedia answers ((query) => boolean; the reduced-motion rows), when given.
 // SHARE R6: `dom` gives every drawn node a page element (pageDom) for the focus rows.
 // `sidebarRight`, `sidebarTabs`: the right-sidebar controller and tab registry DSH offers the page (default: bare
-// stand-ins); `place`: where the bodies are drawn (DISPLAYED). DSH's own three: ./dsh-sidebar.mjs.
-export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false, sidebarRight = { openTab() {}, openResource() {} }, sidebarTabs = { register() { return () => {} } }, place = DISPLAYED } = {}) {
+// stand-ins, the session on screen being the mounted body's); `place`: where the bodies are drawn (DISPLAYED). DSH's own three: ./dsh-sidebar.mjs.
+export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteSpy(), lang = 'en', open = V3.defaultId, media, dom = false, sidebarRight, sidebarTabs = { register() { return () => {} } }, place = DISPLAYED } = {}) {
   let mirror = null
+  const onScreen = snapshotStore(sessionId)
   const w = createWorld({ lang, hostRefs: true, clients: [{ id: TASKBOARD.moduleId, file: exportPath(TASKBOARD.package, TASKBOARD.clientExport) }], ...(dom ? { shimOptions: { commit: (tree, slotOf) => mirror.commit(tree, slotOf) } } : {}) })
   if (dom) mirror = pageDom(w)
   if (media) w.media = media
@@ -158,7 +153,7 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   const answers = new Map([[TASKBOARD.models, () => ({ status: HARNESS.ok, json: { ok: true, models: FIXTURE.models } })]])
   const subscribers = []
   Object.assign(w.services, {
-    [RIGHT_SIDEBAR.controller]: sidebarRight,
+    [RIGHT_SIDEBAR.controller]: sidebarRight ?? { openTab() {}, openResource() {}, mounted: onScreen },
     [RIGHT_SIDEBAR.tabs]: sidebarTabs,
     [PAGE_STREAM.client]: { subscribe(topic, sink) { const s = { topic, sink }; subscribers.push(s); return () => { s.gone = true } } },
   })
@@ -174,6 +169,7 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
   const renderBody = (id, more) => w.renderEntry(body, { sessionId: id, ...(quotes ? { inputActions: quotes.actions } : {}), ...more })
   /** Mounts the one body of FIXTURE.mountKey for session `id`: another session's is another body, as in DSH. */
   async function mountBody(id) {
+    onScreen.set(id)
     const [useTabInfo, before, replacing] = [tabInfo(w.React, place, id), subscribers.length, w.shim.roots().includes(FIXTURE.mountKey)]
     await page.mount(FIXTURE.mountKey, () => w.React.createElement(w.React.Fragment, { key: id }, renderBody(id, { useTabInfo })))
     // Session after session on one page: the stream answers the new body's subscription with the topic's current frame. (A
@@ -219,69 +215,24 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       for (const s of subscribers.filter((x) => x.gone && x.topic === TASKBOARD.topic)) s.sink.frame?.({ managerSessionId: FIXTURE.manager, board: view })
       await page.settled()
     },
-    folder: (id) => tab.byAttr(V3.hook.project, id)[0],
     /**
-     * Open Project `id`'s board place. A Home tile of an open non-Default Project enters that Project's own Project session
-     * (taskboard-project-entry), so on main the page of such a root is reached in-board through a task row's Project path
-     * (a Home zone row, else its status's listing); when no open task of the chain has a row, its own Project session's
-     * board (rooted at that Project) is mounted instead. The Default tile returns to main rather than opening a place
-     * (taskboard-project-entry), so Default's page is reached the same in-board way, through a task row's Project
-     * path; an archived root still opens from its tile.
+     * Open Project `id`'s place on main's board as DSH's sidebar does, through the board's client service. The entry is
+     * served by main's conversation header, mounted here for the time of it.
      */
     async openProject(id) {
-      const byId = new Map((tab.view?.projects ?? []).map((p) => [p.id, p]))
-      const chain = []
-      for (let at = byId.get(id); at; at = byId.get(at.parent_project_id)) chain.unshift(at.id)
-      if (chain.length === 0) throw new Error('no Project ' + id + ' in the last frame')
-      const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
-      if (home) await tab.press(home, 'Home')
-      const root = byId.get(chain[0])
-      if (root.archived === true) {
-        if (!tab.folder(chain[0])) await tab.press(tab.action(V3.action.toggleCompleted)[0], 'Show completed')
-        for (const step of chain) await tab.press(tab.folder(step), 'folder ' + step)
-        return
-      }
-      let reached = await tab.viaRowPath(chain)
-      if (reached < 0 && root.id === (tab.view?.defaultProjectId ?? V3.defaultId)) {
-        const own = tab.view
-        await tab.deliver({ ...own, tasks: [...own.tasks, task(DEFAULT_ENTRY.anchor, { project: project(root.id, root.name) })] })
-        reached = await tab.viaRowPath(chain.slice(0, 1))
-        await tab.deliver(own)
-      }
-      if (reached < 0) {
-        if (typeof root.projectSessionId !== 'string') throw new Error('no in-board way into ' + root.id + ' on main: no open task row and no Project session')
-        await tab.remount(root.projectSessionId)
-        reached = 0
-      }
-      for (const step of chain.slice(reached + 1)) await tab.press(tab.folder(step), 'folder ' + step)
+      if (!(tab.view?.projects ?? []).some((p) => p.id === id)) throw new Error('no Project ' + id + ' in the last frame')
+      const main = FIXTURE.manager
+      if (w.shim.roots().includes(FIXTURE.mountKey) && onScreen.getSnapshot() !== main) await mountBody(main)
+      w.root.get(TASKBOARD.service).openProject({ sessionId: main, projectId: id })
+      const header = mountHeader(tab, main)
+      await page.settled()
+      await header.unmount()
     },
     /** Back to main's Home: its crumb on main, else (a Project session's board has no Home) the tab remounted on main. */
     async goHome() {
       const home = tab.byAttr(V3.hook.crumb, V3.home)[0]
       if (home) return tab.press(home, 'Home')
-      if (tab.byAttr(HOME.hook.zone, HOME.zone.projects).length > 0) return undefined
-      return tab.remount(FIXTURE.manager)
-    },
-    /** From Home: press a task row's Project path into the deepest reachable level of `chain`; its index, or -1 when none. */
-    async viaRowPath(chain) {
-      const tasks = tab.view?.tasks ?? []
-      const levelOf = (taskId) => chain.indexOf(tasks.find((t) => t.id === taskId)?.project_id)
-      const pathIn = (row) => findAll([row], (n) => String(n.props?.className ?? '').split(/\s+/).includes(SHARE.css.rowPath))[0]
-      const best = () => tab.byAttr(HOME.hook.row).map((row) => ({ row, level: levelOf(String(row.props[HOME.hook.row])) }))
-        .filter((r) => r.level >= 0 && pathIn(r.row)).sort((a, b) => b.level - a.level)[0]
-      const enter = async (hit) => { await tab.press(pathIn(hit.row), 'row Project path'); return hit.level }
-      const atRest = best()
-      if (atRest) return enter(atRest)
-      const statuses = [...new Set(tasks.filter((t) => levelOf(t.id) >= 0).map((t) => t.status))].filter((s) => HOME.pulse.includes(s))
-      for (const status of statuses) {
-        const numeral = tab.byAttr(HOME.hook.pulse, status)[0]
-        if (!numeral) continue
-        await tab.press(numeral, status + ' numeral')
-        const listed = best()
-        if (listed) return enter(listed)
-        await tab.press(tab.byAttr(HOME.hook.pulse, status)[0], status + ' numeral again')
-      }
-      return -1
+      return tab.byAttr(HOME.hook.pulse).length > 0 ? undefined : tab.remount(FIXTURE.manager)
     },
     byAttr: (name, value, nodes = tree()) => findAll(nodes, (n) => has(n, name, value)),
     action: (name, nodes = tree()) => tab.byAttr(HOOK.action, name, nodes),

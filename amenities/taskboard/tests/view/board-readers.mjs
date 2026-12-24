@@ -90,8 +90,8 @@ export function pulseCount(tab, status) {
 export const pulseCounts = (tab) => Object.fromEntries(HOME.pulse.map((s) => [s, pulseCount(tab, s)]))
 export const openCounts = (tasks) => Object.fromEntries(HOME.pulse.map((s) => [s, tasks.filter((t) => t.status === s).length]))
 export const zoneOf = (tab, name) => tab.byAttr(HOME.hook.zone, name)[0]
-export const tilesOf = (tab) => { const z = zoneOf(tab, HOME.zone.projects); return z ? tab.byAttr(V3.hook.project, undefined, [z]) : [] }
-export const tileIds = (tab) => tilesOf(tab).map((n) => n.props[V3.hook.project])
+/** Main's Home is on screen: only it draws the numerals. */
+export const onHome = (tab) => tab.byAttr(HOME.hook.pulse).length > 0
 // The breadcrumb jumps the owner can see: one inside a hidden element (the closed "…" list) does not count.
 export function crumbs(tab) {
   const parents = parentsOf(tab)

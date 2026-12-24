@@ -6,13 +6,11 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE, HOME, Q, TASKBOARD, V3 } from './view/constants.mjs'
-import { task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { tbuiProject } from './view/tbui-page.mjs'
 import { inputValue, show, truthy } from './view/tbui-readers.mjs'
-import { pulseOf, sectionToggle, tileIds } from './view/board-readers.mjs'
+import { pulseOf, sectionToggle } from './view/board-readers.mjs'
 import { TAB_SEAT, dshSidebar, savedLayouts } from './view/dsh-sidebar.mjs'
-import { DONE, LIBRARY, TCP, api, assertClean, browse, docs, draftField, frameOf, heading, scene, startDraft, visit } from './view/project-sessions.mjs'
+import { DONE, LIBRARY, TCP, api, assertClean, docs, draftField, frameOf, heading, scene, startDraft, visit } from './view/project-sessions.mjs'
 
 /** The package's own name of the tab (its dictionary's `title`), by language. */
 const TITLE = Object.freeze({ en: 'Task board', zh: '任务板' })
@@ -22,9 +20,7 @@ const OTHER = Object.freeze({ en: 'zh', zh: 'en' })
 const LANGS = Object.freeze(Object.keys(TITLE))
 const [MAIN, PROJECT, FOREIGN] = [FIXTURE.manager, docs.projectSessionId, TCP.sid.foreign]
 const SESSIONS = Object.freeze([['main', MAIN], ['a Project session', PROJECT], ['a session that is not Fishball\'s', FOREIGN]])
-/** A root whose only task is done, for Home's Show completed. */
-const past = tbuiProject('p_ttl_past', 'Past pier')
-const FRAME = () => frameOf(1, { procedures: [LIBRARY], projects: [past], more: [DONE, task(5, { project: past, status: V3.closed[0] })] })
+const FRAME = () => frameOf(1, { procedures: [LIBRARY], more: [DONE] })
 
 // ------------------------------------------------------------------------------- steps and readers
 /** Session `sid` comes on screen with one board in its column and its tab titles drawn. */
@@ -80,13 +76,11 @@ export function registerTabLabelLanguage() {
   })
 
   // ================================================================ the body keeps its state
-  const completed = (s) => s.tab.action(V3.action.toggleCompleted)[0]
   const section = (s) => sectionToggle(s.tab, DONE.status)
   /** [what the owner did, session, the act, its state as language-free data, that state]. */
   const STATES = [
-    ['Home\'s Show completed pressed', MAIN, (s) => s.tab.press(completed(s), 'Show completed'), (s) => [truthy(completed(s)?.props[V3.hook.pressed]), tileIds(s.tab).includes(past.id)], [true, true]],
     ['Home\'s listed status', MAIN, (s) => s.tab.press(pulseOf(s.tab, Q.open[0]), 'the numeral'), (s) => [truthy(pulseOf(s.tab, Q.open[0])?.props[HOME.hook.pressed]), s.tab.byAttr(HOME.hook.zone, HOME.zone.filter).length], [true, 1]],
-    ['a place browsed to', PROJECT, (s) => browse(s, api), (s) => heading(s.tab), api.name],
+    ['a place browsed to', MAIN, (s) => s.tab.openProject(api.id), (s) => heading(s.tab), api.name],
     ['an opened section', PROJECT, (s) => s.tab.press(section(s), 'the Done section'), (s) => truthy(section(s)?.props[V3.hook.expanded]), true],
     ['a half-typed procedure name', PROJECT, startDraft, (s) => inputValue(draftField(s)), TCP.draftName],
   ]

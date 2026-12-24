@@ -3,11 +3,10 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
-import { V3 } from './view/constants.mjs'
 import { boardTab } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { installPageView, okJson, openTaskIn, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
-import { PATTERN, accessibleName, activate, archivedDisclosure, briefFields, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, descriptorsOf, dialogs, ensurePicker, failureRetry, findControls, formFields, headerIconTrigger, headerScope, iconOptions, isDisabled, norm, openBrief, optionForIcon, parentMap, projectEntryNode, projectStateChip, show, truthy, unarchiveInput, visibleIn, visibleText } from './view/tbui-readers.mjs'
+import { installPageView, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, accessibleName, activate, buttonsIn, cancelIn, changeIconTextButtons, confirmArchiveIn, descriptorsOf, dialogs, ensurePicker, failureRetry, findControls, formFields, headerIconTrigger, headerScope, iconOptions, norm, projectStateChip, show, truthy, unarchiveInput, visibleIn, visibleText } from './view/tbui-readers.mjs'
 
 const HAN = /\p{Script=Han}/u
 const DEFAULT = tbuiProject(TBUI.defaultId, TBUI.defaultName, { isDefault: true, icon: 'folder' })
@@ -20,7 +19,7 @@ const legacy = tbuiProject('p_legacy', 'Legacy bay', { icon: 'flask', legacy: tr
 const NEW_LABEL = Object.freeze([
   /\bopen\b.*\bsession\b/i, /\bchange\s+project\s+icon\b/i, /\barchive project\b/i, /\bunarchive project\b/i,
   /\bretry start\b/i, /\bstart with brief\b/i, /^retry\b/i, /^cancel\b/i, /^delete\b/i,
-  /\barchived\s*[\(（]\s*\d+\s*[\)）]/i, /\b(folder|flag|rocket|book|wrench|flask)\b.*icon/i,
+  /\b(folder|flag|rocket|book|wrench|flask)\b.*icon/i,
 ])
 
 function nodePaths(tab) {
@@ -44,21 +43,12 @@ function assertZhCopy(enNode, zhNode, label) {
 }
 function pairedButtons(tab) { return buttonsIn(tab).map((n) => ({ node: n, name: accessibleName(tab, n) })) }
 
-async function pairPages(c, project, projects, { archivedOpen = false, options = {} } = {}) {
+async function pairPages(c, project, projects) {
   const make = async (lang) => {
-    const tab = await boardTab(c, { open: null, lang, ...options })
+    const tab = await boardTab(c, { open: null, lang })
     const pageView = installPageView(tab)
-    // A legacy root's page opens on main only from a task row's Project path (taskboard-project-entry).
-    await tab.deliver(tbuiFrame(project.projectSessionId === null && project.id !== TBUI.defaultId && !project.archived ? [openTaskIn(1, project)] : [], projects))
-    if (archivedOpen) {
-      const toggle = archivedDisclosure(tab, 1)
-      assert.ok(toggle, lang + ': Archived disclosure')
-      if (!truthy(toggle.props?.['aria-expanded'])) await activate(tab, toggle, 'Archived')
-      const entry = projectEntryNode(tab, project)
-      assert.ok(entry, lang + ': archived entry')
-      if (typeof entry.props?.onClick === 'function') await tab.press(entry, project.name)
-      else await activate(tab, buttonsIn(tab, entry)[0] ?? entry, project.name)
-    } else await tab.openProject(project.id)
+    await tab.deliver(tbuiFrame([], projects))
+    await tab.openProject(project.id)
     return { tab, pageView }
   }
   return { en: await make('en'), zh: await make('zh') }
@@ -94,16 +84,16 @@ async function openPickerPair(enTab, zhTab) {
 
 export function registerTbuiCopy() {
   const fixtures = [
-    ['active', alpha, [DEFAULT, alpha], false],
-    ['starting', starting, [DEFAULT, starting], false],
-    ['start-failed', failed, [DEFAULT, failed], false],
-    ['archived', archived, [DEFAULT, archived], true],
-    ['legacy', legacy, [DEFAULT, legacy], false],
-    ['default', DEFAULT, [DEFAULT, alpha], false],
+    ['active', alpha, [DEFAULT, alpha]],
+    ['starting', starting, [DEFAULT, starting]],
+    ['start-failed', failed, [DEFAULT, failed]],
+    ['archived', archived, [DEFAULT, archived]],
+    ['legacy', legacy, [DEFAULT, legacy]],
+    ['default', DEFAULT, [DEFAULT, alpha]],
   ]
-  for (const [label, project, projects, archivedOpen] of fixtures) {
+  for (const [label, project, projects] of fixtures) {
     caseTest('TBUI-COPY-EP-01', label, '(' + label + ') en and zh copy exists for the new Project UI: state chip, new action buttons, all six picker option names, and (active) archive dialog copy, (archived) banner/instruction, (legacy) brief field labels contain Chinese copy distinct from English', async (c) => {
-      const { en, zh } = await pairPages(c, project, projects, { archivedOpen })
+      const { en, zh } = await pairPages(c, project, projects)
       for (const [lang, page] of [['en', en], ['zh', zh]]) {
         const scope = headerScope(page.tab, project.name) ?? page.tab.tree()
         assert.equal(changeIconTextButtons(page.tab, scope).length, 0, label + ' ' + lang + ': no separate Change icon text button in the Project header')
