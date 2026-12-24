@@ -135,7 +135,7 @@ export async function updateWorld(t, sdk, { packages = {}, registry = {}, enable
   if (spies) ctx.provide('pluginPackages', spies.pluginPackages)
   ctx.provide('profileContext', {
     name: 'default', home, cwd: mainDir, dir: mainDir, patchPath: path.join(mainDir, PATCH),
-    installAnchor: installAnchor(sdk), startedBundles: [], overlays: [], telemetryDisabledEnv: '1',
+    installAnchor: installAnchor(sdk), startedBundles: [], overlayPaths: [], telemetryDisabledEnv: '1',
     packageManager: { command: process.execPath, args: [FAKE_PNPM], env: { FBTEST_CPU_STATE: stateFile, FBTEST_CPU_LOG: logFile } },
   })
   const warnings = []

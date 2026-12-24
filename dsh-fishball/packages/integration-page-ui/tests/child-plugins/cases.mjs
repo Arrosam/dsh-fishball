@@ -1,6 +1,6 @@
 /**
- * CHILD-PLUGINS page rows: DESIGN.md §28, R2–R5. In an instance-run child (the instance's child-side row
- * `dsh-instance-child` is in a launch overlay) fishball-core's patch runs fishball-ui's
+ * CHILD-PLUGINS page rows: DESIGN.md §28, R2–R5. In an instance-run child (launched with the
+ * instance's own launch file) fishball-core's patch runs fishball-ui's
  * fishball-child-plugins row, whose client hides DSH's own install entries on the Plugins page and shows
  * a notice; standalone it does not run and DSH's page is unchanged. R1 (which row runs, by mode) is
  * fishball-core's own (packages/core/tests/child-plugins); here the mode only decides whether the row's

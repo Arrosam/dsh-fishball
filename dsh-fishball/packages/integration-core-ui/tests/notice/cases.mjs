@@ -1,9 +1,9 @@
 /**
  * DSH's Preview Notice beside core and fishball-ui (E-FIX-3 B7; old test/v3/fishball-ui/package
  * EFIX3-UI-* and NOCORE-NOTICE): core's patch carries one notice op that resolves the notice version only
- * when the hosted child row is inserted, and the owner's layer still wins.
+ * when one of the launch's patch files is the instance's own launch file, and the owner's layer still wins.
  *
- * Techniques: DT (child row / standalone / no profileContext), EP over overlays, BVA (empty lists), a drift
+ * Techniques: DT, EP and BVA over launches (fishball-test-helpers/instance-launch) × startedBundles, a drift
  * check against DSH's own welcome step. Level: integration (DSH's patch loader, composer and evaluator).
  */
 import assert from 'node:assert/strict'
@@ -11,17 +11,17 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { dshPackageDir } from 'fishball-test-helpers/dsh'
+import { launchContext, launchFileOf, overLaunches } from 'fishball-test-helpers/instance-launch'
 import { composedWithCore, corePatch, patches, rowOps } from '../support/core-patch.mjs'
 import { show } from '../support/cases.mjs'
-import { NOTICE, NOTICE_INPUTS, NO_PROFILE_CONTEXT } from './constants.mjs'
+import { CORE_STARTED, NOTICE } from './constants.mjs'
 
 const noticeOp = async () => {
   const ops = rowOps(await corePatch()).filter((op) => op.id === NOTICE.row)
   assert.equal(ops.length, 1, `core's patch has ${ops.length} ${NOTICE.row} ops`)
   return ops[0]
 }
-const versionIn = async (config, started, overlays) => (await patches.resolve(config, started === NO_PROFILE_CONTEXT ? null : patches.profileContextOf(started, overlays)))?.[NOTICE.field]
-const [, HOSTED_STARTED, HOSTED_OVERLAYS] = NOTICE_INPUTS.find(([, , , hosted]) => hosted)
+const versionIn = async (config, profileContext) => (await patches.resolve(config, profileContext))?.[NOTICE.field]
 
 export function registerNoticeCases() {
   caseTest('EFIX3-UI-SHAPE-01', 'row', `core's patch has one op {id: ${NOTICE.row}, config: {${NOTICE.field}: …}}: only that config key, no disabled, no name`, async () => {
@@ -38,18 +38,15 @@ export function registerNoticeCases() {
     assert.equal(rows.length, 1)
     assert.ok(Object.hasOwn(rows[0].config ?? {}, NOTICE.field), show(rows[0]))
   })
-  caseTest('EFIX3-UI-DT-01', 'EP-01 EP-02 NOCORE-NOTICE', `${NOTICE.field} resolves to ${NOTICE.version} exactly when the hosted child row is inserted, whatever startedBundles holds`, async () => {
-    const { config } = await noticeOp()
-    const actual = {}
-    const expected = {}
-    for (const [label, started, overlays, hosted] of NOTICE_INPUTS) {
-      actual[label] = await versionIn(config, started, overlays)
-      expected[label] = hosted ? NOTICE.version : undefined
-    }
-    assert.deepEqual(actual, expected)
-  })
+  for (const [part, startedBundles] of [['core started', CORE_STARTED], ['EP-02 none started', []]]) {
+    caseTest('EFIX3-UI-DT-01', 'EP-01 NOCORE-NOTICE ' + part, `${NOTICE.field} resolves to ${NOTICE.version} exactly when a patch file of the launch is the instance's own launch file`, async () => {
+      const { config } = await noticeOp()
+      const { actual, expected } = await overLaunches((context) => versionIn(config, context), { hosted: NOTICE.version, standalone: undefined, startedBundles })
+      assert.deepEqual(actual, expected)
+    })
+  }
   caseTest('EFIX3-UI-OWNER-01', 'owner layer', `the owner's profile layer setting ${NOTICE.row}.config.${NOTICE.field} still wins over core's (composed by DSH after the bundle patches)`, async () => {
     const [row] = patches.findRows(await composedWithCore([{ id: NOTICE.row, config: { [NOTICE.field]: NOTICE.ownerValue } }]), NOTICE.row)
-    assert.equal(await versionIn(row.config, HOSTED_STARTED, HOSTED_OVERLAYS), NOTICE.ownerValue)
+    assert.equal(await versionIn(row.config, launchContext({ overlayPaths: [launchFileOf('/fbtest-home')] }, CORE_STARTED)), NOTICE.ownerValue)
   })
 }

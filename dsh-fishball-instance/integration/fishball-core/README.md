@@ -14,7 +14,8 @@ without launching anything: layout, placement of fishball-core (which bundles th
   `HOST-UC-06 post` checks that the overlay disables nothing but hmr and inserts only the two
   instance rows. The guarded rows and shipped presets are read from core's own patch (`cordis.patch.yml`, as each
   SDK parses it); the policy is core's contract README "Guards" (`tests/support/constants.mjs` `POLICY`).
-- `tests/core-patch.test.mjs` (`HOST-EP-03 row 7`): core's patch rows as each SDK parses them (the
+- `tests/core-patch.test.mjs` (`HOST-UC-08 mode`, `HOST-EP-03 row 7`): the instance's own launch file switches core's
+  mode-dependent rows; core's patch rows as each SDK parses them (the
   guards path row, the unified UI rows into their own `ui/` packages, no slim rows, the
   `fishball-core/main` row). A placed child enables fishball-core alone, last;
   Fishball UI and the amenity members core bundles are not independent bundles (fishball-board was removed on

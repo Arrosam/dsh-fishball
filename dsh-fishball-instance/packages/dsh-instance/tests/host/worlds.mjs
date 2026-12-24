@@ -238,7 +238,7 @@ export async function pluginWorld(t, sdk, { enabled = false, restart, packages =
   const pnpm = fakePnpm(home)
   const world = await childPluginsOf(t, sdk, home, { enabled, restart, pluginManager: { pnpmCommand: pnpm.command } })
   const text = () => fs.readFileSync(manifest, 'utf8')
-  return { ...world, text, modules: path.join(profile, SDK.nodeModules), pnpm: pnpm.calls, bundles: () => JSON.parse(text()).dsh.profile.bundles }
+  return { ...world, home, text, modules: path.join(profile, SDK.nodeModules), pnpm: pnpm.calls, bundles: () => JSON.parse(text()).dsh.profile.bundles }
 }
 
 /**
@@ -254,7 +254,7 @@ export async function childPluginsOf(t, sdk, home, { enabled = false, restart, p
   ctx.provide('pluginManager', pluginManager)
   ctx.provide('profileContext', {
     name: 'main', home, cwd: home, dir: home, patchPath: path.join(home, PATCH),
-    installAnchor: installAnchor(sdk), startedBundles: [], overlays: [], telemetryDisabledEnv: '1',
+    installAnchor: installAnchor(sdk), startedBundles: [], overlayPaths: [], telemetryDisabledEnv: '1',
     ...(packageManager ? { packageManager } : {}),
   })
   const warnings = []

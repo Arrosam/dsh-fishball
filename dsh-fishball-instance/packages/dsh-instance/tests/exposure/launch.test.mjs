@@ -25,6 +25,7 @@
  * | XL-DT-06 ×5 | EP over the kept file | not JSON / format 2 / an older file with a free port and https / a URL carrying a user / blank | automatic port; trusted host none / none / fb.example.com / none / none |
  * | XL-ST-07 | ST (live read) | childPort absent → free p → absent, a launch at each | automatic → p → automatic, with no re-apply |
  * | XL-EP-05 ×3 | EP | the fake runtime's ports; ready with childPort / switched off with childPort / ready without | port = the ready child's port / null; configuredPort = childPort / childPort / null |
+ * | XL-EP-09 | EP | any launch | one --patch: <home>/fishball/runtime/launches/<lower-case UUID>/launch.patch.yml (core knows a hosted Fishball by it) |
  * | XL-ST-08 | ST | childPort saved while running | configuredPort follows at once; requestedPort stays the running launch's |
  */
 import assert from 'node:assert/strict'
@@ -34,6 +35,7 @@ import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { importSdk } from '@dsh-instance/test-helpers/sdk'
 import { nativeLaunchWorld } from '../host/launch-world.mjs'
 import { fakeFishball, insertedOf, useFishballRepo } from '../placement/subject.mjs'
+import { UUID } from '../host/constants.mjs'
 import { until } from '@dsh-instance/test-helpers/wait'
 import { ROW_CONFIG } from '../support/constants.mjs'
 import { CHILD_ROUTE, FIXTURE, KEPT, LAUNCH_ARGS, NO_PORT, OVERLAY_ROW, PORT, URLS, YAML } from './constants.mjs'
@@ -74,6 +76,7 @@ async function launchWorld(t, sdk, childPort) {
     return { ...launch, status }
   }
   return {
+    home,
     start: () => capture(() => world.start()),
     retry: () => capture(() => world.retry()),
     /** The owner saves another childPort (a volatile field: no re-apply). */
@@ -132,6 +135,17 @@ eachSdk((sdk) => {
       assertLaunch(await launchWith(t, sdk, { childPort }), automaticAnyConfigured)
     })
   }
+
+  caseTest(sdk, 'XL-EP-09', 'launch file', "the launch's one --patch file is <home>/fishball/runtime/launches/<lower-case UUID>/launch.patch.yml", async (t) => {
+    const world = await launchWorld(t, sdk)
+    const { args } = await world.start()
+    const file = flagValue(args, LAUNCH_ARGS.patch)
+    const id = path.basename(path.dirname(file))
+    assert.equal(args.filter((arg) => arg === LAUNCH_ARGS.patch).length, 1)
+    assert.equal(file, path.join(world.home, ...LAUNCH_ARGS.launches, id, LAUNCH_ARGS.launchFile))
+    assert.match(id, UUID)
+    assert.equal(id, id.toLowerCase())
+  })
 
   caseTest(sdk, 'XL-DT-02', 'free port', 'a free childPort: --port and the webserver row name it, the child row carries it, launch not busy', async (t) => {
     const port = await freePort()

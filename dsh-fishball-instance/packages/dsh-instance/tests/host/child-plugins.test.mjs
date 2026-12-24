@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { gate, turn } from '@dsh-instance/test-helpers/wait'
+import { bootOf, childProfile, installAnchor } from '../placement/subject.mjs'
 import { PROTECTED } from '../support/constants.mjs'
 import { FIXTURE, TOGGLE } from './constants.mjs'
-import { pluginWorld, scopeOf } from './worlds.mjs'
+import { load, pluginWorld, scopeOf } from './worlds.mjs'
 
 const DEPENDENCIES = Object.freeze({ [TOGGLE.name]: TOGGLE.version })
 const REFUSED_NAMES = Object.freeze([
@@ -23,6 +24,17 @@ async function toggle({ plugins, text, warnings }, enabled, applied) {
 }
 
 eachSdk((sdk) => {
+  caseTest(sdk, 'CP-EP-FACTS', 'overlays', "the child's profile facts carry no patch file of the main DSH's launch, and DSH reads the child's patches with them", async (t) => {
+    const w = await pluginWorld(t, sdk)
+    const { childProfileFacts } = await load(sdk, 'childPlugins')
+    const facts = childProfileFacts({ home: w.home, installAnchor: installAnchor(sdk), overlayPaths: [w.home + '/main.patch.yml'] })
+    assert.equal(facts.dir, childProfile(w.home))
+    assert.deepEqual(facts.overlayPaths, [])
+    assert.equal(Object.hasOwn(facts, 'overlays'), false)
+    // What DSH's plugin manager reads for its plugin list; the fixture bundle's patch is empty.
+    assert.deepEqual((await bootOf(sdk)).readProfilePatches('fbtest', facts), [])
+  })
+
   caseTest(sdk, 'CP-EP-TOGGLE', 'refused names', 'protected and unknown packages are refused in either direction without a write or restart', async (t) => {
     const w = await pluginWorld(t, sdk, { enabled: true })
     const before = w.text()

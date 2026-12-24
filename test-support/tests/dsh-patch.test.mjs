@@ -31,7 +31,7 @@ const T = Object.freeze({
   service: 'hmr',
   profileKey: 'profileContext',
   started: Object.freeze(['dsh-base']),
-  overlays: Object.freeze(['/tstest/overlay.yml']),
+  overlayPaths: Object.freeze(['/tstest/overlay.yml']),
   /** A diagnostic the stub composeEntries reports for a skipped patch. */
   skipped: 'tstest: patch skipped',
   unbound: /dshModule[\s\S]*dshPackageDir|dshPackageDir[\s\S]*dshModule/,
@@ -130,14 +130,14 @@ test('TS-PATCH-DT-03 rowFile answers a file: URL or absolute path as a path, any
   for (const r of ROW_FILE_ROWS) assert.equal(helper.rowFile(r.name), r.file, `row ${r.row}: ${r.why}`)
 })
 
-test('TS-PATCH-EP-02 profileContextOf answers frozen copies of the started bundles and overlays (none by default)', () => {
+test('TS-PATCH-EP-02 profileContextOf answers frozen copies of the started bundles and overlay paths (none by default)', () => {
   const helper = new DshPatchHelper()
   const started = [...T.started]
-  const context = helper.profileContextOf(started, T.overlays)
-  assert.deepEqual(context, { startedBundles: T.started, overlays: T.overlays })
+  const context = helper.profileContextOf(started, T.overlayPaths)
+  assert.deepEqual(context, { startedBundles: T.started, overlayPaths: T.overlayPaths })
   assert.notEqual(context.startedBundles, started, 'a copy')
-  assert.ok(Object.isFrozen(context.startedBundles) && Object.isFrozen(context.overlays))
-  assert.deepEqual(helper.profileContextOf(started).overlays, [])
+  assert.ok(Object.isFrozen(context.startedBundles) && Object.isFrozen(context.overlayPaths))
+  assert.deepEqual(helper.profileContextOf(started).overlayPaths, [])
 })
 
 // ------------------------------------------------------------------------------- Context and resolve
