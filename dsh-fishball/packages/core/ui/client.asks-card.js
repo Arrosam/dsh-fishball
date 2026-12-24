@@ -107,6 +107,8 @@ window.__ModuleLoader__.load({
       const Parts = ({ parts, copy }) => parts.map((part, index) => (part.mark === AP.masked
         ? h('mark', { key: index, className: C.masked, [HOOK.masked]: true }, copy.approval.masked)
         : h('span', { key: index, ...(part.mark === AP.danger ? { className: C.danger, [HOOK.danger]: true } : {}) }, h(Plain, { text: part.text }))))
+      /** A name the request is known by: its DSH's, its session's. */
+      const Known = ({ name, value, prose }) => h('span', null, name, h('b', null, h(Plain, { text: value, prose })))
       const Fact = ({ name, children }) => h('div', { className: C.fact }, h('span', null, name), h('code', null, children))
 
       /** One argument of the call: whole, or its preview (previewOf) while `open` is false. */
@@ -123,7 +125,7 @@ window.__ModuleLoader__.load({
 
       /**
        * What an approval card asks to allow (the owner, 2026-12-23): everything here is the system's reading of the live
-       * request except the session's reason, which is labelled as unverified. All of it is drawn as text. Long content must be
+       * request except the session's title and its reason, which is labelled as unverified. All of it is drawn as text. Long content must be
        * opened and ticked (`review`: {held, reviewed, onReviewed}) before Allow can be chosen.
        */
       function ApprovalFacts({ approval, copy, review }) {
@@ -141,8 +143,9 @@ window.__ModuleLoader__.load({
             h('svg', { width: ASKS_UI.icon.size, height: ASKS_UI.icon.size, viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: ALERT, fill: 'none', stroke: 'currentColor', strokeWidth: ASKS_UI.icon.stroke, strokeLinejoin: 'round' })),
             h('b', null, words.highRisk), h('span', null, h(Plain, { text: labels.map((label) => wordOf(words.labels, label)).join(' · ') }))),
           h('div', { className: C.facts, [HOOK.approval]: true },
-            h('div', { className: C.ids }, [[words.dsh, approval.target ?? approval.targetId], [words.session, approval.sessionId], [words.request, approval.requestId]]
-              .map(([name, value]) => h('span', { key: name }, name, h('b', null, h(Plain, { text: value }))))),
+            // The session by its title, never its id (the owner, 2026-12-24); one without a title is not named at all.
+            h('div', { className: C.ids }, h(Known, { name: words.dsh, value: approval.target ?? approval.targetId }),
+              approval.title ? h(Known, { name: words.session, value: approval.title, prose: true }) : null),
             !shown ? null : h(React.Fragment, null,
               h(Fact, { name: words.access }, h(Plain, { text: approval.toolName + ' · ' + (mode ?? words.unknown) + (requestedMode === undefined || requestedMode === mode ? '' : ' → ' + requestedMode) })),
               h(Fact, { name: words.directory }, h(Plain, { text: workdir ?? words.unknown })),

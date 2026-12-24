@@ -314,7 +314,7 @@ window.__ModuleLoader__.load({
         needsNote: (label) => '“' + label + '” needs text',
         'kind.ask': 'Question', 'kind.notice': 'Notice', 'kind.approval': 'Approval', 'kind.review': 'Review',
         approval: approvalWords({
-          needed: 'Approval needed', highRisk: 'High risk', dsh: 'DSH', session: 'Session', request: 'Request', access: 'Access', directory: 'Directory', unknown: 'Unknown',
+          needed: 'Approval needed', highRisk: 'High risk', dsh: 'DSH', session: 'Session', access: 'Access', directory: 'Directory', unknown: 'Unknown',
           title: (tool) => TOOL_TITLES[tool]?.en ?? 'Use a tool', fields: { command: 'Command', input: 'Changes', file_path: 'Path', path: 'Path', content: 'Content' },
           extra: 'Argument named by session', options: { 'Allow once': 'Allow once', Reject: 'Reject' }, reasonRequired: 'Reason required', reviewRequired: 'Review required',
           reason: 'Reason · Written by session, unverified', masked: '⟦credential masked⟧', sendRejection: 'Send rejection',
@@ -348,7 +348,7 @@ window.__ModuleLoader__.load({
         needsNote: (label) => '「' + label + '」需填写文字',
         'kind.ask': '问题', 'kind.notice': '通知', 'kind.approval': '审批', 'kind.review': '复核',
         approval: approvalWords({
-          needed: '待批准', highRisk: '高危', dsh: 'DSH', session: '目标会话', request: '请求', access: '权限', directory: '工作目录', unknown: '未知',
+          needed: '待批准', highRisk: '高危', dsh: 'DSH', session: '目标会话', access: '权限', directory: '工作目录', unknown: '未知',
           title: (tool) => TOOL_TITLES[tool]?.zh ?? '使用工具', fields: { command: '命令', input: '改动', file_path: '路径', path: '路径', content: '内容' },
           extra: '会话给出的参数', options: { 'Allow once': '允许一次', Reject: '拒绝' }, reasonRequired: '需填写原因', reviewRequired: '待核对全文',
           reason: '申请理由 · 会话写的，未经核实', masked: '⟦凭据已遮盖⟧', sendRejection: '发送拒绝',

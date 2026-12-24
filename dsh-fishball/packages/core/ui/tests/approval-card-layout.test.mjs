@@ -14,23 +14,26 @@ const live = deckLive()
 after(() => live.stop())
 const PX = 1
 const WIDTHS = Object.freeze([[740, { width: 1200, height: 900 }], [390, { width: 390, height: 844 }]])
-/** A word with no place to break. */
-const word = (n) => 'fbtest'.repeat(Math.ceil(n / 6)).slice(0, n)
+/** A word with no place to break, or, when `piece` has a space, words. */
+const word = (n, piece = 'fbtest') => piece.repeat(Math.ceil(n / piece.length)).slice(0, n)
+/** Session titles of 200 characters (the owner, 2026-12-24). */
+const TITLE = Object.freeze({ unbroken: word(200, 'untitled'), spaced: word(200, 'long title ') })
 const wide = (more = {}, assessment = {}) => approvalCard({
-  target: word(90), sessionId: word(120), requestId: word(120), toolName: word(80), reason: word(160), ...more,
+  target: word(90), title: TITLE.unbroken, toolName: word(80), reason: word(160), ...more,
   assessment: { risk: 'high', labels: ['full-access', 'recursive-delete', 'credential', word(90)], mode: word(60), requestedMode: word(60), workdir: '/' + word(200), fields: [field('command', word(170)), field(word(80), 'curl ', danger(word(70)), MASKED, word(70))], ...assessment },
 })
 const long = () => wide({}, { fields: [field('command', word(900)), field('patch', Array.from({ length: 12 }, () => word(200)).join('\n'))] })
 /** [row, the card, what is done before it is measured]. */
 const STATES = Object.freeze([
-  ['short', () => wide()], ['long, collapsed', long], ['long, expanded', long, (d) => pressOn(d, PRESS.expand)],
+  ['short', () => wide()], ['a long title with spaces', () => wide({ title: TITLE.spaced })],
+  ['long, collapsed', long], ['long, expanded', long, (d) => pressOn(d, PRESS.expand)],
   ['blocked', () => wide({}, { blocked: 'incomplete' })], ['over', () => unavailableCard(wide(), 'request-ended')],
   ['over, its rejected call whole', () => unavailableCard(long(), 'rejection-undelivered'), (d) => pressOn(d, PRESS.expand)],
 ])
 /** Page-side: how far the page scrolls sideways (px). */
 const PAGE_OVERFLOW = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'
-/** Page-side: whatever of the front card reaches past its body or hides text sideways, and where the options are. */
-const LAYOUT = String(function layout(px) {
+/** Page-side: whatever of the front card reaches past its body or hides text sideways, what cuts the session's title off, and where the options are. */
+const LAYOUT = String(function layout(px, title) {
   const front = document.querySelector('[data-fishball-deck-front]')
   const area = front.querySelector('[data-fishball-deck-scroll]')
   const view = area.getBoundingClientRect()
@@ -39,15 +42,16 @@ const LAYOUT = String(function layout(px) {
   const seen = [...area.querySelectorAll('*')].filter((el) => el.checkVisibility({ checkVisibilityCSS: true }) && el.offsetWidth !== 1 && el.getClientRects().length > 0)
   const lines = seen.flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === 3 && n.nodeValue.trim()).flatMap((n) => { const range = document.createRange(); range.selectNodeContents(n); return [...range.getClientRects()].map((r) => [el, r]) }))
   const past = [...seen.map((el) => [el, el.getBoundingClientRect()]), ...lines].filter(([, r]) => r.right > view.right + px || r.left < view.left - px).map(([el]) => name(el))
+  const clipped = seen.filter((el) => el.textContent.includes(title) && getComputedStyle(el).overflowY !== 'visible' && el.scrollHeight > el.clientHeight + px).map(name)
   const options = [...front.querySelectorAll('[data-fishball-deck-option]')].map((el) => { const r = el.getBoundingClientRect(); return { label: el.getAttribute('data-fishball-deck-option'), left: Math.round(r.left), width: Math.round(r.width), top: r.top, bottom: r.bottom } })
   return {
-    past: [...new Set(past)], sideways: [...new Set(seen.filter((el) => el.scrollWidth > el.clientWidth + px && el.clientWidth > 0 && getComputedStyle(el).display !== 'inline').map(name))],
+    past: [...new Set(past)], sideways: [...new Set(seen.filter((el) => el.scrollWidth > el.clientWidth + px && el.clientWidth > 0 && getComputedStyle(el).display !== 'inline').map(name))], clipped,
     area: area.scrollWidth - area.clientWidth, options, text: area.textContent.length,
   }
 })
 for (const dark of [false, true]) {
   for (const [width, viewport] of WIDTHS) {
-    deckCase('APPR-C8-EP-01', (dark ? 'dark ' : 'light ') + width + 'px', 'C8 EP: ' + STATES.map(([row]) => row).join('; ') + ', every id, name and path one long word → nothing reaches past the card or scrolls sideways; the options are one column, Allow once above Reject', async (t) => {
+    deckCase('APPR-C8-EP-01', (dark ? 'dark ' : 'light ') + width + 'px', 'C8 EP: ' + STATES.map(([row]) => row).join('; ') + ', every name and path one long word, the session\'s title 200 characters (the owner, 2026-12-24) → nothing reaches past the card or scrolls sideways, the title is not cut off; the options are one column, Allow once above Reject', async (t) => {
       const d = await live.open(t, { width, viewport, lang: dark ? 'zh' : 'en' })
       if (dark) { await d.run('document.body.setAttribute("data-ds-dark-theme", ""), true'); await d.settle() }
       // The harness's own page may already be wider than a narrow viewport: only what a card adds counts.
@@ -55,11 +59,11 @@ for (const dark of [false, true]) {
       for (const [row, make, act] of STATES) {
         const card = make()
         const face = await showCard(d, card)
-        assert.ok(face.approval?.includes(word(120)), row + ': precondition: the approval block is drawn with its long ids')
+        assert.ok(face.approval?.includes(card.approval.title), row + ': the approval block has the whole title')
         await act?.(d)
-        const { past, sideways, area, options } = await d.run('(' + LAYOUT + ')(' + PX + ')')
+        const { past, sideways, clipped, area, options } = await d.run('(' + LAYOUT + ')(' + PX + ', ' + show(card.approval.title) + ')')
         const page = await d.run(PAGE_OVERFLOW)
-        assert.deepEqual({ past, sideways, area: Math.max(area, 0), page }, { past: [], sideways: [], area: 0, page: before }, row)
+        assert.deepEqual({ past, sideways, clipped, area: Math.max(area, 0), page }, { past: [], sideways: [], clipped: [], area: 0, page: before }, row)
         if (row.startsWith('over')) { assert.deepEqual(options, [], row); continue }
         const [first, second] = options
         assert.deepEqual([options.map(({ label }) => label), first.left === second.left && first.width === second.width, first.bottom <= second.top], [[ASKED.allow, ASKED.reject], true, true], row + ': ' + show(options))

@@ -699,6 +699,8 @@ window.__ModuleLoader__.load({
 
       // Characters that show nothing, or change how others show. A line feed, a tab and the ordinary space read as they are.
       const UNSEEN = /(?![ \n\t])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu
+      // An emoji as written: the joiners and variation selectors inside one draw it and hide nothing.
+      const EMOJI = /\p{RGI_Emoji}/gv
       const WORD = /[\p{L}\p{M}\p{N}_]+/gu
       const LATIN = /\p{Script=Latin}/u
       const LOOKALIKE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}]/gu
@@ -711,11 +713,11 @@ window.__ModuleLoader__.load({
         try { return new URL('http://' + host).hostname } catch { return undefined }
       }
       /**
-       * Untrusted `text` as pieces `{text}` and `{code}`: a character that hides or reorders is replaced by its code point; a
-       * look-alike letter in a Latin word, or (not in `prose`, where it is an ordinary word) in one that only looks Latin, is followed by its own, and a host name with such letters by its ASCII form.
+       * Untrusted `text` as pieces `{text}` and `{code}`: a character that hides or reorders is replaced by its code point
+       * (in `prose` not inside an emoji); a look-alike letter in a Latin word, or (not in `prose`, where it is an ordinary word) in one that only looks Latin, is followed by its own, and a host name with such letters by its ASCII form.
        */
       function piecesOf(text, prose = false) {
-        const notes = [...text.matchAll(UNSEEN)].map((match) => ({ start: match.index, end: match.index + match[0].length, code: codePoint(match[0]) }))
+        const notes = [...(prose ? text.replace(EMOJI, (emoji) => ' '.repeat(emoji.length)) : text).matchAll(UNSEEN)].map((match) => ({ start: match.index, end: match.index + match[0].length, code: codePoint(match[0]) }))
         const after = (end, code) => notes.push({ start: end, end, code })
         for (const word of text.matchAll(WORD)) {
           if (LATIN.test(word[0]) || (!prose && DISGUISED.test(word[0]))) for (const match of word[0].matchAll(LOOKALIKE)) after(word.index + match.index + match[0].length, codePoint(match[0]))

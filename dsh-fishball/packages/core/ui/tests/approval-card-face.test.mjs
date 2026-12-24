@@ -14,7 +14,7 @@ import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
 import { MANAGER, deckFrame, entryKey, qCard, single, answerBody } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertNoPost, assertPosts, bodiesOf, confirmBy, deckCase, dshSaw, pickedLabels, show, skipWithText, sleep, until } from './support/deck-steps.mjs'
-import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, extraField, faceOf, field, fieldOf, glyphs, nextCard, openApproval, optionOf, pressOn, rejectBody, reviewAll, showCard, shownOf, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
+import { ASKED, FACE_WORDS, MARK, MASKED, NOTE, PRESS, TAG, allow, approvalCard, assertNothingChosen, commandCard, danger, extraField, faceOf, field, fieldOf, glyphs, idsIn, nextCard, openApproval, optionOf, pressOn, rejectBody, reviewAll, showCard, shownOf, squash, unavailableCard, untilFace, visible } from './support/approval-card.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -43,7 +43,7 @@ for (const lang of LANGS) {
     }
     compare(rows)
   })
-  deckCase('APPR-C1-DT-02', 'title behind and on the pile ' + lang, 'C1.1 (' + lang + '): the same title on the closed pile and on the tab of the card behind another', async (t) => {
+  deckCase('APPR-C1-DT-02', 'title behind and on the pile ' + lang, 'C1.1 (' + lang + '): the same title on the closed pile and on the tab of the card behind another; neither has a session or request id (the owner, 2026-12-24)', async (t) => {
     const d = await live.open(t, { lang })
     const front = approvalCard({ toolName: 'edit' })
     const behind = approvalCard({ toolName: 'glob' })
@@ -54,6 +54,8 @@ for (const lang of LANGS) {
     assert.ok(pile.includes(TAG[lang]) && pile.includes(FACE_WORDS[lang].change), 'the pile: ' + pile)
     assert.ok(back.tab.includes(TAG[lang]) && back.tab.includes(FACE_WORDS[lang].read), 'behind: ' + back.tab)
     assert.equal(/FBTEST-CORE-SENTENCE/.test(pile + back.tab), false, 'never core\'s sentence: ' + pile + ' / ' + back.tab)
+    const layers = await d.run('[...document.querySelectorAll(".fb-deck-layer.fb-deck-back")].map((el) => el.textContent).join(" ")')
+    assert.deepEqual([idsIn(pile, front, behind), layers.includes(FACE_WORDS[lang].read), idsIn(layers, front, behind)], [[], true, []], 'no id: ' + pile + ' / ' + layers)
   })
   deckCase('APPR-C1-EP-01', 'chips ' + lang, 'C1.2 (' + lang + '): "' + FACE_WORDS[lang].chip + '" with the shield first, then the Project chip, the Task chip and the time', async (t) => {
     const issuer = { sessionId: 'fbtest-ac-task-session', taskId: 'T-AC', projectId: 'p_fbtest_ac' }
@@ -164,20 +166,38 @@ deckCase('APPR-D1-EP-01', 'a hostile name', 'D1 × C2 EP: added arguments whose 
 // ============================================================================ C1 identity, access, directory, options
 for (const lang of LANGS) {
   const words = FACE_WORDS[lang]
-  deckCase('APPR-C1-DT-04', 'identity ' + lang, 'C1.4 DT (' + lang + '): the DSH\'s name, else its id; the session and request ids; "tool · mode", with " → requested" only when it differs; the directory or ' + words.nowhere + '; each field by its name; the reason under its warning', async (t) => {
+  deckCase('APPR-C1-DT-04', 'identity ' + lang, 'C1.4 DT (' + lang + '): the DSH\'s name, else its id; the session\'s title after "' + words.session + '", an empty one leaves that whole field out and nothing else (the owner, 2026-12-24); "tool · mode", with " → requested" only when it differs; the directory or ' + words.nowhere + '; each field by its name; the reason under its warning', async (t) => {
     const d = await pageOf(t, lang)
     const read = async (request) => { const card = approvalCard(request); const face = await showCard(d, card); return { ...face, line: squash(face.approval), card } }
-    const full = await read({ toolName: 'edit', sessionId: 'fbtest-worker-77', assessment: { mode: 'read-only', requestedMode: 'workspace-write', workdir: '/fbtest/elsewhere', fields: [field('file_path', '/fbtest/a.txt'), field('old_string', 'FBTEST-OLD'), field('new_string', 'FBTEST-NEW')] } })
+    const full = await read({ toolName: 'edit', title: 'FBTEST-SESSION 77', assessment: { mode: 'read-only', requestedMode: 'workspace-write', workdir: '/fbtest/elsewhere', fields: [field('file_path', '/fbtest/a.txt'), field('old_string', 'FBTEST-OLD'), field('new_string', 'FBTEST-NEW')] } })
     const same = await read({ assessment: { mode: 'workspace-write', requestedMode: 'workspace-write' } })
     const bare = await read({ target: null, assessment: { workdir: undefined } })
+    const [titled, untitled] = [await read({}), await read({ title: '' })]
+    const solid = (text) => text.replaceAll(' ', '')
     compare([
       ['name', full.line.includes('FBTEST-DSH'), true], ['no name', bare.line.includes('t-fbtest-approval'), true],
-      ['session', full.line.includes('fbtest-worker-77'), true], ['request', full.line.includes(full.card.approval.requestId), true],
+      ['session', solid(full.line).includes(solid(words.session + 'FBTEST-SESSION 77')), true],
+      ['an empty title', [solid(untitled.line), idsIn(untitled.text, untitled.card)], [solid(titled.line).replace(solid(words.session + titled.card.approval.title), ''), []]],
+      ['an empty title, its label', untitled.line.includes(words.session), false],
       ['another mode', full.line.includes('edit · read-only → workspace-write'), true], ['the same mode', [same.line.includes('bash · workspace-write'), same.line.includes('→')], [true, false]], ['no requested mode', bare.line.includes('→'), false],
       ['directory', full.line.includes('/fbtest/elsewhere'), true], ['no directory', [bare.line.includes(words.nowhere), full.line.includes(words.nowhere)], [true, false]],
       ['fields', full.fields.map(({ name, text }) => [name, ['/fbtest/a.txt', 'FBTEST-OLD', 'FBTEST-NEW'].filter((value) => text.includes(value))]), [['file_path', ['/fbtest/a.txt']], ['old_string', ['FBTEST-OLD']], ['new_string', ['FBTEST-NEW']]]],
       ['reason', [full.reason?.includes('FBTEST-REASON list the sources'), full.line.includes(words.reason), full.line.indexOf(words.reason) < full.line.indexOf('FBTEST-REASON')], [true, true, true]],
     ])
+  })
+  deckCase('APPR-C1-DT-05', 'no id ' + lang, 'DT (the owner, 2026-12-24) (' + lang + '): low, high and unknown risk, blocked, ended and undelivered → the session by its title; no "' + words.request + '" row, no session or request id anywhere on the card', async (t) => {
+    const d = await pageOf(t, lang)
+    const rows = []
+    const check = async (row, card) => {
+      const face = await showCard(d, card)
+      // A state line may itself speak of the request.
+      const line = squash(face.approval).replace(squash(face.state), '')
+      rows.push([row, [line.includes(words.session), line.includes(card.approval.title), line.includes(words.request), idsIn(face.text, card)], [true, true, false, []]])
+    }
+    for (const risk of ['low', 'high', 'unknown']) await check(risk, approvalCard({ assessment: { risk, labels: risk === 'low' ? [] : ['unknown'] } }))
+    for (const blocked of ['incomplete', 'hidden']) await check(blocked, approvalCard({ assessment: { blocked } }))
+    for (const reason of Object.keys(UNAVAILABLE)) await check(reason, unavailableCard(approvalCard(), reason))
+    compare(rows)
   })
   deckCase('APPR-C1-EP-02', 'options ' + lang, 'C1.5 (' + lang + '): ' + words.allow + ' above ' + words.reject + ', in the page\'s words with core\'s labels in the hook; Reject says ' + words.needsReason + '; both radios, none selected; Skip stays', async (t) => {
     const d = await pageOf(t, lang)
@@ -190,7 +210,7 @@ for (const lang of LANGS) {
 
 // ============================================================================ C2 text, never markup
 const HOSTILE = '<img src=x onerror="window.__fbtestPwned=1"><script>window.__fbtestPwned=2</script><b>bold</b> **strong** [link](https://evil.test) ![i](https://evil.test/i.png) <a href="javascript:1">a</a> &lt; ' + FACE_WORDS.en.masked
-deckCase('APPR-C2-EP-01', 'hostile text in every field', 'C2 EP: HTML, Markdown, a link, an image, an entity and the masked block\'s own characters in the DSH name, ids, tool, modes, directory, field, danger part, reason and an unknown label → each shown literally, no element made, no script run, nothing masked', async (t) => {
+deckCase('APPR-C2-EP-01', 'hostile text in every field', 'C2 EP: HTML, Markdown, a link, an image, an entity and the masked block\'s own characters in the DSH name, session title, tool, modes, directory, field, danger part, reason and an unknown label → each shown literally, no element made, no script run, nothing masked', async (t) => {
   const d = await pageOf(t)
   const at = (place) => place + ' ' + HOSTILE
   const card = approvalCard({
@@ -203,7 +223,8 @@ deckCase('APPR-C2-EP-01', 'hostile text in every field', 'C2 EP: HTML, Markdown,
   await sleep(QUIET_MS)
   const face = await faceOf(d)
   const all = squash(face.risk?.text + ' ' + face.approval)
-  assert.deepEqual(['P-target', 'P-session', 'P-request', 'P-tool', 'P-reason', 'P-label', 'P-mode', 'P-asked', 'P-dir', 'P-text', 'P-danger'].filter((place) => !all.includes(at(place))), [], 'every text is shown as it is written')
+  assert.doesNotMatch(face.text, /P-session|P-request/, 'no id (the owner, 2026-12-24)')
+  assert.deepEqual(['P-target', 'P-title', 'P-tool', 'P-reason', 'P-label', 'P-mode', 'P-asked', 'P-dir', 'P-text', 'P-danger'].filter((place) => !all.includes(at(place))), [], 'every text is shown as it is written')
   assert.deepEqual([face.markup, face.scripts, face.masked], [[], null, []], 'no markup, no script, no masked block')
 })
 deckCase('APPR-C2-DT-01', 'danger and masked parts', 'C2 DT: a danger part is marked and only it; a masked part is the system\'s block in the page\'s words, also when it carries a text; the same characters typed are plain text', async (t) => {
@@ -234,16 +255,16 @@ deckCase('APPR-C2-EP-02', 'hidden characters in a command', 'C2 EP: each control
   const plain = fieldOf(await showCard(d, commandCard('a b\tc\nd é 中 😀 $HOME \\ \'q\'')))
   compare([...rows, ['ordinary characters', plain.codes, []]])
 })
-deckCase('APPR-C2-EP-03', 'a hidden character in every place', 'C2 EP: U+202E in the DSH name, session and request id, tool, mode, directory, a danger part, the reason and an unknown label, and the selection mark in each too → one code block each, the character itself nowhere', async (t) => {
+deckCase('APPR-C2-EP-03', 'a hidden character in every place', 'C2 EP: U+202E in the DSH name, session title, tool, mode, directory, a danger part, the reason and an unknown label, and the selection mark in each too → one code block each, the character itself nowhere; none for the session and request ids, which are not shown (the owner, 2026-12-24)', async (t) => {
   const d = await pageOf(t)
   for (const character of ['\u202E', MARK]) {
     const bad = (word) => word + character + 'x'
     const face = await showCard(d, approvalCard({
-      target: bad('dsh'), sessionId: bad('ses'), requestId: bad('req'), toolName: bad('tool'), reason: bad('reason'),
+      target: bad('dsh'), title: bad('title'), sessionId: bad('ses'), requestId: bad('req'), toolName: bad('tool'), reason: bad('reason'),
       assessment: { risk: 'high', labels: [bad('label')], mode: bad('mode'), workdir: bad('dir'), fields: [field('command', danger(bad('rm')))] },
     }))
     const code = codeOf(character.codePointAt(0))
-    assert.deepEqual([face.codes.filter((text) => text.includes(code)).length, face.text.includes(character)], [9, false], code + ': ' + squash(face.text))
+    assert.deepEqual([face.codes.filter((text) => text.includes(code)).length, face.text.includes(character)], [8, false], code + ': ' + squash(face.text))
     assert.deepEqual([pickedLabels(await d.state()), (await d.input()).draft], [[], ''], 'nothing the request says chooses or types anything')
   }
 })
@@ -278,11 +299,42 @@ const LOOKALIKES = Object.freeze([
 deckCase('APPR-D5-EP-01', 'words of look-alikes alone', 'D5 EP: ' + LOOKALIKES.map(([row]) => row).join('; ') + ' → each letter of a word made only of Cyrillic or Greek letters that all look Latin is followed by its code point; an ordinary word has none', async (t) => {
   compare(await namedRows(await pageOf(t), LOOKALIKES))
 })
-deckCase('APPR-D5-EP-02', 'in every place', 'D5 EP: such a word as the DSH name, session id, tool, directory, a path, an added argument\'s name and value, and in the reason → its four letters are named in each but the reason, where it is an ordinary word', async (t) => {
+deckCase('APPR-D5-EP-02', 'in every place', 'D5 EP: such a word as the DSH name, session title, tool, directory, a path, an added argument\'s name and value, and in the reason → its four letters are named in each but the title (the owner, 2026-12-24) and the reason, where it is an ordinary word', async (t) => {
   const d = await pageOf(t)
-  const face = await showCard(d, approvalCard({ target: C_COCO, sessionId: C_COCO, toolName: C_COCO, reason: C_COCO, assessment: { workdir: '/' + C_COCO, fields: [field('path', '/' + C_COCO), extraField(C_COCO, C_COCO)] } }))
+  const face = await showCard(d, approvalCard({ target: C_COCO, title: C_COCO, toolName: C_COCO, reason: C_COCO, assessment: { workdir: '/' + C_COCO, fields: [field('path', '/' + C_COCO), extraField(C_COCO, C_COCO)] } }))
   const named = (text) => (text.match(/U\+04(41|3E)/g) ?? []).length
-  assert.deepEqual([named(face.approval), named(face.reason)], [7 * C_COCO.length, 0], squash(face.approval))
+  assert.deepEqual([named(face.approval), named(face.reason)], [6 * C_COCO.length, 0], squash(face.approval))
+})
+/** Ordinary session titles: [row, the title]. */
+const SESSION_TITLES = Object.freeze([
+  ['Russian, with look-alike words', '\u0421\u0431\u043E\u0440\u043A\u0430: \u0441 \u0432\u0441\u0435 \u041D\u0415\u0422 ' + C_COCO], ['Greek', '\u03BA\u03B1\u03B9 ' + G_CAP], ['Chinese', '\u4FEE\u590D\u767B\u5F55'], ['Hebrew', '\u05E9\u05DC\u05D5\u05DD \u05E2\u05D5\u05DC\u05DD'], ['accents and an emoji', 'Caf\u00E9 \u{1F600}'],
+  ['an emoji with a variation selector', '\u2699\uFE0F Setup'], ['a joined emoji', 'Dev \u{1F468}\u200D\u{1F4BB} x'], ['a keycap', '1\uFE0F\u20E3 first'], ['a flag', '\u{1F1F3}\u{1F1FF} site'], ['a joined flag with a variation selector', '\u{1F3F3}\uFE0F\u200D\u{1F308} site'],
+])
+deckCase('APPR-C1-EP-04', 'session titles in any script', 'EP (the owner, 2026-12-24): ' + SESSION_TITLES.map(([row]) => row).join('; ') + ' → the title reads as it is written, with no code mark', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (const [row, title] of SESSION_TITLES) {
+    const face = await showCard(d, approvalCard({ title }))
+    rows.push([row, [face.approval.includes(title), face.codes, /U\+[0-9A-F]{4}/.test(face.approval)], [true, [], false]])
+  }
+  compare(rows)
+})
+const [GEAR, CODER] = ['\u2699\uFE0F', '\u{1F468}\u200D\u{1F4BB}']
+/** [row, the request, the code points written out in it, what still shows as written]. */
+const JOINERS = Object.freeze([
+  ['a joiner between letters', { title: 'a\u200Db' }, ['U+200D']], ['a variation selector between letters', { title: 'a\uFE0Fb' }, ['U+FE0F']],
+  ['a joiner between an emoji and a letter', { title: '\u{1F468}\u200Dx' }, ['U+200D']], ['a joiner between a letter and an emoji', { title: 'x\u200D\u{1F4BB}' }, ['U+200D']],
+  ['a whole emoji beside such a joiner', { title: CODER + ' a\u200Db' }, ['U+200D'], CODER],
+  ['emoji in a command', { assessment: { fields: [field('command', 'echo ' + GEAR + ' ' + CODER)] } }, ['U+FE0F', 'U+200D']],
+])
+deckCase('APPR-C1-EP-05', 'joiners outside an emoji', 'EP (the owner, 2026-12-24): ' + JOINERS.map(([row]) => row).join('; ') + ' → one code each; only a title\'s whole emoji keeps its own', async (t) => {
+  const d = await pageOf(t)
+  const rows = []
+  for (const [row, request, codes, kept = ''] of JOINERS) {
+    const { approval, codes: shown } = await showCard(d, approvalCard(request))
+    rows.push([row, [shown.map((code) => code.match(/U\+[0-9A-F]{4,6}/)?.[0] ?? code), approval.includes(kept), /[\u200D\uFE0F]/.test(approval.replace(kept, ''))], [codes, true, false]])
+  }
+  compare(rows)
 })
 /** [row, the session's reason, the letters that must be followed by their code point there]. */
 const REASONS = Object.freeze([
@@ -344,16 +396,13 @@ const ORDERS = Object.freeze([
   ['a danger part between two', { fields: [field('command', ALEF + ' ', danger('-rf'), ' ' + BET)] }, [ALEF + ' -rf ' + BET]],
   ['a path field and the directory', { workdir: '/d/' + BET + '/' + ALEF + '/e', fields: [field('file_path', '/a/' + ALEF + '/' + BET + '/c')] }, ['/a/' + ALEF + '/' + BET + '/c', '/d/' + BET + '/' + ALEF + '/e']],
 ])
-deckCase('APPR-C2-EP-06', 'right-to-left letters', 'C2 EP: ' + ORDERS.map(([row]) => row).join('; ') + '; the session and request ids → every letter is drawn in the order it is written, left to right', async (t) => {
+deckCase('APPR-C2-EP-06', 'right-to-left letters', 'C2 EP: ' + ORDERS.map(([row]) => row).join('; ') + ' → every letter is drawn in the order it is written, left to right', async (t) => {
   const d = await pageOf(t)
   const rows = []
-  const check = async (row, request, texts) => {
-    await showCard(d, approvalCard(request))
+  for (const [row, assessment, texts] of ORDERS) {
+    await showCard(d, approvalCard({ assessment }))
     for (const text of texts) rows.push([row + ' ' + text, await d.run('(' + DRAWN + ')(' + show(text) + ')'), text.replaceAll(' ', '')])
   }
-  for (const [row, assessment, texts] of ORDERS) await check(row, { assessment }, texts)
-  const [session, request] = ['s-' + ALEF + '-1-' + BET, ALEF + '-r-2-' + BET]
-  await check('ids', { sessionId: session, requestId: request }, [session, request])
   compare(rows)
 })
 
@@ -393,7 +442,7 @@ for (const lang of LANGS) {
       const face = await showCard(d, unavailableCard(approvalCard({ assessment: { risk: 'high', labels: ['delete'] } }), reason))
       const line = squash(face.approval)
       const call = reason === UNDELIVERED
-      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'fbtest-worker-1', 'apr_'].filter((id) => line.includes(id)).length, face.fields.length, face.text.includes('ls -la src'), line.includes('/fbtest/work'), face.reason, face.text.includes('FBTEST-REASON'), face.options.length, face.places.includes('skip')], [FACE_WORDS[lang][word], 3, call ? 1 : 0, call, call, null, false, 0, true]])
+      rows.push([reason, [squash(face.state), ['FBTEST-DSH', 'FBTEST-WORKER title'].filter((name) => line.includes(name)).length, face.fields.length, face.text.includes('ls -la src'), line.includes('/fbtest/work'), face.reason, face.text.includes('FBTEST-REASON'), face.options.length, face.places.includes('skip')], [FACE_WORDS[lang][word], 2, call ? 1 : 0, call, call, null, false, 0, true]])
     }
     compare(rows)
     await d.setDraft(MARK + NOTE)

@@ -21,7 +21,7 @@ export const NOTE = 'FBTEST only this once'
 // ------------------------------------------------------------------ the contract's words
 export const FACE_WORDS = Object.freeze({
   en: Object.freeze({
-    allow: 'Allow once', reject: 'Reject', needsReason: 'Reason required', chip: 'Approval needed', high: 'High risk', unknown: 'Risk unknown', nowhere: 'Unknown',
+    allow: 'Allow once', reject: 'Reject', needsReason: 'Reason required', chip: 'Approval needed', session: 'Session', request: 'Request', high: 'High risk', unknown: 'Risk unknown', nowhere: 'Unknown',
     reason: 'Reason · Written by session, unverified', masked: '⟦credential masked⟧', lines: (m, n) => m + ' / ' + n + ' lines', characters: (m, n) => m + ' / ' + n + ' characters',
     expand: 'Show all', collapse: 'Collapse', reviewed: 'I reviewed all details', review: 'Review required', rejects: 'Send rejection',
     incomplete: 'Incomplete arguments · Ask session to resubmit', hidden: 'The masked part may be what runs · Ask session to pass the credential another way',
@@ -31,7 +31,7 @@ export const FACE_WORDS = Object.freeze({
     labels: Object.freeze({ 'full-access': 'Full access', 'recursive-delete': 'Recursive deletion', delete: 'Deletion', overwrite: 'Overwrite', publish: 'Publish', upload: 'Upload', system: 'System change', credential: 'Credential use', unknown: 'Risk unknown' }),
   }),
   zh: Object.freeze({
-    allow: '允许一次', reject: '拒绝', needsReason: '需填写原因', chip: '待批准', high: '高危', unknown: '风险未明', nowhere: '未知',
+    allow: '允许一次', reject: '拒绝', needsReason: '需填写原因', chip: '待批准', session: '目标会话', request: '请求', high: '高危', unknown: '风险未明', nowhere: '未知',
     reason: '申请理由 · 会话写的，未经核实', masked: '⟦凭据已遮盖⟧', lines: (m, n) => m + ' / ' + n + ' 行', characters: (m, n) => m + ' / ' + n + ' 字符',
     expand: '展开全部', collapse: '收起', reviewed: '已核对全部内容', review: '待核对全文', rejects: '发送拒绝',
     incomplete: '参数不完整 · 请会话重新申请', hidden: '遮盖处可能是要执行的内容 · 请会话换方式传凭据',
@@ -127,6 +127,8 @@ export const untilFace = (d, check) => untilValue(() => faceOf(d), (face) => fac
 export const squash = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
 /** The letters of `source` that `text` shows, in the order it shows them. */
 export const shownOf = (text, source) => { const known = new Set([...source].filter((c) => c.trim())); return [...String(text ?? '')].filter((c) => known.has(c)).join('') }
+/** The raw session and request ids of `cards` that `text` shows: the card's text never has one (the owner, 2026-12-24). */
+export const idsIn = (text, ...cards) => cards.flatMap(({ approval }) => [approval.sessionId, approval.requestId]).filter((id) => text.includes(id))
 export const fieldOf = (face, name = 'command') => face?.fields.find((item) => item.name === name)
 export const optionOf = (face, label) => face?.options.find((item) => item.label === label)
 
