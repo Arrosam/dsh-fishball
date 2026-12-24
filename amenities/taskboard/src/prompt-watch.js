@@ -14,7 +14,7 @@ import { isClosed, isWatching, SESSION_STATE, STATUS, WATCH_STATE } from './cons
 import { CODE } from './constants/transitions.js'
 import { checkFields, codePoints, explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
 import { isComplete, runOf } from './procedures.js'
-import { projectSessionArchived } from './project-handoff.js'
+import { isSuspended } from './project-suspend.js'
 import { claimOf } from './projects.js'
 import { hasTaskSession, managerAddress, withNotice, withTasks, withTaskWake } from './tasks.js'
 import { halted, isPromptWatch } from './watch/classification.js'
@@ -69,8 +69,7 @@ export const isWatchWrite = (task, args) => (Object.hasOwn(args, 'watch') && ext
 export function watchHold(doc, task) {
   if (doc.paused) return WATCH_HOLD.boardPaused
   if (isStopped(doc, task.id)) return WATCH_HOLD.stopped
-  const project = doc.projects.find((item) => item.id === task.project_id)
-  return project !== undefined && projectSessionArchived(project) ? WATCH_HOLD.archived : undefined
+  return isSuspended(doc, task) ? WATCH_HOLD.archived : undefined
 }
 
 /** Whether `task`'s own Session has a watch on it. One somebody else set is none: the Session may not even know of it. */

@@ -1,8 +1,9 @@
-// Four Project levels, and reclaim = archive of one Project (owner, 2026-12-24), written by the test subagent from the
-// requirements only. Main path: the depth boundary; the owner's and a direct parent's archive with its one notice to the
-// parent; the refusals that change nothing; unarchive of one Project.
+// Four Project levels, and reclaim = archive of a Project with its sub-Projects (owner, 2026-12-24), written by the test subagent
+// from the requirements only. Main path: the depth boundary; the owner's archive, whatever is still open, and a direct parent's
+// where nothing is, with the one notice to the parent; the refusals that change nothing; unarchive. What an archive does to
+// unfinished tasks is project-archive-any.test.mjs, a parent's question to the owner project-archive-ask.test.mjs.
 // Level: the real board row over ps1-worker/world.mjs (ROOT > OWN > CHILD, SIB beside OWN). Techniques: BVA (level 4 / 5),
-// decision tables (caller x Project; what is still open), state transition (archived -> unarchived).
+// decision tables (caller x Project; what is still open x caller), state transition (archived -> unarchived).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PROJECT } from './system/constants/projects.mjs'
@@ -39,11 +40,12 @@ function noticesOf(w, id) {
   const about = stored.filter((fact) => fact.taskIds?.length === 0 && String(fact.text).includes(id))
   return [...new Map(about.map((fact) => [fact.noticeId, fact])).values()]
 }
-/** The one core archive of X's own session and the one waking notice to its parent; answers the notice's text. */
-function assertReclaimed(w, out, id, parent) {
-  const session = sessionOf(w, id)
-  assert.deepEqual([out?.ok, out?.projectId, out?.sessions], [true, id, [session]], json(out))
-  assert.deepEqual(archiveRequests(w), [{ projectId: id, projectSessionIds: [session] }], 'its own session alone')
+/** The one core archive of X's own session, after those of `along`, and the one waking notice to its parent; answers the notice's text. */
+function assertReclaimed(w, out, id, parent, along = []) {
+  const sessions = [...along, id].map((each) => sessionOf(w, each))
+  assert.deepEqual([out?.ok, out?.projectId, out?.sessions, out?.pending], [true, id, sessions, undefined], json(out))
+  assert.deepEqual(archiveRequests(w), [{ projectId: id, projectSessionIds: sessions }], 'one call, its own session last')
+  assert.deepEqual(along.flatMap((each) => noticesOf(w, each).filter((fact) => fact.projectId !== parent)), [], 'no other notice')
   const notices = noticesOf(w, id)
   assert.deepEqual(notices.map((fact) => [fact.wake, fact.recipient, fact.projectId]), [[true, 'project', parent]], json(notices))
   const [{ text }] = notices
@@ -51,10 +53,11 @@ function assertReclaimed(w, out, id, parent) {
   assert.ok(text.includes(project(w, id).name), text)
   return text
 }
-/** The text counts `done` done and `dropped` dropped tasks. */
-function assertCounts(text, done, dropped) {
-  for (const [count, word] of [[done, 'done'], [dropped, 'dropped']]) assert.match(text, new RegExp('\\b' + count + '\\b[^\\d\\n]{0,12}' + word + '|' + word + '[^\\d\\n]{0,12}\\b' + count + '\\b', 'i'))
+/** The text counts `count` tasks as `word`. */
+function assertCount(text, count, word) {
+  assert.match(text, new RegExp('\\b' + count + '\\b[^\\d\\n]{0,12}' + word + '|' + word + '[^\\d\\n]{0,12}\\b' + count + '\\b', 'i'))
 }
+function assertCounts(text, done, dropped) { for (const [count, word] of [[done, 'done'], [dropped, 'dropped']]) assertCount(text, count, word) }
 /** `run` is refused with `expected` and neither archives, notifies nor writes. */
 async function assertRefused(w, id, run, expected) {
   const facts = () => ({ doc: json(w.doc()), archive: w.projectCalls.archive.length, notices: noticesOf(w, id).length })
@@ -105,24 +108,34 @@ test('RECLAIM-SUBTREE-EP the notice also counts the tasks of the sub-Projects ar
   assert.ok(text.includes(DONE.title), text)
 })
 
-test('RECLAIM-CALLER-DT only the direct parent\'s session reclaims: main, the grandparent, a sibling and the Project itself are refused project-not-owned', async (t) => {
+test('RECLAIM-CALLER-DT only the direct parent\'s session reclaims: main, the grandparent, a sibling and the Project itself are refused project-not-owned, also with open tasks, and no card is filed', async (t) => {
   const w = await reclaimWorld(t)
   for (const [manager, id] of [[P.default, P.sib], [P.root, P.child], [P.own, P.sib], [P.sib, P.sib]]) {
     await assertRefused(w, id, () => byManager(w, manager, id), { code: CODE.notOwned, field: 'id' })
   }
+  assert.deepEqual(w.questions(), [])
 })
 
-test('RECLAIM-OPEN-DT open work refuses project-open-work with its reason and count, checked in order: active sub-Projects, open tasks, the running session', async (t) => {
+/** A watching task of its manager's Project: no unfinished work. */
+const addWatch = async (w, manager) => accepted(await w.manage(manager, TB2A.tool.add, { tasks: [{ kind: 'watching', watch: { prompt: 'fbtest look', everyMinutes: 60 } }] }), 'add a watch')
+
+test('RECLAIM-OPEN-DT the owner archives a Project whose session runs, with open tasks and an active sub-Project: both sessions in one call, and the parent reads how many tasks are unfinished, watching ones not counted', async (t) => {
   const w = await reclaimWorld(t)
-  const refusedFor = async (id, reason, count) => assertHint(await assertRefused(w, id, () => byOwner(w, id), { code: OPEN_WORK, reason, count }))
+  await addWatch(w, P.own)
   w.runningProject(P.own)
-  await refusedFor(P.own, 'projects', 1)
-  w.archiveProject(sessionOf(w, P.child))
-  await refusedFor(P.own, 'tasks', 2)
+  const text = assertReclaimed(w, await byOwner(w, P.own), P.own, P.root, [P.child])
+  // OWN's two and CHILD's one.
+  assertCount(text, 3, 'unfinished')
+})
+
+test('RECLAIM-OPEN-DT a parent\'s session archives at once a Project with only a watching task open, but not while its Project session runs: project-open-work, running, 1, with a hint, and no card', async (t) => {
+  const w = await reclaimWorld(t)
+  await addWatch(w, P.sib)
   w.runningProject(P.sib)
-  await refusedFor(P.sib, 'running', 1)
+  assertHint(await assertRefused(w, P.sib, () => byManager(w, P.root, P.sib), { code: OPEN_WORK, reason: 'running', count: 1 }))
+  assert.deepEqual(w.questions(), [])
   w.runningProject(P.sib, false)
-  assertReclaimed(w, await byOwner(w, P.sib), P.sib, P.root)
+  assertReclaimed(w, await byManager(w, P.root, P.sib), P.sib, P.root)
 })
 
 test('RECLAIM-REFUSE-EP the Default Project, an archived Project and a refusal of core\'s are answered with their codes and leave no notice', async (t) => {
@@ -138,7 +151,7 @@ test('RECLAIM-REFUSE-EP the Default Project, an archived Project and a refusal o
   await assertRefused(w, HOME, () => byOwner(w, HOME), { code: CODE.archived })
 })
 
-test('RECLAIM-UNARCHIVE-ST the owner\'s unarchive restores the selected Project\'s own session; its archived sub-Project stays archived', async (t) => {
+test('RECLAIM-UNARCHIVE-ST the owner\'s unarchive restores the selected Project\'s own session; its sub-Project that was archived on its own stays archived', async (t) => {
   const w = await reclaimWorld(t)
   for (const id of [P.own, P.child]) w.archiveProject(sessionOf(w, id))
   const out = await w.ownerPost(ROUTE.unarchive, { projectId: P.own })

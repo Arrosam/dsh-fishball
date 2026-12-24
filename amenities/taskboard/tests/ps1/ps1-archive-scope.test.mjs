@@ -2,8 +2,8 @@
 // requirements only. F1: a Project whose session is already archived is started by nothing: its repeated create is
 // refused project-archived and recovery passes it by until it is unarchived. F2: while the start of a bound child runs,
 // the delete confirm of its parent and grandparent, and archive, unarchive and delete confirm of the child itself, are
-// refused project-session-unavailable; a start that has not bound, or of an unrelated Project, blocks no delete. Archive and
-// unarchive reach one Project alone (2026-12-24, project-reclaim.test.mjs). An archive still in core is ps1-archive-inflight.test.mjs.
+// refused project-session-unavailable; a start that has not bound, or of an unrelated Project, blocks no delete. What an archive takes
+// along is project-archive-any.test.mjs. An archive still in core is ps1-archive-inflight.test.mjs.
 // Level: the real store and service over ps1/world.mjs. Techniques: decision tables (standing x repeated create; running
 // start x refused Project x how it ends), EP of starts that do not block, state transitions (unarchive, settle).
 import assert from 'node:assert/strict'

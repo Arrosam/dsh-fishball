@@ -31,6 +31,8 @@ export const ID = Object.freeze({
   task: 't_',
   project: 'p_',
   deletion: 'pd_',
+  /** One question to the owner whether a Project may be archived (project-reclaim.js); also its card. */
+  archiveRequest: 'pa_',
   handoffRequest: 'hr_',
   memo: 'm_',
   binding: 'b_',

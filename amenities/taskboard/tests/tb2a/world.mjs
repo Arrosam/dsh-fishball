@@ -142,14 +142,16 @@ async function waitFor(predicate, label, timeoutMs = 4000) {
 /**
  * Boot the row over a fake host and fake core (`extend(instance, state)` answers the instance to publish, with a case's
  * own core members). `disk` (../script-watch/world.mjs storedBoard) keeps the board in a real profile home instead of
- * memory; `attaches` false does not wait for a board that is expected to stay unavailable. Exposes:
+ * memory; `attaches` false does not wait for a board that is expected to stay unavailable. `archived` names the Project
+ * sessions DSH holds as archived from the start, and makes its archive readable then (workspaceRegistry); `language` is DSH's
+ * language preference (undefined: no settings service). Exposes:
  *  - doc(), revision(), writes (domain snapshots), warnings
  *  - core.calls: projectSessions/taskSessions/bridge/queue records
  *  - mainInfo/projectInfo(projectId): registered tools, prompt sections/contexts
  *  - callMain/callProject: execute registered tools as the setup agent with a host exec
  *  - planEnsure/planTaskEnsure/planMessage, archiveProject, runningProject, addTarget/listSession
  */
-export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true }, extend = (base) => base, disk, attaches = true } = {}) {
+export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId = 'session-tb2a-main', targets = [], ownerWordsByTurn = {}, config = { taskSessions: true }, extend = (base) => base, disk, attaches = true, archived, language } = {}) {
   const row = await rowModule(path.join(import.meta.dirname, '..', '..', 'index.js'))
   const state = {
     doc: disk ? disk.read() : { ...clone(initialDoc), reset: STAMP, migration: { from: null, ...STAMP } },
@@ -163,7 +165,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     queueCalls: { setSource: [], enqueueForTask: [], enqueueForProject: [], withdrawProjectTask: [] },
     listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [], targetsChange: [] },
     ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
-    archivedProjects: new Set(), runningProjects: new Set(), page: undefined,
+    archivedProjects: new Set(archived), runningProjects: new Set(), page: undefined,
   }
   const domain = {
     global: { get: () => state.doc, set: async (next) => { disk?.write(next); state.doc = next; state.writes.push(next) } },
@@ -323,11 +325,16 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     state.logs.push({ level, line, writes: state.writes.length })
     if (level === 'warn' || level === 'error') state.warnings.push(line)
   }
+  /** DSH services only the cases that name them have. */
+  const services = {
+    ...(language === undefined ? {} : { settings: { describe: () => [{ ns: 'locale', value: { preference: language } }] } }),
+    ...(archived === undefined ? {} : { workspaceRegistry: { get archivedSessionIds() { return [...state.archivedProjects] } } }),
+  }
   const ctx = {
     logger: () => ({ warn: log('warn'), error: log('error'), info: log('info'), debug: log('debug') }),
     storage: { domain: { open: async () => openDomain() } },
     connection: { fetch: { register: (entry) => { state.routes.set(entry.methods[0] + ' ' + entry.path, entry.fetch); return () => {} } } },
-    get: (name) => (name === FISHBALL_HOST.service ? provided : name === 'profileContext' && disk ? { home: disk.home } : undefined),
+    get: (name) => (name === FISHBALL_HOST.service ? provided : name === 'profileContext' && disk ? { home: disk.home } : services[name]),
     on: (name, fn) => { listeners.push({ name, fn }); return () => {} },
     effect: (fn) => { const dispose = fn(); if (typeof dispose === 'function') effects.push(dispose); return dispose },
   }

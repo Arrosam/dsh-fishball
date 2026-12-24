@@ -76,6 +76,10 @@ released, and update the links to this file.
   - A check never interrupts a conversation. At most three run at once; after sleep or a restart each watch gets one late check. A failed
     check is not repeated at once; the card says so, and the watch goes on.
   - Archiving a Project stops its watches, and moving a task to another Project pauses its watch.
+- **Any Project can be archived, whatever tasks it has.** Its sub-Projects are archived along with it, and everything that works
+  on its tasks stops at once. When you restore it, they come back and the unfinished tasks go on; a sub-Project you had archived
+  before stays archived. If the main chat or a Project session wants to archive a Project with unfinished tasks, you are asked first
+  on a card. Questions its tasks had asked you stay open, and your answers reach them after the restore.
 - **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
   grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
   never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).

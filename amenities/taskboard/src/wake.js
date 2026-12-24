@@ -48,7 +48,7 @@ const RESOLVED = Object.freeze({
   [HOOK.feedback]: (resolution) => `the owner answered: ${JSON.stringify(resolution.answer)}`,
   unknown: 'its hook resolved',
 })
-const resolvedText = (resolution) => RESOLVED[resolution?.kind]?.(resolution) ?? RESOLVED.unknown
+export const resolvedText = (resolution) => RESOLVED[resolution?.kind]?.(resolution) ?? RESOLVED.unknown
 
 export const WAKE_TEXT = Object.freeze({
   dependencyChanged: 'Dependency status changed; check current Task Board context before deciding what to do.',
