@@ -63,9 +63,9 @@ export async function stripFrame(rows, lang = U09.lang.en) {
 
 /**
  * The sidebar page. Options: `lang`, `reducedMotion` (the preference at load), `wide` (the first mount's view,
- * default the list).
+ * default the list), `folded` (leave the list as it loads, one line; default opened, as the target cases need it).
  */
-export async function stripPage(t, { lang = U09.lang.en, reducedMotion = false, wide = true } = {}) {
+export async function stripPage(t, { lang = U09.lang.en, reducedMotion = false, wide = true, folded = false } = {}) {
   const clock = virtualClock()
   const log = { attrs: [], styles: [], focus: [] }
   const posts = []
@@ -109,6 +109,11 @@ export async function stripPage(t, { lang = U09.lang.en, reducedMotion = false, 
     return key
   }
   async function unmountView(key) { await p.unmount(key); mounts.keys = mounts.keys.filter((m) => m.key !== key); await flush() }
+  if (!folded) {
+    const key = await mountView(true)
+    await p.press(findAll(w.shim.treeOf(key), (n) => n.props?.[SIDEBAR.foldHook] !== undefined)[0])
+    await unmountView(key)
+  }
   await mountView(wide)
 
   /** The view the case looks at: the most recently mounted one (or the one named by `key`). */
@@ -139,6 +144,7 @@ export async function stripPage(t, { lang = U09.lang.en, reducedMotion = false, 
     target: (id, key) => nodes(key).find((n) => n.props[H.target] === id),
     targetIds: (key) => nodes(key).filter((n) => n.props[H.target] !== undefined).map((n) => n.props[H.target]),
     inside: (id, key) => below(handle.target(id, key)),
+    foldButton: (key) => nodes(key).find((n) => has(n, SIDEBAR.foldHook)),
     rowButton: (id, key) => handle.inside(id, key).find((n) => n.tag === 'button' && n.props[H.expanded] !== undefined),
     nameNode: (id, key) => handle.inside(id, key).find((n) => has(n, H.name)),
     badgeNode: (id, key) => handle.inside(id, key).find((n) => has(n, H.badge)),

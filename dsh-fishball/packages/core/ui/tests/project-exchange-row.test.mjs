@@ -10,7 +10,7 @@ import { NAV_PAGE, navPage } from './support/nav-page.mjs'
 const ROUTE = '/api/fishball-taskboard/project-exchange'
 const EXCHANGE = Object.freeze({ id: 'px_fbtest', from: { id: 'p_fbtest', name: 'Harbour' }, to: { id: 'p_default', name: 'Default Project' } })
 const WORDS = Object.freeze({ question: 'fbtest which region is it?', answer: 'fbtest the southern one.' })
-const TITLE = Object.freeze({ en: 'Harbour asked Main session', zh: 'Harbour询问了主会话' })
+const TITLE = Object.freeze({ en: 'Harbour asked Fishball', zh: 'Harbour询问了Fishball' })
 const text = (value) => ({ type: 'text', text: value })
 const ENTRY = Object.freeze({
   asking: { type: 'tool/result', seq: 7, time: 7, surfaceOp: 'append', data: {

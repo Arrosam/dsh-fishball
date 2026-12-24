@@ -79,6 +79,8 @@ window.__ModuleLoader__.load({
         foot: ':has([data-slot="sidebar.settings"])', regions: ':has(>[data-slot="sidebar.footer.action"]),:has(>[data-slot="sidebar.settings"])',
         /** The foot's actions region (`sidebar.footer.action`), above its Settings seat. */
         footActions: ':has(>[data-slot="sidebar.footer.action"])',
+        /** DSH's scroll region above the foot: the panels and the section list (fishball-ui's DSH targets). */
+        upper: ':has([data-slot="sidebar.workspaces"])',
         handle: '[data-side="sidebar"]', mask: '[data-sidebar-mask]', instant: '[data-sidebar-instant]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
       }),
       // Window focus re-reads the manager (GET only, never ensure); see refresh.
@@ -218,6 +220,11 @@ window.__ModuleLoader__.load({
        * the split at the half.
        */
       lowerShare: '50%',
+      /**
+       * On fishball-ui's DSH targets while they are one line (client.strip.js TARGETS_UI `folded`, restated): the half
+       * above then keeps only its content's height, at most its old share, and the foot takes the rest (owner, 2026-12-25).
+       */
+      targetsFolded: '[data-fishball-targets-folded]',
       /**
        * The Project records: fishball-taskboard's topic (src/constants/host.js NAMESPACE) on the one
        * page stream fishball-ui provides (client.js PAGE_STREAM.client), and the frame's `projects`
@@ -453,6 +460,8 @@ window.__ModuleLoader__.load({
     const EXCHANGE = Object.freeze({
       kind: 'fishball-project-exchange', meta: 'fishballExchange', main: 'p_default',
       route: id => `/api/fishball-taskboard/project-exchange?id=${encodeURIComponent(id)}`,
+      // Main as one of the two, in both languages (owner, 2026-12-25: main itself is called Fishball).
+      mainName: 'Fishball',
     })
     /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
@@ -1040,7 +1049,7 @@ window.__ModuleLoader__.load({
         settings: 'Settings',
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
         asked: (from, to) => `${from} asked ${to}`,
-        sessions: 'Project sessions', main: 'Main session', mainRow: 'Everything', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
+        sessions: 'Project sessions', mainRow: 'Everything', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
         archived: 'Archived Projects', searchArchived: 'Search archived Projects', noArchived: 'No archived Projects found',
         // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
         inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects',
@@ -1054,7 +1063,7 @@ window.__ModuleLoader__.load({
       zh: {
         settings: '设置',
         asked: (from, to) => `${from}询问了${to}`,
-        sessions: '项目会话', main: '主会话', mainRow: 'Everything', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
+        sessions: '项目会话', mainRow: 'Everything', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
         archived: '已归档的项目', searchArchived: '搜索已归档的项目', noArchived: '没有找到已归档的项目',
         inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话',
         lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
@@ -1884,7 +1893,7 @@ window.__ModuleLoader__.load({
     function ExchangeRow({ exchange: { id, from, to }, text }) {
       const [open, setOpen] = React.useState(false)
       const [exchange, setExchange] = React.useState(null)
-      const nameOf = project => (project.id === EXCHANGE.main ? text.main : project.name)
+      const nameOf = project => (project.id === EXCHANGE.main ? EXCHANGE.mainName : project.name)
       React.useEffect(() => {
         if (!open) return
         void fetch(new URL(EXCHANGE.route(id), document.baseURI), { credentials: 'same-origin', cache: 'no-store' })
@@ -3717,9 +3726,15 @@ window.__ModuleLoader__.load({
     function sessionFootRules(root) {
       const { hook } = PAGE
       const foot = `${root} ${hook.sidebar}>${hook.foot}:has(.${SIDEBAR.css.root})`
+      const folded = `${root} ${hook.sidebar}:has(${SIDEBAR.targetsFolded}):has(.${SIDEBAR.css.root})`
       return [
         `${foot}{flex:0 0 ${SIDEBAR.lowerShare};min-height:0}`,
         `${foot}>${hook.footActions}{flex:1 1 0;min-height:0;flex-direction:column}`,
+        // One line of targets: DSH's scroll region is a size container, whose content would not count for its height.
+        `${folded}>${hook.foot}:has(.${SIDEBAR.css.root}){flex:1 0 ${SIDEBAR.lowerShare}}`,
+        `${folded}>${hook.upper}{flex:0 1 auto;min-height:0;container-type:normal}`,
+        // The region now ends at that line, which DSH's fade over its last 24px (an empty overlay) would wash out.
+        `${folded}>${hook.upper}>:empty{display:none}`,
       ]
     }
 

@@ -22,7 +22,7 @@ import { uiPage } from './ui-page.mjs'
 const KEY = Object.freeze({ sidebar: FIXTURE.mountKey + 'sidebar', dock: FIXTURE.mountKey + 'dock' })
 const has = (n, name) => n.props[name] !== undefined && n.props[name] !== false
 const below = (node) => (typeof node === 'string' ? [] : [node, ...(node.children ?? []).flatMap(below)])
-export const isRow = (n) => n.tag === 'button' && n.props[SIDEBAR.rowExpanded] !== undefined
+export const isRow = (n) => n.tag === 'button' && n.props[SIDEBAR.rowExpanded] !== undefined && n.props[SIDEBAR.foldHook] === undefined
 export const expanded = (n) => String(n.props[SIDEBAR.rowExpanded])
 export const enabled = (n) => n.props.disabled !== true && n.props['aria-disabled'] !== true && n.props['aria-disabled'] !== 'true'
 const parsed = (body) => { try { return JSON.parse(body) } catch { return undefined } }
@@ -34,9 +34,10 @@ const parsed = (body) => { try { return JSON.parse(body) } catch { return undefi
  * @param options.navigation - provide `pluginNavigation` (default true).
  * @param options.answer - `(call, path) => answer | 'reject'` for a POST to a target route (default `{ok: true}`).
  * @param options.dock - also mount every `conversation.input.dock` entry for the manager session.
+ * @param options.folded - leave the list as it loads, one line (default false: opened, as the row cases need it).
  * @param options.onDocument - sees the page's document before any script runs (the contrast rows).
  */
-export async function sidebarPage(t, { lang = 'en', mark = true, navigation = true, answer, dock = false, onDocument } = {}) {
+export async function sidebarPage(t, { lang = 'en', mark = true, navigation = true, answer, dock = false, folded = false, onDocument } = {}) {
   const posts = []
   const targetRoutes = new Set(Object.values(SIDEBAR.routePath))
   const p = await uiPage(t, {
@@ -56,6 +57,7 @@ export async function sidebarPage(t, { lang = 'en', mark = true, navigation = tr
   await mountSidebar()
   if (dock) await p.mountAll(KEY.dock, SIDEBAR.dockSlot, { sessionId: FIXTURE.managerSession })
   const sidebarNodes = () => findAll(w.shim.treeOf(KEY.sidebar), () => true)
+  const foldButton = () => sidebarNodes().find((n) => n.props[SIDEBAR.foldHook] !== undefined)
   const viewOf = (topic) => () => p.sources.opened.filter((s) => !s.closed && isPageStream(s, w.base)).map((s) => topicView(s, topic))
   const streams = viewOf(SIDEBAR.streamTopic)
   const rows = () => sidebarNodes().filter(isRow)
@@ -73,12 +75,15 @@ export async function sidebarPage(t, { lang = 'en', mark = true, navigation = tr
     w.shim.treeOf(KEY.sidebar).some((r) => seek(r, []))
     const top = path.find((n) => below(n).filter(isRow).length === 1) ?? target
     const controlled = target.props['aria-controls'] ? sidebarNodes().filter((n) => n.props.id === target.props['aria-controls']).flatMap(below) : []
-    return [...new Set([...below(top), ...controlled])]
+    // One row alone reaches up to the whole list: its own head is no part of the row.
+    const head = foldButton()
+    return [...new Set([...below(top), ...controlled])].filter((n) => n !== head && !(head && below(head).includes(n)))
   }
   /** The own text nodes of each element of `among`, joined. */
   const text = (among) => among.filter((n) => typeof n !== 'string').map((n) => (n.children ?? []).filter((c) => typeof c === 'string').join('')).join(' ')
+  if (!folded && foldButton()) await p.press(foldButton())
   return {
-    world: w, sources: p.sources, posts, nodes: p.nodes, sidebarNodes, rows, row, item, streams, askStreams: viewOf(SIDEBAR.askTopic),
+    world: w, sources: p.sources, posts, nodes: p.nodes, sidebarNodes, foldButton, rows, row, item, streams, askStreams: viewOf(SIDEBAR.askTopic),
     entries: () => w.entries(SIDEBAR.slot),
     tree: () => w.shim.treeOf(KEY.sidebar),
     async deliver(frame) { const live = streams(); assert.ok(live.length > 0, `no ${SIDEBAR.streamPath} stream: ${JSON.stringify(p.sources.opened.map((s) => s.url))}`); for (const s of live) s.deliver(frame); await p.settle() },

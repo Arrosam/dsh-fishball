@@ -942,6 +942,10 @@ async function stripWith(c, { view } = {}) {
   } else if (view !== undefined) services[SERVICE.view] = view
   const p = await uiPage(c, { services, prepareWorld(w) { world.React = w.React; w.html.setAttribute(SIDEBAR.pageMark, '') } })
   let mounts = 0
+  // The list loads as one line (owner, 2026-12-25): opened first, as these cases look at its rows.
+  await p.mount('fbtest-sps-strip-open', SIDEBAR.slot, { wide: true, expandSidebar() {} })
+  await p.press(findAll(p.world.shim.treeOf('fbtest-sps-strip-open'), (n) => n.props?.[SIDEBAR.foldHook] !== undefined)[0])
+  await p.unmount('fbtest-sps-strip-open')
   const mount = async (wide, owner = {}) => {
     mounts += 1
     const key = 'fbtest-sps-strip-' + mounts
@@ -992,8 +996,11 @@ caseTest('SPS-STRIP-EP-03', 'section scroller', 'wide: the element bound through
     const nodes = await s.mount(wide, { useSectionScroller: () => scroller })
     assertTargetsOnly(nodes, wide ? VIEW.list : VIEW.rail)
     bound = null
-    for (const n of nodes) if (typeof n.props?.ref === 'function') n.props.ref(n)
-    return bound
+    const refs = nodes.filter((n) => typeof n.props?.ref === 'function')
+    for (const n of refs) n.props.ref(n)
+    const held = bound
+    for (const n of refs) n.props.ref(null)
+    return held
   }
   assert.equal((await boundIn(true))?.props[H.targets], VIEW.list, 'wide: the bound element')
   assert.equal(await boundIn(false), null, 'rail: an element is bound')
