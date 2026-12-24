@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
-      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
+      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular, IconUnarchiveOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
       const BRIEF_FIELDS = Object.freeze([
         Object.freeze({ key: 'goal', label: 'briefGoal', area: false }),
@@ -353,7 +353,7 @@ window.__ModuleLoader__.load({
                 'aria-label': t('unarchiveLabel'), placeholder: t('unarchivePlaceholder'), [HOOK.unarchiveInput]: true,
                 onChange: (event) => setInstruction(event.target.value),
               }),
-              button(t('unarchiveProject'), (event) => { event.preventDefault(); void submitUnarchive(event) }, { variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.unarchiveProject })),
+              iconButton(t('unarchiveProject'), IconUnarchiveOutlineRegular, (event) => { event.preventDefault(); void submitUnarchive(event) }, { disabled: write.busy, [HOOK.action]: BOARD.action.unarchiveProject })),
             h('div', { className: S.archivedDanger },
               button(t('deleteProject'), askDelete, { variant: BOARD.variant.outline, disabled: write.busy, [HOOK.action]: BOARD.action.deleteProject })))
           : null
@@ -386,7 +386,7 @@ window.__ModuleLoader__.load({
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
           }) : null,
           state === BOARD.projectState.startFailed ? button(t('retryStart'), () => { void retryStart() }, { key: 'retry-start', variant: BOARD.variant.primary, disabled: write.busy, [HOOK.action]: BOARD.action.retryStart }) : null,
-          canArchive ? button(t('archiveProject'), () => { supersede(dropLookup); write.clear(); setArchiveOpen(true) }, { key: 'archive', variant: BOARD.variant.primary, disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject }) : null,
+          canArchive ? h(React.Fragment, { key: 'archive' }, iconButton(t('archiveProject'), IconArchiveOutlineRegular, () => { supersede(dropLookup); write.clear(); setArchiveOpen(true) }, { disabled: write.busy || opening, [HOOK.action]: BOARD.action.archiveProject })) : null,
           !archived ? h('span', { key: 'more', className: S.projectMore, ref: menuRef },
             iconButton(t('moreProjectActions'), IconChevronDownOutlineRegular, () => setMenuOpen((open) => !open), {
               [HOOK.action]: BOARD.action.moreProject, 'aria-haspopup': 'menu', 'aria-expanded': menuOpen, 'aria-controls': menuId, disabled: write.busy,

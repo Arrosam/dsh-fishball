@@ -1249,7 +1249,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   (verified `GET /api/fishball-taskboard/project-session?projectId=…` lookup then
   `openProjectSession(target)`, which checks the reserved Project-session prefix, refuses Default/main/
   an unlisted or mismatched id and reuses `uiWorkspace.openSession` with rollback on failure), **Archive
-  project** as the primary action for an active non-archived Project, and a **More project actions**
+  project** as an icon-only button for an active non-archived Project, and a **More project actions**
   overflow containing **Delete project** (plus the archived danger area below). The icon picker lists the
   six built-in SVG icons (`folder`, `flag`, `rocket`, `book`, `wrench`, `flask`), marks the current one
   pressed and saves through owner `POST project-icon`; it is available in active, starting, start-failed
@@ -1325,8 +1325,8 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   (attach, detach, release) and session-state changes, keeping the owner's typed feedback. **Send
   back** opens a field for the owner’s reason or question; a successful decision removes the row
   without adding a success strip to chat.
-- **Archive / Unarchive / Delete project** (not on Default Project): **Archive project** is the primary
-  header action on an active non-archived Project and opens a short confirmation explaining that
+- **Archive / Unarchive / Delete project** (not on Default Project): **Archive project** is an icon-only
+  header button (its name in the tooltip and accessible name; so is **Unarchive project**) on an active non-archived Project and opens a short confirmation explaining that
   archiving suspends this Project's and its sub-Projects' Project sessions through DSH while tasks,
   cards, reviews, watches and work sessions keep their behavior and records; confirming calls `POST
   project/archive`. **Unarchive project** submits `POST project/unarchive` with the optional nonblank
