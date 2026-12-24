@@ -78,6 +78,19 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
   assert.match(lower, /read[- ]only|only\b[^.\n]*\bread\b|\bread\b[^.\n]*only/, 'file tools are read/read_image only')
 })
 
+// A plain final answer is shown only in a turn the owner's own message or card answer started (docs/design/direct-reply.md):
+// after a watch's find it reached nobody (2026-12-25).
+test('TOLD-PERSONA-01 Project persona: in every turn the owner did not start, a watch\'s find above all, what they should know goes through message_user; it no longer says to publish with the final reply', () => {
+  const sentences = sentencesOf(persona.PROJECT_PERSONA_ROLE)
+  const at = sentences.findIndex((s) => /\bevery other turn\b/i.test(s))
+  assert.ok(at > 0, 'names the turns the owner did not start')
+  assert.match(sentences[at - 1], /\bfinal reply\b.*\bonly\b.*\btheir own message or card answer\b/i, 'says when a final reply is shown')
+  assert.match(sentences[at], /\bonly\b.*\bmessage_user\b/i)
+  for (const start of [/\bbrief\b/, /\bmain\b/, /\banother Project\b/, /\bboard\b/]) assert.match(sentences[at], start, 'names the start ' + start)
+  assert.match(sentences[at + 1], /\bwatch\b[^.]*\bfound\b/i, 'a watch\'s find is told')
+  assert.doesNotMatch(persona.PROJECT_PERSONA_ROLE, /with your final reply/i)
+})
+
 // Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project only reclaims a child for a Project session (owner,
 // 2026-12-23: only main creates Projects).
 test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new work task gets its session automatically and this Project starts one that is missing or failed, taskboard_project only to reclaim a child, manager facts wake this Project not main, and no stale own-task-session wording', () => {
