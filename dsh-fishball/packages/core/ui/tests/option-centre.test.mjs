@@ -172,24 +172,27 @@ for (const [row, make, width, lines] of ALIGN) {
 }
 
 /**
- * DECK-OPTION-HOVER-01: the real pointer on an option adds ONE translucent white layer over the option's own look.
+ * DECK-OPTION-HOVER-01: the real pointer on an option adds ONE translucent layer over the option's own look:
+ * black in DSH's light theme, white in its dark one (body[data-ds-dark-theme]).
  * H1 at rest the option draws no background image; hovered, its computed background-image is one linear-gradient whose
- *    every stop is white with 0 < alpha < 1 (the strength is a design value, not pinned);
+ *    every stop is the theme's colour with 0 < alpha < 1 (the strength is a design value, not pinned);
  * H2 hovered, its computed background-color and box-shadow (its drawn border) are those it has at rest; the pointer gone,
  *    all three are the resting values again;
  * H3 a locked (disabled) option gets no highlight.
- * Techniques: EP (card kind), decision table (selected × hovered × disabled), state transition (rest → hover → rest).
+ * Techniques: EP (card kind × theme), decision table (selected × hovered × disabled), state transition (rest → hover → rest).
  */
 const HOVER = Object.freeze([
   ['single choice', () => qCard([single('q', 'FBTEST-OH which?', ['甲', '乙'])]), ['甲', '乙']],
   ['multi choice', () => qCard([multi('q', 'FBTEST-OH which?', ['甲', '乙'])]), ['甲', '乙']],
   ['a review card', () => reviewCard('fbtest-oh-review', 'FBTEST-OH review'), ['接受', '退回']],
 ])
+/** [theme, dark, the rgb channel value of its hover layer (each of the three), that colour's name]. */
+const THEMES = Object.freeze([['light', false, 0, 'black'], ['dark', true, 255, 'white']])
 const COLOUR = /(?:rgba?|color)\([^()]*\)/g
 /** One linear-gradient of colour stops only (each colour written as #), after an optional direction. */
 const ONE_GRADIENT = /^linear-gradient\((?:[^#(),]+, )?#[^#(),]*(?:, #[^#(),]*)+\)$/
-const isWhiteVeil = (image) => ONE_GRADIENT.test(image.replace(COLOUR, '#'))
-  && image.match(COLOUR).map(channels).every(([r, g, b, alpha]) => [r, g, b].every((v) => v === 255) && alpha > 0 && alpha < 1)
+const isVeil = (image, ink) => ONE_GRADIENT.test(image.replace(COLOUR, '#'))
+  && image.match(COLOUR).map(channels).every(([r, g, b, alpha]) => [r, g, b].every((v) => v === ink) && alpha > 0 && alpha < 1)
 /** Page-side: once the page's finite animations and transitions are over, whether the option is hovered and how it is painted. */
 const PAINT = String(async function paint(selector) {
   const finite = document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
@@ -209,9 +212,10 @@ async function lookOf(d, label, on) {
   return look
 }
 
-for (const [row, make, labels] of HOVER) {
-  deckCase('DECK-OPTION-HOVER-01', row, 'H1/H2/H3: ' + row + ', one option selected and one not → the pointer on either adds one translucent white gradient and leaves its background colour and box-shadow as at rest; locked, neither is highlighted', async (t) => {
+for (const [theme, dark, ink, colour] of THEMES) for (const [row, make, labels] of HOVER) {
+  deckCase('DECK-OPTION-HOVER-01', row + ', ' + theme, 'H1/H2/H3: ' + row + ' in the ' + theme + ' theme, one option selected and one not → the pointer on either adds one translucent ' + colour + ' gradient and leaves its background colour and box-shadow as at rest; locked, neither is highlighted', async (t) => {
     const d = await live.open(t, { lang: 'zh' })
+    await d.run('document.body.toggleAttribute("data-ds-dark-theme", ' + dark + ')')
     await d.deliver(deckFrame([make()]))
     await d.openDeck()
     await pick(d, [labels[0]])
@@ -222,7 +226,7 @@ for (const [row, make, labels] of HOVER) {
       const hover = await lookOf(d, label, true)
       const where = label + ' ' + show({ rest, hover })
       assert.equal(rest.backgroundImage, 'none', 'H1 a layer at rest: ' + where)
-      assert.ok(isWhiteVeil(hover.backgroundImage), 'H1 the hover layer is not one translucent white gradient: ' + where)
+      assert.ok(isVeil(hover.backgroundImage, ink), 'H1 the hover layer is not one translucent ' + colour + ' gradient: ' + where)
       assert.deepEqual({ ...hover, backgroundImage: rest.backgroundImage }, rest, 'H2 the hover changed the option\'s own background or border: ' + where)
       assert.deepEqual(await lookOf(d, label, false), rest, 'H2 the look did not return to rest: ' + where)
     }
