@@ -1,12 +1,12 @@
 /**
- * Vocabulary of fishball-core's child-plugins area: DESIGN.md §28, core's part that core's own patch
- * decides (R1: which of fishball-child-plugins / fishball-recommend-plugins runs, by mode). Ported from
- * test/v3/fishball-core/child-plugins/constants.mjs; the R2–R5 rows (the rows' client in DSH's Plugins
- * page) run fishball-ui's files and are integration rows. Row ids are the ones core's patch inserts and
- * the instance's child-side row id (§28: inserted only by the instance's launch overlay).
+ * Vocabulary of fishball-core's child-plugins area: DESIGN.md §28, the part core's own patch decides
+ * (the Fishball Recommended tab runs in both modes; no row hides DSH's installs in a hosted child). Row
+ * ids are the ones core's patch inserts and the instance's child-side row id (inserted only by the
+ * instance's launch overlay).
  */
 export const ROWS = Object.freeze({
-  child: 'fishball-child-plugins',
+  /** The row that hid the hosted child's plugin installs, removed 2026-12-25 (§28). */
+  removed: 'fishball-child-plugins',
   recommend: 'fishball-recommend-plugins',
   /** The instance's child-side row: inserted only by the instance's launch overlay (§28). */
   instanceChild: 'dsh-instance-child',
