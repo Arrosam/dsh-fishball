@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
       /**
        * The hover rule (docs/project-icon.md): a hovered button draws no new element, border, outline, ring, shadow or
        * image layer; Main's theme colour at 30% is mixed into its own background colour, so it keeps its radius and
-       * border and therefore its exact shape. One rule for the Project tile and the Project page avatar.
+       * border and therefore its exact shape. One rule for a next step and the Project page avatar.
        */
       const themeHoverOn = (background) => mix(themeVar, BOARD.mix.themeHover, background)
       /** The Project page avatar's own background: its accent tint (a coloured seat paints its seat surface instead). */
@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
        */
       const CHANGING = [
         ...[HOOK.status, HOOK.chip, HOOK.count, HOOK.sessionState, HOOK.stepState, HOOK.watchTone, HOOK.watchOpen].map((hook) => `.${S.root} [${hook}]`),
-        ...[S.card, S.line, S.homeRow, S.tile, S.pulseTile, S.folder, S.crumb, S.ancestor, S.reveal, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.quoteBox, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
+        ...[S.card, S.line, S.homeRow, S.pulseTile, S.folder, S.crumb, S.ancestor, S.zoneToggle, S.toggle, S.chevron, S.quote, S.quoteMark, S.quoteBox, S.count, S.rowTitle, S.rowPath, S.currentQuote, S.link, S.groupToggle].map((name) => '.' + name),
       ]
       const motionCss = [
         `@property ${BOARD.cssVar.tone}{syntax:'<color>';inherits:true;initial-value:transparent}`,
@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
         ...toneRules([HOOK.projectState], PROJECT_TONE),
         ...toneRules([HOOK.watchTone], WATCH_TONE),
         // Only the tab's own native controls: DSH's Buttons keep their own focus style.
-        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.tile, S.crumb, S.ancestor, S.folder, S.reveal, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.archivedToggle, S.watchRunLink, S.suggestion].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
+        `${[S.toggle, S.link, S.groupToggle, S.select, S.quote, S.input, S.segment, S.count, S.pulseTile, S.zoneToggle, S.rowTitle, S.rowPath, S.currentQuote, S.crumb, S.ancestor, S.folder, S.judgeMark, S.projectAvatar, S.projectName, S.projectOption, S.menuItem, S.watchRunLink, S.suggestion].map((name) => `.${name}:focus-visible`).join(',')},.${S.root} summary:focus-visible{${focusRing}}`,
         `.${S.screen}{display:flex;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere}`,
         `.${S.screen} :is(h3,p){margin:0}`,
         `.${S.heading}{margin:0;font:var(--dsw-font-s-strong-14);flex:1;min-width:0}`,
@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
         `.${S.summary} :is(span.${S.count},span.${S.segment}){cursor:default}`,
         `.${S.scope},.${S.sectionBar}{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}`,
         `.${S.scope} strong,.${S.sectionBar} h3{font:var(--dsw-font-xs-strong-13)}`,
-        `:is(.${S.scope} small,.${S.tally},.${S.reveal}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
+        `:is(.${S.scope} small,.${S.tally}){font:var(--dsw-font-xxs-12);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}`,
         `.${S.list}{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;min-width:0}`,
         `.${S.list}>li{display:flex;flex-direction:column;gap:6px;min-width:0}`,
         // The "Quoted" tip: a small label just above where the quote was asked for; it never takes a click.
@@ -162,7 +162,7 @@ window.__ModuleLoader__.load({
         // In a narrow bar an ancestor gives way first (the "…" toggle and its list size to their content).
         `.${S.crumbs}>.${S.crumb}{flex:0 ${BOARD.crumbGive} auto;min-width:${BOARD.crumbMinEm}em;max-width:${BOARD.crumbShare}}`,
         `.${S.crumbs} .${S.current}{flex:1 1 auto;min-width:${BOARD.currentShare};font:var(--dsw-font-s-strong-14)}`,
-        `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
+        `:is(.${S.crumb},.${S.ancestor},.${S.folder}){border:0;background:none;font:inherit;color:inherit;cursor:pointer}`,
         `.${S.crumb},.${S.separator}{color:var(--dsw-alias-label-secondary)}`,
         // Home's crumb is the Fishball mark, as Home's title bar is: it reads as the way back to the overview.
         `.${S.crumbs} .${S.homeCrumb}{flex:none;display:inline-grid;place-items:center;color:${accentVar}}`,
@@ -173,11 +173,10 @@ window.__ModuleLoader__.load({
         `.${S.root} [hidden]{display:none}`,
         `.${S.ancestors}{position:absolute;top:100%;left:0;z-index:3;display:grid;min-width:145px;max-height:45vh;overflow:auto;margin:0;padding:4px;list-style:none;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:${layer};box-shadow:0 4px 16px rgba(0,0,0,.14)}`,
         `.${S.ancestor}{display:flex;width:100%;padding:6px 8px;text-align:start;border-radius:var(--dsw-radius-xs)}`,
-        `:is(.${S.crumb},.${S.ancestor},.${S.folder},.${S.reveal}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
+        `:is(.${S.crumb},.${S.ancestor},.${S.folder}):hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${S.headingIcon}{flex:none;display:grid;place-items:center;width:${SEAT.heading}px;height:${SEAT.heading}px;border-radius:var(--dsw-radius-sm);background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentVar}}`,
         `.${S.folders}{display:grid;gap:6px}`,
-        `.${S.reveal}{padding:3px 6px;border-radius:var(--dsw-radius-xs)}`,
-        `:is(.${S.reveal},.${S.zoneToggle})[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
+        `.${S.zoneToggle}[aria-pressed="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
         `.${S.folder}{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;text-align:start;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
         `.${S.folderIcon}{flex:none;display:grid;place-items:center;box-sizing:border-box;width:${SEAT.folder}px;height:${SEAT.folder}px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary)}`,
         `.${S.grow}{flex:1;min-width:0;display:grid;gap:1px}`,
@@ -302,7 +301,7 @@ window.__ModuleLoader__.load({
         `.${S.endNode}{display:flex;justify-content:center}`,
         `.${S.field}{display:grid;gap:4px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-secondary)}`,
         `.${S.grid}{display:grid;gap:8px;min-width:0}`,
-        // Home: the cockpit band (sticky, as a Project's breadcrumb unit is), its pulse numerals (no bar), the zones and the Project tiles.
+        // Home: the cockpit band (sticky, as a Project's breadcrumb unit is), its pulse numerals (no bar), and the zones.
         `.${S.root}{container-type:inline-size}`,
         `.${S.cockpit}{gap:12px;padding-bottom:14px;background:${page}}`,
         `.${S.cockpit} .${S.heading}{font:var(--dsw-font-s-strong-14);font-size:${BOARD.homePx.title}px}`,
@@ -325,11 +324,9 @@ window.__ModuleLoader__.load({
         `.${S.zone}{display:grid;gap:6px;min-width:0}`,
         `.${S.zoneHead}{display:flex;align-items:center;gap:6px;min-width:0}`,
         `.${S.zoneHead} h3{margin:0;font:var(--dsw-font-xs-strong-13)}`,
-        // The heading's tools (Show completed, the filter's ×) sit at its far end.
+        // The heading's tools (the filter's ×) sit at its far end.
         `.${S.zoneHead}>:not(h3):not(.${S.zoneCount}){margin-inline-start:auto}`,
-        `:is(.${S.zoneCount},.${S.needBadge}){display:inline-grid;place-items:center;box-sizing:border-box;font:var(--dsw-font-xxs-strong-12)}`,
-        `.${S.zoneCount}{min-width:${BOARD.homePx.zoneCount}px;height:${BOARD.homePx.zoneCount}px;padding:0 5px;border-radius:${BOARD.homePx.zoneCount / 2}px;background:var(--dsw-alias-interactive-bg-hover)}`,
-        `.${S.needBadge}{min-width:${BOARD.homePx.needBadge}px;height:${BOARD.homePx.needBadge}px;padding:0 6px;border-radius:${BOARD.homePx.needBadge / 2}px;background:${reviewVar};color:${BOARD.cockpit.ink}}`,
+        `.${S.zoneCount}{display:inline-grid;place-items:center;box-sizing:border-box;font:var(--dsw-font-xxs-strong-12);min-width:${BOARD.homePx.zoneCount}px;height:${BOARD.homePx.zoneCount}px;padding:0 5px;border-radius:${BOARD.homePx.zoneCount / 2}px;background:var(--dsw-alias-interactive-bg-hover)}`,
         `.${S.zone}[${HOOK.zone}="${BOARD.zone.needs}"]{padding:10px;border-radius:var(--dsw-radius-md);border:1px solid ${mix(reviewVar, BOARD.mix.reviewBorder)};background:${mix(reviewVar, BOARD.mix.reviewFill, layer)}}`,
         `.${S.zone}[${HOOK.zone}="${BOARD.zone.needs}"] .${S.zoneCount}{background:${reviewVar};color:${BOARD.cockpit.ink}}`,
         `.${S.homeList}{display:grid;gap:4px;margin:0;padding:0;list-style:none}`,
@@ -365,28 +362,17 @@ window.__ModuleLoader__.load({
         `.${S.failedMark}{color:${errorVar}}`,
         `@keyframes ${S.spin}{to{rotate:1turn}}`,
         `.${S.spin}{animation:${S.spin} ${M.spin.ms}ms ${M.spin.easing} infinite}`,
-        `.${S.tiles}{display:grid;grid-template-columns:repeat(${BOARD.grid.tiles},minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}`,
-        `.${S.tile}{width:100%;height:100%;box-sizing:border-box;display:grid;align-content:start;gap:6px;padding:10px;text-align:start;border-radius:var(--dsw-radius-md);border:1px solid var(--dsw-alias-border-l2);background:${layer};color:inherit;font:inherit;cursor:pointer}`,
-        // A tile's hover face (owner decision on t_c2c8b057): Main's theme colour at 30% mixed into the tile's own background
-        // colour, no image layer or overlay element; the brand accent (--fb-tb-accent) stays out of it.
-        `.${S.tile}:hover{background:${themeHoverOn(layer)}}`,
-        `.${S.tile}[${HOOK.completed}]{opacity:.6}`,
-        `.${S.tileHead}{display:flex;align-items:center;gap:8px;min-width:0}`,
-        `.${S.tileHead} strong{flex:1;min-width:0;font:var(--dsw-font-xs-strong-13);overflow-wrap:anywhere}`,
-        `.${S.tileCounts}{display:flex;flex-wrap:wrap;gap:2px 8px}`,
-        `.${S.tileSub}{font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         // PS1 Project header: icon avatar + live name + state chip + session/lifecycle actions, the icon picker, archived banner.
         `.${S.projectHeader}{display:grid;gap:8px;min-width:0}`,
         `.${S.projectStrip},.${S.projectMeta}{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:${layer}}`,
         `.${S.projectAvatar}{flex:none;display:inline-grid;place-items:center;box-sizing:border-box;width:${SEAT.avatar}px;height:${SEAT.avatar}px;padding:0;border:1px solid ${mix(accentVar, BOARD.mix.glowBorder)};border-radius:50%;background:${avatarFace};color:${accentTextVar};cursor:pointer}`,
-        // The avatar's hover face is the tile's mix over its own background: the accent tint, or a coloured seat's
+        // The avatar's hover face is the theme mix over its own background: the accent tint, or a coloured seat's
         // surface (the [iconColor] rule below sets that colour, so its hover names it and outranks it).
         `.${S.projectAvatar}:hover{background-color:${themeHoverOn(avatarFace)}}`,
         `.${S.projectAvatar}[${HOOK.iconColor}]:hover{background-color:${themeHoverOn(cssVar(BOARD.cssVar.seatSurface))}}`,
         ...paletteRules,
-        `:is(.${S.folderIcon},.${S.projectAvatar})[${HOOK.iconColor}]{${colouredSeat}}`,
+        `.${S.projectAvatar}[${HOOK.iconColor}]{${colouredSeat}}`,
         `.${S.cockpit} .${S.projectMark}[${HOOK.iconColor}]{${colouredSeat}}`,
-        `.${S.folderIcon}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.folder)}}`,
         `.${S.projectMark}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.heading)}}`,
         `.${S.projectAvatar}[${HOOK.iconColor}]>.${S.projectIcon}{${seatGlyph(SEAT.avatar)}}`,
         `.${S.projectIcon}{display:block;flex:none}`,
@@ -397,13 +383,8 @@ window.__ModuleLoader__.load({
         `.${S.projectState}{flex:none;display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:var(--dsw-radius-xl);background:${mix(toneVar, BOARD.mix.chip)};font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary);white-space:nowrap}`,
         `.${S.projectState}::before{content:"";width:6px;height:6px;border-radius:50%;background:${toneVar}}`,
         `.${S.projectActions}{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-inline-start:auto;min-width:0}`,
-        // Open and Back share one fixed seat (docs/design/taskboard-child-persistence), so the strip lays out alike with
-        // either and neither moves its neighbours; a long parent name ellipsizes inside it (its title holds the whole).
         `.${S.sessionSlot}{flex:none;box-sizing:border-box;width:${BOARD.sessionSlotPx}px;overflow:hidden;white-space:nowrap}`,
         `.${S.sessionSlot}>svg{flex:none}`,
-        // Back while its lookup is under way: DSH's Button draws only the native disabled state, which would drop the focus.
-        `.${S.sessionSlot}[aria-disabled="true"]{opacity:.4;cursor:not-allowed}`,
-        `.${S.backLabel}{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         // A Project session's root heads its strip with the browsing page's gap, not Home's: the strip keeps its height on the page.
         `.${S.cockpit}:has(>.${S.projectHeader}){gap:8px}`,
         // Likewise its title stays one line, as the directory's is; the strip under it shows the whole name.
@@ -423,8 +404,6 @@ window.__ModuleLoader__.load({
         `.${S.projectOption}:is([aria-pressed="true"],[aria-current]){border-color:${accentVar};background:${mix(accentVar, BOARD.mix.headingIcon)};color:${accentTextVar}}`,
         `.${S.projectLine}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0;flex:1 0 100%}`,
         `.${S.projectLine} .${S.notice},.${S.projectLine} .${S.error}{flex:1;min-width:0}`,
-        // Home's failed Project on its own line, so a long name is cut without pushing the sentence or Retry away.
-        `.${S.projectLineName}{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}`,
         `.${S.archivedBanner}{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px 12px;border:1px solid ${mix(warnVar, BOARD.mix.reviewBorder)};border-radius:var(--dsw-radius-md);background:${mix(warnVar, BOARD.mix.summary, layer)}}`,
         `.${S.archivedText}{margin:0;font:var(--dsw-font-xs-strong-13)}`,
         `.${S.unarchiveForm}{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}`,
@@ -436,17 +415,6 @@ window.__ModuleLoader__.load({
         `.${S.briefField} .${S.input}{min-width:0;width:100%}`,
         `.${S.briefArea}{box-sizing:border-box;width:100%;min-height:56px;padding:6px 8px;resize:vertical;font:var(--dsw-font-xxs-12);color:inherit;background:${layer};border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm)}`,
         `.${S.archiveHead}{color:var(--dsw-alias-label-secondary)}`,
-        // Home Project tiles: each list item holds its one tile button (no shortcut or icon overlay, no reserved end space),
-        // and the board's root also the branch of the tiles beneath it, across the grid's whole width.
-        `li.${S.tileWrap}{display:grid;gap:8px;min-width:0}`,
-        `li.${S.tileWrap}:has(>.${S.branch}){grid-column:1/-1}`,
-        // A tree branch: a Project's children hang from one line under it (main's root tile, a Project page's sub-Projects).
-        `ul.${S.branch}{margin-inline-start:${BOARD.branchPx.line}px;padding-inline-start:${BOARD.branchPx.indent}px;border-inline-start:1px solid var(--dsw-alias-border-l2)}`,
-        `.${S.tileArchived} .${S.tileHead} strong{color:var(--dsw-alias-label-secondary)}`,
-        `.${S.archivedSection}{display:grid;gap:6px;min-width:0}`,
-        `.${S.archivedToggle}{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:0;border-radius:var(--dsw-radius-xs);background:none;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-strong-12);cursor:pointer}`,
-        `.${S.archivedToggle}:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}`,
-        `.${S.archivedTiles}{margin-top:2px}`,
         // Scheduled Watch checks (docs/design/watch-redesign): the card's state lines, muted paused/stopped tone and the read-only detail panel.
         `.${S.watchCard}{gap:5px}`,
         `.${S.watchCard}[${HOOK.watchOpen}="true"]{border-color:${mix(toneVar, BOARD.mix.glowBorder, 'var(--dsw-alias-border-l2)')};box-shadow:0 0 0 2px ${mix(toneVar, BOARD.mix.glowRing)}}`,
@@ -501,7 +469,7 @@ window.__ModuleLoader__.load({
         `.${S.watchEmpty}{margin:0;padding:8px;border:1px dashed var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         `.${S.watchFoot}{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         ...motionCss,
-        `@container (max-width:${BOARD.grid.narrowPx}px){.${S.tiles}{grid-template-columns:1fr}.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
+        `@container (max-width:${BOARD.grid.narrowPx}px){.${S.pulse}{grid-template-columns:repeat(${BOARD.grid.narrowPulse},minmax(0,1fr))}}`,
         `@container (max-width:${BOARD.watch.narrowPx}px){.${S.watchFields}{grid-template-columns:1fr}.${S.watchFieldWide}{grid-column:auto}.${S.watchRun}{grid-template-columns:52px 76px minmax(0,1fr)}}`,
       ].join('')
       return { css }

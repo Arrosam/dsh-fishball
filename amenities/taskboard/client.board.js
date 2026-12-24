@@ -7,18 +7,15 @@ window.__ModuleLoader__.load({
   chunk: 'client.board.js',
   factory() {
     function part({
-      React, h, ui, BOARD, en, zh, S, HOOK, css, list, nonblank, marked, request, useLanguage, useWrite, isOpen, openOf, statuses,
-      openStatusesOf, statusText, classes, joinText, countLabel, button, iconButton, native, Notice, Empty,
-      Section, QuoteGlyph, SessionList, runningOf, liveState, countText, tallyText, ProjectIcon, canOpenProjectSession,
-      projectOpenLine, projectStateOf, chevron, disclosure, Root, createFeed,
+      React, h, ui, BOARD, en, zh, S, HOOK, css, list, nonblank, marked, request, useLanguage, useWrite, isOpen, statuses,
+      statusText, classes, joinText, button, iconButton, native, Notice, Empty,
+      Section, QuoteGlyph, SessionList, runningOf, liveState, countText, ProjectIcon, Root, createFeed,
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
-      ProcedureEditorScreen, needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections, FolderRows,
+      ProcedureEditorScreen, needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      ProjectSeat, ProjectMark, useProjectWrite, ProjectLine, useEntryRefusal,
+      ProjectMark,
     }) {
       const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconLoadingOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular } = ui
-      /** All statuses' total in a computed counts object. */
-      const totalOf = (counts) => statuses.reduce((sum, status) => sum + (counts?.[status] ?? 0), 0)
       /** A task list's counts per status (Home's open counts exclude archived Projects' tasks). */
       const countTasks = (tasks) => {
         const result = Object.fromEntries(statuses.map((status) => [status, 0]))
@@ -99,65 +96,6 @@ window.__ModuleLoader__.load({
           listed && rows.length === 0 ? h(Empty, { t: view.t }) : homeList(view, listed ? rows : rows.slice(0, BOARD.zoneRows), more ? rows[BOARD.zoneRows] : null))
       }
 
-      /** "Show completed (N)" / "Hide completed (N)": the Project tiles whose whole subtree is closed. */
-      const CompletedToggle = ({ view, hidden }) => (hidden > 0 ? native({
-        className: S.reveal, 'aria-pressed': view.showCompleted, [HOOK.action]: BOARD.action.toggleCompleted, onClick: () => view.setShowCompleted(!view.showCompleted),
-      }, view.t(view.showCompleted ? 'hideCompleted' : 'showCompleted', { n: hidden })) : null)
-
-      /**
-       * A tile's accessible name says what its press does: a tile with an openable Project session is "Open Project
-       * session: name", and so is Default (main is its session; docs/design/taskboard-project-entry names every
-       * openable card "打开会话：名称"); an archived tile (read-only browsing) keeps its plain name; a Starting / Start
-       * failed / Unavailable tile opens nothing (its press only explains why), so it is named with its state instead.
-       */
-      function tileNameOf({ t, defaultProjectId }, project, archived) {
-        if (archived) return project.name
-        if (project.id === defaultProjectId || canOpenProjectSession(project, defaultProjectId)) return t('openProjectSessionOf', { name: project.name })
-        return joinText(project.name, t('projectState.' + projectStateOf(project, defaultProjectId)))
-      }
-
-      /**
-       * A Project tile: its SVG icon and name, a needs badge, its open counts (dot and number) and its child folders
-       * on one quiet line. An archived tile (the Home Archived disclosure) shows only its icon/name. The whole tile is
-       * one native button entering its Project (`view.enterProject`), with no other control inside or beside it
-       * (docs/design/taskboard-project-entry): one Tab stop, Enter/Space once, one hover face. The icon is changed
-       * from the Project page's avatar, so a press anywhere on the tile, its icon included, enters.
-       * `branch` is given for the board's root alone: the list of tiles drawn beneath it (its item holds both), null while
-       * there are none; the root's tile then names no children of its own, since they are nodes of the tree.
-       */
-      function ProjectTile({ view, view: { t }, project, needs, counts, archived = false, branch }) {
-        const children = archived || branch !== undefined ? [] : view.forest.children(project.id).filter((child) => child.archived !== true)
-        const shown = archived ? [] : openStatusesOf(counts)
-        const name = tileNameOf(view, project, archived)
-        const label = archived ? name
-          : joinText(name, totalOf(counts) > 0 ? tallyText(t, counts) : null, needs > 0 ? countLabel(t('needsYou'), needs) : null, children.map((child) => child.name).join(BOARD.listSeparator))
-        return h('li', { className: S.tileWrap },
-          native({
-            className: classes(S.tile, archived && S.tileArchived),
-            [HOOK.completed]: !archived && totalOf(counts) > 0 && openOf(counts) === 0 ? true : undefined,
-            [HOOK.project]: project.id, [HOOK.archivedProject]: archived ? project.id : undefined, [HOOK.action]: BOARD.action.enterProject,
-            'aria-label': label, onClick: () => { void view.enterProject(project) },
-          },
-          h('span', { className: S.tileHead }, h(ProjectSeat, { project }), h('strong', null, project.name),
-            !archived && needs > 0 ? h('span', { className: S.needBadge, 'aria-hidden': true, [HOOK.needs]: needs }, needs) : null),
-          archived || totalOf(counts) === 0 ? null : shown.length > 0
-            ? h('span', { className: S.tileCounts }, shown.map((status) => h('span', { key: status, className: S.count, [HOOK.count]: status, title: countText(t, status, counts[status]) }, h('strong', null, counts[status]))))
-            : h('span', { className: S.tally }, tallyText(t, counts)),
-          !archived && children.length > 0 ? h('span', { className: S.tileSub }, children.map((child) => child.name).join(BOARD.textSeparator)) : null),
-        branch)
-      }
-
-      /**
-       * Main's Projects as a tree (owner, 2026-12-20/22): Default, main's own Project, is the root node and every other
-       * top-level Project's tile hangs beneath it. Display only: those Projects keep their stored parent (null, or
-       * Default's id), so paths, counts, delete, archive and move read the same data as before. A board without a Default
-       * record draws the tiles alone.
-       */
-      function ProjectTree({ root, tiles, tileOf }) {
-        const topLevel = (branch) => h('ul', { className: classes(S.tiles, branch && S.branch) }, tiles.map((project) => tileOf(project)))
-        return root ? h('ul', { className: S.tiles }, tileOf(root, tiles.length > 0 ? topLevel(true) : null)) : topLevel(false)
-      }
-
       const PHASE = BOARD.suggestions.phase
       /** The mark beside a next-steps line: a spinner while the suggestions are made, a warning once they failed. */
       const NEXT_MARK = Object.freeze({
@@ -213,17 +151,12 @@ window.__ModuleLoader__.load({
 
       /**
        * Home's body: a listed status alone (its numeral's tasks across Projects, with the owner's Approve where it applies); else
-       * the zones (Needs you, Running, Blocked; an empty one left out) or, with no open task, the next steps, the Projects' tree (ProjectTree), unassigned sessions
+       * the zones (Needs you, Running, Blocked; an empty one left out) or, with no open task, the next steps, then unassigned sessions
        * and memos. The global procedures open from the cockpit's corner.
        */
       function Home({ view, view: { t }, board }) {
-        // Archived Projects (and their descendants) stay out of Home's open tiles, status counts/zones and numerals;
-        // topmost archived Projects are listed behind the collapsed Archived (N) disclosure.
-        const forest = view.forest
-        const allProjects = list(board.projects)
-        const archivedSet = archivedIdsOf(allProjects, forest)
-        const archivedRoots = allProjects.filter((project) => project.archived === true
-          && !forest.path(project.id).slice(0, -1).some((level) => level.archived === true))
+        // Archived Projects (and their descendants) stay out of Home's status counts/zones and numerals.
+        const archivedSet = archivedIdsOf(list(board.projects), view.forest)
         const visibleTasks = board.tasks.filter((task) => !archivedSet.has(task.project_id))
         const counts = countTasks(visibleTasks)
         const open = visibleTasks.filter(isOpen)
@@ -233,8 +166,6 @@ window.__ModuleLoader__.load({
         // Every decision a task waits on, each Approve named by its own review: sibling step reviews of one
         // stage can wait at once, and a filtered row must not hide any of them.
         const actionsOf = (task) => needs.get(task).filter((item) => item.action).map((item) => h(React.Fragment, { key: item.key }, item.action))
-        const archivedOpen = view.flipped(BOARD.flip.archived)
-        const archivedId = React.useId()
         const zoneOf = (name, title, rows) => ({ zone: name, status: BOARD.zoneStatus[name], title, rows, counts })
         const zones = [
           zoneOf(BOARD.zone.needs, t('needsYou'), [...needs].flatMap(([task, items]) => items.map((item) => row(task, item.state, item.action, task.id + item.key)))),
@@ -243,30 +174,10 @@ window.__ModuleLoader__.load({
         ]
         const status = view.filter?.status
         if (status) return h(RowsZone, { view, zone: BOARD.zone.filter, status, title: statusText(t, status), rows: open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task))), counts })
-        // A Project's tile counts what needs the owner anywhere in its subtree.
-        const needy = new Map()
-        for (const [task, items] of needs) for (const level of forest.path(task.project_id)) needy.set(level.id, (needy.get(level.id) ?? 0) + items.length)
-        const rootProject = forest.byId.get(view.defaultProjectId)
-        // The first level beneath the root: Home's Projects and, as the sidebar's tree does, any stored under Default itself.
-        const topLevel = [...forest.children(BOARD.home), ...(rootProject ? forest.children(rootProject.id) : [])].filter((project) => project !== rootProject)
-        const openRoots = topLevel.filter((project) => project.archived !== true)
-        const countsOfRoot = new Map([...(rootProject ? [rootProject] : []), ...openRoots].map((root) => [root.id, countTasks(visibleTasks.filter((task) => forest.path(task.project_id).some((level) => level.id === root.id)))]))
-        const completedRoot = (root) => { const own = countsOfRoot.get(root.id); return totalOf(own) > 0 && openOf(own) === 0 }
-        const tiles = openRoots.filter((project) => view.showCompleted || !completedRoot(project))
-          .toSorted((a, b) => (needy.get(b.id) ?? 0) - (needy.get(a.id) ?? 0) || openOf(countsOfRoot.get(b.id)) - openOf(countsOfRoot.get(a.id)) || a.name.localeCompare(b.name))
         const unassigned = list(board.unassigned)
-        const tileOf = (project, branch) => h(ProjectTile, { key: project.id, view, project, needs: needy.get(project.id) ?? 0, counts: countsOfRoot.get(project.id), branch })
         return [
           open.length === 0 ? h(NextSteps, { key: BOARD.zone.next, view, board }) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
-          h(Zone, { key: BOARD.zone.projects, zone: BOARD.zone.projects, title: t('projects'), tools: h(CompletedToggle, { view, hidden: openRoots.filter(completedRoot).length }) },
-            h(ProjectTree, { root: rootProject, tiles, tileOf }),
-            // Why a tile could not enter, in place beside the tiles (the board, its filter, scroll and focus stay put).
-            // A sentence that already names its Project carries no `projectId`, so the name is never doubled.
-            h(ProjectLine, { t, outcome: view.entry.outcome, disabled: view.entry.busy, name: forest.byId.get(view.entry.outcome?.projectId)?.name })),
-          archivedRoots.length > 0 ? h('section', { key: 'archived', className: S.archivedSection, [HOOK.archivedSection]: true, 'aria-label': t('archivedCount', { n: archivedRoots.length }) },
-            disclosure({ className: S.archivedToggle, open: archivedOpen, label: t('archivedCount', { n: archivedRoots.length }), 'aria-controls': archivedId, onClick: () => view.flip(BOARD.flip.archived), [HOOK.archivedToggle]: true, [HOOK.action]: BOARD.action.toggleArchived }, chevron(), t('archivedCount', { n: archivedRoots.length })),
-            archivedOpen ? h('ul', { id: archivedId, className: classes(S.tiles, S.archivedTiles, S.enter) }, archivedRoots.map((project) => h(ProjectTile, { key: project.id, view, project, needs: 0, counts: null, archived: true }))) : null) : null,
           unassigned.length > 0
             ? h(Zone, { key: BOARD.zone.unassigned, zone: BOARD.zone.unassigned, title: t('unassigned'), attrs: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
             : null,
@@ -330,31 +241,29 @@ window.__ModuleLoader__.load({
         return (at) => (Number.isFinite(at) ? (day.format(at) === today ? time : dated).format(at) : undefined)
       }
 
-      /** The board's Projects (the host's preorder with subtree counts): each by ID, its children, and its path from Home (iterative: no depth limit). */
+      /** The board's Projects (the host's preorder with subtree counts): each by ID, and its path from Home (iterative: no depth limit). */
       function forestOf(projects) {
         const byId = new Map(projects.map((project) => [project.id, project]))
-        const children = new Map()
-        for (const project of projects) children.set(project.parent_project_id, [...(children.get(project.parent_project_id) ?? []), project])
         const path = (id) => {
           const levels = []
           for (let project = byId.get(id); project; project = byId.get(project.parent_project_id)) levels.unshift(project)
           return levels
         }
-        return { byId, children: (id) => children.get(id) ?? [], path }
+        return { byId, path }
       }
 
       /**
        * The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does.
        * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
        * headed by Default's name), or the Project whose own Project session shows it.
-       * `arrivals` (`createArrivals`) keeps the board open on the session a Back leads to; `arrival` numbers this
+       * `arrivals` (`createArrivals`) hands on the Project place the sidebar asked main's board for; `arrival` numbers this
        * session's entries that show the board, each of which puts it back at `root`. `onLeave` calls back when the
        * board's session goes off screen.
        */
       function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
         const [flips, setFlips] = React.useState(() => new Set())
         const [pending, setPending] = React.useState(undefined)
-        // One navigation at a time: a later choice (a report, a tile, the header's Open, Back, Archive or Delete), a board move, leaving the session
+        // One navigation at a time: a later choice (a report, the header's Open, Archive or Delete), a board move, leaving the session
         // or unmount (`dropLookups`) makes an earlier async lookup stale, so a slow answer can never switch the page away from the owner's newest choice.
         const reportAttempt = React.useRef(0)
         /** U13a: the viewed state the page keeps for the approved task target (open/closed, version, status). */
@@ -370,7 +279,6 @@ window.__ModuleLoader__.load({
         }, [board.projects, page])
         const id = React.useId()
         const [sections, setSections] = React.useState(() => new Map())
-        const [showCompleted, setShowCompleted] = React.useState(false)
         // Home's listed status (`{ status }`, pressed only through its numeral, see pressNumeral); none: the zones.
         const [homeFilter, setHomeFilter] = React.useState(undefined)
         // The procedure screens: the library's location, the editor's draft and the task whose flow is open.
@@ -382,29 +290,14 @@ window.__ModuleLoader__.load({
         // (owner decision on t_a1713665, design main.png "Taskboard / Default Project"); undefined without a Default.
         const defaultName = forest.byId.get(board.defaultProjectId)?.name
         const write = useWrite(t)
-        // A Home tile's entry (`enterProject`): its line stays beside the tiles; one entry at a time, so a quick
-        // second press (or Enter then Space) never starts a second lookup.
-        const entry = useProjectWrite(list(board.projects))
-        const entering = React.useRef(false)
-        // Each tile entry's attempt number: any board move (an archived tile, a row's path, a screen), Default's press,
-        // leaving the session (DSH keeps this body mounted then, so unmounting alone would not tell) and unmount
-        // supersede it, and its lookup is checked against it before the page is asked to switch, so a slow answer never
-        // overrides the owner's later choice.
-        const entryAttempt = React.useRef(0)
-        // What drops the Project header's own pending lookup (its Open or Back); a deletion preview still asked for goes by the
+        // What drops the Project header's own pending lookup (its Open); a deletion preview still asked for goes by the
         // count of moves (useProjectDelete): its modal must open neither off screen nor over a newer choice.
         const dropHeaderLookup = React.useRef(undefined)
-        const dropLookups = () => { reportAttempt.current += 1; entryAttempt.current += 1; entering.current = false; places.moves.current += 1; dropHeaderLookup.current?.() }
+        const dropLookups = () => { reportAttempt.current += 1; places.moves.current += 1; dropHeaderLookup.current?.() }
         React.useEffect(() => {
-          // The line of an abandoned entry goes with it, as it does when the entry itself is what leaves.
-          const off = onLeave(() => {
-            const abandoned = entering.current
-            dropLookups()
-            if (abandoned) entry.clear()
-          })
+          const off = onLeave(dropLookups)
           return () => { off(); dropLookups() }
         }, [])
-        const refuseEntry = useEntryRefusal(board, entry)
         // A move leaves the place's filter, pending action and (unless it reports one) outcome line behind.
         const places = usePlaces({
           t, forest, root,
@@ -412,15 +305,21 @@ window.__ModuleLoader__.load({
             if (located) setHomeFilter(undefined)
             setPending(undefined)
             dropLookups()
-            entry.clear()
             if (!keepOutcome) write.clear()
           },
         })
         const { screen, here, visit, go, trailTo, inScope } = places
         // DSH keeps this body mounted while other sessions are on screen (`keepMounted`), so a place browsed before
-        // leaving would still show on the next entry, with Open in Back's seat; a fresh mount starts at its root anyway.
+        // leaving would still show on the next entry; a fresh mount starts at its root anyway. An entry the sidebar asked for
+        // (`openProject`) shows that Project's place instead, on main alone: its board holds every Project's.
         const arrived = React.useRef(arrival)
         React.useLayoutEffect(() => {
+          const at = root === BOARD.home ? arrivals.takePlace() : undefined
+          if (at !== undefined) {
+            arrived.current = arrival
+            visit({ at })
+            return
+          }
           if (arrived.current === arrival) return
           arrived.current = arrival
           places.arrive()
@@ -508,53 +407,13 @@ window.__ModuleLoader__.load({
             }, refuse)
           })
         }
-        /**
-         * A top tile's press: an archived Project opens its read-only board place; Default is main's own root, where
-         * its tile is drawn, so its press stays there (no breadcrumb, no Back, never a drill into a Default place) and
-         * only clears the entry line. It deliberately does not call the page's back(): main is already shown, and
-         * back() would only re-run the page's main selection (selectPanel(null), dropping approvals) for no change.
-         * Any other Project opens its own Project session through the verified lookup, whose board is rooted at it.
-         * A Project that cannot be opened stays put with its reason.
-         */
-        const enterProject = async (project) => {
-          if (project.archived === true) return visit({ at: project.id })
-          if (project.id === board.defaultProjectId) {
-            dropLookups()
-            entry.clear()
-            return undefined
-          }
-          if (entering.current || entry.busy) return undefined
-          dropLookups()
-          if (!canOpenProjectSession(project, board.defaultProjectId)) return refuseEntry(project)
-          const attempt = entryAttempt.current
-          const current = () => entryAttempt.current === attempt
-          entering.current = true
-          try {
-            const line = await projectOpenLine(project, page, current)
-            if (!current()) return undefined
-            if (line) entry.say(line)
-            else entry.clear()
-          } finally { if (current()) entering.current = false }
-          return undefined
-        }
-        /**
-         * Back from a Project whose parent is Default: the page's own return to main (its main row's press), with the
-         * board kept open there. Answers whether the page took it (an older page offers no return: nothing happens).
-         */
-        const toMain = () => {
-          const back = page.get(BOARD.pageView.client)?.back
-          if (typeof back !== 'function') return false
-          arrivals?.expect(board.managerSessionId)
-          try { back() } catch { arrivals?.expect(undefined); return false }
-          return true
-        }
         const view = {
           t, clock, language, pending, busy: write.busy, quote, quoteSuggestion, refuseQuote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
-          page, readOnly: hereArchived, rootRef: places.scrollport.rootRef, enterProject, entry, defaultProjectId: board.defaultProjectId,
+          page, readOnly: hereArchived, rootRef: places.scrollport.rootRef,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
-          // Open a board location: a folder, a tile, a row's path (forward, from the top).
-          navigate: (projectId) => visit({ at: projectId }), showCompleted, setShowCompleted,
+          // Open a board location: a row's path (forward, from the top).
+          navigate: (projectId) => visit({ at: projectId }),
           sectionOpen, sectionId: (status) => id + '-' + status,
           toggleSection: (status) => setSections((current) => new Map(current).set(sectionKey(status), !sectionOpen(status))),
           setPending: (next) => { setPending(next); write.clear() },
@@ -573,9 +432,8 @@ window.__ModuleLoader__.load({
           return framed(h(Screen, { ...frame, title: defaultName ?? t('title'), band: h(Pulse, { view, counts: homeCounts }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
         }
         const direct = board.tasks.filter((task) => task.project_id === here)
-        const children = forest.children(here)
         const project = forest.byId.get(here)
-        // The root of a Project session's board is that session's own Project: its header returns to the parent instead of opening itself.
+        // The root of a Project session's board is that session's own Project: its header offers no Open of itself.
         const own = here === places.root
         // A Project's title bar: Back to its parent level, its directory; its header strip owns lifecycle actions.
         // The root of a Project session's board has no level above it: no Back and no directory.
@@ -590,22 +448,20 @@ window.__ModuleLoader__.load({
           band: h(React.Fragment, null,
             h(ProjectHeader, {
               key: project.id, t, board, project, page, deletion, rootRef: places.scrollport.rootRef,
-              own, parent: forest.byId.get(project.parent_project_id), toMain,
+              own,
               supersede: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
             }),
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
         },
-        h(FolderRows, { view, children }),
         h(StatusSections, { view, tasks: direct }),
-        children.length === 0 && direct.length === 0 ? h(Empty, { t }) : null,
+        direct.length === 0 ? h(Empty, { t }) : null,
         deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
       /**
        * The board's top for the session a tab or header entry sits on: on the manager's conversation (main), Default's
-       * root — main is Default's session, and its top place (`BOARD.home`) is the all-Project top that lists every
-       * Project's card, Default's included; a Project on that Project's own bound Project session (never Default: it
+       * root — main is Default's session, and its top place (`BOARD.home`) is the all-Project top; a Project on that Project's own bound Project session (never Default: it
        * has no Project session of its own); undefined anywhere else.
        */
       const boardRootOf = (board, sessionId) => {
@@ -656,7 +512,7 @@ window.__ModuleLoader__.load({
        * stays collapsed until the next entry, and the column's own expand or the header checklist reopens it in place.
        * A board already displayed is not opened again: DSH would flash its pane. The body stays mounted between entries,
        * so each such entry is also counted (`countOf`) for the board to return to its root. Main is entered as before (its
-       * board is left alone) unless a Back led there (`expect`), so the board stays open all the way up the Project tree.
+       * board is left alone) unless the sidebar opens a Project's page there (`openPlace`).
        * Leaving for one of DSH's global panels (Plugins, Scheduled tasks) and coming back is an entry too (the owner, 2026-12-22).
        */
       function createArrivals(ctx, showBoard) {
@@ -665,8 +521,9 @@ window.__ModuleLoader__.load({
         const mounted = source ? { subscribe: (listener) => source.subscribe(listener), getSnapshot: () => source.getSnapshot() } : OFF_SCREEN
         // The on-screen session whose current entry has been served (opened, or left as it was); cleared on leaving it.
         let served
-        // A session whose next entry opens its board whatever its root (Back's target).
+        // The session whose next entry opens its board whatever its root, at Project place `at` (`openPlace`), and the place its board has yet to take.
         let expected
+        let place
         // The on-screen session still awaiting the board's data, whether its column was expanded and held the board's
         // tab when it came up (DSH mounts a tab's body only once displayed, so `closed` alone misses one never shown), and whether
         // its board was closed since (`closed`).
@@ -682,14 +539,27 @@ window.__ModuleLoader__.load({
           const now = mounted.getSnapshot()
           if (now !== awaiting?.sessionId) awaiting = undefined
           if (now !== served) served = undefined
-          // An expectation lasts only until the next arrival: a Back that never reached main must not force a later plain entry open.
-          if (now !== undefined && now !== expected) expected = undefined
+          // An expectation lasts only until the next arrival: a request that never reached main must not force a later plain entry open.
+          if (now !== undefined && now !== expected?.sessionId) expected = undefined
         }), BOARD.name + ': arrivals')
-        return {
+        const arrivals = {
           mounted,
           countOf,
           subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
-          expect: (sessionId) => { expected = sessionId },
+          /** Main (`sessionId`), on screen or about to be, shows its board at Project `at`. */
+          openPlace(sessionId, at) {
+            expected = { sessionId, at }
+            if (served !== sessionId) return
+            // Already on screen: this is a new entry of its own.
+            served = undefined
+            arrivals.enter(sessionId, BOARD.home)
+          },
+          /** The place `openPlace` asked for, once. */
+          takePlace() {
+            const at = place
+            place = undefined
+            return at
+          },
           /** Calls `leave` whenever another session, or none, is on screen instead of `sessionId`; answers the unsubscribe. */
           onLeave: (sessionId, leave) => mounted.subscribe(() => { if (mounted.getSnapshot() !== sessionId) leave() }),
           /** A board tab of `sessionId` came into view or left it. Going off screen hides every tab, which says nothing of the layout: the last word before it stands. */
@@ -711,8 +581,11 @@ window.__ModuleLoader__.load({
             if (mounted.getSnapshot() !== sessionId || served === sessionId) return
             if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded(), held: Boolean(boardTabIn(ctx, sessionId)) }; return }
             served = sessionId
-            const asked = expected === sessionId
-            if (asked) expected = undefined
+            const asked = expected?.sessionId === sessionId
+            if (asked) {
+              place = expected.at
+              expected = undefined
+            }
             if (root !== BOARD.home || asked) {
               counts.set(sessionId, countOf(sessionId) + 1)
               for (const listener of listeners) listener()
@@ -726,6 +599,7 @@ window.__ModuleLoader__.load({
             }
           },
         }
+        return arrivals
       }
 
       /**
@@ -761,6 +635,8 @@ window.__ModuleLoader__.load({
           sidebar.openTab(BOARD.kind, ...(held ? [{ replaceTab: held.id }] : []))
         }
         const arrivals = createArrivals(ctx, showBoard)
+        // The page's sidebar opens an archived Project here: DSH shows no archived session, so its page is a place on main's board.
+        ctx.provide(BOARD.service, Object.freeze({ openProject: ({ sessionId, projectId }) => arrivals.openPlace(sessionId, projectId) }))
         ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
         ctx.effect(() => {
           const style = document.createElement('style')

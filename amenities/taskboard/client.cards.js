@@ -10,9 +10,9 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
-      vocabText, statusText, plural, reducedMotion, classes, joinText, projectTarget, button, iconButton, native, chevron, disclosure, Chip, Notice,
+      vocabText, statusText, plural, reducedMotion, classes, joinText, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, marked,
-      FolderSection, FolderRow, StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
+      StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
       WatchCard, watchViewOf,
     }) {
       const {
@@ -378,13 +378,6 @@ window.__ModuleLoader__.load({
           h(Collapse, { open: controls.open, attrs: { id: view.sectionId(status) } }, h('ul', { className: S.list }, rows.map((task) => h(TaskNode, { key: task.id, task, view })))))
       })
 
-      /** A Project page's child Projects as rows hanging beneath it, each with its subtree's counts (Home shows tiles instead). */
-      const FolderRows = ({ view, view: { t }, children }) => (children.length === 0 ? null : h(FolderSection, { title: t('projects') },
-        h('ul', { className: classes(S.list, S.branch) }, children.map((project) => h(FolderRow, {
-          key: project.id, project, name: project.name, line: tallyText(t, project.subtree),
-          attrs: { 'aria-label': project.name + BOARD.listSeparator + tallyText(t, project.subtree), ...projectTarget(view, project) },
-        })))))
-
       /** Delete project's confirmation with the server preview's facts (the manager tool's); procedures only when there are any. */
       const ProjectDeleteDialog = ({ view, deletion: { preview, titleId, confirm, cancel } }) => h(DeleteDialog, {
         t: view.t, titleId, title: view.t('deleteTitle', { path: preview.project_path }), busy: view.busy,
@@ -414,7 +407,7 @@ window.__ModuleLoader__.load({
         }
         return { preview, titleId, ask, confirm, cancel: () => setPreview(undefined) }
       }
-      return { needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections, FolderRows, ProjectDeleteDialog, useProjectDelete }
+      return { needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections, ProjectDeleteDialog, useProjectDelete }
     }
     return { part }
   },

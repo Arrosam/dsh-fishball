@@ -11,9 +11,9 @@ window.__ModuleLoader__.load({
   factory() {
     function part({
       React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, pageFocused, useDialogFocus,
-      ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine, list,
+      ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
-      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconTrashOutlineRegular } = ui
+      const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular } = ui
       /** The three required brief fields for a legacy Project's Start with brief form. */
       const BRIEF_FIELDS = Object.freeze([
         Object.freeze({ key: 'goal', label: 'briefGoal', area: false }),
@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
        * `req.onStartFailed` runs instead when the Project was committed but its session did not start, told whether this was a
        * line's Retry (`req.retried`, kept on the outcome: ProjectLine puts the focus back on its new Retry button).
        * `projects`: the live board's. A start may succeed elsewhere (another tab, Fishball, a restart), so a start
-       * failure's line goes once the Project it started is active; that Project need not be the surface's own.
+       * failure's line goes once the Project it started is active.
        */
       function useProjectWrite(projects) {
         const [busy, setBusy] = React.useState(false)
@@ -71,8 +71,7 @@ window.__ModuleLoader__.load({
           setBusy(false)
           const failure = projectFailure(result, req.stale)
           if (failure === undefined) { setOutcome(undefined); req.after?.(); return { ok: true, result } }
-          // A request may name its own retry button (`retryLabel`/`retryAction`): it stays on every retry's failure.
-          setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send({ ...req, retried: true }) }, retried: req.retried, retryLabel: req.retryLabel, retryAction: req.retryAction })
+          setOutcome({ ...failure, projectId: req.payload.projectId, retry: () => { void send({ ...req, retried: true }) }, retried: req.retried })
           if (failure.startFailed) req.onStartFailed?.(req.retried === true)
           return { ok: false, result }
         }
@@ -90,53 +89,9 @@ window.__ModuleLoader__.load({
       /** A start-failed Project's Retry start request (POST project/start with its id only); `extra` adds `after` or a retry label. */
       const projectStartRequest = (projectId, extra) => ({ path: BOARD.route.projectStart, payload: { projectId }, ...extra })
       /**
-       * The Retry start button of a line raised away from the Project header (a Home tile's Start failed line): one
-       * config for the line that offers it and for the request it retries, so a failed retry keeps the same button.
+       * The Project header's failure/retry line. Its sentence is the outcome's `copy` with `vars`, so it follows the language.
        */
-      const RETRY_START = Object.freeze({ retryLabel: 'retryStart', retryAction: BOARD.action.retryStart })
-      /** That line's retry: the Project's Retry start request wearing RETRY_START, sent through `write`. */
-      const retryStartOutcome = (write, projectId) => ({ ...RETRY_START, retry: () => { void write.send(projectStartRequest(projectId, { ...RETRY_START, retried: true })) } })
-      /**
-       * Why a Project's session cannot be entered now, per its state (never created or started here: the design's
-       * "prompt, do not start"): Starting waits; Start failed offers the Project page's own Retry start through `write`;
-       * any other state (archived, legacy, unavailable) has no session to open. One rule for a Home tile and Back.
-       */
-      const entryRefusalOf = (project, defaultProjectId, write) => {
-        const state = projectStateOf(project, defaultProjectId)
-        if (state === BOARD.projectState.starting) return { copy: 'enterStarting', vars: { name: project.name } }
-        if (state === BOARD.projectState.startFailed) {
-          // `startError`: why its start or its first turn failed (projects.js), when the host knows.
-          const why = project.startError ? { copy: 'enterStartFailedReason', vars: { name: project.name, code: project.startError } } : { copy: 'enterStartFailed', vars: { name: project.name } }
-          return { ...why, error: true, ...retryStartOutcome(write, project.id) }
-        }
-        return { copy: 'enterUnavailable', vars: { name: project.name }, error: true }
-      }
-      /**
-       * Says why a Project cannot be entered (`entryRefusalOf`) in `write`'s line. The line speaks of that Project in that
-       * state, so once a live frame moves the Project on (Starting became Active) it goes, a retried start's own failure
-       * with it; any other line `write` shows by then is left alone.
-       */
-      function useEntryRefusal(board, write) {
-        const refused = React.useRef(null)
-        React.useEffect(() => {
-          const { line, id, state } = refused.current ?? {}
-          const shown = write.outcome
-          if (!line || !shown || (shown !== line && shown.retryAction !== RETRY_START.retryAction)) return
-          if (projectStateOf(list(board.projects).find((project) => project.id === id), board.defaultProjectId) !== state) write.clear()
-        }, [board.projects])
-        return (project) => {
-          const line = entryRefusalOf(project, board.defaultProjectId, write)
-          refused.current = { line, id: project.id, state: projectStateOf(project, board.defaultProjectId) }
-          write.say(line)
-        }
-      }
-
-      /**
-       * The Project header's (and Home tiles') failure/retry line; `outcome.retryLabel`/`retryAction` name a retry other than the failed write's own.
-       * Its sentence is the outcome's `copy` with `vars`, so it follows the language. `name`: the failed Project's, where the place
-       * does not tell it (Home's one line sits under the last tile and would read as that tile's; a Project page's line may be its parent's).
-       */
-      function ProjectLine({ t, outcome, disabled, name }) {
+      function ProjectLine({ t, outcome, disabled }) {
         const ref = React.useRef(null)
         // A pressed Retry goes with its line while it runs, and the focus with it. A further failure puts it on the new Retry,
         // unless it is anywhere else by then (the composer, say).
@@ -145,13 +100,8 @@ window.__ModuleLoader__.load({
         }, [outcome])
         return outcome
           ? h('div', { ref, className: classes(S.projectLine, S.enter), [HOOK.projectLine]: true },
-            h(Notice, {
-              text: h(React.Fragment, null,
-                name ? h('strong', { className: S.projectLineName, title: name, [HOOK.projectLineName]: true }, name) : null, name ? ' ' : null,
-                t(outcome.copy, outcome.vars)),
-              error: outcome.error,
-            }),
-            outcome.retry ? button(t(outcome.retryLabel ?? 'retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: outcome.retryAction ?? BOARD.action.retryProject }) : null)
+            h(Notice, { text: t(outcome.copy, outcome.vars), error: outcome.error }),
+            outcome.retry ? button(t('retry'), () => outcome.retry(), { variant: BOARD.variant.outline, disabled, [HOOK.action]: BOARD.action.retryProject }) : null)
           : null
       }
 
@@ -174,7 +124,7 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * The six built-in Project icons, under the Project page's avatar (Home tiles only enter their Project). While a
+       * The six built-in Project icons, under the Project page's avatar. While a
        * self-drawn icon is set it leads as the current one (not a button: only the model draws it) and no built-in
        * option is pressed; picking a built-in posts the same route, where the server clears the drawn icon and its colour.
        */
@@ -213,13 +163,11 @@ window.__ModuleLoader__.load({
        * Delete); a non-Default Project gets the session strip, lifecycle actions, icon picker and archived banner.
        * Every write posts to the owner route by canonical projectId; live board frames repaint name/icon/state.
        * `own`: the header is the board's root on that Project's own session (docs/design/taskboard-child-persistence):
-       * there is no Open of itself; in its place a non-root Project (`parent`, its parent_project_id's record) returns
-       * to its direct parent's session, one level per press, never by history; `toMain` asks the page for main (the
-       * session of a Default parent) and answers whether it could.
-       * `supersede` is called at each choice here that an earlier pending lookup must not override (Open, Back, Archive, Delete);
+       * there is no Open of itself.
+       * `supersede` is called at each choice here that an earlier pending lookup must not override (Open, Archive, Delete);
        * it takes what drops the header's own lookup, for the board to call once the owner goes elsewhere.
        */
-      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, parent, toMain, supersede }) {
+      function ProjectHeader({ t, board, project, page, deletion, rootRef, own = false, supersede }) {
         const isDefault = project.id === board.defaultProjectId
         const archived = project.archived === true
         const state = projectStateOf(project, board.defaultProjectId)
@@ -249,9 +197,7 @@ window.__ModuleLoader__.load({
         const nameReady = sendable(nameDraft, BOARD.projectNameChars)
         const briefReady = BRIEF_FIELDS.every((field) => brief[field.key].trim() !== '')
         const canOpen = !own && canOpenProjectSession(project, defaultId)
-        const backTo = own ? parent : undefined
         const canArchive = !archived && project.projectSessionStatus === BOARD.projectState.active
-        const refuseEntry = useEntryRefusal(board, write)
 
         // The session lookup under way, one at a time (a ref: a quick second press or a line's Retry holds an older draw's state).
         const lookup = React.useRef(undefined)
@@ -307,34 +253,18 @@ window.__ModuleLoader__.load({
             after: () => { pendingFocus.current = true; setEditingName(false) },
           })
         }
-        /** Open `target`'s Project session (this Project, or its parent for Back); a refusal stays here as the line with its Retry. */
-        const openSession = async (target, retried = false) => {
+        /** Open this Project's session; a refusal stays here as the line with its Retry. */
+        const openSession = async (retried = false) => {
           if (lookup.current) return
           supersede(dropLookup)
           const mine = lookup.current = {}
           const current = () => lookup.current === mine
           setOpening(true)
-          const line = await projectOpenLine(target, page, current)
+          const line = await projectOpenLine(project, page, current)
           if (!current()) return
           endLookup()
-          if (line) write.say({ ...line, retried, retry: () => { void openSession(target, true) } })
+          if (line) write.say({ ...line, retried, retry: () => { void openSession(true) } })
           else write.clear()
-        }
-        /**
-         * Back to the direct parent's session. A Default parent is main; any other parent goes through the same verified
-         * lookup as Open. A parent that cannot be opened keeps this session and board, with the reason in the line:
-         * nothing is started, no level is skipped and main is never a fallback.
-         */
-        const goBack = () => {
-          if (lookup.current) return
-          supersede(dropLookup)
-          if (backTo.id === defaultId) {
-            if (toMain?.() === true) write.clear()
-            else write.say({ copy: 'openProjectUnavailable', error: true, projectId: backTo.id, retry: goBack })
-            return
-          }
-          if (!canOpenProjectSession(backTo, defaultId)) { refuseEntry(backTo); return }
-          void openSession(backTo)
         }
         const retryStart = async () => {
           await write.send(projectStartRequest(project.id, { retried: true, after: focusTitleIfLost }))
@@ -406,11 +336,7 @@ window.__ModuleLoader__.load({
         const picker = pickerOpen
           ? h(ProjectIconPicker, { t, project, pickerId: iconPicker.pickerId, busy: write.busy, onChoose: (icon) => { void iconPicker.choose(icon) } })
           : null
-        // Back's line and its Retry start are about the parent, which this page's own name does not tell.
-        const failed = list(board.projects).find((item) => item.id === write.outcome?.projectId && item.id !== project.id)
-        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy || opening, name: failed?.name })
-        // Back's label names its target: main for a Default parent, else the parent; the full text stays readable on hover.
-        const backLabel = backTo ? t('backTo', { name: backTo.id === defaultId ? t('mainSession') : backTo.name }) : undefined
+        const line = h(ProjectLine, { t, outcome: write.outcome, disabled: write.busy || opening })
 
         if (isDefault) {
           // Default Project has no separate Project session: only its editable icon/name metadata is shown.
@@ -455,12 +381,7 @@ window.__ModuleLoader__.load({
               h(IconTrashOutlineRegular, { size: BOARD.smallIcon }), t('deleteProject')))
           : null
         const actions = [
-          canOpen ? button(t('openProjectSession'), () => { void openSession(project) }, { key: 'open-session', variant: BOARD.variant.primary, className: S.sessionSlot, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
-          backTo ? button(h(React.Fragment, null, h(IconChevronLeftOutlineRegular, { size: BOARD.smallIcon }), h('span', { className: S.backLabel }, backLabel)), goBack, {
-            key: 'back-session', variant: BOARD.variant.primary, className: S.sessionSlot, title: backLabel, 'aria-label': backLabel,
-            // Not `disabled`: that would drop the focus of the press that started the lookup (`goBack` ignores a second one).
-            'aria-disabled': opening, [HOOK.action]: BOARD.action.backSession, [HOOK.backTarget]: backTo.id,
-          }) : null,
+          canOpen ? button(t('openProjectSession'), () => { void openSession() }, { key: 'open-session', variant: BOARD.variant.primary, className: S.sessionSlot, disabled: opening, [HOOK.action]: BOARD.action.openProjectSession }) : null,
           state === BOARD.projectState.unavailable ? button(t('startWithBrief'), () => setBriefOpen((open) => !open), {
             key: 'start-brief', variant: BOARD.variant.primary, 'aria-expanded': briefOpen, 'aria-controls': briefId, [HOOK.action]: BOARD.action.startWithBrief,
           }) : null,
@@ -481,7 +402,7 @@ window.__ModuleLoader__.load({
           archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
-      return { ProjectHeader, ProjectLine, useProjectWrite, projectStartRequest, useEntryRefusal }
+      return { ProjectHeader }
     }
     return { part }
   },

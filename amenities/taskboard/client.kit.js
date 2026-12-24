@@ -98,10 +98,6 @@ window.__ModuleLoader__.load({
       /** Class names joined, the empty ones left out. */
       const classes = (...names) => names.filter(Boolean).join(BOARD.classSeparator)
       const joinText = (...parts) => parts.filter(Boolean).join(BOARD.textSeparator)
-      /** A label and its number as one phrase ("Needs you · 2"). */
-      const countLabel = (label, n) => joinText(label, String(n))
-      /** A control that opens a Project: its hook and the jump by ID (a folder row, a tile). */
-      const projectTarget = (view, project) => ({ [HOOK.project]: project.id, onClick: () => view.navigate(project.id) })
       /** The resolved built-in icon id of a Project (missing/unknown old records resolve to folder like the host). */
       const projectIconOf = (icon) => (BOARD.projectIcons.ids.includes(icon) ? icon : BOARD.projectIcons.default)
       const DRAWN = BOARD.drawnIcon
@@ -143,7 +139,7 @@ window.__ModuleLoader__.load({
       /** The colour attributes of a seat: with a palette key the CSS paints its surface and ink (client.style.js). */
       const seatAttrs = (project) => ({ [HOOK.iconColor]: iconColorOf(project) })
       /**
-       * A Project's icon, decorative beside its accessible name (avatar button, tile, folder row, row path, picker):
+       * A Project's icon, decorative beside its accessible name (avatar button, row path, picker):
        * `project`'s self-drawn icon while it has a valid one, else the built-in `icon` (default: the project's).
        */
       const ProjectIcon = ({ project, icon = project?.icon, size = BOARD.projectIcons.size }) => {
@@ -157,8 +153,6 @@ window.__ModuleLoader__.load({
         return h('svg', { className: S.projectIcon, width: size, height: size, viewBox: `0 0 ${BOARD.projectIcons.box} ${BOARD.projectIcons.box}`, fill: 'currentColor', 'aria-hidden': true, [HOOK.projectGlyph]: id },
           h('path', { d: BOARD.projectIcons.shapes[id] }))
       }
-      /** The icon box of a tile or folder row holding the icon of its Project, coloured when its drawn icon has a colour. */
-      const ProjectSeat = ({ project }) => h('span', { className: S.folderIcon, [HOOK.projectSeat]: project.id, ...seatAttrs(project) }, h(ProjectIcon, { project }))
       /**
        * A non-Default Project's header chip state: archived wins (reflects DSH's archive list), then start status
        * (Starting / Start failed), then an active session is Running/Idle (Active if an older frame omits `running`);
@@ -207,7 +201,7 @@ window.__ModuleLoader__.load({
       /** Open a Project's session (`openProjectSessionOf`); answers its failure line, or undefined once it opened or was superseded. Never rejects. */
       const projectOpenLine = async (project, page, isCurrent) => {
         const result = await openProjectSessionOf(project, page, isCurrent).catch(() => ({ ok: false }))
-        return result.ok || result.stale ? undefined : { ...projectOpenError(result), error: true, projectId: project.id }
+        return result.ok || result.stale ? undefined : { ...projectOpenError(result), error: true }
       }
       const button = (label, onClick, props) => h(Button, { ...BOARD.button, onClick, ...props }, label)
       const iconButton = (label, Icon, onClick, extra) => h(Tooltip, { ...BOARD.tooltip, label }, h(Button, { ...BOARD.button, 'aria-label': label, onClick, ...extra }, h(Icon, { size: BOARD.icon })))
@@ -303,13 +297,13 @@ window.__ModuleLoader__.load({
         glyph.paths.map((d) => h('path', { key: d, d, stroke: 'currentColor', strokeWidth: glyph.stroke, strokeLinecap: 'round', strokeLinejoin: 'round' })))
       /** A glyph as an Icon component (`{size}`), for iconButton. */
       const glyphIcon = (glyph) => ({ size }) => h(Glyph, { glyph, size })
-      /** A row's icon box: a glyph at the folder icon's size (a folder or procedure row, a Home tile). */
+      /** A row's icon box: a glyph at the folder icon's size (a procedure row). */
       const FolderIcon = ({ glyph }) => h('span', { className: S.folderIcon }, h(Glyph, { glyph, size: BOARD.folderGlyph.size }))
-      /** A titled list of rows (a Project's child Projects, one scope of the procedure library), `tools` beside its title. */
+      /** A titled list of rows (one scope of the procedure library), `tools` beside its title. */
       const FolderSection = ({ title, tools, children }) => h('div', { className: S.folders }, h('div', { className: S.sectionBar }, h('h3', null, title), tools), children)
-      /** One row that opens what it names: its glyph (or the icon of `project`), its name over `line`, then the chevron; `attrs` are its hooks and press. */
-      const FolderRow = ({ glyph, project, name, line, attrs }) => h('li', null, native({ className: S.folder, ...attrs },
-        project === undefined ? h('span', { className: S.folderIcon }, h(Glyph, { glyph })) : h(ProjectSeat, { project }),
+      /** One row that opens what it names: its glyph, its name over `line`, then the chevron; `attrs` are its hooks and press. */
+      const FolderRow = ({ glyph, name, line, attrs }) => h('li', null, native({ className: S.folder, ...attrs },
+        h('span', { className: S.folderIcon }, h(Glyph, { glyph })),
         h('span', { className: S.grow }, h('strong', null, name), h('span', { className: S.tally }, line)),
         h('span', { className: S.ahead, 'aria-hidden': true }, h(IconChevronRightOutlineRegular, { size: BOARD.smallIcon }))))
 
@@ -437,8 +431,8 @@ window.__ModuleLoader__.load({
       const useFeed = (feed) => React.useSyncExternalStore(feed.subscribe, feed.get)
       return {
         statuses, list, nonblank, request, useLanguage, outcomeOf, useWrite, isOpen, openOf, isCompleted, openStatusesOf, vocabText,
-        statusText, plural, reducedMotion, classes, joinText, countLabel, projectTarget, projectIconOf, ProjectIcon, projectStateOf,
-        projectIconKey, projectIconLabel, seatAttrs, ProjectSeat,
+        statusText, plural, reducedMotion, classes, joinText, projectIconOf, ProjectIcon, projectStateOf,
+        projectIconKey, projectIconLabel, seatAttrs,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
         Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, MainMark, ProjectMark, codePoints, overChars, sendable,
         SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, useDialogFocus, marked, attr, Root,

@@ -64,6 +64,8 @@ window.__ModuleLoader__.load({
           unseen: /(\u{1F3F4}(?:\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}|\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}|\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073})\u{E007F}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*|[0-9#*]\uFE0F\u20E3|(?<=[\p{L}\p{N}\p{M}])\u200C(?=\p{Script=Arabic})|(?<=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])[\u200C\u200D]|(?<=\p{L})\u200D(?=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])|\p{Unified_Ideograph}[\uFE00-\uFE02\u{E0100}-\u{E01EF}]|(?<=(?![\u180B-\u180F])\p{Script=Mongolian})[\u180B-\u180D\u180F])|[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}\p{Variation_Selector}]/gu,
         }),
         pageView: Object.freeze({ client: 'fishballPageView' }),
+        /** The board's own client service: fishball-page's sidebar opens an archived Project's page through it (its SIDEBAR.boardView). */
+        service: 'fishballTaskboardView',
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
         home: null,
         homeCrumb: 'home',
@@ -130,19 +132,17 @@ window.__ModuleLoader__.load({
         /** Home's cockpit (docs/design/taskboard-home): the light ink on accent fills and a pressed numeral's tone share. */
         cockpit: Object.freeze({ ink: '#fff', pressed: '30%' }),
         /** Home's zones (docs/design/taskboard-home), in their order: what needs the owner, what runs, what is stuck. */
-        zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', projects: 'projects', unassigned: 'unassigned', memos: 'memos', next: 'next' }),
+        zone: Object.freeze({ needs: 'needs', running: 'running', blocked: 'blocked', filter: 'filter', unassigned: 'unassigned', memos: 'memos', next: 'next' }),
         /**
          * The top numeral a row zone presses (the owner, 2026-12-09): a zone has no click of its own and calls its numeral's,
          * so the numeral is highlighted and its status listed. The pairs are the zones' own statuses (Needs you is what awaits
          * review, Running what is in progress, Blocked what is blocked).
          */
         zoneStatus: Object.freeze({ needs: 'awaiting_review', running: 'in_progress', blocked: 'blocked' }),
-        /** Home's grids (the design's Q7): two tile columns, then one column and three numerals per row below `narrowPx`. */
-        grid: Object.freeze({ tiles: 2, narrowPx: 380, narrowPulse: 2 }),
-        /** A Project's children drawn beneath it as a tree branch (CSS px): the line's inset, and the children's from the line. */
-        branchPx: Object.freeze({ line: 10, indent: 12 }),
-        /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, a zone count and a needs badge. */
-        homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18, needBadge: 20 }),
+        /** The numerals' grid: `narrowPulse` per row below `narrowPx`. */
+        grid: Object.freeze({ narrowPx: 380, narrowPulse: 2 }),
+        /** Home's type and badge sizes (CSS px): the cockpit title, a numeral and its line, and a zone count. */
+        homePx: Object.freeze({ title: 16, numeral: 22, numeralLine: 26, zoneCount: 18 }),
         /** How much of a Home row the state may take before it ellipsizes. */
         rowStateShare: '60%',
         /**
@@ -178,7 +178,7 @@ window.__ModuleLoader__.load({
         /** The board pane's padding (CSS px): the sticky unit spans it so cards scroll under it. */
         panePx: 12,
         smallIcon: 14,
-        /** The Project strip's one seat for Open Project session and Back: the design's 136px, widened for DSH's small button around the English Open (139px). */
+        /** The Project strip's seat for Open Project session: the design's 136px, widened for DSH's small button around the English Open (139px). */
         sessionSlotPx: 140,
         /** The width a Project's name and state keep in the strip before the actions wrap under them (CSS px). */
         projectNamePx: 160,
@@ -220,7 +220,7 @@ window.__ModuleLoader__.load({
           ids: Object.freeze(['folder', 'flag', 'rocket', 'book', 'wrench', 'flask']),
           default: 'folder',
           box: 24, size: 19, avatarPx: 28, pickerPx: 20,
-          /** The seats a Project icon sits in (CSS px): the rounded box of a tile or folder row, the round avatar of the header. */
+          /** The seats a Project icon sits in (CSS px): the rounded box of a procedure row, the round avatar of the header. */
           seatPx: Object.freeze({ folder: 30, avatar: 36, heading: 26 }),
           /** The picker/label key of a Project whose self-drawn icon is shown (no built-in option is pressed then). */
           drawn: 'drawn',
@@ -322,9 +322,9 @@ window.__ModuleLoader__.load({
           review: '--dsw-alias-state-done-primary', watching: '--dsw-alias-state-business-primary',
         }),
         /** View-only disclosure keys (never saved, reset when the tab remounts); each names a state flipped from its default. */
-        flip: Object.freeze({ details: 'details:', note: 'note:', archived: 'archived-projects', watch: 'watch:' }),
+        flip: Object.freeze({ details: 'details:', note: 'note:', watch: 'watch:' }),
         // themeHover: the main session's theme colour (--fb-tb-theme, docs/project-icon.md "Main theme colour") at 30%,
-        // mixed into the hovered button's own background colour: a Project tile's (t_c2c8b057) and the Project page
+        // mixed into the hovered button's own background colour: a next step's and the Project page
         // avatar's; no overlay element or image layer is stacked on either (the hover rule).
         mix: Object.freeze({ headingIcon: '9%', chip: '14%', summary: '4%', memo: '5%', glowBorder: '55%', glowRing: '14%', doneFill: '6%', error: '8%', reviewBorder: '45%', reviewFill: '5%', badge: '45%', hover: '6%', themeHover: '30%', approveText: '60%', approveHover: '8%', accentText: '70%', judgeMark: '12%' }),
         /** Locale key prefixes of the server's vocabularies; a value without copy is shown as given (or not at all, `wake.`). */
@@ -340,13 +340,13 @@ window.__ModuleLoader__.load({
           foreign: 'data-fishball-foreign', sessionRow: 'data-fishball-session-row', sessionState: 'data-fishball-session-state',
           unassigned: 'data-fishball-unassigned', wake: 'data-fishball-wake', settings: 'data-fishball-settings',
           model: 'data-fishball-updater-model', paused: 'data-fishball-paused', action: 'data-fishball-action',
-          sticky: 'data-fishball-sticky', project: 'data-fishball-project', breadcrumb: 'data-fishball-breadcrumb', crumb: 'data-fishball-crumb',
+          sticky: 'data-fishball-sticky', breadcrumb: 'data-fishball-breadcrumb', crumb: 'data-fishball-crumb',
           deleteDialog: 'data-fishball-delete-dialog',
           procedure: 'data-fishball-procedure', step: 'data-fishball-step', stepState: 'data-fishball-step-state', stage: 'data-fishball-stage',
           editor: 'data-fishball-procedure-editor', flow: 'data-fishball-procedure-flow', field: 'data-fishball-field',
           judge: 'data-fishball-judge', judgeText: 'data-fishball-judge-text', charCount: 'data-fishball-char-count',
           current: 'data-current', parallel: 'data-parallel',
-          quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse', completed: 'data-fishball-completed', needs: 'data-fishball-needs',
+          quoteTip: 'data-fishball-quote-tip', zone: 'data-fishball-zone', homeRow: 'data-fishball-home-row', pulse: 'data-fishball-pulse',
           watchTone: 'data-fishball-watch-tone', watchOpen: 'data-fishball-watch-open', watchPanel: 'data-fishball-watch-panel',
           watchRuns: 'data-fishball-watch-runs', watchRun: 'data-fishball-watch-run', watchOutcome: 'data-fishball-watch-outcome', watchField: 'data-fishball-watch-field',
           peek: 'data-fishball-peek', group: 'data-fishball-group',
@@ -354,26 +354,23 @@ window.__ModuleLoader__.load({
           projectStrip: 'data-fishball-project-strip', projectStartError: 'data-fishball-project-start-error', projectMeta: 'data-fishball-project-meta', projectState: 'data-fishball-project-state',
           projectName: 'data-fishball-project-name', projectNameInput: 'data-fishball-project-name-input', projectAvatar: 'data-fishball-project-avatar',
           projectGlyph: 'data-fishball-project-glyph', projectPicker: 'data-fishball-project-picker', iconOption: 'data-fishball-icon-option',
-          projectLine: 'data-fishball-project-line', projectLineName: 'data-fishball-project-line-name', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
+          projectLine: 'data-fishball-project-line', archiveDialog: 'data-fishball-archive-dialog', archivedBanner: 'data-fishball-archived-banner',
           unarchiveInput: 'data-fishball-unarchive-input', projectMenu: 'data-fishball-project-menu', startBrief: 'data-fishball-start-brief',
-          archivedSection: 'data-fishball-archived-projects', archivedToggle: 'data-fishball-archived-toggle', archivedProject: 'data-fishball-archived-project',
-          // Self-drawn icons and the theme: the seat of the icon (the box of a tile or folder row), its palette key, the drawn
-          // SVG (its revision) and the picker's current drawn entry.
-          projectSeat: 'data-fishball-project-seat', iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
+          // Self-drawn icons: the palette key, the drawn SVG (its revision) and the picker's current drawn entry.
+          iconColor: 'data-fishball-icon-color', drawnIcon: 'data-fishball-drawn-icon',
           iconCurrent: 'data-fishball-icon-current',
-          backTarget: 'data-fishball-back-target',
         }),
         /** The board's root wears its mode: the board is read-only, so always `view`. */
         mode: Object.freeze({ view: 'view' }),
         /** The buttons that tests address (their hook values). */
         action: Object.freeze({
           resume: 'resume', settings: 'settings', back: 'back',
-          toggleCompleted: 'toggle-completed', ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
-          openProjectSession: 'open-project-session', backSession: 'back-session', enterProject: 'enter-project', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
+          ancestors: 'ancestors', deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project',
+          openProjectSession: 'open-project-session', changeIcon: 'change-icon', selectIcon: 'select-icon', renameProject: 'rename-project',
           saveProjectName: 'save-project-name', cancelProjectName: 'cancel-project-name', archiveProject: 'archive-project',
           confirmArchive: 'confirm-archive-project', unarchiveProject: 'unarchive-project', moreProject: 'more-project',
           startWithBrief: 'start-with-brief', confirmStartBrief: 'confirm-start-brief', retryStart: 'retry-start', retryProject: 'retry-project',
-          toggleArchived: 'toggle-archived', watchDetails: 'watch-details', watchPause: 'watch-pause', watchResume: 'watch-resume', watchEdit: 'watch-edit', watchConvert: 'watch-convert',
+          watchDetails: 'watch-details', watchPause: 'watch-pause', watchResume: 'watch-resume', watchEdit: 'watch-edit', watchConvert: 'watch-convert',
           drop: 'drop', confirmDrop: 'confirm-drop', approve: 'approve', reopen: 'reopen', confirmReopen: 'confirm-reopen', cancel: 'cancel',
           procedures: 'procedures', newProcedure: 'new-procedure', openProcedure: 'open-procedure', saveProcedure: 'save-procedure',
           deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure', taskProcedure: 'task-procedure', approveStep: 'approve-step',
@@ -401,7 +398,7 @@ window.__ModuleLoader__.load({
           chip: 'fb-tb-chip', summary: 'fb-tb-summary', counts: 'fb-tb-counts', count: 'fb-tb-count', scope: 'fb-tb-scope', tally: 'fb-tb-tally',
           sticky: 'fb-tb-sticky', homeCrumb: 'fb-tb-home-crumb', crumbs: 'fb-tb-crumbs', crumb: 'fb-tb-crumb', current: 'fb-tb-current', separator: 'fb-tb-separator',
           more: 'fb-tb-more', ancestors: 'fb-tb-ancestors', ancestor: 'fb-tb-ancestor', headingIcon: 'fb-tb-heading-icon', mainMark: 'fb-tb-main-mark', projectMark: 'fb-tb-project-mark',
-          folders: 'fb-tb-folders', sectionBar: 'fb-tb-section-bar', reveal: 'fb-tb-reveal', folder: 'fb-tb-folder', folderIcon: 'fb-tb-folder-icon', grow: 'fb-tb-grow', ahead: 'fb-tb-ahead',
+          folders: 'fb-tb-folders', sectionBar: 'fb-tb-section-bar', folder: 'fb-tb-folder', folderIcon: 'fb-tb-folder-icon', grow: 'fb-tb-grow', ahead: 'fb-tb-ahead',
           dialog: 'fb-tb-dialog', dialogHead: 'fb-tb-dialog-head', dialogActions: 'fb-tb-dialog-actions', danger: 'fb-tb-danger',
           suggestion: 'fb-tb-suggestion', source: 'fb-tb-source', nextStatus: 'fb-tb-next-status', spin: 'fb-tb-spin', failedMark: 'fb-tb-failed-mark',
           quote: 'fb-tb-quote', quoteMark: 'fb-tb-quote-mark', running: 'fb-tb-running', leadFailure: 'fb-tb-lead-failure', owners: 'fb-tb-owners', approve: 'fb-tb-approve', slot: 'fb-tb-slot', confirm: 'fb-tb-confirm', input: 'fb-tb-input',
@@ -415,7 +412,6 @@ window.__ModuleLoader__.load({
           flow: 'fb-tb-flow', flowView: 'fb-tb-flow-view', stage: 'fb-tb-stage', parallel: 'fb-tb-parallel', stageSteps: 'fb-tb-stage-steps', stepNode: 'fb-tb-step-node', stepTop: 'fb-tb-step-top',
           quoteTip: 'fb-tb-quote-tip', cockpit: 'fb-tb-cockpit', pulse: 'fb-tb-pulse', pulseTile: 'fb-tb-pulse-tile', zone: 'fb-tb-zone', zoneHead: 'fb-tb-zone-head', zoneCount: 'fb-tb-zone-count',
           homeList: 'fb-tb-home-list', homeRow: 'fb-tb-home-row', rowDot: 'fb-tb-row-dot', rowTitle: 'fb-tb-row-title', rowMeta: 'fb-tb-row-meta', rowPath: 'fb-tb-row-path', rowState: 'fb-tb-row-state',
-          tiles: 'fb-tb-tiles', tile: 'fb-tb-tile', tileHead: 'fb-tb-tile-head', tileCounts: 'fb-tb-tile-counts', tileSub: 'fb-tb-tile-sub', needBadge: 'fb-tb-need-badge',
           zoneToggle: 'fb-tb-zone-toggle', peek: 'fb-tb-peek', peekCrop: 'fb-tb-peek-crop', quoteBox: 'fb-tb-quote-box', stack: 'fb-tb-stack', segment: 'fb-tb-segment', currentQuote: 'fb-tb-current-quote', tipBelow: 'fb-tb-tip-below',
           // The shared motions: each class names its own @keyframes.
           enter: 'fb-tb-enter', exit: 'fb-tb-exit', move: 'fb-tb-move', recolor: 'fb-tb-recolor', expand: 'fb-tb-expand', collapse: 'fb-tb-collapse',
@@ -423,12 +419,11 @@ window.__ModuleLoader__.load({
           projectStrip: 'fb-tb-project-strip', projectMeta: 'fb-tb-project-meta', projectAvatar: 'fb-tb-project-avatar', projectIdentity: 'fb-tb-project-identity',
           projectName: 'fb-tb-project-name', projectState: 'fb-tb-project-state', projectActions: 'fb-tb-project-actions', projectMore: 'fb-tb-project-more',
           projectMenu: 'fb-tb-project-menu', menuItem: 'fb-tb-menu-item', projectPicker: 'fb-tb-project-picker', projectOptions: 'fb-tb-project-options',
-          projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line', projectLineName: 'fb-tb-project-line-name',
+          projectOption: 'fb-tb-project-option', projectIcon: 'fb-tb-project-icon', projectRename: 'fb-tb-project-rename', projectLine: 'fb-tb-project-line',
           archivedBanner: 'fb-tb-archived-banner', archivedText: 'fb-tb-archived-text', unarchiveForm: 'fb-tb-unarchive-form', archivedDanger: 'fb-tb-archived-danger',
           briefForm: 'fb-tb-brief-form', briefField: 'fb-tb-brief-field', briefArea: 'fb-tb-brief-area',
-          tileWrap: 'fb-tb-tile-wrap', branch: 'fb-tb-branch', tileArchived: 'fb-tb-tile-archived',
-          sessionSlot: 'fb-tb-session-slot', backLabel: 'fb-tb-back-label',
-          archivedSection: 'fb-tb-archived-projects', archivedToggle: 'fb-tb-archived-toggle', archivedTiles: 'fb-tb-archived-tiles', archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
+          sessionSlot: 'fb-tb-session-slot',
+          archiveHead: 'fb-tb-archive-head', projectHeader: 'fb-tb-project-header',
           watchCard: 'fb-tb-watch-card', watchTop: 'fb-tb-watch-top', watchTitleRow: 'fb-tb-watch-title-row', watchLine: 'fb-tb-watch-line', watchSub: 'fb-tb-watch-sub', watchPending: 'fb-tb-watch-pending',
           watchActions: 'fb-tb-watch-actions', watchChip: 'fb-tb-watch-chip', watchMuted: 'fb-tb-watch-muted', watchPanelWrap: 'fb-tb-watch-panel-wrap',
           watchPanel: 'fb-tb-watch-panel', watchPanelTop: 'fb-tb-watch-panel-top', watchPanelTitle: 'fb-tb-watch-panel-title', watchPanelSub: 'fb-tb-watch-panel-sub', watchPanelActions: 'fb-tb-watch-panel-actions',
@@ -446,19 +441,15 @@ window.__ModuleLoader__.load({
         guideDescription: "Fishball's tasks, the sessions working on them and when they wake Fishball.",
         foreign: 'The task board belongs to Fishball.', unavailable: 'The task board is unavailable: Fishball is not running here.',
         memos: 'Memos', empty: 'Nothing yet.', statusSection: '{status} ({n})', showDetails: 'Show details',
-        home: 'Home', projects: 'Projects', projectScope: 'Project + subprojects',
+        home: 'Home', projectScope: 'Project + subprojects',
         needsYou: 'Needs you', runningZone: 'Running', question: 'Question', stepReviewOf: 'Review stage {stage}/{stages}: {step}', stageOf: 'Stage {stage}/{stages}', accept: 'Accept', acceptTask: 'Accept {title}', projectPath: 'Project path', earlierProjects: 'Earlier projects',
         tally1: '1 task · {open} unfinished', tallyN: '{n} tasks · {open} unfinished',
-        showCompleted: 'Show completed ({n})', hideCompleted: 'Hide completed ({n})',
         deleteProject: 'Delete project', deleteTitle: 'Delete {path}?', projectsToDelete: 'Projects to delete', tasksToDrop: 'Tasks to drop',
         sessionsToStop: 'Sessions to stop and release', taskDestination: 'Task destination',
         projectDeleted: 'Project deleted: {title}.', projectDeletedUnstopped: 'Project deleted: {title}. These sessions could not be stopped or released and were only detached: {sessions}. A notice is queued for Fishball.', projectChanged: 'Not done: this project changed meanwhile. Check it and try again.',
-        // PS1 Project header, icons, lifecycle and Home archived list.
-        projectSession: 'Project session', openProjectSession: 'Open Project session', openProjectSessionOf: 'Open Project session: {name}',
-        backTo: 'Back to {name}', mainSession: 'Main session',
+        // PS1 Project header, icons and lifecycle.
+        projectSession: 'Project session', openProjectSession: 'Open Project session',
         changeProjectIcon: 'Change Project icon (current: {icon})', projectIconPicker: 'Project icon', projectIconOption: '{name} icon',
-        enterStarting: '{name}’s Project session is starting. Open it again once it is ready.', enterStartFailed: '{name}’s Project session has not started. Retry start, then open it.', enterStartFailedReason: '{name}’s Project session has not started (reason: {code}). Retry start, then open it.',
-        enterUnavailable: 'Not done: {name} has no Project session to open.',
         'projectIcon.folder': 'Folder', 'projectIcon.flag': 'Flag', 'projectIcon.rocket': 'Rocket', 'projectIcon.book': 'Book', 'projectIcon.wrench': 'Wrench', 'projectIcon.flask': 'Flask', 'projectIcon.drawn': 'Self-drawn',
         projectStartError: 'Reason: {code}.',
         'projectState.starting': 'Starting', 'projectState.active': 'Active', 'projectState.start-failed': 'Start failed', 'projectState.running': 'Running', 'projectState.idle': 'Idle', 'projectState.archived': 'Archived', 'projectState.unavailable': 'Unavailable',
@@ -468,7 +459,7 @@ window.__ModuleLoader__.load({
         renameProject: 'Rename project', renameProjectOf: 'Rename project: {name}', projectName: 'Project name',
         moreProjectActions: 'More project actions', retry: 'Retry', retryStart: 'Retry start', startWithBrief: 'Start with brief',
         briefGoal: 'Goal', briefCriteria: 'Acceptance criteria', briefBackground: 'Background', start: 'Start',
-        openProjectUnavailable: 'Not done: this Project session is not available right now.', archivedCount: 'Archived ({n})',
+        openProjectUnavailable: 'Not done: this Project session is not available right now.',
         showMore: 'Show more', showLess: 'Show less', settings: 'Settings', boardSettings: 'Task board settings',
         reportLabel: 'Latest report',
         'status.in_progress': 'In progress', 'status.blocked': 'Blocked', 'status.awaiting_review': 'Awaiting review', 'status.watching': 'Watching', 'status.fired': 'Fired', 'status.done': 'Done', 'status.dropped': 'Dropped',
@@ -552,18 +543,14 @@ window.__ModuleLoader__.load({
         guideDescription: 'Fishball 的任务、在做这些任务的会话，以及它们何时唤醒 Fishball。',
         foreign: '任务板属于 Fishball。', unavailable: '任务板不可用：此处没有运行 Fishball。',
         memos: '备忘', empty: '还没有内容。', statusSection: '{status}（{n}）', showDetails: '显示详情',
-        home: '首页', projects: '项目', projectScope: '项目及子项目',
+        home: '首页', projectScope: '项目及子项目',
         needsYou: '需要你处理', runningZone: '运行中', question: '问题', stepReviewOf: '复核第 {stage}/{stages} 阶段：{step}', stageOf: '第 {stage}/{stages} 阶段', accept: '接受', acceptTask: '接受 {title}', projectPath: '项目路径', earlierProjects: '上层项目',
         tally1: '1 项任务 · {open} 项未完成', tallyN: '{n} 项任务 · {open} 项未完成',
-        showCompleted: '显示已完成（{n}）', hideCompleted: '隐藏已完成（{n}）',
         deleteProject: '删除项目', deleteTitle: '删除 {path}？', projectsToDelete: '要删除的项目', tasksToDrop: '要放弃的任务',
         sessionsToStop: '要停止并交还的会话', taskDestination: '任务去向',
         projectDeleted: '项目已删除：{title}。', projectDeletedUnstopped: '项目已删除：{title}。以下会话无法停止或交还，仅已解除关联：{sessions}。给 Fishball 的通知已排队。', projectChanged: '未完成：此项目已发生变化。请核对后重试。',
-        projectSession: '项目会话', openProjectSession: '打开项目会话', openProjectSessionOf: '打开项目会话：{name}',
-        backTo: '返回{name}', mainSession: '主会话',
+        projectSession: '项目会话', openProjectSession: '打开项目会话',
         changeProjectIcon: '更改项目图标（当前：{icon}）', projectIconPicker: '项目图标', projectIconOption: '{name}图标',
-        enterStarting: '{name} 的项目会话正在启动，请稍候再进入。', enterStartFailed: '{name} 的项目会话尚未启动，请重试启动后再进入。', enterStartFailedReason: '{name} 的项目会话尚未启动（原因：{code}），请重试启动后再进入。',
-        enterUnavailable: '未完成：{name} 没有可打开的项目会话。',
         'projectIcon.folder': '文件夹', 'projectIcon.flag': '旗帜', 'projectIcon.rocket': '火箭', 'projectIcon.book': '书本', 'projectIcon.wrench': '扳手', 'projectIcon.flask': '烧瓶', 'projectIcon.drawn': '自绘',
         projectStartError: '原因：{code}。',
         'projectState.starting': '启动中', 'projectState.active': '活跃', 'projectState.start-failed': '启动失败', 'projectState.running': '运行中', 'projectState.idle': '空闲', 'projectState.archived': '已归档', 'projectState.unavailable': '不可用',
@@ -573,7 +560,7 @@ window.__ModuleLoader__.load({
         renameProject: '重命名项目', renameProjectOf: '重命名项目：{name}', projectName: '项目名称',
         moreProjectActions: '更多项目操作', retry: '重试', retryStart: '重试启动', startWithBrief: '用简报启动',
         briefGoal: '目标', briefCriteria: '验收标准', briefBackground: '背景', start: '启动',
-        openProjectUnavailable: '未完成：该项目会话当前不可用。', archivedCount: '已归档（{n}）',
+        openProjectUnavailable: '未完成：该项目会话当前不可用。',
         showMore: '展开', showLess: '收起', settings: '设置', boardSettings: '任务板设置',
         reportLabel: '最新报告',
         'status.in_progress': '进行中', 'status.blocked': '受阻', 'status.awaiting_review': '待复核', 'status.watching': '观察中', 'status.fired': '已触发', 'status.done': '已完成', 'status.dropped': '已放弃',
