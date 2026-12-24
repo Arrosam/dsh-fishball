@@ -18,7 +18,7 @@ import { SUGGESTION } from './constants/suggestions.js'
 import { CODE } from './constants/transitions.js'
 import { codePoints, isRecord, nonblank, refusal } from './input.js'
 import { languageOf } from './language.js'
-import { dataText } from './model.js'
+import { dataText, untilAbort } from './model.js'
 import { isArchivedSession, projectArchiveKnown, projectSessionIdOf } from './project-handoff.js'
 import { shortened } from './project-reclaim.js'
 import { projection, visibleProjectIds } from './projects.js'
@@ -262,7 +262,8 @@ export function createSuggestions({ store, model, mainModel, managerSessionId, l
     const abort = new AbortController()
     asking = { scope, epoch, abort }
     let picks
-    try { picks = picksOf(await model.complete(route, request, abort.signal), request.sources) } catch (error) {
+    // Raced with its abort: an ended round must not keep the next one's request waiting (`requests`).
+    try { picks = picksOf(await untilAbort(abort.signal, () => model.complete(route, request, abort.signal)), request.sources) } catch (error) {
       if (!abort.signal.aborted) failed(error)
     }
     if (disposed) return
