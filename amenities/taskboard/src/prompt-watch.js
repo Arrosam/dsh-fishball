@@ -83,16 +83,17 @@ const atWork = (session) => session.state === SESSION_STATE.running || session.s
 const stoppedSilently = (session, since) => session === undefined || (session.state === SESSION_STATE.idle && reportedAt(session) <= since)
 /**
  * What `unit` of `task` needs its Session for besides the watch, each named so that the same need later is another one: a hook that
- * resolved, a step that became due, a procedure to hand in, a work session of `out` that stopped without a report. Work that merely
- * stands still is none: that is what the watch is waited for.
+ * resolved, a step that became due, a procedure to hand in, words of the owner nobody has acted on (`owner`: a review sent back, a
+ * reopening), a work session of `out` that stopped without a report. Work that merely stands still is none: that is what the watch is
+ * waited for.
  */
-function needsOf(task, unit, own, out = {}) {
+function needsOf(task, unit, own, { out = {}, owner }) {
   const due = isUnlocked(unit) ? unit.block.id
     : unit.status !== STATUS.inProgress ? undefined
       : unit !== task ? (own.length === 0 && unit.staffedRun !== runOf(unit) ? WATCH.need.step(runOf(unit)) : undefined)
         : task.procedure !== undefined && isComplete(task.procedure) ? WATCH.need.review : undefined
   const stopped = Object.entries(out).filter(([id, since]) => stoppedSilently(own.find(({ bindingId }) => bindingId === id), since))
-  return [...(due === undefined ? [] : [due]), ...stopped.map(([id, since]) => WATCH.need.worker(id, since))]
+  return [...(due === undefined ? [] : [due]), ...(owner === undefined ? [] : [owner.noticeId]), ...stopped.map(([id, since]) => WATCH.need.worker(id, since))]
 }
 /**
  * The wake record's `ownWatch` of `unit` (`wake`: that record, `own`: the unit's work sessions), or undefined for a task without a watch
@@ -109,21 +110,22 @@ export function ownWatchRecord(task, unit, own, wake) {
     const session = own.find(({ bindingId }) => bindingId === id)
     if ((session && atWork(session)) || (!replaced && !(session && reportedAt(session) > since))) out[id] = since
   }
-  const needs = needsOf(task, unit, own, out)
+  const needs = needsOf(task, unit, own, { out, owner: wake.owner })
   const known = over.filter((need) => needs.includes(need))
   return { ...(Object.keys(out).length === 0 ? {} : { out }), ...(known.length === 0 ? {} : { over: known }) }
 }
 /** The wake record's `ownWatch` of `unit` once the Session set its watch: what the unit needs at that moment is known to it. */
 export function ownWatchSet(task, unit, own, wake) {
   const { over: _before, ...record } = ownWatchRecord(task, unit, own, wake) ?? {}
-  const over = needsOf(task, unit, own, record.out)
+  const over = needsOf(task, unit, own, { out: record.out, owner: wake.owner })
   return over.length === 0 ? record : { ...record, over }
 }
 /**
  * Whether `unit` of `task` only waits for the watch its own Session set, so that Session is not reminded of it (the owner, 2026-12-24).
- * Whatever else it needs the Session for wakes it as without a watch; setting the watch again answers that too.
+ * Whatever else it needs the Session for wakes it as without a watch; setting the watch again answers that too. `wake`: its wake record.
  */
-export const waitsForWatch = (task, unit, own, record = {}) => ownWatchRuns(task) && needsOf(task, unit, own, record.out).every((need) => record.over?.includes(need))
+export const waitsForWatch = (task, unit, own, { ownWatch: { out, over = [] } = {}, owner } = {}) => ownWatchRuns(task)
+  && needsOf(task, unit, own, { out, owner }).every((need) => over.includes(need))
 
 /**
  * The checks to start at `now`, the longest overdue first, as far as `PROMPT_WATCH.parallel` allows; each gets its next deadline.

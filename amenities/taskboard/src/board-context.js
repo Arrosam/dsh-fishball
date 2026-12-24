@@ -312,12 +312,12 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       const wake = { ...wakes[id] }
       const run = unit === task ? undefined : runOf(unit)
       // A Task waiting for its manager's answer (exchanges.js) is not followed up meanwhile: the answer itself continues it.
-      // One that only waits for its own watch neither: once that stops, it is told anew. Words of the owner it has not read yet go
-      // first, and so does the first reminder of something else, still on its way when it set the watch.
+      // One that only waits for its own watch neither: once that stops, it is told anew. The first reminder of something else, or the
+      // owner's words, still on their way when it set the watch, go first.
       const ownWatch = ownWatchRecord(task, unit, own, wake)
       if (ownWatch !== undefined && Object.keys(ownWatch).length > 0) wake.ownWatch = ownWatch
       else delete wake.ownWatch
-      const watched = waitsForWatch(task, unit, own, ownWatch) && !(wake.pendingKey !== undefined && (wake.owner !== undefined || (ownWatch.over !== undefined && wake.streak === undefined)))
+      const watched = waitsForWatch(task, unit, own, wake) && !(wake.pendingKey !== undefined && ownWatch.over !== undefined && wake.streak === undefined)
       const blocked = holds.has(task.id) || holds.has(id) || watched || awaitsManager(task, unit)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
