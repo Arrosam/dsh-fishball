@@ -46,15 +46,17 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
 import { navPage } from './support/nav-page.mjs'
-import { SIDEBAR } from './support/b-targets.mjs'
+import { sidebarPage } from './support/b-sidebar.mjs'
+import { FIXTURE, SIDEBAR, frameOf as targetsFrameOf, targetView } from './support/b-targets.mjs'
 import { rowLabel } from './support/tree-page.mjs'
 import { U09, stripFrame } from './support/target-strip-motion.mjs'
 import { uiPage } from './support/ui-page.mjs'
 import { after } from 'node:test'
 import { BROWSER, chromeBinary, measure, stopBrowser } from 'fishball-test-helpers/browser'
-import { frameDocument } from './package/frame-layout.mjs'
+import { cssModule, frameDocument } from './package/frame-layout.mjs'
 import { hostState } from './package/narrow-frame.mjs'
 import { FRAME_LAYOUT as FRAME } from './package/polish-constants.mjs'
+import { targetFrame } from './package/target-address.mjs'
 
 // ------------------------------------------------------------------------------------------------ vocabulary
 /** The requirement's hooks, slots and services. */
@@ -940,10 +942,10 @@ async function stripWith(c, { view } = {}) {
   } else if (view !== undefined) services[SERVICE.view] = view
   const p = await uiPage(c, { services, prepareWorld(w) { world.React = w.React; w.html.setAttribute(SIDEBAR.pageMark, '') } })
   let mounts = 0
-  const mount = async (wide) => {
+  const mount = async (wide, owner = {}) => {
     mounts += 1
     const key = 'fbtest-sps-strip-' + mounts
-    await p.mount(key, SIDEBAR.slot, { wide, expandSidebar() {} })
+    await p.mount(key, SIDEBAR.slot, { wide, expandSidebar() {}, ...owner })
     await p.deliver(SIDEBAR.streamTopic, await stripFrame([{ i: 0, state: U09.state.connected }, { i: 1, state: U09.state.failed }]))
     return findAll(p.world.shim.treeOf(key), () => true)
   }
@@ -978,6 +980,23 @@ caseTest('SPS-STRIP-ST-01', 'wide -> rail -> wide', 'with a SessionList-offering
   const s = await stripWith(c, { view: 'component' })
   for (const [wide, word] of [[true, VIEW.list], [false, VIEW.rail], [true, VIEW.list]]) assertTargetsOnly(await s.mount(wide), word)
   assert.deepEqual(s.seen, [])
+  assert.deepEqual(s.errors(), [])
+})
+// DSH's sidebar hands its workspaces occupant useSectionScroller() -> { bindScrollerRef } (SectionScroller, dsh-client-ui-sidebar).
+caseTest('SPS-STRIP-EP-03', 'section scroller', 'wide: the element bound through useSectionScroller().bindScrollerRef is the DSH targets section itself; rail: nothing stays bound', async (c) => {
+  const s = await stripWith(c)
+  let bound = null
+  const scroller = { bindScrollerRef: (element) => { bound = element } }
+  // The React shim attaches no refs: hand every callback ref its own node, as React does on mount.
+  const boundIn = async (wide) => {
+    const nodes = await s.mount(wide, { useSectionScroller: () => scroller })
+    assertTargetsOnly(nodes, wide ? VIEW.list : VIEW.rail)
+    bound = null
+    for (const n of nodes) if (typeof n.props?.ref === 'function') n.props.ref(n)
+    return bound
+  }
+  assert.equal((await boundIn(true))?.props[H.targets], VIEW.list, 'wide: the bound element')
+  assert.equal(await boundIn(false), null, 'rail: an element is bound')
   assert.deepEqual(s.errors(), [])
 })
 
@@ -1149,4 +1168,65 @@ for (const [label, options] of [['no list in the foot', { rows: undefined }], ['
 browserCase('SPS-HALF-EP-02', 'narrow bottom bar', HALF.narrow + 'px (the bottom bar, the sidebar as DSH opens it there): the list is not shown in the bar', async (c) => {
   const r = await halfFrame(c, { rows: HALF.rows.many, width: HALF.narrow, state: hostState(HALF.narrow) })
   assert.ok(!r.section || r.section.display === 'none' || r.section.h === 0, 'the list shows in the bar: ' + show(r.section))
+})
+
+/** The DSH targets section in DSH's scroll region: two targets, `sessions` running tasks each; window heights in px. */
+const TARGETS_SCROLL = Object.freeze({ sessions: 20, short: Object.freeze([480, 360]), item: 'data-fishball-target-session' })
+/** frameDocument's frame with the scroll region DSH 0.3.0-rc.2's SidebarRoot draws around its panel list and workspaces. */
+function withScrollRegion(html) {
+  const side = cssModule(FRAME.sidebarPkg, FRAME.sidebarModule).classes
+  const nav = '<nav class="' + side.panelList + '"'
+  const foot = '<div class="' + side.footArea + '">'
+  assert.ok(side.scrollRegion && side.scrollArea && html.includes(nav) && html.includes(foot), 'DSH\'s sidebar frame')
+  return html.replace(nav, '<div class="' + side.scrollRegion + '"><div class="' + side.scrollArea + '" data-sidebar-scrollport>' + nav)
+    .replace(foot, '</div><span class="' + side.scrollFade + '"></span></div>' + foot)
+}
+/** Runs in Chromium: the targets section and DSH's scroll region at rest, then its last row or button with both scrolled to their ends. */
+const TARGETS_PROBE = String(function probe(arg) {
+  const rect = (el) => { const r = el.getBoundingClientRect(); return { y: r.y, h: r.height, bottom: r.bottom } }
+  const region = document.querySelector('[data-sidebar-scrollport]')
+  const section = document.querySelector('[' + arg.targets + '="list"]')
+  const style = getComputedStyle(section)
+  const last = section.lastElementChild
+  const out = {
+    window: innerHeight, region: rect(region), overflowY: style.overflowY, scrollH: section.scrollHeight, clientH: section.clientHeight,
+    section: rect(section), contentBottom: last.getBoundingClientRect().bottom + parseFloat(getComputedStyle(last).marginBottom) + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth),
+    projects: rect(document.querySelector('.fishball-sessions')), settings: rect(document.querySelector('[' + arg.settings + ']')),
+  }
+  region.scrollTop = region.scrollHeight
+  section.scrollTop = section.scrollHeight
+  // Whichever the section draws last: a running task or a button of the target's details.
+  const end = [...section.querySelectorAll('[' + arg.item + '], button')].at(-1)
+  return { ...out, end: { region: rect(region), section: rect(section), last: rect(end) } }
+})
+browserCase('SPS-HALF-BVA-02', 'DSH targets scroll', TARGETS_SCROLL.short.join('px and ') + 'px high with two expanded targets of ' + TARGETS_SCROLL.sessions + ' running tasks: the DSH targets section scrolls itself (overflow-y auto) inside DSH\'s scroll region, its last row or button is reachable, and Project sessions and Settings keep their place; collapsed at ' + FRAME.height + 'px it does not overflow and is as tall as its content', async (c) => {
+  const p = await sidebarPage(c)
+  const pageRules = (await navPage(c, { width: HALF.viewport })).styles()
+  const targets = [0, 1].map((i) => targetView(i, { runningSessions: Array.from({ length: TARGETS_SCROLL.sessions }, (_x, n) => ({ sessionId: FIXTURE.ids[i] + '-' + n, title: 'Task ' + n })) }))
+  await p.deliver(await targetsFrameOf(targets))
+  const at = (height) => {
+    const html = withScrollRegion(targetFrame(p, pageRules)).replace(footerSlot, '<div data-slot="' + SLOT.footer + '" style="display:contents">' + listMarkup(HALF.rows.many) + '</div>')
+    return measure(html, TARGETS_PROBE, { targets: H.targets, settings: FRAME.settingsHook, item: TARGETS_SCROLL.item }, { width: HALF.viewport, height })
+  }
+
+  const fits = await at(FRAME.height)
+  assert.equal(fits.scrollH, fits.clientH, 'collapsed: the section overflows: ' + show(fits))
+  assert.ok(near(fits.section.bottom, fits.contentBottom), 'collapsed: the section is not as tall as its content: ' + show(fits))
+
+  for (const { name } of targets) await p.toggle(name)
+  assert.equal(p.byHook(TARGETS_SCROLL.item).length, targets.length * TARGETS_SCROLL.sessions, 'precondition: every running task is drawn')
+  for (const height of TARGETS_SCROLL.short) {
+    const r = await at(height)
+    const seen = height + 'px: ' + show(r)
+    assert.equal(r.window, height, seen)
+    assert.equal(r.overflowY, 'auto', seen)
+    assert.ok(r.scrollH > r.clientH, 'the section has nothing to scroll, ' + seen)
+    assert.ok(r.section.h <= r.region.h + HALF.epsilon, 'the section is taller than DSH\'s region, ' + seen)
+    const { last } = r.end
+    for (const view of [r.end.region, r.end.section]) {
+      assert.ok(last.h > 0 && last.y >= view.y - HALF.epsilon && last.bottom <= view.bottom + HALF.epsilon, 'the end of the section cannot be reached, ' + seen)
+    }
+    assert.ok(r.region.bottom <= r.projects.y + HALF.epsilon, 'DSH\'s region overlaps Project sessions, ' + seen)
+    assert.ok(r.settings.y >= 0 && r.settings.bottom <= r.window + HALF.epsilon, 'Settings is outside the window, ' + seen)
+  }
 })

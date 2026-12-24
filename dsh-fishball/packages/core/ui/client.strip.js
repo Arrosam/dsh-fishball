@@ -120,7 +120,10 @@ window.__ModuleLoader__.load({
     // DSH's own sidebar geometry (dsh-client-ui-sidebar): 36px rows, md radius, the hover fill, the
     // tertiary section caption; DSH tokens only, so both themes follow.
     const css = [
-      `.${C.root}{display:flex;flex-direction:column;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 0 8px}`,
+      // At most one sidebar viewport tall (DSH's scroll region is a size container), as DSH's own workspace
+      // section: the region's grid row is sized by its content, so without a cap this list never overflows
+      // itself. No overscroll containment: past the list's ends the panels above it scroll.
+      `.${C.root}{display:flex;flex-direction:column;flex:none;max-height:100cqh;box-sizing:border-box;overflow-y:auto;padding:4px 0 8px}`,
       `.${C.head}{display:flex;align-items:center;gap:8px;padding:8px 12px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
       `.${C.list}{display:flex;flex-direction:column;gap:2px;flex:none;padding:0 8px 0 4px;margin:0;list-style:none}`,
       `.${C.item}{border-radius:var(--dsw-radius-md);min-width:0}`,
@@ -330,7 +333,9 @@ window.__ModuleLoader__.load({
       h(IconSlidersTwoOutlineRegular, { size: TARGETS_UI.icon }), label)
 
     function makeList(ctx, stream, kit, selected, presses, cardMotion) {
-      return function FishballTargets({ wide, expandSidebar }) {
+      return function FishballTargets({ wide, expandSidebar, useSectionScroller }) {
+        // DSH's wheel hand-off between the panels above and this list (dsh-client-ui-sidebar SectionScroller).
+        const scroller = useSectionScroller?.()
         const lang = kit.useLang(ctx)
         React.useEffect(() => { stream.use(lang) }, [lang])
         const { frame: view, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
@@ -352,7 +357,7 @@ window.__ModuleLoader__.load({
             })))
         }
         const title = view?.title ?? TARGETS_UI.title[lang] ?? TARGETS_UI.title.en
-        return h('section', { className: C.root, 'data-fishball-targets': 'list', 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
+        return h('section', { ref: scroller?.bindScrollerRef, className: C.root, 'data-fishball-targets': 'list', 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
           h('div', { className: C.head }, h('span', null, title)),
           h(kit.StreamNotice, { health, lang }),
           view !== null && view.notices.length > 0 ? h('div', { className: C.notice, role: 'status', 'data-fishball-targets-notices': true },

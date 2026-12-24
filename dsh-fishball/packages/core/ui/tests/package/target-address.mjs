@@ -48,7 +48,7 @@ function inspectAddress({ selector, epsilon }) {
   }
 }
 
-function targetFrame(p, pageRules) {
+export function targetFrame(p, pageRules) {
   const { tagClass } = frontendStyles()
   return frameDocument({ panels: FRAME_LAYOUT.panels, mark: true, collapsed: false,
     workspaces: p.tree().map(n => htmlOf(n, tagClass)).join(''), pageRules: [...themeSheets(), ...pageRules, ...p.world.page.styleTexts(), ICON_SIZE] })
