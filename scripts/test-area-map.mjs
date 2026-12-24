@@ -25,7 +25,7 @@ export const TEST_AREAS = Object.freeze({
       wake: 'b05-* v4-wakes wake* w0*',
       session: 'l03-* l06-* l07 l08-* l09-* l10-* l11/* l13-* main-session-change s0* t06-* task-session* u1* work-*',
       owner: 'acceptance-block-* c0* own-* owner-* p01-* required-start-wording',
-      board: 'b04-* b06-* board board-v2-migration caps close* fresh-install inert l00-closing-admission l02-* l04-* no-rewrite q04-* required-task-* role-* rules status-* task-note-* v4-* waiting',
+      board: 'b04-* b06-* board board-index board-v2-migration caps close* fresh-install inert l00-closing-admission l02-* l04-* no-rewrite q04-* required-task-* role-* rules status-* task-note-* v4-* waiting',
     },
     sources: [
       { files: 'src/watch/ src/watches.js src/prompt-watch.js src/check-runner.js', areas: 'watch board wake project owner session view review' },

@@ -10,7 +10,7 @@ import { PROJECT } from './constants/projects.js'
 import { CODE } from './constants/transitions.js'
 import { extraKey, refusal } from './input.js'
 import { createMainOnly } from './projects.js'
-import { boardTool, fieldsOf, hostRequestId } from './tools.js'
+import { boardIndex, boardTool, fieldsOf, hostRequestId } from './tools.js'
 import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, SET_ICON_TEXT, ownProjectText } from './project-tools.js'
 
 const FIELD_TEXT = Object.freeze({
@@ -58,7 +58,7 @@ const EXCHANGE_OPERATIONS = Object.freeze([
 const OTHER_PROJECT_ACTIONS = Object.freeze(Object.values(PROJECT.action).filter((action) => action !== PROJECT.action.create))
 
 const OPERATION = Object.freeze({
-  read: Object.freeze({ tool: TOOL.read, run: (service, args, _exec, scope) => service.read(args, scope) }),
+  read: Object.freeze({ tool: TOOL.read, run: (service, args, _exec, scope) => boardIndex(args, service.read(args, scope)) }),
   add: Object.freeze({
     tool: TOOL.add,
     run: async (service, args, exec, scope, ownerWords) => service.add(args, await ownerWords(exec), { scope, requestId: hostRequestId(exec) }),

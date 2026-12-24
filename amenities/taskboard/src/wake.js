@@ -95,8 +95,8 @@ export const WAKE_TEXT = Object.freeze({
   /** A task migrated from v3.2's todo (docs/design/taskboard-v4 §6) says so until its first status change. */
   migrated: `it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; `,
   lifted: (unit, now) => `the constraint you set was lifted${ago(unit.block.unlockedAt, now)} (${resolvedText(unit.block.resolution)}), but it is still ${STATUS.blocked}.`,
-  closing: `Call ${TOOL.read} for the whole board.`,
-  closingProject: `Call ${TOOL.read} for your Project board.`,
+  closing: `Call ${TOOL.read} with taskIds for whole cards, without them for the board’s index.`,
+  closingProject: `Call ${TOOL.read} with taskIds for whole cards, without them for your Project board’s index.`,
   closingOwn: `Call ${TOOL.readOwn} {taskId} for your whole card.`,
   quietOwn: `for an ${STATUS.inProgress} task use ${TOOL.blockOwn} {taskId, block: {reason, hook}} (or ${TOOL.submitOwn} when its work is finished), for a step ${TOOL.step} with action "block" and a hook, and for a fired watching task re-arm it with ${TOOL.watchOwn}, rather than ending the turn; ending it changes nothing.`,
   /**

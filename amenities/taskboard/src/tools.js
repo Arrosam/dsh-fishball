@@ -14,8 +14,8 @@ import { isRecord, refusal, refusalValue } from './input.js'
 import { PROJECT_MESSAGE_TOOL, RECLAIM_TEXT } from './project-tools.js'
 
 const TEXT = Object.freeze({
-  read: `Read the read-only all-Project index of your task board: Projects with their goals (shortened), paths, icons, Project session ids/status/archive/running state and task counts; tasks with project_id/project_path, status, note, attached sessions, wake state, allowed status changes and recent activity; your memos; the procedures; connected DSH targets; and unassigned managed sessions. Pass taskIds to read only those tasks; pass project (an ID or exact path) to read only the tasks directly in that Project, with its counts. A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript. Answer questions about completed or dropped work from this record alone; never unarchive, resume, reopen or message a task session to find out. Main cannot write tasks in a non-Default Project: use taskboard_project_message to steer that Project's Project session.`,
-  taskIds: 'Optional: a JSON array of task ids (t_…) to read; omit for the whole board.',
+  read: `Read the read-only all-Project index of your task board: every task as id, title, status and project_id (with leadFailure when its own session stopped or did not start); Projects with their goals (shortened), paths, icons, Project session ids/status/archive/running state and task counts; your memos; the procedures; connected DSH targets; and unassigned managed sessions. For a task’s details, pass its id in taskIds: brief, note, version, attached sessions, wake state, allowed status changes, latest report and recent activity. Pass project (an ID or exact path) for the index of the tasks directly in that Project, with its counts. A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript. Answer questions about completed or dropped work from this record alone; never unarchive, resume, reopen or message a task session to find out. Main cannot write tasks in a non-Default Project: use taskboard_project_message to steer that Project's Project session.`,
+  taskIds: 'Optional: a JSON array of task ids (t_…) to read in full; omit for the index.',
   project: 'Optional: a Project ID (p_…) or exact path such as "Work/Fishball".',
   projectTool: `Manage Projects from main: action "create" {name, parent_project_id?, icon?, goal, criteria, background} creates one Project with a reserved Project session and one immutable brief, starts its Project session and returns its path and session. ${PROJECT.whenRule} When the owner asks for a Project, create it unless one already fits. ${PROJECT.newRule} Do not message its session the same request, unless the owner wants it done again; then say so plainly. Only main creates Projects, so create every level the owner asked for yourself: the outer Project first, then pass its ID as parent_project_id. Main replies to the owner with the Project/path and tells them to open its Project session from the Project page or Home. Before "create", read the board (${TOOL.read}): use a Project that already has the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create another only when the owner clearly wants a separate one. action "start" {id, icon?, goal?, criteria?, background?} retries an existing Project's reserved handoff, or migrates a legacy non-Default Project by supplying a complete brief (never silently minting a session). ${PROJECT.defaultName} has no separate Project session and refuses create/start. action "archive" {id}: ${RECLAIM_TEXT} Listing Projects is part of ${TOOL.read}; rename, icon, unarchive and delete are owner routes on the Project page/UI, not main tools.`,
   action: 'create | start | archive.',
@@ -71,6 +71,14 @@ export const boardTool = (name, description, parameters, execute, presentationMe
   },
 })
 
+/**
+ * A read without taskIds as an index (the owner, 2026-12-25): DSH cuts the middle out of a long tool result, so whole cards
+ * hid most of a large board from the model. A card's details come by its id.
+ */
+export const boardIndex = (args, board) => (args?.taskIds !== undefined ? board : {
+  ...board, tasks: board.tasks.map(({ id, title, status, project_id, leadFailure }) => ({ id, title, status, project_id, ...(leadFailure ? { leadFailure } : {}) })),
+})
+
 /** The host-stable identity of one model tool call (S04a): its own call id, never the shared root call id. */
 export const hostRequestId = (exec) => {
   const id = exec?.callId ?? exec?.rootCallId
@@ -89,7 +97,7 @@ export function createTools({ service, isManager, notManager, ownerWords, caller
   const tool = (name, description, parameters, execute) => boardTool(name, description, parameters, (args, exec) => (isManager(exec) ? execute(args, exec) : notManager))
   const fields = (names) => fieldsOf(Object.fromEntries(names.map((name) => [name, TEXT[name]])))
   return [
-    tool(TOOL.read, TEXT.read, fields(['taskIds', 'project']), async (args) => service.read(args)),
+    tool(TOOL.read, TEXT.read, fields(['taskIds', 'project']), async (args) => boardIndex(args, service.read(args))),
     tool(TOOL.project, TEXT.projectTool, {
       action: FIELD(TEXT.action), name: FIELD(TEXT.name), parent_project_id: FIELD(TEXT.parentProjectId), icon: FIELD(TEXT.icon),
       goal: FIELD(TEXT.goal), criteria: FIELD(TEXT.criteria), background: FIELD(TEXT.background), id: FIELD(TEXT.projectId),

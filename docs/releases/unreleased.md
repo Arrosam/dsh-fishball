@@ -116,6 +116,9 @@ released, and update the links to this file.
 - **An idle task session is reminded three times, then left alone.** If three reminders in a row change nothing, its manager
   (the Project session, or the main chat for a Default task) is told once and decides what happens next. Progress on the task or
   a new message to it starts the count again. Reminders whose turn failed or was cut by a restart do not count, so there can be more.
+- **Fishball sees every card of a large board, and a board read is much shorter.** It is now a list of titles and statuses, and Fishball
+  opens a card when it needs the details. Before, DSH cut the middle out of a long read, so on a board of 90 cards the model
+  never saw about 50 of them. A Project session's view of its tasks is no longer sent again when only a note changed.
 - **Watchdog and the Consultant are removed.** Sessions are no longer checked on a timer or stopped automatically when they
   drift from their purpose, and Fishball no longer asks a second model for advice. Instead, task sessions supervise their own work
   sessions and answer their low-risk requests; business decisions and high-risk requests come to you. Saved settings of both

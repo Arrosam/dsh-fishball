@@ -169,7 +169,7 @@ test('P01-TB-GROUP-MAIN grouped main wake on two session-bound task owner notice
   assert.equal(reopenRecords.every((record) => record.wake === true && record.payloadRef?.instruction === true), true, 'two waking reopen notices: ' + json(reopenRecords.map((r) => r.key)))
   const grouped = presentBatch(reopenRecords)
   assert.ok(grouped.startsWith('Task board: 2 tasks need your follow-up.\n'), 'grouped main wake uses the main head: ' + grouped.slice(0, 300))
-  assert.match(grouped, /Call taskboard_read for the whole board\./, 'grouped main wake uses main\'s tail: ' + grouped.slice(-500))
+  assert.match(grouped, /Call taskboard_read with taskIds for whole cards, without them for the board’s index\./, 'grouped main wake uses main\'s tail: ' + grouped.slice(-500))
   assert.match(grouped, /for an in_progress task choose blocked with a hook/, 'grouped main wake uses main\'s quiet advice: ' + grouped.slice(-500))
   assert.equal(/Call taskboard_read_own|taskboard_submit_own|taskboard_block_own|taskboard_watch_own|start a work session with session_start and your taskId/.test(grouped), false, 'grouped main wake never leaks task-only head/tail or options: ' + grouped)
   assert.match(grouped, /taskboard_update/, 'main entry offers main\'s taskboard_update option: ' + grouped)

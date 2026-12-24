@@ -146,7 +146,7 @@ The Project session's tools are mounted by the taskboard's project role setup, w
 
 | Operation | Project session | Refusals / notes |
 |---|---|---|
-| `taskboard_read` | Only its own Project: direct tasks plus read-only subtree summary; no other Project's tasks, no memos/targets beyond what it needs | `project-not-owned` for foreign `project` selectors; `taskIds` only own/direct tasks |
+| `taskboard_read` | Only its own Project: an index of its direct tasks (id, title, status, Project; whole cards by `taskIds`) plus read-only subtree summary; no other Project's tasks, no memos/targets beyond what it needs | `project-not-owned` for foreign `project` selectors; `taskIds` only own/direct tasks |
 | `taskboard_add` | Tasks in its own Project only; the `project` argument is omitted or must equal its own id | Foreign project → `project-not-owned`; brief/T01/T05 validation unchanged |
 | `taskboard_update` | Own tasks: title/note/status/block/review/procedure; move out (§5.3); cannot move another Project's task in. Existing manager status rules apply: `in_progress` is host-driven only; blocked (with hook), awaiting_review (with review), done and dropped are manager moves under `rules.js`/close rules | Foreign task → `task-not-in-project`; owner's Approve, Send back, Drop and Reopen remain owner routes; Project session cannot approve a pending review or reopen a task |
 | `taskboard_append` | Own tasks | Same B06 rules; append wakes the owning task session only. Memos stay main-only; the Project session has no memo tool (Q9) |

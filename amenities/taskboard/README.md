@@ -22,7 +22,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Each new work task gets its own task session, its engineering lead (`taskSessions`, on by default); with
   the setting off a new task is a board card until its manager starts that session. A watching
   task has none (Project sessions work either way).
-- **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`), Project
+- **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`: each task as id, title, status and
+  Project; `taskIds` answers whole cards, for a Project session too), Project
   `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
   guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
   Default-pinned own-Project entries (`taskboard_add`, `taskboard_update`, `taskboard_append`,
@@ -101,7 +102,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `blocked` task stays unopened until a session is attached to a first-stage step; on a watching task
   it is the reaction, opened when the watch fires. After the last stage the
   task files its final review, which the owner Accepts.
-- **Acceptance evidence**: the board and `taskboard_read` return the last accepted final review as
+- **Acceptance evidence**: the board and `taskboard_read` (by task id) return the last accepted final review as
   read-only `approvedReview: {whatToReview, howToVerify}` when recorded. It contains neither owner
   feedback nor a decision ID. Only a pending `review` can be accepted or sent back; step approvals
   and ordinary status changes do not write `approvedReview`. After an owner Reopen the old record

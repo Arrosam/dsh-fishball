@@ -186,7 +186,7 @@ test('L13-CORE-1 a done/approved and a dropped closed task: only the archived ta
   assertNoTranscriptKeys(filtered, 'taskboard_read filtered')
 
   const whole = await readBoard(h)
-  for (const [t, card] of [[a, cardA], [b, cardB]]) assert.deepEqual(whole.tasks.find((x) => x.id === t.id), card, 'whole taskboard_read card ' + t.id)
+  for (const [t, card] of [[a, cardA], [b, cardB]]) assert.deepEqual(whole.tasks.find((x) => x.id === t.id), { id: t.id, title: card.title, status: card.status, project_id: card.project_id }, 'taskboard_read index of ' + t.id)
   assertNoMarkers(whole, processMarkers, 'taskboard_read whole board')
   assertNoTranscriptKeys(whole, 'taskboard_read whole board')
 
