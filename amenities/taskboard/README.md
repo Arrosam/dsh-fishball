@@ -166,7 +166,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   the Project session strip: icon avatar, live inline-renamed Project name, state chip
   (Starting/Active/Start failed/Running/Idle/Archived/Unavailable), Open Project session (verified
   `GET project-session` lookup then `openProjectSession`, using `uiWorkspace.openSession`), Archive
-  project primary action with a short confirmation on active non-archived Projects, More overflow with
+  project icon button with a short confirmation on active non-archived Projects, More overflow with
   Delete, and when archived a banner with optional unarchive instruction (omitted when blank) and
   danger-area Delete; archived pages hide task owner writes and the procedures entry. On a Project's own
   Project session (docs/design/taskboard-child-persistence, Scheme B) every entry opens the board rooted at
