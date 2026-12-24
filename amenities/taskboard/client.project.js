@@ -3,7 +3,7 @@
  * Open Project session), the icon picker, inline rename, Archive confirmation, Unarchive with an
  * optional instruction, the archived banner/read-only cues, overflow Delete, legacy Start with brief and the
  * failure/retry line. A part of client.js. The server routes are authoritative; refusals show their lowercase
- * canonical code. Archive gives the Project back to its parent and is refused while it has open work.
+ * canonical code. Archive gives the Project back to its parent; what is unfinished in it stops until Unarchive.
  */
 window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
@@ -43,7 +43,6 @@ window.__ModuleLoader__.load({
         const code = typeof body?.code === 'string' && body.code !== '' ? body.code.toLowerCase() : undefined
         if (code === BOARD.code.unavailable) return { copy: 'unavailable', error: true }
         if (code === BOARD.code.stale) return { copy: staleText ?? 'projectChanged', error: true }
-        if (code === BOARD.code.projectOpenWork) return { copy: 'archiveOpen.' + body.reason, vars: { count: body.count }, error: true }
         if (code) return { copy: 'refused', vars: { code, hint: body.hint ?? '' }, error: true }
         return { copy: 'failed', error: true }
       }
@@ -141,8 +140,15 @@ window.__ModuleLoader__.load({
           }, h(ProjectIcon, { icon: id, size: BOARD.projectIcons.pickerPx }), h('span', null, t('projectIcon.' + id))))))
       }
 
-      /** Archive confirmation: Cancel and primary Archive project; Escape/Cancel closes. `watches`: the Project has watches, which the archive stops. */
-      function ArchiveDialog({ t, project, watches, onConfirm, onCancel, busy, titleId }) {
+      /** Whether the Project `id`, or one below it that would be archived along, has an open task. */
+      function hasOpenTasks({ projects, tasks }, id) {
+        const byId = new Map(projects.map((item) => [item.id, item]))
+        const within = (item) => item !== undefined && (item.id === id || (item.archived !== true && within(byId.get(item.parent_project_id))))
+        return tasks.some((task) => !BOARD.closed.includes(task.status) && within(byId.get(task.project_id)))
+      }
+
+      /** Archive confirmation: Cancel and primary Archive project; Escape/Cancel closes. `unfinished`: it or a sub-Project has open tasks, which the archive stops. */
+      function ArchiveDialog({ t, project, unfinished, onConfirm, onCancel, busy, titleId }) {
         const ref = React.useRef(null)
         useDialogFocus(ref)
         return h('dialog', {
@@ -151,7 +157,7 @@ window.__ModuleLoader__.load({
           onKeyDown: (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); event.stopPropagation(); onCancel() } },
         },
           h('div', { className: classes(S.dialogHead, S.archiveHead) }, h(IconArchiveOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, t('archiveTitle', { name: project.name }))),
-          watches ? h('p', { className: S.dialogText }, t('archiveWatches')) : null,
+          unfinished ? h('p', { className: S.dialogText }, t('archiveUnfinished')) : null,
           h('div', { className: S.dialogActions },
             button(t('cancel'), onCancel, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
             button(t('archiveProject'), onConfirm, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.confirmArchive })))
@@ -395,7 +401,7 @@ window.__ModuleLoader__.load({
               avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip, startError),
               actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
-          archiveOpen ? h(ArchiveDialog, { t, project, watches: board.tasks.some((task) => task.project_id === project.id && task.status === BOARD.watching), titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
+          archiveOpen ? h(ArchiveDialog, { t, project, unfinished: hasOpenTasks(board, project.id), titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
       return { ProjectHeader }
