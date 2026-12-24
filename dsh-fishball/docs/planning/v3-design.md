@@ -1300,7 +1300,8 @@ are done.
 
 At each child start the instance writes, as launch overlays, only what a hosted child needs to
 run under its host:
-- `hmr` disabled (the child is restarted, not hot-reloaded);
+- ~~`hmr` disabled (the child is restarted, not hot-reloaded)~~ (left as DSH has it since
+  2026-12-25, so the child can uninstall plugins; DESIGN §28);
 - the webserver and web-runtime settings that give the child its own origin and port (V2
   PG-ORIGIN);
 - the instance's two runtime rows, the lifecycle row and the child-side row `dsh-instance-child`
