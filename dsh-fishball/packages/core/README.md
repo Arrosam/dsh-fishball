@@ -99,8 +99,8 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   by the same patch. Switching the `fishball-ui` row off leaves those DSH UI pieces hidden (DESIGN §25).
   The owner may override any guard; core does not change it back.
 - fishball-ui's rows (`./ui/`): `fishball-ui`, `fishball-page`, and one of two rows by mode (DESIGN
-  §28). The child is instance-run while the instance's launch overlay inserts its row
-  `dsh-instance-child`; only the main DSH installs plugins into it then. Standalone:
+  §28). The child is instance-run while it was launched with the instance's own launch
+  file, recognised by its path; only the main DSH installs plugins into it then. Standalone:
   `fishball-recommend-plugins`, the **Fishball Recommended** tab on DSH's Plugins page. Instance-run:
   `fishball-child-plugins`, which hides DSH's own install entries on the child's Plugins page with a
   style rule (Add plugin and its menu, the Discover tab, every Uninstall and Update) and shows "Plugins

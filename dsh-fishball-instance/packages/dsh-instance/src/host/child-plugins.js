@@ -133,7 +133,7 @@ export function childProfileFacts(main) {
     name: RUNTIME.profileName, dir: paths.profile, patchPath: path.join(paths.profile, 'cordis.patch.yml'),
     installAnchor: main.installAnchor, cwd: paths.profile, home: paths.home,
     ...(main.packageManager === undefined ? {} : { packageManager: main.packageManager }),
-    startedBundles: Object.freeze([]), overlays: Object.freeze([]), telemetryDisabledEnv: undefined,
+    startedBundles: Object.freeze([]), overlayPaths: Object.freeze([]), telemetryDisabledEnv: undefined,
   })
 }
 

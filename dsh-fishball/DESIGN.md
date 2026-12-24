@@ -382,7 +382,7 @@ Decided by the user on 2026-11-20:
 | Embed UI | Unchanged, so it can later frame a remote Fishball; it gains no install feature and no slot. Only Hand over leaves it (below). |
 | Hand over | The marks part (Hand over / Take back, "Managed by …", the managed-row fish) moves from dsh-connector-ui to dsh-agent-connector, so every connector install has it. It reads "Hand over to <agent>" and uses the connector's icon, not the fish. |
 
-**Embedded or standalone.** fishball-core treats the child as instance-run while the instance's child-side row `dsh-instance-child` is present (it is inserted only by the instance's launch overlay).
+**Embedded or standalone.** fishball-core treats the child as instance-run while it was launched with the instance's own launch file, recognised by its path (`<DSH home>/fishball/runtime/launches/<instance id>/launch.patch.yml` in DSH's `profileContext.overlayPaths`; until 2026-12-24 by the row `dsh-instance-child`, which DSH no longer exposes there).
 
 **Process.** The instance mounts DSH's Host `PluginManager` for the child profile in an isolated scope, as revision 10a's `FishballPluginManager` did (spike S31): inspect, install, cancel and remove run DSH's own process unchanged; `publishAndReload` does nothing (the child is not this process's profile); installs pass `enabled: false`, then the instance writes the child's bundle list (files.js `writeProfileBundles`) and restarts the child. Because the set install and these runs share the main process's environment, every pnpm run on the child profile uses one store.
 
