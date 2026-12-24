@@ -64,11 +64,12 @@ eachSdk((sdk) => {
     assert.equal(one(await effective(sdk, c), DSH_ROW.sandbox)?.config?.mode, WIDER)
   }, { skip })
 
-  // HOST-UC-06 postcondition (R-HOST-04, Q-5): core's patch is what disables; the overlay switches only hmr off.
-  caseTest(sdk, 'HOST-UC-06', 'post', 'with the real core: the launch overlay disables nothing but hmr (no guarded row, no shipped preset, no dsh-instance) and inserts only the two required instance rows', async (t) => {
+  // HOST-UC-06 postcondition (R-HOST-04, Q-5): core's patch is what disables; the overlay switches nothing off (DSH's hmr row included, DESIGN §28).
+  caseTest(sdk, 'HOST-UC-06', 'post', 'with the real core: the launch overlay disables nothing (no hmr, no guarded row, no shipped preset, no dsh-instance) and inserts only the two required instance rows', async (t) => {
     const c = await composeChild(sdk, cleanups(t))
     const g = await guards(sdk)
-    assert.deepEqual(c.overlay.filter((op) => op?.disabled === true).map((op) => op.id), [OVERLAY.hmr])
+    assert.deepEqual(c.overlay.filter((op) => op?.disabled === true).map((op) => op.id), [])
+    assert.deepEqual(c.overlay.filter((op) => op?.id === OVERLAY.hmr), [], 'the overlay touches DSH\'s hmr row')
     const presetOps = c.overlay.filter((op) => g.shippedPresets.includes(op?.id))
     assert.deepEqual(presetOps.filter((op) => Object.hasOwn(op, 'disabled')).map((op) => op.id), [], 'an overlay op sets disabled on a shipped preset')
     const inserted = c.overlay.flatMap((op) => op?.insert ?? [])

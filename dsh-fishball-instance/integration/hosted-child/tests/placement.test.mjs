@@ -101,12 +101,12 @@ eachSdk((sdk) => {
     })
 
     // ============================================================== HOST-UC-06 postcondition on a real start
-    row('HOST-UC-06', 'post', 'a real start: the written launch.patch.yml holds the same shape (the two runtime rows, nothing disabled but hmr) and is removed when the child stops', async () => {
+    row('HOST-UC-06', 'post', 'a real start: the written launch.patch.yml holds the same shape (the two runtime rows, nothing disabled, no hmr entry) and is removed when the child stops', async () => {
       const child = await ready()
       const live = child.overlays()
       assert.equal(live.length, 1, 'one live launch overlay: ' + live.length)
       assert.deepEqual(insertedIds(live[0]).sort(), [...OVERLAY.runtimeRows].sort())
-      assert.deepEqual(disabledIds(live[0]), [OVERLAY.hmr])
+      assert.deepEqual(disabledIds(live[0]), [])
       let down
       const s = await w.restart(() => { down = w.child.overlays() })
       assert.deepEqual(down, [], 'the stopped child left its launch overlay')
@@ -159,32 +159,32 @@ eachSdk((sdk) => {
       const ids = await graphIds(w.host.origin, w.host.cookie)
       assert.deepEqual(ids.filter((id) => id.startsWith('fishball-')), [], 'the host serves ' + show(ids))
     })
-    row('PLAT-DT-04', 1, 'hosted (HMR off): the instance writes the child profile with core last; guards apply from the first start', async () => {
+    row('PLAT-DT-04', 1, 'hosted (DSH\'s own hmr row, untouched): the instance writes the child profile with core last; guards apply from the first start', async () => {
       const child = await ready()
       assert.equal(child.bundles().at(-1), SET.core, show(child.bundles()))
-      assert.deepEqual(child.overlays()[0]?.filter((op) => op?.id === OVERLAY.hmr).map((op) => op.disabled), [true], 'HMR not off')
+      assert.deepEqual(child.overlays()[0]?.filter((op) => op?.id === OVERLAY.hmr), [], 'the overlay touches DSH\'s hmr row')
     })
     row('PLAT-DT-04', 1, 'hosted: no dsh-instance is ever started in the child (no nested child)', async () => {
       const child = await ready()
       assert.equal(child.bundles().includes(SET.instance), false, 'a dsh-instance bundle in the child')
       assert.equal(fs.existsSync(path.join(child.dshHome, ...CHILD.runtime)), false, 'a nested child runtime in the child home')
     })
-    row('LITE-UC-03', 'hosted', 'a real hosted child: the guards are core\'s own patch over the placed bundles (core last; the overlay carries only the two runtime rows and disables nothing but hmr)', async () => {
+    row('LITE-UC-03', 'hosted', 'a real hosted child: the guards are core\'s own patch over the placed bundles (core last; the overlay carries only the two runtime rows and disables nothing)', async () => {
       const child = await ready()
       assert.equal(child.bundles().at(-1), SET.core, 'precondition: core last')
       const overlay = child.overlays()[0] ?? []
       assert.deepEqual(insertedIds(overlay).sort(), [...OVERLAY.runtimeRows].sort())
-      assert.deepEqual(disabledIds(overlay), [OVERLAY.hmr])
+      assert.deepEqual(disabledIds(overlay), [])
     })
-    // Rewritten (OUTDATED): fishball-ui is a row of the unified fishball-core bundle (8fdd0ef), and the
-    // Recommended tab is off in an instance-run child (dsh-fishball 4bef45a3, DESIGN §28: "Removed in an
-    // instance-run child"), with fishball-child-plugins in its place.
-    row('HOST-UC-08', 'A3', 'a real hosted child serves fishball-page, fishball-ui, fishball-core and fishball-child-plugins, and neither fishball-recommend-plugins nor a fishball-settings entry', async () => {
+    // fishball-ui is a row of the unified fishball-core bundle (8fdd0ef). Since 2026-12-25 the child installs
+    // plugins itself (dsh-fishball DESIGN §28): the Recommended tab is served, and no style or notice hides
+    // DSH's own install entries.
+    row('HOST-UC-08', 'A3', 'a real hosted child serves fishball-page, fishball-ui, fishball-core and fishball-recommend-plugins, and neither fishball-child-plugins nor a fishball-settings entry', async () => {
       await ready()
       const child = await admitChild(w.host)
       const ids = await graphIds(child.origin, child.cookie)
-      for (const id of ['fishball-page', 'fishball-ui', SET.core, 'fishball-child-plugins']) assert.ok(ids.includes(id), id + ' is not served: ' + show(ids))
-      assert.deepEqual(ids.filter((id) => id === 'fishball-recommend-plugins' || /settings/.test(id)), [], show(ids))
+      for (const id of ['fishball-page', 'fishball-ui', SET.core, 'fishball-recommend-plugins']) assert.ok(ids.includes(id), id + ' is not served: ' + show(ids))
+      assert.deepEqual(ids.filter((id) => id === 'fishball-child-plugins' || /settings/.test(id)), [], show(ids))
     })
 
     // ============================================================== PLAT-DT-01 rules 2-5 (a walk over restarts), HOST-UC-01 E2

@@ -5,7 +5,7 @@
  *
  * Re-baselined for the unified bundle (this repo 8fdd0ef "place unified fishball-core bundle",
  * PLACEMENT.retiredBundle fishball-ui; dsh-fishball 117cb2a2 "Combine fishball-core + fishball-ui
- * components"): the Fishball page, Recommended tab and child-plugins rows are core's own rows now,
+ * components"): the Fishball page and Recommended tab rows are core's own rows now,
  * each a path row into its own ui/ sub-package. The hosted set places amenities before core.
  */
 import assert from 'node:assert/strict'
@@ -22,7 +22,7 @@ const skip = missingSibling('fishball')
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
 
 eachSdk((sdk) => {
-  caseTest(sdk, 'HOST-UC-08', 'mode', "the instance's own launch file makes the real core hosted: child-plugins on, Recommended off, the Preview Notice version set; without it the reverse", async (t) => {
+  caseTest(sdk, 'HOST-UC-08', 'mode', "the instance's own launch file makes the real core hosted: the Preview Notice version is set, and not without it; the Recommended tab runs in both, and no fishball-child-plugins row exists (DESIGN §28)", async (t) => {
     const c = await composeChild(sdk, cleanups(t))
     const [Context, { interpolate }] = [await cordisOf(sdk), await importSdk(sdk, '@deepseek-ai/cordis-plugin-loader')]
     const rowOf = (id) => findRows(c.entries, id)[0]
@@ -31,11 +31,12 @@ eachSdk((sdk) => {
       ctx.provide('profileContext', Object.freeze({ startedBundles: [], overlayPaths }))
       const valueOf = (value) => interpolate(ctx, { value }).value
       try {
-        return [!valueOf(rowOf(MODE.childPlugins).disabled), !valueOf(rowOf(MODE.recommend).disabled), valueOf(rowOf(MODE.settings).config)[MODE.notice]]
+        return [!valueOf(rowOf(MODE.recommend).disabled), valueOf(rowOf(MODE.settings).config)[MODE.notice]]
       } finally { await ctx.fiber.dispose() }
     }
-    assert.deepEqual(await modeOf([path.join(c.paths.launches, c.record.instanceId, MODE.launchFile)]), [true, false, MODE.noticeVersion])
-    assert.deepEqual(await modeOf([]), [false, true, undefined])
+    assert.deepEqual(await modeOf([path.join(c.paths.launches, c.record.instanceId, MODE.launchFile)]), [true, MODE.noticeVersion])
+    assert.deepEqual(await modeOf([]), [true, undefined])
+    assert.deepEqual(findRows(c.entries, MODE.removed), [])
   }, { skip })
 
   caseTest(sdk, 'HOST-EP-03', 7, "core's patch has no path row whose nearest package.json is fishball-core's, except its guards row fishball-core-guards", async () => {
@@ -46,7 +47,7 @@ eachSdk((sdk) => {
 
   // OUTDATED (8fdd0ef / dsh-fishball 117cb2a2): was "core's patch inserts neither fishball-page nor
   // fishball-recommend-plugins (they are fishball-ui's since F-UI)". fishball-ui merged into core.
-  caseTest(sdk, 'HOST-EP-03', 7, "core's patch inserts the Fishball UI rows (fishball-page, fishball-recommend-plugins, fishball-child-plugins) as path rows into their own ui/ packages (unified bundle, 8fdd0ef)", async () => {
+  caseTest(sdk, 'HOST-EP-03', 7, "core's patch inserts the Fishball UI rows (fishball-page, fishball-recommend-plugins) as path rows into their own ui/ packages (unified bundle, 8fdd0ef)", async () => {
     const rows = insertedBy(await corePatch(sdk))
     const own = fs.realpathSync(coreDir())
     for (const id of CORE_ROWS.uiPackageRows) {

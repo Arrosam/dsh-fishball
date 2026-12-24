@@ -123,7 +123,7 @@ Fishball is the centre where information arrives, is checked and sorted, and is 
 ## 10f. Recommended plugins and the welcome card (revision 12)
 
 *Kept because fishball-shared's `recommended.js` cites it for the curated list and its exclusions. Since
-F-UI the list is fishball-ui's **Fishball Recommended** tab on DSH's Plugins page in a standalone DSH
+F-UI the list is fishball-ui's **Fishball Recommended** tab on DSH's Plugins page
 (§28), not a section of Fishball's settings page; the install flow, the welcome card and the catalog
 states below are V2's and were superseded with the V2 plugin manager. Its § references point into the
 removed V2 history (0377153f).*
@@ -389,18 +389,28 @@ The framed `fishball-ui` page sends one non-secret marker per document when its 
 installed. This gates presentation only, not later navigations within the same frame, chat health
 or authentication. It changes no SDK, route, frozen connector value or child lifecycle state (§19).
 
-## 28. Plugins for an embedded Fishball are managed from the main DSH (2026-11-20)
+## 28. Plugins for an embedded Fishball: from Fishball's own Plugins page and from the main DSH (2026-11-20, 2026-12-25)
 
-**Why.** A plugin installed inside the instance-run child ran pnpm under the child's private home, while the instance's set install had run pnpm in the main process under the user's home. pnpm links one `node_modules` from one store and refused the second (`ERR_PNPM_UNEXPECTED_STORE`). Rather than isolating the store (option A, dropped), the user moved every package operation on the child profile into the main DSH (the user, 2026-11-20).
+**Installs inside Fishball work (the owner, 2026-12-25).** 「鱼丸里提供安装，不提供安装是instance版的缺陷导致的，只是一个walk around。」, then 「修根因」. An instance-run Fishball installs, updates and uninstalls on its own Plugins page as any DSH does. Hiding those controls (2026-11-20, below) was a workaround, and is gone with its notice.
 
-Decided by the user on 2026-11-20:
+- **The cause** (seen again on DSH 0.3.0-rc.2, pnpm 10.28). The child ran pnpm in its private home, while the main DSH's runs on the same child profile use the user's. pnpm links one `node_modules` from one store, found through the home, and refuses a second (`ERR_PNPM_UNEXPECTED_STORE`). Whichever side ran first locked the other out. The private environment also dropped the user's registry and proxy settings, and a packaged DSH's own pnpm.
+- **The fix: one pnpm for the child profile.** The child's plugin manager runs the main DSH's pnpm in the environment the main DSH's plugin manager gives it. The instance writes both to `package-manager.json` in the launch directory (private, removed when the child stops). The child's lifecycle row sets it as DSH's `profileContext.packageManager`, the field a packaged DSH uses for its own pnpm, before the child is ready. Only package operations, and the Git checks DSH makes for them, use it. The child's own environment, and so every tool and session in Fishball, stays private.
+- **Why not only a shared store path.** It clears the refusal, but installs from Fishball would still miss the user's registry, sign-in and proxy, and a packaged DSH's pnpm.
+- **Both sides at once.** Both take DSH's lock on the child profile, so the runs follow each other.
+- **The second cause: no uninstall.** The instance switched DSH's configuration reload (`hmr`) off in the child. DSH refuses to uninstall in such a profile (`stop-profile`: stop DSH and use its command line), and an install or update waits for a restart. DSH has it on in every profile. The instance now leaves the row as DSH has it: it follows the profile's own configuration only. Watching plugin modules stays limited to live development.
+- **When a change takes effect.** A change on Fishball's page applies at once, as on any DSH. A change made from the main DSH still restarts the child. A plugin installed on Fishball's page is listed after fishball-core until the next start, which puts core last again (R-FB-12), as an install into a standalone Fishball is.
+- **Fishball's own bundles are protected on both sides (the owner, 2026-12-25, after the review).** In an instance-run child, the child's plugin manager refuses to update, uninstall or switch off the bundles the instance owns (`CHILD_OWN_BUNDLES`), as the main DSH's Fishball tab does. An update would be undone at the next start, which installs the instance's own version, and possibly after the board was stored in a newer form. Without fishball-core the main DSH's window has no Fishball to show and no way to switch it on. The refusal is DSH's own for a bundle its plugin manager needs (`management-required`): its page lists no update, disables Uninstall and the switch, and says why, and the Host refuses the call. Switching one on still works. Updating the instance in the main DSH updates Fishball. A standalone Fishball is unchanged: it can be updated and uninstalled as any plugin.
+- **The Recommended tab** is back in an instance-run child: it was off only because installs failed there. The main DSH keeps its list too.
+- **Unchanged:** everything the main DSH offers for Fishball's plugins.
+
+**As decided on 2026-11-20.** The rows struck through no longer hold.
 
 | Point | Decision |
 |---|---|
-| Who runs pnpm on the child profile | Only the main DSH, through dsh-instance. The child never installs or uninstalls. |
-| The child's install entries | Hidden, not refused: DSH's Add plugin and its menu, the Discover tab, Uninstall, and the bundle page's Update buttons (they run pnpm in the child too; updating is uninstall and reinstall from the main DSH), by a style rule from fishball-core while the instance runs the child. "Just hide it would be enough to keep it away from normal user path." No Host-side refusal. A DSH markup change can bring a control back; that is accepted. |
-| The child's notice | At the top of the child's Plugins page, where Add plugin was: plugins for this Fishball are installed from the main DSH. |
-| The Recommended tab | Removed in an instance-run child, kept in a standalone Fishball. The list moves to the instance's UI in the main DSH. |
+| Who runs pnpm on the child profile | ~~Only the main DSH, through dsh-instance. The child never installs or uninstalls.~~ Both (2026-12-25). |
+| The child's install entries | ~~Hidden by a style rule from fishball-core.~~ DSH's page is unchanged (2026-12-25). |
+| The child's notice | ~~At the top of the child's Plugins page: plugins for this Fishball are installed from the main DSH.~~ Removed (2026-12-25). |
+| The Recommended tab | ~~Removed in an instance-run child.~~ In both modes (2026-12-25), and in the instance's UI in the main DSH. |
 | Where the main-DSH UI lives | dsh-instance, through DSH's own slots: a **Fishball** tab on the Plugins page (`plugins.tab`) listing the child's plugins with Uninstall, an **Install for Fishball** button at the top of the tab (DSH hides its header actions on a contributed tab and offers no header slot) and the Recommended list; an **Install for Fishball** item in DSH's Add plugin menu (`plugins.add.actions`); and on each main-DSH plugin page (`plugins.detail.actions`) a button for that plugin. |
 | The per-plugin button | A plugin the main profile installed: **Install to Fishball**, the same spec into the child. An official plugin the installation ships: **Use in Fishball**, which adds it to the child's bundle list with no pnpm run. A plugin already in Fishball: **Uninstall from Fishball**. |
 | The dialog | DSH does not export its install dialog, so the instance's dialog follows DSH's screens with DSH's components (as revision 10a did): package field, check, confirmation, progress with Cancel, result or Retry. |
@@ -408,9 +418,9 @@ Decided by the user on 2026-11-20:
 | Embed UI | Unchanged, so it can later frame a remote Fishball; it gains no install feature and no slot. Only Hand over leaves it (below). |
 | Hand over | The marks part (Hand over / Take back, "Managed by …", the managed-row fish) moves from dsh-connector-ui to dsh-agent-connector, so every connector install has it. It reads "Hand over to <agent>" and uses the connector's icon, not the fish. |
 
-**Embedded or standalone.** fishball-core treats the child as instance-run while it was launched with the instance's own launch file, recognised by its path (`<DSH home>/fishball/runtime/launches/<instance id>/launch.patch.yml` in DSH's `profileContext.overlayPaths`; until 2026-12-24 by the row `dsh-instance-child`, which DSH no longer exposes there).
+**Embedded or standalone.** Only DSH's Preview Notice still depends on this. fishball-core treats the child as instance-run while it was launched with the instance's own launch file, recognised by its path (`<DSH home>/fishball/runtime/launches/<instance id>/launch.patch.yml` in DSH's `profileContext.overlayPaths`; until 2026-12-24 by the row `dsh-instance-child`, which DSH no longer exposes there).
 
-**Process.** The instance mounts DSH's Host `PluginManager` for the child profile in an isolated scope, as revision 10a's `FishballPluginManager` did (spike S31): inspect, install, cancel and remove run DSH's own process unchanged; `publishAndReload` does nothing (the child is not this process's profile); installs pass `enabled: false`, then the instance writes the child's bundle list (files.js `writeProfileBundles`) and restarts the child. Because the set install and these runs share the main process's environment, every pnpm run on the child profile uses one store.
+**Process in the main DSH.** The instance mounts DSH's Host `PluginManager` for the child profile in an isolated scope, as revision 10a's `FishballPluginManager` did (spike S31): inspect, install, cancel and remove run DSH's own process unchanged; `publishAndReload` does nothing (the child is not this process's profile); installs pass `enabled: false`, then the instance writes the child's bundle list (files.js `writeProfileBundles`) and restarts the child.
 
 **Restart on the instance's settings page (the user, 2026-11-20).** The instance's own settings page gains **Restart** beside Retry: available while the instance is on and the child is ready, failed or stopped, disabled while it starts or stops. It asks first ("Restart Fishball? Running work in Fishball stops and the Fishball window reloads."), then runs the row's restart, queued behind other starts and stops. Retry for a failed child is unchanged.
 

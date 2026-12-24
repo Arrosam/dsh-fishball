@@ -88,7 +88,6 @@
     "dsh-fishball/packages/test-helpers",
     "dsh-fishball/packages/integration-*",
     "dsh-fishball/packages/core/ui",
-    "dsh-fishball/packages/core/ui/fishball-child-plugins",
     "dsh-fishball/packages/core/ui/fishball-page",
     "dsh-fishball/packages/core/ui/fishball-recommend-plugins",
     "dsh-connector/packages/dsh-connector",

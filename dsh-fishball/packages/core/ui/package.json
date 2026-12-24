@@ -21,7 +21,6 @@
     "client.strip.js",
     "fishball-page/",
     "fishball-recommend-plugins/",
-    "fishball-child-plugins/",
     "src/",
     "assets/fishball-ui-icon.svg",
     "LICENSE"

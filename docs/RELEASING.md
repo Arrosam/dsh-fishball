@@ -84,8 +84,8 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
      `dsh-connector-shared` in `dsh-connector/packages/`;
    - `version` in the private manifests that carry the release version: `test-support`,
      `dsh-connector/integration/package-icons`, `dsh-connector/packages/dsh-connector-test-helpers`,
-     `dsh-connector/packages/dsh-connector/ui`, `dsh-fishball/packages/core/ui` and its `fishball-page`,
-     `fishball-child-plugins` and `fishball-recommend-plugins`, and `integration-core-ui`, `integration-page-stream`,
+     `dsh-connector/packages/dsh-connector/ui`, `dsh-fishball/packages/core/ui` and its `fishball-page`
+     and `fishball-recommend-plugins`, and `integration-core-ui`, `integration-page-stream`,
      `integration-page-ui`, `integration-release` and `test-helpers` in `dsh-fishball/packages/`;
    - every exact pin of one of these packages in any manifest's dependency fields, also in
      `dsh-fishball-instance/integration/release` and `dsh-fishball-instance/packages/test-helpers`, which have no such version

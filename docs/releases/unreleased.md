@@ -103,10 +103,12 @@ released, and update the links to this file.
 - **Task sessions have their own model and reasoning effort** in Fishball's settings; unset follows the main chat.
 - **Installing a plugin into Fishball from a local folder works now.** Before, Fishball could not start any more after such an
   install, not even after an uninstall. Fishball loads the plugin's code directly from that folder: an edit applies at the next
-  restart, and if the folder is moved or deleted, Fishball starts without the plugin. Uninstall it before you install a tarball
-  or Git copy of the same plugin, or pnpm removes the `node_modules` in your folder.
-- **Fishball's own Plugins page no longer offers installs, updates and uninstalls that fail there.** It says to use the main DSH
-  instead, and the **Fishball Recommended** tab is only in the main DSH again. This was broken in 1.3.1.
+  restart, and if the folder is moved or deleted, Fishball starts without the plugin. Before you install a tarball or Git copy
+  of the same plugin, uninstall it and restart Fishball, or pnpm removes the `node_modules` in your folder.
+- **You can install, update and uninstall plugins on Fishball's own Plugins page.** In a Fishball that runs inside your DSH
+  this failed in 1.3.1. It now uses your DSH's package manager and its registry and proxy settings, and a change applies at
+  once. Installing from your DSH's Plugins page still works. Fishball itself is updated, uninstalled and switched off
+  in your DSH, not on its own page.
 - **An idle task session is reminded three times, then left alone.** If three reminders in a row change nothing, its manager
   (the Project session, or the main chat for a Default task) is told once and decides what happens next. Progress on the task or
   a new message to it starts the count again. Reminders whose turn failed or was cut by a restart do not count, so there can be more.

@@ -138,18 +138,14 @@ const INVALID_REPOS = [
 ]
 
 eachSdk((sdk) => {
-  caseTest(sdk, 'LIVE-DT-01', 'default and live', 'keeps server HMR off in default placement and enables it for a live checkout', async (t) => {
+  caseTest(sdk, 'LIVE-DT-01', 'default and live', 'adds no hmr entry in default placement; for a live checkout switches it on with exactly the linked roots', async (t) => {
     const world = await liveWorld(t, sdk)
     const hmrOf = ({ overlay }) => overlay.find(({ id }) => id === OVERLAY.hmr)
-    assert.equal(hmrOf(await world.compose())?.disabled, true, 'server HMR must stay off in default placement')
+    assert.equal(hmrOf(await world.compose()), undefined, 'default placement touches the hmr row')
     const liveHmr = hmrOf(await world.composeLive())
     assert.equal(liveHmr?.disabled, false, 'the live overlay must enable server HMR')
-    const roots = liveHmr.config?.root
-    assert.ok(Array.isArray(roots), 'server HMR must have a list of watch roots')
-    for (const [name, folder] of LIVE_PACKAGES) {
-      const realRoot = fs.realpathSync(packages(world.liveRepo, folder))
-      assert.ok(roots.includes(realRoot), name + ' checkout root must be watched by server HMR')
-    }
+    const linked = LIVE_PACKAGES.map(([, folder]) => fs.realpathSync(packages(world.liveRepo, folder)))
+    assert.deepEqual([...(liveHmr.config?.root ?? [])].sort(), linked.sort(), 'the watched roots are not exactly the linked checkout packages')
   })
 
   caseTest(sdk, 'LIVE-UC-01', 'fresh', 'links core, its members and its library from the checkout without making vendor copies or enabling extra bundles', async (t) => {

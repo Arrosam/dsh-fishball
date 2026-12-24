@@ -1,8 +1,7 @@
 /**
  * The child's plugins, managed from the main DSH (design §28, 2026-11-20; revision 10a's
- * FishballPluginManager, spike S31). Only the main DSH runs pnpm on the child profile, so the
- * child's installs share the main process's pnpm store with the set install (placement.js
- * installPackedSet) and pnpm no longer refuses a second store (`ERR_PNPM_UNEXPECTED_STORE`).
+ * FishballPluginManager, spike S31). The child's own Plugins page changes the same profile with the
+ * same pnpm and settings (installation.js mainPackageManager), under the same DSH profile lock.
  *
  * DSH's Host `PluginManager` is mounted, on first use, for the CHILD profile in an isolated
  * scope, so inspect, install and cancel run DSH's own process unchanged there (registry plan and

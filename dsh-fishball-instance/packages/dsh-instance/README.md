@@ -38,8 +38,8 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   `workspace`, `os-home`, `agents-home`, `tmp`, `launches`, the owner marker, the lifecycle secret
   and logs. The DSH home must be a canonical real path, else `INVALID_MAIN_HOME`.
 - **How it starts:** with the main process's own executable and arguments (debugger flags
-  dropped), `127.0.0.1` with an OS port, server HMR off unless live development is enabled. The launch overlay carries
-  that, the two instance rows (the lifecycle row and the child-side row `dsh-instance-child`, whose config holds
+  dropped), `127.0.0.1` with an OS port, DSH's own configuration reload on; modules are watched only in live
+  development. The launch overlay carries that, the two instance rows (the lifecycle row and the child-side row `dsh-instance-child`, whose config holds
   the target URL) and the isolation of the child's instructions and skills from yours. No guard row
   and no token: the guards are fishball-core's own patch.
 - **Placement:** at every start, before the profile loads, `fishball-core` (which carries the
@@ -215,9 +215,15 @@ Preserve other values in the row if editing an existing override, then restart t
 
 ## Plugins for Fishball
 
-Only this DSH runs pnpm on the child profile (design §28): a pnpm run inside the child used the
-child's private home and refused the store the set install had linked (`ERR_PNPM_UNEXPECTED_STORE`).
-The instance mounts DSH's own plugin manager for the child profile, on first use, in an isolated
+Plugins are installed, updated and uninstalled from Fishball's own Plugins page or from this DSH
+(design §28). Both run the same pnpm with the same settings: at each start the instance hands the
+child this DSH's pnpm command and the environment its plugin manager gives it
+(`package-manager.json` in the launch directory, `mainPackageManager`), and the child uses them for
+package operations only. That page lists Fishball's own bundles read-only (`protectOwnBundles`):
+they are updated with the instance, and without them there is no Fishball to open. With its own private home, the child's pnpm refused the store the set
+install had linked (`ERR_PNPM_UNEXPECTED_STORE`). A change on Fishball's page applies at once.
+
+For this DSH's side the instance mounts DSH's own plugin manager for the child profile, on first use, in an isolated
 scope (`src/host/child-plugins.js`): DSH's inspect, install, cancel, registry fallbacks, progress
 and build-script approval run unchanged; it does not reload this DSH and is hidden from the
 browser gateway. After a change the child's bundle list is written (with a backup) and the child
@@ -260,9 +266,10 @@ A plugin installed from a local folder is a link to that folder: Fishball loads 
 from there, and an edit applies at the next restart. If the folder is moved or deleted, Fishball
 starts without the plugin. Links of folder plugins that are no longer installed are removed at
 uninstall, before an install or update and at every start, never what they point to. At an install pnpm
-makes a file the plugin names under `bin` executable, with Unix line endings in its first line. Uninstall
-a folder plugin before you install a tarball or Git copy of the same name, or pnpm removes the
-`node_modules` in your folder. The start does not inspect the folder's contents. The start refuses a link out of the runtime in place of a folder pnpm manages itself
+makes a file the plugin names under `bin` executable, with Unix line endings in its first line. Before
+you install a tarball or Git copy of the same name, uninstall the folder plugin, or pnpm removes the
+`node_modules` in your folder; after an uninstall on Fishball's own page, also restart Fishball
+first, because DSH's own uninstall leaves the link until the next start. The start does not inspect the folder's contents. The start refuses a link out of the runtime in place of a folder pnpm manages itself
 (`node_modules/@scope`, `.bin`, `.pnpm`) with `PREFLIGHT_LINK`, because pnpm would write and delete through it.
 
 ### Updates
@@ -360,6 +367,7 @@ path to run one area: `node ../../scripts/test-package.mjs . tests/placement`.
 | `tests/pages` | the settings page, Restart, the Fishball tab and the per-bundle buttons, on a scripted DSH page |
 | `tests/onboarding` | first-open onboarding and the child model selection, including reasoning effort |
 | `tests/fishball-dir-perms` | directory permission checks and host and UI notices |
+| `tests/package-manager` | the main DSH's pnpm and environment handed to the child's plugin manager; the instance's own bundles protected in it |
 | `tests/hmr-barrier` | host reload and child shutdown ordering |
 | `tests/remote-embed` | opt-in remote embedding and the host/child relay contract |
 | `tests/stderr-log` | the child's stderr log: line buffering through redaction, one rotation, the cut |
