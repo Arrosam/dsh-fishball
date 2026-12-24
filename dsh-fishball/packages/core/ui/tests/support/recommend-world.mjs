@@ -17,6 +17,7 @@
  *     plugin owns it); ctx.on is fiber-owned as in Cordis. Every other remote access is recorded.
  */
 import { pageRequire } from 'fishball-test-helpers/scripted-page'
+import { remoteMethod } from 'fishball-test-helpers/remote-method'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -229,12 +230,12 @@ export async function createWorld({ locale = RP.locales.en, bundles = [], respon
   world.emitRemote = (event, payload) => { for (const s of remoteSubs.filter((r) => r.live && r.event === event)) s.callback(payload) }
   world.emitCtx = (event, payload) => { for (const s of ctxSubs.filter((r) => r.live && r.event === event)) s.callback(payload) }
 
-  async function listBundles() {
+  const listBundles = remoteMethod('listBundles', 1, () => {
     const index = world.listCalls++
     const custom = world.onListBundles?.(index)
     if (custom !== undefined) return custom
     return { ok: true, value: world.bundles.map((b) => ({ official: false, availability: 'profile', optional: false, removable: true, rows: [], overrides: [], ...b })) }
-  }
+  })
   async function inspect(spec, options, signal) {
     world.inspects.push({ spec, options, signal })
     if (world.onInspect) return world.onInspect(spec, options, signal)

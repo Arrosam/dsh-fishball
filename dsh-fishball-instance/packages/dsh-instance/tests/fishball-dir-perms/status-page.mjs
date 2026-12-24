@@ -1,6 +1,6 @@
 /** The settings page fed by the instance's real status and model-sync routes. */
 import assert from 'node:assert/strict'
-import { configForm, openPage, trackLocale } from '@dsh-instance/test-helpers/page'
+import { configForm, openPage, remoteMethod, trackLocale } from '@dsh-instance/test-helpers/page'
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { fetchRegistry } from '@dsh-instance/test-helpers/routes'
 import { instanceServiceDefaults } from '../support/fakes.mjs'
@@ -49,7 +49,7 @@ export async function openStatusPage(t, sdk, { state = STATES.ready, code = null
       const form = configForm({ enabled: true })
       return {
         configForms: { get: () => form, whileServed: (namespaces, register) => register(new Set(namespaces)) },
-        remote: { $on: () => () => {}, pluginManager: { listBundles: async () => ({ ok: true, value: [] }) } },
+        remote: { $on: () => () => {}, pluginManager: { listBundles: remoteMethod('listBundles', 1, () => ({ ok: true, value: [] })) } },
       }
     },
   })

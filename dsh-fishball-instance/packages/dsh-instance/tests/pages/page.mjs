@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url'
 import { createBrowserSandbox } from '@dsh-instance/test-helpers/browser-sandbox'
 import { applyPlugins, moduleTable } from '@dsh-instance/test-helpers/client-graph'
 import { PAGE } from '@dsh-instance/test-helpers/constants'
-import { configForm, pageServices, settle } from '@dsh-instance/test-helpers/page'
+import { configForm, pageServices, remoteMethod, settle } from '@dsh-instance/test-helpers/page'
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { createReactShim, findAll } from '@dsh-instance/test-helpers/react-shim'
 import { importSdk } from '@dsh-instance/test-helpers/sdk'
@@ -160,7 +160,7 @@ export async function openInstancePage(t, { sdk, lang = 'en', respond, mainBundl
   root.provide('configForms', configForms)
   root.provide('remote', remote)
   if (mainBundles !== undefined) {
-    root.provide('remote.pluginManager', { listBundles: async () => ({ ok: true, value: structuredClone(mainBundles) }) })
+    root.provide('remote.pluginManager', { listBundles: remoteMethod('listBundles', 1, () => ({ ok: true, value: structuredClone(mainBundles) })) })
   }
   const plugins = applyPlugins(root, graph, table, errors)
   await settleAll()

@@ -27,6 +27,7 @@
     "./manager-question-cards": "./manager-question-cards.mjs",
     "./packages": "./packages.mjs",
     "./react-shim": "./react-shim.mjs",
+    "./remote-method": "./remote-method.mjs",
     "./runtime": "./runtime.mjs",
     "./scripted-page": "./scripted-page.mjs",
     "./sdk-location": "./sdk-location.mjs",

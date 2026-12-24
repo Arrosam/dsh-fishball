@@ -1405,7 +1405,7 @@ window.__ModuleLoader__.load({
       const [bundles, setBundles] = React.useState(undefined)
       const read = React.useCallback(async () => {
         try {
-          const answer = await ctx.get(PAGE.remotePlugins).listBundles()
+          const answer = await ctx.get(PAGE.remotePlugins).listBundles({})
           setBundles(ownPlugins(answer?.ok === true ? answer.value : []))
         } catch { setBundles(null) }
       }, [])
