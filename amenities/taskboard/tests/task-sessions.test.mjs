@@ -67,11 +67,11 @@ test('CANCEL-OFF-ADD setting-off taskboard_add via main and a Project session cr
   assert.equal(/fb_brief_/.test(json(doc) + json(w.taskCalls)), false, 'no fb_brief message/brief was sent')
 })
 
-/** docs/design/simple-watch: the managers' one line about watches: how to make one, whom it wakes, how it ends, and that old ones stay. */
+/** docs/design/simple-watch: the managers' one line about watches: how to make one, that no check wakes them but a find tells them once, and that old ones stay. */
 function watchRule(guide, where) {
-  const line = guide.split('\n').find((text) => /^- A watch wakes one session with a prompt/.test(text))
+  const line = guide.split('\n').find((text) => /^- A watch runs a prompt again and again/.test(text))
   assert.ok(line, where + ' has the watch rule: ' + guide)
-  for (const part of ['taskboard_add', '{kind, watch: {prompt, everyMinutes}}', 'target "project" wakes you', 'taskboard_update {id, watch}', 'taskboard_watch {id, action: "found", armId, text}', 'dependency hook']) assert.ok(line.includes(part), where + ': ' + part + ': ' + line)
+  for (const part of ['taskboard_add', '{kind, watch: {prompt, everyMinutes}}', 'a new session of its own checks once', 'taskboard_update {id, watch}', 'No check wakes you', 'told once: tell the owner', 'with taskboard_watch', 'dependency hook']) assert.ok(line.includes(part), where + ': ' + part + ': ' + line)
   assert.match(line, /Old watching tasks keep their old trigger and cannot take a prompt/, where)
 }
 
@@ -100,7 +100,7 @@ test('CANCEL-OFF-PROMPTS setting-off main guide, Project guide and own-Project t
   const project = await w.projectInfo(OWN)
   const projectGuide = guideText(project)
   startsOnDemand(projectGuide, 'Project guide')
-  for (const [where, info] of [['main', main], ['Project', project]]) assert.match(String(info.tools.get(T.add)?.description ?? ''), /new watching task must then wake the Project \(watch\.target "project"\)/, where + ' add description says a new watch cannot have its own session')
+  for (const [where, info] of [['main', main], ['Project', project]]) assert.match(String(info.tools.get(T.add)?.description ?? ''), /Watching tasks need none/, where + ' add description says a watching task needs no task session')
   for (const falsePromise of [/Every task gets its own Fishball task session briefed/i, /like every task it gets its own task session/i]) {
     assert.doesNotMatch(projectGuide, falsePromise, 'Project guide must not falsely promise automatic task sessions: ' + falsePromise)
   }

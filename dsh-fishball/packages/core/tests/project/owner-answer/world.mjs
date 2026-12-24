@@ -140,6 +140,8 @@ export function ops(input) {
       await ctx.sessionController.prompt({ sessionId, requestId: crypto.randomUUID(), mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
       return true
     },
+    /** The owner presses Stop on the session's running turn. */
+    oaStop({ sessionId }) { ctx.agents.get(sessionId).cancel({ kind: 'user' }); return true },
     /** The session's next model request waits (oaHeld, oaRelease). */
     oaHoldNext({ sessionId }) { (model.holdNth ??= new Map()).set(sessionId, { at: 1, seen: 0 }); return true },
     oaModel({ sessionId }) { return JSON.parse(JSON.stringify(ctx.agents.get(sessionId).model.current())) },

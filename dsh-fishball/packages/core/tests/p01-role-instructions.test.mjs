@@ -148,8 +148,10 @@ test('P01-2 task request: Fishball task-role section with own-card/work-session/
   assert.match(system, /taskboard_block_own[^\n]{0,200}userFeedback|userFeedback[^\n]{0,120}taskboard_block_own/i, 'owner decision links ask_user card to taskboard_block_own userFeedback')
   assert.match(system, /cardId[^\n]{0,80}questionId|questionId[^\n]{0,80}cardId/i, 'owner decision names the card and question')
   assert.match(system, /wait[^.\n]{0,80}(?:without polling|no (?:timer|polling)|polling)/i, 'task waits after the linked block')
-  assert.match(system, /taskboard_watch_own[^\n]{0,220}(?:re-?arm|arm)|re-?arm[^\n]{0,120}taskboard_watch_own/i, 'watching task arms/re-arms itself with taskboard_watch_own')
-  assert.match(system, /check the external state yourself|external state[^\n]{0,80}(?:yourself|own)/i, 'watching task checks external state itself')
+  // docs/design/simple-watch: the check runs in a session of its own; the task sets the watch, ends its turn and goes on after a find.
+  const watchLine = system.split('\n').find((line) => line.includes('taskboard_watch_own {taskId, watch: {prompt, everyMinutes}}'))
+  assert.ok(watchLine, 'task prompt says how it sets a watch on what it waits for')
+  for (const says of [/end the turn/i, /a new session that knows only that prompt looks for you/i, /not reminded of the task/i, /found something it stops[^\n]*you go on/i, /arm it again with \{taskId, hook\}/]) assert.match(watchLine, says)
   for (const name of ['ask_user', 'ask_user_withdraw']) assert.ok(Object.hasOwn(tools, name), 'task declares Fishball card tool ' + name)
   assert.equal(Object.hasOwn(tools, P01.nativeAsk), false, 'task declares no native ask_user_question')
   for (const name of ['message_user', 'consultant_ask', ...P01.privateWrites, 'edit', 'apply_patch', 'run_code', ...P01.stockSchedules]) assert.equal(Object.hasOwn(tools, name), false, 'task declares forbidden/main-only tool ' + name)

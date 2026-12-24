@@ -36,7 +36,7 @@ export function watchOf(n, { state = V4.state.armed, title = FIXTURE.hookTitle(n
 }
 /** A watch with a prompt as the board's view gives it (test data): running, or `state` fired. */
 export function promptWatchOf({ state = V4.state.armed, at = FIXTURE.watchAt } = {}) {
-  return { model: 'prompt', id: 'wa_fbtest', prompt: 'fbtest look at the page', everyMinutes: 60, target: 'task', state, turnsPerDay: 24, lastCheck: null, ...(state === V4.state.fired ? { firedAt: at } : { nextCheckAt: at }) }
+  return { model: 'prompt', id: 'wa_fbtest', prompt: 'fbtest look at the page', everyMinutes: 60, state, turnsPerDay: 24, ...(state === V4.state.fired ? { firedAt: at, lastCheck: { at }, found: { text: 'fbtest it is there', at } } : { nextCheckAt: at, lastCheck: null, found: null }) }
 }
 export function session(sessionId, { state = 'idle', title = FIXTURE.sessionTitle(sessionId) } = {}) {
   return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state }

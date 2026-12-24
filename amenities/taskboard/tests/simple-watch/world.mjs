@@ -1,7 +1,7 @@
 /**
  * The world of the simple watches (docs/design/simple-watch): ../ps1-worker/world.mjs (the real board row over a fake core whose
- * lanes, session starts and turn ends are observed) with a clock the test moves. Fixtures, calls and readers only; what is expected
- * is in the suites. The numbers and words here restate the requirement.
+ * lanes, session starts and turn ends are observed) with a clock the test moves and a stand-in for core's runCheck. Fixtures, calls and
+ * readers only; what is expected is in the suites. The numbers and words here restate the requirement.
  */
 import assert from 'node:assert/strict'
 import path from 'node:path'
@@ -23,7 +23,7 @@ export const ROUTE = Object.freeze({
 })
 export const STATE = Object.freeze({ armed: 'armed', paused: 'paused', fired: 'fired' })
 export const CODE = Object.freeze({
-  invalid: 'invalid-input', stale: 'stale', conflict: 'watch-state-conflict', noSession: 'TASK_SESSION_UNAVAILABLE', closed: 'TASK_CLOSED', sessionsOff: 'task-sessions-disabled',
+  invalid: 'invalid-input', stale: 'stale', conflict: 'watch-state-conflict', noSession: 'watch-no-task-session', notAttachable: 'watch-not-attachable', closed: 'TASK_CLOSED',
   projectNotOwned: 'project-not-owned', taskNotInProject: 'task-not-in-project', taskNotOwned: 'task-not-owned', notFound: 'not-found',
   unavailable: 'project-session-unavailable', archived: 'project-archived', deleting: 'project-deleting',
 })
@@ -45,59 +45,71 @@ export const oldCards = () => [
   oldCard(OLD.scheduled, scheduled()), oldCard(OLD.replied, scheduled({ id: 'w_fbtest2', firstReplyAt: 5, lifecycle: { state: 'ended' } })),
 ]
 
-/** Every kind of Project a watch may be made for, beside ../ps1-worker's; `led` names the tasks with a task session. */
+/** Beside ../ps1-worker's Projects and tasks; `led` names the tasks with a task session. */
 export const board = (options = {}) => fixture({ led: [T1.own, T1.sib, T1.def], ...options })
 const bridge = () => importBound(path.resolve(import.meta.dirname, '../../src/project-handoff.js'))
+export const NOTHING = Object.freeze({ status: 'nothing' })
+export const found = (text, more = {}) => ({ status: 'found', text, ...more })
+export const failed = (code) => ({ status: 'failed', code })
 
 export async function watchWorld(t, { doc = board(), now = START, ...options } = {}) {
   t.mock.timers.enable({ apis: ['Date'], now })
   return watchBoard(t, { doc, ...options })
 }
-/** A further boot under the running fake clock. */
-export async function watchBoard(t, { doc, taskSessions = true, ...options } = {}) {
-  const w = await world(t, { doc, taskSessions, ...options })
-  const archived = new Set()
+/** A further boot under the running fake clock. Core's runCheck is a stand-in: each call waits in `runs` until the case ends it; `without`: a core that has none. */
+export async function watchBoard(t, { doc, taskSessions = true, without = false, member = (instance) => instance, ...options } = {}) {
+  const runs = []
+  const runCheck = (request) => {
+    const { promise, resolve, reject } = Promise.withResolvers()
+    const run = { ...request, at: Date.now(), open: true }
+    const close = (settle) => async (value) => { run.open = false; settle(value); await w.settle(12) }
+    runs.push(Object.assign(run, { end: close(resolve), reject: close(reject) }))
+    return promise
+  }
+  const w = await world(t, { doc, taskSessions, member: (instance) => member(without ? instance : { ...instance, taskSessions: { ...instance.taskSessions, runCheck } }), ...options })
   const { bindProjectRuntime } = await bridge()
-  bindProjectRuntime({ core: () => w.core.instance, agents: () => undefined, archivedIds: () => [...archived] })
+  bindProjectRuntime({ core: () => w.core.instance, agents: () => undefined, archivedIds: () => [] })
   Object.assign(w, {
-    archivedSessions: archived,
+    runs, runsOf: (id) => runs.filter(({ taskId }) => taskId === id), open: () => runs.filter((run) => run.open),
     watch: (id) => w.task(id)?.watch,
     /** taskboard_add of one watching task; answers its created entry. */
     async addWatch(manager, watch = {}, { project, ...item } = {}) {
       const out = accepted(await w.manage(manager, TOOL.add, { ...(project === undefined ? {} : { project }), tasks: [{ kind: 'watching', watch: { prompt: PROMPT, ...watch }, ...item }] }), 'add a watch')
       return out.created[0]
     },
+    /** taskboard_watch. */
+    steer: (action, id, manager = P.own, more = {}) => w.manage(manager, TOOL.watch, { action, id, ...more }),
+    change: (id, args, manager = P.own) => w.manage(manager, TOOL.update, { id, ...args }),
     /** The clock moves by ms and the board looks at itself, as its own timer makes it. */
     async pass(ms) { t.mock.timers.setTime(Date.now() + ms); await w.look() },
     async look() { await w.observe(); await w.settle(12) },
-    /** The first turn of a session that was started with its brief: core admits the brief, then the turn ends. */
-    async firstTurn(id, outcome = O.completed, during, more) {
-      return w.taskTurn(id, outcome, async () => { await w.port().briefAdmitted({ taskId: id, sessionId: w.sessionOf(id), messageId: 'fb_brief_' + id }); await during?.() }, more)
+    /** The countdown of `id` ends and its check comes to `outcome`; answers the check. */
+    async round(id, outcome = NOTHING) {
+      const before = w.runsOf(id).length
+      await w.pass(w.watch(id).dueAt - Date.now())
+      assert.equal(w.runsOf(id).length, before + 1, 'one check started')
+      const run = w.runsOf(id).at(-1)
+      await run.end(outcome)
+      return run
     },
-    /** A watching task of its own session, past its first check. */
-    async running(manager, watch = {}, more) {
-      const { id } = await w.addWatch(manager, watch, more)
-      await w.pass((watch.everyMinutes ?? 60) * MINUTE)
-      await w.firstTurn(id)
-      return id
-    },
-    /** The checks queued for `id`, on every lane. */
-    checks: (id) => [...w.io.task, ...w.io.project].filter((r) => r.payloadRef?.checkId !== undefined && r.payloadRef.taskIds?.includes(id)),
-    starts: (id) => w.taskCalls.ensure.filter((call) => call.request.taskId === id),
-    /** Core left the queued check out for other work, or could not run its session (`failed`). */
-    async leaveOut(record, failed = false) { record.handed = 'discarded'; await w.io.view().settle(record, 'discarded', failed); await w.settle() },
-    /** The session of `record` took it into a turn that ends in an error: `read` by the model, or dropped before that (core settles it first). */
-    async fails(record, turn, { read = true, errorCode = 'QUOTA' } = {}) {
-      record.handed = read ? 'admitted' : 'dismissed'
-      await w.io.view().settle(record, record.handed, !read)
-      return turn(O.interrupted, { error: true, errorCode })
-    },
-    /** What the task's managers were told of it, apart from checks. */
-    told: (id) => w.io.project.filter((r) => r.wake && r.payloadRef?.checkId === undefined && json(r).includes(id)),
-    async view(id, manager = P.own) {
+    /** The notices of a find of `id`, on every lane. */
+    finds: (id) => [...w.io.task, ...w.io.project].filter((r) => r.payloadRef?.foundId !== undefined && r.payloadRef.taskIds?.includes(id)),
+    /** The waking records of the task's own lane. */
+    reminders: (id) => w.laneOf(id).filter((r) => r.wake),
+    async view(id) {
       const page = (await (await w.state.routes.get('GET ' + ROUTE.board)(new Request('http://localhost' + ROUTE.board))).json()).tasks.find((x) => x.id === id)
       return page?.watch
     },
   })
   return w
+}
+/** `call` is refused with `code` (one of them) and leaves the stored board, every lane and every check as they were. */
+export async function nothing(w, call, code, label, field) {
+  const before = [w.frozen(), w.runs.length]
+  const out = await call()
+  assert.equal(out?.ok, false, label + ' refused: ' + json(out))
+  assert.ok([code].flat().includes(out.code), label + ' code: ' + json(out))
+  if (field !== undefined) assert.ok(String(out.field).endsWith(field), label + ' field: ' + json(out))
+  assert.deepEqual([w.frozen(), w.runs.length], before, label + ': wrote something')
+  return out
 }

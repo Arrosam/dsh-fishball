@@ -4,6 +4,7 @@ import { registerTabCases } from './settings/tabs.mjs'
 import { registerImmediateCases } from './settings/immediate.mjs'
 import { registerModelCases } from './settings/model.mjs'
 import { registerTaskModelCases } from './settings/task-model.mjs'
+import { registerCheckToolsCases } from './settings/check-tools.mjs'
 import { registerStagedCases } from './settings/staged.mjs'
 import { registerTargetCases } from './settings/targets.mjs'
 import { registerConnectRaceCases } from './settings/connect-races.mjs'
@@ -15,6 +16,7 @@ registerTabCases()
 registerImmediateCases()
 registerModelCases()
 registerTaskModelCases()
+registerCheckToolsCases()
 registerStagedCases()
 registerTargetCases()
 registerConnectRaceCases()

@@ -9,10 +9,10 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { sleep } from 'fishball-test-helpers/wait'
 import { HARNESS, HOOK, Q, V3, V4 } from './view/constants.mjs'
-import { archivedDisclosure, projectEntryNode } from './view/tbui-readers.mjs'
+import { PATTERN, activate, archivedDisclosure, dialogs, findControls, projectEntryNode } from './view/tbui-readers.mjs'
 import { actionIn, id, norm, onBoard, openCompleted, ownBy, rowOf } from './view/board-readers.mjs'
 import { boardTab, project, task } from './view/page.mjs'
-import { tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 
 const WU = Object.freeze({
   form: 'data-fishball-watch-form', cost: 'data-fishball-watch-cost', left: 'data-fishball-watch-left', check: 'data-fishball-watch-check', field: 'data-fishball-field', chip: V4.hook.chip,
@@ -24,7 +24,7 @@ const PROMPT = 'fbtest is the lamp in stock?'
 const MINUTE = 60_000
 const AT = Date.UTC(2026, 11, 24, 0, 0)
 /** A watch as the board's view gives it. */
-const watch = (more = {}) => ({ model: 'prompt', id: 'wa_fbtest', prompt: PROMPT, everyMinutes: 15, target: 'task', state: 'armed', turnsPerDay: 96, nextCheckAt: AT + 15 * MINUTE, lastCheck: null, ...more })
+const watch = (more = {}) => ({ model: 'prompt', id: 'wa_fbtest', prompt: PROMPT, everyMinutes: 15, state: 'armed', turnsPerDay: 96, nextCheckAt: AT + 15 * MINUTE, lastCheck: null, found: null, ...more })
 /** One that does not run has no next check. */
 const stopped = (more) => { const { nextCheckAt: _none, ...rest } = watch(more); return rest }
 const watching = (n, value, more = {}) => task(n, { status: 'watching', watch: value, ...more })
@@ -133,15 +133,19 @@ for (const [kind, make] of [['a watching task', (n, value, more) => watching(n, 
 
 /** [watch, chip, what the card says, what it must not]. */
 const HOLDS = Object.freeze({
-  'board-paused': [/task board is paused/i, /任务板已暂停/], stopped: [/task is stopped/i, /任务已停止/], 'start-failed': [/failed to start/i, /启动失败/],
-  'not-started': [/not started/i, /尚未启动/], archived: [/archived/i, /已归档/], deleted: [/no longer exists/i, /已不存在/],
+  'board-paused': [/task board is paused/i, /任务板已暂停/], stopped: [/task is stopped/i, /任务已停止/], archived: [/Project is archived/i, /项目已归档/],
 })
 const NEXT = Object.freeze([/next check in/i, /距下次检查还有/])
+const CHECKING = Object.freeze([/checking now/i, /正在检查/])
+const LAMP = 'fbtest the lamp is there: https://example.com/lamp'
+const FOUND = [/Found [^:]*\d.*: fbtest the lamp is there/i, /\d.* 找到： ?fbtest the lamp is there/]
 const CARDS = Object.freeze([
-  ['running', watch(), 'armed', [[/active/i, /活跃/], [/every 15 minutes/i, /每 15 分钟检查一次/], NEXT, [/no checks yet/i, /尚未检查/], [/this task.s session/i, /本任务的会话/]], []],
+  ['running', watch(), 'armed', [[/active/i, /活跃/], [/every 15 minutes/i, /每 15 分钟检查一次/], NEXT, [/no checks yet/i, /尚未检查/]], [CHECKING]],
+  ['a check runs', watch({ checking: true, lastCheck: { at: AT } }), 'armed', [CHECKING, [/last check/i, /上次检查/]], [NEXT]],
   ['every minute', watch({ everyMinutes: 1 }), 'armed', [[/every minute/i, /每分钟检查一次/]], []],
   ['paused', stopped({ state: 'paused' }), 'paused', [[/paused/i, /已暂停/]], [NEXT]],
-  ['found', stopped({ state: 'fired', firedAt: AT, lastCheck: { at: AT } }), 'fired', [[/found/i, /已找到/], [/last check/i, /上次检查/]], [NEXT]],
+  ['found', stopped({ state: 'fired', firedAt: AT, lastCheck: { at: AT }, found: { text: LAMP, at: AT } }), 'fired', [FOUND, [/last check/i, /上次检查/]], [NEXT, CHECKING]],
+  ['running again after a find', watch({ found: { text: LAMP, at: AT }, lastCheck: { at: AT } }), 'armed', [FOUND, NEXT], []],
   ['last check failed', watch({ lastCheck: { at: AT, failed: true, code: 'QUOTA' } }), 'armed', [[/last check failed/i, /上次检查失败/], [/QUOTA/, /QUOTA/], NEXT], []],
   ...Object.entries(HOLDS).map(([hold, words]) => ['held: ' + hold, stopped({ hold }), 'held', [[/waiting/i, /等待中/], words], [NEXT]]),
 ])
@@ -155,17 +159,11 @@ for (const [at, lang] of ['en', 'zh'].entries()) {
       assert.deepEqual(ownBy(row, WU.chip).map((node) => node.props[WU.chip]), [chip], label)
       for (const words of says) assert.match(text, words[at], label)
       for (const words of not) assert.doesNotMatch(text, words[at], label)
-      assert.equal(ownBy(row, WU.left).length, not.length === 0 ? 1 : 0, label + ': a countdown')
+      assert.doesNotMatch(text, /wakes|唤醒/i, label)
+      assert.equal(ownBy(row, WU.left).length, not.includes(NEXT) ? 0 : 1, label + ': a countdown')
     }
   })
 }
-caseTest('SWU-CARD-EP-02', 'whom it wakes', 'a watch for the Project says so, and in Default Project that it wakes the main chat', async (c) => {
-  const alpha = project('p_fbtest_alpha', 'Alpha lab')
-  const tab = await boardTab(c, { open: alpha.id })
-  await tab.deliver({ ...tbuiFrame([watching(1, watch({ target: 'project' }), { project: alpha })], [tbuiProject(alpha.id, alpha.name)]), now: AT })
-  assert.match(readable(rowOf(tab, 1)), /wakes the project session/i)
-  assert.match(readable(rowOf(await boardOf(c, [watching(1, watch({ target: 'project' }))]), 1)), /wakes the main chat/i)
-})
 const seconds = (text) => text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0)
 caseTest('SWU-COUNT-01', 'countdown', 'the time left is counted on the board\'s clock, not the browser\'s, goes down each second, shows hours from one hour on, and once it is over the card says it is checking now', async (c) => {
   const tab = await boardOf(c, [watching(1, watch({ nextCheckAt: AT + 90_000 })), watching(2, watch({ nextCheckAt: AT + 61 * MINUTE })), watching(3, watch({ nextCheckAt: AT - 1 }))])
@@ -222,7 +220,7 @@ for (const [at, lang] of ['en', 'zh'].entries()) {
 caseTest('SWU-READONLY-01', 'archived and closed', 'an archived Project shows its watches without New watch, Edit, Pause, Resume or Drop; a dropped watching task has none of them either', async (c) => {
   const old = tbuiProject('p_fbtest_old', 'Old lab', { archived: true })
   const tab = await boardTab(c, { open: null })
-  await tab.deliver({ ...tbuiFrame([watching(1, stopped({ hold: 'archived', target: 'project' }), { project: old }), task(2, { watch: stopped({ hold: 'archived' }), project: old })], [old]), now: AT })
+  await tab.deliver({ ...tbuiFrame([watching(1, stopped({ hold: 'archived' }), { project: old }), task(2, { watch: stopped({ hold: 'archived' }), project: old })], [old]), now: AT })
   await tab.press(archivedDisclosure(tab, 1), 'Archived')
   await tab.press(projectEntryNode(tab, old), old.name)
   for (const n of [1, 2]) assert.ok(readable(rowOf(tab, n)).includes(PROMPT), 'drawn')
@@ -232,5 +230,17 @@ caseTest('SWU-READONLY-01', 'archived and closed', 'an archived Project shows it
   assert.ok(rowOf(closed, 3), 'drawn')
   assert.deepEqual(CONTROLS.filter((name) => actionIn(rowOf(closed, 3), name).length > 0), [])
 })
+
+for (const [lang, archive, words] of [['en', PATTERN.archive, /watches stop checking until you restore/i], ['zh', [/归档项目/], /观察也会停止检查，直到你取消归档/]]) {
+  caseTest('SWU-ARCHIVE-01', 'archive dialog ' + lang, '(' + lang + ') before a Project is archived its dialog says that the watches in it and below stop checking until it is restored', async (c) => {
+    const alpha = tbuiProject('p_fbtest_alpha', 'Alpha lab')
+    const tab = await boardTab(c, { open: null, lang })
+    installPageView(tab)
+    await tab.deliver(tbuiFrame([watching(1, watch(), { project: alpha })], [tbuiProject(V3.defaultId, V3.defaultName, { isDefault: true }), alpha]))
+    await tab.openProject(alpha.id)
+    await activate(tab, findControls(tab, archive).find((node) => node.tag === 'button'), 'Archive project')
+    assert.match(readable(dialogs(tab)[0]), words)
+  })
+}
 
 after(stopBrowser)

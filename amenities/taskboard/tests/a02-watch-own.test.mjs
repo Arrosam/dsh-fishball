@@ -44,9 +44,9 @@
  * A02-U5 (BVA/EP at) now−1, now (ISO and epoch), zoneless ISO, garbage, '', null, true, missing refused; now+1 (ISO Z,
  *   epoch) and a +13:00 offset ISO accepted with dueAt that instant.
  * A02-U6 (BVA/EP title) '', blank, 201, 201 padded, a number, missing refused; 1, 200, 200 padded accepted.
- * A02-U7 (EP hook shape) hook missing → the three uses; null / string / array / number → hook; kind poll / taskDone / Timer / '' →
+ * A02-U7 (EP hook shape) hook missing → the two uses; null / string / array / number → hook; kind poll / taskDone / Timer / '' →
  *   hook.kind; timer with at / script / intervalMs / id / hookId, time with delayMs → hook.
- * A02-U8 (EP arguments) id, status, author, sessionId, hookId, note → invalid-input naming the key; watch beside hook → the three uses.
+ * A02-U8 (EP arguments) id, status, author, sessionId, hookId, note, action, armId, text → invalid-input naming the key; watch beside hook → the two uses.
  * A02-U9 (ST/DT card state) stale v−1 / v+1; v accepted; dropped → TASK_CLOSED taskId; work card → TASK_KIND_WATCHING
  *   taskId; fired → re-armed (new id, armed).
  * A02-U10 (DT binding) the card bound to another Session, an unbound card, a binding changed in the persisted board
@@ -70,8 +70,8 @@ const { taskEntries } = await importBound(path.join(import.meta.dirname, '..', '
 /** The A02 oracle (the lead's requirements of 2026-12-19). */
 const A02 = Object.freeze({
   tool: 'taskboard_watch_own', read: 'taskboard_read_own',
-  /** docs/design/simple-watch added the watch with a prompt: one call gives exactly one of hook, watch and action (with armId and text). */
-  parameters: Object.freeze(['action', 'armId', 'expectedVersion', 'hook', 'taskId', 'text', 'watch']),
+  /** docs/design/simple-watch added the watch with a prompt: one call gives exactly one of hook and watch. */
+  parameters: Object.freeze(['expectedVersion', 'hook', 'taskId', 'watch']),
   answerKeys: Object.freeze(['ok', 'task']),
   kind: Object.freeze({ timer: 'timer', time: 'time' }),
   armPrefix: 'wa_', hookPrefix: 'wh_', armed: 'armed', fired: 'fired',
@@ -80,7 +80,7 @@ const A02 = Object.freeze({
     invalidInput: 'invalid-input', notOwned: 'task-not-owned', required: 'task-id-required', closed: 'TASK_CLOSED',
     stale: 'stale', kindWatching: 'TASK_KIND_WATCHING', notFound: 'not-found', notManager: 'not-manager',
   }),
-  field: Object.freeze({ hook: 'hook', kind: 'hook.kind', delayMs: 'hook.delayMs', at: 'hook.at', title: 'hook.title', taskId: 'taskId', use: 'hook|watch|action' }),
+  field: Object.freeze({ hook: 'hook', kind: 'hook.kind', delayMs: 'hook.delayMs', at: 'hook.at', title: 'hook.title', taskId: 'taskId', use: 'hook|watch' }),
 })
 /** Test data only. */
 const DATA = Object.freeze({
@@ -360,7 +360,7 @@ test('A02-U6 BVA/EP title: 1–200 characters after trimming; empty, blank, 201,
   assert.equal(w.task(A.id).watch.title.trim(), titleOf(A02.titleMax))
 })
 
-test('A02-U7 EP hook shape: missing → the three uses, one of which a call gives; null, a string, an array or a number → hook; kind poll, taskDone, Timer, empty or missing → hook.kind; a member another kind owns or none owns → hook', async (t) => {
+test('A02-U7 EP hook shape: missing → the two uses, one of which a call gives; null, a string, an array or a number → hook; kind poll, taskDone, Timer, empty or missing → hook.kind; a member another kind owns or none owns → hook', async (t) => {
   const w = await v4World(t)
   const A = await ownCard(w, 'shape')
   const valid = timer(DATA.minuteMs)
@@ -388,7 +388,7 @@ test('A02-U7 EP hook shape: missing → the three uses, one of which a call give
   await armTimer(w, A, DATA.minuteMs)
 })
 
-test('A02-U8 EP arguments: id, status, author, sessionId, hookId and note are invalid-input naming the key, a watch beside the hook the three uses; nothing written', async (t) => {
+test('A02-U8 EP arguments: id, status, author, sessionId, hookId, note, action, armId and text are invalid-input naming the key, a watch beside the hook the two uses; nothing written', async (t) => {
   const w = await v4World(t)
   const A = await ownCard(w, 'args')
   const hook = timer(DATA.minuteMs)
@@ -401,6 +401,10 @@ test('A02-U8 EP arguments: id, status, author, sessionId, hookId and note are in
     ['watch', ownArgs(A, hook, { watch: { hookId: DATA.unknownHook } }), A02.code.invalidInput, A02.field.use],
     ['hookId', ownArgs(A, hook, { hookId: DATA.unknownHook }), A02.code.invalidInput, 'hookId'],
     ['note', ownArgs(A, hook, { note: DATA.note }), A02.code.invalidInput, 'note'],
+    // A check reports by itself (docs/design/simple-watch): the task session has no "found".
+    ['action', ownArgs(A, hook, { action: 'found' }), A02.code.invalidInput, 'action'],
+    ['armId', ownArgs(A, hook, { armId: 'wa_fbtest' }), A02.code.invalidInput, 'armId'],
+    ['text', ownArgs(A, hook, { text: DATA.note }), A02.code.invalidInput, 'text'],
   ])
   await armTimer(w, A, DATA.minuteMs)
 })

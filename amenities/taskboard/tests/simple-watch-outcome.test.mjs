@@ -1,428 +1,325 @@
 /**
- * Simple watches (docs/design/simple-watch): what a check comes to, written from the requirement alone. A failed check is dropped, shown on the
- * watch and no failure of its task; the watch goes on. A quiet check is no reminder and leaves no trace. A watch that found what it waits for
- * stops and releases what waits for it, once. Closing pauses it. Old cards stay as they are; a damaged watch is refused.
- * World: ./simple-watch/world.mjs. Techniques: decision table (lane x how the check's turn ended), state transition, EP.
+ * Watches (docs/design/simple-watch): what a check comes to, from the requirement alone. Nothing found or failed: only the card says so. A
+ * find stops the watch, releases what waits for it and is told once to the session that manages the task. A work task whose own session set
+ * the watch is not reminded while it runs. Old cards stay as they are. World: ./simple-watch/world.mjs.
+ * Techniques: decision table (outcome x who manages the task; who set the watch), state transition, BVA (repeats, reminders), EP.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { failureOf } from './ps1-worker/world.mjs'
+import { evaluateContexts, taskRecord } from './tb2a/world.mjs'
 import { memoryBoardStore } from './v4-support.mjs'
-import { taskRecord } from './tb2a/world.mjs'
-import { CODE, HOUR, MINUTE, O, OLD, P, PROMPT, ROUTE, S, START, STATE, T1, TOOL, accepted, board, clone, json, oldCards, refused, tid, watchBoard, watchWorld } from './simple-watch/world.mjs'
+import { CODE, HOUR, MINUTE, NOTHING, O, OLD, P, PROMPT, ROUTE, S, START, STATE, T1, TOOL, accepted, board, clone, failed, found, json, nothing, oldCards, refused, tid, watchWorld } from './simple-watch/world.mjs'
 
 const EVERY = 10
 const STEP = EVERY * MINUTE
-const ERROR = 'QUOTA'
-const newest = (w, id) => w.checks(id).at(-1)
-const isCheck = (record) => record.payloadRef?.checkId !== undefined
-/** Per lane: a watch past its first check, whose session's turns are `turn(outcome, more)`, and who may read of its failures. */
-const LANES = Object.freeze({
-  task: { make: (w) => w.running(P.own, { everyMinutes: EVERY }), turn: (w, id) => (outcome, more) => w.taskTurn(id, outcome, undefined, more), project: P.own },
-  'work task': {
-    make: async (w) => { accepted(await w.manage(P.own, TOOL.update, { id: T1.own, watch: { prompt: PROMPT, everyMinutes: EVERY } })); await w.pass(STEP); await w.leaveOut(newest(w, T1.own)); return T1.own },
-    turn: (w, id) => (outcome, more) => w.taskTurn(id, outcome, undefined, more), project: P.own,
-  },
-  project: { make: async (w) => (await w.addWatch(P.own, { everyMinutes: EVERY, target: 'project' })).id, turn: (w) => (outcome, more) => w.projectTurn(P.own, outcome, more), project: P.own },
-  main: { make: async (w) => (await w.addWatch(P.default, { everyMinutes: EVERY, target: 'project' })).id, turn: (w) => (outcome, more) => w.projectTurn(P.default, outcome, more), project: P.default },
+const LAMP = 'fbtest the lamp is in stock: https://example.com/lamp'
+const iso = (at) => new Date(at).toISOString()
+const shown = (w, record) => record.text ?? w.io.view().present(record, [record]).map((part) => part.text ?? '').join('\n')
+const set = async (w, id, manager) => { accepted(await w.change(id, { watch: { prompt: PROMPT, everyMinutes: EVERY } }, manager)); return id }
+const own = async (w, id) => { accepted(await w.own(id, TOOL.own, { taskId: id, watch: { prompt: PROMPT, everyMinutes: EVERY } })); return id }
+/** Per kind of task: its watch, and the Project whose session manages it. */
+const KINDS = Object.freeze({
+  'a watching task': { make: async (w) => (await w.addWatch(P.own, { everyMinutes: EVERY })).id, manager: P.own },
+  'a watching task of Default': { make: async (w) => (await w.addWatch(P.default, { everyMinutes: EVERY })).id, manager: P.default },
+  'a work task without a session': { make: (w) => set(w, T1.own2, P.own), manager: P.own },
+  'a work task with its session': { make: (w) => own(w, T1.own), manager: P.own },
 })
-/** A watch of that lane with a check just queued. */
-async function due(t, lane) {
-  const w = await watchWorld(t)
-  const id = await LANES[lane].make(w)
-  await w.pass(STEP)
-  assert.equal(newest(w, id).handed, null, 'precondition: a check waits')
-  return { w, id, record: newest(w, id), turn: LANES[lane].turn(w, id), project: LANES[lane].project }
-}
-async function noFailure(w, id, project, told, label) {
-  assert.equal(await failureOf(w, id, project), undefined, label + ': no failure of the task')
-  assert.deepEqual(w.told(id).filter((record) => !told.includes(record)).filter((record) => /^(failed|unhandled|start)/.test(record.key) || record.payloadRef?.failure !== undefined), [], label + ': no notice to a manager')
-}
-const goesOn = async (w, id) => { const { key } = newest(w, id); await w.pass(w.watch(id).dueAt - Date.now()); assert.notEqual(newest(w, id).key, key, 'the next check comes'); assert.equal(w.watch(id).state, STATE.armed) }
+/** Everything a session could be woken with, and what the board counts of its wakes. */
+const trace = (w, id) => json([w.io.task.length, w.io.project.length, w.state.mainWakes.length, w.doc().activity[id], w.doc().wakes[id]?.streak, w.doc().wakes[id]?.stall, w.task(id).version])
 
-for (const lane of Object.keys(LANES)) {
-  test('SW-OUT-01 ' + lane + ' lane: a check whose turn completes leaves its time on the watch and nothing else; the watch goes on', async (t) => {
-    const { w, id, record, turn, project } = await due(t, lane)
-    const told = w.told(id)
-    await w.pass(2 * MINUTE)
-    const at = Date.now()
-    const got = await turn(O.completed)
-    assert.ok(got.some(({ key }) => key === record.key), 'read')
-    assert.deepEqual([w.watch(id).lastCheck, (await w.view(id)).lastCheck], [{ at }, { at }])
-    await noFailure(w, id, project, told, lane)
-    await goesOn(w, id)
-  })
-  for (const read of [true, false]) {
-    test('SW-OUT-02 ' + lane + ' lane: a check whose turn ends with an error, its prompt ' + (read ? 'read' : 'not read (core drops it first)') + ': the watch shows the failure and goes on; no failure of the task, no notice, not tried again', async (t) => {
-      const { w, id, record, turn, project } = await due(t, lane)
-      const told = w.told(id)
-      const checks = w.checks(id).length
-      const at = Date.now()
-      await w.fails(record, turn, { read, errorCode: ERROR })
-      const { lastCheck, state, hold, nextCheckAt } = await w.view(id)
-      assert.deepEqual([lastCheck.at, lastCheck.failed, state, hold, nextCheckAt], [at, true, STATE.armed, undefined, at + STEP])
-      if (read) assert.equal(lastCheck.code, ERROR)
-      assert.deepEqual(Object.keys(lastCheck).filter((key) => !['at', 'failed', 'code'].includes(key)), [], 'nothing internal in the view')
-      await noFailure(w, id, project, told, lane)
+for (const [kind, { make, manager }] of Object.entries(KINDS)) {
+  test('SW-OUT-01 ' + kind + ': checks that find nothing or fail show on the card and nowhere else; none is repeated before its time', async (t) => {
+    const w = await watchWorld(t)
+    const id = await make(w)
+    const before = trace(w, id)
+    const reject = Object.assign(new Error('fbtest'), { code: 'fbtest-rejected' })
+    for (const [end, lastCheck] of [
+      [(run) => run.end(NOTHING), {}], [(run) => run.end(failed('QUOTA')), { failed: true, code: 'QUOTA' }], [(run) => run.reject(reject), { failed: true, code: 'fbtest-rejected' }],
+      [(run) => run.reject(new Error('fbtest')), { failed: true }], [(run) => run.end(NOTHING), {}],
+    ]) {
+      const at = w.watch(id).dueAt
+      await w.pass(at - Date.now())
+      const runs = w.runs.length
+      assert.equal((await w.view(id)).checking, true)
+      await end(w.runs.at(-1))
+      const view = await w.view(id)
+      assert.deepEqual([view.lastCheck, view.checking, view.state, view.nextCheckAt], [{ at, ...lastCheck }, undefined, STATE.armed, at + STEP])
       await w.pass(STEP - 1)
-      assert.equal(w.checks(id).length, checks, 'not tried again')
-      await w.pass(1)
-      assert.equal(w.checks(id).length, checks + 1)
-      await turn(O.completed)
-      assert.deepEqual((await w.view(id)).lastCheck, { at: at + STEP }, 'the next good check replaces it')
-    })
-  }
-  test('SW-OUT-03 ' + lane + ' lane: core could not run the session for the check: it shows as failed, without a failure of the task', async (t) => {
-    const { w, id, record, project } = await due(t, lane)
-    const told = w.told(id)
-    await w.leaveOut(record, true)
-    assert.deepEqual([w.watch(id).lastCheck.at, w.watch(id).lastCheck.failed], [Date.now(), true])
-    await noFailure(w, id, project, told, lane)
-    await goesOn(w, id)
-  })
-  test('SW-OUT-04 ' + lane + ' lane: the owner stops the check\'s turn: no failed check, no failure of the task', async (t) => {
-    const { w, id, record, turn, project } = await due(t, lane)
-    const told = w.told(id)
-    record.handed = 'admitted'
-    await w.io.view().settle(record, 'admitted')
-    await turn(O.stopped)
-    const { lastCheck, state } = await w.view(id)
-    assert.deepEqual([lastCheck?.failed, state], [undefined, STATE.armed])
-    await noFailure(w, id, project, told, lane)
-  })
-}
-
-for (const read of [true, false]) {
-  test('SW-OUT-05 a later turn of that session that is no check fails: that is a failure of the task as ever, also right after a failed check (its prompt ' + (read ? '' : 'not ') + 'read)', async (t) => {
-    const { w, id, record, turn } = await due(t, 'task')
-    await w.fails(record, turn, { read })
-    assert.equal(await failureOf(w, id), undefined, 'precondition')
-    await w.pass(MINUTE)
-    await w.taskTurn(id, O.interrupted, undefined, { error: true, errorCode: ERROR })
-    assert.notEqual(await failureOf(w, id), undefined)
-    assert.equal(w.told(id).filter((notice) => notice.payloadRef.failure !== undefined).length, 1)
-  })
-}
-test('SW-OUT-06 a turn that is no check fails: after a good check, and when a check was left out while it ran', async (t) => {
-  const { w, id, turn } = await due(t, 'task')
-  await turn(O.completed)
-  await w.pass(MINUTE)
-  await turn(O.interrupted, { error: true, errorCode: ERROR })
-  assert.notEqual(await failureOf(w, id), undefined, 'after a good check')
-  await turn(O.completed)
-  assert.equal(await failureOf(w, id), undefined, 'a completed turn ends it')
-  const startedAtMs = Date.now()
-  await w.pass(w.watch(id).dueAt - Date.now())
-  await w.leaveOut(newest(w, id))
-  await turn(O.interrupted, { error: true, errorCode: 'OTHER', startedAtMs })
-  assert.notEqual(await failureOf(w, id), undefined, 'the check was left out of the turn that failed')
-})
-test('SW-OUT-07 the very first turn fails before the session read its brief: a failed start, told to the manager once; no check until it is started', async (t) => {
-  const w = await watchWorld(t)
-  const { id } = await w.addWatch(P.own, { everyMinutes: EVERY })
-  await w.pass(STEP)
-  await w.taskTurn(id, O.interrupted, undefined, { error: true, errorCode: ERROR })
-  assert.notEqual(await failureOf(w, id), undefined)
-  for (let i = 0; i < 3; i += 1) await w.pass(STEP)
-  assert.equal(new Set(w.told(id).map(({ key }) => key)).size, 1, json(w.told(id).map(({ key }) => key)))
-  assert.equal(w.starts(id).length, 1, 'nothing starts it again by itself')
-})
-test('SW-OUT-08 the very first turn fails after the session read its brief: a failed check, no failure of the task', async (t) => {
-  const w = await watchWorld(t)
-  const { id } = await w.addWatch(P.own, { everyMinutes: EVERY })
-  await w.pass(STEP)
-  await w.firstTurn(id, O.interrupted, undefined, { error: true, errorCode: ERROR })
-  assert.deepEqual((await w.view(id)).lastCheck, { at: Date.now(), failed: true, code: ERROR })
-  await noFailure(w, id, P.own, [], 'first')
-  await w.pass(STEP)
-  assert.equal(w.checks(id).length, 1)
-})
-test('SW-OUT-09 a turn of the Project\'s session or of main touches the watches that wake it only', async (t) => {
-  const w = await watchWorld(t)
-  const own = (await w.addWatch(P.own, { everyMinutes: EVERY, target: 'project' })).id
-  const sib = (await w.addWatch(P.sib, { everyMinutes: EVERY, target: 'project' })).id
-  const main = (await w.addWatch(P.default, { everyMinutes: EVERY, target: 'project' })).id
-  await w.pass(STEP)
-  const seen = () => [own, sib, main].map((id) => w.watch(id).lastCheck?.at)
-  await w.projectTurn(P.own)
-  assert.deepEqual(seen(), [Date.now(), undefined, undefined])
-  await w.projectTurn(P.default)
-  assert.deepEqual(seen(), [Date.now(), undefined, Date.now()])
-})
-
-/** The session reads `record` and its turn lasts over the next round, which core leaves out because it is busy. */
-async function longTurn(w, id, record) {
-  const startedAtMs = Date.now()
-  record.handed = 'admitted'
-  await w.io.view().settle(record, 'admitted')
-  await w.pass(STEP)
-  assert.notEqual(newest(w, id), record, 'precondition: a further round came')
-  await w.leaveOut(newest(w, id))
-  await w.pass(MINUTE)
-  return startedAtMs
-}
-for (const lane of ['task', 'work task', 'project', 'main']) {
-  test('SW-OUT-23 ' + lane + ' lane: a check\'s turn longer than the interval completes: the check is on the watch', async (t) => {
-    const { w, id, record, turn } = await due(t, lane)
-    const startedAtMs = await longTurn(w, id, record)
-    await turn(O.completed, { startedAtMs })
-    assert.deepEqual((await w.view(id)).lastCheck, { at: Date.now() })
-  })
-  test('SW-OUT-24 ' + lane + ' lane: a check\'s turn longer than the interval ends with an error: a failed check on the watch, no failure of the task', async (t) => {
-    const { w, id, record, turn, project } = await due(t, lane)
-    const told = w.told(id)
-    const startedAtMs = await longTurn(w, id, record)
-    await turn(O.interrupted, { error: true, errorCode: ERROR, startedAtMs })
-    await noFailure(w, id, project, told, lane)
-    assert.deepEqual((await w.view(id)).lastCheck, { at: Date.now(), failed: true, code: ERROR })
-  })
-}
-for (const [what, change] of Object.entries({
-  paused: (w, id) => w.manage(P.own, TOOL.watch, { id, action: 'pause' }), 'given another prompt': (w, id) => w.manage(P.own, TOOL.update, { id, watch: { prompt: 'x' } }),
-  'reported as found': (w, id) => w.own(id, TOOL.own, { taskId: id, action: 'found', armId: w.watch(id).id, text: 'x' }),
-  'paused and resumed': async (w, id) => { accepted(await w.manage(P.own, TOOL.watch, { id, action: 'pause' })); return w.manage(P.own, TOOL.watch, { id, action: 'resume' }) },
-})) {
-  test('SW-OUT-26 the watch is ' + what + ' while its check\'s turn runs, and that turn ends with an error: still no failure of the task, no notice to its manager; the next turn that fails is one', async (t) => {
-    const { w, id, record, turn, project } = await due(t, 'task')
-    const startedAtMs = Date.now()
-    record.handed = 'admitted'
-    await w.io.view().settle(record, 'admitted')
-    await w.pass(MINUTE)
-    accepted(await change(w, id))
-    const told = w.told(id)
-    await turn(O.interrupted, { error: true, errorCode: ERROR, startedAtMs })
-    await noFailure(w, id, project, told, what)
-    await w.pass(MINUTE)
-    await turn(O.interrupted, { error: true, errorCode: ERROR })
-    assert.notEqual(await failureOf(w, id), undefined, 'a later turn, no check')
-  })
-}
-for (const outcome of [O.stopped, O.teardown, O.completed]) {
-  test('SW-OUT-27 a check\'s turn ends ' + outcome + ' after it was read: a later turn that is no check and fails is a failure of the task', async (t) => {
-    const { w, id, record, turn } = await due(t, 'task')
-    const { version } = w.task(id)
-    record.handed = 'admitted'
-    await w.io.view().settle(record, 'admitted')
-    await turn(outcome)
-    assert.equal(await failureOf(w, id), undefined, 'precondition')
-    assert.equal(w.task(id).version, version)
-    await w.ownerSays(id)
-    await w.pass(MINUTE)
-    await turn(O.interrupted, { error: true, errorCode: ERROR })
-    assert.notEqual(await failureOf(w, id), undefined)
-    assert.deepEqual(Object.keys(await w.view(id)).filter((key) => ['running', 'taken'].includes(key)), [], 'nothing internal in the view')
-  })
-}
-test('SW-OUT-25 one turn of the Project\'s session takes the checks of two watches: both show it', async (t) => {
-  const w = await watchWorld(t)
-  const ids = [await w.addWatch(P.own, { everyMinutes: EVERY, target: 'project' }), await w.addWatch(P.own, { everyMinutes: EVERY, target: 'project' })].map(({ id }) => id)
-  await w.pass(STEP)
-  assert.equal((await w.projectTurn(P.own)).filter(isCheck).length, 2)
-  assert.deepEqual(ids.map((id) => w.watch(id).lastCheck), [{ at: Date.now() }, { at: Date.now() }])
-})
-
-// ------------------------------------------------------------------------------------------------------- quiet checks
-
-for (const lane of ['task', 'project', 'main']) {
-  test('SW-OUT-10 ' + lane + ' lane: six quiet checks in a row leave the watch armed, wake nobody else and leave no activity on the card', async (t) => {
-    const { w, id, turn, project } = await due(t, lane)
-    const told = w.told(id)
-    const other = () => json([w.doc().activity[id], w.doc().wakes[id]?.streak, w.doc().wakes[id]?.stall, w.task(id).version])
-    const before = other()
-    const lanes = () => [...w.io.task, ...w.io.project].filter((record) => record.wake && !isCheck(record) && json(record).includes(id)).length
-    const others = lanes()
-    for (let i = 0; i < 6; i += 1) { await turn(O.completed); await w.pass(STEP) }
-    assert.equal(w.watch(id).state, STATE.armed)
-    assert.deepEqual([other(), lanes()], [before, others])
-    await noFailure(w, id, project, told, lane)
-    assert.equal(newest(w, id).handed, null, 'and the next check is there')
-  })
-}
-test('SW-OUT-11 the reminders of ordinary work still stop at three, with or without a watch on the task; checks go on after them', async (t) => {
-  const w = await watchWorld(t, { doc: board({ led: [T1.own, T1.sib] }) })
-  accepted(await w.manage(P.own, TOOL.update, { id: T1.own, watch: { prompt: PROMPT, everyMinutes: 1 } }))
-  const reminders = { [T1.own]: 0, [T1.sib]: 0 }
-  let checks = 0
-  for (let i = 0; i < 10; i += 1) {
-    for (const id of [T1.own, T1.sib]) for (const record of await w.taskTurn(id)) {
-      if (isCheck(record)) checks += 1
-      else if (record.wake) reminders[id] += 1
+      assert.equal(w.runs.length, runs)
     }
-    await w.pass(MINUTE)
-  }
-  assert.equal(reminders[T1.sib], 3, 'harness: a task without a watch')
-  assert.equal(reminders[T1.own], 3)
-  assert.equal(checks, 9)
-  assert.equal(w.watch(T1.own).state, STATE.armed)
-  for (const [id, manager] of [[T1.own, P.own], [T1.sib, P.sib]]) assert.equal(w.managerLane(manager, id).filter((record) => record.payloadRef?.failure === 'unhandled').length, 1, 'its manager is told once')
+    assert.equal(trace(w, id), before)
+    assert.equal(await failureOf(w, id, manager), undefined)
+  })
+  test('SW-OUT-02 ' + kind + ': a find stops the watch and is told once, to the session that manages the task alone; its reading leaves no trace on the task', async (t) => {
+    const w = await watchWorld(t)
+    const id = await make(w)
+    const { version } = w.task(id)
+    const { id: arm } = w.watch(id)
+    await w.round(id, found(LAMP, { note: 'fbtest noted' }))
+    const at = Date.now()
+    assert.deepEqual([w.task(id).version, w.watch(id).dueAt, w.watch(id).running, w.watch(id).note], [version + 1, undefined, undefined, 'fbtest noted'])
+    const view = await w.view(id)
+    assert.deepEqual([view.state, view.firedAt, view.found, view.lastCheck, view.nextCheckAt], [STATE.fired, at, { text: LAMP, at }, { at }, undefined])
+    assert.deepEqual(Object.keys(view).filter((key) => ['running', 'own', 'note', 'taken', 'target'].includes(key)), [])
+    await w.look()
+    const [record, ...more] = w.finds(id)
+    assert.deepEqual([record.key, record.wake, record.delivery.projectId, more], ['watch-found:' + arm, true, manager, []])
+    for (const words of [LAMP, id, w.task(id).title]) assert.ok(shown(w, record).includes(words), shown(w, record))
+    const before = json([w.doc().activity[id], w.doc().wakes[id]])
+    const got = await w.projectTurn(manager)
+    assert.equal(got.filter(({ key }) => key === record.key).length, 1)
+    if (kind.startsWith('a watching')) assert.equal(json([w.doc().activity[id], w.doc().wakes[id]]), before, 'no reminder, no activity')
+    for (let i = 0; i < 3; i += 1) { await w.projectTurn(manager); await w.pass(STEP) }
+    assert.deepEqual([w.finds(id).length, w.runs.length], [1, 1], 'told once, no further check')
+  })
+}
+
+test('SW-OUT-03 what a check starts with: the prompt, the time, how the last one went, what was reported and the newest note; both last through edits, a pause and a find', async (t) => {
+  const w = await watchWorld(t)
+  const { id } = await w.addWatch(P.own, { everyMinutes: 1 }, { title: 'fbtest title' })
+  const next = async (outcome) => (await w.round(id, outcome)).text
+  const has = (text, words, not = []) => { for (const one of words) assert.ok(text.includes(one), one + ': ' + text); for (const one of not) assert.ok(!text.includes(one), 'not ' + one + ': ' + text) }
+  has(await next({ ...NOTHING, note: 'fbtest price 42' }), ['fbtest title', PROMPT, 'every 1 minute', iso(START + MINUTE), 'first check'], ['Last check', 'Already reported', 'fbtest price'])
+  has(await next(NOTHING), [iso(START + 2 * MINUTE), 'Last check: ' + iso(START + MINUTE), 'fbtest price 42'], ['first check', 'failed'])
+  has(await next(failed('X')), ['fbtest price 42'], ['failed'])
+  has(await next({ ...NOTHING, note: 'fbtest price 41' }), ['Last check: ' + iso(START + 3 * MINUTE) + ', which failed', 'fbtest price 42'])
+  accepted(await w.change(id, { watch: { prompt: 'fbtest other words' } }))
+  accepted(await w.steer('pause', id))
+  accepted(await w.steer('resume', id))
+  has(await next(found(LAMP)), ['fbtest other words', 'fbtest price 41'], [PROMPT, 'fbtest price 42', 'Already reported'])
+  const at = Date.now()
+  accepted(await w.steer('resume', id))
+  has(await next(NOTHING), ['Already reported on ' + iso(at), LAMP, 'fbtest price 41'])
+  assert.deepEqual((await w.view(id)).found, { text: LAMP, at })
+  has(await next(found('fbtest a second lamp')), [LAMP])
+  accepted(await w.steer('resume', id))
+  has(await next(NOTHING), ['fbtest a second lamp'], [LAMP])
 })
 
-// ------------------------------------------------------------------------------------------------------- found
+// ------------------------------------------------------------------------------------------------------- the notice of a find
+
+/** Core withdraws the notice unread: the owner stopped the turn that took it. Answers whether another one came. */
+async function unread(w, id) {
+  const record = w.finds(id).at(-1)
+  const count = w.finds(id).length
+  record.handed = 'dismissed'
+  await w.io.view().settle(record, 'dismissed')
+  await w.settle(12)
+  await w.look()
+  return w.finds(id).length > count
+}
+test('SW-OUT-04 a find withdrawn unread by the owner\'s Stop is told again, a bounded number of times; once read it is over', async (t) => {
+  const w = await watchWorld(t)
+  const ids = [await KINDS['a watching task'].make(w), await KINDS['a watching task'].make(w)]
+  await w.pass(STEP)
+  for (const run of w.open()) await run.end(found(LAMP))
+  const [often, once] = ids
+  let told = 1
+  while (told < 20 && await unread(w, often)) told += 1
+  assert.ok(told >= 2 && told <= 6, 'told ' + told + ' times')
+  assert.equal(await unread(w, once), true)
+  assert.ok(shown(w, w.finds(once).at(-1)).includes(LAMP))
+  await w.projectTurn(P.own)
+  await w.pass(HOUR)
+  assert.equal(w.finds(once).length, 2)
+})
+const deliverable = (w, id) => w.finds(id).filter((record) => record.handed === null && w.io.view().isCurrent(record) && !w.io.view().isObsolete(record))
+for (const [what, change] of Object.entries({ 'its task is dropped': (w, id) => w.change(id, { status: S.dropped }), 'the watch is resumed': (w, id) => w.steer('resume', id), 'the watch is changed': (w, id) => w.change(id, { watch: { prompt: 'x' } }) })) {
+  test('SW-OUT-05 a find not read yet stands when ' + what + ', and is told again if that turn is stopped too', async (t) => {
+    const w = await watchWorld(t)
+    const id = await KINDS['a watching task'].make(w)
+    await w.round(id, found(LAMP))
+    accepted(await change(w, id))
+    await w.look()
+    assert.equal(deliverable(w, id).length, 1)
+    assert.equal(await unread(w, id), true)
+    assert.ok((await w.projectTurn(P.own)).some((record) => record.text.includes(LAMP)))
+  })
+}
+test('SW-OUT-06 a find not handed to core yet follows its task to another Project', async (t) => {
+  const w = await watchWorld(t)
+  const id = await KINDS['a watching task'].make(w)
+  const queue = w.core.instance.boardQueue
+  const { enqueueForProject } = queue
+  queue.enqueueForProject = async () => { throw Object.assign(new Error('fbtest'), { code: 'wake-unavailable' }) }
+  await w.round(id, found(LAMP))
+  accepted(await w.change(id, { project_id: P.sib }))
+  queue.enqueueForProject = enqueueForProject
+  await w.leave()
+  await w.comeBack()
+  assert.deepEqual(deliverable(w, id).map((record) => record.delivery.projectId), [P.sib])
+})
+
+test('SW-OUT-17 a find core has taken already is told by the session that managed the task when it was found, although the task moved since: once, and not by the new one', async (t) => {
+  const w = await watchWorld(t)
+  const id = await KINDS['a watching task'].make(w)
+  await w.round(id, found(LAMP))
+  accepted(await w.change(id, { project_id: P.sib }))
+  await w.look()
+  assert.deepEqual(deliverable(w, id).map((record) => record.delivery.projectId), [P.own])
+  const told = []
+  for (const project of [P.sib, P.own, P.sib, P.own]) told.push((await w.projectTurn(project)).filter((record) => record.text.includes(LAMP)).length)
+  assert.deepEqual(told, [0, 1, 0, 0])
+})
 
 const waitFor = (taskId) => ({ title: 'fbtest waiting', goal: 'g', criteria: 'c', background: 'b', status: S.blocked, block: { reason: 'fbtest wait', hook: { kind: 'dependency', taskId } } })
 const dependent = async (w, taskId) => accepted(await w.manage(P.own, TOOL.add, { tasks: [waitFor(taskId)] })).created[0].id
 const lifted = (w, id) => w.task(id).block?.unlockedAt !== undefined
-const FINDERS = Object.freeze({
-  'the task\'s session': { target: 'task', make: (w) => w.running(P.own, { everyMinutes: EVERY }), found: (w, id, text) => w.own(id, TOOL.own, { taskId: id, action: 'found', armId: w.watch(id).id, text }) },
-  'the Project\'s session': { target: 'project', make: async (w) => (await w.addWatch(P.own, { everyMinutes: EVERY, target: 'project' })).id, found: (w, id, text) => w.manage(P.own, TOOL.watch, { id, action: 'found', armId: w.watch(id).id, text }) },
-})
-for (const [who, { make, found }] of Object.entries(FINDERS)) {
-  test('SW-OUT-12 found by ' + who + ': the text is the latest report, the watch stops, and the task that waits for it is released exactly once', async (t) => {
-    const w = await watchWorld(t)
-    const id = await make(w)
-    const waiting = await dependent(w, id)
-    await w.pass(STEP)
-    const wakesOf = () => [...w.io.task, ...w.io.project].filter((record) => record.wake && record.payloadRef.taskIds?.includes(waiting)).length
-    assert.deepEqual([lifted(w, waiting), wakesOf()], [false, 0], 'a check alone releases nothing')
-    accepted(await found(w, id, 'fbtest the lamp is there'))
-    const at = Date.now()
-    assert.deepEqual([w.task(id).status, w.watch(id).state, w.watch(id).firedAt, w.watch(id).dueAt, w.task(id).latestReport], [S.watching, STATE.fired, at, undefined, { text: 'fbtest the lamp is there', at }])
-    const view = await w.view(id)
-    assert.deepEqual([view.state, view.firedAt, view.nextCheckAt], [STATE.fired, at, undefined])
-    await w.look()
-    assert.deepEqual([lifted(w, waiting), wakesOf()], [true, 1], json(w.task(waiting)))
-    await w.pass(3 * STEP)
-    assert.equal(w.checks(id).filter((record) => record.timeMs > at).length, 0, 'no further check')
-    accepted(await w.manage(P.own, TOOL.watch, { id, action: 'resume' }))
-    accepted(await found(w, id, 'again'))
-    await w.look()
-    assert.equal(wakesOf(), 1, 'released once')
-  })
-}
-test('SW-OUT-13 a found watch wakes nobody about itself: no request to react or to arm it again', async (t) => {
+test('SW-OUT-07 a find releases the task that waits for a watching task, once; nothing else does, and one on a work task does not', async (t) => {
   const w = await watchWorld(t)
-  const id = await w.running(P.own, { everyMinutes: EVERY })
+  const id = await KINDS['a watching task'].make(w)
+  await set(w, T1.own2, P.own)
+  const [waiting, onWork] = [await dependent(w, id), await dependent(w, T1.own2)]
+  const wakes = () => [...w.io.task, ...w.io.project].filter((record) => record.wake && record.payloadRef.taskIds?.includes(waiting)).length
   await w.pass(STEP)
-  await w.taskTurn(id, O.completed, async () => { accepted(await w.own(id, TOOL.own, { taskId: id, action: 'found', armId: w.watch(id).id, text: 'x' })) })
-  const count = () => [w.laneOf(id).length, w.told(id).length]
-  const before = count()
-  for (let i = 0; i < 3; i += 1) { await w.taskTurn(id); await w.projectTurn(P.own); await w.pass(HOUR) }
-  assert.deepEqual(count(), before)
-})
-test('SW-OUT-14 a found watch of a work task releases nothing: what waits for that task waits until it is done', async (t) => {
-  const w = await watchWorld(t)
-  accepted(await w.manage(P.own, TOOL.update, { id: T1.own, watch: { prompt: PROMPT, everyMinutes: EVERY } }))
-  const waiting = await dependent(w, T1.own)
-  accepted(await w.own(T1.own, TOOL.own, { taskId: T1.own, action: 'found', armId: w.watch(T1.own).id, text: 'x' }))
+  for (const run of w.open()) await run.end(NOTHING)
+  await w.pass(STEP)
+  await w.runsOf(id).at(-1).end(failed('X'))
+  assert.deepEqual([lifted(w, waiting), wakes()], [false, 0])
+  await w.runsOf(T1.own2).at(-1).end(found('x'))
+  await w.round(id, found(LAMP))
   await w.look()
-  assert.equal(lifted(w, waiting), false)
-  accepted(await w.manage(P.own, TOOL.update, { id: T1.own, status: S.done }))
+  assert.deepEqual([lifted(w, waiting), lifted(w, onWork), wakes()], [true, false, 1])
+  accepted(await w.steer('resume', id))
+  await w.round(id, found('again'))
   await w.look()
-  assert.equal(lifted(w, waiting), true)
+  assert.equal(wakes(), 1)
 })
 
-// ------------------------------------------------------------------------------------------------------- close and reopen
+// ------------------------------------------------------------------------------------------------------- a work task that waits for its watch
+
+/** `turns` completed turns of the task's session, `STEP` apart, the checks finding nothing; answers how many reminders came. */
+async function reminders(w, id, turns) {
+  let count = 0
+  for (let i = 0; i < turns; i += 1) {
+    count += (await w.taskTurn(id)).filter((record) => record.wake).length
+    await w.pass(STEP)
+    for (const run of w.open()) await run.end(NOTHING)
+  }
+  return count
+}
+const unhandled = (w, id, manager) => w.managerLane(manager, id).filter((record) => record.payloadRef?.failure === 'unhandled').length
+const wakeState = async (w, id, manager) => accepted(await w.manage(manager, TOOL.read, { taskIds: [id] })).tasks[0].wake.state
+test('SW-OUT-08 a task whose own session set the watch is not reminded and never reported; one whose manager set it, or that has none, is reminded three times and then reported', async (t) => {
+  const w = await watchWorld(t)
+  await own(w, T1.own)
+  await set(w, T1.sib, P.sib)
+  const seen = []
+  for (const [id, manager] of [[T1.own, P.own], [T1.sib, P.sib], [T1.def, P.default]]) seen.push([await reminders(w, id, 7), unhandled(w, id, manager)])
+  assert.deepEqual(seen, [[0, 0], [3, 1], [3, 1]])
+  assert.deepEqual([await wakeState(w, T1.own, P.own), w.doc().wakes[T1.own]?.stall], ['waiting', undefined])
+})
+test('SW-OUT-09 a manager\'s change of the watch the session set keeps it the session\'s; the owner\'s words not read yet still reach that session', async (t) => {
+  const w = await watchWorld(t)
+  accepted(await w.change(T1.own, { status: S.done }))
+  accepted(await w.ownerPost(ROUTE.reopen, { taskId: T1.own, expectedVersion: w.task(T1.own).version, instruction: 'fbtest go on like this' }))
+  await own(w, T1.own)
+  accepted(await w.change(T1.own, { watch: { everyMinutes: 99 } }))
+  const got = await w.taskTurn(T1.own)
+  assert.equal(got.filter((record) => record.wake && record.text.includes('fbtest go on like this')).length, 1, json(w.laneOf(T1.own).map(({ key }) => key)))
+  assert.equal(await reminders(w, T1.own, 4), 0)
+})
+for (const [how, stop, quote] of [
+  ['found something', (w, id) => w.round(id, found(LAMP)), LAMP], ['was paused', async (w, id) => accepted(await w.steer('pause', id))], ['was ended', async (w, id) => accepted(await w.own(id, TOOL.own, { taskId: id, watch: null }))],
+]) {
+  test('SW-OUT-10 its watch ' + how + ': the session is reminded again, as if anew' + (quote ? ', with what was found' : ''), async (t) => {
+    const w = await watchWorld(t)
+    await own(w, T1.own)
+    await reminders(w, T1.own, 4)
+    await stop(w, T1.own)
+    await w.look()
+    const fresh = w.reminders(T1.own).filter((record) => record.handed === null && w.io.view().isCurrent(record))
+    assert.equal(fresh.length, 1)
+    const text = shown(w, fresh[0])
+    assert.equal(text.includes('Its watch found: '), quote !== undefined, text)
+    if (quote) assert.ok(text.includes(quote), text)
+    assert.equal(await reminders(w, T1.own, 6), 3)
+    assert.equal(unhandled(w, T1.own, P.own), 1)
+  })
+}
+
+test('SW-OUT-11 what managers and the task\'s session are shown of the board does not change with a check, and tells no time of one', async (t) => {
+  const w = await watchWorld(t)
+  const { id } = await w.addWatch(P.own, { everyMinutes: EVERY })
+  await set(w, T1.def, P.default)
+  await w.addWatch(P.default, { everyMinutes: EVERY })
+  const texts = async () => { const all = []; for (const project of [P.default, P.own]) all.push(...evaluateContexts(await w.infoOf(project)).map(({ text }) => text)); return all.join('\n') }
+  const before = await texts()
+  assert.ok(before.includes(id), 'harness: the watch is in there')
+  assert.doesNotMatch(before, /nextCheckAt|lastCheck/)
+  await w.pass(STEP)
+  assert.equal(await texts(), before, 'while they run')
+  for (const [n, run] of w.open().entries()) await run.end(n === 0 ? failed('X') : { ...NOTHING, note: 'x' })
+  assert.equal(await texts(), before, 'after them')
+})
+
+// ------------------------------------------------------------------------------------------------------- close and reopen, stored boards
 
 const reopen = (w, id, instruction) => w.ownerPost(ROUTE.reopen, { taskId: id, expectedVersion: w.task(id).version, instruction })
-for (const [kind, started] of [['with its session', true], ['whose first check never came', false]]) {
-  test('SW-OUT-15 a dropped watching task ' + kind + ': its watch is paused, nothing checks; reopened it stays paused, the instruction reaches ' + (started ? 'its session' : 'its manager') + ' and resuming starts it', async (t) => {
-    const w = await watchWorld(t)
-    const id = started ? await w.running(P.own, { everyMinutes: EVERY }) : (await w.addWatch(P.own, { everyMinutes: EVERY })).id
-    accepted(await w.manage(P.own, TOOL.update, { id, status: S.dropped }))
-    assert.deepEqual([w.watch(id).state, w.watch(id).dueAt, w.watch(id).prompt], [STATE.paused, undefined, PROMPT])
-    const count = () => [w.checks(id).length, w.starts(id).length]
-    const before = count()
-    await w.pass(3 * STEP)
-    assert.equal((await w.manage(P.own, TOOL.watch, { id, action: 'resume' })).ok, false, 'a closed task\'s watch does not run')
-    accepted(await reopen(w, id, 'fbtest look at the other shop too'))
-    assert.deepEqual([w.task(id).status, w.watch(id).state], [S.watching, STATE.paused])
-    const lane = started ? w.laneOf(id) : w.managerLane(P.own, id)
-    const got = lane.filter((record) => record.wake && record.handed === null && w.io.view().present(record, [record]).some(({ text }) => text.includes('fbtest look at the other shop too')))
-    assert.equal(got.length, 1, json(lane.map(({ key }) => key)))
-    await w.pass(3 * STEP)
-    assert.deepEqual(count(), before, 'no check while paused')
-    accepted(await w.manage(P.own, TOOL.watch, { id, action: 'resume' }))
-    assert.deepEqual([w.watch(id).state, w.watch(id).dueAt], [STATE.armed, Date.now() + STEP])
-  })
-}
-test('SW-OUT-16 a work task that is done or dropped pauses its watch; reopened it stays paused until someone resumes it', async (t) => {
-  for (const [id, manager, status] of [[T1.own, P.own, S.done], [T1.sib, P.sib, S.dropped]]) {
-    const w = await watchBoardOnce(t)
-    accepted(await w.manage(manager, TOOL.update, { id, watch: { prompt: PROMPT, everyMinutes: EVERY } }))
-    accepted(await w.manage(manager, TOOL.update, { id, status }))
-    assert.equal(w.watch(id).state, STATE.paused, status)
-    await w.pass(3 * STEP)
-    assert.deepEqual(w.checks(id), [])
-    accepted(await reopen(w, id, 'fbtest go on'))
-    assert.deepEqual([w.task(id).status, w.watch(id).state], [S.inProgress, STATE.paused])
-    accepted(await w.manage(manager, TOOL.watch, { id, action: 'resume' }))
-    await w.pass(STEP)
-    assert.equal(w.checks(id).length, 1)
-  }
-})
-let clocked
-/** A board under the one fake clock of the test, booted as often as it asks. */
-async function watchBoardOnce(t) { if (clocked === t) return watchBoard(t, { doc: board() }); clocked = t; return watchWorld(t) }
-test('SW-OUT-17 a found watch whose task is dropped and reopened is paused, and checks nothing', async (t) => {
+test('SW-OUT-12 a closed task\'s watch is paused; reopened it stays so until it is resumed, and whoever leads the task gets the owner\'s words', async (t) => {
   const w = await watchWorld(t)
-  const { id } = await w.addWatch(P.own, { everyMinutes: EVERY, target: 'project' })
-  accepted(await w.manage(P.own, TOOL.watch, { id, action: 'found', armId: w.watch(id).id, text: 'x' }))
-  accepted(await w.ownerPost(ROUTE.drop, { taskId: id, expectedVersion: w.task(id).version }))
-  assert.equal(w.watch(id).dueAt, undefined)
-  accepted(await reopen(w, id, 'fbtest watch again'))
-  assert.equal(w.watch(id).state, STATE.paused)
+  const id = await KINDS['a watching task'].make(w)
+  const fired = await KINDS['a watching task'].make(w)
+  await set(w, T1.own, P.own)
+  await w.pass(STEP)
+  for (const run of w.open()) await run.end(run.taskId === fired ? found(LAMP) : NOTHING)
+  for (const [task, status, lane] of [[id, S.dropped, () => w.managerLane(P.own, id)], [fired, S.dropped, () => w.managerLane(P.own, fired)], [T1.own, S.done, () => w.laneOf(T1.own)]]) {
+    accepted(await w.change(task, { status }))
+    assert.equal(w.watch(task).dueAt, undefined, 'does not run')
+    await nothing(w, () => w.steer('resume', task), CODE.conflict, 'closed')
+    const words = 'fbtest look again ' + task
+    accepted(await reopen(w, task, words))
+    assert.equal(w.watch(task).state, STATE.paused)
+    assert.equal(lane().filter((record) => record.wake && record.handed === null && w.io.view().isCurrent(record) && shown(w, record).includes(words)).length, 1, json(lane().map(({ key }) => key)))
+  }
+  const { length } = w.runs
   await w.pass(3 * STEP)
-  assert.deepEqual(w.checks(id), [])
+  assert.equal(w.runs.length, length)
+  accepted(await w.steer('resume', id))
+  assert.equal(w.watch(id).dueAt, Date.now() + STEP)
 })
 
-// ------------------------------------------------------------------------------------------------------- stored boards
-
-const GOOD = Object.freeze({ id: 'wa_fbtest', prompt: PROMPT, everyMinutes: 60, target: 'task', state: STATE.armed, dueAt: START + HOUR })
+const GOOD = Object.freeze({ id: 'wa_fbtest', prompt: PROMPT, everyMinutes: 60, state: STATE.armed, dueAt: START + HOUR })
 const stored = (watch) => ({ ...clone(board()), tasks: [{ ...clone(taskRecord({ id: tid(90), projectId: P.own, status: S.watching })), kind: 'watching', note: '', taskSessionId: null, watch: clone(watch) }] })
 /** Whether the board's strict reader takes that stored watch (DSH reads the domain through the same check, which the memory domain leaves out). */
 const reads = async (watch) => (await memoryBoardStore(stored(watch))).restamp().then(() => true, ({ code }) => (code === 'board-unavailable' ? false : code))
-test('SW-OUT-18 a stored watch in each of its states is read; a damaged one makes the board refuse, never repair', async () => {
+test('SW-OUT-13 a stored watch in each of its states is read; a damaged one makes the board refuse, never repair', async () => {
   const { dueAt: _due, ...still } = GOOD
-  for (const watch of [GOOD, { ...GOOD, target: 'project', everyMinutes: 1 }, { ...still, state: STATE.paused }, { ...still, state: STATE.fired, firedAt: 5 }, { ...GOOD, lastCheck: { at: 5, failed: true, code: 'X' }, running: { key: 'check:wa_fbtest:1', at: 1 } }]) {
-    assert.equal(await reads(watch), true, json(watch))
-  }
   const { id: _id, ...noId } = GOOD
+  for (const watch of [GOOD, { ...still, state: STATE.paused }, { ...still, state: STATE.fired, firedAt: 5, found: { text: 'x', at: 5 } }, { ...GOOD, own: true, note: 'x', lastCheck: { at: 5, failed: true, code: 'X' }, running: { id: 'wc_1', at: 1 } }]) assert.equal(await reads(watch), true, json(watch))
   for (const [label, watch] of Object.entries({
-    'a blank prompt': { ...GOOD, prompt: ' ' }, 'no arm': noId, 'an unknown state': { ...GOOD, state: 'retired' }, 'an unknown target': { ...GOOD, target: 'main' },
-    'zero minutes': { ...GOOD, everyMinutes: 0 }, 'half a minute': { ...GOOD, everyMinutes: 0.5 }, 'minutes as text': { ...GOOD, everyMinutes: '60' }, 'armed without a deadline': still, 'a deadline as text': { ...GOOD, dueAt: 'soon' },
+    'a blank prompt': { ...GOOD, prompt: ' ' }, 'no arm': noId, 'an unknown state': { ...GOOD, state: 'retired' }, 'zero minutes': { ...GOOD, everyMinutes: 0 }, 'half a minute': { ...GOOD, everyMinutes: 0.5 },
+    'minutes as text': { ...GOOD, everyMinutes: '60' }, 'armed without a deadline': still, 'a deadline as text': { ...GOOD, dueAt: 'soon' },
   })) assert.equal(await reads(watch), false, label)
 })
-
-test('SW-OUT-19 old cards on a board that goes on being used: neither their record nor their Project changes, and nothing is checked for them', async (t) => {
-  const w = await watchWorld(t, { doc: board({ tasks: oldCards() }) })
-  const old = () => json(Object.values(OLD).map((id) => w.task(id)))
-  const before = old()
-  await w.addWatch(P.own, { everyMinutes: 1, target: 'project' })
-  for (let i = 0; i < 3; i += 1) await w.pass(24 * HOUR)
-  assert.equal(old(), before)
-  for (const id of Object.values(OLD)) assert.deepEqual([w.checks(id).length, w.starts(id).length], [0, 0], id)
-})
-test('SW-OUT-20 an old timer card still fires at its time and tells its manager', async (t) => {
-  const cards = oldCards().map((card) => (card.id === OLD.armed ? { ...card, watch: { ...card.watch, dueAt: START + HOUR } } : card))
+test('SW-OUT-14 old cards on a board in use do not change and are never checked, but an old timer still fires at its time and tells its manager', async (t) => {
+  const cards = oldCards().map((card) => (card.id === OLD.armed ? { ...card, watch: { ...card.watch, dueAt: START + 100 * HOUR } } : card))
   const w = await watchWorld(t, { doc: board({ tasks: cards }) })
-  await w.pass(HOUR - 1)
-  assert.equal(w.watch(OLD.armed).state, STATE.armed)
-  await w.pass(1)
-  assert.equal(w.watch(OLD.armed).state, STATE.fired)
+  const before = json(Object.values(OLD).map((id) => w.task(id)))
+  for (let i = 0; i < 4; i += 1) await w.pass(24 * HOUR)
+  assert.equal(json(Object.values(OLD).map((id) => w.task(id))), before)
+  await w.pass(4 * HOUR)
+  assert.deepEqual([w.watch(OLD.armed).state, w.runs.length], [STATE.fired, 0])
   assert.ok(w.managerLane(P.own, OLD.armed).some(({ wake }) => wake))
 })
-test('SW-OUT-21 an old scheduled watch that had found its reply still satisfies what waits for it, one that had not does not; nothing new may wait for either', async (t) => {
+test('SW-OUT-15 an old scheduled watch that had found its reply still satisfies what waits for it, one that had not does not; nothing new may wait for either', async (t) => {
   const waits = (id, on) => clone(taskRecord({ id, projectId: P.own, status: S.blocked, block: { id: 'block:' + id, reason: 'fbtest', hook: { kind: 'dependency', taskId: on } } }))
   const [met, unmet] = [tid(91), tid(92)]
   const w = await watchWorld(t, { doc: board({ tasks: [...oldCards(), waits(met, OLD.replied), waits(unmet, OLD.scheduled)] }) })
   await w.look()
-  assert.deepEqual([lifted(w, met), lifted(w, unmet)], [true, false], json([w.task(met), w.task(unmet)]))
+  assert.deepEqual([lifted(w, met), lifted(w, unmet)], [true, false])
   for (const on of [OLD.scheduled, OLD.replied, OLD.retired]) {
-    const before = w.frozen()
-    assert.equal((await w.manage(P.own, TOOL.add, { tasks: [waitFor(on)] })).ok, false, on)
-    assert.equal((await w.manage(P.own, TOOL.update, { id: T1.own, status: S.blocked, block: waitFor(on).block })).ok, false, on)
-    assert.equal(w.frozen(), before)
+    await nothing(w, () => w.manage(P.own, TOOL.add, { tasks: [waitFor(on)] }), [CODE.invalid, 'SCRIPT_WATCH_RETIRED'], on)
+    await nothing(w, () => w.change(T1.own, { status: S.blocked, block: waitFor(on).block }), [CODE.invalid, 'SCRIPT_WATCH_RETIRED'], on)
   }
-  const { id } = await w.addWatch(P.own)
-  accepted(await w.manage(P.own, TOOL.update, { id: unmet, status: S.blocked, block: waitFor(id).block }), 'relinked to a new watch')
+  accepted(await w.change(unmet, { status: S.blocked, block: waitFor((await w.addWatch(P.own)).id).block }), 'relinked to a new watch')
 })
-test('SW-OUT-22 a hook is still how an old card\'s own session arms it; a watch with a prompt it refuses, and it cannot report it as found', async (t) => {
-  const session = 'session-fishball-task-fbtest-old'
-  const cards = oldCards().map((card) => (card.id === OLD.fired ? { ...card, taskSessionId: session } : card))
+test('SW-OUT-16 an old card\'s own session still arms it with a hook, and cannot give it a prompt', async (t) => {
+  const cards = oldCards().map((card) => (card.id === OLD.fired ? { ...card, taskSessionId: 'session-fishball-task-fbtest-old' } : card))
   const w = await watchWorld(t, { doc: board({ tasks: cards }) })
-  const own = (args) => w.own(OLD.fired, TOOL.own, { taskId: OLD.fired, ...args })
-  refused(await own({ watch: { prompt: PROMPT } }), CODE.conflict)
-  assert.equal((await own({ action: 'found', armId: 'wa_old2', text: 'x' })).ok, false)
-  accepted(await own({ hook: { title: 'fbtest again', kind: 'timer', delayMs: 60_000 } }))
+  const call = (args) => w.own(OLD.fired, TOOL.own, { taskId: OLD.fired, ...args })
+  refused(await call({ watch: { prompt: PROMPT } }), CODE.conflict)
+  accepted(await call({ hook: { title: 'fbtest again', kind: 'timer', delayMs: 60_000 } }))
   assert.deepEqual([w.watch(OLD.fired).state, w.watch(OLD.fired).dueAt], [STATE.armed, START + 60_000])
 })
