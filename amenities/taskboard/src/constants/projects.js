@@ -181,6 +181,8 @@ export const PROJECT = Object.freeze({
     task: (title, report) => (report === undefined ? `- ${title}` : `- ${title}: ${report}`),
     /** How long a restore waits for the archive's stops that are still on their way (ms). */
     stopWaitMs: 5_000,
+    /** How often to look whether a session DSH said it would restore has left the archive. */
+    unarchiveCheck: Object.freeze({ ms: 250, times: 40 }),
     reason: 'running', hint: 'Its Project session, or one of a sub-Project, is still working. Try again once it is idle.',
     /** `lifted`: how the constraint it had set was resolved meanwhile, if it was. */
     taskGoOn: (lifted) => 'Your Project was archived, which stopped your turn and your work sessions. The owner has restored it.'
