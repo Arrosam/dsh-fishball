@@ -176,10 +176,10 @@ before(async () => {
   assert.equal(Object.isFrozen(mod.PROJECT_HANDOFF), true)
 })
 
-test('PS1 project handoff shape/reserve: frozen {reserve,ensure,resumeForProject,checkReopen,resumeReopen}; reserve is deterministic under the reserved Project id', async (t) => {
+test('PS1 project handoff shape/reserve: frozen {reserve,ensure,resumeForProject,checkReopen,resumeReopen,readLog}; reserve is deterministic under the reserved Project id', async (t) => {
   const world = await makeWorld(t)
   assert.equal(Object.isFrozen(world.handoff), true)
-  assert.deepEqual(Object.keys(world.handoff).sort(), ['checkReopen', 'ensure', 'reserve', 'resumeForProject', 'resumeReopen'])
+  assert.deepEqual(Object.keys(world.handoff).sort(), ['checkReopen', 'ensure', 'readLog', 'reserve', 'resumeForProject', 'resumeReopen'])
   for (const [name, fn] of Object.entries(world.handoff)) assert.equal(typeof fn, 'function', name)
   assert.deepEqual(world.handoff.reserve({ requestId: 'req-A', position: 0 }), { sessionId: world.reserved })
   assert.deepEqual(world.handoff.reserve({ requestId: 'req-A', position: 3 }), { sessionId: expectedReserved('req-A', 3) })
