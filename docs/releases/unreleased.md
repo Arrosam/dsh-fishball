@@ -75,7 +75,7 @@ released, and update the links to this file.
     switch on runs without asking you, every time.**
   - A check never interrupts a conversation. At most three run at once; after sleep or a restart each watch gets one late check. A failed
     check is not repeated at once; the card says so, and the watch goes on.
-  - Archiving a Project stops its watches, and moving a task to another Project pauses its watch.
+  - Archiving a Project stops its watches until you restore it, and moving a task to another Project pauses its watch.
 - **Any Project can be archived, whatever tasks it has.** Its sub-Projects are archived along with it, and everything that works
   on its tasks stops at once. When you restore it, they come back and the unfinished tasks go on; a sub-Project you had archived
   before stays archived. If the main chat or a Project session wants to archive a Project with unfinished tasks, you are asked first
@@ -87,7 +87,16 @@ released, and update the links to this file.
   new Project gets a session that manages its tasks and reports; the main chat keeps the overview and manages only the
   tasks in the Default Project. Press a Project in the sidebar to open its session and talk to it directly. Project
   sessions use the main chat's model. Projects from 1.3.1 get a session only once they are started (see the upgrade notes).
-- **The main chat is called "Everything" in the sidebar** and stands above the Project sessions, always in view.
+- **The main chat is called "Everything" in the sidebar** and stands above the Project sessions, always in view. The settings call it
+  Fishball.
+- **The sidebar is the only list of Projects**, with a search box and the archived ones; the task board shows one Project at a time. A light
+  beside a Project's name is red when its last reply failed, yellow when it waits for you and green when something is unread.
+- **Fishball and each Project can have a look of their own:** Fishball's icon and colour are in **Settings → Fishball → General**, a Project's
+  icon is on its page. A card names the Project it comes from and leads to its session.
+- **Next steps.** When the last open task of a board is closed, the board suggests up to two next steps. Pressing one quotes it into
+  the message box and sends nothing. Each round of suggestions costs one model request.
+- **Projects can be nested four levels deep**, the Default Project included. A Project session can ask and search the Projects above and
+  below its own.
 - **The DSH targets in the sidebar are one line now**, which shows whether one of them needs you. Press it to open the list;
   the Project sessions get the room.
 - **Only the main chat can create Projects.** A Project session that needs a sub-Project tells you which one and why; ask the
@@ -116,6 +125,8 @@ released, and update the links to this file.
   this failed in 1.3.1. It now uses your DSH's package manager and its registry and proxy settings, and a change applies at
   once. Installing from your DSH's Plugins page still works. Fishball itself is updated, uninstalled and switched off
   in your DSH, not on its own page.
+- **The Fishball tab on your DSH's Plugins page works again**, and so does taking over your DSH's models. With 1.3.1 on DSH 0.3.0
+  every request of both was refused.
 - **An idle task session is reminded three times, then left alone.** If three reminders in a row change nothing, its manager
   (the Project session, or the main chat for a Default task) is told once and decides what happens next. Progress on the task or
   a new message to it starts the count again. Reminders whose turn failed or was cut by a restart do not count, so there can be more.
@@ -142,7 +153,9 @@ released, and update the links to this file.
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
 - **A Project from 1.3.1 that was never started has no session yet.** Press it in the sidebar: its page opens with **Start with
-  brief** and **Delete project** (「删除项目」). It cannot be archived before it is started.
+  brief** and **Delete project** (「删除项目」). It cannot be archived before it is started, nor along with the Project above it.
+- **Reminders set in 1.3.1 do not fire any more**, and nothing tells you so. Ask Fishball to set the ones you still need again; it now uses
+  DSH's own schedules.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
   when it fires.
 - **Do not open an upgraded task board with an older version that still accepts it** (a development build from before script watches were
