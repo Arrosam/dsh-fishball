@@ -265,9 +265,10 @@ A plugin installed from a local folder is a link to that folder: Fishball loads 
 from there, and an edit applies at the next restart. If the folder is moved or deleted, Fishball
 starts without the plugin. Links of folder plugins that are no longer installed are removed at
 uninstall, before an install or update and at every start, never what they point to. At an install pnpm
-makes a file the plugin names under `bin` executable, with Unix line endings in its first line. Uninstall
-a folder plugin before you install a tarball or Git copy of the same name, or pnpm removes the
-`node_modules` in your folder. The start does not inspect the folder's contents. The start refuses a link out of the runtime in place of a folder pnpm manages itself
+makes a file the plugin names under `bin` executable, with Unix line endings in its first line. Before
+you install a tarball or Git copy of the same name, uninstall the folder plugin, or pnpm removes the
+`node_modules` in your folder; after an uninstall on Fishball's own page, also restart Fishball
+first, because DSH's own uninstall leaves the link until the next start. The start does not inspect the folder's contents. The start refuses a link out of the runtime in place of a folder pnpm manages itself
 (`node_modules/@scope`, `.bin`, `.pnpm`) with `PREFLIGHT_LINK`, because pnpm would write and delete through it.
 
 ### Updates
@@ -365,6 +366,7 @@ path to run one area: `node ../../scripts/test-package.mjs . tests/placement`.
 | `tests/pages` | the settings page, Restart, the Fishball tab and the per-bundle buttons, on a scripted DSH page |
 | `tests/onboarding` | first-open onboarding and the child model selection, including reasoning effort |
 | `tests/fishball-dir-perms` | directory permission checks and host and UI notices |
+| `tests/package-manager` | the main DSH's pnpm and environment handed to the child's plugin manager |
 | `tests/hmr-barrier` | host reload and child shutdown ordering |
 | `tests/remote-embed` | opt-in remote embedding and the host/child relay contract |
 | `tests/stderr-log` | the child's stderr log: line buffering through redaction, one rotation, the cut |
