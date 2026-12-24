@@ -460,6 +460,8 @@ window.__ModuleLoader__.load({
     const EXCHANGE = Object.freeze({
       kind: 'fishball-project-exchange', meta: 'fishballExchange', main: 'p_default',
       route: id => `/api/fishball-taskboard/project-exchange?id=${encodeURIComponent(id)}`,
+      // Main as one of the two, in both languages (owner, 2026-12-25: main itself is called Fishball).
+      mainName: 'Fishball',
     })
     /**
      * The machine envelope at the end of a question-card answer (fishball-core src/asks/questions.js
@@ -1047,7 +1049,7 @@ window.__ModuleLoader__.load({
         settings: 'Settings',
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
         asked: (from, to) => `${from} asked ${to}`,
-        sessions: 'Project sessions', main: 'Main session', mainRow: 'Everything', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
+        sessions: 'Project sessions', mainRow: 'Everything', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
         archived: 'Archived Projects', searchArchived: 'Search archived Projects', noArchived: 'No archived Projects found',
         // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
         inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects',
@@ -1061,7 +1063,7 @@ window.__ModuleLoader__.load({
       zh: {
         settings: '设置',
         asked: (from, to) => `${from}询问了${to}`,
-        sessions: '项目会话', main: '主会话', mainRow: 'Everything', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
+        sessions: '项目会话', mainRow: 'Everything', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
         archived: '已归档的项目', searchArchived: '搜索已归档的项目', noArchived: '没有找到已归档的项目',
         inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话',
         lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
@@ -1891,7 +1893,7 @@ window.__ModuleLoader__.load({
     function ExchangeRow({ exchange: { id, from, to }, text }) {
       const [open, setOpen] = React.useState(false)
       const [exchange, setExchange] = React.useState(null)
-      const nameOf = project => (project.id === EXCHANGE.main ? text.main : project.name)
+      const nameOf = project => (project.id === EXCHANGE.main ? EXCHANGE.mainName : project.name)
       React.useEffect(() => {
         if (!open) return
         void fetch(new URL(EXCHANGE.route(id), document.baseURI), { credentials: 'same-origin', cache: 'no-store' })
