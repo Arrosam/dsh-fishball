@@ -1,6 +1,6 @@
 /**
  * The Task session model card (General tab): core's own `taskModel` setting, never DSH's default. Requirements:
- * the model select offers "Follow main" and the catalog's models, the effort control "Model default" and the model's
+ * the model select offers "Follow Fishball" and the catalog's models, the effort control "Model default" and the model's
  * efforts; the card says it affects task sessions only, shows the model in use and where it comes from, resets to
  * inherit, and names a saved effort the model does not support and a saved model DSH does not offer.
  *
@@ -32,10 +32,10 @@ const stored = (page) => page.coreValue().taskModel ?? {}
 const onlyCore = (page) => assert.ok(page.writes().every((write) => write.ns === CORE.namespace), 'wrote outside core: ' + JSON.stringify(page.writes()))
 
 export function registerTaskModelCases() {
-  caseTest('SET-TASKMODEL-DT-01', 'inherited', 'unset: Follow main is chosen, no effort control, main\'s model and effort in use, inherited, no reset', async (t) => {
+  caseTest('SET-TASKMODEL-DT-01', 'inherited', 'unset: Follow Fishball is chosen, no effort control, main\'s model and effort in use, inherited, no reset', async (t) => {
     const page = await open(t)
     assert.equal(select(page).props.value, '')
-    assert.match(textOf(optionsOf(page)[0]), /follow main/i)
+    assert.match(textOf(optionsOf(page)[0]), /follow Fishball/i)
     assert.equal(optionsOf(page).length, GROUP.models.length + 1)
     assert.equal(effort(page), undefined)
     assert.ok(marked(page, EFFECTIVE).includes(REASONING.name) && marked(page, EFFECTIVE).includes(nameOf(REASONING.reasoning.efforts, 'high')), marked(page, EFFECTIVE))
@@ -48,9 +48,9 @@ export function registerTaskModelCases() {
 
   // The owner's acceptance requirement (2026-12-22): an unset card says so in the owner's language and names the model tasks
   // really run on and where it comes from; Fishball never chooses or stores one for the owner.
-  const UNSET = { en: { follow: /^follow main$/i, source: /^inherited from main$/i }, zh: { follow: /^跟随主会话$/, source: /^继承自主会话$/ } }
+  const UNSET = { en: { follow: /^follow Fishball$/i, source: /^inherited from Fishball$/i }, zh: { follow: /^跟随 Fishball$/, source: /^继承自 Fishball$/ } }
   for (const [lang, words] of Object.entries(UNSET)) {
-    caseTest('SET-TASKMODEL-DT-05', 'unset, ' + lang, 'Follow main is the chosen option, main\'s actual model (and effort, when it has one) and its source are named, for each main model; nothing is selected or stored', async (t) => {
+    caseTest('SET-TASKMODEL-DT-05', 'unset, ' + lang, 'Follow Fishball is the chosen option, main\'s actual model (and effort, when it has one) and its source are named, for each main model; nothing is selected or stored', async (t) => {
       for (const [main, shown] of [[MAIN, [REASONING.name, nameOf(REASONING.reasoning.efforts, 'high')]], [saved(REASONING, 'low'), [REASONING.name, nameOf(REASONING.reasoning.efforts, 'low')]], [saved(PLAIN), [PLAIN.name]]]) {
         const page = await open(t, undefined, { lang, dshDefault: main })
         const chosen = optionsOf(page).filter((option) => option.props.value === select(page).props.value)
@@ -120,7 +120,7 @@ export function registerTaskModelCases() {
   caseTest('SET-TASKMODEL-EP-01', 'zh', 'the card is in Chinese', async (t) => {
     const page = await open(t, saved('gone-model'), { lang: 'zh' })
     const text = textOf(card(page))
-    for (const word of ['任务会话模型', '在此设置', '恢复为跟随主会话', '该模型不可用']) assert.ok(text.includes(word), word + ': ' + text)
-    assert.match(textOf(optionsOf(page)[0]), /跟随主会话/)
+    for (const word of ['任务会话模型', '在此设置', '恢复为跟随 Fishball', '该模型不可用']) assert.ok(text.includes(word), word + ': ' + text)
+    assert.match(textOf(optionsOf(page)[0]), /跟随 Fishball/)
   })
 }

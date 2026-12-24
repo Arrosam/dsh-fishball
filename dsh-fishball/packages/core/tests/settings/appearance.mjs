@@ -1,6 +1,6 @@
 /**
  * Main-session appearance (lead’s requirement list 2026-12-21; approved design
- * docs/design/main-session-appearance/README.md): the General tab’s “Main session appearance” card, which replaced
+ * docs/design/main-session-appearance/README.md): the General tab’s “Fishball appearance” card, which replaced
  * the Sidebar logo card. Core’s real client.js in the scripted DSH page (./page.mjs), with fishball-ui’s page
  * stream client service stubbed (its strip frame’s mainIcon is the drawing candidate).
  *
@@ -243,7 +243,7 @@ export function registerAppearanceCases() {
 }
 
 function registerShapeCases() {
-  caseTest('APPEAR-CARD-EP-01', 'replaces Sidebar logo', 'General shows the Main session appearance card (a section with its marks and title); no Sidebar logo card, no Fishball/DeepSeek segmented control and no whale on the page', async (t) => {
+  caseTest('APPEAR-CARD-EP-01', 'replaces Sidebar logo', 'General shows the Fishball appearance card (a section with its marks and title); no Sidebar logo card, no Fishball/DeepSeek segmented control and no whale on the page', async (t) => {
     const c = await openAppearance(t)
     const card = c.card()
     assert.equal(card.tag, 'section')
@@ -388,6 +388,9 @@ function registerChoiceCases() {
     for (const mark of [M.previewMark, M.previewTag, M.previewMain]) assert.equal(c.part(mark).length, 1, mark)
     assert.ok(c.part(M.previewRow).length >= 1, 'no other Project row')
     assert.ok(textOf(preview()).toUpperCase().includes('FISHBALL'), 'no wordmark')
+    // As in the sidebar (the owner, 2026-12-25): main's row, named Everything, stands above the Project sessions heading.
+    assert.match(textOf(preview()), /Everything.*Project sessions/s)
+    assert.match(textOf(c.part(M.previewMain)[0]), /^Everything/)
     const snap = () => ({ mark: print(c.part(M.previewMark)[0]), main: print(c.part(M.previewMain)[0]), rows: c.part(M.previewRow).map(print) })
     const tagReads = (accent) => [c.part(M.previewTag)[0], ...c.ancestors(c.part(M.previewTag)[0])].some((n) => styleText(n).includes(accent))
     const before = snap()

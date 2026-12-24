@@ -48,7 +48,7 @@ for the look of an owner who has not saved one.) The rail mark stays inside DSH'
 expanded brand row is Fishball's control. `fishball-page`'s 44px narrow bar has no brand row on either SDK;
 rc.5's expanded sheet and rc.1's open drawer show the brand row.
 
-**Main session appearance (user, 2026-12-21; design branch `design-main-session-appearance` @ a62f03d2,
+**Fishball appearance ("Main session appearance" until 2026-12-25; user, 2026-12-21; design branch `design-main-session-appearance` @ a62f03d2,
 `docs/design/main-session-appearance`).** Supersedes the two logo themes above: the DeepSeek whale and its blue accent
 are gone. Core's settings card (Settings → General) saves `appearance: {icon, color}` in one save, with Save and
 Discard: eight preset icons (Fishball, Chat, Folder, Flag, Rocket, Book, Wrench, Flask) plus main's latest valid
@@ -1314,7 +1314,7 @@ The owner approved [docs/design/sidebar-project-sessions](<../docs/design/sideba
 - **Open.** A Project row goes through the page's own `openProjectSession` approval; a refused or failed open keeps the current view and marks that row unavailable until it opens. Pressing a row never reorders it. The current view's row has `aria-current`, its fill and bold accent.
 - **Labels.** Same-day times show the clock (24h), then "Yesterday"/"昨天", a weekday for the rest of the week, then a date. Equal names get the shortest distinguishing parent path; the full path is the row's title.
 
-- **Everything (owner, 2026-12-25, option 1 of three pictures).** Main's row stands at the very top of the list, above the "Project sessions" heading, with a line under it, and looks a little different from a Project's: 44px instead of 36px high, a 26px tile instead of a 20px icon seat, a 15px semibold name (`TREE.main`). It never scrolls: only the Project rows below the heading do, in the column, the drawer and the rail (there the icon keeps its rail size, with the line under it once a Project follows). Its light, bold time, hover, current fill, status and Retry are those of before; Tab reaches it before the heading's archive button, and it stays while the archived Projects are shown. Only the row's name changed: the code still says main, and a Project's question to it still reads "asked Main session" in the chat.
+- **Everything (owner, 2026-12-25, option 1 of three pictures).** Main's row stands at the very top of the list, above the "Project sessions" heading, with a line under it, and looks a little different from a Project's: 44px instead of 36px high, a 26px tile instead of a 20px icon seat, a 15px semibold name (`TREE.main`). It never scrolls: only the Project rows below the heading do, in the column, the drawer and the rail (there the icon keeps its rail size, with the line under it once a Project follows). Its light, bold time, hover, current fill, status and Retry are those of before; Tab reaches it before the heading's archive button, and it stays while the archived Projects are shown. The code still says main, and a Project's question to it still reads "asked Main session" in the chat. On the settings pages main is called **Fishball** (owner, 2026-12-25: 「改成Fishball，指代更改fishball主体的图标等」): what is set there is Fishball's own look and model. Where a sentence sets it apart from Project and task sessions it says "Fishball itself" / 「Fishball 本身」. The appearance card's preview draws the sidebar's row, Everything included.
 
 ### 42.10 Sidebar Project tree (2026-12-21)
 
@@ -1366,7 +1366,7 @@ The owner approved the advisor's final report and the remaining PS1 answers. **m
 - *Isolation.* Changing it never touches main or a Project session; changing main's (the DSH default) never replaces a chosen task model or effort. main and Project sessions share the DSH default.
 - *Every task session uses it:* created automatically or by its manager, resumed, reopened, opened by the owner in its view, and after a restart; the value in force then applies before the first request.
 - *A change reaches existing task sessions too:* an idle one at once, without waking it; a running one after its current turn. It is not limited to new sessions.
-- *Unset follows main,* so tasks then run on main's ordinary model. The card says so: "Follow main" is selected, with the model actually in use and "Inherited from main". Fishball never chooses a model for the owner.
+- *Unset follows main,* so tasks then run on main's ordinary model. The card says so: "Follow Fishball" is selected, with the model actually in use and "Inherited from Fishball" ("main" until 2026-12-25). Fishball never chooses a model for the owner.
 - *Unavailable is an error, never a substitute* (a model that is not available, or an effort the chosen model does not support; owner, 2026-12-22): the turn fails without a request on another model, the settings card names it, the task's card shows `leadFailure`, and its manager is told.
 
 **The owner's words in a brief.** A task's brief quotes the owner's words it was created from, marked as background for reference only: the task does its own goal and never repeats an instruction in them to create this task, other tasks or Projects.

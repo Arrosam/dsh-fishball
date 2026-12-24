@@ -103,7 +103,7 @@ export const MARK = Object.freeze({
 
 /** The five tabs in order (requirement 1): id, English label and the section's purpose line (copy.js). */
 export const TABS = Object.freeze([
-  Object.freeze({ id: 'general', label: 'General', purpose: 'The DSH default model Fishball follows, the main session\'s appearance and the identity it shows to each DSH.' }),
+  Object.freeze({ id: 'general', label: 'General', purpose: 'The DSH default model Fishball follows, Fishball\'s appearance and the identity it shows to each DSH.' }),
   Object.freeze({ id: 'connections', label: 'Connections', purpose: 'The DSHs Fishball manages, how it signs in, and how they open Fishball.' }),
   Object.freeze({ id: 'approvals', label: 'Approvals & wake', purpose: 'When Fishball must ask you first, and how events wake it.' }),
   Object.freeze({ id: 'addons', label: 'Add-ons', purpose: 'Optional helpers that run inside Fishball, each with its own switch.' }),
@@ -112,7 +112,7 @@ export const TABS = Object.freeze([
 /** The retired Sidebar logo setting's wording and copy keys, and what General's purpose line names instead, per language. */
 export const RETIRED_LOGO = Object.freeze({
   words: /sidebar logo|侧边栏标志/i, keys: /\bfb\.(?:card\.)?logo\b/,
-  replacedBy: Object.freeze({ en: 'main session\'s appearance', zh: '主会话外观' }),
+  replacedBy: Object.freeze({ en: 'Fishball\'s appearance', zh: 'Fishball 外观' }),
 })
 export const TAB = Object.freeze(Object.fromEntries(TABS.map((tab) => [tab.id, tab.id])))
 
@@ -251,7 +251,7 @@ export const freshToken = () => 'fbtest-token-' + randomBytes(18).toString('base
  * words, the stored tokens and the preset colours. Sources: the requirements only.
  */
 export const APPEARANCE = Object.freeze({
-  title: 'Main session appearance',
+  title: 'Fishball appearance',
   /** The stored field (core's namespace) and its two members. */
   setting: 'appearance',
   /** The preset icons in order, then the drawing token, with their labels. */

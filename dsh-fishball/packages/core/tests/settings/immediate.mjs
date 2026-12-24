@@ -4,7 +4,7 @@
  * does not accept shows a phrase instead. The switch shows the stored value (absent = the default: on).
  *
  * Main-session appearance (2026-12-21) removed the sidebar logo's segmented control (General), which used to be
- * the second immediate control here: its counterpart is the staged "Main session appearance" card, Save /
+ * the second immediate control here: its counterpart is the staged "Fishball appearance" card, Save /
  * Discard and one mutate of appearance.icon and appearance.color, covered in ./appearance.mjs (APPEAR-*). A stored
  * legacy brandStyle no longer shows any control (SET4-IMM-EP-01 "stored").
  *
