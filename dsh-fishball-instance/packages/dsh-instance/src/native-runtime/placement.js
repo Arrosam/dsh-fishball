@@ -1,3 +1,4 @@
+import { existsSync, lstatSync } from 'node:fs'
 import { mkdir, lstat, readdir, readFile, realpath, readlink, rename, rm, symlink } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
@@ -391,12 +392,7 @@ const livePackages = [...PLACEMENT.bundles, ...PLACEMENT.checkout.libraries]
 /** Slots an earlier instance may have declared: the current ones and the retired packages, which are only unlinked. */
 const declaredPackages = [...livePackages, ...retiredPackages]
 
-/** Exact managed link targets as declared by the previously validated profile manifest. */
-export async function declaredLiveLinks(profile) {
-  const file = path.join(profile, PLACEMENT.manifest)
-  return (await exists(file)) ? liveDependencies((await json(file)).dependencies) : new Map()
-}
-
+/** The managed live links a profile manifest's dependencies declare: package name to target. */
 function liveDependencies(dependencies) {
   const { live, checkout } = PLACEMENT
   const links = new Map()
@@ -426,7 +422,7 @@ async function liveSources(repo) {
   return Promise.all(livePackages.map(async ({ name, directory, monorepoDirectory }) => {
     const root = legacy ? path.join(packages, directory) : path.join(workspace, monorepoDirectory)
     // Monorepo paths have intermediate components; reject symlinked ancestors rather than
-    // storing a noncanonical target that would not match preflight's exact live link.
+    // storing a noncanonical target.
     if (!(await exists(root))?.isDirectory() || (!legacy && await realpath(root) !== root) || !await namedManifest(root, name)) {
       fail(code.missing, live.unavailable(root) + ' (' + name + ')')
     }
@@ -440,8 +436,7 @@ async function linkSources(profile, sources) {
   for (const { name, root } of sources) {
     const slot = path.join(modules, name)
     if ((await exists(slot))?.isSymbolicLink() && path.resolve(modules, await readlink(slot)) === root) continue
-    // The manifest already names the final slot. Don't stage an external link under a
-    // temporary name that preflight wouldn't recognize if this process were interrupted.
+    // The manifest already names the final slot, so an interrupted start leaves no undeclared link.
     await replaceSlot(modules, name, (target) => symlink(root, target), false)
   }
 }
@@ -457,6 +452,50 @@ async function retireLiveLinks(profile, previous, next) {
     const slot = path.join(modules, name)
     const info = await exists(slot)
     if (info?.isSymbolicLink() && info.uid === process.getuid() && path.resolve(modules, await readlink(slot)) === target) await rm(slot)
+  }
+}
+
+/** Whether package `name` is a link to a folder that no longer exists (moved or deleted). */
+export function folderGone(profile, name) {
+  const slot = path.join(profile, PLACEMENT.modules, name)
+  return Boolean(lstatSync(slot, { throwIfNoEntry: false })?.isSymbolicLink()) && !existsSync(slot)
+}
+
+/**
+ * Run `remove`, the pnpm removal of package `name`, with the link of a plugin installed from a folder
+ * taken away first: in that same run pnpm can put another package's dependency of that name there,
+ * and would move the linked folder's node_modules away (seen with pnpm 10.33). A failed removal puts
+ * the link back.
+ */
+export async function removeUnlinked(profile, name, remove) {
+  const slot = path.join(profile, PLACEMENT.modules, name)
+  const target = (await exists(slot))?.isSymbolicLink() ? await readlink(slot) : undefined
+  if (target !== undefined) await rm(slot)
+  try { await remove() } catch (error) {
+    if (target !== undefined && !await exists(slot)) await symlink(target, slot)
+    throw error
+  }
+}
+
+/**
+ * Remove the links of plugins installed from a folder that the profile no longer declares: the link
+ * itself, never what it points to. `pnpm remove` leaves such a link in place, and a later pnpm run
+ * that puts a package of that name there moves the linked folder's own node_modules away (both seen
+ * with pnpm 10.33). Links of declared packages stay; pnpm's own entries (`.bin`) and a
+ * linked scope folder are left alone.
+ */
+export async function removeLeftoverLinks(profile) {
+  const modules = path.join(profile, PLACEMENT.modules)
+  const manifest = await json(path.join(profile, PLACEMENT.manifest))
+  const declared = { ...manifest.dependencies, ...manifest.devDependencies, ...manifest.optionalDependencies }
+  const names = async (directory) => (await exists(directory))?.isDirectory() ? readdir(directory) : []
+  for (const entry of await names(modules)) {
+    if (entry.startsWith(PLACEMENT.hidden)) continue
+    const packages = entry.startsWith(PLACEMENT.scope) ? (await names(path.join(modules, entry))).map((name) => path.posix.join(entry, name)) : [entry]
+    for (const name of packages) {
+      const slot = path.join(modules, name)
+      if (!Object.hasOwn(declared, name) && (await exists(slot))?.isSymbolicLink()) await rm(slot)
+    }
   }
 }
 
@@ -522,6 +561,8 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
     for (const name of previous.keys()) delete dependencies[name]
     await writeProfileBundles(boot, paths.profile, { ...before, dependencies }, before.dsh?.profile?.bundles ?? [])
   }
+  // Before pnpm runs, and after the last change of the declarations above.
+  await removeLeftoverLinks(paths.profile)
   // Packed archives already carry their libraries; only checkout copies need separate slots.
   if (set) await installPackedSet(paths, boot, installation, set, signal)
   const sources = linked ? live : set ? [] : await copiedSources()
@@ -545,8 +586,8 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   for (const source of sources) dependencies[source.name] = source.dependency ?? PLACEMENT.dependency(source.name)
   const unchanged = sameBundles(current, bundles) && Object.keys(declared).length === Object.keys(dependencies).length
     && Object.entries(dependencies).every(([name, spec]) => declared[name] === spec)
-  // Commit the live specs before creating external links. A missing slot can be retried;
-  // an undeclared external link cannot pass preflight. Old vendor artifacts of current members remain inert.
+  // Commit the live specs before creating external links. A missing slot can be retried.
+  // Old vendor artifacts of current members remain inert.
   if (!unchanged) await writeProfileBundles(boot, paths.profile, { ...manifest, dependencies }, bundles)
   // After the declaration is gone, so an interrupted start never declares a deleted copy.
   if (!linked) await removeRetiredCopies(paths.profile)

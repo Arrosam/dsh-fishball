@@ -66,6 +66,10 @@ released, and update the links to this file.
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.
 - **Task sessions have their own model and reasoning effort** in Fishball's settings; unset follows the main chat.
+- **Installing a plugin into Fishball from a local folder works now.** Before, Fishball could not start any more after such an
+  install, not even after an uninstall. Fishball loads the plugin's code directly from that folder: an edit applies at the next
+  restart, and if the folder is moved or deleted, Fishball starts without the plugin. Uninstall it before you install a tarball
+  or Git copy of the same plugin, or pnpm removes the `node_modules` in your folder.
 - **Watchdog and the Consultant are removed.**
 
 ## Upgrade notes

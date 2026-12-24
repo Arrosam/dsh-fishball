@@ -285,9 +285,8 @@ export const PLACEMENT = Object.freeze({
      * fishball-consultant, removed with the Consultant (the owner, 2026-12-22, PS1-ADVISOR). A
      * child an earlier instance set up may still declare one, as a live link into a checkout that no
      * longer has it or as a vendored copy. Placement recognises such a declaration, unlinks its live
-     * slot and drops it, so the start's preflight never meets the dangling link (a placed library is
-     * otherwise never removed). A copy start also deletes its copies under `vendor/` and
-     * `node_modules/` (placement.js removeRetiredCopies). Nothing is placed for these names any more.
+     * slot and drops it (a placed library is otherwise never removed). A copy start also deletes its
+     * copies under `vendor/` and `node_modules/` (placement.js removeRetiredCopies). Nothing is placed for these names any more.
      */
     retiredLibraries: Object.freeze([
       Object.freeze({ name: 'fishball-board', directory: 'fishball-board', monorepoDirectory: `${AMENITIES_COMPONENT}/board` }),
@@ -296,6 +295,9 @@ export const PLACEMENT = Object.freeze({
   }),
   vendor: 'vendor',
   modules: 'node_modules',
+  // In `modules`: the first character of a scope folder, and of pnpm's own entries (.bin, .pnpm).
+  scope: '@',
+  hidden: '.',
   manifest: 'package.json',
   dependency: (name) => 'file:./vendor/' + name,
   live: Object.freeze({
@@ -364,9 +366,9 @@ export const REFUSAL = Object.freeze({
  * The libraries are never in the bundle list, but placement declares them as profile packages (live
  * links or vendored copies), so the child's manager lists them as installed plugins. Uninstalling one
  * ran `pnpm remove`, which dropped its declaration but could leave its live link; the next start's
- * preflight then refused that undeclared external link at every start (the user's child,
- * 2026-11-28; the user chose protection over a removable member). A member's own row is still
- * switched off through its row settings, not here.
+ * preflight then refused that undeclared external link at every start (the user's child, 2026-11-28; a
+ * leftover link is removed since 2026-12-24). The user chose protection over a removable member. A
+ * member's own row is still switched off through its row settings, not here.
  * `fishball-ui` is no longer placed (it became fishball-core's own UI row), but earlier instances
  * installed and selected it as a bundle, and existing children still hold it (the user's child,
  * 2026-11-20); it stays protected so the tab neither lists that leftover nor offers to remove a part
