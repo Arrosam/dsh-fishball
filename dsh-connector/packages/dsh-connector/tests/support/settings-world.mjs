@@ -33,7 +33,7 @@ import { createBrowserSandbox } from 'dsh-test-support/browser-sandbox'
 import { applyPlugins, loadClients } from 'dsh-test-support/client-graph'
 import { FRONTEND, frontendAssetsIn, primitivesFor } from 'dsh-test-support/primitives'
 import { createReactShim, findAll, textOf, walk } from 'dsh-test-support/react-shim'
-import { pageServices } from 'dsh-connector-test-helpers/page/services'
+import { pageServices, remoteMethod } from 'dsh-connector-test-helpers/page/services'
 import { BOOT, runtimeOf } from 'dsh-connector-test-helpers/page/boot'
 import { pathToFileURL } from 'node:url'
 import { WORLD } from './settings-constants.mjs'
@@ -235,8 +235,8 @@ export async function settingsWorld(t, { sdk, lang = WORLD.lang, connector = {},
   const root = new Context()
   for (const [name, value] of Object.entries({ slots: services.slots, locale: services.locale, layout: services.layout, configForms })) root.provide(name, value)
   root.provide(WORLD.service.plugins, {
-    listBundles: async () => ({ ok: true, value: bundles }),
-    readBundleDetail: async () => { world.readmeCalls += 1; return { ok: true, value: readme === null ? { status: WORLD.readmeMissing } : { status: WORLD.readmeFound, markdown: readme } } },
+    listBundles: remoteMethod('listBundles', 1, () => ({ ok: true, value: bundles })),
+    readBundleDetail: remoteMethod('readBundleDetail', 3, () => { world.readmeCalls += 1; return { ok: true, value: readme === null ? { status: WORLD.readmeMissing } : { status: WORLD.readmeFound, markdown: readme } } }),
   })
   root.provide(WORLD.service.models, { catalog: async () => ({ ok: true, value: catalog }) })
   const plugins = applyPlugins(root, loaded.graph, loaded.table, world.errors)

@@ -52,7 +52,7 @@ window.__ModuleLoader__.load({
                   const requested = ++generation
                   let bundle
                   try {
-                    const result = await scope.remote.pluginManager.listBundles()
+                    const result = await scope.remote.pluginManager.listBundles({})
                     if (result.ok) bundle = bundles.find((name) =>
                       (name !== bundledDetails || ctx.slots.entries(PAGE.bundleConfigSlot).some(({ options }) => options?.key === name))
                       && result.value.some((item) => item.name === name && item.installed && item.availability !== PAGE.missing

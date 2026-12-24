@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { parseJson } from '@dsh-instance/test-helpers/json'
-import { json as jsonResponse, openPage, trackLocale } from '@dsh-instance/test-helpers/page'
+import { json as jsonResponse, openPage, remoteMethod, trackLocale } from '@dsh-instance/test-helpers/page'
 import { primitivesFor } from '@dsh-instance/test-helpers/primitives'
 import { findAll, textOf } from '@dsh-instance/test-helpers/react-shim'
 import { PACKAGE_DIR } from '../support/instance.mjs'
@@ -227,8 +227,8 @@ export async function openOnboardingPage(t, sdk, {
   }
   const pluginManagerFace = pluginManagerMode === 'full'
     ? {
-        listBundles: async () => ({ ok: true, value: structuredClone(world.mainBundles) }),
-        listPlugins: async () => ({ ok: true, value: structuredClone(world.mainPlugins) }),
+        listBundles: remoteMethod('listBundles', 1, () => ({ ok: true, value: structuredClone(world.mainBundles) })),
+        listPlugins: remoteMethod('listPlugins', 0, () => ({ ok: true, value: structuredClone(world.mainPlugins) })),
       }
     : pluginManagerMode === 'no-list'
       ? {}

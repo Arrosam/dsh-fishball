@@ -4,7 +4,7 @@
  *
  * Seams, all public in both 0.2.1-rc.5 and 0.2.2-rc.1:
  * - the `plugins.tab` list slot (plugin-manager slot contract), registered like DSH's own Discover;
- * - `remote.pluginManager.listBundles()` for the child's authoritative bundle inventory, refreshed on
+ * - `remote.pluginManager.listBundles({})` for the child's authoritative bundle inventory, refreshed on
  *   `plugin-manager/changed` and `connection/reset` as the native page does;
  * - `remote.pluginManager.inspect(spec)` to read the registry's current version of a curated name,
  *   then the owner prop `install({spec: name@version, title, version})`, which opens DSH's own
@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
         // Retry after a failed read shows progress; a background refresh keeps the shown rows.
         if (this.store.getSnapshot().inventory === STATUS.error) this.store.set({ inventory: STATUS.loading })
         try {
-          const answer = await this.ctx.remote.pluginManager.listBundles()
+          const answer = await this.ctx.remote.pluginManager.listBundles({})
           if (!this.live(this.inventoryReads, read)) return
           if (!answer?.ok) { this.store.set({ inventory: STATUS.error }); return }
           this.store.set({ inventory: STATUS.ready, installed: new Set(answer.value.filter(isPresent).map(bundle => bundle.name)) })

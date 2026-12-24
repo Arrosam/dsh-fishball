@@ -512,7 +512,7 @@ window.__ModuleLoader__.load({
         try {
           const pm = typeof remote?.getPluginManager === 'function' ? remote.getPluginManager() : remote?.pluginManager
           if (typeof pm?.listBundles !== 'function') return
-          const answer = await pm.listBundles()
+          const answer = await pm.listBundles({})
           if (answer?.ok) main.set(answer.value)
         } catch { /* the page buttons then offer only what the child list tells */ }
       }

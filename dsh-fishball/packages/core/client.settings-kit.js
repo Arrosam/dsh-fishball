@@ -1172,7 +1172,7 @@ window.__ModuleLoader__.load({
         const read = React.useCallback(async () => {
           try {
             const manager = ctx.get(KIT.service.plugins)
-            const [bundles, plugins] = await Promise.all([manager.listBundles(), manager.listPlugins()])
+            const [bundles, plugins] = await Promise.all([manager.listBundles({}), manager.listPlugins()])
             const unwrap = (answer) => (answer?.ok === true ? answer.value : Array.isArray(answer) ? answer : [])
             const entryId = unwrap(bundles).flatMap((bundle) => bundle.rows ?? []).find((row) => row.rowId === rowId)?.entryId
             const plugin = unwrap(plugins).find((entry) => entry.entryId === entryId)
