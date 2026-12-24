@@ -22,6 +22,7 @@ import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldReq
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
+import { PROMPT_WATCH as WATCH } from './constants/prompt-watch.js'
 import { ownWatchRecord, ownWatchSet, waitsForWatch } from './prompt-watch.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
@@ -305,6 +306,8 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
     // never join main's follow-ups), and L08 addresses the reopen instruction itself there too.
     const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
     let recovery
+    // A find its Session has not been told of (prompt-watch.js checkEnded): each reminder it had is over and comes anew, with the find.
+    const { found } = wakes[task.id] ?? {}
     for (const unit of taskUnits(task)) {
       const id = unit.id
       current.add(id)
@@ -338,6 +341,9 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
         delete wake.stall
         delete wake.admittedMark
         delete wake.judgedSeq
+      }
+      if (found !== undefined && wake.pendingKey === undefined && toTaskOnly(wake)) {
+        for (const field of ['edge', 'latest', 'admission', 'admittedMark', 'judgedSeq', 'stall', 'streak']) delete wake[field]
       }
       if (wake.dependency?.pending && wake.dependency.id === unit.block?.id && unit.block.unlockedAt == null) {
         const noticeId = newId(SCHEDULE.notice.wake)
@@ -442,6 +448,15 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       if (wake.edge && run !== undefined) wake.run = run
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]
+    }
+    if (found !== undefined) {
+      const { found: _told, ...record } = wakes[task.id]
+      wakes[task.id] = record
+      // No reminder brings it (the task waits for something else, or its work sessions run): it is told by itself, once.
+      if (!taskUnits(task).some(({ id }) => wakes[id]?.pendingKey !== undefined)) {
+        const noticeId = WATCH.ownNotice(found)
+        facts[noticeId] = { noticeId, taskIds: [task.id], foundId: found, wake: true, text: WATCH.ownFound(task, task.watch.found), ...address }
+      }
     }
     // Manager-lane follow-ups always address the owning Project manager, even when the task has its own Session
     // (a pre-binding manager wake edge on a watching task, or a recovered manager follow-up); task-lane own units
@@ -632,8 +647,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
     const { task, sessions } = current
     const open = !holds.has(taskId)
     const wake = doc.wakes[ref.stepId ?? taskId]
-    // What a watch found is news for the owner, whatever became of the task since (prompt-watch.js checkEnded).
-    if (ref.foundId !== undefined) return { ref, task, ready: open }
+    // What a watch found is news for the owner, whatever became of the task since (prompt-watch.js checkEnded); for the task's own
+    // Session only while the task is open.
+    if (ref.foundId !== undefined) return ref.projectId === undefined && isClosed(task) ? undefined : { ref, task, ready: open }
     // A Project manager fact is stamped with the Project that owned the task when it was recorded. Once the task
     // moves, the old Project's queued fact is stale (never delivered there); for live tasks a closed or closing task
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).

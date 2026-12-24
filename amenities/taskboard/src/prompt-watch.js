@@ -16,7 +16,7 @@ import { checkFields, codePoints, explicitInstant, extraKey, invalid, isRecord, 
 import { isComplete, runOf } from './procedures.js'
 import { projectSessionArchived } from './project-handoff.js'
 import { claimOf } from './projects.js'
-import { hasTaskSession, managerAddress, withNotice, withTasks } from './tasks.js'
+import { hasTaskSession, managerAddress, withNotice, withTasks, withTaskWake } from './tasks.js'
 import { halted, isPromptWatch } from './watch/classification.js'
 import { isStopped, isUnlocked } from './wake.js'
 
@@ -177,7 +177,8 @@ export function checkWanted(doc, { id, taskId }) {
 const withWatch = (doc, task, watch) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), { ...task, watch }) })
 /**
  * `doc` with how the check `id` ended (core's outcome, or cancelled). A failed one is only shown: the next comes on time (the owner,
- * 2026-12-24). A find stops the watch and is told once to whoever manages the task, for the owner to hear.
+ * 2026-12-24). A find stops the watch and is told once to whoever manages the task, for the owner to hear, and to the task's own
+ * Session, whoever set the watch and whatever the task waits for (`found` on its wake record: board-context.js derive tells it).
  */
 export function checkEnded(doc, { id, taskId }, { status, text, note, code }, at) {
   const task = doc.tasks.find((item) => item.id === taskId)
@@ -190,7 +191,8 @@ export function checkEnded(doc, { id, taskId }, { status, text, note, code }, at
   if (status !== CHECK_STATUS.found) return withWatch(doc, task, { ...watch, lastCheck: { at, failed: true, ...(code === undefined ? {} : { code }) } })
   const found = { text, at }
   const next = revisedTask(task, { watch: { ...halted(watch, WATCH_STATE.fired), firedAt: at, lastCheck: { at }, found } }, at)
-  return withNotice(withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), next), { at }), {
+  const stopped = withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), next), { at })
+  return withNotice(hasTaskSession(task) ? withTaskWake(stopped, taskId, (record) => ({ ...record, found: watch.id })) : stopped, {
     noticeId: WATCH.notice(watch.id), taskIds: [taskId], foundId: watch.id, wake: true, text: WATCH.foundNotice(task, found, hasTaskSession(task)), ...managerAddress(task),
   })
 }

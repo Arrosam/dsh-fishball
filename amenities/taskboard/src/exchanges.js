@@ -185,15 +185,17 @@ export const withdrawStranded = (doc) => doc.tasks.reduce((next, task) => (task.
  * The manager's words (an exchange or a requirement addition) that a turn of the Task took but ended before reading, the
  * owner's Stop above all: DSH drops such a message. They are queued again under a new key, a bounded number of times; the
  * Stop's latch then holds them until the owner continues the task. A retired script watch's notice (watch/retirement.js),
- * which may be its manager's, is too; it goes to whoever is responsible by now. So is what a watch found, always to the manager.
+ * which may be its manager's, is too; it goes to whoever is responsible by now. So is what a watch found, to the lane it was on: the
+ * manager's, or the Task's while that is open.
  */
-export function redeliver(doc, { key, summary, payloadRef: { redelivery = 0, projectId: _past, ...ref } }) {
+export function redeliver(doc, { key, summary, payloadRef: { redelivery = 0, projectId: past, ...ref } }) {
   const { taskIds: [taskId] } = ref
   const task = doc.tasks.find((item) => item.id === taskId)
-  if (task === undefined || (isClosed(task) && ref.foundId === undefined) || redelivery >= EXCHANGE_LIMIT.redeliveries) return doc
+  const managersFind = ref.foundId !== undefined && past !== undefined
+  if (task === undefined || (isClosed(task) && !managersFind) || redelivery >= EXCHANGE_LIMIT.redeliveries) return doc
   return withNotice(doc, {
     ...ref, noticeId: [key, redelivery + 1].join(SCHEDULE.notice.separator), text: summary, wake: true,
-    ...(ref.foundId === undefined ? factAddress(task) : managerAddress(task)), redelivery: redelivery + 1,
+    ...(managersFind ? managerAddress(task) : factAddress(task)), redelivery: redelivery + 1,
   })
 }
 
