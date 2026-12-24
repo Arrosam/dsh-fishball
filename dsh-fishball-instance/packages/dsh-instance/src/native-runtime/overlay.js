@@ -80,9 +80,9 @@ export function launchOverlay(paths, record, childModule, limits, control, entri
   const config = { mainHome: paths.mainHome, hostId: record.hostId, instanceId: record.instanceId, limits, control }
   return [
     ...overlays,
-    hmrRoots.length
-      ? { id: ROW.hmr, disabled: false, config: { ...rows.get(ROW.hmr).config, root: hmrRoots } }
-      : { id: ROW.hmr, disabled: true },
+    // DSH's own hot reload stays as the profile has it: without it the child's Plugins page cannot
+    // uninstall a plugin (`stop-profile`, design §28). Live development adds the module roots.
+    ...hmrRoots.length ? [{ id: ROW.hmr, disabled: false, config: { ...rows.get(ROW.hmr).config, root: hmrRoots } }] : [],
     { id: ROW.webserver, disabled: false, config: { ...rows.get(ROW.webserver).config, ...WEB_CONFIG, port: ports.port } },
     { id: ROW.webRuntime, disabled: false, config: { ...rows.get(ROW.webRuntime).config, ...WEB_RUNTIME_CONFIG } },
     { insert: [

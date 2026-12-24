@@ -38,8 +38,8 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   `workspace`, `os-home`, `agents-home`, `tmp`, `launches`, the owner marker, the lifecycle secret
   and logs. The DSH home must be a canonical real path, else `INVALID_MAIN_HOME`.
 - **How it starts:** with the main process's own executable and arguments (debugger flags
-  dropped), `127.0.0.1` with an OS port, server HMR off unless live development is enabled. The launch overlay carries
-  that, the two instance rows (the lifecycle row and the child-side row `dsh-instance-child`, whose config holds
+  dropped), `127.0.0.1` with an OS port, DSH's own configuration reload on; modules are watched only in live
+  development. The launch overlay carries that, the two instance rows (the lifecycle row and the child-side row `dsh-instance-child`, whose config holds
   the target URL) and the isolation of the child's instructions and skills from yours. No guard row
   and no token: the guards are fishball-core's own patch.
 - **Placement:** at every start, before the profile loads, `fishball-core` (which carries the
@@ -215,9 +215,14 @@ Preserve other values in the row if editing an existing override, then restart t
 
 ## Plugins for Fishball
 
-Only this DSH runs pnpm on the child profile (design §28): a pnpm run inside the child used the
-child's private home and refused the store the set install had linked (`ERR_PNPM_UNEXPECTED_STORE`).
-The instance mounts DSH's own plugin manager for the child profile, on first use, in an isolated
+Plugins are installed, updated and uninstalled from Fishball's own Plugins page or from this DSH
+(design §28). Both run the same pnpm with the same settings: at each start the instance hands the
+child this DSH's pnpm command and the environment its plugin manager gives it
+(`package-manager.json` in the launch directory, `mainPackageManager`), and the child uses them for
+package operations only. With its own private home, the child's pnpm refused the store the set
+install had linked (`ERR_PNPM_UNEXPECTED_STORE`). A change on Fishball's page applies at once.
+
+For this DSH's side the instance mounts DSH's own plugin manager for the child profile, on first use, in an isolated
 scope (`src/host/child-plugins.js`): DSH's inspect, install, cancel, registry fallbacks, progress
 and build-script approval run unchanged; it does not reload this DSH and is hidden from the
 browser gateway. After a change the child's bundle list is written (with a backup) and the child
