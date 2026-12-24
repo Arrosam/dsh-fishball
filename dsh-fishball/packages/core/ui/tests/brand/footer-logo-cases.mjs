@@ -3,7 +3,7 @@
  * Project sessions list (the button [data-fishball-session-kind="main"][data-fishball-nav="fishball"], mounted from
  * the page's sidebar.footer.action entry fishball-page.sessions with its owner prop {wide}). Re-baselined for the
  * main-session appearance (the lead, 2026-12-21; it replaces the Logo theme rows of 2026-12-09, where 'deepseek' drew
- * DSH's FishLogo and the fish was 16 / 18px): the row shows main's tile (20px in the wide row since 2026-12-23, 24px in the rail), its glyph at two thirds, in the wide row AND the
+ * DSH's FishLogo and the fish was 16 / 18px): the row shows main's tile (26px in the wide row since 2026-12-25, 24px in the rail), its glyph at two thirds, in the wide row AND the
  * rail, carries data-fishball-nav-icon = the shown icon key, never draws DSH's FishLogo, and the fish's eye is the
  * accent; it follows core's form ('fishball-core') live.
  *
@@ -59,7 +59,7 @@ export function registerFooterLogo(t) {
 
   // ------------------------------------------------------------------ BVA: wide true / false -> that view's tile and glyph
   for (const [where, wide] of WIDTHS) {
-    t('FOOTER-LOGO-BVA-01', where, 'owner prop wide ' + wide + ': the main row\'s glyph is two thirds of its tile (20px in the wide row, 24px in the rail)', async (c) => {
+    t('FOOTER-LOGO-BVA-01', where, 'owner prop wide ' + wide + ': the main row\'s glyph is two thirds of its tile (26px in the wide row, 24px in the rail)', async (c) => {
       const p = await appearancePage(c, { settings: {}, mainIcon: null, wide })
       assertRow(p, 'fishball', 'magenta', where)
     })

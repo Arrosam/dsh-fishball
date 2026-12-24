@@ -56,7 +56,7 @@ drawing (`set_project_icon`, a candidate shown only while it exists), and eight 
 fishball-ui's `BRAND.accent.fishball.color`; Coral, Amber, Leaf, Mint, Blue, Violet, Slate) plus a Custom `#RGB` /
 `#RRGGBB`. Icon and colour are independent; a redraw only updates the candidate. An owner who never saved sees the
 current look (the drawing and its colour, else the fish in magenta, a DeepSeek-logo owner's blue as Custom). The
-brand mark, the main session row and the main reply avatar draw the icon on a 24px tile of the colour (20px in the wide session list, the Project tiles' size, 2026-12-23); the tag's hard
+brand mark, the main session row and the main reply avatar draw the icon on a 24px tile of the colour (26px in the wide session list, §42.9 Everything; 20px before 2026-12-25, the Project tiles' size, 2026-12-23); the tag's hard
 shadow and the fish eye take the colour; fishball-page publishes it on `<html>` as `--fishball-theme` for the task
 board's 30% hover tint. The Task board's mark (main's board header, 26px, and the way back to it in a directory, 14px) is the same tile, which
 fishball-page publishes there too (owner, 2026-12-23; before, a fixed magenta fish); a Project's own board has that Project's icon in its header. Nothing else is recoloured. The shared rules live in fishball-ui's `src/main-appearance.js`.
