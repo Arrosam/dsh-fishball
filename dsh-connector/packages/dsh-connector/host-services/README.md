@@ -24,7 +24,7 @@ or a code here is a K3 amendment.
 - **Removed (the owner, 2026-12-22):** `dshConnectorSessions` (`sessions.d.ts`: permission delegates, bounded
   reads, Stop, `start`) and `dshConnectorToolOverrides` (`overrides.d.ts`: name shadowing). Their only consumer,
   dsh-connector-watchdog, was removed the same day. Breaking for a plugin that injects either; no replacement
-  ([release note](<../../../../docs/releases/unreleased.md>)).
+  ([release note](<../../../../docs/releases/1.4.0.md>)).
 
 ## Frozen choices
 

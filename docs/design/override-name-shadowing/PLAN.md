@@ -1,7 +1,7 @@
 # Connector override as name shadowing — Stage 1: feasibility and plan
 
 > **Removed (the owner, 2026-12-22):** the feature this document designs is gone from the connector, and so is its
-> only consumer, `dsh-connector-watchdog` ([release note](<../../releases/unreleased.md>)). Kept as history.
+> only consumer, `dsh-connector-watchdog` ([release note](<../../releases/1.4.0.md>)). Kept as history.
 
 Status: **plan only** (stage 1 of the feature-dev flow). Nothing here is implemented.
 Base: `staging` at `994da392` (feat/watchdog-single-toggle merged).

@@ -4,7 +4,7 @@ Owner spec (2026-12-10): "Connector 的 override 功能只要做到 connector �
 
 > **Removed (the owner, 2026-12-22).** `dshConnectorToolOverrides`, its name shadowing and the Tool overrides
 > tab are gone from the connector, with `dshConnectorSessions`: `dsh-connector-watchdog`, their only consumer,
-> was removed the same day. There is no replacement ([release note](<../../releases/unreleased.md>)). Everything
+> was removed the same day. There is no replacement ([release note](<../../releases/1.4.0.md>)). Everything
 > below is history.
 
 This replaces the v1 design (wrap / replace / stages around a built-in tool's body, owner switches

@@ -1,7 +1,7 @@
 # Connector override as name shadowing — Stage 1: architecture
 
 > **Removed (the owner, 2026-12-22):** the feature this document designs is gone from the connector, and so is its
-> only consumer, `dsh-connector-watchdog` ([release note](<../../releases/unreleased.md>)). Kept as history.
+> only consumer, `dsh-connector-watchdog` ([release note](<../../releases/1.4.0.md>)). Kept as history.
 
 Status: **architecture only** (stage 1 deliverable of the feature-dev flow). Nothing here is implemented.
 Base: branch `design/override-name-shadowing` at `1ec0ea07` (PLAN.md), on `staging` `994da392`.

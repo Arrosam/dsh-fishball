@@ -93,7 +93,7 @@ loads but does nothing: no tools, no supervision, no message. Remove it
 
 **Breaking for plugins (2026-12-22):** the host services `dshConnectorSessions` (permission delegates,
 read, Stop, start) and `dshConnectorToolOverrides` (name shadowing) were removed, with no replacement
-([release note](<../../../docs/releases/unreleased.md>)). Plugins still add their own tools and events
+([release note](<../../../docs/releases/1.4.0.md>)). Plugins still add their own tools and events
 through `dshConnectorTools`.
 
 ## Uninstall
