@@ -1,16 +1,13 @@
 // Owner decisions of 2026-12-22 (N1-N4): new work tasks get their task session by default; existing ones never do by
 // themselves; no path makes a second session of one task; a failed lead is visible on the task and retryable. Black box,
 // from the requirements only; worlds: ./ps1-worker/world.mjs (the real row over a fake core) and, for batches with a
-// scheduled Watch, the real service over ./s04a/world.mjs with the real Watch coordinator over a fake Host schedule.
+// watching task, the real service over ./s04a/world.mjs.
 // Techniques: EP (config x task kind), decision table (journal state x setting x restart / manager start), ST.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts } from './tb2a/world.mjs'
 import { P, QUESTION, T1, TARGET, W1, accepted, ensured, failureOf, fixture, holdEnsures, json, next, refused, sessionsOf, until, work, world } from './ps1-worker/world.mjs'
 import { S04A, fakeCore, handoffOf, item as batchItem, memoryDomain, openBoard } from './s04a/world.mjs'
-import { coordinatorHarness, makeWatchInput } from './watch-slice-a/helpers.mjs'
-import { ids } from './unit/scheduler.mjs'
-import { answer as answerOf } from './v4-support.mjs'
 
 const A = W1.action
 const S = TB2A.status
@@ -63,20 +60,18 @@ test('PS1W-ON-EP-02 every new work card, in_progress and blocked alike, gets exa
   }
 })
 
-const watchItem = () => ({ title: next('watch'), kind: S.watching, status: S.watching, watch: makeWatchInput() })
-/** The real service over a stored board, with the real Watch coordinator and a fake Host schedule. */
-async function watchBoard(t, domain, options = {}) {
-  const core = fakeCore()
-  const board = await openBoard(t, domain, core, undefined, { taskSessions: true })
-  return { ...await coordinatorHarness(t, { ...options, world: { ...board, newId: ids() } }), core }
+const watchItem = () => ({ title: next('watch'), kind: S.watching, status: S.watching, watch: { prompt: 'fbtest look at the page', everyMinutes: 60 } })
+/** The real service over a stored board. */
+async function watchBoard(t, domain) {
+  const board = await openBoard(t, domain, fakeCore(), undefined, { taskSessions: true })
+  return { ...board, task: (id) => board.doc().tasks.find((x) => x.id === id) }
 }
-const SCHEDULED = Object.freeze({ ok: false, code: 'scheduled-watch' })
 const BATCH = Object.freeze({
   mixed: () => [batchItem('mixed one').task, watchItem(), batchItem('mixed two', { status: S.blocked, block: BLOCK }).task],
   'watching only': () => [watchItem(), watchItem()],
 })
 for (const [label, make] of Object.entries(BATCH)) {
-  test('PS1W-ON-BATCH-01 a ' + label + ' batch is journaled with positions and handoffs in line: work cards one session each, scheduled watches none; replays of the call, at once, later and after a cold start, create no second card, session or Host schedule', async (t) => {
+  test('PS1W-ON-BATCH-01 a ' + label + ' batch is journaled with positions and handoffs in line: work cards one session each, watching cards none and their watch instead of a handoff; replays of the call, at once, later and after a cold start, create no second card, session or watch', async (t) => {
     const domain = memoryDomain()
     const w = await watchBoard(t, domain)
     const tasks = make()
@@ -93,14 +88,14 @@ for (const [label, make] of Object.entries(BATCH)) {
     assert.deepEqual(record.items.map((x) => [x.position, x.taskId]), created.flatMap((c, i) => (isWatch(i) ? [] : [[i, c.id]])), 'an item\'s position is its place in the batch')
     for (const [i, card] of created.entries()) {
       const bound = w.task(card.id).taskSessionId ?? null
-      if (isWatch(i)) assert.deepEqual([card.handoff, bound], [SCHEDULED, null], 'watch ' + i)
+      if (isWatch(i)) assert.deepEqual([Object.hasOwn(card, 'handoff'), card.watch.prompt, card.watch.state, card.watch.id, bound], [false, tasks[i].watch.prompt, 'armed', w.task(card.id).watch.id, null], 'watch ' + i)
       else assert.deepEqual(card.handoff, { ok: true, taskSessionId: record.items.find((x) => x.taskId === card.id).sessionId }, 'work ' + i)
     }
     const watches = tasks.filter((_, i) => isWatch(i)).length
-    const totals = () => [w.doc().tasks.length, w.doc().handoffs.length, w.core.reserveCalls.length, new Set(w.core.ensureCalls.map((c) => c.request.sessionId)).size, w.callsOf('create').length]
+    const totals = () => [w.doc().tasks.length, w.doc().handoffs.length, w.core.reserveCalls.length, new Set(w.core.ensureCalls.map((c) => c.request.sessionId)).size, new Set(w.doc().tasks.map((x) => x.watch?.id).filter(Boolean)).size]
     // A replay asks core again for a brief not yet admitted (its reentrant ensure), always under the same session id.
     const expected = [tasks.length, 1, tasks.length - watches, tasks.length - watches, watches]
-    assert.deepEqual(totals(), expected, 'cards, records, reserves, sessions, schedules')
+    assert.deepEqual(totals(), expected, 'cards, records, reserves, sessions, watches')
     assert.deepEqual(twin.created.map((c) => c.id), created.map((c) => c.id), 'the concurrent replay')
     const again = accepted(await add(w), 'a later replay')
     assert.deepEqual(again.created, created)
@@ -108,7 +103,7 @@ for (const [label, make] of Object.entries(BATCH)) {
     const cold = await watchBoard(t, domain)
     const replay = accepted(await add(cold), 'a replay after a cold start')
     assert.deepEqual(replay.created, created)
-    assert.deepEqual([cold.doc().tasks.length, cold.doc().handoffs.length, cold.core.reserveCalls.length, cold.callsOf('create').length], [tasks.length, 1, 0, 0])
+    assert.deepEqual([cold.doc().tasks.length, cold.doc().handoffs.length, cold.core.reserveCalls.length], [tasks.length, 1, 0])
   })
 }
 
@@ -289,17 +284,6 @@ test('PS1W-ON-REPLAY-01 a replayed taskboard_add is answered from its receipt af
     assert.deepEqual([json(w.doc().tasks), w.taskCalls.reserve.length], [before, reserves], label)
     fresh(await w.manage(P.own, TB2A.tool.add, { tasks: [work()] }, { callId: 'call-fbtest-new-' + label }))
   }
-})
-
-test('PS1W-ON-REPLAY-02 a replayed batch with a scheduled Watch is answered from its receipt although the Watch preset is unavailable now', async (t) => {
-  const domain = memoryDomain()
-  const tasks = BATCH.mixed()
-  const add = (board, requestId) => answerOf(() => board.service.add({ tasks }, [], { requestId }))
-  const out = accepted(await add(await watchBoard(t, domain), 'fbtest-preset'))
-  const cold = await watchBoard(t, domain, { presetMissing: true })
-  assert.deepEqual(accepted(await add(cold, 'fbtest-preset')).created, out.created)
-  assert.equal(cold.callsOf('create').length, 0)
-  refused(await add(cold, 'fbtest-preset-new'), 'watch-preset-unavailable')
 })
 
 // ------------------------------------------------------------------------------------------------ port lastWork

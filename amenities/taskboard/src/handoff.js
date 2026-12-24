@@ -17,6 +17,8 @@ import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import { failureOver, tellFailure } from './failures.js'
 import { isManagerStopped } from './wake.js'
+import { PROMPT_WATCH } from './constants/prompt-watch.js'
+import { isPromptWatch } from './watch/classification.js'
 
 export const HANDOFF = Object.freeze({
   /** core's instance member; a core without it hands nothing off. */
@@ -49,8 +51,6 @@ export const HANDOFF = Object.freeze({
     unavailable: 'task-session-unavailable',
     /** The config switch is off: the card was created, but no task session was reserved or briefed. */
     disabled: 'task-sessions-disabled',
-    /** A scheduled watching card: its Host schedule is its trigger, so it never gets a task session. */
-    scheduled: 'scheduled-watch',
     /** The Session was started, but its first turn ended with an error before it took its brief in (an unavailable model). */
     firstTurn: 'task-first-turn-failed',
     /** A rejection that carries no code of its own. */
@@ -83,12 +83,13 @@ const additionsOf = (task) => (task.additions?.length ? [HANDOFF.brief.section(H
 /**
  * A card's brief as content blocks: its id, title, goal, acceptance criteria and background (and a watching card's
  * reaction) in one text block, then, only when the host stored owner words for it (T05), a heading and those blocks
- * exactly as admitted.
+ * exactly as admitted. A watching card with a prompt is started by its first check, which is then its brief.
  * @param {object} task - a stored card.
  * @returns {object[]}
  */
 export function briefOf(task) {
   const { brief: B } = HANDOFF
+  if (isWatching(task) && isPromptWatch(task)) return [text([B.head(task), PROMPT_WATCH.check(task, task.watch)].join(B.separator))]
   const body = [B.head(task), ...sectionsOf(task).map(([heading, field]) => B.section(heading, task[field])), ...additionsOf(task), ...blockOf(task)].join(B.separator)
   const ownerWords = task.ownerWords ?? NO_OWNER_WORDS
   return ownerWords.length === 0 ? [text(body)] : [text(body), text(B.ownerWords), ...structuredClone(ownerWords)]
@@ -117,7 +118,7 @@ export function newHandoffRequest({ requestId, at, project, created, tasks, rese
   const byId = new Map(tasks.map((task) => [task.id, task]))
   return {
     requestId, at, project, created: structuredClone(created),
-    // A card without a reservation (a scheduled watch) is part of the request but is never handed off.
+    // A card without a reservation (a watching task, which its first check starts) is part of the request but not handed off now.
     items: created.flatMap((card, position) => (reservations[position] === undefined ? [] : [{
       position, taskId: card.id, sessionId: reservations[position].sessionId,
       messageId: handoffMessageId(card.id), brief: briefOf(byId.get(card.id)),

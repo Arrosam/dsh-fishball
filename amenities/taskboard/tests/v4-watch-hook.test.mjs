@@ -6,7 +6,6 @@ import test from 'node:test'
 import { inputs, row } from './system/cases.mjs'
 import { TOOL } from './system/constants.mjs'
 import { sharedWorld } from './system/world.mjs'
-import { withBrief } from './work-brief.mjs'
 import { registerPrompt } from '../src/prompt.js'
 import { BLOCK, CODE, HOOK_DEF, KIND, STATUS, WATCH_STATE, answer, json, refused, v4World } from './v4-support.mjs'
 
@@ -17,16 +16,16 @@ const title = (label) => 'fbtest v4 watch ' + label + ' ' + Date.now().toString(
 const addWatching = async (tb, label, extra = {}) => tb.seedLegacyWatching({ title: title(label), ...extra })
 
 row(world, 'TB4-WH-EP-03', 'add takes the kind', '(updated, A01: taskboard_add now creates watching cards) taskboard_add with kind watching and status in_progress is refused whole INITIAL_STATUS_NOT_ALLOWED on tasks[0].status (allowed [watching]), and with status watching plus a block invalid-input on tasks[0].block, no revision; with status watching alone it creates an unarmed watching card and saves no hook', async (tb) => {
-  for (const [item, code, field] of [[{ status: STATUS.inProgress }, CODE.initialNotAllowed, 'tasks[0].status'], [{ status: STATUS.watching, block: BLOCK.time() }, CODE.invalidInput, 'tasks[0].block']]) {
+  for (const [item, code, field] of [[{ status: STATUS.inProgress, watch: { prompt: 'fbtest look' } }, CODE.initialNotAllowed, 'tasks[0].status'], [{ status: STATUS.watching, watch: { prompt: 'fbtest look' }, block: BLOCK.time() }, CODE.invalidInput, 'tasks[0].block']]) {
     const before = await tb.read()
-    const out = await tb.tool(TOOL.add, { tasks: [withBrief({ title: title('kind'), kind: KIND.watching, ...item })] })
+    const out = await tb.tool(TOOL.add, { tasks: [{ title: title('kind'), kind: KIND.watching, ...item }] })
     refused(out, code, field)
     if (code === CODE.initialNotAllowed) assert.deepEqual(out.allowed, [STATUS.watching], json(out))
     assert.equal((await tb.read()).revision, before.revision)
   }
   const hooks = (await tb.read()).watchHooks.map((h) => h.id)
   const task = await tb.task(await addWatching(tb, 'kind'))
-  assert.deepEqual([task.kind, task.status, task.watch?.state ?? null, task.watch?.model], [KIND.watching, STATUS.watching, null, 'legacy'], json(task))
+  assert.deepEqual([task.kind, task.status, task.watch?.state ?? null, task.watch?.model], [KIND.watching, STATUS.watching, null, 'old'], json(task))
   assert.deepEqual((await tb.read()).watchHooks.map((h) => h.id), hooks, 'no hook saved')
 })
 

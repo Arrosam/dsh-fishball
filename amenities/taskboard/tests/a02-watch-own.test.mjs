@@ -44,9 +44,9 @@
  * A02-U5 (BVA/EP at) now−1, now (ISO and epoch), zoneless ISO, garbage, '', null, true, missing refused; now+1 (ISO Z,
  *   epoch) and a +13:00 offset ISO accepted with dueAt that instant.
  * A02-U6 (BVA/EP title) '', blank, 201, 201 padded, a number, missing refused; 1, 200, 200 padded accepted.
- * A02-U7 (EP hook shape) hook missing / null / string / array / number → hook; kind poll / taskDone / Timer / '' →
+ * A02-U7 (EP hook shape) hook missing → the three uses; null / string / array / number → hook; kind poll / taskDone / Timer / '' →
  *   hook.kind; timer with at / script / intervalMs / id / hookId, time with delayMs → hook.
- * A02-U8 (EP arguments) id, status, author, sessionId, watch, hookId, note → invalid-input naming the key.
+ * A02-U8 (EP arguments) id, status, author, sessionId, hookId, note → invalid-input naming the key; watch beside hook → the three uses.
  * A02-U9 (ST/DT card state) stale v−1 / v+1; v accepted; dropped → TASK_CLOSED taskId; work card → TASK_KIND_WATCHING
  *   taskId; fired → re-armed (new id, armed).
  * A02-U10 (DT binding) the card bound to another Session, an unbound card, a binding changed in the persisted board
@@ -70,7 +70,8 @@ const { taskEntries } = await importBound(path.join(import.meta.dirname, '..', '
 /** The A02 oracle (the lead's requirements of 2026-12-19). */
 const A02 = Object.freeze({
   tool: 'taskboard_watch_own', read: 'taskboard_read_own',
-  parameters: Object.freeze(['expectedVersion', 'hook', 'taskId']),
+  /** docs/design/simple-watch added the watch with a prompt: one call gives exactly one of hook, watch and action (with armId and text). */
+  parameters: Object.freeze(['action', 'armId', 'expectedVersion', 'hook', 'taskId', 'text', 'watch']),
   answerKeys: Object.freeze(['ok', 'task']),
   kind: Object.freeze({ timer: 'timer', time: 'time' }),
   armPrefix: 'wa_', hookPrefix: 'wh_', armed: 'armed', fired: 'fired',
@@ -79,7 +80,7 @@ const A02 = Object.freeze({
     invalidInput: 'invalid-input', notOwned: 'task-not-owned', required: 'task-id-required', closed: 'TASK_CLOSED',
     stale: 'stale', kindWatching: 'TASK_KIND_WATCHING', notFound: 'not-found', notManager: 'not-manager',
   }),
-  field: Object.freeze({ hook: 'hook', kind: 'hook.kind', delayMs: 'hook.delayMs', at: 'hook.at', title: 'hook.title', taskId: 'taskId' }),
+  field: Object.freeze({ hook: 'hook', kind: 'hook.kind', delayMs: 'hook.delayMs', at: 'hook.at', title: 'hook.title', taskId: 'taskId', use: 'hook|watch|action' }),
 })
 /** Test data only. */
 const DATA = Object.freeze({
@@ -216,7 +217,7 @@ async function armsUnit(w, port, args, expected) {
   const saved = hooks.find((h) => h.id === arm.hookId)
   assert.ok(saved && !was.some((h) => h.id === arm.hookId), 'the arm\'s hookId is the new definition: ' + json(hooks))
   assert.deepEqual([saved.title, saved.kind], [expected.title, expected.kind], 'the definition: ' + json(saved))
-  assert.deepEqual([out.task.watch?.id, out.task.watch?.state], [arm.id, A02.armed], 'the answer carries the arm: ' + json(out.task.watch))
+  assert.deepEqual([out.task.watch?.model, out.task.watch?.title, out.task.watch?.kind, out.task.watch?.state], ['old', expected.title, expected.kind, A02.armed], 'the answer shows the arm: ' + json(out.task.watch))
   sameInstant(out.task.watch?.dueAt, expected.dueAt, 'the answer\'s dueAt')
   assert.deepEqual(othersOf(w.doc(), port.id), othersOf(doc, port.id), 'only the caller\'s card and the definitions change')
   return stored
@@ -224,7 +225,7 @@ async function armsUnit(w, port, args, expected) {
 /** A timer arm of delayMs at the current clock (expected dueAt = clock + delayMs). */
 const armTimer = (w, port, delayMs, extra) => armsUnit(w, port, ownArgs(port, timer(delayMs), extra), { title: timer(delayMs).title, kind: A02.kind.timer, dueAt: w.now() + delayMs })
 
-test('A02-U1 acceptance A02-1 (ST unarmed → armed): at a fixed clock the unarmed watching task\'s own Session submits {title, kind timer, delayMs 60000}: armed, dueAt exactly 60000 ms after the submit clock, the answer carries id, state and dueAt', async (t) => {
+test('A02-U1 acceptance A02-1 (ST unarmed → armed): at a fixed clock the unarmed watching task\'s own Session submits {title, kind timer, delayMs 60000}: armed, dueAt exactly 60000 ms after the submit clock, the answer shows its title, kind, state and dueAt', async (t) => {
   const w = await v4World(t)
   const A = await ownCard(w, 'acceptance 1')
   assert.equal(w.task(A.id).watch?.state ?? null, null, 'precondition: unarmed: ' + json(w.task(A.id).watch))
@@ -359,13 +360,13 @@ test('A02-U6 BVA/EP title: 1–200 characters after trimming; empty, blank, 201,
   assert.equal(w.task(A.id).watch.title.trim(), titleOf(A02.titleMax))
 })
 
-test('A02-U7 EP hook shape: missing, null, a string, an array or a number → hook; kind poll, taskDone, Timer, empty or missing → hook.kind; a member another kind owns or none owns → hook', async (t) => {
+test('A02-U7 EP hook shape: missing → the three uses, one of which a call gives; null, a string, an array or a number → hook; kind poll, taskDone, Timer, empty or missing → hook.kind; a member another kind owns or none owns → hook', async (t) => {
   const w = await v4World(t)
   const A = await ownCard(w, 'shape')
   const valid = timer(DATA.minuteMs)
   const { kind: _gone, ...noKind } = valid
   await refusedTable(w, A, [
-    ['hook missing', { taskId: A.id }, A02.code.invalidInput, A02.field.hook],
+    ['hook missing', { taskId: A.id }, A02.code.invalidInput, A02.field.use],
     ['hook null', ownArgs(A, null), A02.code.invalidInput, A02.field.hook],
     ['hook a string', ownArgs(A, 'in a minute'), A02.code.invalidInput, A02.field.hook],
     ['hook an array', ownArgs(A, [valid]), A02.code.invalidInput, A02.field.hook],
@@ -387,7 +388,7 @@ test('A02-U7 EP hook shape: missing, null, a string, an array or a number → ho
   await armTimer(w, A, DATA.minuteMs)
 })
 
-test('A02-U8 EP arguments: id, status, author, sessionId, watch, hookId and note are invalid-input naming the key; nothing written', async (t) => {
+test('A02-U8 EP arguments: id, status, author, sessionId, hookId and note are invalid-input naming the key, a watch beside the hook the three uses; nothing written', async (t) => {
   const w = await v4World(t)
   const A = await ownCard(w, 'args')
   const hook = timer(DATA.minuteMs)
@@ -397,7 +398,7 @@ test('A02-U8 EP arguments: id, status, author, sessionId, watch, hookId and note
     ['status dropped', ownArgs(A, hook, { status: STATUS.dropped }), A02.code.invalidInput, 'status'],
     ['author', ownArgs(A, hook, { author: A.agent.id }), A02.code.invalidInput, 'author'],
     ['sessionId', ownArgs(A, hook, { sessionId: A.agent.id }), A02.code.invalidInput, 'sessionId'],
-    ['watch', ownArgs(A, hook, { watch: { hookId: DATA.unknownHook } }), A02.code.invalidInput, 'watch'],
+    ['watch', ownArgs(A, hook, { watch: { hookId: DATA.unknownHook } }), A02.code.invalidInput, A02.field.use],
     ['hookId', ownArgs(A, hook, { hookId: DATA.unknownHook }), A02.code.invalidInput, 'hookId'],
     ['note', ownArgs(A, hook, { note: DATA.note }), A02.code.invalidInput, 'note'],
   ])
@@ -499,7 +500,7 @@ async function armed(tb, t, hook) {
   const card = await storedCard(tb, t.id)
   assert.deepEqual([card.status, card.watch?.state, card.watch?.kind, card.watch?.title], [SYS_STATUS.watching, A02.armed, hook.kind, hook.title], json(card.watch))
   assert.ok(String(card.watch.id).startsWith(A02.armPrefix) && String(card.watch.hookId).startsWith(A02.hookPrefix), json(card.watch))
-  assert.deepEqual([out.value.task.watch?.id, out.value.task.watch?.state], [card.watch.id, A02.armed], 'the answer carries the arm: ' + json(out.value.task.watch))
+  assert.deepEqual([out.value.task.watch?.title, out.value.task.watch?.kind, out.value.task.watch?.state], [hook.title, hook.kind, A02.armed], 'the answer shows the arm: ' + json(out.value.task.watch))
   sameInstant(out.value.task.watch?.dueAt, card.watch.dueAt, 'the answer\'s dueAt')
   const board = await tb.storedBoard()
   assert.equal(board.watchHooks.length, hooks + 1, 'one new definition')
@@ -509,7 +510,7 @@ async function armed(tb, t, hook) {
   return card
 }
 
-row(world, 'A02-1', 'own timer', 'ST unarmed → armed: a watching card created by taskboard_add and bound to its own task Session arms {title, kind timer, delayMs 60000} through taskboard_watch_own: stored armed, dueAt − armedAt = 60000, the answer carries id, state and dueAt; the tool is declared {taskId, hook, expectedVersion} and offered to task Sessions only', async (tb) => {
+row(world, 'A02-1', 'own timer', 'ST unarmed → armed: a watching card created by taskboard_add and bound to its own task Session arms {title, kind timer, delayMs 60000} through taskboard_watch_own: stored armed, dueAt − armedAt = 60000, the answer shows its title, kind, state and dueAt; the tool declares exactly its fields and offered to task Sessions only', async (tb) => {
   const A = await watchingTask(tb, 'a02 A')
   assert.equal((await storedCard(tb, A.id)).watch?.state ?? null, null, 'precondition: unarmed')
   const card = await armed(tb, A, timer(DATA.minuteMs, 'fbtest a02 in a minute'))

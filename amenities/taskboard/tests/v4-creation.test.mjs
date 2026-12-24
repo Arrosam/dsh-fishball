@@ -43,7 +43,7 @@ row(world, 'TB4-CR-EP-02', 'whole batch', 'one bad item anywhere refuses the who
   const ok = (label) => ({ title: title(label), status: STATUS.inProgress })
   await refusedWhole(tb, [ok('b0'), ok('b1'), { title: title('b2') }], (out) => initialRefusal(out, CODE.initialRequired, 2, null))
   await refusedWhole(tb, [ok('c0'), { title: title('c1'), status: STATUS.blocked }], (out) => assert.deepEqual([out.code, out.field], [CODE.invalidInput, 'tasks[1].block'], json(out)))
-  await refusedWhole(tb, [ok('d0'), { title: title('d1'), status: STATUS.inProgress, kind: KIND.watching }], (out) => assert.deepEqual([out.code, out.field], [CODE.initialNotAllowed, 'tasks[1].status'], json(out)))
+  await refusedWhole(tb, [ok('d0'), { title: title('d1'), status: STATUS.inProgress, kind: KIND.watching, watch: { prompt: 'fbtest look' } }], (out) => assert.deepEqual([out.code, out.field], [CODE.initialNotAllowed, 'tasks[1].status'], json(out)))
 })
 
 /** README §3 decision table status × block (and kind): [label, item, expected code or null (created), field]. */
@@ -58,10 +58,10 @@ const DECISIONS = Object.freeze([
   ['blocked, a dependency on an unknown task', { status: STATUS.blocked, block: BLOCK.dependency('t_00000000-0000-4000-8000-00000000fb40') }, 'any'],
   ['kind work', { status: STATUS.inProgress, kind: KIND.work }, null],
   // Updated, A01: taskboard_add creates watching cards; a watching kind needs status watching.
-  ['kind watching, status in_progress', { status: STATUS.inProgress, kind: KIND.watching }, CODE.initialNotAllowed, 'tasks[0].status'],
-  ['kind watching, status watching without schema:2 watch', { status: STATUS.watching, kind: KIND.watching }, CODE.invalidInput, 'tasks[0].watch'],
+  ['kind watching, status in_progress', { status: STATUS.inProgress, kind: KIND.watching, watch: { prompt: 'fbtest look' } }, CODE.initialNotAllowed, 'tasks[0].status'],
+  ['kind watching, status watching without a watch', { status: STATUS.watching, kind: KIND.watching }, CODE.invalidInput, 'tasks[0].watch'],
 ])
-row(world, 'TB4-CR-DT-01', 'status × block × kind', 'decision table: ' + DECISIONS.map(([l, , c]) => l + ' → ' + (c ?? 'created')).join('; ') + '; every refusal is whole and writes nothing; a created task is of the given kind (work when omitted) in the given status, a watching one unarmed', async (tb) => {
+row(world, 'TB4-CR-DT-01', 'status × block × kind', 'decision table: ' + DECISIONS.map(([l, , c]) => l + ' → ' + (c ?? 'created')).join('; ') + '; every refusal is whole and writes nothing; a created task is of the given kind (work when omitted) in the given status', async (tb) => {
   await inputs(DECISIONS, async (label, item, code, field) => {
     const tasks = [{ title: title(label), ...item }]
     if (code === null) {

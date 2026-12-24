@@ -10,6 +10,7 @@ import { bindProjectRuntime } from './project-handoff.js'
 /** Each owner write's route key → the service method it calls. */
 const OWNER_WRITES = Object.freeze({
   drop: 'drop', approve: 'approve', sendBack: 'sendBack', reopen: 'reopen', reopenMessage: 'reopenMessage',
+  watchSave: 'saveWatch', watchPause: 'pauseWatch', watchResume: 'resumeWatch',
   settings: 'settings', projectDelete: 'deleteProject', procedure: 'ownerProcedure',
   projectIcon: 'setProjectIcon', projectRename: 'renameProject', projectArchive: 'archiveProject', projectUnarchive: 'unarchiveProject',
   projectStart: 'startProjectRoute',

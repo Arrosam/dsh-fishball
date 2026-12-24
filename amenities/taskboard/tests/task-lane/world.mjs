@@ -330,7 +330,7 @@ export async function laneWorld(t, options = {}) {
     async add(name, extra = {}, { ownSession = true } = {}) {
       core.createSessions = ownSession
       try {
-        // Watch redesign: legacy schema-less watching cards are seeded as fixtures (taskboard_add now requires v2 watch).
+        // docs/design/simple-watch: legacy trigger cards are seeded as fixtures (taskboard_add takes only a watch with a prompt).
         if (extra.kind === 'watching' && extra.watch === undefined) {
           const seeded = seedLegacyWatching(w.domain.stored(), { ...WORK_BRIEF, title: LANE_DATA.title(name), ...extra }, { at: Date.now(), newId: (prefix) => prefix + 'laneseed-' + (++core.seq) })
           if (ownSession) {

@@ -40,7 +40,9 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
   assert.ok(made.hook.id.startsWith(WATCH.hookPrefix) && made.hook.title === DATA.hook && made.hook.kind === 'taskDone', json(made.hook))
   const { id } = made
   const taskSession = await bindTask(tb, id)
-  const armed = await tb.task(id)
+  const shown = await tb.task(id)
+  assert.deepEqual(shown.watch, { model: 'old', state: WATCH.state.armed, title: DATA.hook, kind: 'taskDone' }, 'the card shows an old watch: ' + json(shown.watch))
+  const armed = await tb.storedTask(id)
   assert.deepEqual([armed.kind, armed.status, armed.title, armed.note], [KIND.watching, STATUS.watching, title, DATA.note], json(armed))
   assert.deepEqual([armed.watch?.id.startsWith(WATCH.armPrefix), armed.watch?.hookId, armed.watch?.title, armed.watch?.kind, armed.watch?.state, Number.isFinite(armed.watch?.armedAt), armed.watch?.taskId], [true, made.hook.id, DATA.hook, 'taskDone', WATCH.state.armed, true, source], json(armed.watch))
   assert.ok((await tb.read()).watchHooks.some((hook) => hook.id === made.hook.id), 'the hook is saved')
@@ -57,7 +59,8 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
     const beforeLane = await laneKeys(tb, id)
     const queueFrom = await tb.call('coreTaskQueueCount')
     await tb.ok(TOOL.update, { id: sourceId, status: STATUS.done })
-    const fired = await tb.taskWhen(id, (t) => t.watch?.state === WATCH.state.fired, round + ': the source\'s Done fires the watch')
+    await tb.taskWhen(id, (t) => t.watch?.state === WATCH.state.fired, round + ': the source\'s Done fires the watch')
+    const fired = await tb.storedTask(id)
     assert.deepEqual([fired.kind, fired.status, Number.isFinite(fired.watch.firedAt)], [KIND.watching, STATUS.watching, true], round + ': ' + json(fired))
     assert.ok(json(fired.watch).includes(WATCH.evidence.done(sourceId)), round + ': the evidence: ' + json(fired.watch))
     if (round === 'first') {
@@ -94,11 +97,11 @@ row(world, 'TBPICK-WATCH-ST', 'write → fire → re-arm', '(updated, A01, A02, 
     if (round === 'first') {
       // Updated, A02: main's re-arm {status watching, watch {hookId, taskId}} is refused task-not-owned and changes
       // nothing; the re-arm, a precondition of the second round, is seeded (taskDone has no task own-watch tool).
-      const held = await tb.task(id)
+      const held = await tb.storedTask(id)
       refusedWith(await tb.tool(TOOL.update, { id, status: STATUS.watching, watch: { hookId, taskId: nextSource } }), CODE.taskNotOwned)
-      assert.deepEqual([(await tb.task(id)).version, (await tb.task(id)).watch?.id], [held.version, held.watch.id], 'main\'s re-arm changes nothing')
+      assert.deepEqual([(await tb.storedTask(id)).version, (await tb.storedTask(id)).watch?.id], [held.version, held.watch.id], 'main\'s re-arm changes nothing')
       await tb.rearmByHook(id, { hookId, sourceTaskId: nextSource })
-      const rearmed = await tb.task(id)
+      const rearmed = await tb.storedTask(id)
       assert.deepEqual([rearmed.status, rearmed.watch?.state, rearmed.watch?.taskId], [STATUS.watching, WATCH.state.armed, nextSource], json(rearmed.watch))
       await tb.quiet()
       const old = (await tb.call('coreTaskLane', { taskId: id })).find((record) => record.key === firstNotice.key)
@@ -123,7 +126,8 @@ row(world, 'TBPICK-WATCH-NOTE', 'timer, no reaction note', '(updated, A04) a wat
   const beforeLane = await laneKeys(tb, made.id)
   await tb.quiet()
   const mark = await tb.noticeMark()
-  const fired = await tb.taskWhen(made.id, (t) => t.watch?.state === WATCH.state.fired, 'the timer fires')
+  await tb.taskWhen(made.id, (t) => t.watch?.state === WATCH.state.fired, 'the timer fires')
+  const fired = await tb.storedTask(made.id)
   assert.ok(fired.status === STATUS.watching && fired.watch.firedAt >= made.task.watch.dueAt && json(fired.watch).includes(WATCH.evidence.timer), json(fired))
   const fresh = await freshLane(tb, made.id, beforeLane)
   assert.equal(fresh.length, 1, 'one fire trigger record on the card\'s own lane: ' + json(fresh))
@@ -149,5 +153,5 @@ row(world, 'TBPICK-WATCH-EP', 'refusals', 'a watch payload on a work task and an
   const work = await inProgressUnattached(tb, 'refusal work')
   assert.equal((await tb.tool(TOOL.update, { id: work, status: STATUS.inProgress, watch: { hookId: made.hook.id } }))?.ok, false, 'a watch on a work task')
   assert.equal((await tb.tool(TOOL.update, { id: made.id, status: STATUS.watching, watch: { hookId: DATA.unknown } }))?.ok, false, 'an unknown hook')
-  assert.equal((await tb.task(made.id)).watch?.hookId, made.hook.id, 'the arm is unchanged')
+  assert.equal((await tb.storedTask(made.id)).watch?.hookId, made.hook.id, 'the arm is unchanged')
 })

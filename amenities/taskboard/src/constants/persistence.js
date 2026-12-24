@@ -40,10 +40,8 @@ export const ID = Object.freeze({
   addition: 'ad_',
   /** One manager ↔ Task exchange entry (exchanges.js); also its queue identity. */
   exchange: 'ex_',
-  /** Scheduled Watch identities (slice A): Watch, run ledger entry and durable manager report. */
-  watch: 'w_',
-  watchRun: 'wr_',
-  watchReport: 'wn_',
+  /** One arm of a watch (prompt-watch.js). */
+  watchArm: 'wa_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })
@@ -60,7 +58,7 @@ export const STORE = Object.freeze({
   /** dsh-storage-json keeps a single-layout unit at `<profile home>/storages/<name>.json`. */
   directory: 'storages', extension: '.json',
 })
-/** Watch v2 domain migration: a byte-checked backup beside the v1 board is written before the first v2 write. */
+/** Domain version 2: a byte-checked backup beside the v1 board is written before the first v2 write (watch/migration.js). */
 export const WATCH_MIGRATION = Object.freeze({
   from: 1,
   to: 2,

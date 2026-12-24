@@ -1,7 +1,7 @@
 /**
  * Task Board v4 on the board tab (TBV4-*; docs/design/taskboard-v4/README.md "Owner's final answers (2026-12-09)", §7 UI
  * impact; contract §8): Home's four numerals, no To do anywhere, a Project's Watching section (fired first), the watching
- * card (eye Watch badge, Watching / Fired chip, watch line) and a dropped watching card (Send back's field hint left with
+ * card (eye Watch badge, the chip of its watch's state, watch line; its words are ../simple-watch-ui.test.mjs's) and a dropped watching card (Send back's field hint left with
  * the waiting-panel review row, 2026-12-11).
  * The stacked bar without watching is status-bar-cases' (TBBAR-BVA-01). Test data: one Project, every open status.
  */
@@ -10,7 +10,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { STAND_IN } from 'fishball-test-helpers/dsh-primitives'
 import { findAll, textOf } from 'fishball-test-helpers/react-shim'
 import { BOUND, HOME, HOOK, Q, SHARE, THEME, V3, V4 } from './constants.mjs'
-import { DEFAULT_PROJECT, board, boardTab, inChromium, project, task, watchOf } from './page.mjs'
+import { DEFAULT_PROJECT, board, boardTab, inChromium, project, promptWatchOf, task } from './page.mjs'
 import { attrOn, hasClass, id, norm, openCompleted, ownBy, pulseCount, pulseOf, rowOf, show, tr } from './board-readers.mjs'
 
 const POST = project('p_v4_post', 'Watch post')
@@ -21,10 +21,10 @@ const ROWS = Object.freeze([
   [1, 'in_progress', {}],
   [2, 'blocked', { block: { id: 'k_fbtest_v4', reason: 'fbtest wait for the deadline', hook: { kind: 'time', at: '2099-01-01T00:00:00Z' }, createdAt: 1 } }],
   [3, 'awaiting_review', { review: { id: 'r_fbtest_v4', whatToReview: 'fbtest check', howToVerify: 'fbtest compare', createdAt: 1 } }],
-  [4, 'watching', { note: 'fbtest then follow up' }],
-  [5, 'watching', { watch: watchOf(5, FIRED), note: 'fbtest then reply' }],
-  [6, 'watching', {}],
-  [7, 'watching', { watch: watchOf(7, FIRED) }],
+  [4, 'watching', { watch: promptWatchOf(), note: 'fbtest then follow up' }],
+  [5, 'watching', { watch: promptWatchOf(FIRED), note: 'fbtest then reply' }],
+  [6, 'watching', { watch: promptWatchOf() }],
+  [7, 'watching', { watch: promptWatchOf(FIRED) }],
   [8, 'done', {}],
   [9, 'dropped', {}],
   [10, 'dropped', { kind: V4.kind.watching }],
@@ -97,30 +97,17 @@ export function registerV4Cases() {
   })
   // ================================================================ the watching card (DT armed × fired; en / zh)
   for (const lang of SHARE.langs) {
-    caseTest('TBV4-C-01', 'armed ' + lang, '(' + lang + ') an armed watching card: one eye badge (' + V4.badge.icon + ', "' + V4.badge.text + '"), the chip [' + V4.hook.chip + '=watching] "' + V4.chip[lang].watching + '"' + (lang === 'en' ? ', its watch line [' + V4.hook.watch + '] "<hook title> · next <time>" and its note' : ''), async (c) => {
-      const tab = await at(c, POST.id, lang)
-      for (const n of ARMED) {
-        const row = rowOf(tab, n)
-        assertWatchingCard(row, 'watching', lang, 'task ' + n)
-        if (lang !== 'en') continue
-        const line = norm(textOf(watchLine(row) ?? { children: [] }))
-        const head = V4.line.armed.head(watchOf(n).title)
-        assert.ok(line.startsWith(head) && line.length > head.length, 'task ' + n + ': the watch line "' + head + '<time>": ' + show(line))
-      }
-      if (lang === 'en') assert.ok(norm(textOf(rowOf(tab, 4))).includes('fbtest then follow up'), 'the note (its reaction) shows')
-    })
-    caseTest('TBV4-C-02', 'fired ' + lang, '(' + lang + ') a fired watching card (status still watching): the eye badge, the chip [' + V4.hook.chip + '=fired] "' + V4.chip[lang].fired + '" and no Watching chip' + (lang === 'en' ? ', its watch line "Fired <time> · <hook title>" and its note' : ''), async (c) => {
-      const tab = await at(c, POST.id, lang)
-      for (const n of FIRED_N) {
-        const row = rowOf(tab, n)
-        assertWatchingCard(row, V4.state.fired, lang, 'task ' + n)
-        if (lang !== 'en') continue
-        const line = norm(textOf(watchLine(row) ?? { children: [] }))
-        const [head, tail] = [V4.line.fired.head, V4.line.fired.tail(watchOf(n).title)]
-        assert.ok(line.startsWith(head) && line.endsWith(tail) && line.length > head.length + tail.length, 'task ' + n + ': the watch line "' + head + '<time>' + tail + '": ' + show(line))
-      }
-      if (lang === 'en') assert.ok(norm(textOf(rowOf(tab, 5))).includes('fbtest then reply'), 'the note (its reaction) shows')
-    })
+    for (const [cid, state, numbers, note] of [['TBV4-C-01', V4.state.armed, ARMED, 'fbtest then follow up'], ['TBV4-C-02', V4.state.fired, FIRED_N, 'fbtest then reply']]) {
+      caseTest(cid, state + ' ' + lang, '(' + lang + ') (updated, docs/design/simple-watch) a watching card whose watch is ' + state + ' (its status still watching): one eye badge (' + V4.badge.icon + ', "' + V4.badge.text + '"), one chip [' + V4.hook.chip + '=' + state + '] "' + V4.chip[lang][state] + '", its watch line [' + V4.hook.watch + '=' + state + '] and its note', async (c) => {
+        const tab = await at(c, POST.id, lang)
+        for (const n of numbers) {
+          const row = rowOf(tab, n)
+          assertWatchingCard(row, state, lang, 'task ' + n)
+          assert.equal(watchLine(row)?.props[V4.hook.watch], state, 'task ' + n + ': its watch line')
+        }
+        assert.ok(norm(textOf(rowOf(tab, numbers[0]))).includes(note), 'the note shows')
+      })
+    }
   }
   caseTest('TBV4-C-03', 'dropped watching', 'a dropped watching task\'s row in the opened Dropped section is condensed ([' + V4.hook.condensed + ']), keeps its eye badge, has no Watching or Fired chip and offers Reopen', async (c) => {
     const tab = await at(c, POST.id)
@@ -128,7 +115,7 @@ export function registerV4Cases() {
     const row = rowOf(tab, DROPPED_WATCHING)
     assert.ok(row && attrOn(row.props[V4.hook.condensed]), 'a condensed row: ' + show(row?.props))
     assert.equal(badgesOf(row).length, 1, 'its Watch badge: ' + norm(textOf(row)))
-    assert.deepEqual(chipsOf(row).map((n) => n.props[V4.hook.chip]).filter((s) => ['watching', V4.state.fired].includes(s)), [], 'no open watching chip')
+    assert.deepEqual(chipsOf(row).map((n) => n.props[V4.hook.chip]).filter((s) => ['watching', ...Object.values(V4.state)].includes(s)), [], 'no open watching chip')
     assert.equal(tab.byAttr(HOOK.action, Q.action.reopen, [row]).length, 1, 'Reopen')
   })
   caseTest('TBV4-EP-02', 'work cards', 'work cards (in_progress, blocked, awaiting_review, done, dropped) have no Watch badge, no watch line and no Watching or Fired chip', async (c) => {
@@ -137,15 +124,15 @@ export function registerV4Cases() {
     for (const n of WORK) {
       const row = rowOf(tab, n)
       assert.ok(row, 'task ' + n + ' is drawn')
-      assert.deepEqual([badgesOf(row).length, ownBy(row, V4.hook.watch).length, chipsOf(row).filter((x) => ['watching', V4.state.fired].includes(x.props[V4.hook.chip])).length], [0, 0, 0], 'task ' + n + ': [badge, watch line, watching chip]')
+      assert.deepEqual([badgesOf(row).length, ownBy(row, V4.hook.watch).length, chipsOf(row).filter((x) => ['watching', ...Object.values(V4.state)].includes(x.props[V4.hook.chip])).length], [0, 0, 0], 'task ' + n + ': [badge, watch line, watching chip]')
     }
   })
-  // ================================================================ Fired's tone (rendered): the accent, unlike Watching's
-  tr('TBV4-DT-01', 'chip tone', 'rendered at ' + BOUND.tabPx + ' px (light): the Fired chip\'s computed colour or background differs from the Watching chip\'s', async (c) => {
+  // ================================================================ the tone of a watch that found (rendered), unlike a running one's
+  tr('TBV4-DT-01', 'chip tone', 'rendered at ' + BOUND.tabPx + ' px (light): the chip of a watch that found has another computed colour or background than a running one\'s', async (c) => {
     const tab = await at(c, POST.id)
     const probe = (sel) => [sel.watching, sel.fired].map((s) => { const el = document.querySelector(s); if (!el) return null; const cs = getComputedStyle(el); return [cs.color, cs.backgroundColor] })
     const sel = (chip, n) => '[' + Q.hook.task + '="' + id(n) + '"] [' + V4.hook.chip + '="' + chip + '"]'
-    const [watching, fired] = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(probe, { watching: sel('watching', ARMED[0]), fired: sel(V4.state.fired, FIRED_N[0]) }))
+    const [watching, fired] = await inChromium(tab, { theme: THEME.light, width: BOUND.tabPx }, (page) => page.evaluate(probe, { watching: sel(V4.state.armed, ARMED[0]), fired: sel(V4.state.fired, FIRED_N[0]) }))
     assert.ok(watching && fired, 'both chips drawn: ' + show([watching, fired]))
     assert.notDeepEqual(fired, watching, 'Fired looks like Watching: ' + show(fired))
   })

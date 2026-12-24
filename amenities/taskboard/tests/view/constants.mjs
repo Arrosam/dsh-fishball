@@ -257,16 +257,14 @@ export const PROCEDURE_COPY = Object.freeze({
   stepHook: 'data-fishball-step',
 })
 // Task Board v4 (docs/design/taskboard-v4, the owner's final answers of 2026-12-09): the watching kind's card (an eye "Watch"
-// badge, a chip "Watching" or "Fired", a watch line), no To do anywhere (`todo`: the removed copy). Send back's field hint
+// badge, a chip of its watch's state, a watch line), no To do anywhere (`todo`: the removed copy). Send back's field hint
 // left with the waiting-panel review row (REVIEW_ROW).
 export const V4 = Object.freeze({
   kind: Object.freeze({ work: 'work', watching: 'watching' }),
   state: Object.freeze({ armed: 'armed', fired: 'fired' }),
   hook: Object.freeze({ chip: 'data-fishball-status', watch: 'data-fishball-watch', condensed: 'data-condensed', placeholder: 'placeholder' }),
-  chip: Object.freeze({ en: Object.freeze({ watching: 'Watching', fired: 'Fired' }), zh: Object.freeze({ watching: '观察中', fired: '已触发' }) }),
+  chip: Object.freeze({ en: Object.freeze({ armed: 'Active', fired: 'Found' }), zh: Object.freeze({ armed: '活跃', fired: '已找到' }) }),
   badge: Object.freeze({ cls: 'fb-tb-watch-badge', text: 'Watch', icon: 'IconEyeOutlineRegular' }),
-  // The watch line: "Fired <time> · <hook title>" once fired, "<hook title> · next <time>" while armed (time: the board's clock).
-  line: Object.freeze({ fired: Object.freeze({ head: 'Fired ', tail: (title) => ' · ' + title }), armed: Object.freeze({ head: (title) => title + ' · next ' }) }),
   todo: Object.freeze({ status: 'todo', en: 'To do', zh: '待办' }),
 })
 // The owner's decision of 2026-12-11: a pending review is core's question card (the system rows of review-cards), so the

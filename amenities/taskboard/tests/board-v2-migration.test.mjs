@@ -1,12 +1,12 @@
-// Watch slice A domain v2 migration fixtures: backup bytes, version gate, failure leaves board.
+// The board store step from version 1 to 2 (src/watch/migration.js): backup bytes, version gate, failure leaves board.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { migrateWatchBoard } from '../../src/watch/migration.js'
-import { STORE, WATCH_MIGRATION } from '../../src/constants/persistence.js'
-import { emptyDoc, openStore } from '../../src/store.js'
+import { migrateWatchBoard } from '../src/watch/migration.js'
+import { STORE, WATCH_MIGRATION } from '../src/constants/persistence.js'
+import { emptyDoc, openStore } from '../src/store.js'
 
 const DOMAIN = STORE.domain
 const FILE = DOMAIN + '.json'
@@ -14,7 +14,7 @@ const AT = Date.parse('2026-12-20T01:02:03.456Z')
 const BACKUP = DOMAIN + '.pre-watch-v2-20261220T010203Z.json.bak'
 
 function tempHome(t) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'watch-a-migration-'))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'board-v2-migration-'))
   t.after(() => fs.rmSync(home, { recursive: true, force: true }))
   const dir = path.join(home, 'storages')
   fs.mkdirSync(dir, { recursive: true })

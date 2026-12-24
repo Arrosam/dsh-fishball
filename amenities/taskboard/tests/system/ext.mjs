@@ -120,7 +120,7 @@ export const ops = ({ ctx, model, world }) => {
         return { doc: seeded.doc, result: { hook: seeded.hook, task: seeded.task } }
       })
     },
-    /** Legacy-fixture precondition: a schema-less watching card in the stored board (new cards are scheduled v2). */
+    /** Legacy-fixture precondition: a schema-less watching card in the stored board (new cards are watches with a prompt). */
     async boardSeedLegacyWatching({ output, hookId, sourceTaskId, project, ...fields }) {
       return seedStoredBoard((doc) => {
         const newId = (prefix) => prefix + randomUUID()

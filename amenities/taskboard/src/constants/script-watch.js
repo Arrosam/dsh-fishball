@@ -1,6 +1,5 @@
 /** The removed script watch ("poll") as an upgrade finds it, and what it says about it (watch/retirement.js). */
 import { STORE } from './persistence.js'
-import { NO_WATCH_SOURCE } from './watch-sources.js'
 
 const quoted = (value) => JSON.stringify(value)
 const named = ({ id, title }) => id + ' ' + quoted(title)
@@ -21,7 +20,7 @@ export const SCRIPT_WATCH = Object.freeze({
   activity: (count, backup) => `script watches were removed (${count} saved definition${count === 1 ? '' : 's'}); the board before that is kept in ${backup}, scripts included: delete it by hand once it is not needed`,
   retiredLog: 'Task Board removed %s saved script watch definitions; cards marked: %s. The board before that, scripts included, is kept beside it as %s; delete it by hand once it is not needed',
   text: Object.freeze({
-    card: (card, arm, waiters) => `Task board: watching task ${named(card)} needs attention. Its watch ${quoted(arm.title)} was a script: ${STOPPED}.${waiting(card, waiters)} Tell the owner and replan: this version has no other automatic check for it. If something still waits for it, change that first: ${NO_WATCH_SOURCE.instead}. Then drop this card.`,
+    card: (card, arm, waiters) => `Task board: watching task ${named(card)} needs attention. Its watch ${quoted(arm.title)} was a script: ${STOPPED}.${waiting(card, waiters)} Tell the owner and replan: if the check is still needed, create a new watch with a prompt and an interval and make what waits depend on it. Change everything that waits for this card first, then drop it.`,
     waiter: (task, unit, card) => `Task board: ${unit === task ? 'task' : `step ${unit.id} ${quoted(unit.name)} of task`} ${named(task)} waits for watching task ${card.project_id === task.project_id ? named(card) : card.id}, which was a script watch: ${STOPPED}. This block stays and will not resolve by itself. Change the plan: give it a new block, or check the fact yourself and go on; ask the owner if that is theirs to decide.`,
   }),
   /** How a manager's live context marks such a card, and what its guide says of the mark. */

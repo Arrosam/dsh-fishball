@@ -3,6 +3,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { createBoardFacts, movedNoticeId, withMovedTaskFacts } from './board-context.js'
 import { resolveBlocks } from './blocks.js'
+import { resolveChecks } from './prompt-watch.js'
 import { resolveWatches } from './watches.js'
 import { closingJournals, forceHostStatuses } from './tasks.js'
 import { claimOf } from './projects.js'
@@ -12,10 +13,11 @@ import { nextDue } from './stall.js'
 export function plan(doc, { now, stateOf, held = new Set() }) {
   const observed = forceHostStatuses(doc, stateOf, { at: now, held })
   const watches = resolveWatches(observed.doc, { now, held })
-  const blocks = resolveBlocks(watches.doc, { now, held })
+  const checks = resolveChecks(watches.doc, { now, held })
+  const blocks = resolveBlocks(checks.doc, { now, held })
   const next = forceHostStatuses(blocks.doc, stateOf, { at: now, held })
-  const deadlines = [blocks.nextAt, watches.nextAt].filter(Number.isFinite)
-  return { doc: next.doc, nextAt: deadlines.length ? Math.min(...deadlines) : undefined }
+  const deadlines = [blocks.nextAt, watches.nextAt, checks.nextAt].filter(Number.isFinite)
+  return { doc: next.doc, nextAt: deadlines.length ? Math.min(...deadlines) : undefined, starts: checks.starts }
 }
 
 /**
@@ -27,8 +29,9 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
  * stamped `{projectId, taskId}`; p_default resolves to main inside core at call time and a non-Default failure is
  * retried there, never sent to main. `withdrawProjectTask(projectId, taskId)`: core's idempotent withdrawal of one
  * task's queued Project-lane records after a move; this scheduler also detects committed project_id changes.
+ * `firstCheck(taskId)`: starts the Session of a watching task whose first check is due (task-lead.js).
  */
-export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, now, newId, logger, language }) {
+export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, firstCheck = async () => {}, now, newId, logger, language }) {
   let timer
   // The last plan's deadline, kept for a turn end's reschedule (FIX-WAKELOOP) that runs no plan of its own.
   let planned
@@ -117,6 +120,7 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
       const { result } = await store.change((doc) => disposed ? {} : plan(doc, { now: now(), stateOf, held: heldTasks(doc) }))
       planned = result.nextAt
       schedule(result.nextAt)
+      for (const taskId of result.starts) void Promise.resolve(firstCheck(taskId)).catch(warn)
       await judge()
     } catch (error) { warn(error) }
   }

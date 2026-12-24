@@ -40,6 +40,7 @@ import test from 'node:test'
 import { LANE, LANE_DATA, iso, laneWorld, settle, show } from './task-lane/world.mjs'
 import { BLOCK, START, STATUS, WATCH_STATE, json } from './v4-support.mjs'
 import { WATCH } from './system/constants.mjs'
+import { shownOldWatch } from './watch-seed.mjs'
 
 const DATA = Object.freeze({
   dueMs: 60_000,
@@ -89,7 +90,14 @@ function resultFile(t) {
 
 // ------------------------------------------------------------------------------------------- board/task-lane helpers
 
-const cardText = async (w, id) => { const card = await w.card(id); assert.ok(card, 'card ' + id + ' reads on the board'); return card }
+/** The card as the board shows it, with its watch as stored: the view of an old watch shows no arm id, definition or evidence. */
+const cardText = async (w, id) => {
+  const card = await w.card(id)
+  assert.ok(card, 'card ' + id + ' reads on the board')
+  const { watch } = storedCard(w, id)
+  assert.deepEqual(card.watch, shownOldWatch(watch ?? { state: null, title: null, kind: null }), 'the board shows the stored watch')
+  return { ...card, watch }
+}
 const storedCard = (w, id) => w.domain.stored().tasks.find((task) => task.id === id)
 const storedHooks = (w) => w.domain.stored().watchHooks ?? []
 /** One watching card created through taskboard_add, with its own bound task Session. */
@@ -234,7 +242,7 @@ test("A04-1 (ST armed -> fired -> re-armed, A04-1): at the first due deadline th
   assert.deepEqual(response.after.lanes, [], 'the response turn adds no extra lane record or generic follow-up')
   assert.deepEqual(response.after.mainEvents, [], 'the response turn tells main nothing')
   const newArm = (await cardText(w, A.id)).watch
-  assert.equal(newArm.id, response.out.task.watch.id, 'the answer carries the new arm')
+  assert.deepEqual(response.out.task.watch, shownOldWatch(newArm), 'the answer shows the new arm')
   await assertRearmed(w, A, firstArm, timerHook(DATA.watchTitle2, DATA.nextMs), 'after the first response')
   assert.equal(storedHooks(w).length, hooksBefore + 1, 'exactly one new definition saved')
   assert.equal(w.core.sessionCount, sessionsBefore, 'no new task Session was created')

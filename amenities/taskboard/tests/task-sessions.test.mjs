@@ -67,6 +67,14 @@ test('CANCEL-OFF-ADD setting-off taskboard_add via main and a Project session cr
   assert.equal(/fb_brief_/.test(json(doc) + json(w.taskCalls)), false, 'no fb_brief message/brief was sent')
 })
 
+/** docs/design/simple-watch: the managers' one line about watches: how to make one, whom it wakes, how it ends, and that old ones stay. */
+function watchRule(guide, where) {
+  const line = guide.split('\n').find((text) => /^- A watch wakes one session with a prompt/.test(text))
+  assert.ok(line, where + ' has the watch rule: ' + guide)
+  for (const part of ['taskboard_add', '{kind, watch: {prompt, everyMinutes}}', 'target "project" wakes you', 'taskboard_update {id, watch}', 'taskboard_watch {id, action: "found", armId, text}', 'dependency hook']) assert.ok(line.includes(part), where + ': ' + part + ': ' + line)
+  assert.match(line, /Old watching tasks keep their old trigger and cannot take a prompt/, where)
+}
+
 test('CANCEL-OFF-PROMPTS setting-off main guide, Project guide and own-Project tool copy say (PS1-WORKER, 2026-12-22) that a new task has no task session until its manager starts one, promise no automatic task session and call it no failed handoff', async (t) => {
   const w = await indexWorld(t, { doc: makeDoc({ projects: [projectRecord({ id: OWN, name: 'fbtest off prompts' })] }), config: { taskSessions: false } })
   const main = await w.mainInfo()
@@ -83,11 +91,7 @@ test('CANCEL-OFF-PROMPTS setting-off main guide, Project guide and own-Project t
   assert.doesNotMatch(mainGuide, /failed handoff/i, 'main guide calls the disabled mode no failed handoff')
   assert.match(mainGuide, /taskSessions/i, 'main guide names the taskSessions opt-in setting')
   assert.match(mainGuide, /already (?:has a )?bound (?:task )?Session|already bound task|already has a task session/i, 'main guide states the already-bound task-session exception')
-  const mainWatchLine = mainGuide.split('\n').find((line) => /watching task/i.test(line) && /taskboard_watch_own/.test(line) && /arm/i.test(line) && /already (?:has a )?bound|already bound/i.test(line))
-  assert.ok(mainWatchLine, 'main guide has a watching-task arming sentence with the already-bound exception: ' + mainGuide)
-  assert.match(mainWatchLine, /taskboard_watch_own/, 'main guide watching sentence names taskboard_watch_own')
-  assert.match(mainWatchLine, /has no task session|cannot be armed|cannot arm/i, 'main guide watching sentence states default-off new watching tasks cannot be armed')
-  assert.match(mainWatchLine, /already (?:has a )?bound[^\n]{0,140}arm/i, 'main guide watching sentence keeps the already-bound task arming exception')
+  watchRule(mainGuide, 'main guide')
   for (const name of [T.add, T.append]) {
     const description = String(main.tools.get(name)?.description ?? '')
     assert.match(description, /board card without a task session; start one with taskboard_task|a task session receives them there at once, and one started later is briefed from the card/i, 'main ' + name + ' description describes the disabled mode truthfully: ' + description)
@@ -96,18 +100,14 @@ test('CANCEL-OFF-PROMPTS setting-off main guide, Project guide and own-Project t
   const project = await w.projectInfo(OWN)
   const projectGuide = guideText(project)
   startsOnDemand(projectGuide, 'Project guide')
-  assert.match(projectGuide, /watching task gets no task session/i, 'Project guide says a watching task gets no task session')
+  for (const [where, info] of [['main', main], ['Project', project]]) assert.match(String(info.tools.get(T.add)?.description ?? ''), /new watching task must then wake the Project \(watch\.target "project"\)/, where + ' add description says a new watch cannot have its own session')
   for (const falsePromise of [/Every task gets its own Fishball task session briefed/i, /like every task it gets its own task session/i]) {
     assert.doesNotMatch(projectGuide, falsePromise, 'Project guide must not falsely promise automatic task sessions: ' + falsePromise)
   }
   assert.doesNotMatch(projectGuide, /failed handoff/i, 'Project guide calls the disabled mode no failed handoff')
   assert.match(projectGuide, /taskSessions/i, 'Project guide names the taskSessions opt-in setting')
   assert.match(projectGuide, /a task with a task session receives its own follow-ups[^\n]{0,80} there/i, 'Project guide states a task with a task session keeps its own events')
-  const projectWatchLine = projectGuide.split('\n').find((line) => /Watching tasks/i.test(line))
-  assert.ok(projectWatchLine, 'Project guide has a Watching tasks sentence: ' + projectGuide)
-  assert.match(projectWatchLine, /taskboard_watch_own/, 'Project guide watching sentence names taskboard_watch_own')
-  assert.match(projectWatchLine, /already has a bound (?:task )?Session/i, 'Project guide watching sentence states the already-bound task exception')
-  assert.match(projectWatchLine, /can still arm its watch|can still be armed/i, 'Project guide watching sentence says an already-bound task can still be armed by its Session')
+  watchRule(projectGuide, 'Project guide')
   const addDesc = String(project.tools.get(T.add)?.description ?? '')
   assert.match(addDesc, /board card without a task session; start one with taskboard_task/i, 'Project add description names the start on demand')
   assert.doesNotMatch(addDesc, /Every task gets its own task session briefed/i, 'Project add description promises no automatic task session')
@@ -136,13 +136,13 @@ test('CANCEL-OPTIN old split behavior returns on taskSessions true: add reserves
   const main = await w.mainInfo()
   const mainGuideOptin = guideText(main)
   assert.match(mainGuideOptin, /Every task gets its own Fishball task session/i, 'opt-in main guide describes automatic task sessions')
-  assert.match(mainGuideOptin, /taskboard_watch_own/, 'opt-in main guide names the task Session watch arming operation')
+  watchRule(mainGuideOptin, 'opt-in main guide')
   const project = await w.projectInfo(OWN)
   const projectGuideOptin = guideText(project)
   assert.match(projectGuideOptin, /Every task gets its own Fishball task session briefed/i, 'opt-in Project guide describes automatic task sessions')
-  assert.match(projectGuideOptin, /arms its watch only through its own task session|its own task session[^\n]{0,80}arm/i, 'opt-in Project guide says a watching task arms through its own task session')
-  assert.match(String(main.tools.get(T.add)?.description ?? ''), /(?:Every|Each new) task gets its own task session briefed/i, 'opt-in main add copy describes task sessions')
-  assert.match(String(project.tools.get(T.add)?.description ?? ''), /(?:Every|Each new) task gets its own task session briefed/i, 'opt-in Project add copy describes task sessions')
+  watchRule(projectGuideOptin, 'opt-in Project guide')
+  assert.match(String(main.tools.get(T.add)?.description ?? ''), /Each new work task gets its own task session at once, briefed/i, 'opt-in main add copy describes task sessions')
+  assert.match(String(project.tools.get(T.add)?.description ?? ''), /Each new work task gets its own task session at once, briefed/i, 'opt-in Project add copy describes task sessions')
   assert.equal(/taskSessions setting, now off/i.test(mainGuideOptin + projectGuideOptin), false, 'opt-in prompts do not describe the off mode')
 })
 

@@ -168,8 +168,9 @@ test('T03: model-supplied IDs cannot bind work or watches; the host can bind a w
   const w = await v4World(t)
   const forged = { taskSessionId: ID.b }
   await w.add([{ ...CARD, ...forged }])
-  // Updated, A01: a watching card is created by taskboard_add.
-  await w.add([{ ...CARD, kind: KIND.watching, status: STATUS.watching, ...forged }])
+  // A new watching task takes none either.
+  const watching = await w.add([{ title: CARD.title, kind: KIND.watching, status: STATUS.watching, watch: { prompt: 'fbtest look' }, ...forged }])
+  assert.deepEqual([watching.ok, watching.field], [false, 'tasks[0].taskSessionId'], json(watching))
   const id = await w.addOne(CARD.title)
   await w.update({ id, ...EDIT, ...forged })
   for (const task of w.doc().tasks) checkCard(w, task.id, null)

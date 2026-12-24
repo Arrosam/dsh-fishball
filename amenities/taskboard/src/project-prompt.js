@@ -4,17 +4,14 @@
  * memo compaction reminder. The core project persona supplies the fixed role; this section supplies the
  * board operating guide and the live snapshot rebuilt on each model request (passive, never enqueues a turn).
  */
-import { NO_WATCH_SOURCE } from './constants/watch-sources.js'
 import { GUIDE, NAMESPACE, TOOL } from './constants/host.js'
 import { PROJECT } from './constants/projects.js'
-import { isClosed, STATUS, TASK_KIND } from './constants/statuses.js'
+import { isClosed, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
 import { pendingHook } from './blocks.js'
 import { requestsView } from './exchanges.js'
 import { MEMO_CONTEXT } from './constants/presentation.js'
-import { WATCH_TOOL } from './watch/constants.js'
 import { SCRIPT_WATCH } from './constants/script-watch.js'
-import { WATCH_STATUS_CHIP } from './watch/read-model.js'
 import { HOLD_OFF_RULE } from './stall.js'
 import { MANAGER_RULES } from './manager-rules.js'
 
@@ -29,7 +26,7 @@ const PROJECT_PROMPT = Object.freeze({
 function projectGuide(taskSessions) {
   const automatic = taskSessions === true
   return [
-  '**Your Project task board.** You are this Project’s manager: you pass on the owner’s will, split the Project into deliverable tasks, coordinate and supervise. Each task’s own session leads its engineering. Your board scope is your own Project: its direct tasks are yours to manage; its sub-Projects and every other Project (including Default Project) are read-only to you. Main is the overall coordinator and does not write your tasks; coordinator messages from main arrive as input on this session, never as owner words.',
+  '**Your Project task board.** You are this Project’s manager: you pass on the owner’s will, split the Project into deliverable tasks, coordinate and supervise. Each task’s own session leads its engineering. Your board scope is your own Project: its direct tasks are yours to manage; its sub-Projects and every other Project (including Default Project) are read-only to you. Main is the overall coordinator and does not write your tasks, except that it may set, pause and stop watches in every Project; coordinator messages from main arrive as input on this session, never as owner words.',
   `- Read your Project with ${TOOL.read}: it returns only your direct tasks, a read-only subtree summary and the procedures available to your Project — no memos, no unassigned sessions and no other Project’s tasks. A foreign project selector is refused project-not-owned; taskIds outside your Project are refused task-not-in-project.`,
   `- Add tasks in your own Project with ${TOOL.add}: omit project or name your own Project (anything else is refused project-not-owned). Each task needs an explicit status and a complete brief (goal, criteria, background). ${automatic ? 'Every task gets its own Fishball task session briefed with its goal, criteria, background and the owner’s words.' : 'A new task is a board card with no task session yet; you start one when its engineering work should begin (automatic start is the board’s taskSessions setting, now off).'} Create as ${STATUS.inProgress} only work to begin now${automatic ? '' : ' (then ' + TASK_START_TEXT.lead + ' in the same turn)'}, otherwise ${STATUS.blocked} with one hook. There is no backlog status.`,
   `- ${TASK_START_TEXT.rule}`,
@@ -38,20 +35,21 @@ function projectGuide(taskSessions) {
   `- Allowed manual status moves: ${MANUAL_TABLE_TEXT}. ${STATUS.inProgress} is host-driven; ${STATUS.blocked} needs a hook, ${STATUS.awaitingReview} needs a review, and done/dropped are manager moves that stop, release and detach attached sessions under the board rules. A procedure task follows its steps; a step’s review waits for the owner. Only the owner approves a review, sends it back, drops or reopens a task through owner routes — you cannot approve a pending review, reopen a closed task, or decide as the owner; your ${TOOL.project} entry is refusal-only (only main creates Projects), and you have no memo tool. ${PROJECT.createHint}`,
   `- Move a task directly in your Project out to another active Project with ${TOOL.update} {id, project_id} (ID, not path). The same commit changes only its Project manager: task session, brief, generation and bindings stay unchanged; the destination must exist, not be deleting and not archived (archived -> project-archived; legacy/starting/start-failed -> project-session-unavailable). Default is an active destination through main’s root Project session; you cannot move another Project’s task in.`,
   `- Procedures: ${TOOL.procedure} list shows only procedures available to your Project (its own, its ancestors’ and the global ones). You may create, update or delete only procedures owned by your own Project; global/ancestor/other-Project procedures are refused project-not-owned. ${TOOL.step} works on steps of your own tasks, including revise of your own task’s copy.`,
-  `- Watching tasks: ${NO_WATCH_SOURCE.rule} With a source, a new watching task is a scheduled Watch created with ${TOOL.add} kind "${TASK_KIND.watching}", status "${STATUS.watching}" and a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}; a new watching task gets no task session, no brief and no procedure, and the host runs fresh-session checks through its Host schedule. Edit a scheduled Watch with ${TOOL.update}, and pause/resume it with ${WATCH_TOOL.pause} {id} / ${WATCH_TOOL.resume} {id}; Resume is refused when a stop condition is met or the task is dropped. A verified new reply creates one durable report on this Project session lane for you to post to the owner with message_user; empty/duplicate/error checks are silent. Legacy watching tasks keep their old timer, time or task-done trigger and bound task session unchanged; convert one only explicitly with ${WATCH_TOOL.convert} {id, watch} (or ${TOOL.update} with a schema:2 watch). ${SCRIPT_WATCH.rule} A legacy watching task that already has a bound task Session (its own task Session) can still arm its watch with ${TOOL.watchOwn}; you cannot arm or re-arm a watching task yourself (task-not-owned).`,
   `- Board facts: ${automatic ? 'a task with its own task session receives its own follow-ups, card answers and its work sessions’ events there. A task without one (created before automatic sessions, or whose start failed: leadFailure) sends them to you, and the answer is to start its task session.' : 'a task with a task session receives its own follow-ups, card answers and its work sessions’ events there; those of a task without one come to you, and the answer to them is to start its task session.'} Manager-level facts for tasks in your Project (such as final approval completion, owner Drop, a task moved in or out, or a task needing your attention) reach this Project session; at each completed turn the board may follow up unhandled tasks on your Project’s lane. Main is not woken for your Project’s task completion, Drop, moves or follow-ups, and routine waits, cards and Q&A copies do not wake you. Act on facts by reading your scoped board and updating your own tasks. ${HOLD_OFF_RULE} Do not read, list or search task transcripts or session history; a task card record is the source for completed work. Nothing in your Project conversation is copied to main, and main’s conversation is not copied here.`,
   '- Ask the owner only with Fishball cards (core’s ask_user card tools), never native plain-prose decisions or approval: answers and attachments return to this Project session; the owner sees this conversation styled as this Project (its live name and icon). A Project card is never high-risk approval proof. If something is missing, ask the owner with a card.',
   '- Your file tools are read-only (read, read_image). Do not try to change the board through files; the board changes only through your Fishball task tools and owner routes. You have no private-skill, own-schedule or subagent tools. Your only target tools are session_stop, session_release and a per-task sessions_list for the work sessions of your own direct tasks (add the stepId when the session works on a procedure step): safety and cleanup when a task session cannot act, never a way to direct the work. A refusal names the reason and changes nothing; follow its hint.',
   ].join('\n')
 }
 
+/** A watch in one line of the snapshot; its prompt is on the card. */
+const watchSummary = ({ state, everyMinutes, nextCheckAt, hold, lastCheck }) => ({ state, everyMinutes, nextCheckAt, hold, ...(lastCheck?.failed ? { lastCheck } : {}) })
 const taskSummary = (task) => isClosed(task)
   ? { id: task.id, title: task.title, status: task.status, version: task.version, ...(task.latestReport ? { latestReport: task.latestReport } : {}) }
   : {
       id: task.id, title: task.title, kind: task.kind, status: task.status, version: task.version,
       ...(task.review ? { review: task.review } : {}),
       ...(task.leadFailure ? { leadFailure: task.leadFailure } : {}),
-      ...(task.watch?.statusChip === WATCH_STATUS_CHIP.retired ? { watch: SCRIPT_WATCH.mark } : {}),
+      ...(task.watch?.state === WATCH_STATE.retired ? { watch: SCRIPT_WATCH.mark } : task.watch ? { watch: watchSummary(task.watch) } : {}),
       ...(task.block?.hook ? { block: { reason: task.block.reason, hook: task.block.hook.kind } } : {}),
       ...(task.procedure ? {
         procedure: {

@@ -15,7 +15,7 @@ import { TB2A, clone, evaluateContexts, indexWorld } from './tb2a/world.mjs'
 import { P, T1, W1, accepted, json, procedureTask, refused, settle, until, work, world } from './ps1-worker/world.mjs'
 import { ROUTE, heldDeletion } from './ps1-worker/unstarted.mjs'
 import { move } from './ps1-worker/failures.mjs'
-import { coordinatorHarness, makeWatchInput } from './watch-slice-a/helpers.mjs'
+import { v4World } from './v4-support.mjs'
 import {
   DOMAIN, FAR, LANE, NOTICE, POLL_DEF, REFUSED, RETIRED, SECRET, armOf, at, awayFrom, blockIn, blockOn, board, boardOf, card, firedOf, holding, laneOf, lose, markerOf,
   noticeId, notices, pollHook, remembering, restarted, route, sessionOf, start, stepOf, storedBoard, textOf, timerHook, unsent, upgraded, viewOf, waiter,
@@ -531,7 +531,7 @@ test('SW-C2 the board shows it as retired, on the page, to its managers and to i
   const { w } = await upgraded(t, { hooks: [H1, H2], tasks: [card(1, armOf(H1), { led: true }), card(2, armOf(H2), { projectId: P.default })] })
   const reads = { page: await viewOf(w, at(1)), project: accepted(await w.manage(P.own, W1.read, { taskIds: [at(1)] })).tasks[0], own: accepted(await w.own(at(1), 'taskboard_read_own', { taskId: at(1) })).task }
   for (const [name, { status, watch }] of Object.entries(reads)) {
-    assert.deepEqual([status, watch.model, watch.statusChip, watch.legacy], [S.watching, 'legacy', RETIRED, { hookTitle: H1.title, hookKind: 'poll', state: RETIRED, dueAt: null, firedAt: null }], name)
+    assert.deepEqual([status, watch], [S.watching, { model: 'old', state: RETIRED, title: H1.title, kind: 'poll' }], name)
   }
   for (const [manager, n] of [[P.own, 1], [P.default, 2]]) {
     const text = evaluateContexts(await w.infoOf(manager)).map((context) => context.text).join('\n')
@@ -553,8 +553,6 @@ const REARM = Object.freeze({
   'a timer': (h) => h.service.watchOwn({ taskId: at(1), hook: ownTimer }, sessionOf(at(1))),
   'a time': (h) => h.service.watchOwn({ taskId: at(1), hook: { title: 'fbtest instant', kind: 'time', at: new Date(FAR).toISOString() } }, sessionOf(at(1))),
   'a saved definition': (h) => h.service.update({ id: at(1), status: S.watching, watch: { hookId: TIMER.id } }, { agent: { id: sessionOf(at(1)) } }),
-  'a scheduled Watch': (h) => h.service.watchConvert({ id: at(1), watch: makeWatchInput() }),
-  'a scheduled Watch, by an update': (h) => h.service.update({ id: at(1), watch: makeWatchInput() }),
 })
 const WAITING = Object.freeze({
   'nobody waits': [[], true],
@@ -567,17 +565,26 @@ const WAITING = Object.freeze({
 const settled = async (fn) => { try { return await fn() } catch (error) { return { ok: false, code: error.code } } }
 for (const [how, act] of Object.entries(REARM)) for (const [who, [tasks, allowed]] of Object.entries(WAITING)) {
   test('SW-C3 a retired card given ' + how + ' while ' + who + ': ' + (allowed ? 'accepted' : 'refused ' + REFUSED + ', nothing changes'), async (t) => {
-    const h = await coordinatorHarness(t, { doc: retiredBoard(tasks) })
+    const h = await v4World(t, { doc: retiredBoard(tasks) })
     const before = clone([h.doc().tasks, h.doc().watchHooks])
     const out = await settled(() => act(h))
     if (allowed) {
       accepted(out, how)
-      const { watch } = h.task(at(1))
-      assert.ok(watch.schema === 2 || watch.state === 'armed', json(watch))
+      assert.equal(h.task(at(1)).watch.state, 'armed')
     } else {
       refused(out, REFUSED)
-      assert.deepEqual([h.doc().tasks, h.doc().watchHooks, h.callsOf('create').length], [...before, 0])
+      assert.deepEqual([h.doc().tasks, h.doc().watchHooks], before)
     }
+  })
+}
+for (const [who, tasks] of [['nobody waits', []], ['a task waits', [waiter(2, at(1))]]]) {
+  test('SW-C13 a retired card never becomes a watch with a prompt, while ' + who + ': refused watch-state-conflict, nothing changes', async (t) => {
+    const h = await v4World(t, { doc: retiredBoard(tasks) })
+    const before = clone([h.doc().tasks, h.doc().watchHooks])
+    const watch = { prompt: 'fbtest look again', everyMinutes: 5 }
+    refused(await settled(() => h.service.update({ id: at(1), watch })), 'watch-state-conflict')
+    refused(await settled(() => h.service.watchOwn({ taskId: at(1), watch }, sessionOf(at(1)))), 'watch-state-conflict')
+    assert.deepEqual([h.doc().tasks, h.doc().watchHooks], before)
   })
 }
 
@@ -682,7 +689,7 @@ for (const led of [true, false]) {
       return reads.map(({ status, watch }) => ({ status, watch }))
     }
     const never = await shown({})
-    assert.ok(never.every(({ watch }) => watch.statusChip === RETIRED), json(never))
+    assert.ok(never.every(({ watch }) => watch.state === RETIRED), json(never))
     assert.deepEqual(await shown({ status: S.dropped, closedAt: 1 }, async (w) => accepted(await reopen(w, 1, WORDS[0]), 'reopen')), never)
   })
 }
@@ -695,19 +702,6 @@ for (const [label, led, end] of [
     const { waiting, story } = await reopenStory(t, markerOf(1), { led, fates: ['read'], end })
     assert.deepEqual(story.slice(-3).map(([, read]) => read), [[], [], []])
     assert.deepEqual(waiting(), [])
-  })
-}
-for (const led of [true, false]) {
-  test('SW-C9 the words of a reopened retired card ' + (led ? 'with' : 'without') + ' a session end once it is converted to a scheduled Watch', async (t) => {
-    const h = await coordinatorHarness(t, { doc: boardOf({ tasks: [card(1, markerOf(1), { led, projectId: P.default, status: S.dropped, closedAt: 1 })] }) })
-    accepted(await h.reopen(at(1), WORDS[0]), 'reopen')
-    await h.tick()
-    const about = () => (led ? h.laneOf(at(1)).filter((r) => h.isCurrent(r)).length : h.wakesOf(at(1)).length)
-    assert.ok(about() > 0, 'precondition: the words were sent')
-    accepted(await h.convert({ id: at(1), watch: makeWatchInput() }), 'convert')
-    const before = led ? 0 : about()
-    for (let i = 0; i < 3; i += 1) await h.stop()
-    assert.deepEqual([about(), h.task(at(1)).watch.schema], [before, 2])
   })
 }
 for (const [label, arm] of [['an armed timer', armOf(TIMER)], ['a script watch that had fired', firedOf(H1, { hookId: undefined, dueAt: undefined })]]) {
@@ -778,29 +772,11 @@ async function booted(boot, f) {
 caseTest('SW-SYS-1', 'hosted upgrade', 'a real DSH started twice on a stored board with an overdue script watch: one byte-exact backup, the card retired, its dependent still blocked, no script stored and none run', { timeout: WAIT.testMs * 3 }, async () => {
   const f = await hosted(); assert.ifError(f.error)
   for (const start of [f.first, f.second]) {
-    assert.deepEqual([start.task.watch.statusChip, start.waiter.status, start.waiter.block.unlockedAt], [RETIRED, S.blocked, undefined], json(start.task.watch))
+    assert.deepEqual([start.task.watch.state, start.waiter.status, start.waiter.block.unlockedAt], [RETIRED, S.blocked, undefined], json(start.task.watch))
     assert.ok(!start.stored.includes(SECRET))
     assert.equal(start.backups.length, 1)
     assert.ok(start.backups[0][1] === f.before, 'byte for byte')
   }
   assert.deepEqual(f.second.backups, f.first.backups)
   assert.equal(fs.existsSync(f.mark), false)
-})
-
-test('SW-C12 a dropped task whose step waited for the retired card is reopened while that card is converted: the conversion is refused and the step stays blocked', async (t) => {
-  // From the second review of 2026-12-24 (N2): the task is still dropped when the conversion starts and open when it is saved.
-  let h
-  let reopening
-  h = await coordinatorHarness(t, {
-    doc: boardOf({ tasks: [card(1, markerOf(1), { led: true, projectId: P.default }), waiter(2, at(1), { step: true, projectId: P.default, status: 'dropped', closedAt: 1 })] }),
-    async catalog(entries) {
-      reopening ??= h.reopen(at(2), 'go on')
-      while (h.task(at(2)).status === 'dropped') await new Promise((resolve) => setTimeout(resolve, 5))
-      return entries
-    },
-  })
-  const out = await h.convert({ id: at(1), watch: makeWatchInput() })
-  accepted(await reopening, 'the reopen')
-  assert.equal(out.code, 'SCRIPT_WATCH_RETIRED', json(out))
-  assert.equal(h.task(at(1)).watch.state, 'retired', 'the card stays retired')
 })

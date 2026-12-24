@@ -71,7 +71,7 @@ function fixtureDoc({ withTasks = true } = {}) {
 
 // taskboard_project is mounted for a Project only as a refusal entry (owner, 2026-12-23: only main creates Projects).
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
-  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project, T.task,
+  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watch, T.setProjectIcon, T.project, T.task,
 ].sort())
 
 test('TB2A-PROJ-SETUP-EP/DT (updated, PROJECT_WORK): manager.registerProjectSetup mounts the Project role tools (taskboard_project included) and prompt for the trusted identity; missing/wrong identity mounts nothing; wrong caller is refused before effects; every non-create taskboard_project action answers project-not-allowed, its create project-create-main-only; no memo/project_message tool', async (t) => {

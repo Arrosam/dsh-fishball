@@ -4,10 +4,10 @@
  *
  * Rows:
  * - main's guide says to create/hand off tasks via taskboard_add (goal, criteria, background, status),
- *   manage the board, and never offers main a re-arm of a watching task: only the task's own Session
- *   arms/re-arms it with taskboard_watch_own; main's remaining wake options are main-callable.
+ *   manage the board, and how to use a watch with taskboard_watch; it never offers main a re-arm of an old
+ *   watching task's trigger or names the task's taskboard_watch_own; main's remaining wake options are main-callable.
  * - main's taskboard_add tool and description carry goal/criteria/background/status; management tools
- *   describe that main cannot arm/re-arm; task Sessions see only task-role tasks descriptions with
+ *   offer no re-arm of an old trigger; task Sessions see only task-role tasks descriptions with
  *   task-callable operations, never main-only tools or self-approve/drop offers.
  * - guides, contexts, tool descriptions, wakes and requests carry no PTC/run_code/heartbeat_focus or
  *   old Fishball reminder guidance; a task Session carries no board guide/context and no foreign task B
@@ -24,7 +24,7 @@ import { FAKE_CORE, FIXTURE, KIND, STATUS, SUBJECT, TOOL, TOOLS, WAIT, unique } 
 import { Taskboard, json, sharedWorld, worldOptions } from './system/world.mjs'
 
 const P01 = Object.freeze({
-  mainOnlyTools: Object.freeze([TOOL.read, TOOL.add, TOOL.update, TOOL.memo, TOOL.attach, TOOL.detach, TOOL.project, TOOL.projectMessage, TOOL.procedure, TOOL.append, TOOL.task]),
+  mainOnlyTools: Object.freeze([TOOL.read, TOOL.add, TOOL.update, TOOL.memo, TOOL.attach, TOOL.detach, TOOL.project, TOOL.projectMessage, TOOL.procedure, TOOL.append, TOOL.task, TOOL.watch]),
   ownTools: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', TOOL.step]),
   taskCallable: Object.freeze(['taskboard_read_own', 'taskboard_block_own', 'taskboard_submit_own', 'taskboard_watch_own', 'taskboard_append_own', 'taskboard_report_own', 'taskboard_ask_project', 'taskboard_give_up_own', 'taskboard_step', 'session_start', 'session_message', 'session_read', 'session_stop', 'session_redirect', 'session_release', 'ask_user', 'ask_user_withdraw']),
   guide: 'fishball-taskboard',
@@ -72,9 +72,9 @@ caseTest('P01-TB-SYS-ROLES', 'main guide, contexts, descriptions and wakes are r
   assert.match(guide, /\btaskboard_add\b/, 'guide tells main to create tasks with taskboard_add')
   for (const part of ['goal', 'criteria', 'background', 'status']) assert.match(guide, new RegExp(part, 'i'), 'guide names brief/status part ' + part)
   for (const name of [TOOL.read, TOOL.add, TOOL.project, TOOL.step, TOOL.attach]) assert.match(guide, new RegExp('\\b' + name + '\\b'), 'guide names board management tool ' + name)
-  assert.match(guide, /own task session[^\n]{0,160}arms?|its own task session arms/i, 'guide says only the task\'s own Session arms/re-arms its watch')
-  assert.match(guide, /taskboard_watch_own/, 'guide names taskboard_watch_own for the task Session')
-  assert.match(guide, /cannot arm or re-?arm|task-not-owned/i, 'guide says main cannot arm/re-arm a watching task')
+  assert.match(guide, /\btaskboard_watch \{id, action: "found", armId, text\}/, 'guide names main\'s own watch tool')
+  assert.match(guide, /Old watching tasks keep their old trigger/, 'guide offers no trigger for an old watching task')
+  assert.doesNotMatch(guide, /taskboard_watch_own/, 'the task Session\'s watch tool is not main\'s')
   assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId|status\s+"watching"\s+with\s+watch/i.test(guide), false, 'guide offers main the retired re-arm actions: ' + guide)
   assertNoForbidden(guide, 'main guide')
   assert.doesNotMatch(guide, /\b(?:bash|pwsh)\b|write (?:a )?script|run (?:a )?(?:local )?command/i, 'guide never gives main shell/write task work')
@@ -103,7 +103,7 @@ caseTest('P01-TB-SYS-ROLES', 'main guide, contexts, descriptions and wakes are r
   for (const field of ['title', 'goal', 'criteria', 'background', 'status']) {
     assert.ok(addSchema.includes(field), 'taskboard_add schema names field ' + field + ': ' + addSchema)
   }
-  // TB2a: the guide above carries the cannot-arm rule and main's update description offers no re-arm.
+  // TB2a: main's update description offers no re-arm.
   {
     const description = await tb.call('toolDescription', { sessionId: main, name: TOOL.update })
     assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId/i.test(String(description)), false, 'taskboard_update description offers main a re-arm')
@@ -199,8 +199,8 @@ test('P01-TB-REMOUNT initial and restarted main requests keep the same role-corr
   for (const [label, state] of [['initial', f.initial], ['resumed', f.resumed]]) {
     const guide = state.guide
     assert.match(guide, /\btaskboard_add\b/, label + ' guide names taskboard_add')
-    assert.match(guide, /taskboard_watch_own/, label + ' guide names the task Session\'s own arm operation')
-    assert.match(guide, /cannot arm or re-?arm|task-not-owned/i, label + ' guide says main cannot arm/re-arm')
+    assert.match(guide, /Old watching tasks keep their old trigger/, label + ' guide offers no trigger for an old watching task')
+    assert.doesNotMatch(guide, /taskboard_watch_own/, label + ' guide names no task-only watch tool')
     assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId/i.test(guide), false, label + ' guide offers main re-arm')
     assert.ok(state.contextText.includes(f.watchMark), label + ' contexts carry the armed watch after remount: ' + state.contextText)
     assert.equal(state.watchDescription, null, label + ' main still has no taskboard_watch_own')

@@ -22,7 +22,9 @@ export const TOOL = Object.freeze({
   blockOwn: 'taskboard_block_own',
   /** The task role's submission of its own card for the owner's final acceptance (split task L02, task-entries.js). */
   submitOwn: 'taskboard_submit_own',
-  /** The task role's arm of its own watching card with a definition it submits (split task A02, task-entries.js). */
+  /** A manager's pause, resume or "found" of a watch (prompt-watch.js, project-entries.js). */
+  watch: 'taskboard_watch',
+  /** The task role's own watch: set, found, or an old card's trigger (task-entries.js). */
   watchOwn: 'taskboard_watch_own',
   /** Append one ordered requirement addition to a card (split task B06). */
   append: 'taskboard_append',
@@ -48,6 +50,9 @@ export const ROUTE = Object.freeze({
   drop: '/api/fishball-taskboard/drop',
   approve: '/api/fishball-taskboard/approve',
   sendBack: '/api/fishball-taskboard/send-back',
+  watchSave: '/api/fishball-taskboard/watch/save',
+  watchPause: '/api/fishball-taskboard/watch/pause',
+  watchResume: '/api/fishball-taskboard/watch/resume',
   reopen: '/api/fishball-taskboard/reopen',
   /** U13a: the owner's first formal message in a closed task session opens it through the formal reopen. */
   reopenMessage: '/api/fishball-taskboard/reopen-message',
@@ -88,10 +93,6 @@ export const HOST = Object.freeze({
   ...FISHBALL_HOST,
   pageMember: 'page', pageTopic: NAMESPACE,
   llm: 'llm', profileContext: 'profileContext',
-  /** DSH host services the scheduled Watch coordinator reads (looked up lazily, never injected). */
-  schedule: 'schedule', agentPresets: 'agentPresets', workingDirectory: 'workingDirectory',
-  /** Live MCP connection statuses and registered tool definitions the Watch source health reads at call time. */
-  mcpManager: 'mcpManager', tools: 'tools',
   sessionEvent: 'session/event', agentStatus: 'agent/status',
   turnStart: 'turn/start', turnEnd: 'turn/end', userMessage: 'user/message', compactionEnd: 'compaction/end',
   /** DSH logs each model-requested call as `tool/call` {turn, callId} before running it. */

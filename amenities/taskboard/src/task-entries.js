@@ -11,6 +11,7 @@
  * re-checks the caller against the setup it was registered for and narrows the arguments the operation receives.
  */
 import { HOST, TOOL } from './constants/host.js'
+import { PROMPT_WATCH, WATCH_ACTION } from './constants/prompt-watch.js'
 import { CLOSED_STATUSES } from './constants/statuses.js'
 import { LIMITS } from './constants/persistence.js'
 import { PROCEDURE } from './constants/procedures.js'
@@ -34,7 +35,7 @@ const OWN_FIELD = Object.freeze({
  * B03 added its block: one time or dependency hook on itself, never another card's status.
  * C04 let that block wait for the owner's decision: a link to a question its own Session filed with ask_user.
  * L02 added its submission for the owner's final acceptance; deciding it (approve, send back) stays the owner's.
- * A02 added a watching task's arm of its own watch with a definition it submits.
+ * A02 added a watching task's arm of its own watch with a definition it submits; docs/design/simple-watch the watch with a prompt.
  * B07 added a restricted taskboard_step for the task's own step: done/skip/block on the current stage, redo on the current or an earlier stage (no revise or procedure library edit).
  * B06 added appending one ordered requirement addition to its own card.
  * U12 added publishing the latest report on its own card.
@@ -79,18 +80,22 @@ export const TASK_OPERATIONS = Object.freeze([
     run: (service, { taskId, review, expectedVersion }) => service.submitOwn({ taskId, review, expectedVersion }),
   }),
   /**
-   * A02: a watching task arms (or re-arms) its own watch. It declares no `watch`, `hookId` or `status`: the definition
-   * is submitted whole and saved with the arm in one write, so a saved hook id, which grants nothing, is never taken;
-   * the arm's author is the calling Session (`exec.agent.id`), re-checked against the card's binding in that write.
+   * The caller's own watch (prompt-watch.js): it may set one that wakes itself, and report that a check found what it waited for.
+   * `hook` is the trigger of an old watching card (A02): the definition is submitted whole and saved with the arm in one write.
+   * The author is the calling Session (`exec.agent.id`), re-checked against the card's binding in that write.
    */
   Object.freeze({
     name: TOOL.watchOwn,
-    description: 'Arm your own watching task with the trigger you choose, or replace its current trigger: it is saved and armed in one step, and your task stays watching with exactly this one arm. When the watch fires, check the external state yourself with your own workspace tools, carry out the reaction in your note, then arm your next watch here; you cannot drop your own watching task. A refusal changes nothing, and your previous arm stays in effect. It changes only your own watching task; a work task is refused.',
+    description: `The watch of your own task: a prompt that wakes this session each time its countdown ends. Exactly one of three uses. watch {prompt, everyMinutes?}: set it, or change what you name of it; the countdown starts a full interval, and null ends the watch of a work task. Each check is one model turn (every minute: up to 1,440 a day), and a round is skipped while you are busy. action "${WATCH_ACTION.found}" with armId and text: when a check found what it waits for, after acting as its prompt says; the text becomes your latest report, the watch stops, and tasks waiting for a watching task go on. When a check finds nothing new, call nothing and end the turn. hook: only for an old watching task with a timer or time trigger, to arm it again after it fired and you carried out the reaction in your note. You cannot drop your own watching task. A refusal changes nothing. It changes only your own task.`,
     fields: Object.freeze({
-      hook: `Required: {title, kind: "timer", delayMs} (fires delayMs milliseconds from now, a whole number above 0) or {title, kind: "time", at} (fires at a future instant: ISO with time zone, or epoch milliseconds). title: what it waits for, 1–${LIMITS.titleChars.max} characters.`,
+      watch: `{prompt, everyMinutes?}. prompt: what to check and what to do then, 1–${PROMPT_WATCH.promptChars.max} characters. everyMinutes: a whole number from 1 (default ${PROMPT_WATCH.defaultMinutes}).`,
+      action: `"${WATCH_ACTION.found}", with armId and text.`,
+      armId: 'The armId (wa_…) of the check you are answering.',
+      text: 'What you found.',
+      hook: `Old watching tasks only: {title, kind: "timer", delayMs} (fires delayMs milliseconds from now, a whole number above 0) or {title, kind: "time", at} (fires at a future instant: ISO with time zone, or epoch milliseconds). title: what it waits for, 1–${LIMITS.titleChars.max} characters.`,
       expectedVersion: OWN_FIELD.expectedVersion,
     }),
-    run: (service, { taskId, hook, expectedVersion }, exec) => service.watchOwn({ taskId, hook, expectedVersion }, exec.agent.id),
+    run: (service, args, exec) => service.watchOwn(args, exec.agent.id),
   }),
   /**
    * B06: the caller appends one ordered requirement addition to its own card without replacing the original brief,

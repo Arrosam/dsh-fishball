@@ -13,6 +13,11 @@ import { addTasks } from '../src/board.js'
 import { snapshotOf } from '../src/procedures.js'
 import { WORK_BRIEF } from './work-brief.mjs'
 
+/** What the board's view shows of the stored old watch `watch`: no ids, no evidence; its due time only while it is armed. */
+export const shownOldWatch = ({ state, title, kind, dueAt, firedAt }) => ({
+  model: 'old', state, title, kind, ...(state === 'armed' && dueAt !== undefined ? { dueAt } : {}), ...(firedAt === undefined ? {} : { firedAt }),
+})
+
 /** The status an armed watching card has. */
 const ARMED_STATUS = 'watching'
 
@@ -36,7 +41,7 @@ export function seedArm(doc, taskId, { output, hookId, sourceTaskId }, { at, new
 }
 
 /**
- * Legacy-fixture fixture (Watch redesign integration): new watching cards are scheduled schema:2 Watches and
+ * Legacy-fixture fixture: new watching cards are watches with a prompt (docs/design/simple-watch) and
  * refuse legacy arms, but tests of the existing armed legacy engine still need a schema-less watching card in the
  * stored board. Build the card through the board's own work add (so the strict reader and caps accept it), then
  * stamp it watching; no model tool creates a legacy watching card any more.

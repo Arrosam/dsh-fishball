@@ -30,10 +30,13 @@ export function task(n, { title = FIXTURE.title(n), status = 'in_progress', kind
     ...(routine === undefined ? {} : { routine: { maxWakesPerDay: null, minIntervalSeconds: null, durationSeconds: null, startAt: 1, expiresAt: null, period: 1, today: { date: FIXTURE.today, used: 0, limit: routine.maxWakesPerDay ?? null }, ...routine } }),
   }
 }
-/** A watching task's arm (C §2 Task.watch; test data): armed with a due time, or fired with its evidence. */
+/** A watching task's old watch as the board's view gives it (docs/design/simple-watch; test data): armed with a due time, or fired. */
 export function watchOf(n, { state = V4.state.armed, title = FIXTURE.hookTitle(n), at = FIXTURE.watchAt } = {}) {
-  const base = { id: 'wa_fbtest_' + n, hookId: 'wh_fbtest_' + n, title, kind: 'timer', state, armedAt: at - 1 }
-  return state === V4.state.fired ? { ...base, firedAt: at, evidence: 'the timer reached its deadline' } : { ...base, dueAt: at }
+  return { model: 'old', state, title, kind: 'timer', ...(state === V4.state.fired ? { firedAt: at } : { dueAt: at }) }
+}
+/** A watch with a prompt as the board's view gives it (test data): running, or `state` fired. */
+export function promptWatchOf({ state = V4.state.armed, at = FIXTURE.watchAt } = {}) {
+  return { model: 'prompt', id: 'wa_fbtest', prompt: 'fbtest look at the page', everyMinutes: 60, target: 'task', state, turnsPerDay: 24, lastCheck: null, ...(state === V4.state.fired ? { firedAt: at } : { nextCheckAt: at }) }
 }
 export function session(sessionId, { state = 'idle', title = FIXTURE.sessionTitle(sessionId) } = {}) {
   return { bindingId: 'b-' + sessionId, targetId: FIXTURE.targetId, endpointEpoch: FIXTURE.epoch, sessionId, title, state }
