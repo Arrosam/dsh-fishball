@@ -16,8 +16,9 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
-import { HOOK, deckFrame, multi, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { HOOK, REVIEW_SOURCE, deckFrame, multi, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { deckCase, outsideSpot, pick, pickedLabels, show, until } from './support/deck-steps.mjs'
 import { channels } from './support/tree-page.mjs'
 
@@ -31,20 +32,21 @@ const LONG = 'FBTEST 一个很长的选项标签，'.repeat(8)
 const TWO = 'FBTEST 一个很长的选项标签，'.repeat(5)
 /** About three lines at the harness's card width (the row asserts it is exactly three). */
 const THREE = 'FBTEST 三行标签：一二三四五六七八九十，'.repeat(6) + '末'
-const approvalCard = (labels) => qCard([single('q', 'FBTEST-OC deploy?', [{ label: labels[0], approve: true }, { label: labels[1], needsNote: true }], { choiceRequired: true })])
+/** A review with labels of its own (an approval's two are core's, always short). */
+const labelledReview = (labels) => projectedCard([single('q', 'FBTEST-OC deploy?', [labels[0], { label: labels[1], needsNote: true }], { choiceRequired: true })], REVIEW_SOURCE)
 /** [row, the card, its option labels, the second label's lines]. */
 const CARDS = Object.freeze([
   ['a review card, one-line labels', () => reviewCard('fbtest-oc-review', 'FBTEST-OC review'), ['接受', '退回'], 1],
-  ['an approval card, one-line labels', () => approvalCard(['批准', '拒绝']), ['批准', '拒绝'], 1],
-  ['an approval card, a two-line label', () => approvalCard(['批准', TWO]), ['批准', TWO], 2],
-  ['an approval card, a multi-line label', () => approvalCard(['批准', LONG]), ['批准', LONG]],
-  ['an approval card, a three-line label', () => approvalCard(['批准', THREE]), ['批准', THREE], 3],
+  ['an approval card', () => approvalCard(), ['Allow once', 'Reject']],
+  ['a review card, a two-line label', () => labelledReview(['批准', TWO]), ['批准', TWO], 2],
+  ['a review card, a multi-line label', () => labelledReview(['批准', LONG]), ['批准', LONG]],
+  ['a review card, a three-line label', () => labelledReview(['批准', THREE]), ['批准', THREE], 3],
   ['a review card, a step option', () => reviewCard('fbtest-oc-step', 'FBTEST-OC step', { option: '批准' }), ['批准', '退回']],
 ])
 
 /**
  * Page-side: the rendered lines of an element's contents, one box per line (the non-empty client rects of its contents
- * merged by line, so an icon and the text beside it, e.g. the approval note's shield, read as one line from its start).
+ * merged by line, so an icon and the text beside it read as one line from its start).
  */
 const LINES_OF = 'const linesOf = (el) => { const range = document.createRange(); range.selectNodeContents(el); const lines = []; for (const r of range.getClientRects()) { if (r.width <= 0) continue; const mid = r.top + r.height / 2; const line = lines.find((l) => mid >= l.top && mid <= l.bottom); if (line) { line.left = Math.min(line.left, r.left); line.right = Math.max(line.right, r.right) } else lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right }) } return lines.map((line) => ({ ...line, width: line.right - line.left })) }'
 /** Page-side: each front option's free space above and below its content inside the button's content box (CSS px). */
@@ -100,18 +102,17 @@ for (const [row, make, labels, lines] of CARDS) {
 /**
  * DECK-OPTION-ALIGN-01 (horizontal; the owner, 2026-12-15, a screenshot of a live card: a wrapped long label's mark sat at
  * the card's left while two short labels' marks sat far right, a ragged diagonal; then "向左对齐"), on the three option
- * shapes of that card (a long label wrapping to two lines, a short label carrying the approval note, a short label with a
- * longer description), single- and multi-choice:
+ * shapes of that card (a long label wrapping to two lines, a short label, a short label with a longer description), single- and multi-choice:
  * C5 every option's selection mark shares ONE left edge (one column) at the start of the button's content box, whatever
  *    its label's length;
- * C6 every text line (label, approval note, description) of every option starts at ONE shared left edge, right after the
+ * C6 every text line (label, description) of every option starts at ONE shared left edge, right after the
  *    mark column (the mark, then the row's column gap); no line is centred horizontally (migrated from the old horizontal
  *    centring of the text, see the head of this file);
  * C7 neither the wrapped label nor a short one pushes a row past the options column: every button, and every part of
  *    it, lies inside it.
  * Techniques: EP (label shape × choice kind × column width), BVA (the 1 px tolerance).
  */
-const SHAPES = Object.freeze([{ label: TWO }, { label: '退回', approve: true }, { label: '暂缓', description: 'FBTEST 暂缓处理并在下一轮评审时再看一次这项改动' }])
+const SHAPES = Object.freeze([{ label: TWO }, { label: '退回' }, { label: '暂缓', description: 'FBTEST 暂缓处理并在下一轮评审时再看一次这项改动' }])
 /** [row, the question maker, the column width (CSS px; undefined: the harness's), the long label's lines]. */
 const ALIGN = Object.freeze([
   ['single choice', single, undefined, 2],
@@ -150,7 +151,7 @@ const ALIGNMENT = String(function alignment() {
 const spread = (values) => Math.max(...values) - Math.min(...values)
 
 for (const [row, make, width, lines] of ALIGN) {
-  deckCase('DECK-OPTION-ALIGN-01', row, 'C5/C6/C7: ' + row + ', a two-line label, a short label with the approval note and a short label with a long description → the marks share one left edge, every text line starts at one left edge right after the mark column (±' + TOLERANCE_PX + ' px), no line is centred and nothing leaves the options column', async (t) => {
+  deckCase('DECK-OPTION-ALIGN-01', row, 'C5/C6/C7: ' + row + ', a two-line label, a short label and a short label with a long description → the marks share one left edge, every text line starts at one left edge right after the mark column (±' + TOLERANCE_PX + ' px), no line is centred and nothing leaves the options column', async (t) => {
     const d = await live.open(t, { lang: 'zh', ...(width ? { width } : {}) })
     await d.deliver(deckFrame([qCard([make('q', 'FBTEST-OA which?', SHAPES)])]))
     await d.openDeck()

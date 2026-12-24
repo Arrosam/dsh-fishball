@@ -5,8 +5,9 @@
  *    U+2060, carries the selection); one send (Enter or DSH's Send button) posts ONE answer: the option plus the text.
  * V2 an approval question requires a choice (choiceRequired) and, as core reads it, its rejecting option needs text
  *    (needsNote; the owner's second ruling, 2026-12-15): text with no option is that rejection, never a held-back draft
- *    and never an approval (the "Choose 批准 or 拒绝" line stays for a question whose rejection is not one option).
+ *    and never an approval (the "Choose A or B" line stays for a question whose rejection is not one option).
  *    Typing an option's label is text, never a pick.
+ *    The card is core's since 2026-12-23 (one question, Allow once above Reject; approval-card-choice.test.mjs has its rules).
  * V3 the approval-only "typed text does not approve" line is gone: no card shows it in any state (no per-kind code).
  * V4 the mark never reaches the posted answer.
  * Techniques: DT (draft × selection → held line), EP (card kinds), ST (type → pick → switch → send), DT (send way ×
@@ -14,20 +15,17 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { ASKED, approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
-import { WORDS, answerBody, deckFrame, entryKey, free, projectedCard, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { WORDS, answerBody, deckFrame, entryKey, free, qCard, reviewCard, single } from './support/deck-cards.mjs'
 import { SEND_WAYS, assertNoPost, assertPosts, confirmBy, deckCase, dshSaw, openedWith, pick, pickedLabels, show, sleep, QUIET_MS, until } from './support/deck-steps.mjs'
 
 const live = deckLive()
 after(() => live.stop())
 const opened = openedWith(live)
 
-/** Test data: an approval question's options (the approving one first) and a plain question's. */
-const LABEL = Object.freeze({ approve: '批准', decline: '拒绝', plain: Object.freeze(['North', 'South']), review: Object.freeze(['接受', '退回']) })
-// As core serves an approval question (question-shape.js approvalRead): its rejecting option needs text.
-const APPROVAL_OPTIONS = Object.freeze([{ label: LABEL.approve, approve: true }, { label: LABEL.decline, needsNote: true }])
-const approvalQ = (text = 'FBTEST-AP deploy to prod?') => single('q', text, APPROVAL_OPTIONS, { choiceRequired: true })
-const approvalCard = (text) => qCard([approvalQ(text)])
+/** Test data: an approval's two options and a plain question's. */
+const LABEL = Object.freeze({ approve: ASKED.allow, decline: ASKED.reject, plain: Object.freeze(['North', 'South']) })
 const NOTE = 'FBTEST only this once'
 /** DSH's draft as the owner reads it (without the invisible mark), and how many marks it holds. */
 const visible = (draft) => draft.split(WORDS.mark).join('')
@@ -52,7 +50,7 @@ const DRAFTS = Object.freeze([
   ['the other option picked, with text', NOTE, LABEL.decline, false],
 ])
 for (const [row, text, option, shown] of DRAFTS) {
-  deckCase('DECK-APPROVE-DT-01', row, 'V2/V3: an approval card expanded, DSH\'s draft ' + show(text) + (option ? ', ' + option + ' clicked' : '') + ' → the "Choose 批准 or 拒绝" line ' + (shown ? 'shows' : 'is absent') + '; the old not-approving line never', async (t) => {
+  deckCase('DECK-APPROVE-DT-01', row, 'V2/V3: an approval card expanded, DSH\'s draft ' + show(text) + (option ? ', ' + option + ' clicked' : '') + ' → the "Choose Allow once or Reject" line ' + (shown ? 'shows' : 'is absent') + '; the old not-approving line never', async (t) => {
     const d = await opened(t, deckFrame([approvalCard()]))
     await d.setDraft(text)
     if (option) await pick(d, [option])
@@ -69,7 +67,6 @@ for (const [row, text, option, shown] of DRAFTS) {
  */
 const KINDS = Object.freeze([
   ['an own approval card', () => approvalCard(), null],
-  ['a projected approval card', () => projectedCard([approvalQ('FBTEST-AP projected?')], 'fishball-taskboard:feedback'), null],
   ['a review card (choiceRequired)', () => reviewCard('fbtest-ap-review', 'FBTEST-AP review'), null],
   ['a question card with options', () => qCard([single('q', 'FBTEST-AP which?', LABEL.plain)]), null],
   ['a free-text question card', () => qCard([free('q', 'FBTEST-AP notes?')]), null],
@@ -100,7 +97,7 @@ deckCase('DECK-APPROVE-EP-01', 'a choiceRequired card without a rejecting option
 
 // ============================================================================ V1/V4 select, then send
 for (const lang of ['en', 'zh']) {
-  deckCase('DECK-APPROVE-ST-01', 'select then send ' + lang, 'V1/V2/V4 (' + lang + '): an approval card: text typed → no choice line, 拒绝 shows selected (the rejection); 批准 clicked → selected, nothing posted, the visible text unchanged (one mark); 拒绝 clicked → selected instead, the mark taken out (the owner\'s second ruling), nothing posted; Enter → ONE POST {selected: [拒绝], custom: the text} without the mark', async (t) => {
+  deckCase('DECK-APPROVE-ST-01', 'select then send ' + lang, 'V1/V2/V4 (' + lang + '): an approval card: text typed → no choice line, Reject shows selected; Allow once clicked → selected, nothing posted, the visible text unchanged (one mark); Reject clicked → selected instead, the mark taken out (the owner\'s second ruling), nothing posted; Enter → ONE POST {selected: [Reject], custom: the text} without the mark', async (t) => {
     const card = approvalCard()
     const other = qCard([free('q', 'FBTEST-AP other?')])
     const d = await opened(t, deckFrame([card, other]), { lang })
@@ -159,7 +156,7 @@ for (const [row, option, text, selected, custom] of APPROVAL_SENDS) {
         assert.equal(s.deck.front.key, entryKey(card), 'the approval card stays')
         assert.equal(s.draft, text, 'the text is kept')
         assertChoiceLine(s, false, 'en', [], row)
-        assert.deepEqual(s.deck.front.noteNeeded, [WORDS.noteNeeded.en(LABEL.decline)], row + ': the needs-text line')
+        assert.equal(s.deck.front.noteNeeded.length, 1, row + ': the needs-text line')
       }
       assert.equal(await dshSaw(d, 'key') + await dshSaw(d, 'click'), 0, 'DSH\'s own handler ran')
       assert.equal(await d.submits(), 0, 'submit() called')

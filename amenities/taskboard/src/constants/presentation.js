@@ -123,7 +123,6 @@ export const STALL_CARD = Object.freeze({
 
 export const LOG = Object.freeze({
   notifyFailed: 'task board notice not delivered to Fishball (%s)',
-  pollWriteFailed: 'task board poll state could not be written (%s)',
   handoffRecoveryFailed: 'task board could not recover interrupted card handoffs (%s)',
   statusNoticeFailed: 'task board status notice not delivered to the sidebar (%s)',
   reminderUnavailable: 'could not read the task board for the compaction reminder',

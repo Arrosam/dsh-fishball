@@ -25,7 +25,7 @@ const HISTORY_EVENTS = new Set(['user/message', 'assistant/message', 'assistant/
 const PROJECT_TOOLS = Object.freeze([
   'ask_user', 'ask_user_withdraw', 'message_user',
   'taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_append', 'taskboard_attach',
-  'taskboard_detach', 'taskboard_procedure', 'taskboard_step', 'taskboard_project', 'taskboard_write_watch_hook',
+  'taskboard_detach', 'taskboard_procedure', 'taskboard_step', 'taskboard_project',
   'taskboard_project_exchange', 'taskboard_project_search',
   'read', 'read_image',
 ])

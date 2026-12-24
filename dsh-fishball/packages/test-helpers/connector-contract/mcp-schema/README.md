@@ -741,6 +741,26 @@ settlement's optional `delegate`: no connector from this version on sends them. 
 before the upgrade is still polled as it was stored (`payload` is any JSON in `MAILBOX_EVENT_SCHEMA`), and an older
 connector may still send them, so a client ignores a field or a `by` it does not know.
 
+## APPROVAL-CARD amendment (2026-12-23): the connector's own assessment
+
+Additive in shape, stricter in rule (the owner, 2026-12-23).
+
+- **`assessment`** (`ASSESSMENT`) on a permission descriptor (event payload and `approvals_list` row) and on a
+  `prompts_list` row: `{risk, labels, mode?, requestedMode?, workdir?, fields, blocked?}`. `risk` is `low`, `high` or
+  `unknown` (treat it as high); `labels` say what was recognised. `fields` are the call's arguments in parts
+  `{text?, mark?}`: `danger` marks the text a risk was found in, `masked` a credential, which has no `text`. `blocked`:
+  `incomplete` (the arguments are not whole) or `hidden` (a mask may cover what the call runs or acts on). A field with
+  `extra` is an argument the tool is not known to declare: its name is the session's own word. `requestedMode` is there
+  only when the tool takes that argument and the mode is a known one, not narrower than `mode`: DSH never narrows a call.
+  `workdir` is written as DSH joins it, so a `..` in it stays visible: behind a symlink it leads elsewhere.
+- An allow or a grant of a request with `blocked` is refused `arguments-incomplete`, for every agent.
+- The `risk` of `approval_answer` and `prompt_answer` is still required for allow and grant, but only the assessment
+  counts: a settlement and the high-risk log line record it, and a grant needs it `low` (`grant-needs-low-risk`).
+- A standing grant covers only a call with complete arguments that is assessed `low`. Grants stored by an earlier version
+  end at start, whichever agent made them (the owner, 2026-12-24).
+- A waiting request whose session changes its sandbox mode or directory is withdrawn and offered again under a new
+  `approvalId`.
+
 ## PHONE-QR amendment (2026-12-09): phone pairing redemption
 
 Owner decisions on docs/design/connector-mcp-qr (card question-882e936b). `PATHS.ticket` =

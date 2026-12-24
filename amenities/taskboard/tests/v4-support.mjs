@@ -5,7 +5,7 @@
  *
  * The harness drives the board's own services over its real store (src/store.js openStore: the strict v4 reader and
  * the commit's own derivations) on an in-memory storage domain, with an injected clock:
- * src/service.js (taskboard_add, update, the watch hook commit, the owner's Send back and Reopen), src/scheduler.js
+ * src/service.js (taskboard_add, update, the owner's Send back and Reopen), src/scheduler.js
  * (fires, hooks, wakes) and src/tasks.js attach (a verified attach, as the attach tool commits it).
  */
 import assert from 'node:assert/strict'
@@ -50,7 +50,7 @@ export const CODE = Object.freeze({
   initialRequired: 'INITIAL_STATUS_REQUIRED', initialNotAllowed: 'INITIAL_STATUS_NOT_ALLOWED', taskKindWatching: 'TASK_KIND_WATCHING',
   notAllowed: 'STATUS_TRANSITION_NOT_ALLOWED', inProgressViaRunning: 'IN_PROGRESS_VIA_RUNNING_SESSION',
   stillRunning: 'SESSIONS_STILL_RUNNING', waitingForOwner: 'SESSIONS_WAITING_FOR_OWNER', stateUnknown: 'SESSION_STATE_UNKNOWN',
-  invalidInput: 'invalid-input', limitReached: 'limit-reached', notFound: 'not-found', watchNotWritten: 'WATCH_NOT_WRITTEN',
+  invalidInput: 'invalid-input', limitReached: 'limit-reached', notFound: 'not-found',
   /** A02 (the lead, 2026-12-19): only a watching card's own task Session may arm it; main's arming paths are refused. */
   taskNotOwned: 'task-not-owned',
   /** v3.2 codes v4 no longer has (LEAD: "START_VIA_ATTACH and INITIAL_STATUS_MUST_BE_TODO no longer exist"). */
@@ -64,7 +64,7 @@ export const PREFIX = Object.freeze({ hook: 'wh_', arm: 'wa_', task: 't_' })
 export const WATCH_STATE = Object.freeze({ armed: 'armed', fired: 'fired' })
 /** LEAD: the fire's evidence by hook kind. */
 export const EVIDENCE = Object.freeze({
-  timer: 'the timer reached its deadline', done: (id) => 'task ' + id + ' was marked done', poll: 'the script check matched',
+  timer: 'the timer reached its deadline', done: (id) => 'task ' + id + ' was marked done',
 })
 /** LEAD: the wake cause of a fire. */
 export const WATCH_CAUSE = (armId) => 'watch:' + armId
@@ -83,8 +83,8 @@ export const WAKE = Object.freeze({
   unarmedWhy: 'it has no armed watch (it is new, or the owner reopened it).',
   unlockedByFire: 'the constraint you set was lifted',
   firedDependency: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
-  /** Updated, A01 (the lead, 2026-12-19): the watching task is created by taskboard_add. */
-  mustWait: 'Must wait for an outside event → taskboard_add a watching task (kind and status "watching"), then status "blocked" with a "dependency" hook on it',
+  /** Updated 2026-12-24: no watch source ships, so no watching task can be created for it. */
+  mustWait: 'Must wait for an outside event → status "blocked" with a "time" hook, then check it yourself (quiet until that time).',
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   repeat: (k) => 'Task board: repeat ' + k + ' of the owner\'s instruction below',
   /** The owner's mixed presentation (2026-12-15): a fire whose task alone woke Fishball is its one sentence. */
@@ -108,7 +108,6 @@ export const HOOK_DEF = Object.freeze({
   timer: (title = 'fbtest timer', delayMs = 60_000) => ({ title, kind: 'timer', delayMs }),
   time: (title = 'fbtest time', at = START + 120_000) => ({ title, kind: 'time', at: new Date(at).toISOString() }),
   taskDone: (title = 'fbtest task done') => ({ title, kind: 'taskDone' }),
-  poll: (title = 'fbtest poll', intervalMs = 60_000) => ({ title, kind: 'poll', intervalMs, script: 'printf \'%s\\n\' \'{"matched":true}\'' }),
 })
 /** Test data: an authored block per hook kind, a review payload and a procedure. */
 export const FAR = '2099-01-01T00:00:00Z'
@@ -169,7 +168,7 @@ export async function memoryBoardStore(doc = emptyDoc(), limits) {
   return openStore(ctx, { defineDomain: (spec) => spec, ...(limits ? { limits } : {}) })
 }
 
-export async function v4World(t, { limits = {}, states = {}, runPoll = async () => false, doc = emptyDoc() } = {}) {
+export async function v4World(t, { limits = {}, states = {}, doc = emptyDoc() } = {}) {
   const newId = ids()
   const caps = Object.freeze({ openTasks: 500, closedTasks: 500, watchHooks: 500, ...limits })
   const store = await memoryBoardStore(doc, () => caps)
@@ -182,7 +181,7 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
   store.onChange((after) => commits.push(after))
   let stops = 0
   const scheduler = createScheduler({
-    store, now: () => at, newId, stateOf, ...host, logger: { warn: () => {} }, runPoll,
+    store, now: () => at, newId, stateOf, ...host, logger: { warn: () => {} },
   })
   t.after(() => scheduler.dispose())
   const sessions = {
@@ -221,15 +220,13 @@ export async function v4World(t, { limits = {}, states = {}, runPoll = async () 
     },
     update: (args) => answer(() => service.update(args)),
     async ok(args) { const out = await w.update(args); assert.equal(out?.ok, true, 'update ' + json(args) + ': ' + json(out)); return out },
-    /** A saved hook definition (taskboard_write_watch_hook with neither task nor taskId). */
+    /** A saved hook definition no card is armed with. */
     async saveHook(output) {
       const { result } = await store.change((d) => { const saved = saveWatch(d, output, { at, newId }); return { doc: saved.doc, hook: saved.hook } })
       return result.hook
     },
-    /** taskboard_write_watch_hook once its subagent wrote output: the argument check, then the one commit. */
-    writeWatch: (args, output) => answer(async () => { service.checkWatchHook(args); return service.saveWatchHook({ instruction: 'fbtest watch', ...args }, output, () => true) }),
     /**
-     * An armed watching task. Updated, A01: taskboard_write_watch_hook no longer creates tasks, so the card (`task`:
+     * An armed watching task. Updated, A01: the card (`task`:
      * note?, procedure?) is created unarmed by taskboard_add (kind and status watching). Updated, A02: only the card's
      * own task Session may arm it, so this fixture seeds the arm of `output` (extra.sourceTaskId: a taskDone source)
      * in the stored board (./watch-seed.mjs); the card stays unbound.

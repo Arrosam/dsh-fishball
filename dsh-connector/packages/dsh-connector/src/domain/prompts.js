@@ -8,7 +8,7 @@
  * never takes over management").
  */
 import { APPROVAL_DECISION, REFUSAL, RISK } from '../../mcp-schema/index.js'
-import { auditHighRisk, decisionRuleBroken } from './permissions.js'
+import { auditHighRisk, decisionRuleBroken, riskOf } from './permissions.js'
 import { APPROVAL } from './constants.js'
 import { refused } from './support.js'
 
@@ -26,7 +26,7 @@ export function createPrompts({ gate, wording, titleOf, logger }) {
     /** K1 `promptSummary` rows of every open prompt; the core tools keep the caller's. */
     list: () => Promise.all(gate.list().map(async (prompt) => Object.freeze({
       promptId: prompt.promptId, sessionId: prompt.sessionId, title: await titleOf(prompt.sessionId), toolName: prompt.toolName,
-      argumentsStatus: prompt.args.status, since: prompt.since, managed: true,
+      argumentsStatus: prompt.args.status, since: prompt.since, managed: true, assessment: prompt.assess(),
     }))),
 
     /**
@@ -39,14 +39,15 @@ export function createPrompts({ gate, wording, titleOf, logger }) {
     answer({ promptId, decision, risk, reason, principalKey }) {
       const prompt = gate.get(promptId)
       if (prompt === undefined) return refused(REFUSAL.expired)
-      const broken = decisionRuleBroken(decision, risk, reason, prompt.args.status)
+      const assessment = prompt.assess()
+      const broken = decisionRuleBroken(decision, risk, reason, prompt.args.status, assessment)
       if (broken !== undefined) return refused(broken)
       // Lost the race (the user clicked, or the call was cancelled, a moment ago): already answered.
       if (!prompt.answer(OUTCOME[decision])) return refused(REFUSAL.expired)
       // Marked only once this answer won, before the call's result exists: `answer` resolves the
       // gate's promise, and DSH runs the tool and its post-execute only after that resolves.
       if (decision === APPROVAL_DECISION.reject) wording.reject(prompt.sessionId, prompt.callId, prompt.toolName, reason.trim())
-      if (decision === APPROVAL_DECISION.allow && risk === RISK.high) {
+      if (decision === APPROVAL_DECISION.allow && riskOf(assessment) === RISK.high) {
         auditHighRisk(logger, { sessionId: prompt.sessionId, toolName: prompt.toolName, requestId: promptId, principalKey, reason: reason.trim() })
       }
       return Object.freeze({ ok: true, promptId, decision, managed: true })

@@ -185,7 +185,7 @@ export function worldOf(views, plan = {}) {
         if (type === R.type.turnStart) turn = { startedAtMs: time, admitted: [] }
         if (type === R.type.userMessage) turn.admitted.push(...decodeWakeSource(data))
         if (type === R.type.turnEnd) {
-          const fact = { ...turn, sessionId: subject.id, seq, endedAtMs: time, outcome: turnOutcomeOf(data.reason) }
+          const fact = { ...turn, sessionId: subject.id, seq, endedAtMs: time, outcome: turnOutcomeOf(data.reason), ...(data.reason.kind === R.reason.error.kind ? { error: true } : {}) }
           queueMicrotask(() => listener(fact))
         }
       })

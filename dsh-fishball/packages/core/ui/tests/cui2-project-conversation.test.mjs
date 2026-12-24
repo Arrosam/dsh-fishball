@@ -1717,6 +1717,142 @@ caseTest('CUI2-ONPROJECTS-01', 'followers of the records', 'fishballPageView.onP
   assert.deepEqual([heard.one.length, heard.two], [2, [false, true, false]], 'only the other one')
 })
 
+// ============================================================================ the shown Project goes while main cannot be selected (final review, 15)
+const GONE = Object.freeze({ alpha: { id: 'p_cui2_a', name: 'Alpha', projectSessionId: PROJECT.a }, beta: { id: 'p_cui2_b', name: 'Beta', projectSessionId: PROJECT.b } })
+const LEAVES = Object.freeze({ deleted: [GONE.beta], archived: [{ ...GONE.alpha, archived: true }, GONE.beta] })
+const SESSIONS = Object.freeze([MAIN, PROJECT.a, PROJECT.b, TASK.a, OTHER])
+/** Why main cannot be selected: `block(tp, true)` begins it, `block(tp, false)` ends it. */
+const BLOCKS = Object.freeze({
+  'main is not in DSH\'s session list': (tp, on) => tp.state.list.set(catalog(SESSIONS.filter((id) => !on || id !== MAIN))),
+  'the shortcut check runs again': (tp, on) => tp.holdShortcuts(on),
+})
+/** A page showing Project A, whose shortcut config can be loading again (`holdShortcuts`). */
+async function pageShowingA(c) {
+  let held = false
+  const listeners = new Set()
+  const tp = await createPage(c, {
+    listed: SESSIONS,
+    prepare(_page, ctx) {
+      const { config, catalog: commands } = ctx.shortcuts
+      const heard = (source) => (listener) => { listeners.add(listener); const off = source.subscribe(listener); return () => { listeners.delete(listener); off() } }
+      ctx.shortcuts.config = { getSnapshot: () => (held ? { ...config.getSnapshot(), status: NAV_PAGE.loading } : config.getSnapshot()), subscribe: heard(config) }
+      ctx.shortcuts.catalog = { getSnapshot: () => commands.getSnapshot(), subscribe: heard(commands) }
+    },
+  })
+  tp.holdShortcuts = (on) => { held = on; for (const listener of [...listeners]) listener() }
+  await settled(tp)
+  await tp.syncProjects([GONE.alpha, GONE.beta])
+  assert.equal(await tp.openProject({ projectId: GONE.alpha.id, sessionId: PROJECT.a }), true, 'harness: A opens')
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.a, 'harness: A')
+  return tp
+}
+for (const [why, block] of Object.entries(BLOCKS)) for (const [how, records] of Object.entries(LEAVES)) caseTest('CUI2-SYNC-BLOCKED-01', how + ', ' + why, 'the shown Project is ' + how + ' while ' + why + ': nothing is opened and the Project is not approved any more; as soon as main can be selected the page shows it by itself, opened once', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  block(tp, true)
+  await tp.ui.settle()
+  await tp.syncProjects(records)
+  await tp.ui.settle()
+  assert.deepEqual(tp.state.opens, opens, 'nothing is opened while main cannot be')
+  assert.equal(tp.target(), null, 'no Project target')
+  assertUnready(tp, 'while main cannot be selected')
+  block(tp, false)
+  await until(async () => { await tp.ui.settle(); return tp.mainView() }, 2000, 10)
+  assertMain(tp, 'main can be selected again')
+  await tp.syncProjects(records)
+  await tp.ui.settle()
+  assert.deepEqual(tp.state.opens, [...opens, MAIN], 'main opened once')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+})
+// Only while main is not listed: the page refuses every open while its shortcut check runs (CUI2-OPEN-GATE-01).
+for (const [what, open, assertShown, sessionId] of [
+  ['another Project', (tp) => tp.openProject({ projectId: GONE.beta.id, sessionId: PROJECT.b }), assertProjectShown, PROJECT.b],
+  ['a task', (tp) => tp.openTask({ taskId: 't_cui2', sessionId: TASK.a }), assertTaskShown, TASK.a],
+]) caseTest('CUI2-SYNC-BLOCKED-02', 'the owner opens ' + what + ' meanwhile', 'the shown Project is deleted while main is not in DSH\'s session list and the owner opens ' + what + ': it stays shown when main is listed again, main is not opened', async (c) => {
+  const tp = await pageShowingA(c)
+  const block = BLOCKS['main is not in DSH\'s session list']
+  block(tp, true)
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  assert.equal(await open(tp), true, 'the owner\'s choice opens')
+  await tp.ui.settle()
+  assertShown(tp, sessionId, 'chosen')
+  const opens = [...tp.state.opens]
+  block(tp, false)
+  await tp.ui.settle()
+  assertShown(tp, sessionId, 'main is listed again')
+  assert.deepEqual(tp.state.opens, opens, 'main is not opened')
+})
+
+// ============================================================================ a DSH page the owner opened stays (joint review, B5)
+const PANEL = 'fbtest-plugins'
+/** The owner opens a DSH page beside the conversation (Plugins), or closes it (null). */
+const ownerPanel = async (tp, id) => { tp.state.ctx.layout.selectPanel(id); await tp.ui.settle() }
+const panelOf = (tp) => tp.state.ctx.layout.panelInfo.getSnapshot().activePanelId
+/** The page keeps the owner's panel and opens nothing; once it is closed main is shown, opened once. */
+async function mainAfterPanel(tp, opens) {
+  assert.equal(panelOf(tp), PANEL, 'the panel stays open')
+  assert.deepEqual(tp.state.opens, opens, 'main is not opened behind it')
+  await ownerPanel(tp, null)
+  assertMain(tp, 'the panel was closed')
+  await ownerPanel(tp, PANEL)
+  await ownerPanel(tp, null)
+  assertMain(tp, 'another panel later')
+  assert.deepEqual(tp.state.opens, [...opens, MAIN], 'main opened once')
+  assert.equal(tp.ui.log.errors.length, 0, 'no page errors')
+}
+for (const [why, block] of Object.entries(BLOCKS)) caseTest('CUI2-SYNC-PANEL-01', why, 'the shown Project is deleted while ' + why + ' and the owner opens a DSH page: when main can be selected again the page stays and main is not opened; once the owner closes it main is shown, opened once', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  block(tp, true)
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  await ownerPanel(tp, PANEL)
+  block(tp, false)
+  await tp.ui.settle()
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  await mainAfterPanel(tp, opens)
+})
+for (const [how, records] of Object.entries(LEAVES)) caseTest('CUI2-SYNC-PANEL-02', how, 'a DSH page is open when the shown Project is ' + how + ', main selectable all the time: the page stays and main is not opened; once the owner closes it main is shown, opened once', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  await ownerPanel(tp, PANEL)
+  await tp.syncProjects(records)
+  await tp.ui.settle()
+  assert.equal(tp.target(), null, 'no Project target')
+  await mainAfterPanel(tp, opens)
+})
+caseTest('CUI2-SYNC-PANEL-03', 'the owner opens a Project instead', 'the shown Project is deleted behind an open DSH page and the owner opens another Project: that one is shown and the DSH page closed; main is not opened, nor when a DSH page is opened and closed later', async (c) => {
+  const tp = await pageShowingA(c)
+  const opens = [...tp.state.opens]
+  await ownerPanel(tp, PANEL)
+  await tp.syncProjects(LEAVES.deleted)
+  await tp.ui.settle()
+  assert.equal(await tp.openProject({ projectId: GONE.beta.id, sessionId: PROJECT.b }), true, 'B opens')
+  await tp.ui.settle()
+  assertProjectShown(tp, PROJECT.b, 'chosen')
+  assert.equal(panelOf(tp), null, 'the DSH page is closed')
+  await ownerPanel(tp, PANEL)
+  await ownerPanel(tp, null)
+  assertProjectShown(tp, PROJECT.b, 'after another DSH page')
+  assert.deepEqual(tp.state.opens, [...opens, PROJECT.b], 'main is not opened')
+})
+caseTest('CUI2-SYNC-PANEL-04', 'an ordinary DSH page', 'a DSH page opened and closed over a shown Project, then over main: the same conversation is there again and nothing is opened', async (c) => {
+  const tp = await pageShowingA(c)
+  for (const [label, assertShown] of [['a shown Project', () => assertProjectShown(tp, PROJECT.a, 'a shown Project')], ['main', () => assertMain(tp, 'main')]]) {
+    if (label === 'main') { await tp.returnToMain(); await tp.ui.settle() }
+    assertShown()
+    const opens = [...tp.state.opens]
+    await ownerPanel(tp, PANEL)
+    assert.equal(panelOf(tp), PANEL, label + ': it stays open')
+    await ownerPanel(tp, null)
+    assertShown()
+    assert.deepEqual(tp.state.opens, opens, label + ': nothing is opened')
+  }
+})
+
 // ============================================================================ an archived Project cannot be opened (W3)
 /** What an open would change: the shown session, the panel, the approval, DSH's opens. */
 const standing = (tp, panels) => ({ current: tp.current(), ready: tp.ready(), mainView: tp.mainView(), target: tp.target(), opens: [...tp.state.opens], panels: [...panels] })

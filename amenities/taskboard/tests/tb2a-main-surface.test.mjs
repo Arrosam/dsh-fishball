@@ -33,7 +33,7 @@ const assertUnchanged = (w, before, label) => {
   assert.equal(w.revision(), before.revision, label + ': revision changed')
 }
 
-test('TB2A-MAIN-SURFACE-EP: main registers the coordinator + Default-pinned own-Project tools, has no write_watch_hook, taskboard_project has no rename/list/delete (no confirm_token), and main reads every Project', async (t) => {
+test('TB2A-MAIN-SURFACE-EP: main registers the coordinator + Default-pinned own-Project tools, taskboard_project has no rename/list/delete (no confirm_token), and main reads every Project', async (t) => {
   const root = projectRecord({ id: pid(1), name: 'fbtest root' })
   const sib = projectRecord({ id: pid(2), name: 'fbtest sibling', parent: pid(1) })
   const doc = makeDoc({
@@ -49,7 +49,6 @@ test('TB2A-MAIN-SURFACE-EP: main registers the coordinator + Default-pinned own-
   assert.ok(main && main.tools.size > 0, 'main setup registered tools')
   const names = [...main.tools.keys()].sort()
   assert.deepEqual(names, MAIN_TASK_NAMES, 'main tool surface: ' + json(names))
-  assert.equal(names.includes(T.writeWatchHook), false, 'main has no taskboard_write_watch_hook')
   assert.equal(names.includes(T.projectMessage), true, 'main has taskboard_project_message')
 
   const projectTool = main.tools.get(T.project)
@@ -342,7 +341,7 @@ test('TB2A-MAIN-PROCEDURE-EP: main procedure list returns Default-scoped + globa
   assert.ok(w.doc().procedures.some((item) => item.id === 'pr_global_01') && w.doc().procedures.some((item) => item.id === 'pr_other_01'), 'global/other procedures untouched')
 })
 
-test('TB2A-MAIN-GUIDE: main guide explains the coordinator/root role and new surface (create/start, Default-pinned own tools, project message; no write_watch_hook/list/rename/delete)', async (t) => {
+test('TB2A-MAIN-GUIDE: main guide explains the coordinator/root role and new surface (create/start, Default-pinned own tools, project message; no list/rename/delete)', async (t) => {
   const w = await indexWorld(t)
   const main = await w.mainInfo()
   const guide = guideText(main)
@@ -351,7 +350,6 @@ test('TB2A-MAIN-GUIDE: main guide explains the coordinator/root role and new sur
   assert.ok(guide.includes(T.project) && /create/i.test(guide) && /start/i.test(guide), 'guide names taskboard_project create/start')
   assert.ok(guide.toLowerCase().includes('default'), 'guide explains Default Project root/own scope')
   assert.ok(guide.includes(T.add) && guide.includes(T.update), 'guide names the own-Project Default tools')
-  assert.equal(guide.includes(T.writeWatchHook), false, 'guide no longer advertises taskboard_write_watch_hook')
   assert.equal(guide.includes('confirm_token'), false, 'guide no longer advertises delete confirmation tokens')
 })
 

@@ -17,7 +17,7 @@ Date.now = () => realNow() + clock.aheadMs
 export { prepare, ready } from '../../w03/world.mjs'
 
 const PROJECT_PREFIX = 'session-fishball-project-'
-/** In the home: {hold, fail}: session ids whose next request waits, or fails. */
+/** In the home: {hold, fail, always}: session ids whose next request waits, or fails; `always`: the code every request of every session fails with. */
 export const NEXT_TURNS = 'fbtest-next-turns.json'
 export const BOARD_FILE = '**/fishball_task_scopes_v4.json'
 const textOf = (content) => (Array.isArray(content) ? content.map((block) => block?.text ?? '').join('\n') : '')
@@ -26,16 +26,17 @@ export function ops(input) {
   const { ctx, world, model } = input
   // What the next turns do, left by the parent while the host was down: a turn a restart cut runs on before the parent can say it.
   const planned = path.join(ctx.profileContext.home, NEXT_TURNS)
+  /** While set, every model request of a session whose id starts with `failingPrefix` (a Project's unless said) fails with this code. */
+  let projectFailure = null
+  let failingPrefix = PROJECT_PREFIX
   if (fs.existsSync(planned)) {
-    const { hold, fail } = JSON.parse(fs.readFileSync(planned, 'utf8'))
+    const { hold = [], fail = [], always } = JSON.parse(fs.readFileSync(planned, 'utf8'))
     fs.unlinkSync(planned)
     for (const sessionId of hold) (model.holdNth ??= new Map()).set(sessionId, { at: 1, seen: 0 })
     for (const sessionId of fail) model.queue(sessionId, [{ fail: 'QUOTA' }])
+    if (always !== undefined) { projectFailure = always; failingPrefix = '' }
   }
-  /** While set, every model request of a session whose id starts with `failingPrefix` (a Project's unless said) fails with this code. */
-  let projectFailure = null
   let stuck = false
-  let failingPrefix = PROJECT_PREFIX
   const respond = model.respond.bind(model)
   /** What a session that does nothing about its task does in each turn, by its id: other words every time, or only reads (`reads`: the calls). */
   const idling = new Map()

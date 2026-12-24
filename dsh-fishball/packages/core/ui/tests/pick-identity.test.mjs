@@ -2,8 +2,8 @@
  * The identity of a pick (the lead's review fixes, 2026-12-12), black box from the requirements alone:
  * Issue 1c "A non-approving choice must never count as approval" and Issue 9 "Multi-select must not substitute two
  * choices for one". A click on an option writes its label (trimmed) into DSH's composer draft (multi-select: the picked
- * labels joined by ", "); two different picks can write the same text: single-select options "Proceed" (approving) and
- * " Proceed " (not approving), multi-select options A, "A, B", B. So:
+ * labels joined by ", "); two different picks can write the same text: single-select options "Proceed" and " Proceed ",
+ * multi-select options A, "A, B", B. So:
  * - the clicked option's identity is kept while the draft text is unchanged: it alone is highlighted and the posted
  *   wire answer selects exactly its raw label(s) ({id, selected: [labels exactly as core gave them]});
  * - text that matches several picks and was not written by a pick (hand-typed, or edited away and back) is ambiguous:
@@ -11,7 +11,9 @@
  * - unambiguous typed text still maps to options as before (options "Yes, ship it", "No": "Yes, ship it" selects it).
  * v2 (the owner, 2026-12-15, review-card-reply): on an approval or a review card a single-choice click writes no label;
  * it only selects, putting an invisible mark (U+2060) in DSH's draft, and the selection holds while the mark is there;
- * typed text is the note. The approval rows below ("Proceed" approves) assert that. A plain single-choice question (no
+ * typed text is the note. The "Proceed" rows below assert that on a review card: since the approval cards of 2026-12-23 an
+ * approval's two labels are core's own and never alike, so only a review can still offer two such options (the approval's
+ * own rules: approval-card-choice.test.mjs). A plain single-choice question (no
  * approve option, no review source) still writes its label and is read from its text (the owner's ruling of the same
  * day, correcting the reading that marked every question): PICKID-MODEL-DT-03 and ask-text-pick.test.mjs. The
  * multi-select rows (Issue 9) are unchanged.
@@ -40,7 +42,7 @@ import { after } from 'node:test'
 import vm from 'node:vm'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { deckLive } from './support/deck-live.mjs'
-import { answerBody, deckFrame, entryKey, free, multi, qCard, single } from './support/deck-cards.mjs'
+import { REVIEW_SOURCE, answerBody, deckFrame, entryKey, free, multi, projectedCard, qCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, SEND_WAYS, assertPosts, bodiesOf, clickBackTab, confirmBy, deckCase, show, sleep, until, untilValue } from './support/deck-steps.mjs'
 import { UI } from './support/ui-page.mjs'
 
@@ -65,14 +67,11 @@ const P = Object.freeze({ plain: 'Proceed', spaced: ' Proceed ' })
  * (U+2060 WORD JOINER) in DSH's draft instead of the label, and the option stays selected while the mark is there.
  */
 const MARK = '\u2060'
-const REQUEST = Object.freeze({ sessionId: 'fbtest-s1', requestId: 'apr_' + '5'.repeat(32) })
-/** The approval question with the approving "Proceed" and the non-approving " Proceed ", approving one first or second. */
-function proceedQuestion(approveFirst, id = 'q') {
-  const approving = { label: P.plain, approve: true }
-  const other = { label: P.spaced }
-  return single(id, 'FBTEST-PICKID deploy?', approveFirst ? [approving, other] : [other, approving], { request: REQUEST })
-}
-const indexes = (q) => ({ approving: q.options.findIndex((o) => o.approve === true), other: q.options.findIndex((o) => o.approve !== true) })
+const REVIEW_KIND = 'review'
+/** A review's question with "Proceed" and " Proceed ", the plain one first or second. */
+const proceedQuestion = (plainFirst, id = 'q') => single(id, 'FBTEST-PICKID deploy?', plainFirst ? [P.plain, P.spaced] : [P.spaced, P.plain])
+const proceedCard = (question) => projectedCard([question], REVIEW_SOURCE)
+const indexes = (q) => ({ plain: q.options.findIndex((o) => o.label === P.plain), other: q.options.findIndex((o) => o.label === P.spaced) })
 const flags = (n, on) => Array.from({ length: n }, (_x, i) => on.includes(i))
 const L = Object.freeze({ a: 'Alpha', ab: 'Alpha, Beta', b: 'Beta' })
 /** Issue 9's options: A, "A, B", B (multi-select). */
@@ -80,35 +79,36 @@ const listQuestion = (id = 'q') => multi(id, 'FBTEST-MULTIID which?', [L.a, L.ab
 const SHIP = Object.freeze(['Yes, ship it', 'No'])
 
 // ---------------------------------------------------------------------------- the model's rows (Node)
-for (const approveFirst of [true, false]) {
-  const order = approveFirst ? 'approving first' : 'approving second'
-  modelCase('PICKID-MODEL-DT-01', order, 'Issue 1c (' + order + ') under v2 (2026-12-15): options "Proceed" (approving) and " Proceed ": pickChoice of each from a blank draft → {text: null (the text is left as it is), picks: [its index], mark: U+2060 to insert}; over a draft already holding the mark the mark is not inserted again; with that chosen and the mark in the draft pickedOf marks only the clicked option and wireAnswerOf selects its raw label (typed text beside it is the note, the mark never in it); the mark deleted → nothing picked; without chosen, hand-typed "Proceed" is custom with selected []; clearsTyping is false over a pick', () => {
+for (const plainFirst of [true, false]) {
+  const order = plainFirst ? 'plain first' : 'plain second'
+  modelCase('PICKID-MODEL-DT-01', order, 'Issue 1c (' + order + ') under v2 (2026-12-15): a review\'s options "Proceed" and " Proceed ": pickChoice of each from a blank draft → {text: null (the text is left as it is), picks: [its index], mark: U+2060 to insert}; over a draft already holding the mark the mark is not inserted again; with that chosen and the mark in the draft pickedOf marks only the clicked option and wireAnswerOf selects its raw label (typed text beside it is the note, the mark never in it); the mark deleted → nothing picked; without chosen, hand-typed "Proceed" is custom with selected []; clearsTyping is false over a pick', () => {
     const m = model()
-    const q = proceedQuestion(approveFirst)
+    const q = proceedQuestion(plainFirst)
+    /** The model's functions as a review card's entry calls them. */
+    const [pickedOf, wireAnswerOf, clearsTyping] = ['pickedOf', 'wireAnswerOf', 'clearsTyping'].map((name) => (question, text, chosen) => m[name](question, text, chosen, REVIEW_KIND))
+    const pickChoice = (question, text, index, chosen) => m.pickChoice(question, text, index, chosen, REVIEW_KIND)
     const at = indexes(q)
-    for (const which of ['approving', 'other']) {
+    for (const which of ['plain', 'other']) {
       const i = at[which]
-      const chosen = m.pickChoice(q, '', i)
-      // The wire answer of a clicked approving option says so (clicked: true); the other option's never does.
-      const clicked = which === 'approving' ? { clicked: true } : {}
+      const chosen = pickChoice(q, '', i)
       assert.deepEqual(chosen, { text: null, picks: [i], mark: MARK }, which + ': pickChoice')
-      assert.deepEqual(m.pickedOf(q, MARK, chosen), flags(2, [i]), which + ': pickedOf with chosen')
-      assert.deepEqual(m.pickedOf(q, '  ' + MARK + '\n', chosen), flags(2, [i]), which + ': a padded draft still holds the pick')
-      assert.deepEqual(m.wireAnswerOf(q, MARK, chosen), { id: q.id, selected: [q.options[i].label], ...clicked }, which + ': wireAnswerOf with chosen')
-      assert.equal(m.clearsTyping(q, P.plain + MARK, chosen), false, which + ': clearsTyping over a pick')
+      assert.deepEqual(pickedOf(q, MARK, chosen), flags(2, [i]), which + ': pickedOf with chosen')
+      assert.deepEqual(pickedOf(q, '  ' + MARK + '\n', chosen), flags(2, [i]), which + ': a padded draft still holds the pick')
+      assert.deepEqual(wireAnswerOf(q, MARK, chosen), { id: q.id, selected: [q.options[i].label] }, which + ': wireAnswerOf with chosen')
+      assert.equal(clearsTyping(q, P.plain + MARK, chosen), false, which + ': clearsTyping over a pick')
       // Switching to the other option from this pick: the one mark stays.
-      const j = which === 'approving' ? at.other : at.approving
-      assert.deepEqual(m.pickChoice(q, MARK, j, chosen), { text: null, picks: [j], mark: '' }, which + ': switched to the other option')
+      const j = which === 'plain' ? at.other : at.plain
+      assert.deepEqual(pickChoice(q, MARK, j, chosen), { text: null, picks: [j], mark: '' }, which + ': switched to the other option')
       // Typing keeps the selection while the mark is there: the text is the note.
-      assert.deepEqual(m.pickedOf(q, MARK + P.plain + '!', chosen), flags(2, [i]), which + ': typed beside the mark')
-      assert.deepEqual(m.wireAnswerOf(q, MARK + P.plain + '!', chosen), { id: q.id, selected: [q.options[i].label], custom: P.plain + '!', ...clicked }, which + ': the option plus the note')
+      assert.deepEqual(pickedOf(q, MARK + P.plain + '!', chosen), flags(2, [i]), which + ': typed beside the mark')
+      assert.deepEqual(wireAnswerOf(q, MARK + P.plain + '!', chosen), { id: q.id, selected: [q.options[i].label], custom: P.plain + '!' }, which + ': the option plus the note')
       // The mark deleted: the selection is gone.
-      assert.deepEqual(m.pickedOf(q, P.plain + '!', chosen), [false, false], which + ': the mark deleted')
-      assert.deepEqual(m.wireAnswerOf(q, P.plain + '!', chosen), { id: q.id, selected: [], custom: P.plain + '!' }, which + ': the mark deleted is custom')
+      assert.deepEqual(pickedOf(q, P.plain + '!', chosen), [false, false], which + ': the mark deleted')
+      assert.deepEqual(wireAnswerOf(q, P.plain + '!', chosen), { id: q.id, selected: [], custom: P.plain + '!' }, which + ': the mark deleted is custom')
     }
-    assert.deepEqual(m.pickedOf(q, P.plain), [false, false], 'hand-typed "Proceed" is ambiguous: nothing picked')
-    assert.deepEqual(m.wireAnswerOf(q, P.plain), { id: q.id, selected: [], custom: P.plain }, 'hand-typed "Proceed" is custom')
-    assert.deepEqual(m.wireAnswerOf(q, '  ' + P.plain + ' '), { id: q.id, selected: [], custom: P.plain }, 'hand-typed padded "Proceed" is custom (trimmed)')
+    assert.deepEqual(pickedOf(q, P.plain), [false, false], 'hand-typed "Proceed" is ambiguous: nothing picked')
+    assert.deepEqual(wireAnswerOf(q, P.plain), { id: q.id, selected: [], custom: P.plain }, 'hand-typed "Proceed" is custom')
+    assert.deepEqual(wireAnswerOf(q, '  ' + P.plain + ' '), { id: q.id, selected: [], custom: P.plain }, 'hand-typed padded "Proceed" is custom (trimmed)')
   })
 }
 modelCase('PICKID-MODEL-DT-02', 'multi A, "A, B", B', 'Issue 9: multi options A, "A, B", B: pickChoice(middle) → {text: "A, B", picks: [1]}; A then B → {text: "A, B", picks: [0, 2]}; pickedOf / wireAnswerOf follow chosen (["A, B"] vs ["A", "B"]); hand-typed "A, B" (no chosen) → nothing picked, custom "A, B", selected []; typed "A" / "B" alone → that option', () => {
@@ -200,20 +200,20 @@ async function sendAndPost(d, way, card, q, selected, custom, note) {
 const [ENTER, BUTTON] = SEND_WAYS
 /** Bring 'card' to the front by its back tab. */
 const tabTo = (d, card) => clickBackTab(d, entryKey(card))
-/** Two cards of the same question shape ('make(id)'), the deck opened on the first. */
-async function twinCards(t, make) {
-  const [first, second] = [qCard([make('q')]), qCard([make('q')])]
+/** Two cards of the same question shape ('make(id)'), each made by `cardOf`, the deck opened on the first. */
+async function twinCards(t, make, cardOf = (question) => qCard([question])) {
+  const [first, second] = [cardOf(make('q')), cardOf(make('q'))]
   return { d: await deckOf(t, [first, second]), first, second }
 }
 
 // ---------------------------------------------------------------------------- Issue 1c
-for (const approveFirst of [true, false]) {
-  const order = approveFirst ? 'approving first' : 'approving second'
-  for (const which of ['other', 'approving']) {
+for (const plainFirst of [true, false]) {
+  const order = plainFirst ? 'plain first' : 'plain second'
+  for (const which of ['other', 'plain']) {
     for (const [way, send] of SEND_WAYS) {
-      deckCase('DECK-PICKID-DT-01', order + ', ' + which + ', ' + way, 'Issue 1c (' + order + '): a click on the ' + (which === 'other' ? 'NON-approving " Proceed "' : 'approving "Proceed"') + ' → DSH\'s draft holds only the selection mark (v2: no label written), only that option highlighted; sent with ' + way + ' → the posted answer selects ' + (which === 'other' ? '[" Proceed "]' : '["Proceed"]') + ' (the clicked option\'s raw label)', async (t) => {
-        const q = proceedQuestion(approveFirst)
-        const card = qCard([q])
+      deckCase('DECK-PICKID-DT-01', order + ', ' + which + ', ' + way, 'Issue 1c (' + order + '): a click on the ' + (which === 'other' ? '" Proceed "' : '"Proceed"') + ' → DSH\'s draft holds only the selection mark (v2: no label written), only that option highlighted; sent with ' + way + ' → the posted answer selects ' + (which === 'other' ? '[" Proceed "]' : '["Proceed"]') + ' (the clicked option\'s raw label)', async (t) => {
+        const q = proceedQuestion(plainFirst)
+        const card = proceedCard(q)
         const d = await deckOf(t, [card])
         const i = indexes(q)[which]
         await clickOption(d, i)
@@ -222,9 +222,9 @@ for (const approveFirst of [true, false]) {
       })
     }
   }
-  deckCase('DECK-PICKID-ST-01', order, 'Issue 1c (ST, ' + order + '): click " Proceed " → only it highlighted; the same frame delivered again (a re-render) → still only it; click "Proceed" → only the approving one; click " Proceed " again → only it; the draft stayed the one mark throughout; sent with the send button → selected [" Proceed "]', async (t) => {
-    const q = proceedQuestion(approveFirst)
-    const card = qCard([q])
+  deckCase('DECK-PICKID-ST-01', order, 'Issue 1c (ST, ' + order + '): click " Proceed " → only it highlighted; the same frame delivered again (a re-render) → still only it; click "Proceed" → only that one; click " Proceed " again → only it; the draft stayed the one mark throughout; sent with the send button → selected [" Proceed "]', async (t) => {
+    const q = proceedQuestion(plainFirst)
+    const card = proceedCard(q)
     const d = await deckOf(t, [card])
     const at = indexes(q)
     await clickOption(d, at.other)
@@ -232,17 +232,17 @@ for (const approveFirst of [true, false]) {
     await d.deliver(deckFrame([card, qCard([free('q', 'FBTEST-PICKID other?')])]))
     await sleep(QUIET_MS)
     await assertPicked(d, MARK, flags(2, [at.other]), 'after a re-render')
-    await clickOption(d, at.approving)
-    await assertPicked(d, MARK, flags(2, [at.approving]), 'switched to the approving option')
+    await clickOption(d, at.plain)
+    await assertPicked(d, MARK, flags(2, [at.plain]), 'switched to the plain option')
     await clickOption(d, at.other)
     await assertPicked(d, MARK, flags(2, [at.other]), 'switched back')
     await sendAndPost(d, BUTTON[1], card, q, [P.spaced], undefined, 'after the switches')
   })
 }
 for (const [row, typed] of [['typed "Proceed"', P.plain], ['typed padded', '  ' + P.plain + ' ']]) {
-  deckCase('DECK-PICKID-DT-02', row, 'Issue 1c: DSH\'s draft hand-typed ' + show(typed) + ' (no click) on the "Proceed" / " Proceed " card → ambiguous: no option highlighted; sent → custom "Proceed" with selected [] (never an approval)', async (t) => {
+  deckCase('DECK-PICKID-DT-02', row, 'Issue 1c: DSH\'s draft hand-typed ' + show(typed) + ' (no click) on the "Proceed" / " Proceed " card → ambiguous: no option highlighted; sent → custom "Proceed" with selected []', async (t) => {
     const q = proceedQuestion(true)
-    const card = qCard([q])
+    const card = proceedCard(q)
     const d = await deckOf(t, [card])
     await d.setDraft(typed)
     await assertPicked(d, typed, [false, false], 'typed')
@@ -251,7 +251,7 @@ for (const [row, typed] of [['typed "Proceed"', P.plain], ['typed padded', '  ' 
 }
 deckCase('DECK-PICKID-ST-02', 'edited away and back', 'Issue 1c (ST): click " Proceed " (only it highlighted, the draft the mark); DSH\'s draft replaced by "Proceed please" (the mark gone) → nothing highlighted; edited back to "Proceed" → still nothing highlighted (the identity was dropped once the draft differed); sent → custom "Proceed", selected []', async (t) => {
   const q = proceedQuestion(true)
-  const card = qCard([q])
+  const card = proceedCard(q)
   const d = await deckOf(t, [card])
   const at = indexes(q)
   await clickOption(d, at.other)
@@ -264,7 +264,7 @@ deckCase('DECK-PICKID-ST-02', 'edited away and back', 'Issue 1c (ST): click " Pr
   await sendAndPost(d, ENTER[1], card, q, [], P.plain, 'edited back')
 })
 deckCase('DECK-PICKID-ST-03', 'another card', 'Issue 1c / H3 (ST): two cards with the "Proceed" / " Proceed " options; " Proceed " clicked on the first (draft: the mark); the second brought to the front by its back tab → its own draft (\'\': none kept) and nothing highlighted; "Proceed" typed there by hand → still nothing highlighted; sent → the second card\'s answer is custom "Proceed", selected []', async (t) => {
-  const { d, first, second } = await twinCards(t, (id) => proceedQuestion(false, id))
+  const { d, first, second } = await twinCards(t, (id) => proceedQuestion(false, id), proceedCard)
   const q1 = first.questions[0]
   await clickOption(d, indexes(q1).other)
   await assertPicked(d, MARK, flags(2, [indexes(q1).other]), 'clicked on the first card')
@@ -275,10 +275,10 @@ deckCase('DECK-PICKID-ST-03', 'another card', 'Issue 1c / H3 (ST): two cards wit
   await assertPicked(d, P.plain, [false, false], 'typed by hand on the second card')
   await sendAndPost(d, ENTER[1], second, second.questions[0], [], P.plain, 'the second card')
 })
-for (const approveFirst of [true, false]) {
-  const order = approveFirst ? 'approving first' : 'approving second'
+for (const plainFirst of [true, false]) {
+  const order = plainFirst ? 'plain first' : 'plain second'
   deckCase('DECK-PICKID-ST-04', 'switch and back, ' + order, 'H3 (ST, ' + order + '): " Proceed " clicked on the first card; the second\'s tab → \'\', nothing highlighted; the first\'s tab → its draft (the mark) back with only " Proceed " highlighted; Enter → selected [" Proceed "] exactly', async (t) => {
-    const { d, first, second } = await twinCards(t, (id) => proceedQuestion(approveFirst, id))
+    const { d, first, second } = await twinCards(t, (id) => proceedQuestion(plainFirst, id), proceedCard)
     const q1 = first.questions[0]
     const other = indexes(q1).other
     await clickOption(d, other)
@@ -291,7 +291,7 @@ for (const approveFirst of [true, false]) {
   })
 }
 deckCase('DECK-PICKID-ST-05', 'edited before a switch', 'H3 (ST): " Proceed " clicked on the first card; its draft edited to "Proceed please" and back to "Proceed" (nothing highlighted); the second\'s tab and back → "Proceed" returns with nothing highlighted (the kept draft keeps no picks); sent → custom "Proceed", selected []', async (t) => {
-  const { d, first, second } = await twinCards(t, (id) => proceedQuestion(true, id))
+  const { d, first, second } = await twinCards(t, (id) => proceedQuestion(true, id), proceedCard)
   const q1 = first.questions[0]
   await clickOption(d, indexes(q1).other)
   await assertPicked(d, MARK, flags(2, [indexes(q1).other]), 'clicked')

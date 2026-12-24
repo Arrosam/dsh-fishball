@@ -46,7 +46,7 @@ import { A as X, B as Y, R, pendRow as row, request, session, worldOf } from './
 import { FIX, WN, blockOf, parse, rememberedOf, setCount } from './pending-notice.mjs'
 
 /** Fixture data and the requirements' words for W04. */
-const W4 = Object.freeze({
+export const W4 = Object.freeze({
   role: Object.freeze({ main: 'main', A: 'A', B: 'B' }),
   session: Object.freeze({ main: R.managerSession, A: 'fbtest-w04-task-session-A', B: 'fbtest-w04-task-session-B' }),
   task: Object.freeze({ A: 'fbtest-w04-task-A', B: 'fbtest-w04-task-B', lookalike: 'fbtest-w04-task-A-2' }),
@@ -83,26 +83,26 @@ const W4 = Object.freeze({
   mainCallKeys: Object.freeze(['sessionId', 'offerId']),
   minute: 60_000,
 })
-const ROLE = W4.role
+export const ROLE = W4.role
 const titleOf = (worker) => 'FBTEST ' + worker
 /** A request of `kind` that has been waiting five minutes at the clock's start (older than any turn of a row). */
-const old = (kind, fields = {}) => request(kind, { at: R.clockStart - 5 * W4.minute, ...fields })
+export const old = (kind, fields = {}) => request(kind, { at: R.clockStart - 5 * W4.minute, ...fields })
 /** One request of `kind` that arrived at the start of the next turn (D1(a)'s at >= turn start). */
-const arrived = (kind) => request(kind, { at: R.clockStart })
+export const arrived = (kind) => request(kind, { at: R.clockStart })
 
 /** The connector plan: every worker's session on target X, holding its live requests. */
-function planOf(entries) {
+export function planOf(entries) {
   for (const [worker] of entries) assert.equal(typeof worker, 'string', 'harness: a worker id')
   return { [X.targetId]: { sessions: entries.map(([worker, approvals]) => ({ session: session(worker, titleOf(worker)), approvals })) } }
 }
 /** The live request list of `worker` in `plan` (mutable: the connector's state). */
-const liveOf = (plan, worker) => plan[X.targetId].sessions.find((s) => s.session.sessionId === worker).approvals
+export const liveOf = (plan, worker) => plan[X.targetId].sessions.find((s) => s.session.sessionId === worker).approvals
 
 /**
  * The board's work bindings as ownerOf answers them (W03 R1 restated): the ONE active binding of the worker on exactly
  * that target epoch → {taskId, stepId, bindingId}, else null; a worker in `unknown` throws (the board is starting).
  */
-function board() {
+export function board() {
   const bindings = []
   const calls = []
   const unknown = new Map()
@@ -167,7 +167,7 @@ let mod
  * connector produced it: the reads are in flight with the data already read; answers release) and `bound` (what
  * isBound() answers for a task).
  */
-async function watcher(role, plan, owners, { views = [X], scope } = {}) {
+export async function watcher(role, plan, owners, { views = [X], scope } = {}) {
   mod ??= await importBound(R.entry)
   const w = worldOf(views, plan)
   const sessionId = W4.session[role]
@@ -208,7 +208,7 @@ const WORK = Object.freeze({ [ROLE.main]: ['user'], [ROLE.A]: [FIX.batch([{}])],
  * One turn of `w` admitting `kinds` (default: its role's work), ended with `reason`; then the harness waits.
  * `expect` is how many enqueues the turn adds (0 or 1). Answers {seq, input, notice}.
  */
-async function turn(w, expect, { kinds = WORK[w.role], reason = R.reason.completed, where = '' } = {}) {
+export async function turn(w, expect, { kinds = WORK[w.role], reason = R.reason.completed, where = '' } = {}) {
   const before = w.notified.length
   const seq = w.turn(kinds, reason)
   await w.settle(before + expect)
@@ -217,15 +217,15 @@ async function turn(w, expect, { kinds = WORK[w.role], reason = R.reason.complet
   return { seq, input, notice: input ? parse(input.summary) : undefined }
 }
 /** The reminder input is an ordinary pending-request wake keyed by the watcher's own session and the turn end seq. */
-function assertInput(w, input, seq) {
+export function assertInput(w, input, seq) {
   assert.equal(input.origin, W4.origin)
   assert.equal(input.source, R.pluginId)
   assert.equal(input.wake, true)
   assert.equal(input.key, w.sessionId + W4.keySeparator + seq, w.role + ': the key names its own session and the turn end')
 }
-const countOf = (notice) => Number(W4.headlineCount.exec(notice.headline)?.[1])
+export const countOf = (notice) => Number(W4.headlineCount.exec(notice.headline)?.[1])
 /** Exactly `own` are listed (one item each, headline n = own.length); every id of `foreign` is absent from the text. */
-function assertListedOnly(notice, own, foreign, where) {
+export function assertListedOnly(notice, own, foreign, where) {
   for (const d of foreign) assert.equal(notice.text.includes(d.approvalId), false, where + ': foreign request ' + d.approvalId + ' appears in ' + JSON.stringify(notice.text))
   for (const d of own) assert.ok(blockOf(notice, d), where + ': own request ' + d.approvalId + ' listed in ' + JSON.stringify(notice.text))
   assert.equal(countOf(notice), own.length, where + ': headline count in ' + JSON.stringify(notice.headline))
@@ -255,7 +255,7 @@ function firstObject(text) {
   assert.fail('no JSON object in ' + JSON.stringify(text))
 }
 /** An open card (questions.list() shape) asking about each of `[worker, d]`. */
-function cardAbout(pairs) {
+export function cardAbout(pairs) {
   return { kind: 'question', handle: W4.cardId, cardId: W4.cardId, sessionId: R.managerSession, askedAt: R.clockStart - 60 * W4.minute, state: 'open',
     questions: pairs.map(([worker, d], i) => ({ id: 'fbtest-w04-q' + i, question: 'FBTEST may it?', about: { sessionId: worker, requestId: d.approvalId } })) }
 }

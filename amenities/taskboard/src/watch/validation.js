@@ -2,6 +2,7 @@
  * Domain validation for Watch v2 input and watch_finish results. Pure checks run at the tool /
  * coordinator boundary before any board or Host write; normalized records are the only shape stored.
  */
+import { NO_WATCH_SOURCE } from '../constants/watch-sources.js'
 import {
   WATCH_CADENCES, WATCH_LIMITS, WATCH_PROFILE_SOURCES,
   WATCH_SOURCE_REF_PATTERN, WATCH_SCHEMA_VERSION,
@@ -70,7 +71,7 @@ export function checkSource(source, field, options = {}) {
   if (typeof source !== 'string' || !SOURCE_REF.test(source)) throw invalidWatch(field, 'Use a stable source reference such as slack:workspace.')
   const health = sourceHealthOf(source, options)
   if (health !== 'available') {
-    throw invalidWatch(field, 'Select a connected read-only source whose tools are available in this profile.', CODE.watchSourceUnavailable, { source, health })
+    throw invalidWatch(field, NO_WATCH_SOURCE.hint, CODE.watchSourceUnavailable, { source, health })
   }
   return source
 }

@@ -31,6 +31,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { HOOK, MANAGER, entryKey, free, qCard, wireAnswer } from './support/deck-cards.mjs'
 import { QUIET_MS, closeDeck, confirmBy, deckCase, show, sleep, switchTo, until, untilValue } from './support/deck-steps.mjs'
@@ -298,12 +299,12 @@ deckCase('PS1-CHIP-LANG-ST-01', 'en → zh → en', 'PS1-WORKER U2/U3: a named P
 // Project's own session does; its task chip reads only "Task", and no id shows anywhere on it.
 const DEFAULT = entry('p_default', null, { name: 'Default Project', icon: 'book', status: null })
 const TASK_WORD = Object.freeze({ en: 'Task', zh: '任务' })
-const taskCard = (key, project, question = free('q1', 'FBTEST-PS1CHIP ' + key + ' task question?')) =>
-  qCard([question], { cardId: 'fbtest-ps1chip-task-' + key, askedAt: AT + 900 * 60_000, sessionId: 'fbtest-ps1chip-task-session-' + key, taskId: 'T-PS1CHIP-' + key, projectId: project.id })
+const issuedBy = (key, project) => ({ cardId: 'fbtest-ps1chip-task-' + key, askedAt: AT + 900 * 60_000, sessionId: 'fbtest-ps1chip-task-session-' + key, taskId: 'T-PS1CHIP-' + key, projectId: project.id })
+const taskCard = (key, project) => qCard([free('q1', 'FBTEST-PS1CHIP ' + key + ' task question?')], issuedBy(key, project))
 const TASKS = Object.freeze({
   kid: taskCard('kid', ENTRY.kid), parent: taskCard('parent', ENTRY.parent), archived: taskCard('archived', ENTRY.archived), pending: taskCard('pending', ENTRY.pending),
   live: taskCard('live', ENTRY.live), ofDefault: taskCard('default', DEFAULT),
-  risk: taskCard('risk', ENTRY.kid, { id: 'q1', question: 'FBTEST-PS1CHIP allow it?', options: [{ label: 'Approve', approve: true }, { label: 'Decline' }], choiceRequired: true, request: { sessionId: 'fbtest-ps1chip-worker', requestId: 'apr_fbtest_chip' } }),
+  risk: approvalCard({ sessionId: 'fbtest-ps1chip-worker', assessment: { risk: 'high', labels: ['delete'] } }, issuedBy('risk', ENTRY.kid)),
 })
 const WITH_DEFAULT = [...Object.values(ENTRY), DEFAULT]
 /** Every word the front card shows or names itself by (text, title, aria-label). */
@@ -411,6 +412,52 @@ for (const [label, view, icon, button] of [['no page view service', { service: f
   await d.deliver(frameOf([CARD.kid], [{ ...ENTRY.kid, name: 'Framed Garden' }]))
   assertChip(await untilValue(() => chipsOf(d), ([chip]) => chip.text === 'Framed Garden'), { projectId: P.kid, text: 'Framed Garden', button, icon }, label + ', a later frame')
   assert.deepEqual((await d.errors()).filter((line) => /onProjects|is not a function/.test(line)), [], 'no failure')
+})
+
+// ============================================================================ the keyboard focus when the chip changes (final review, 16)
+/** The page has the keyboard or not, whatever window the test browser has in front. */
+const keyboard = (d, has) => d.run('(() => { Object.defineProperty(document, "hasFocus", { configurable: true, value: () => ' + has + ' }); return true })()')
+const focusOn = (d, selector) => d.run('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); el?.focus(); return !!el && document.activeElement === el })()')
+/** Where the focus is: 'button' or 'plain' chip, 'body', else 'elsewhere'. */
+const focusAt = (d) => d.run('(() => { const el = document.activeElement; if (!el || el === document.body) return "body"; if (!el.hasAttribute(' + JSON.stringify(CHIP.hook) + ')) return "elsewhere"; return el.hasAttribute(' + JSON.stringify(CHIP.open) + ') ? "button" : "plain" })()')
+/** The records archive or unarchive the card's Project; done when its chip shows it. */
+async function setArchived(d, archived) {
+  await syncRecords(d, { [P.kid]: { name: NAME.kid, icon: 'rocket', archived } })
+  const [chip] = await untilValue(() => chipsOf(d), ([one]) => one.open === !archived)
+  assert.equal(chip.open, !archived, 'harness: the chip changed')
+}
+const PROJECT_BUTTON = HOOK.front + ' [' + CHIP.open + ']'
+deckCase('W3-CHIP-FOCUS-ST-01', 'focus on the Project button', 'the keyboard focus is on a card\'s Project button and its Project is archived in the records: the focus is on the chip, now plain; unarchived: on the button again', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  await keyboard(d, true)
+  assert.equal(await focusOn(d, PROJECT_BUTTON), true, 'harness: focused')
+  await setArchived(d, true)
+  assert.equal(await focusAt(d), 'plain', 'archived')
+  await setArchived(d, false)
+  assert.equal(await focusAt(d), 'button', 'unarchived')
+})
+for (const [where, focus] of [
+  ['DSH\'s composer', (d) => d.focusEditor()],
+  ['another control of the card', (d) => focusOn(d, HOOK.front + ' button:not([' + CHIP.open + '])')],
+]) deckCase('W3-CHIP-FOCUS-EP-01', 'focus in ' + where, 'the focus is in ' + where + ' when the card\'s Project is archived, then unarchived: it stays there', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  await keyboard(d, true)
+  await focus(d)
+  assert.equal(await focusAt(d), 'elsewhere', 'harness: focused')
+  await d.run('(() => { window.__fbtestFocused = document.activeElement; return true })()')
+  for (const archived of [true, false]) {
+    await setArchived(d, archived)
+    assert.equal(await d.run('document.activeElement === window.__fbtestFocused'), true, 'archived: ' + archived)
+  }
+})
+deckCase('W3-CHIP-FOCUS-EP-02', 'the page does not have the keyboard', 'the Project button was the focused element, but the page does not have the keyboard (document.hasFocus() is false): when the chip changes, the page focuses nothing', async (t) => {
+  const d = await pageWith(t, frameOf([CARD.kid]))
+  assert.equal(await focusOn(d, PROJECT_BUTTON), true, 'harness: focused')
+  await keyboard(d, false)
+  for (const archived of [true, false]) {
+    await setArchived(d, archived)
+    assert.equal(await focusAt(d), 'body', 'archived: ' + archived)
+  }
 })
 
 // ============================================================================ U4 click

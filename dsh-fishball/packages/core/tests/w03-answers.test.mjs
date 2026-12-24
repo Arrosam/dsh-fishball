@@ -18,7 +18,7 @@
  *      that offer's eventId (payload.retiredEventId) received: 'already-settled'.
  *   On pass the connector's tool is called exactly once with the arguments minus taskId and stepId (offerId kept); after
  *   an {ok: true} answer a repeat is 'already-settled' with no call. The high-risk gate (approvals.highRiskNeedsUser on by
- *   default: an allow with risk 'high' needs userApproval) still applies.
+ *   default: an allow of a request the connector assessed high needs userApproval; SPEC B9, 2026-12-23) still applies.
  * - W03-2: two targets reusing one approval id, answered in reverse order: each answer reaches only its own endpoint and
  *   worker session. W03-3: an old offerId after a newer revision or after the request ended, and A answering for B: no
  *   connector call; the valid request still answers normally.
@@ -40,6 +40,7 @@ import {
   HARNESS, W03_WORLD as WW, anyRecord, boot, connect, createTask, epochOf, fakeTarget, json, marker, nameOf, observed, offerEvent,
   requestId, retirementEvent, routedTo, settlementEvent, workerId,
 } from './w03/fixture.mjs'
+import { ASSESSED } from './support/live-requests.mjs'
 
 /** The requirement's words. */
 const RAW = Object.freeze({ approval: K1.TOOL.approvalAnswer, question: K1.TOOL.questionAnswer })
@@ -88,8 +89,8 @@ async function bound(taskId, view, label, more = {}) {
   return sessionId
 }
 /** One request raised by `worker` on `fake` and routed to `owner` (waited for); answers the event. */
-async function raised(fake, owner, { type = E.permission, worker, approvalId, revision }) {
-  const event = offerEvent(fake, type, { worker, approvalId, revision })
+async function raised(fake, owner, { type = E.permission, worker, approvalId, revision, assessment }) {
+  const event = offerEvent(fake, type, { worker, approvalId, revision, assessment })
   fake.enqueue(event)
   await routedTo(W.h, event.eventId, owner, type + ' ' + approvalId)
   return event
@@ -203,15 +204,16 @@ test('W03-R4-STEP a step-bound worker: the answer without its stepId or with ano
   assertSent(await answer(W.A, W.x, RAW.approval, withTask(own, { stepId: STEP.s1 })), x, RAW.approval, own, 'with its own stepId')
 })
 
-test('W03-R4-HIGH the high-risk gate still applies: A\'s allow with risk high and no userApproval is refused user-approval-required with no call; the same request then answers with a low-risk allow', OPTIONS, async () => {
+test('W03-R4-HIGH the high-risk gate still applies: A\'s allow of a request assessed high without userApproval is refused user-approval-required with no call, whatever risk it names; one of a request assessed low goes', OPTIONS, async () => {
   const x = W.fakes.x
   const worker = await bound(TASK.A, W.x, 'high')
   const request = requestId('high')
-  await raised(x, W.A, { worker, approvalId: request })
-  const high = ownArgs(RAW.approval, { worker, request, offerId: offerOf(request, 1), risk: K1.RISK.high })
-  assertRefused(await answer(W.A, W.x, RAW.approval, withTask(high)), CODE.userApproval, 'high-risk allow')
-  const low = ownArgs(RAW.approval, { worker, request, offerId: offerOf(request, 1) })
-  assertSent(await answer(W.A, W.x, RAW.approval, withTask(low)), x, RAW.approval, low, 'low-risk allow afterwards')
+  await raised(x, W.A, { worker, approvalId: request, assessment: ASSESSED.high })
+  for (const risk of [K1.RISK.high, K1.RISK.low]) assertRefused(await answer(W.A, W.x, RAW.approval, withTask(ownArgs(RAW.approval, { worker, request, offerId: offerOf(request, 1), risk }))), CODE.userApproval, 'high, named ' + risk)
+  const lowRequest = requestId('low')
+  await raised(x, W.A, { worker, approvalId: lowRequest })
+  const low = ownArgs(RAW.approval, { worker, request: lowRequest, offerId: offerOf(lowRequest, 1) })
+  assertSent(await answer(W.A, W.x, RAW.approval, withTask(low)), x, RAW.approval, low, 'assessed low')
 })
 
 // ----------------------------------------------------------------------------------- the guard first

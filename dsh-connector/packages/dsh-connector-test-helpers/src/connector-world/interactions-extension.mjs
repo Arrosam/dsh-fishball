@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { RUNTIME_ENV } from '../dsh/fake-llm-constants.mjs'
+import { fixture } from './fixture-bundle/index.js'
 import { IX } from './interactions-constants.mjs'
 
 const RUNTIME = process.env[RUNTIME_ENV]
@@ -125,11 +126,44 @@ export async function ops({ ctx, model, agentOf, eventSummary, plain, createUser
     },
     setPolicy({ sessionId, policy }) { ctx.get(IX.dsh.approvalService).setPolicy(live(sessionId), policy); return ctx.get(IX.dsh.approvalService).effectivePolicy(live(sessionId).session) },
     setSandbox({ sessionId, mode }) { setSandboxMode(live(sessionId).session, mode); return true },
+    /** Gives this session a bash of its own that keeps its state (it declares only `command`), nearer than the shared one-shot bash. */
+    statefulShell({ sessionId }) {
+      const { ctx: own } = live(sessionId)
+      own.tools.register(fixture(ctx, IX.fixture.shell, true, IX.fixture.stateful))
+      return true
+    },
+    /** The session's working directory; `name` first moves it to that folder, as DSH's own worktree operations do. */
+    async directory({ sessionId, name }) {
+      const agent = live(sessionId)
+      const service = ctx.get(IX.dsh.workingDirectoryService)
+      if (name === undefined) return service.get(agent.session)
+      const cwd = path.join(process.env.DSH_HOME, IX.dsh.workDir, name)
+      fs.mkdirSync(cwd, { recursive: true })
+      return service.set(agent, fs.realpathSync(cwd))
+    },
     /** `/plan` and `/plan off`, as the user types them. */
     async planCommand({ sessionId, off = false }) {
       const done = await ctx.commands.execute(live(sessionId), off ? IX.dsh.planOff : IX.dsh.planOn, [], new AbortController().signal)
       return done === undefined ? null : plain(done.result)
     },
+    /** Selects an execution host for the session's calls (`{id, cwd}`), as DSH's own host switch records it. */
+    selectHost({ sessionId, host }) {
+      const { session } = live(sessionId)
+      session.append(IX.dsh.rootChange, { cwd: ctx.get(IX.dsh.workingDirectoryService).get(session), host })
+      return ctx.get(IX.dsh.workingDirectoryService).host(session) ?? null
+    },
+    /** Holds every write of a grant record until `releaseGrantWrites`; `heldGrantWrites` counts those waiting. */
+    holdGrantWrites() {
+      const table = ctx.storageDomain.get(IX.grants.domain).table(IX.grants.table)
+      const gate = Promise.withResolvers()
+      store.grantHold = { waiting: 0, release() { delete table.put; gate.resolve() } }
+      const { put } = table
+      table.put = async (...args) => { store.grantHold.waiting += 1; await gate.promise; return put.apply(table, args) }
+      return true
+    },
+    heldGrantWrites: () => store.grantHold?.waiting ?? 0,
+    releaseGrantWrites() { store.grantHold?.release(); return true },
+    grantRecords: ({ sessionId }) => plain([...ctx.storageDomain.get(IX.grants.domain).table(IX.grants.table).entries()].filter(([, r]) => r.sessionId === sessionId)),
     /** DSH pins a subagent's policy to never; `on` switches every new agent back to ask (APR-17). */
     askInNewAgents({ on }) {
       store.askOff?.()

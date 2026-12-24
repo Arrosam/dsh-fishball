@@ -33,6 +33,10 @@
  * notify journal's dedupe window, its compaction slack and its start-up read bound (manager/journal-limits.js).
  * Read at each notice and at start-up; the service checks the values again at its own boundary.
  *
+ * PLUGIN-WAKES (docs/design/remove-script-watch §5): `pluginWakes`, which plugin may tell which task that something changed,
+ * each by exact package name, Project id and task id. Empty by default; read at each call and again before the hand-over
+ * (wake-queue/task-wakes.js). A malformed value or entry grants nothing.
+ *
  * Single sidebar URL: `exposure.url` is gone; a stored value is an unknown key, kept and never read. The
  * Fishball port is not core's: it is the instance's own setting (dsh-instance `childPort`, owner
  * 2026-12-06), which core's page only shows.
@@ -74,6 +78,9 @@ export const Config = Schema.object({
   wake: Schema.object({
     quietWindowSeconds: wholeAtLeast(WAKE_QUEUE.delay.minSeconds, WAKE_QUEUE.delay.defaultSeconds).max(WAKE_QUEUE.delay.maxSeconds),
   }),
+  // Loose at every level, so one malformed entry grants nothing and takes nothing from the others.
+  pluginWakes: Schema.array(Schema.object(Object.fromEntries(['package', 'projectId', 'taskId'].map((field) => [field, Schema.string().loose()]))).loose())
+    .default([]).loose().volatile(),
   // SEC-M1: the bounds on a target's own tool text (bridge/constants.js TOOL_TEXT). A malformed stored value reads
   // as the default (`loose`), so a bad value neither stops startup nor lifts the bound.
   toolText: Schema.object(Object.fromEntries(Object.keys(TOOL_TEXT.defaults)

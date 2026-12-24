@@ -78,9 +78,9 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
   assert.match(lower, /read[- ]only|only\b[^.\n]*\bread\b|\bread\b[^.\n]*only/, 'file tools are read/read_image only')
 })
 
-// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project and taskboard_write_watch_hook are
-// refusal-only for a Project session (owner, 2026-12-23: only main creates Projects).
-test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new work task gets its session automatically and this Project starts one that is missing or failed, refusal-only taskboard_project and write_watch_hook, manager facts wake this Project not main, and no stale own-task-session wording', () => {
+// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project is refusal-only for a Project session (owner,
+// 2026-12-23: only main creates Projects).
+test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new work task gets its session automatically and this Project starts one that is missing or failed, refusal-only taskboard_project, manager facts wake this Project not main, and no stale own-task-session wording', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   assert.match(text, /taskSessions/i, 'names the taskSessions setting')
@@ -93,16 +93,27 @@ test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new 
     /A task gets its own brief and session when created/i,
     /Each task gets its own (?:Fishball )?task session/i,
   ]) assert.doesNotMatch(text, stale, 'conflicting early own-task-session wording is gone: ' + stale)
-  const hook = lines.find((line) => line.includes('taskboard_write_watch_hook'))
-  assert.ok(hook, 'names taskboard_write_watch_hook')
-  const hookClause = hook.slice(hook.indexOf('taskboard_write_watch_hook'))
-  assert.match(hookClause, /refusal-only/i, 'taskboard_write_watch_hook is refusal-only: ' + hook)
-  assert.match(hookClause, /project-not-allowed/i, 'refusal code is project-not-allowed: ' + hook)
+  const refusal = lines.find((line) => /refusal-only/i.test(line))
+  assert.ok(refusal?.includes('taskboard_project'), 'taskboard_project is refusal-only: ' + refusal)
   const facts = lines.find((line) => /Manager-level facts/i.test(line))
   assert.ok(facts, 'states manager-level fact routing')
   assert.match(facts, /wake this Project session/i, 'manager-level facts wake this Project session: ' + facts)
   assert.match(facts, /main is not woken/i, 'main is not woken for this Project fact: ' + facts)
   assert.match(facts, /a task with a task session receives its own wakes/i, 'task-session wakes reach that task session: ' + facts)
+})
+
+// The script watch is gone (owner, 2026-12-23): the board runs no saved script and nobody can author one.
+test('no role is told of the script watch: no prompt names taskboard_write_watch_hook, core has no name for it, and the Task prompt offers write and the foreground command tool but no script for its external-state checks', async () => {
+  const { BOARD_TOOL } = await load('board-tools.js')
+  assert.equal(Object.hasOwn(BOARD_TOOL, 'writeWatchHook'), false, 'BOARD_TOOL.writeWatchHook')
+  assert.equal(Object.values(BOARD_TOOL).includes('taskboard_write_watch_hook'), false, 'BOARD_TOOL names it')
+  for (const role of ['PERSONA_ROLE', 'TASK_PERSONA_ROLE', 'PROJECT_PERSONA_ROLE']) assert.doesNotMatch(persona[role], /write_watch_hook/, role)
+  const task = persona.TASK_PERSONA_ROLE
+  const offers = sentencesOf(task).filter((sentence) => /\bscripts?\b/i.test(sentence) && /external[- ]state|\bwatch/i.test(sentence) && !/\b(?:no|not|never|without)\b/i.test(sentence))
+  assert.deepEqual(offers, [], 'a script for external-state checks')
+  const tools = task.split('\n').find((line) => /\bwrite to create\b/i.test(line)) ?? ''
+  assert.match(tools, /\bbash\b/, 'the Task keeps write and the command tool: ' + tools)
+  assert.match(tools, /foreground/i, 'in the foreground')
 })
 
 test('PS1 applyProjectPersona: mounts project prefix/suffix with runtime context included and hidden entries shadowed; no first-owner welcome context', () => {

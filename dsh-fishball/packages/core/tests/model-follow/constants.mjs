@@ -32,6 +32,8 @@ const MODEL = Object.freeze({
 export const S07_LLM = Object.freeze({
   row: 'fbtest-s07-llm', name: 'fbtest-s07-llm', inject: Object.freeze(['llm']), effectLabel: 'fbtest s07 adapter',
   provider: 'fbtest-s07', providerName: 'fbtest s07 provider', namePrefix: 'fbtest s07 ',
+  /** Environment: milliseconds until the provider answers its first lookup after a start, or `never` (absent: at once). */
+  firstAnswer: Object.freeze({ env: 'FBTEST_S07_FIRST_ANSWER', never: 'never' }),
   /** A provider no adapter routes. */
   unroutableProvider: 'fbtest-s07-no-provider',
   textModalities: Object.freeze(['text']), contextWindow: 128000, defaultMaxTokens: 4096,

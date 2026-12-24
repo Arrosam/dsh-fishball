@@ -13,13 +13,21 @@ import { emitIsolated, subscribe } from '../link/listeners.js'
 import { NO_COMMIT_GATE } from '../manager/commit-gate.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
-import { ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
+import { APPROVAL_CARD, ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
 import { attachmentPartsOf, hasUploads } from './attachments.js'
-import { answerLine, answersOf, approvesUnclicked, approvingOptionOf, askProblems, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
+import { answerLine, answersOf, approvalAskOf, approvalQuestionOf, approvesUnclicked, approvingOptionOf, askProblems, isOutdatedApproval, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
 
 const { refusal: REFUSAL } = MCP
 const ok = Object.freeze({ ok: true })
+/** Whether two bindings, or a binding and an answer's request, name the same request, and the same offer of it. */
+const sameFields = (one, other, fields) => fields.every((field) => one?.[field] === other?.[field])
+// Without the session: an answer may name a subagent's id for its root's request, and a request id is its connector's own.
+const sameRequest = (one, other) => sameFields(one, other, ['targetId', 'endpointEpoch', 'requestId'])
+const sameOffer = (one, other) => sameRequest(one, other) && sameFields(one, other, ['sessionId', 'offerId', 'bindingId'])
+/** The binding of an answer call's request: its ids and the caller context the bridge attached (high-risk.js `caller`). */
+const boundRequest = (request, caller) => ({ ...request, targetId: caller?.[HIGH_RISK.caller.targetId], endpointEpoch: caller?.[HIGH_RISK.caller.endpointEpoch],
+  bindingId: caller?.[HIGH_RISK.caller.bindingId] })
 
 export async function openQuestionCards(ctx, { defineDomain, domainTable }) {
   const domain = await ctx.storage.domain.open(defineDomain({
@@ -100,7 +108,7 @@ export const digest = (value) => replyContentHash(JSON.stringify(value, (_, item
   ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item))
 // The issuer (sessionId and, for a task's card, taskId; plus any Project binding) is part of the version: an answer is
 // bound to whom it answers. A task card's Project binding is its issue snapshot and never changes on a task move.
-const versionOf = ({ cardId, sessionId, taskId, projectId, source, questions, askedAt }) => digest({ cardId, sessionId, taskId, projectId, source, questions, askedAt })
+const versionOf = ({ cardId, sessionId, taskId, projectId, source, questions, askedAt, approval }) => digest({ cardId, sessionId, taskId, projectId, source, questions, askedAt, approval })
 /** A card's issuer as stored and listed (C01; PS1 projectId binding): its session, task and/or Project binding. */
 const issuerOf = ({ sessionId, taskId, projectId }) => ({
   sessionId,
@@ -118,6 +126,8 @@ const claimId = ({ sessionId, cardId, questionId }) => keyOf(sessionId, cardId, 
 const retryId = ({ sessionId, submissionId }) => keyOf(sessionId, submissionId)
 const answerKey = ({ sessionId, deckId, submissionId, cardId, questionId }) => keyOf(sessionId, deckId, submissionId, cardId, questionId)
 const roundKey = ({ sessionId, deckId }) => keyOf(sessionId, deckId)
+/** One key of the request an approval card is about (sameRequest). */
+const requestKey = ({ targetId, endpointEpoch, requestId }) => keyOf(targetId, endpointEpoch, requestId)
 const receiptKey = (round) => Q.deck.receiptPrefix + digest(roundKey(round))
 const copiesKey = (round) => Q.deck.copiesPrefix + digest(roundKey(round))
 /** Whether a stored record is a round's copies for main (C05), not a card or a close. */
@@ -189,13 +199,15 @@ export function admittedAnswerBlocks(sessionId, content, { origin, source, key, 
  *   C04: reports an owner's answer to a task's card, admitted in the issuing Session, to the task board (its port's
  *   `feedbackAnswered`), so a block of that task waiting on exactly that question unlocks; it rejects while the board
  *   cannot take the report, and the answer's outcome then stays unapplied (see settleAnswer)
+ * @param {object} [options.approvals] the live requests behind approval cards (approval-requests.js `createApprovalRequests`);
+ *   without it no approval card can be filed or answered
  */
 export function createQuestionCards({ table, resolveAgent, ownsSession, queue, logger, waiting, managerSessionId, imageDirectory,
   admitAttachments = async () => refusal(REFUSAL.operationFailed), viewerOf = () => null, taskOf = () => null,
   projectOf = () => null, projectSessionOf = () => null,
   enqueueForTask = () => Promise.reject(new Error(Q.answerUnavailable)),
   enqueueForProject = () => Promise.reject(new Error(Q.answerUnavailable)), taskProjectOf,
-  feedbackAnswered = async () => {}, copies, commitGate = NO_COMMIT_GATE }) {
+  feedbackAnswered = async () => {}, copies, commitGate = NO_COMMIT_GATE, approvals }) {
   const listeners = new Set()
   const images = createImageStore(imageDirectory)
   const warnFailed = (error) => logger?.warn(ASK_LOG.commitFailed, Q.kind, codeOf(error))
@@ -415,6 +427,33 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   markers.sort((a, b) => a.seq - b.seq).forEach(rememberClose)
 
+  /** The requests whose rejection is being sent now, by requestKey (sendRejection). */
+  const rejecting = new Set()
+  // Cards of a build before this one: their approvals ended, which main is told once (noticeUpgrade).
+  const isUpgrade = table.get(APPROVAL_CARD.upgrade.cardId) === undefined && [...table.entries()].length > 0
+  const upgraded = new Set()
+  // An earlier build's open approval questions are withdrawn (isOutdatedApproval); openOf already hides them, whether or not
+  // this write lands. Other questions of the same card stay.
+  void run(async () => {
+    for (const record of records()) {
+      const outdated = (record.settled || record.source ? [] : record.questions).filter((question) => isOutdatedApproval(record, question)).map(({ id }) => id)
+      const { next } = outdated.length === 0 ? {} : withdrawalFrom(record, outdated)
+      if (next === undefined) continue
+      await save(record, next)
+      publish()
+      upgraded.add(record.sessionId)
+    }
+    await finishUpgraded()
+  })
+  /** Ends the rounds that withdrawal completed; a task's waits until the board's port can name its issuer (bindingsChanged). */
+  async function finishUpgraded() {
+    for (const sessionId of upgraded) {
+      if (issuerOfSession(sessionId) === undefined) continue
+      upgraded.delete(sessionId)
+      await finishIfComplete(sessionId)
+    }
+  }
+
   const held = (round) => [...claims.values()].filter((ref) => roundKey(ref) === roundKey(round))
   /**
    * An issuer's current round as the frame names it: its issuer, round id and the answers and skips it holds (deck).
@@ -450,11 +489,13 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     ...[...claims.values()].filter((ref) => ref.sessionId === sessionId && ref.cardId === cardId).map(({ answer }) => answer),
   ]
   const queuedIds = (record) => claimedAnswers(record).map(({ id }) => id)
+  /** Whether the card that a rejection did not arrive (sendRejection) says nothing now: it is being sent, or its request is over. */
+  const isTold = (record) => rejecting.has(requestKey(record.approval)) || approvals?.stateOf(record.approval, issuerOf(record)) === APPROVAL_CARD.unavailable.ended
   /** A stored card's questions still open to an answer, whether or not its issuer is current now. */
   function openOf(record) {
-    if (!record || record.settled) return []
+    if (!record || record.settled || (record.undelivered === true && isTold(record))) return []
     const claimed = new Set([...(record.answeredIds ?? []), ...(record.withdrawnIds ?? []), ...queuedIds(record)])
-    return record.questions.filter(({ id }) => !claimed.has(id))
+    return record.questions.filter((question) => !claimed.has(question.id) && !isOutdatedApproval(record, question))
   }
   /** The questions the panel lists: a current issuer's open ones (issuerCurrent). */
   const pendingOf = (record) => (record && issuerCurrent(record) ? openOf(record) : [])
@@ -507,25 +548,90 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const { cardId, questions, withdrawnIds = [], approvedIds = [], usedApprovalIds = [] } = next
     const answeredIds = next.answeredIds ?? []
     if (next.outbox?.length || answeredIds.length + withdrawnIds.length !== questions.length) return next
-    // The requests the approved questions name, so an approval still in hand stays bound after the card settles.
-    const approvedRequests = Object.fromEntries(approvedIds.flatMap((id) => {
-      const approves = questions.find((question) => question.id === id)?.[Q.requestField]
-      return approves === undefined ? [] : [[id, approves]]
-    }))
-    return { cardId, ...issuerOf(next), ...(record.source ? { source: record.source } : {}), settled: true, receipts: next.receipts, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, approvedRequests }
+    // An approval or a rejection still in hand stays bound to its request after the card settles.
+    const { assessment: _assessment, ...binding } = next.approval ?? {}
+    return { cardId, ...issuerOf(next), ...(record.source ? { source: record.source } : {}), settled: true, receipts: next.receipts, answeredIds, skippedIds: skippedIds(next), withdrawnIds, approvedIds, usedApprovalIds, ...(next.approval === undefined ? {} : { approval: binding, declined: next.declined }) }
   }
 
   /**
    * The questions a delivered reply approved (high-risk.js): the user picked the option the card
    * marked `approve`. Only an admitted reply counts, so an answer DSH never delivered
    * to Fishball approves nothing; a skip or free text never does. `clicked`: the send carried the click's evidence
-   * (Q.clickedFlag), which checkCards requires. An answer an earlier build queued has none: it still approves, except
-   * by an option that also needs a note, the one shape whose pick that build could infer from typed text alone.
+   * (Q.clickedFlag), which checkCards requires. A card an earlier build filed, or an answer it queued, approves nothing.
    */
-  const approvedBy = (record, answers, clicked) => answers.filter((answer) => {
-    const option = approvingOptionOf(record.questions.find(({ id }) => id === answer.id), answer)
-    return option !== undefined && answer.selected.length === 1 && (clicked || option[Q.needsNoteFlag] !== true)
-  }).map(({ id }) => id)
+  const approvedBy = (record, answers, clicked) => (record.approval === undefined || !clicked ? [] : answers.filter((answer) =>
+    approvingOptionOf(record.questions.find(({ id }) => id === answer.id), answer) !== undefined && answer.selected.length === 1).map(({ id }) => id))
+  /** Whether `answers` hold the owner's rejection of the request `record` is about. */
+  const declines = (record, answers) => record.approval !== undefined && answers.some((answer) => !isSkip(answer)
+    && approvingOptionOf(approvalQuestionOf(record.approval), answer) === undefined)
+  const declinedBy = (record, answers) => (declines(record, answers) ? { declined: true } : {})
+  /** Whether the owner rejected this request on a card, sent or not: final from the moment the answer is accepted. */
+  const declined = (request) => records().some((record) => sameRequest(record.approval, request)
+    && (record.declined === true || declines(record, claimedAnswers(record))))
+
+  /** Why the approval card `record` can no longer allow its request, by core's own records, or undefined. */
+  const unavailableOf = (record) => (record.undelivered === true ? APPROVAL_CARD.unavailable.undelivered : record.declined === true || record.over === true ? APPROVAL_CARD.unavailable.ended
+    : approvals === undefined ? APPROVAL_CARD.unavailable.ended : approvals.stateOf(record.approval, issuerOf(record)))
+  /** The decisions a send makes on approval cards: `{record, allows}` each; a skip is none. */
+  const decisionsIn = (cards) => cards.flatMap(({ cardId, answers }) => {
+    const record = table.get(cardId)
+    return record?.approval === undefined || record.settled || !Array.isArray(answers) ? []
+      : answers.filter((answer) => isRecord(answer) && Array.isArray(answer.selected) && !isSkip(answer)).map((answer) => ({ record, allows: answer[Q.clickedFlag] === true }))
+  })
+  /**
+   * Why a decision may not be taken, by core's own records, or undefined. A rejection only needs that the request is not known
+   * to be another one now: it is taken while its DSH cannot be read or its call shown, since it allows nothing.
+   */
+  const stops = (reason, allows) => (reason !== undefined && (allows || APPROVAL_CARD.over.includes(reason)) ? reason : undefined)
+  // A rejection stands; words DSH gave back may be sent again.
+  const heldNow = ({ record, allows }) => (record.declined === true && !allows ? undefined : stops(unavailableOf(record), allows))
+  /** The same, read live first. Outside the card writer: a DSH that hangs must not hold up any other card. */
+  async function heldLive(cards) {
+    for (const decision of decisionsIn(cards)) {
+      const { record, allows } = decision
+      const known = heldNow(decision)
+      const reason = known ?? (record.declined === true && !allows ? undefined : stops(await approvals.check(record.approval, issuerOf(record), allows), allows))
+      // Core's ledger never hears that a restart of its DSH ended a request: kept (`over`), so the card says so from now on.
+      if (known === undefined && reason === APPROVAL_CARD.unavailable.ended) await run(() => keepOver(record.cardId))
+      if (reason !== undefined) return reason
+    }
+    return undefined
+  }
+
+  async function keepOver(cardId) {
+    const card = table.get(cardId)
+    if (card === undefined || card.settled) return
+    await save(card, { ...card, over: true })
+    publish()
+  }
+
+  /**
+   * Sends the owner's rejection of `record`'s request to its DSH, whenever the round itself is sent. The owner must not
+   * believe it arrived when it did not: a card saying so is stored first, hidden while the send runs (`rejecting`, memory
+   * only), and withdrawn once the DSH took it. So a failure, and a stop in between, leave that card.
+   */
+  async function sendRejection(record, text) {
+    const { approval } = record
+    const key = requestKey(approval)
+    rejecting.add(key)
+    const told = records().find((other) => other.undelivered === true && !other.settled && sameRequest(other.approval, approval))
+      ?? await storeCard(issuerOf(record), { questions: [approvalQuestionOf(approval)], approval, undelivered: true }).catch(warnFailed)
+    // Not taken, yet over: answered or withdrawn elsewhere, so there is nothing to tell.
+    const isOver = async () => [APPROVAL_CARD.unavailable.ended, APPROVAL_CARD.unavailable.changed].includes(await approvals.check(approval, issuerOf(record), false))
+    void approvals.reject(approval, text).then(() => true, (error) => { warnFailed(error); return isOver().catch(() => false) }).then((over) => run(async () => {
+      if (over && told?.cardId !== undefined) await withdrawTold(table.get(told.cardId))
+      rejecting.delete(key)
+      publish()
+    }))
+  }
+  /** Withdraws a card that a rejection did not arrive, once there is nothing to tell; the round it held up may then be complete. */
+  async function withdrawTold(card) {
+    const { next } = card === undefined || card.settled ? {} : withdrawalFrom(card)
+    if (next === undefined) return
+    await save(card, next)
+    publish()
+    await finishIfComplete(card.sessionId)
+  }
 
   const missingProviders = new Set()
   /** Project only verified admission, preserving a legacy share or the queue outcome when the
@@ -559,7 +665,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     const approvedIds = [...new Set([...(record.approvedIds ?? []), ...approvedBy(record, taken, clicked)])]
     const skipped = [...new Set([...skippedIds(record), ...taken.filter(isSkip).map(({ id }) => id)])]
     const returned = refusal === undefined ? {} : { returnedAnswers: returnedWith(record, answers.slice(taken.length), reasonOf(refusal)) }
-    await save(record, settledOr(record, { ...record, ...rest, ...returned, skippedIds: skipped, answeredIds: completed, approvedIds }))
+    await save(record, settledOr(record, { ...record, ...rest, ...returned, skippedIds: skipped, answeredIds: completed, approvedIds, ...declinedBy(record, taken) }))
     if (refusal !== undefined) { warnFailed(refusal); logger?.warn(Q.answerReturned, 1) }
     return true
   }
@@ -754,7 +860,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     // Hashed only when given, so a send of an earlier build still retries as itself.
     const requestHash = digest([round, cards, parts, ...(uploadSessionId === undefined ? [] : [uploadSessionId])])
     const uploadedIn = hasUploads(parts) ? uploadSessionId ?? sessionId : sessionId
-    return run(async () => {
+    const admit = (unread) => run(async () => {
       const issuer = issuerOfSession(sessionId)
       if (issuer === undefined) return expired()
       const retry = submissions.get(retryId({ sessionId, submissionId }))
@@ -786,6 +892,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         if (!mayUploadFrom(uploadedIn, issuer, checked.members)) return fileUnavailable()
         if (filesNotTaken()) return { ...refusal(REFUSAL.invalidArguments), ...Q.filesNotTaken }
       }
+      // What the live read found, and what core has learned since.
+      const reason = unread ?? decisionsIn(cards).map(heldNow).find((held) => held !== undefined)
+      if (reason !== undefined) return refusal(REFUSAL.expired, reason)
       const forProvider = checked.members.filter(({ record }) => record.direct === true)
       if (forProvider.length > 0) {
         // The round ends with this answer only when it holds others to send (`finishIfComplete`). A page told so of a round
@@ -814,8 +923,11 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       const events = checked.members.map((member, index, all) => answerEvent(member, submission,
         index === all.length - 1 ? admission.content : NO_ATTACHMENTS.content))
       await commitRound(issuer, round, events, finish)
+      // Durable first, so nothing can allow the request again; then its session hears of it at once.
+      for (const { record, answer } of checked.members) if (declines(record, [answer])) await sendRejection(record, answer.custom)
       return accepted(finish)
     })
+    return decisionsIn(cards).length === 0 ? admit() : heldLive(cards).then(admit)
   }
 
   /**
@@ -848,9 +960,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     } else if (outcome === WAKE_STORE.outcome.discarded) {
       // User Stop is terminal but never approves a request or calls a provider.
       const answeredIds = confirmedIds(record, { answers: [answer] })
-      await save(record, settledOr(record, { ...record, receipts, returnedAnswers, answeredIds }))
+      await save(record, settledOr(record, { ...record, receipts, returnedAnswers, answeredIds, ...declinedBy(record, [answer]) }))
     } else {
-      await save(record, { ...record, receipts, returnedAnswers: returnedWith(record, [answer]) })
+      await save(record, { ...record, receipts, returnedAnswers: returnedWith(record, [answer]), ...declinedBy(record, [answer]) })
       logger?.warn(Q.answerReturned, 1)
     }
     applied.add(seq)
@@ -916,8 +1028,19 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       || (!reply.cards && !reply.contentHash && block.text === textOf(parts, true))
   }
 
+  /** One notice in main's deck that the upgrade ended earlier approvals and rules. On a fresh install its settled record is stored at once, so it never shows. */
+  async function noticeUpgrade(sessionId) {
+    const { cardId, question } = APPROVAL_CARD.upgrade
+    const kept = table.get(cardId)
+    // Unread when main was cleared: it goes to the new main.
+    if (kept !== undefined && (kept.settled || kept.sessionId === sessionId || claimedAnswers(kept).length > 0)) return
+    await table.put(cardId, kept !== undefined || isUpgrade ? { cardId, sessionId, questions: [{ id: cardId, question, [Q.notice.flag]: true }], askedAt: Date.now() } : { cardId, sessionId, settled: true })
+    publish()
+  }
+
   /** Before DSH releases restored work, remove only a positively identified parked legacy copy. */
   function prepare(live) {
+    if (ownsSession(live.id)) void run(() => noticeUpgrade(live.id))
     if (!ownsSession(live.id) || !outstanding.size) return
     for (const message of [...(live.inbox?.nextStep ?? []), ...(live.inbox?.nextTurn ?? [])]) {
       const parts = partsOf(message.id)
@@ -971,17 +1094,18 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   /**
    * One user approval for a high-risk allow (high-risk.js; the user, 2026-11-30): `{cardId,
    * questionId}` of a card of the manager's, or (C06) of the bound task Session issuing this
-   * work-tool call, whose delivered answer approved that question (`approvedIds`), and whose
-   * question names exactly `request` (`{sessionId, requestId}`): an approval authorises only the
-   * request it was asked about. The caller must be the card's own issuer: main's current manager
+   * work-tool call, whose delivered answer approved that question (`approvedIds`), and which is about
+   * exactly this call's request (`sameOffer`: DSH, epoch, session, request and offer, a task's binding): an approval
+   * authorises only the request it was asked about, and a card of an earlier build none. The caller must be the card's own issuer: main's current manager
    * for a main card, or the task Session bound to the card's task and to this call's worker for a
    * task's card (the bridge admitted the work-session binding and pending work request before the
    * gate called this). Knowing a card or question id proves nothing. It is used up here, so one
-   * answer approves one request once; `give` returns it after a call that surely did not land.
+   * answer approves one request once; `give` returns it after a call that surely did not land. `assessment`: the request's
+   * as read for this call, which must be the one the card showed.
    * Serialized with every other card write.
    * @returns {Promise<{ok: true} | {ok: false, code: string}>}
    */
-  function useApproval({ cardId, questionId }, request, give = false, caller) {
+  function useApproval({ cardId, questionId }, request, give = false, caller, assessment) {
     return run(async () => {
       const record = table.get(cardId)
       // C06/PS1: a Project card (projectId, no taskId) — or a Project-scoped projected card — is never approval proof,
@@ -998,16 +1122,16 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
           && record.taskId === task[C.taskId] && record.sessionId === caller[C.taskSessionId]
           && request?.[Q.requestFields.sessionId] === caller[C.workerSessionId] && issuerCurrent(record))
       if (!owns) return refusal(HIGH_RISK.refusal.unknownCard)
+      if (record.approval === undefined) return refusal(HIGH_RISK.refusal.outdated)
       const used = record.usedApprovalIds ?? []
       if (give) {
         if (used.includes(questionId)) await table.put(cardId, { ...record, usedApprovalIds: used.filter((id) => id !== questionId) })
         return ok
       }
-      if (!(record.approvedIds ?? []).includes(questionId)) return refusal(HIGH_RISK.refusal.notApproved)
+      if (!(record.approvedIds ?? []).includes(questionId) || declined(record.approval)) return refusal(HIGH_RISK.refusal.notApproved)
       if (used.includes(questionId)) return refusal(HIGH_RISK.refusal.used)
-      // A settled stub keeps no questions: it remembers the request in `approvedRequests`.
-      const approves = record.approvedRequests?.[questionId] ?? record.questions?.find(({ id }) => id === questionId)?.[Q.requestField]
-      if (!Object.values(Q.requestFields).every((field) => approves?.[field] === request?.[field])) return refusal(HIGH_RISK.refusal.otherRequest)
+      // A prompt keeps its id when its session's mode changes, so what the owner saw must also still be so.
+      if (!sameOffer(record.approval, boundRequest(request, caller)) || digest(assessment) !== record.approval.shown) return refusal(HIGH_RISK.refusal.otherRequest)
       await table.put(cardId, { ...record, usedApprovalIds: [...used, questionId] })
       return ok
     })
@@ -1094,6 +1218,39 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     })
   }
 
+  /** Files a new card of `issuer` with `fields`, and copies of its `pictures` (images.js); refused once the issuer is not current. */
+  async function storeCard(issuer, fields, pictures = []) {
+    if (issuer === undefined || !issuerCurrent(issuer)) return refusal(REFUSAL.expired)
+    const cardId = Q.idPrefix + randomUUID()
+    // Copies first, so a stored card never names a missing copy; a failed write leaves none.
+    try {
+      if (pictures.length > 0) await images.save(cardId, pictures)
+      await table.put(cardId, { cardId, ...fields, ...issuerOf(issuer), askedAt: Date.now() })
+    } catch (error) {
+      await images.remove(cardId).catch(() => {})
+      throw error
+    }
+    publish()
+    return { cardId }
+  }
+  /** ask_user's approval form: the card of a live request, all of it the system's but the reason (approval-requests.js). */
+  async function fileApproval(issuer, input) {
+    const ask = approvalAskOf(input, issuer?.taskId === undefined ? [] : [TASK_TOOL.argument])
+    if (ask === undefined) throw new TypeError(APPROVAL_CARD.invalid)
+    if (issuer === undefined || !issuerCurrent(issuer)) throw new Error(Q.fileUnavailable)
+    const refuse = (reason) => { throw new Error(Object.hasOwn(APPROVAL_CARD.why, reason ?? '') ? APPROVAL_CARD.notFiled + APPROVAL_CARD.why[reason] : Q.fileUnavailable) }
+    const found = await approvals?.find(ask.requestRef, issuer) ?? { ok: false, reason: APPROVAL_CARD.unavailable.unreadable }
+    if (!found.ok) refuse(found.reason)
+    const approval = { ...found.approval, shown: digest(found.approval.assessment), [APPROVAL_CARD.reason]: ask.reason }
+    const result = await runWhileProvider(async () => {
+      // One request has one open question, and a rejected one none. A card its issuer lost or the owner skipped asks no more.
+      const asked = declined(approval) || records().some((record) => record.approval !== undefined && sameOffer(record.approval, approval) && issuerCurrent(record)
+        && (openOf(record).length > 0 || (!record.settled && claimedAnswers(record).some((answer) => !isSkip(answer)))))
+      return asked ? refusal(REFUSAL.alreadySettled, APPROVAL_CARD.unavailable.asked) : storeCard(issuer, { questions: [approvalQuestionOf(approval)], approval })
+    })
+    if (result.cardId === undefined) refuse(result.reason)
+    return result
+  }
   /**
    * ask_user for one kind of caller. `callerOf(input, exec)` names the issuer `{sessionId, taskId?}` the card is filed
    * for (issuerOf), or undefined; the card is written only while that issuer is current (issuerCurrent).
@@ -1105,6 +1262,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     output: { schema: ASK_TOOL_DEFINITION.schema, render: renderJson },
     async execute(input, exec) {
       const issuer = taskProjectIssuer(callerOf(input, exec))
+      if (isRecord(input) && Object.hasOwn(input, APPROVAL_CARD.field)) return fileApproval(issuer, input)
       // A raw definition gets no validation from DSH (constants.js ASK_TOOL_DEFINITION).
       const problems = askProblems(input)
       if (problems.length > 0) throw new TypeError(invalidText(problems))
@@ -1113,25 +1271,11 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       if (read.problems.length > 0) throw new TypeError(invalidText(read.problems))
       const questions = questionsOf(input.questions)
       const context = input[Q.invalid.contextField]
-      const result = await runWhileProvider(async () => {
-        if (issuer === undefined || !issuerCurrent(issuer)) return refusal(REFUSAL.expired)
-        const cardId = Q.idPrefix + randomUUID()
-        const record = {
-          cardId, questions, ...issuerOf(issuer), askedAt: Date.now(),
-          ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
-          ...(read.images.length === 0 ? {} : { [QUESTION_IMAGE.field]: read.images.map(({ bytes, ...kept }) => kept) }),
-        }
-        // Copies first, so a stored card never names a missing copy; a failed write leaves none.
-        try {
-          if (read.images.length > 0) await images.save(cardId, read.images)
-          await table.put(cardId, record)
-        } catch (error) {
-          await images.remove(cardId).catch(() => {})
-          throw error
-        }
-        publish()
-        return { cardId }
-      })
+      const result = await runWhileProvider(() => storeCard(issuer, {
+        questions,
+        ...(context === undefined ? {} : { [Q.invalid.contextField]: context }),
+        ...(read.images.length === 0 ? {} : { [QUESTION_IMAGE.field]: read.images.map(({ bytes, ...kept }) => kept) }),
+      }, read.images))
       if (result.cardId === undefined) throw new Error(Q.fileUnavailable)
       return result
     },
@@ -1174,7 +1318,10 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
   }
   /** `record`'s panel item with its `pending` questions as given, or none when there are none (list, openStored). */
   function cardItem(record, pending) {
-    const { cardId, askedAt, sessionId, taskId, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    const { cardId, askedAt, sessionId, taskId, approval, [Q.invalid.contextField]: context, [QUESTION_IMAGE.field]: kept } = record
+    // A rejection DSH gave back is shown as open, so its words can be sent again; an allow of it stays refused (approvalHeld).
+    const { shown: _shown, bindingId: _bindingId, ...listed } = approval ?? {}
+    const unavailable = approval === undefined || pending.length === 0 || (record.declined === true && record.returnedAnswers?.length > 0) ? undefined : unavailableOf(record)
     const projectId = scopeProjectOf(record)
     const issuer = { sessionId, ...(taskId === undefined ? {} : { taskId }), ...(projectId === undefined ? {} : { projectId }) }
     // Answers DSH did not deliver come back marked; projected feedback can't be skipped.
@@ -1185,6 +1332,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       ...(kept === undefined ? {} : { [QUESTION_IMAGE.field]: listedImages(cardId, kept) }),
       // A projected card names its source, so the deck can tag it (a Task Board review reads as Review).
       ...(record.source ? { requiresAnswer: true, source: record.source } : {}),
+      ...(approval === undefined ? {} : { approval: { ...listed, ...(unavailable === undefined ? {} : { unavailable }) } }),
       ...(returned.length > 0 ? { returnedAnswers: returned } : {}),
     }]
   }
@@ -1246,7 +1394,12 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
     /** Main's silent copies of every task round sent so far (C05): only closed rounds'; unchecked stored data. */
     answerCopies: () => [...copied].flatMap(([key, kept]) => (ended.has(key) && Array.isArray(kept) ? kept : [])),
     /** The board's task bindings may have changed (its port came or went): which task cards are listed may differ (C01). */
-    bindingsChanged: publish,
+    bindingsChanged() {
+      publish()
+      if (upgraded.size > 0) void run(finishUpgraded)
+      const over = records().filter((record) => record.undelivered === true && !record.settled && !rejecting.has(requestKey(record.approval)) && isTold(record))
+      if (over.length > 0) void run(async () => { for (const { cardId } of over) await withdrawTold(table.get(cardId)) })
+    },
     replayAnswers, taskQuestionOpen,
     answer, closeDeck, deck, wakeSources, prepare, recover,
     /**
@@ -1263,6 +1416,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       return bytes === undefined ? undefined : { bytes, type: meta.type }
     },
     useApproval,
+    /** Whether the owner rejected the request an answer call names (high-risk.js). */
+    declined: (request, caller) => declined(boundRequest(request, caller)),
     /** C07: the board's withdrawal of a closing task's open questions (withdrawTask), only through `taskCards` (task-cards.js). */
     withdrawTask,
     toolFor: (sessionId) => fileTool(() => ({ sessionId })),

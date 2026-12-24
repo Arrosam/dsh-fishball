@@ -16,12 +16,12 @@ export const ALL = 'all'
 export const TEST_AREAS = Object.freeze({
   'fishball-taskboard': {
     tests: {
-      watch: 'a0* acceptance-watching poll-* v4-watch-hook watch-*',
+      watch: 'a0* acceptance-watching script-watch-* v4-watch-hook watch-*',
       procedure: 'b07-* parallel-steps procedure-* step-*',
       review: 'acceptance-review-actions approved-review review-* send-back',
       project: 'l00-project-delete-prune project-* projects ps1* tb2*',
       suggestions: 'suggestions-*',
-      view: 'acceptance-board-* board-roots host-binding main-theme sidebar-* tab-* taskboard-* tbui-* u12-report-view u13-report-open-view view',
+      view: 'acceptance-board-* board-roots dialog-* focus-return-hosted host-binding main-theme sidebar-* tab-* taskboard-* tbui-* u12-report-view u13-report-open-view view',
       wake: 'b05-* v4-wakes wake* w0*',
       session: 'l03-* l06-* l07 l08-* l09-* l10-* l11/* l13-* main-session-change s0* t06-* task-session* u1* work-*',
       owner: 'acceptance-block-* c0* own-* owner-* p01-* required-start-wording',
@@ -29,8 +29,7 @@ export const TEST_AREAS = Object.freeze({
     },
     sources: [
       { files: 'src/watch/fixtures.js src/watch/trusted-provider-ids.js', areas: 'watch' },
-      { files: 'examples/poll-holiday.sh', areas: 'watch' },
-      { files: 'src/watch/ src/watch-routes.js src/watch-runner.js src/watches.js', areas: 'watch board wake project owner session view review' },
+      { files: 'src/watch/ src/watch-routes.js src/watches.js', areas: 'watch board wake project owner session view review' },
       { files: 'src/procedures.js src/procedure-service.js src/updater.js src/updater-constants.js', areas: 'procedure board review session owner wake project view' },
       { files: 'src/reviews.js', areas: 'review owner board session procedure project wake view' },
       { files: 'src/project-icon.js', areas: 'project view board' },
@@ -53,11 +52,11 @@ export const TEST_AREAS = Object.freeze({
   },
   'fishball-core': {
     tests: {
-      cards: 'asks* c0* dsh-escalation-reason native-ask-* question-* status-lights-system u13* project/card* project/ps1-asks-*',
+      cards: 'approval-* asks* c0* dsh-escalation-reason native-ask-* question-* status-lights-system u13* project/card* project/ps1-asks-*',
       project: 'project/*',
       tasks: 'a03* b05* l0* l13* main-task-* restart-* s0* t06* targets-runtime-* task* work-tools',
-      wake: 'events* journal-* legacy-* notify-* p01-pending-* pending-* q0* retire-* w0* wake-*',
-      manager: 'direct-reply f06a* manager* native-calls own-* owner-* p01-role-* persona private-* role-* scoped-* session-* skills* standard-*',
+      wake: 'events* journal-* legacy-* notify-* p01-pending-* pending-* plugin-task-wake* q0* retire-* w0* wake-*',
+      manager: 'direct-reply f06a* manager* model-check-limit native-calls own-* owner-* p01-role-* persona private-* role-* scoped-* session-* skills* standard-*',
       link: 'bridge* exposure identity link* wire',
       settings: 'icons native-fishball-* project-icon project-icon-look settings* start-* status',
       surface: 'child-* contracts members package ui-*',

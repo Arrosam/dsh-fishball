@@ -1,10 +1,9 @@
 /** Board domain deadlines only. Core owns the wake clock and the only manager handoff. */
-import { LOG } from './constants/presentation.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { createBoardFacts, movedNoticeId, withMovedTaskFacts } from './board-context.js'
 import { resolveBlocks } from './blocks.js'
-import { POLL, completePoll, nextPoll, reservePoll, resolveWatches } from './watches.js'
+import { resolveWatches } from './watches.js'
 import { closingJournals, forceHostStatuses } from './tasks.js'
 import { claimOf } from './projects.js'
 import { nextDue } from './stall.js'
@@ -29,7 +28,7 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
  * retried there, never sent to main. `withdrawProjectTask(projectId, taskId)`: core's idempotent withdrawal of one
  * task's queued Project-lane records after a move; this scheduler also detects committed project_id changes.
  */
-export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, now, newId, logger, runPoll, language }) {
+export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, now, newId, logger, language }) {
   let timer
   // The last plan's deadline, kept for a turn end's reschedule (FIX-WAKELOOP) that runs no plan of its own.
   let planned
@@ -37,7 +36,6 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
   let judgedSince = -Infinity
   const holds = new Map()
   let disposed = false
-  let runningPoll
   const warn = (error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name)
   const facts = createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn, language })
   /** facts.evaluate, noting when its derive began (none for a Stop or a repeated end): a deadline up to then was seen. */
@@ -52,10 +50,6 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     for (const closing of closingJournals(doc)) held.add(closing.taskId)
     return held
   }
-  const cancelStalePoll = (doc) => {
-    if (runningPoll && !nextPoll(doc, heldTasks(doc), runningPoll.armId)) runningPoll.controller.abort()
-  }
-  const unwatchPoll = runPoll && store.onChange ? store.onChange(cancelStalePoll) : undefined
 
   /** Tasks whose committed project_id changed between two board snapshots. */
   const movedTasks = (after, before) => {
@@ -95,32 +89,9 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
   }
   const unwatchMoves = store.onChange?.((after, before) => handleMoves(after, before))
 
-  /** Keep tool execution off both queues; only its fenced verdict runs under the writer. */
-  async function checkPoll({ watch }) {
-    const controller = new AbortController()
-    runningPoll = { armId: watch.id, controller }
-    try {
-      const attemptId = newId(POLL.attemptPrefix)
-      const { result } = await store.change((doc) => disposed || controller.signal.aborted ? {}
-        : reservePoll(doc, { armId: watch.id, attemptId, held: heldTasks(doc), now: now() }))
-      if (disposed || controller.signal.aborted || result.script === undefined) return
-      let matched = false
-      try { matched = (await runPoll({ armId: watch.id, script: result.script, signal: controller.signal })) === true } catch { /* a failed read is not a match */ }
-      if (!disposed && !controller.signal.aborted) await store.change((doc) => {
-        if (disposed || controller.signal.aborted) return {}
-        return { doc: completePoll(doc, { armId: watch.id, attemptId, held: heldTasks(doc), now: now(), matched }) }
-      })
-    } catch (error) { logger.warn(LOG.pollWriteFailed, error?.code ?? error?.name) }
-    finally { runningPoll = undefined; if (!disposed) void evaluate() }
-  }
-
   function schedule(nextAt) {
     if (disposed) return
     const doc = store.read()
-    cancelStalePoll(doc)
-    const poll = runPoll && !runningPoll ? nextPoll(doc, heldTasks(doc)) : undefined
-    if (poll && poll.watch.dueAt <= now()) void checkPoll(poll)
-    else if (poll) nextAt = Math.min(nextAt ?? poll.watch.dueAt, poll.watch.dueAt)
     // FIX-WAKELOOP: a stalled unit's follow-up is due when its backoff elapses (stall.js); one no evaluation saw yet stays owed.
     const stalled = nextDue(doc, judgedSince)
     if (stalled !== undefined) nextAt = Math.min(nextAt ?? stalled, stalled)
@@ -157,7 +128,6 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     /** A close holds its task; a step judge holds only that step. Holds can overlap. */
     hold(id) {
       holds.set(id, (holds.get(id) ?? 0) + 1)
-      cancelStalePoll(store.read())
       void judge().catch(warn)
       let released = false
       return () => {
@@ -171,9 +141,7 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
     },
     dispose() {
       disposed = true
-      unwatchPoll?.()
       unwatchMoves?.()
-      runningPoll?.controller.abort()
       clearTimeout(timer)
       facts.dispose()
     },

@@ -6,9 +6,8 @@
  * `told`: the manager took the notice in; `before`: the reminders in vain a later failure stands in front of; `unread`: the
  * notice left the queue without being read, `again` times told anew.
  */
-import { EXCHANGE_LIMIT, EXCHANGE_TEXT, TASK_ACTION } from './constants/exchanges.js'
+import { EXCHANGE_LIMIT, EXCHANGE_TEXT } from './constants/exchanges.js'
 import { FAILURE } from './constants/failures.js'
-import { TOOL } from './constants/host.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'

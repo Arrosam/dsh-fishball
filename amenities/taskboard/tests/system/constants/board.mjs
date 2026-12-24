@@ -20,15 +20,13 @@ export const TOOL = Object.freeze({
   append: 'taskboard_append',
   /** PS1-WORKER (the owner, 2026-12-22): the manager's one tool on a task's own session (start, message, answer, escalate, stop, resume). */
   task: 'taskboard_task',
-  /** PS1/TB2a: no longer mounted on main; kept for the rows asserting its absence or the Project refusal. */
-  writeWatchHook: 'taskboard_write_watch_hook',
   /** Watch redesign: manager owner-intent tools mounted for main and Project sessions. */
   watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
   /** Main's and a Project session's questions to related Projects and the search of those (2026-12-24). */
   projectExchange: 'taskboard_project_exchange', projectSearch: 'taskboard_project_search',
 })
-/** Main's mounted tools (TB2a + Watch redesign's pause/resume/convert; taskboard_project_message replaces taskboard_write_watch_hook). */
-export const TOOLS = Object.freeze(Object.values(TOOL).filter((name) => name !== TOOL.writeWatchHook))
+/** Main's mounted tools (TB2a + Watch redesign's pause/resume/convert). */
+export const TOOLS = Object.freeze(Object.values(TOOL))
 export const AUTHORED = Object.freeze({
   block: Object.freeze({ reason: 'Wait for the fixture deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }) }),
   review: Object.freeze({ whatToReview: 'Inspect the synthetic results', howToVerify: 'Compare the report totals' }),
@@ -52,7 +50,6 @@ export const INITIAL = Object.freeze({
   kind: (i) => 'tasks[' + i + '].kind',
   /** A batch-local dependency's item must name an earlier item. */
   item: (i) => 'tasks[' + i + '].block.hook.item',
-  writeWatchHook: 'taskboard_write_watch_hook',
 })
 /** C §3, §3.1, §4. */
 export const CODE = Object.freeze({
@@ -136,8 +133,7 @@ export const STORE = Object.freeze({
 })
 export const PLUGIN_ID = 'fishball-taskboard'
 /**
- * v4 §2 and the lead's precise requirements: taskboard_write_watch_hook's subagent outputs (test data, one per hook
- * kind, admitted by ext.mjs fakeWatchOutput), the arm and hook id prefixes, the arm states and the fire evidence.
+ * v4 §2 and the lead's precise requirements: hook definitions (test data, seeded by ext.mjs), the arm and hook id prefixes, the arm states and the fire evidence.
  */
 export const WATCH = Object.freeze({
   hookPrefix: 'wh_', armPrefix: 'wa_',
@@ -148,6 +144,5 @@ export const WATCH = Object.freeze({
   soonOutput: (title, delayMs = 1000) => ({ title, kind: 'timer', delayMs }),
   /** Test data: fires when its sourceTaskId is marked done. */
   doneOutput: (title) => ({ title, kind: 'taskDone' }),
-  instruction: 'fbtest write a watch hook for the fixture',
-  evidence: Object.freeze({ timer: 'the timer reached its deadline', done: (id) => 'task ' + id + ' was marked done', poll: 'the script check matched' }),
+  evidence: Object.freeze({ timer: 'the timer reached its deadline', done: (id) => 'task ' + id + ' was marked done' }),
 })

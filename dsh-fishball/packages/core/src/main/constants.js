@@ -65,6 +65,8 @@ export const MAIN = Object.freeze({
     highRiskNeedsUser: HIGH_RISK.setting,
     /** The queue's single delay setting, read live for each ordinary wake. */
     wake: pathsOf({ quietWindowSeconds: WAKE_QUEUE.delay.setting }),
+    /** The operator's grants for plugins that wake a task (config.js PLUGIN-WAKES). */
+    pluginWakes: Object.freeze(['pluginWakes']),
     /** SEC-M1: the bounds on a target's own tool text (`TOOL_TEXT.setting`'s dotted names). */
     toolText: pathsOf(TOOL_TEXT.setting),
     /** NOTICE-JOURNAL: the notify journal's limits, one nested path per field (manager/journal-limits.js). */

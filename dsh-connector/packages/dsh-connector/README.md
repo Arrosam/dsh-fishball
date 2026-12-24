@@ -220,10 +220,16 @@ card also shows the tunnel's state. The older settings `phone.publicMcpUrl`, `ph
 `phone.tunnelHostname` and `phone.connection` are gone; a profile that still holds them loads, and
 they are ignored.
 
+### How a permission request is judged
+
+The connector judges each request of a managed session itself, from the call it holds: `low`, `high` or `unknown`, which
+counts as high. Its offer carries that as `assessment`. A standing grant can be made and used only for a call assessed `low`,
+whatever `risk` an answer names.
+
 ### Automatic rejection of incomplete permission requests
 
 Always on. For a managed session, the connector rejects a new permission request before asking
-anyone if its arguments are truncated or unavailable and no standing grant already covers the call.
+anyone if its arguments are truncated or unavailable; a standing grant does not cover such a call.
 The requesting session is told why and to split the work into shorter calls, in the tool result when possible.
 Otherwise, the connector queues best-effort feedback for the session's next step without waking it. The connector logs the rejection at info level
 without including the arguments. There is no approval prompt, Fishball card, or action notification.

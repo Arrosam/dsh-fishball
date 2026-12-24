@@ -210,6 +210,27 @@ conflicting reuse rejects with `wake-conflict`. Invalid, closed and unavailable 
 `wake-invalid`, `wake-closed` and `wake-unavailable` respectively. `manager.onTurnEnd(listener)` returns
 an unsubscribe function. Legacy `manager.notify` results (`queued`, `held`, `duplicate`) are not delivery receipts.
 
+**Waking one task.** `manager.enqueueWake({taskId, key})` tells one task that something changed outside. It carries nothing else:
+the notice says which plugin reports and that it is not the user's instruction or approval, and the task checks for itself.
+`key` is your stable id of the change (1–128 of `A-Z a-z 0-9 . _ : -`); retry with the same one. It goes to the task's own
+Session, or to its Project's while it has none (main for Default Project); whichever it is when the notice is delivered. Nothing is granted by default: the operator lists each
+plugin, Project and task in core's row config, exactly (no wildcards):
+
+```yaml
+pluginWakes:
+  - { package: mail-check, projectId: p_default, taskId: t_1234 }
+```
+
+A resolved call means recorded, or already known: stop retrying. `wake-invalid` (malformed or not granted), `not-found` and
+`TASK_CLOSED` are final; `wake-conflict` means the key was used while the task was in another Project. `wake-unavailable` (stopped,
+paused, closing, archived, not started, or your previous notice for this task still waits) and `wake-closed` may be retried later with the same key.
+One notice per plugin and task waits at a time. It waits while the task is stopped, paused or closing, or its session is just starting; a call made
+while that session has not taken in its brief yet gets `wake-unavailable`.
+It is lost, though the call had resolved, when the grant is removed, the task moves to another Project or is closed, or the
+turn that took it is stopped or ends in an error before reading it. The same key then still resolves without sending anything, so
+keep your own record of what you have to report, and use a new event's own key for a new change. An older core refuses this form
+`wake-invalid`; do not fall back to waking main. Keys starting with `fishball-task-wake:` are reserved.
+
 `manager.onSessionChange(listener)` calls `listener` with main's session id once main is attached, and with
 `undefined` when a clear replaces it; it returns an unsubscribe function. `manager.sessionId()` names main only
 after every `registerSetup` callback has run, so a view that shows the id must follow this member instead of
@@ -281,23 +302,22 @@ viewing deck. Nothing goes directly to a connector.
 ### Managed sessions' questions, plan reviews and permission requests
 
 They stay with Fishball (the user, 2026-11-30: only Fishball asks the user). Nothing of them is
-shown to the user here: no panel row, no Allow once / Reject card, no notice, and no hand-off at
-turn end. The connector events that carry them (and every other connector event) reach Fishball's
+shown to the user by itself: no panel row, no notice, and no hand-off at turn end. The connector events that carry them (and every other connector event) reach Fishball's
 context only; fishball-page hides their rows from the chat. Fishball answers a question with
 `question_answer` and a permission request with `approval_answer` (`allow`, `grant` or
 `reject`; there is no `escalate`) when the user's own words cover it; otherwise it asks the user
-with its own `ask_user` card, in the user's language and its own words, and answers from the
-reply. A request stays open until someone answers. The session's own card or prompt in the main
+with `ask_user` and answers from the reply: a question in the user's language and its own words, a
+permission request with the approval card core writes (next paragraph). A request stays open until someone answers. The session's own card or prompt in the main
 DSH is DSH's own UI: a question's card opens there as DSH always does, and the first answer wins;
 a permission prompt shows there only when the session leaves management or the connector stops.
 
-**High-risk approvals.** A request for `danger-full-access` is high risk whatever the session names it, and is never granted ahead (DESIGN §42.11). Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
-approvals need your answer" on core's settings page) refuses Fishball's `approval_answer` with
-`allow` and risk `high` unless it cites, as `userApproval: {cardId, questionId}`, a question of
-Fishball's own `ask_user` card that the user answered by picking the option marked `approve: true`,
-on a question naming that very request (`request: {sessionId, requestId}`). One such answer
-approves that one request, once; the card shows the approving option with a shield and a hint. Off: Fishball decides high-risk requests itself. The
-connector has no high-risk switch of its own; grants stay low risk only. A Project-issued card
+**High-risk approvals.** The connector judges each request (`assessment`: low, high or unknown, which counts as high); the
+session names no risk (DESIGN §42.11). Core's setting `approvals.highRiskNeedsUser` (on by default; "High-risk
+approvals need your answer" on core's settings page) refuses an allow of anything not low unless it cites, as
+`userApproval: {cardId, questionId}`, an approval card on which the user chose "Allow once". Core writes that card from the
+live request (`ask_user {approval: {requestRef, reason}}`); it approves that one request, once, and only while the request is
+still the one shown. Off: Fishball decides high-risk requests itself. The
+connector has no high-risk switch of its own; a grant is made and used only for a call assessed low. A Project-issued card
 (`projectId` without `taskId`) is never proof: `useApproval` refuses it with
 `user-approval-project-card`. Requests with incomplete
 or truncated arguments never reach Fishball: the connector always rejects them.

@@ -6,9 +6,9 @@
  * - no agent, or a session (by its root: a subagent asks for the session the user sees) that nobody
  *   manages → the user's stock prompt, unchanged DSH ("An unmanaged session's tools go to the user
  *   as normal DSH", the user, 2026-11-17);
- * - a standing grant covers the call → `allowed-once`, no offer (grants.js);
- * - incomplete arguments → always rejected by the connector before any offer or event, the session
+ * - incomplete arguments → always rejected by the connector before any grant, offer or event, the session
  *   told to split the work into shorter calls (the user, 2026-11-30, final; no switch any more);
+ * - a standing grant covers the call, assessed low risk (assess.js) → `allowed-once`, no offer (grants.js);
  * - otherwise one `permission` offer to the manager's mailbox, connected or not, that waits with no
  *   timer and no cap (the user, 2026-11-17: "No cap on pending approvals. Requests from managed
  *   sessions wait in the queue indefinitely and are never refused for being too many"). The stock
@@ -28,6 +28,9 @@
  * There is no way to hand a managed request to the user (the user, 2026-11-30, final: a managed
  * session's permission requests go only to its manager, and only the manager asks the user): the
  * manager decides, and an unanswered offer simply stays open.
+ * The risk that counts is the connector's own (assess.js), never the answer's: it is what the settlement and the log
+ * record, and a grant needs it low (APPROVAL-CARD). A request whose session changes its sandbox mode or directory while it
+ * waits is another request: its offer is withdrawn and the call offered again under a new id (`reoffer`).
  * A refused answer leaves the offer live and answerable. The call's own abort (Stop, the turn
  * ended) withdraws the offer (`retirement {withdrawn}`). The session leaving management (release,
  * Take back, revocation) retires the offer with its own reason (routing) and hands the call to the
@@ -36,13 +39,15 @@
  * restart (V2 contract §5.1, design §10). Closing the connector (unload, remount) hands every
  * waiting call to the user's stock prompt, as V2's broker did on unload (`close`).
  */
-import { ANSWER_DECISIONS, APPROVAL_DECISION, ARGUMENTS_STATUS, APPROVAL_KIND, EVENT_TYPE, OFFER_ID, REFUSAL, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, formatOfferId } from '../../mcp-schema/index.js'
+import { isDeepStrictEqual } from 'node:util'
+import { ANSWER_DECISIONS, APPROVAL_DECISION, ARGUMENTS_STATUS, APPROVAL_KIND, ASSESSMENT, EVENT_TYPE, OFFER_ID, REFUSAL, RISK, SETTLED_BY, SETTLEMENT_OUTCOME, formatOfferId } from '../../mcp-schema/index.js'
 import { redact } from 'dsh-connector-shared/redact'
 import { diagnosticOf } from '../errors.js'
 import { rootSessionOf } from '../session-info.js'
+import { assessCall } from './assess.js'
 import { argumentsOf } from './call-log.js'
 import { checkGrant } from './grants.js'
-import { APPROVAL, LOG, REQUEST_ID, SUMMARY } from './constants.js'
+import { APPROVAL, LOG, LOG_EVENT, REQUEST_ID, SUMMARY } from './constants.js'
 import { mintId, refused, trimmed } from './support.js'
 
 /** The settlement each final decision commits, and the call's DSH outcome. */
@@ -53,6 +58,8 @@ const FINAL = Object.freeze({
 })
 
 const argumentsIncomplete = (status) => status !== ARGUMENTS_STATUS.complete
+/** The risk a call is recorded with: the connector's assessment, where anything not known to be low is high. */
+export const riskOf = ({ risk }) => (risk === ASSESSMENT.risk.low ? RISK.low : RISK.high)
 
 /**
  * The §7a.3 decision rules of a final answer, shared by `approval_answer` (allow, grant, reject)
@@ -69,14 +76,16 @@ const argumentsIncomplete = (status) => status !== ARGUMENTS_STATUS.complete
  *   (`grant-needs-low-risk`): it covers later calls nobody has seen, and a prefix grant even a
  *   longer command (grants.js), so a high-risk call is allowed one call at a time, each with its
  *   own reason.
+ * @param assessment - the request's own assessment (assess.js): a grant needs it low, whatever `risk` says
  * @returns the broken rule's code, or undefined.
  */
-export function decisionRuleBroken(decision, risk, reason, argumentsStatus) {
+export function decisionRuleBroken(decision, risk, reason, argumentsStatus, assessment) {
   if (decision !== APPROVAL_DECISION.reject && risk === undefined) return REFUSAL.riskRequired
   if (trimmed(reason).length === 0) return REFUSAL.reasonRequired
   if (decision === APPROVAL_DECISION.reject) return undefined
-  if (risk !== RISK.low && decision === APPROVAL_DECISION.grant) return REFUSAL.grantNeedsLowRisk
-  if (argumentsIncomplete(argumentsStatus)) return REFUSAL.argumentsIncomplete
+  // Also a call whose target a mask hides (the owner, 2026-12-24): nobody allows what cannot be shown.
+  if (argumentsIncomplete(argumentsStatus) || assessment.blocked !== undefined) return REFUSAL.argumentsIncomplete
+  if ((risk !== RISK.low || riskOf(assessment) !== RISK.low) && decision === APPROVAL_DECISION.grant) return REFUSAL.grantNeedsLowRisk
   return undefined
 }
 
@@ -108,17 +117,29 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
   /** approvalId → the live request: its call and how to end it. Memory only (module comment). */
   const live = new Map()
 
-  /** The descriptor one offer carries (K1 `descriptor`, timer-free). */
-  /** The sandbox mode the asking session's calls run in now, or undefined where DSH cannot tell. */
-  const sandboxModeOf = (session) => {
-    try { return ctx.get(APPROVAL.sandboxPolicy)?.resolve({ session }).mode } catch { return undefined }
+  /** Where the asking session's calls run now, by DSH's own policy: `{mode, root}`, or `{mode, host}` on another machine; empty where DSH cannot tell. */
+  const placeOf = (session) => {
+    try {
+      const { mode, workspaceRoot } = ctx.get(APPROVAL.sandboxPolicy)?.resolve({ session }) ?? {}
+      const host = ctx.get(APPROVAL.workingDirectory)?.host?.(session)
+      return { mode, ...(host === undefined ? { root: workspaceRoot } : { host }) }
+    } catch { return {} }
   }
+  /** The arguments the called tool declares, by DSH's registry for that agent; undefined where it cannot say (a tool called from a program). */
+  const takesOf = (toolName, agent) => {
+    try {
+      const properties = ctx.get(APPROVAL.tools)?.get(toolName, agent)?.parameters?.properties
+      return properties === undefined ? undefined : Object.keys(properties)
+    } catch { return undefined }
+  }
+  const assessed = (call, agent, reason) => assessCall({ ...call, ...placeOf(agent.session), takes: takesOf(call.toolName, agent), reason })
 
+  /** The descriptor one offer carries (K1 `descriptor`, timer-free). */
   const descriptorOf = (request, title) => Object.freeze({
     approvalId: request.id, offerId: request.offerId, kind: APPROVAL_KIND.approval, prompt: SUMMARY.permission(request.toolName),
     choices: [...ANSWER_DECISIONS], title, at: request.at, toolName: request.toolName, callId: request.callId ?? null,
     reason: request.reason, quotes: [], arguments: request.args.text, argumentsStatus: request.args.status,
-    ...(request.sandboxMode === undefined ? {} : { sandboxMode: request.sandboxMode }),
+    ...(request.assessment.mode === undefined ? {} : { sandboxMode: request.assessment.mode }), assessment: request.assessment,
   })
 
   /**
@@ -138,6 +159,43 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     return true
   }
 
+  /** Offers a waiting request to its manager under a new id. Never rejects: a request that cannot be offered is the user's. */
+  async function offer(request) {
+    const id = mintId(REQUEST_ID.permission)
+    const offerId = formatOfferId(id, OFFER_ID.firstRevision)
+    Object.assign(request, { id, offerId })
+    live.set(id, request)
+    // As offered now: while the title is read, another change may offer the same request again under a newer id.
+    const asOffered = { ...request }
+    try {
+      const offered = await routing.offer(request.sessionId, EVENT_TYPE.permission, descriptorOf(asOffered, await titleOf(request.sessionId)))
+      // Released between the check and the commit: the router named nobody (NoRecipient's
+      // `recipient: null`), or the mailbox refused it; either way it is the user's.
+      if (typeof offered.recipient !== 'string') end(id, { toUser: true })
+      // Ended or offered anew while this offer was being made (an abort during the title read or the commit, or a
+      // close): its withdraw ran before the offer existed, so the committed offer is retired now.
+      else if (!live.has(id)) void routing.withdraw(offerId).catch(warn(LOG.withdrawFailed))
+    } catch (error) {
+      warn(LOG.offerFailed)(error)
+      end(id, { toUser: true })
+    }
+  }
+
+  /** The waiting requests of `session` whose assessment its new mode or directory changed, each offered anew (module comment). */
+  function reoffer(session) {
+    for (const request of [...live.values()]) {
+      // One being answered was answered before the change.
+      if (request.session !== session || request.settling) continue
+      const assessment = request.assess()
+      if (isDeepStrictEqual(assessment, request.assessment)) continue
+      const { offerId } = request
+      live.delete(request.id)
+      request.assessment = assessment
+      void routing.withdraw(offerId).catch(warn(LOG.withdrawFailed))
+      void offer(request)
+    }
+  }
+
   /**
    * The waterfall listener: see the module comment.
    * @param target - the scope target the waterfall runs for (S33's re-dispatch fallback)
@@ -148,9 +206,9 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
     const sessionId = rootSessionOf(ctx, req.agent.id)
     const args = argumentsOf(req.agent.session, req.callId, req.toolName, readLimits().argumentExcerptBytes)
     const call = { sessionId, toolName: req.toolName, callId: req.callId, args }
+    // Read anew by every reader of a showing prompt, which has no offer to withdraw when the session's mode changes.
+    call.assess = () => assessed(call, req.agent, req.reason)
     if (managerOf(sessionId) === undefined) return gate.show(via, call)
-    const sandboxMode = sandboxModeOf(req.agent.session)
-    if (grants.cover(sessionId, req.toolName, args.value, sandboxMode) !== undefined) return APPROVAL.outcome.allowedOnce
     if (argumentsIncomplete(args.status)) {
       if (req.signal?.aborted) return APPROVAL.outcome.cancelled
       // Decide before publishing an offer, so neither a manager nor the user races it.
@@ -158,27 +216,16 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
       logger.info(LOG.autoRejectedIncomplete, args.status)
       return APPROVAL.outcome.rejected
     }
-    const id = mintId(REQUEST_ID.permission)
+    const assessment = call.assess()
+    if (riskOf(assessment) === RISK.low && grants.cover(sessionId, req.toolName, args.value) !== undefined) return APPROVAL.outcome.allowedOnce
     let resolve
     const answered = new Promise((settle) => { resolve = settle })
-    const request = { ...call, sandboxMode, id, offerId: formatOfferId(id, OFFER_ID.firstRevision), at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve }
-    live.set(id, request)
+    const request = { ...call, assessment, session: req.agent.session, at: now(), reason: typeof req.reason === 'string' ? req.reason : '', resolve }
     const onAbort = () => {
-      if (end(id, { cancelled: true })) void routing.withdraw(request.offerId).catch(warn(LOG.withdrawFailed))
+      if (end(request.id, { cancelled: true })) void routing.withdraw(request.offerId).catch(warn(LOG.withdrawFailed))
     }
     req.signal?.addEventListener('abort', onAbort, { once: true })
-    try {
-      const offered = await routing.offer(sessionId, EVENT_TYPE.permission, descriptorOf(request, await titleOf(sessionId)))
-      // Released between the check and the commit: the router named nobody (NoRecipient's
-      // `recipient: null`), or the mailbox refused it; either way it is the user's.
-      if (typeof offered.recipient !== 'string') end(id, { toUser: true })
-      // Ended while the offer was being made (an abort during the title read or the commit, or a
-      // close): its withdraw ran before the offer existed, so the committed offer is retired now.
-      else if (!live.has(id)) void routing.withdraw(request.offerId).catch(warn(LOG.withdrawFailed))
-    } catch (error) {
-      warn(LOG.offerFailed)(error)
-      end(id, { toUser: true })
-    }
+    await offer(request)
     if (req.signal?.aborted) onAbort()
     const result = await answered
     req.signal?.removeEventListener('abort', onAbort)
@@ -203,14 +250,24 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
    * @throws (rejects) the mailbox's storage error
    */
   async function settle(request, decision, risk, reason, principalKey) {
-    const committed = await routing.settle(request.offerId, principalSettlement(request, decision, risk, reason), { principalKey })
-    if (!committed) return false
+    request.settling = true
+    try {
+      if (!await routing.settle(request.offerId, principalSettlement(request, decision, risk, reason), { principalKey })) return false
+    } catch (error) {
+      // Still waiting, and passed over by a change of its session meanwhile.
+      request.settling = false
+      reoffer(request.session)
+      throw error
+    } finally { request.settling = false }
     if (decision === APPROVAL_DECISION.reject) wording.reject(request.sessionId, request.callId, request.toolName, reason)
     end(request.id, { call: FINAL[decision].call })
     return true
   }
 
-  const dispose = ctx.on(APPROVAL.waterfall, function (req, next) { return route(this, req, next) }, { prepend: true })
+  const disposers = [
+    ctx.on(APPROVAL.waterfall, function (req, next) { return route(this, req, next) }, { prepend: true }),
+    ctx.on(LOG_EVENT.sessionEvent, (session, event) => { if (APPROVAL.placeEvents.includes(event.type)) reoffer(session) }),
+  ]
 
   return Object.freeze({
     /**
@@ -224,8 +281,9 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
       if (request === undefined) return refused(REFUSAL.expired)
       const { decision, risk, reason } = answer
       if (decision === APPROVAL_DECISION.ask) return refused(REFUSAL.invalidDecision)
-      const broken = decisionRuleBroken(decision, risk, reason, request.args.status)
+      const broken = decisionRuleBroken(decision, risk, reason, request.args.status, request.assessment)
       if (broken !== undefined) return refused(broken)
+      const recorded = decision === APPROVAL_DECISION.reject ? risk : riskOf(request.assessment)
       let grant
       if (decision === APPROVAL_DECISION.grant) {
         const spec = checkGrant(answer.grant, { toolName: request.toolName, args: request.args.value })
@@ -234,6 +292,11 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
         // lost; it covers only once the settlement is stored (`activate`, review F04).
         const grantId = await grants.create({ sessionId: request.sessionId, principalKey, toolName: request.toolName, args: request.args.value, spec })
         if (grantId === undefined) return refused(REFUSAL.expired)
+        // Offered anew while the grant was written: this answer is to the call as it was.
+        if (live.get(approvalId) !== request) {
+          await grants.discard(grantId)
+          return refused(REFUSAL.expired)
+        }
         grant = { grantId, expiresAt: spec.expiresAt }
       }
       // A grant whose answer did not settle never took effect: discarded on a refusal and on a
@@ -241,7 +304,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
       const discard = () => (grant === undefined ? undefined : grants.discard(grant.grantId))
       let committed
       try {
-        committed = await settle(request, decision, risk, trimmed(reason), principalKey)
+        committed = await settle(request, decision, recorded, trimmed(reason), principalKey)
       } catch (error) {
         await discard()
         throw error
@@ -251,7 +314,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
         return refused(REFUSAL.expired)
       }
       if (grant !== undefined) await grants.activate(grant.grantId)
-      if (risk === RISK.high && decision === APPROVAL_DECISION.allow) {
+      if (recorded === RISK.high && decision === APPROVAL_DECISION.allow) {
         auditHighRisk(logger, { sessionId: request.sessionId, toolName: request.toolName, requestId: request.id, principalKey, reason: trimmed(reason) })
       }
       return Object.freeze({ ok: true, ...(grant ?? {}) })
@@ -270,7 +333,7 @@ export function createPermissions(ctx, { routing, managerOf, grants, gate, wordi
      * start begins with no live offers (offers.js: no offer survives a restart).
      */
     close() {
-      dispose?.()
+      for (const dispose of disposers.splice(0)) dispose?.()
       for (const id of [...live.keys()]) end(id, { toUser: true })
     },
   })

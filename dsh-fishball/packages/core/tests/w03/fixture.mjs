@@ -14,6 +14,7 @@ import { FAKE_DSH, startFakeDsh } from 'fishball-test-helpers/fake-connector'
 import { until } from 'fishball-test-helpers/wait'
 import { bootCore } from '../support/core-world.mjs'
 import { CORE_TOOL_VISIBILITY, SEAM_TARGETS, connectorTools, credentialNamesOf, toolNameOf } from '../support/targets-oracle.mjs'
+import { ASSESSED, listLiveRequests } from '../support/live-requests.mjs'
 import { W03_WORLD } from './names.mjs'
 
 export { W03_WORLD }
@@ -46,7 +47,8 @@ export async function createTask(h, taskId) {
 // ------------------------------------------------------------------------------------------------ fakes
 
 /**
- * One fake target DSH: sessions_list lists `box.workers` (idle, nothing pending), approvals_list answers none, and the
+ * One fake target DSH: sessions_list lists `box.workers` (idle, nothing pending), approvals_list answers the live
+ * permissions the case enqueued (../support/live-requests.mjs), and the
  * two answer tools answer accepted. Every call is recorded by the fake itself (`calls`).
  */
 export async function fakeTarget(name) {
@@ -60,7 +62,7 @@ export async function fakeTarget(name) {
       return undefined
     },
   })
-  return Object.assign(fake, { box, label: name })
+  return Object.assign(listLiveRequests(fake), { box, label: name })
 }
 
 /** Adds the fake's URL as a target, enters its token under the target's own reference, waits until connected with a name. */
@@ -105,7 +107,7 @@ export function mailboxEvent(fake, type, { sourceSessionId, payload, offer }) {
   }
 }
 /** The K1 descriptor of an answerable event (permission: an approval; question / plan-review: a question). */
-function descriptor(type, { approvalId, revision, prompt, title = prompt }) {
+function descriptor(type, { approvalId, revision, prompt, title = prompt, assessment = ASSESSED.low, marks = {} }) {
   const offerId = K1.formatOfferId(approvalId, revision)
   const kind = K1.DECISION_KIND_OF[type] === K1.DECISION_KIND.approval ? K1.APPROVAL_KIND.approval : K1.APPROVAL_KIND.question
   const question = type === K1.EVENT_TYPE.planReview
@@ -114,11 +116,13 @@ function descriptor(type, { approvalId, revision, prompt, title = prompt }) {
   return {
     approvalId, offerId, kind, prompt, choices: kind === K1.APPROVAL_KIND.approval ? [...K1.ANSWER_DECISIONS] : [], title,
     at: Date.now(), toolName: 'bash', callId: null, reason: prompt, quotes: [], ...(kind === K1.APPROVAL_KIND.question ? { questions: [question] } : {}),
+    // SPEC A1: the connector's assessment is on every permission; null leaves it out, as an older connector does.
+    ...(type === K1.EVENT_TYPE.permission && assessment !== null ? { assessment } : {}), ...marks,
   }
 }
-/** An answerable event (permission, question, plan-review, ask) of request `approvalId` at `revision`, raised by `worker`. */
-export function offerEvent(fake, type, { worker, approvalId, revision = K1.OFFER_ID.firstRevision, prompt = marker('offer'), title }) {
-  const payload = descriptor(type, { approvalId, revision, prompt, title })
+/** An answerable event (permission, question, plan-review, ask) of request `approvalId` at `revision`, raised by `worker`; `marks` are more descriptor fields. */
+export function offerEvent(fake, type, { worker, approvalId, revision = K1.OFFER_ID.firstRevision, prompt = marker('offer'), title, assessment, marks }) {
+  const payload = descriptor(type, { approvalId, revision, prompt, title, assessment, marks })
   return mailboxEvent(fake, type, { sourceSessionId: worker, payload, offer: { offerId: payload.offerId, revision, decisionKind: K1.DECISION_KIND_OF[type] } })
 }
 /** The worker's turn-finished report carrying `text`. */

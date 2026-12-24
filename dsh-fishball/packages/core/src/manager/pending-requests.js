@@ -26,9 +26,10 @@
  *      that turn admitted (clock-free), or its `at` is at or after that turn's start (unknown when
  *      core bound mid-turn: then only the offers decide). `at` is the connector host's clock and the
  *      start is this one's; a skewed clock only moves a request to the next reminder (ahead) or lists
- *      it once more (behind), never loses it, so no margin is applied;
+ *      it once more (behind), never loses it, so no margin is applied. Not so a permission request that turn had read
+ *      before it ended in an error: nobody handled it, so it is listed at once;
  *   2. a request one of the watched Session's own cards (C01: the cards it filed) still asks the user about (a pending question whose
- *      `about`, or approve `request`, names it): it is named on one "already asked" line only. Its
+ *      `about`, or approval card, names it): it is named on one "already asked" line only. Its
  *      answer or withdrawal makes it remindable again at the next work turn end.
  *   When nothing is left to list, no reminder is enqueued at all.
  * - How it reads (fishball-shared/wake-notice): why now, what clears it, one item per request with
@@ -80,7 +81,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
  */
 const KIND = Object.freeze({
   permission: Object.freeze({
-    label: 'permission request', tool: T.approvalAnswer, idField: 'approvalId', answerAdds: 'answer {decision, risk, reason}',
+    label: 'permission request', tool: T.approvalAnswer, idField: 'approvalId', answerAdds: 'answer {decision, reason}',
     notWanted: `${T.approvalAnswer} reject with a reason (permission)`,
   }),
   question: Object.freeze({
@@ -146,7 +147,7 @@ export const PENDING_REQUESTS = Object.freeze({
     options: Object.freeze({
       answer: "The owner's own words already decide it → answer it now with its \"Answer with\" call.",
       ask: (highRisk, role = SESSION_ROLE.main) => {
-        const base = `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a high-risk permission use the approve option with request {sessionId, requestId} instead' : ''}`
+        const base = `It needs the owner and you have not asked → file ${ASK_TOOL.fileCard}, one question per request, with about {sessionId, requestId} (requestId: its id)${highRisk ? '; for a permission request give only approval {requestRef: its offer id, reason} instead' : ''}`
         if (role === SESSION_ROLE.task) {
           return `${base}. If you cannot go on without the answer, block your task with ${BOARD_TOOL.blockOwn} {taskId, block: {reason, hook: {kind: "${BOARD_HOOK.feedback}", cardId, questionId}}} naming that card and question; then end the turn. It is not reminded again while that question is open.`
         }
@@ -225,7 +226,7 @@ const requestKey = ({ view, sessionId, descriptor }) => JSON.stringify([view.tar
  * Each read fails on its own (logged, read as none): a session released between the two reads must
  * not hide the others. `unknown` collects the codes of owner reads that could not tell.
  */
-async function undecidedOn(view, callTool, scope, unknown, logger) {
+export async function undecidedOn(view, callTool, scope, unknown, logger) {
   const source = { targetId: view.targetId, endpointEpoch: view.endpointEpoch }
   /** One successful call's result, or `fallback` after logging a refusal or failure. */
   const read = (name, args, fallback) => callTool(source, name, args).then((result) => {
@@ -244,7 +245,8 @@ async function undecidedOn(view, callTool, scope, unknown, logger) {
 /** Fishball's pending card questions by the request they are about → `{cardId, askedAt}` (the oldest card). */
 function askedRequests(cards) {
   const asked = new Map()
-  for (const { cardId, askedAt, questions = [] } of cards) for (const question of questions) for (const about of aboutOf(question)) {
+  // An approval card whose request changed or ended asks about nothing any more.
+  for (const { cardId, askedAt, questions = [], approval } of cards) if (approval?.unavailable === undefined) for (const question of questions) for (const about of aboutOf(question)) {
     const key = askedKey(about[ABOUT.sessionId], about[ABOUT.requestId])
     if (!asked.has(key)) asked.set(key, { cardId, askedAt })
   }
@@ -460,7 +462,11 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     for (const code of unknown) logger?.warn(P.log.ownerUnknown, code)
     const open = cards()
     const asked = askedRequests(open)
-    const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
+    // A permission request the turn had read, and then ended in an error, is named at once (the owner, 2026-12-24). This starts
+    // no loop: the reminder's own turn handles no work, so its end names nothing its Session was reminded of.
+    const lost = ({ descriptor }) => fact.error === true && kindOf(descriptor) === KIND.permission
+    const arrived = (request) => (ended.offers.has(request.descriptor.offerId) ? !lost(request)
+      : Number.isFinite(ended.startedAt) && request.descriptor.at >= ended.startedAt)
     const askedOf = ({ sessionId, descriptor }) => asked.get(askedKey(sessionId, descriptor.approvalId))
     // After a turn that handled no work, only what it was never told of.
     const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined && (ended.work.size > 0 || !reminded.has(requestKey(request))))

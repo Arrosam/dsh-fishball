@@ -25,34 +25,100 @@ released, and update the links to this file.
   - **Unchanged:** `dshConnectorTools` (a plugin's own `<namespace>.<name>` tools and events),
     `dshConnectorHandover`, `dshConnectorTokens` and `dshConnectorUi`.
 
-- **A command-prefix grant no longer covers a call that asks for `danger-full-access`.** Such a call is always offered
-  again, even when its command matches the prefix. An exact grant is unchanged.
+- **All automatic grants made before this version stop, whoever made them.** The upgrade deletes every stored standing
+  grant (`approval_answer` with `grant`), those of other managing agents and software included, because a stored grant
+  does not say what made it (the owner, 2026-12-24). Affected sessions ask again; make new grants where you still want them.
+- **The connector judges the risk of a permission request itself.** Offers and prompts carry `assessment`. A grant can be made
+  and used only for a call it assesses as low, whatever `risk` the answer names. A request whose arguments are incomplete,
+  or in which a masked credential may be what runs or is acted on, is refused to every agent (`arguments-incomplete`).
+- **`ask_user` takes no `approve` option and no `request` any more.** To ask about a permission request a session gives only
+  `approval: {requestRef, reason}`. Approvals given or asked before the upgrade no longer count.
+
+- **The task board no longer runs saved Bash scripts to watch for something (script watches, `poll`).** The rest of a task
+  session's own command use is unchanged, and so are existing timer, time and task-done triggers.
+  - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
+    (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
+    This version has no other automatic check for something outside Fishball, and **no new watching task can be created**: a
+    scheduled watch needs a watch source, and none ships yet. Ask Fishball to check again at a set time, or let a plugin
+    you installed and allowed report it (below). Then drop the card. Existing timer, time and task-done triggers keep working.
+  - **Copies of the board from before are kept**, with the scripts in them:
+    `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak` and, after an upgrade from 1.3.1, also
+    `storages/fishball_task_scopes_v4.pre-watch-v2-<time>.json.bak`. They and the old `.fishball-taskboard-watches` folders may
+    hold sensitive content; delete them by hand.
+  - **For plugin authors:** the refusal entry `taskboard_write_watch_hook` and `WATCH_TOOL.writeWatchHook`
+    (`fishball-taskboard/watch`) are gone, and so are the example script and `TASKBOARD_WATCH_STATE_DIR`. Keys starting with
+    `fishball-task-wake:` are now refused by `manager.enqueueWake` and `manager.notify`.
 
 ## Changes
 
+- **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
+  grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
+  never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
+- **Each Project has its own session.** In 1.3.1 a Project was only a folder for tasks, and the main chat managed them all. Now a
+  new Project gets a session that manages its tasks and reports; the main chat keeps the overview and manages only the
+  tasks in the Default Project. Press a Project's tile on the task board to open its session and talk to it directly. Project
+  sessions use the main chat's model. Projects from 1.3.1 get a session only once they are started (see the upgrade notes).
+- **Only the main chat can create Projects.** A Project session that needs a sub-Project tells you which one and why; ask the
+  main chat to create it.
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
   main chat for a Default task) is told once and decides whether to start it again or ask you.
+- **A Project whose start failed is not retried automatically either.** The main chat is told. Press the Project's tile
+  on the task board to see the reason and **Retry start** (「重试启动」), or ask the main chat to start it again. A start that a restart only interrupted still goes on by itself.
+- **New approval cards.** The system writes the card from the real request: what runs, where, with which access, and why it is
+  risky; the session adds only its reason. "Allow once" stands above "Reject", and text without a choice is a rejection.
+- **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git add` with
+  paths inside the session's own folder, `git commit -m …` and a few more count as low risk when they run alone in that
+  folder. `git add -A`, `--all` or `-u` and `git commit -a` still ask: they reach the whole repository. A script or git
+  hook can still do more.
 - **Task sessions lead the work and approve it.** They allow low-risk, reversible requests that serve the task's goal on
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.
 - **Task sessions have their own model and reasoning effort** in Fishball's settings; unset follows the main chat.
-- **Watchdog and the Consultant are removed.**
+- **An idle task session is reminded three times, then left alone.** If three reminders in a row change nothing, its manager
+  (the Project session, or the main chat for a Default task) is told once and decides what happens next. Progress on the task or
+  a new message to it starts the count again. Reminders whose turn failed or was cut by a restart do not count, so there can be more.
+- **Watchdog and the Consultant are removed.** Sessions are no longer checked on a timer or stopped automatically when they
+  drift from their purpose, and Fishball no longer asks a second model for advice. Instead, task sessions supervise their own work
+  sessions and answer their low-risk requests; business decisions and high-risk requests come to you. Saved settings of both
+  are ignored. If you installed either one separately, see the upgrade notes.
 
 ## Upgrade notes
 
+- **Update the connector (`dsh-agent-connector`) in every linked DSH too, also on other machines.** Until you do, that DSH's
+  permission requests can only be rejected, or released to that DSH, whatever their risk: the older connector does not say what
+  a request does. No approval card appears, and nothing on the page names the connector as the reason. You only see that
+  the task waits for you.
+- **After an upgrade from 1.3.1, a model you chose only in Fishball's own setting is no longer used.** Fishball follows the
+  default model of the DSH it runs in, which is `deepseek-flash` unless you changed it. To keep your earlier model, open
+  Fishball, go to **Settings → Fishball → General** and choose it once under **DSH default model → Model** (in Chinese:
+  **设置 → Fishball → 常规**, **DSH 默认模型 → 模型**). Until you choose a model, a Fishball without a DeepSeek key cannot
+  run any turn, and the error asks for a DeepSeek key.
+
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
+- **A Project from 1.3.1 that was never started looks stuck.** Its tile on the task board does not open its page ("Not done: … has no
+  Project session to open.", 「未完成：… 没有可打开的项目会话。」), and it cannot be archived. No data is lost.
+  - **What to do:** ask Fishball in the main chat to start the Project with a short brief. This runs the Project's first model
+    turn. After that turn its tile opens it, and **Archive project** (「归档项目」) and **Delete project** (「删除项目」, in
+    the **More project actions** menu, 「更多项目操作」) work.
+  - **Without starting it, if it has an open task:** on the main chat's task board, find that task under **Needs you**,
+    **Running** or **Blocked** (「需要你处理」「运行中」「受阻」), or press the number of its status at the top. Press the
+    Project's name under the task's title. The page opens, with **Delete project** in the same menu. Archiving still needs a start.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
   when it fires.
+- **Do not open an upgraded task board with an older version that still accepts it** (a development build from before script watches were
+  removed). It takes a retired script watch for a card that only needs a new trigger, and that trigger would release the tasks that
+  wait for it, though nothing showed the condition was met. To go back, stop Fishball and restore the backup of the board first.
 - **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
   formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
-- Update the connector in each linked DSH too. An older one does not tell Fishball that a session runs with full access, so
-  such a session's requests are judged by their call alone.
+- **Before you upgrade a staging or test installation (any development build), answer or skip every open approval card.** The upgrade ends such cards,
+  and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
-- A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and
-  supervises nothing, whatever its **superviseAllStarts** setting says, and it does not say so. Remove it with
-  `dsh plugin --profile <profile> remove dsh-connector-watchdog`.
+- **If you installed Watchdog or the Consultant separately, remove them:**
+  `dsh plugin --profile <profile> remove dsh-connector-watchdog` and
+  `dsh plugin --profile <profile> remove fishball-consultant`. A Watchdog left behind still loads but does nothing, whatever
+  its settings say, and does not tell you so. Copies that came with the connector or Fishball need no action.

@@ -2,7 +2,7 @@
  * The interactions suite's fixture bundle (`fbix-tools`), installed by the worker BEFORE the
  * connector (extension.mjs `bundles`), as V2's fbtest-tools bundle was. It holds test stand-ins
  * only, never a connector part:
- * - the fixture tools: `bash`, `pwsh`, `terminal_send`, `terminal_open` and `fbtest_ask` ask DSH's
+ * - the fixture tools: `bash`, `pwsh`, `terminal_send`, `terminal_open`, `read` and `fbtest_ask` ask DSH's
  *   approval service in their body under their own name (or `as`) and the call's id (or none with
  *   `nocall`, or one not in the log with `fakecall`), as DSH's sandbox escalation does;
  *   `fbtest_echo` asks nothing. Every call is recorded with its DSH outcome;
@@ -22,14 +22,14 @@ export const inject = ['tools']
 
 export const store = (globalThis.__fbixFixtures ??= { calls: [], registerErrors: [], stock: [], cards: [], stockMode: IX.stock.hold })
 
-function fixture(ctx, toolName, asks) {
+export function fixture(ctx, toolName, asks, declares) {
   return {
     name: toolName,
     description: IX.fixture.description(toolName),
-    parameters: IX.fixture.parameters,
+    parameters: IX.fixture.parameters(declares),
     output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: String(v) }] },
     async execute(args, exec) {
-      const text = String(args.command ?? args.text ?? '')
+      const text = String(args.command ?? args.text ?? args.file_path ?? '')
       const entry = { name: toolName, sessionId: exec.agent?.id ?? null, callId: exec.callId ?? null, text, outcome: null, at: Date.now() }
       store.calls.push(entry)
       if (!asks) { entry.outcome = IX.outcome.notAsked; return IX.fixture.echoed(text) }
@@ -79,8 +79,8 @@ function questionCard(req) {
 export function apply(ctx) {
   ctx.effect(() => {
     const disposers = []
-    for (const [toolName, asks] of IX.fixture.tools) {
-      try { disposers.push(ctx.tools.register(fixture(ctx, toolName, asks))) } catch (e) { store.registerErrors.push({ name: toolName, error: String(e?.message ?? e) }) }
+    for (const [toolName, asks, declares] of IX.fixture.tools) {
+      try { disposers.push(ctx.tools.register(fixture(ctx, toolName, asks, declares))) } catch (e) { store.registerErrors.push({ name: toolName, error: String(e?.message ?? e) }) }
     }
     return () => { for (const dispose of disposers) dispose() }
   }, name)

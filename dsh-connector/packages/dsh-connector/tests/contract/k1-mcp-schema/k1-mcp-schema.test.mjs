@@ -11,6 +11,7 @@ import { registerPageUrlContractCases } from './page-url-cases.mjs'
 import { registerReportContractCases } from './report-cases.mjs'
 import { registerRunningSubagentsContractCases } from './running-subagents-cases.mjs'
 import { registerHighRiskContractCases } from './high-risk-cases.mjs'
+import { registerAssessmentContractCases } from './assessment-cases.mjs'
 import { registerK1bCases } from './k1b-cases.mjs'
 import { registerK1cCases } from './k1c-cases.mjs'
 import { registerK1MultiCases } from './multi-cases.mjs'
@@ -29,4 +30,5 @@ forEachVersion((version) => {
   registerReportContractCases(version)
   registerRunningSubagentsContractCases(version)
   registerHighRiskContractCases(version)
+  registerAssessmentContractCases(version)
 })

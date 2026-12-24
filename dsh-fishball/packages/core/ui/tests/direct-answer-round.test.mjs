@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
+import { approvalCard } from './support/approval-card.mjs'
 import { deckLive } from './support/deck-live.mjs'
 import { MANAGER, qCard, single } from './support/deck-cards.mjs'
 import { QUIET_MS, confirmBy, deckCase, pick, show, sleep, until, untilValue } from './support/deck-steps.mjs'
@@ -34,7 +35,7 @@ for (const [who, issuer, viewer, extra] of ISSUERS) deckCase('RV2-R2-PAGE-DT-01'
   })
   const later = [
     qCard([single('q1', 'FBTEST a later question?', ['yes', 'no'])], { ...issuer, askedAt: AT + 60_000 }),
-    qCard([{ ...single('q1', 'FBTEST allow the high-risk request?', ['yes', 'no']), options: [{ label: 'yes', approve: true }, { label: 'no' }], choiceRequired: true }], { ...issuer, askedAt: AT + 120_000 }),
+    approvalCard({ assessment: { risk: 'high', labels: ['delete'] } }, { ...issuer, askedAt: AT + 120_000 }),
   ]
   const d = await live.open(t, { width: 760, session: viewer })
   await d.deliver(frame([qCard([single('q1', 'FBTEST escalated?', ['yes', 'no'])], { ...issuer, ...extra, askedAt: AT, source: 'fishball-taskboard:feedback' })]))
@@ -53,7 +54,7 @@ for (const [who, issuer, viewer, extra] of ISSUERS) deckCase('RV2-R2-PAGE-DT-01'
     assert.deepEqual(s.deck.front.options.map((o) => Boolean(o.disabled)), [false, false], 'card ' + (i + 1) + ' is answerable: ' + show(s.deck.front.options))
     assert.equal(await posts(d), i + 1, 'nothing posted by itself')
     await d.reply(reply(false))
-    await pick(d, ['yes'])
+    await pick(d, [card.questions[0].options[0].label])
     await confirmBy(d, () => d.enter())
     assert.equal(await untilValue(() => posts(d), (n) => n === i + 2), i + 2, 'card ' + (i + 1) + ' is posted once')
     await d.deliver(frame([]))

@@ -103,11 +103,10 @@ caseTest('P01-TB-SYS-ROLES', 'main guide, contexts, descriptions and wakes are r
   for (const field of ['title', 'goal', 'criteria', 'background', 'status']) {
     assert.ok(addSchema.includes(field), 'taskboard_add schema names field ' + field + ': ' + addSchema)
   }
-  // TB2a: main has no taskboard_write_watch_hook; the guide above carries the cannot-arm rule and its update description offers no re-arm.
+  // TB2a: the guide above carries the cannot-arm rule and main's update description offers no re-arm.
   {
     const description = await tb.call('toolDescription', { sessionId: main, name: TOOL.update })
-    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId|taskboard_write_watch_hook/i.test(String(description)), false, 'taskboard_update description offers main a re-arm')
-    assert.equal(await tb.call('toolDescription', { sessionId: main, name: TOOL.writeWatchHook }), null, 'main no longer has taskboard_write_watch_hook')
+    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId/i.test(String(description)), false, 'taskboard_update description offers main a re-arm')
     assert.ok(String(await tb.call('toolDescription', { sessionId: main, name: TOOL.projectMessage })).length > 0, 'main has taskboard_project_message')
   }
   for (const name of P01.mainOnlyTools) assert.ok(String(await tb.call('toolDescription', { sessionId: main, name })).length > 0, 'main has ' + name)
@@ -150,7 +149,7 @@ caseTest('P01-TB-SYS-ROLES', 'main guide, contexts, descriptions and wakes are r
   const text = String(wake.text)
   const opts = optionLines(text)
   assert.ok(opts.length > 0, 'main wake offers its remaining options: ' + text)
-  for (const line of opts) assert.equal(/re-?arm|taskboard_watch_own|taskboard_write_watch_hook|keep watching|watch\s*\{/i.test(line), false, 'main wake option offers main a re-arm: ' + line)
+  for (const line of opts) assert.equal(/re-?arm|taskboard_watch_own|keep watching|watch\s*\{/i.test(line), false, 'main wake option offers main a re-arm: ' + line)
   assert.equal(/\btaskboard_watch_own\b|\btaskboard_read_own\b|\btaskboard_submit_own\b|\btaskboard_block_own\b/.test(text), false, 'main wake mentions task-only tools: ' + text)
   assertNoForbidden(text, 'main wake')
 })
@@ -206,7 +205,7 @@ test('P01-TB-REMOUNT initial and restarted main requests keep the same role-corr
     assert.ok(state.contextText.includes(f.watchMark), label + ' contexts carry the armed watch after remount: ' + state.contextText)
     assert.equal(state.watchDescription, null, label + ' main still has no taskboard_watch_own')
     assert.match(String(state.addDescription), /goal/i, label + ' taskboard_add description keeps goal')
-    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId|taskboard_write_watch_hook/i.test(String(state.updateDescription)), false, label + ' update description offers main no re-arm')
+    assert.equal(/Reacted, keep watching|watch\s*\{\s*hookId/i.test(String(state.updateDescription)), false, label + ' update description offers main no re-arm')
     assertNoForbidden([guide, state.contextText, state.addDescription, state.updateDescription].join('\n'), label + ' assembled prompt')
   }
 })

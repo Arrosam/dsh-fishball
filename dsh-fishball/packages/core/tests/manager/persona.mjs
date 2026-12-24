@@ -30,6 +30,8 @@ export async function personaText(exportName = PERSONA_FIX.export) {
 const taskPersonaText = () => personaText(PERSONA_FIX.taskExport)
 const projectPersonaText = () => personaText(PERSONA_FIX.projectExport)
 const linesNaming = (text, word) => personaLines(text).filter((l) => l.includes(word))
+/** A sentence that says a request's risk is assessed, not rated by the reader. */
+const ASSESSED = /\bassess\w*\b[^.]*\b(?:risk|low|high)\b|\b(?:risk|low|high)\b[^.]*\bassess\w*/i
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
 const test = ({ id, text }, fn) => caseTest(id, '', text, fn)
 const name = (id, text) => ({ id, text })
@@ -46,7 +48,7 @@ export function registerPersonaCases() {
     const approval = topic(text, /\bapproval_answer\b/)
     expectWords(approval, PERSONA_FIX.decisions.map((d) => new RegExp('\\b' + d + '\\b', 'i')))
   })
-  test(name('MGR-SET-EP-04 4', 'no permission card, escalation or automatic escalation: the persona names none of escalate, autoEscalatePermissions, ask_user({offer_id}), Allow once or a permission card'), async () => {
+  test(name('MGR-SET-EP-04 4', 'no permission card, escalation or automatic escalation: the persona names none of escalate, autoEscalatePermissions, ask_user({offer_id}) or a permission card ("Allow once" is an option of core\'s approval card since SPEC B4)'), async () => {
     const text = await persona()
     assert.deepEqual(PERSONA_FIX.noDirect.absent.filter((pattern) => pattern.test(text)).map(String), [])
   })
@@ -62,19 +64,26 @@ export function registerPersonaCases() {
     expectWords(text, [new RegExp('\\b' + PERSONA_FIX.askTool + '\\b'), /\bunprefixed\b/i, N.language, N.ownWords, N.reminder, /\bquestion_answer\b/, /\bapproval_answer\b/])
     assert.equal(N.onlyYou.test(text), false, 'P01 allows native ask_user_question alongside cards; the old only-Fishball-asks rule is gone')
   })
-  test(name('MGR-SET-EP-04 11', 'H3: one persona line says, for a high-risk allow, first ask the user with your own ask_user card in their language (an approve: true option), then allow citing userApproval; no escalate anywhere'), async () => {
+  test(name('MGR-SET-EP-04 11', 'H3: the persona says, for an allow assessed high, first ask the user with ask_user\'s approval form (requestRef, reason), then allow citing userApproval; no escalate anywhere'), async () => {
     const text = await persona()
     const H = PERSONA_FIX.highRiskAsk
-    const lines = personaLines(text).filter((line) => H.words.every((word) => word.test(line)))
-    assert.equal(lines.length >= 1, true, 'no single line names all of ' + H.words.map(String).join(', '))
-    assert.ok(lines.some((line) => H.line.test(line)), 'that line does not speak of high risk')
+    // The rule may take more than one line: together, those that name the approval form or its proof say all of it.
+    const lines = personaLines(text).filter((line) => /\brequestRef\b|\buserApproval\b/.test(line)).join('\n')
+    expectWords(lines, H.words)
+    assert.match(text, H.line)
     assert.doesNotMatch(text, /\bescalat\w*/i)
   })
-  test(name('MGR-SET-EP-04 6', 'permission allowance checks the exact request and distinguishes low- and high-risk examples'), async () => {
+  test(name('MGR-SET-EP-04 12', 'SPEC B1/B10: no persona and no ask_user or withdraw description tells a session to write an approval question (approve: true, an approving option, a question\'s request) or to name a risk; main\'s and the Task\'s ask_user name the approval form, the Project\'s says it files none'), async () => {
+    const { QUESTION_CARD } = await import(new URL('asks/constants.js', pathToFileURL(PERSONA_FIX.entry)).href)
+    const texts = { main: await persona(), Task: await taskPersonaText(), Project: await projectPersonaText(), 'main ask_user': QUESTION_CARD.description, 'Task ask_user': QUESTION_CARD.taskDescription, 'Project ask_user': QUESTION_CARD.projectDescription }
+    for (const [where, text] of Object.entries(texts)) assert.deepEqual(PERSONA_FIX.highRiskAsk.old.filter((pattern) => pattern.test(text)).map(String), [], where)
+    for (const where of ['main ask_user', 'Task ask_user']) for (const word of [/\bapproval\b/, /\brequestRef\b/, /\breason\b/]) assert.match(texts[where], word, where)
+    assert.match(texts['Project ask_user'], /\b(?:no|not|never|cannot|only)\b[^.]*\bapprov/i)
+  })
+  test(name('MGR-SET-EP-04 6', 'permission allowance checks the exact request; the risk is the assessment the request comes with, no longer the persona\'s own examples (SPEC A5, B10)'), async () => {
     const text = await persona()
     expectWords(matchingRules(text, /\b(?:allow\w*|approv\w*|grant|authoriz\w*)\b/i), PERSONA_FIX.exactPermission)
-    expectWords(matchingRules(text, /\blow[ -]risk\b/i), PERSONA_FIX.lowRisk)
-    expectWords(matchingRules(text, /\bhigh[ -]risk\b/i), PERSONA_FIX.highRisk)
+    assert.ok(sentencesOf(text).some((s) => ASSESSED.test(s)), 'says the risk is assessed')
   })
   // Re-baselined by NO-DIRECT-TO-USER (the user, 2026-11-30, R6): no toUser and no turn-end hand-off; otherwise
   // Fishball asks the user itself with ask_user, in the user's language and its own words, then answers.
@@ -141,7 +150,7 @@ export function registerPersonaCases() {
     const lines = personaLines(await taskPersonaText())
     const first = lines.filter((l) => l.includes('taskboard_ask_project') && /\bfirst\b/i.test(l))
     assert.ok(first.some((l) => /\brequirement\b/i.test(l) && /\bscope\b/i.test(l) && /\bpriority\b/i.test(l)), 'asks its Project manager first: ' + JSON.stringify(first))
-    assert.ok(lines.some((l) => /\bhigh[ -]risk\b/i.test(l) && l.includes('ask_user') && l.includes('userApproval')), 'ask_user stays the high-risk proof')
+    assert.ok(lines.some((l) => PERSONA_FIX.highRiskAsk.line.test(l) && l.includes('ask_user') && l.includes('userApproval')), 'ask_user stays the high-risk proof')
     assert.ok(lines.some((l) => /\bmanager\b/i.test(l) && /\bnever approves\b/i.test(l) && /\bhigh[ -]risk\b/i.test(l)), 'a manager\'s answer is never that proof')
   })
   test(name('RV-T3-PERSONA-DT-01', 'giving up is the Task\'s last resort: its persona names taskboard_give_up_own, to ask the Project manager with taskboard_ask_project first and to give up only when that cannot solve it; neither manager\'s persona gives its role that tool'), async () => {
@@ -153,23 +162,20 @@ export function registerPersonaCases() {
     for (const text of [await persona(), await projectPersonaText()]) assert.doesNotMatch(text, /\btaskboard_give_up_own\b/)
   })
   // Who approves what (the owner, 2026-12-22): "a simple, not irreversible request can be approved directly as long as it
-  // does not stray from the goal". | request | the Task | : low, reversible, on goal | allows itself; off goal | rejects;
-  // high risk or unsure | the owner's card.
-  const decidesLine = async () => personaLines(await taskPersonaText()).filter((l) => l.includes(W.approvalAnswer) && /\brisk "low" or "high"/.test(l))
-  test(name('PS1W-APR-3-DT-01', 'the Task persona: a low-risk, reversible request serving the goal is allowed directly, needing no card, brief or owner words; one off the goal is rejected; a high-risk one, or one it is unsure about, needs the owner\'s card for that very request'), async () => {
+  // does not stray from the goal". | request | the Task | : assessed low, on goal | allows itself; off goal | rejects; any
+  // other | the owner's card. The kinds of high risk are the connector's assessment (SPEC A5, 2026-12-23), so the persona's
+  // own list and its row went.
+  // SPEC B10 (2026-12-23): the Task names no risk any more; the line is the one that says when it allows directly.
+  const decidesLine = async () => personaLines(await taskPersonaText()).filter((l) => l.includes(W.approvalAnswer) && /\ballow it directly\b/i.test(l))
+  test(name('PS1W-APR-3-DT-01', 'the Task persona: a request assessed low that serves the goal is allowed directly, needing no card, brief or owner words; one off the goal is rejected; any other needs the owner\'s card for that very request; the Task is not told to rate a request itself'), async () => {
     const [line, ...more] = await decidesLine()
     assert.ok(line && more.length === 0, 'one line states how it decides')
     const said = sentencesOf(line)
     const find = (patterns, what) => assert.ok(said.some((s) => patterns.every((p) => p.test(s))), what + ': ' + line)
-    find([/\blow risk\b/i, /\breversible\b/i, /\bgoal\b/i, /\ballow it directly\b/i, /\bno card\b/i], 'allows directly')
+    find([/\bassess\w*/i, /\blow\b/i, /\bgoal\b/i, /\ballow it directly\b/i, /\bno card\b/i], 'allows directly')
     find([/\bneither\b[^.]*\bbrief\b[^.]*\bowner\b[^.]*\bmention/i], 'needs no mention')
     find([/\bstrays? from the goal\b/i, /\breject\b/i], 'rejects off-goal')
-    find([/\bhigh[- ]risk\b/i, /\bunsure\b/i, /\bthat very request\b/i, /\bask_user\b/, /\buserApproval\b/], 'the owner\'s card')
-    find([/\bdanger-full-access\b/, /\balways high\b/i], 'full access is always high')
-  })
-  test(name('PS1W-APR-3-DT-02', 'the Task persona lists the high-risk kinds: irreversible, deleting or overwriting data, credentials, outbound actions, system changes, danger-full-access, and says to treat the unsure as high'), async () => {
-    const line = personaLines(await taskPersonaText()).find((l) => /^- High risk:/.test(l)) ?? ''
-    expectWords(line, [/\birreversible\b/i, /\bdelet/i, /\boverwrit/i, /\bcredentials\b/i, /\boutbound\b/i, /\bsystem\b/i, /\bdanger-full-access\b/, /\bunsure\b/i])
+    expectWords(line, [PERSONA_FIX.highRiskAsk.line, /\bask_user\b/, /\bapproval\b/, /\buserApproval\b/])
   })
   test(name('PS1W-APR-3-EP-01', 'the old rule is gone: no Task persona line allows low risk only when the brief, the owner\'s words or an answered card cover it; main\'s persona still allows only within the user\'s allowance'), async () => {
     assert.deepEqual(sentencesOf(await taskPersonaText()).filter((s) => /\ballow\b/i.test(s) && /\bonly when\b/i.test(s) && /\b(?:brief|owner|card)\b/i.test(s)), [])
@@ -231,14 +237,11 @@ export function registerPersonaCases() {
     assert.equal(/hand work to task sessions/i.test(text), false, 'main persona no longer claims work is handed to task sessions by default')
     assert.equal(/Every task gets its own task session/i.test(text), false, 'main persona no longer promises a task session for every task by default')
   })
-  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches the actual tool surface and Project wake rules: no available taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
+  test(name('CANCEL-PERSONA-MAIN-01', 'main persona matches the actual tool surface and Project wake rules: no taskboard_write_watch_hook, watch arming only through a bound task session, and non-Default manager facts wake the owning Project session, never main'), async () => {
     const text = await persona()
     assert.match(text, /taskSessions/i, 'the taskSessions setting is named')
     assert.equal(/Each task gets its own Fishball task session/i.test(text), false, 'stale per-task-session-by-default claim is gone')
-    for (const line of personaLines(text).filter((l) => l.includes('taskboard_write_watch_hook'))) {
-      assert.match(line, /\b(?:no|not|never|cannot|can.t|without|refus\w*)\b/i, 'main persona may mention taskboard_write_watch_hook only as unavailable: ' + line)
-    }
-    assert.match(text, /no watch-hook tool|no taskboard_write_watch_hook tool|You have no[^\n]*watch[^\n]*tool/i, 'main persona says it has no write-watch-hook tool')
+    assert.doesNotMatch(text, /taskboard_write_watch_hook/, 'the removed tool is not named')
     const watchLine = personaLines(text).find((line) => /arm[^\n]*\bwatch\b|\bwatch\b[^\n]*\barm/i.test(line) && /task session|Session/i.test(line))
     assert.ok(watchLine, 'main persona states who may arm a watch')
     assert.match(watchLine, /bound task session|bound Session/i, 'only a task with a bound task session may arm its watch')

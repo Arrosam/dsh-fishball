@@ -3,8 +3,7 @@
  * 2026-12-09). The v3.2 file is first copied to a byte-checked .bak beside it; it is never deleted or written, so a
  * downgrade reopens the pre-v4 board. A failure leaves the board unavailable and migrates nothing.
  */
-import { copyFile, readFile, stat } from 'node:fs/promises'
-import { constants as fsConstants } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { HOST } from './constants/host.js'
 import { ID, LIMITS, MIGRATION, STORE } from './constants/persistence.js'
@@ -18,6 +17,7 @@ import { awaitsFishball } from './wake.js'
 import { BLOCK, HOOK } from './blocks.js'
 import { rearmed } from './procedures.js'
 import { WATCH_KIND, watchNoticeCurrent } from './watches.js'
+import { copyVerified } from './watch/migration.js'
 const { todo: TODO, watching: WATCHING } = MIGRATION.legacy
 
 /** A v3.2 procedure without todo: every todo step is in_progress (run, note and workers kept). */
@@ -29,8 +29,6 @@ function withoutTodo(procedure, count) {
   return { ...procedure, stages }
 }
 
-/** An arm as v4 keeps it: the same arm, minus an in-flight poll attempt (its check is not resumed). */
-const keptArm = ({ attemptId: _attempt, ...watch }) => watch
 /** A title bounded like any task title (code points), for the split's new watching task. */
 const bounded = (text, max) => [...text].slice(0, max).join('')
 /** The task an armed taskDone watch waits to see done. */
@@ -59,7 +57,7 @@ export function migrateV32(old, at, newId) {
       // No live session and no watch waiting for it to be done: it becomes the watching task, with the same arm (pending watch notices keep their identity).
       report.watching += 1
       // Its procedure, the reaction, is made ready for the next fire as a re-arm makes it.
-      tasks.push({ ...task, kind: TASK_KIND.watching, ...(task.procedure ? { procedure: rearmed(task.procedure) } : {}), ...(watch ? { watch: keptArm(watch) } : {}) })
+      tasks.push({ ...task, kind: TASK_KIND.watching, ...(task.procedure ? { procedure: rearmed(task.procedure) } : {}), ...(watch ? { watch } : {}) })
       lines.push([task.id, WATCHING, TASK_KIND.watching + ' task'])
     } else if (original.status === WATCHING) {
       // A live session or an awaiting taskDone watch: the work stays here, blocked on a new watching task that takes over
@@ -68,7 +66,7 @@ export function migrateV32(old, at, newId) {
       const watcher = {
         id: newId(ID.task), kind: TASK_KIND.watching, project_id: task.project_id,
         title: bounded(MIGRATION.splitTitle + (watch?.title ?? task.title), LIMITS.titleChars.max), note: '', status: STATUS.watching,
-        ...(watch ? { watch: keptArm(watch) } : {}), version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
+        ...(watch ? { watch } : {}), version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
       }
       if (watch) arms.set(watch.id, watcher.id)
       const block = { id: newId(BLOCK.idPrefix), reason: bounded(MIGRATION.splitReason(watch?.title ?? task.title), BLOCK.reasonChars.max), hook: { kind: HOOK.dependency, taskId: watcher.id } }
@@ -113,9 +111,7 @@ export async function migrateBoard(ctx, store, now, newId) {
   }
   const at = now()
   const backup = path.join(root, MIGRATION.backup(STORE.previous, at))
-  // Never over an earlier backup; a copy that does not read back identical stops the migration.
-  await copyFile(source, backup, fsConstants.COPYFILE_EXCL)
-  if (!(await readFile(backup)).equals(bytes)) throw refusal(CODE.unavailable)
+  await copyVerified(source, backup, bytes)
   const old = JSON.parse(bytes.toString())?.global
   if (!isRecord(old) || !Array.isArray(old.tasks)) throw refusal(CODE.unavailable)
   const { doc, report } = migrateV32(old, at, newId)

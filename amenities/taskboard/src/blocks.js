@@ -1,10 +1,10 @@
 /** Authored blocks are additive task data; old waiting/routine blocks have no explicit hook. */
 import { isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
-import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
-import { revisedUnit, unitOf, unitsOf, withActivity, withTask } from './tasks.js'
-import { firedWatch, isScheduledWatch, watchReplied } from './watches.js'
+import { revisedUnit, unitOf, unitsOf, withTask } from './tasks.js'
+import { SCRIPT_WATCH } from './constants/script-watch.js'
+import { firedWatch, isScheduledWatch, retiredWatch, watchReplied } from './watches.js'
 
 export const HOOK = Object.freeze({ time: 'time', dependency: 'dependency', feedback: 'userFeedback' })
 /**
@@ -144,6 +144,7 @@ export function normalizeBlock(doc, task, input, at, newId, field = 'block', fee
     const dependency = tasks.get(hook.taskId)
     // Already met: a done task, or a watching task whose watch fired and was not re-armed.
     if (!dependency || dependencyMet(dependency)) invalid(field + '.hook.taskId')
+    if (retiredWatch(dependency)) throw refusal(CODE.scriptWatchRetired, field + '.hook.taskId', undefined, { hint: SCRIPT_WATCH.hint })
     // `task` is the blocked unit's task: a step waiting on its own task, or on a task that waits on it, never ends.
     const seen = new Set()
     for (const stack = [dependency]; stack.length > 0;) {

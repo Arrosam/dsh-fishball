@@ -21,7 +21,8 @@ const SET = RELAYED.setting
 const H2_TEXT = 'H2 (2026-11-30): a call with incomplete arguments is rejected before any offer (auto-reject-incomplete-arguments-cases.mjs)'
 /** The descriptor's required keys and its optional ones (K1 shapes.js `descriptor`), for a permission request. */
 // NO-DIRECT-TO-USER part 2 (2026-11-30): no autoEscalatePermissions.
-const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'at', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'sandboxMode', 'title', 'toolName']
+// Approval cards (SPEC A1): every permission descriptor carries the connector's `assessment`.
+const DESCRIPTOR_KEYS = ['approvalId', 'arguments', 'argumentsStatus', 'assessment', 'at', 'callId', 'choices', 'kind', 'offerId', 'prompt', 'quotes', 'reason', 'sandboxMode', 'title', 'toolName']
 
 /** A refused answer: the code, still listed, the call still waiting (no outcome). */
 async function assertRefusedAnswer(w, p, r, a, code) {

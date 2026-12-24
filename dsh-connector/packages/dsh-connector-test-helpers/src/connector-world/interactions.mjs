@@ -121,8 +121,18 @@ export async function turn(w, sid, steps, text = tok('turn')) {
   await w.call('driveStart', { sessionId: sid, text, script: [...steps, [{ text: 'done' }]] })
   assert.ok(await w.call('idle', { sessionId: sid }), 'the turn did not end')
 }
-/** The arguments a fixture tool's call carries for `text` (terminal_send reads `text`, the shells `command`). */
-export const argsFor = (tool, text) => (RELAYED.prefixTools[tool] ? { [RELAYED.prefixTools[tool]]: text } : { text })
+/**
+ * The arguments a fixture tool's call carries for `text` (terminal_send reads `text`, the shells `command`, read
+ * `file_path`). DSH's one-shot bash always carries a `description`; only its persistent shell, whose state nobody
+ * knows, does not (approval cards, SPEC A3).
+ */
+export const argsFor = (tool, text) => {
+  if (tool === IX.fixture.readTool) return { file_path: text }
+  if (RELAYED.prefixTools[tool] === undefined) return { text }
+  return { ...(tool === IX.fixture.shell ? { description: IX.fixture.shellDescription } : {}), [RELAYED.prefixTools[tool]]: text }
+}
+/** A read-only shell command that names `label` uniquely: assessed low, so a grant may cover it (SPEC A3, A9). */
+export const lowCommand = (label) => 'echo ' + tok(label)
 /** One model step calling `tool` with `args` under call id `id`. */
 export const step = (tool, args, id) => [{ tool, args, id }]
 
@@ -259,9 +269,17 @@ export const batchOf = (result) => jsonOf(result)?.answers
 
 const S = SURFACE.settings
 export const settingsValue = async (w) => (await w.settings())?.value ?? {}
+/** The limits each test already restores: node runs `after` hooks oldest first, so a second hook would put back a changed value. */
+const restored = new WeakMap()
+/** Sets a live limit for the test; at its end the value from before the test's first change comes back. */
 export async function setLimit(t, w, field, value) {
-  const was = (await settingsValue(w))[field]
-  t.after(() => w.call('settingsUpdate', { patch: { [field]: was } }))
+  const fields = restored.get(t) ?? new Set()
+  restored.set(t, fields)
+  if (!fields.has(field)) {
+    const was = (await settingsValue(w))[field]
+    fields.add(field)
+    t.after(() => w.call('settingsUpdate', { patch: { [field]: was } }))
+  }
   const r = await w.call('settingsUpdate', { patch: { [field]: value } })
   assert.equal(r.ok, true, `${field} = ${value}: ${JSON.stringify(r)}`)
 }

@@ -113,10 +113,6 @@ test('CANCEL-OFF-PROMPTS setting-off main guide, Project guide and own-Project t
   assert.doesNotMatch(addDesc, /Every task gets its own task session briefed/i, 'Project add description promises no automatic task session')
   const appendDesc = String(project.tools.get(T.append)?.description ?? '')
   assert.match(appendDesc, /one started later is briefed from the card/i, 'Project append description says what a later task session gets')
-  const watchDesc = String(project.tools.get(T.writeWatchHook)?.description ?? '')
-  assert.match(watchDesc, /project-not-allowed|not available|does not write watch hooks/i, 'Project write-watch-hook entry is refusal-only copy')
-  assert.match(watchDesc, /already has a bound task session|already bound/i, 'Project watch copy states the already-bound task-session exception')
-  assert.match(watchDesc, /taskboard_watch_own|arms its own watch/i, 'Project watch copy names the bound task Session arming its own watch')
 })
 
 test('CANCEL-OPTIN old split behavior returns on taskSessions true: add reserves/ensures, journals the handoff, binds the card and answers ok with taskSessionId; prompts describe task sessions', async (t) => {

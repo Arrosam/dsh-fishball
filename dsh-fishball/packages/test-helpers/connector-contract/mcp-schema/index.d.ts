@@ -843,6 +843,15 @@ export declare const APPROVAL_DECISION: { readonly allow: "allow"; readonly gran
 export declare const APPROVAL_KIND: { readonly approval: "approval"; readonly question: "question" }
 export declare const APPROVAL_LISTENER: { readonly defaultPort: number; readonly retryMs: number; readonly decisionBodyBytes: number; readonly pendingRequestsMax: number; readonly headers: { readonly "cache-control": "no-store"; readonly "referrer-policy": "same-origin"; readonly "content-security-policy": "default-src 'none'; style-src 'sha256-wkX+PGd3j5mohFYHazp5lMQO5mPsM8loy17wNal+3SA='; frame-ancestors 'none'" }; readonly redirectStatus: 303 }
 export declare const ARGUMENTS_STATUS: { readonly complete: "complete"; readonly truncated: "truncated"; readonly unavailable: "unavailable" }
+export declare const ASSESSMENT: {
+  readonly risk: { readonly low: "low"; readonly high: "high"; readonly unknown: "unknown" }
+  readonly label: {
+    readonly fullAccess: "full-access"; readonly recursiveDelete: "recursive-delete"; readonly delete: "delete"; readonly overwrite: "overwrite"
+    readonly publish: "publish"; readonly upload: "upload"; readonly system: "system"; readonly credential: "credential"; readonly unknown: "unknown"
+  }
+  readonly mark: { readonly danger: "danger"; readonly masked: "masked" }
+  readonly blocked: { readonly incomplete: "incomplete"; readonly hidden: "hidden" }
+}
 export declare const AUTHORIZE_EXTENSION: { readonly agentIdParam: "agent_id" }
 export declare const BEARER_CHALLENGE: { readonly scheme: "Bearer"; readonly basicScheme: "Basic"; readonly params: readonly ["error", "error_description", "scope", "resource_metadata"]; readonly queryParameter: "access_token"; readonly queryClientSecret: "client_secret" }
 export declare const CIMD_LIMITS: { readonly maxBytes: 5120; readonly timeoutMs: number; readonly maxCacheMs: number; readonly cacheEntriesMax: number; readonly scheme: "https:"; readonly forbiddenAuthFields: readonly ["client_secret", "client_secret_expires_at"] }

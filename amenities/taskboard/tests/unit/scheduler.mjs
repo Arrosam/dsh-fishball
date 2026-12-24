@@ -1,6 +1,6 @@
 /**
  * The scheduler seam (src/scheduler.js createScheduler) over an in-memory store with an injected clock; evaluate(stopKey?)
- * names one settled Fishball turn end (no key re-evaluates against the last one). Shared by poll-watch and wake-persist.
+ * names one settled Fishball turn end (no key re-evaluates against the last one).
  */
 import { setImmediate } from 'node:timers/promises'
 import { WORK_BRIEF } from '../work-brief.mjs'
@@ -14,12 +14,11 @@ import { saveWatch } from '../../src/watches.js'
 import { seedArm, seedLegacyWatching } from '../watch-seed.mjs'
 import { SESSION_STATE } from './constants.mjs'
 
-/** Test data: one saved poll watch and the clock's start. */
+/** Test data: one saved timer watch and the clock's start. */
 export const WATCH = Object.freeze({
   title: 'Ready signal',
-  kind: 'poll',
-  intervalMs: 60_000,
-  script: 'printf \'%s\\n\' \'{"matched":true}\' # private-script-marker',
+  kind: 'timer',
+  delayMs: 60_000,
 })
 export const START = Date.parse('2026-12-24T00:00:00Z')
 /** Test data: a transient rejection by core's notify. */
@@ -32,7 +31,7 @@ const FAILURE = Object.freeze({ message: 'fbtest notify unavailable', code: 'fbt
  * Wake-unified (2026-12-09, review dd5a24e8): `settled()` stands for the shared idle wake's quiet() (Fishball idle a
  * whole gap since its latest turn end); a stop is evaluated only once the idle wake fires, so here it reads true.
  */
-export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () => false, settled = () => true } = {}) {
+export function boardScheduler(t, doc, { newId, states = {}, settled = () => true } = {}) {
   const store = memoryStore(doc)
   const notices = []
   let at = START
@@ -41,7 +40,7 @@ export function boardScheduler(t, doc, { newId, states = {}, runPoll = async () 
   const make = () => {
     scheduler = createScheduler({
       store, now: () => at, newId, stateOf: (binding) => states[binding.sessionId] ?? SESSION_STATE.idle,
-      ...host, logger: { warn: () => {} }, runPoll,
+      ...host, logger: { warn: () => {} },
     })
   }
   make()
@@ -223,20 +222,19 @@ function seedTasks(doc, titles, kind, hook, at, newId) {
   return { doc, ids }
 }
 /**
- * A board of `titles` and one saved poll watch. Updated, Task Board v4: each title is a watching task armed with that
- * watch at START (`kind` 'work': an in_progress work task instead); `run(attempt)` answers each poll; `deliverable()` stands for
+ * A board of `titles` and one saved timer watch. Updated, Task Board v4: each title is a watching task armed with that
+ * watch at START (`kind` 'work': an in_progress work task instead); `deliverable()` stands for
  * "Fishball reads idle and is not paused"; `refuse(attempt)` (1-based over every notify call) makes core reject that
  * call (a transient failure; default none); `onCommit(doc)` sees each committed board. `notices` are the calls core
  * accepted, `attempts` every call. `settled()` (wake-unified): the shared idle wake's quiet(), default true (see
  * boardScheduler). Answers the fixture's handles.
  */
-export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTURE_KIND.watching, run, deliverable = () => true, settled = () => true, refuse = () => false, onCommit } = {}) {
+export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTURE_KIND.watching, deliverable = () => true, settled = () => true, refuse = () => false, onCommit } = {}) {
   const newId = ids()
   const saved = saveWatch(emptyDoc(), WATCH, { at: START, newId })
   const seeded = seedTasks(saved.doc, titles, kind, saved.hook, START, newId)
   const store = memoryStore(seeded.doc, onCommit)
   const taskIds = seeded.ids
-  const calls = []
   const notices = []
   const attempts = []
   let at = START
@@ -249,10 +247,6 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
       stateOf: () => 'idle',
       ...host,
       logger: { warn: () => {} },
-      runPoll: ({ armId, script, signal }) => {
-        calls.push({ armId, script, signal })
-        return run(calls.length)
-      },
     })
     t.after(() => made.dispose())
     return made
@@ -272,13 +266,12 @@ export function schedulerFixture(t, { titles = ['Watchable task'], kind = FIXTUR
   }
   async function evaluate(stop) {
     await scheduler.evaluate(host.end(stop))
-    // The public evaluate call does not await shell work. Yield once to let already settled fakes
-    // reach their continuation, then drain the board's serialized maintenance and notification queue.
+    // Drain the board's serialized maintenance and notification queue.
     await setImmediate()
     await scheduler.evaluate()
   }
   return {
-    taskIds, calls, notices, attempts, read, update, evaluate,
+    taskIds, notices, attempts, read, update, evaluate,
     /** A04: bind taskId to its own task Session in the stored board (a precondition). */
     async bind(taskId, sessionId) {
       await store.change((doc) => ({ doc: { ...doc, tasks: doc.tasks.map((task) => (task.id === taskId ? { ...task, taskSessionId: sessionId } : task)) } }))

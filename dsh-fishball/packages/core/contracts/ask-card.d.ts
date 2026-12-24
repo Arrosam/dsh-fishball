@@ -14,7 +14,7 @@ export interface FishballQuestion {
   readonly question: string
   readonly header?: string
   /**
-   * `approve: true` marks the one option that approves a high-risk permission request (src/asks/high-risk.js);
+   * `approve: true` marks an approval card's "Allow once" (`FishballQuestionCard.approval`), on no other card;
    * `needsNote: true` an option that is answered only with the user's text (`custom`) beside it, on an approval
    * question (core marks its rejecting options so) or a provider's review card (its Send back) only; a plain question
    * card takes such an option alone.
@@ -26,10 +26,57 @@ export interface FishballQuestion {
    * a provider's review card only: a plain question card takes text alone. Required on a question with an `approve` option.
    */
   readonly choiceRequired?: true
-  /** Required with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
+  /** Only with an `approve` option: the one request it approves (approvalId, or a prompt's promptId). */
   readonly request?: { readonly sessionId: string; readonly requestId: string }
   /** Optional: the managed-session request this question asks the user about (its approvalId); not reminded while pending. */
   readonly about?: { readonly sessionId: string; readonly requestId: string }
+}
+
+/** One argument of a request's call: joined, the parts' text is the argument; a `masked` part is a credential and has no text. */
+export interface ApprovalCallField {
+  readonly name: string
+  readonly parts: readonly { readonly text?: string; readonly mark?: 'danger' | 'masked' }[]
+  /** The tool is not known to declare this argument: its name is the session's own word, shown as such. */
+  readonly extra?: true
+}
+
+/** Why an approval card can no longer allow its request; also the `reason` of a send refused for it. */
+export type ApprovalUnavailable = 'request-ended' | 'request-changed' | 'request-moved' | 'request-unreadable'
+  /** A card of its own, read-only: the owner's rejection did not reach the request's DSH, which may still be waiting. It shows the rejected call. */
+  | 'rejection-undelivered'
+
+/**
+ * The permission request an approval card is about (src/asks/approval-requests.js), all of it read from the connector that
+ * holds the call but `reason`, the session's own unverified words (one plain line, at most 160 code points). Every text is
+ * data to show as text, never markup. The card has one question, id `approval`, with "Allow once" above "Reject".
+ */
+export interface ApprovalCardRequest {
+  readonly targetId: string
+  readonly endpointEpoch: string
+  /** The DSH's name, or null while it has none. */
+  readonly target: string | null
+  readonly sessionId: string
+  readonly title: string
+  /** The approvalId; for a prompt DSH is already showing, its promptId, and then there is no `offerId`. */
+  readonly requestId: string
+  readonly offerId?: string
+  readonly toolName: string
+  readonly at: number
+  readonly reason: string
+  readonly assessment: {
+    /** `unknown` is shown as unknown risk and treated as high. */
+    readonly risk: 'low' | 'high' | 'unknown'
+    readonly labels: readonly ('full-access' | 'recursive-delete' | 'delete' | 'overwrite' | 'publish' | 'upload' | 'system' | 'credential' | 'unknown')[]
+    /** The session's sandbox mode, and the one this call asks for, when DSH would act on it (never a narrower one). */
+    readonly mode?: string
+    readonly requestedMode?: string
+    readonly workdir?: string
+    readonly fields: readonly ApprovalCallField[]
+    /** Set: the card cannot allow the request, only reject it. */
+    readonly blocked?: 'incomplete' | 'hidden'
+  }
+  /** Set: the card is read-only. */
+  readonly unavailable?: ApprovalUnavailable
 }
 
 /** Pending questions from one manager-local batch; keeps the original card ID and common handle. */
@@ -48,6 +95,8 @@ export interface FishballQuestionCard {
    */
   readonly taskId?: string
   readonly questions: readonly FishballQuestion[]
+  /** Only on an approval card. */
+  readonly approval?: ApprovalCardRequest
   readonly askedAt: number
   readonly state: 'open'
   /**
@@ -105,8 +154,8 @@ export interface FishballQuestionSend extends FishballDeckClose {
 type DeckRefusal = {
   readonly ok: false
   readonly code: string
-  /** Set with `invalid-arguments` where the user can act on it. */
-  readonly reason?: 'approve-not-clicked' | 'file-unavailable'
+  /** Set with `invalid-arguments` where the user can act on it, and with `expired` for an approval card whose request cannot be answered so. */
+  readonly reason?: 'approve-not-clicked' | 'file-unavailable' | ApprovalUnavailable | 'request-incomplete' | 'request-hidden' | 'request-unsupported'
 }
 type DeckAccepted = { readonly ok: true; readonly closed: boolean }
 export type FishballDeckResult = DeckAccepted | DeckRefusal

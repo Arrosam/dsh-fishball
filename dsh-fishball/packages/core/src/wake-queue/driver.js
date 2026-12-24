@@ -141,16 +141,19 @@ const sameDelivery = (a, b) => isDeepStrictEqual(a ?? null, b ?? null)
 /**
  * One record's verdict under its lane standing: `true` deliver, `false` withdraw as stale, `undefined`
  * hold (a Project-lane task stamp whose board read is transiently unavailable). A standing without an
- * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity).
+ * `accepts` predicate keeps the Q04 identity comparison (main: no delivery; task: exact identity). `vet`, when given, is
+ * the record's own rule (task-wakes.js) and comes first: it may keep a record waiting that the lane alone would withdraw.
  */
 function recordVerdict(standing, record) {
-  if (typeof standing.accepts === 'function') {
-    try {
-      const verdict = standing.accepts(record)
-      return verdict === true ? true : verdict === false ? false : undefined
-    } catch { return undefined }
-  }
-  return sameDelivery(record.delivery, standing.identity)
+  const own = typeof standing.vet === 'function' ? answerOf((entry) => standing.vet(entry, standing.opened), record) : true
+  if (own !== true) return own
+  return typeof standing.accepts === 'function' ? answerOf(standing.accepts, record) : sameDelivery(record.delivery, standing.identity)
+}
+function answerOf(judge, record) {
+  try {
+    const verdict = judge(record)
+    return typeof verdict === 'boolean' ? verdict : undefined
+  } catch { return undefined }
 }
 const deliverable = (standing) => (record) => recordVerdict(standing, record) === true
 /** A continuation credential still names the lane's current identity (Q04). */
@@ -283,8 +286,6 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   const agentTargets = new WeakMap()
   /** member seq → the REASON its claim ended with, read by its source view's settle. */
   const reasons = new Map()
-  /** The members among them whose turn ended in an error: their source must not send them again. */
-  const failed = new Set()
   /** origin → registered view (`present`, `restored`). */
   const views = new Map()
   const followed = new WeakSet()
@@ -406,14 +407,15 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
   function standingOf(lane) {
     let value
     try { value = readStanding(lane.target) } catch { return HELD }
-    return STANDINGS.has(value?.state) ? value : HELD
+    // `opened`: whether what this lane's Session already took in was compared with the queue; undefined while it has no live Session.
+    return STANDINGS.has(value?.state) ? { ...value, opened: lane.bound && lane.reconciledFor === lane.bound.agent } : HELD
   }
 
   /** Settles members of `messageId` unadmitted (`outcome`, default dismissed), each source view told `reason`. */
   function dismiss(lane, messageId, seqs, reason, outcome = OUTCOME.dismissed, ordinary = [], turnFailed = false) {
-    for (const seq of seqs) { reasons.set(seq, reason); if (turnFailed) failed.add(seq) }
-    const forget = () => { for (const seq of seqs) { reasons.delete(seq); failed.delete(seq) } }
-    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary)).then(forget, forget)
+    for (const seq of seqs) reasons.set(seq, reason)
+    const forget = () => { for (const seq of seqs) reasons.delete(seq) }
+    track(lane, lane.queue.settle(messageId, outcome, seqs, ordinary, undefined, turnFailed)).then(forget, forget)
     postLane(lane)
   }
 
@@ -547,7 +549,8 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       await track(lane, lane.queue.finishRequest(request.messageId))
       if (!stillCurrent(lane, standing, agent)) return
     }
-    const pending = lane.queue.pending().filter(deliverable(standing))
+    // By the lane alone: a record's own rule (`vet`) may say wait or no by now, but what was admitted stays admitted.
+    const pending = lane.queue.pending().filter(deliverable({ ...standing, vet: undefined }))
     if (pending.length > 0) {
       const bySeq = new Map(pending.map((record) => [record.seq, record]))
       for (const event of events) {
@@ -1284,7 +1287,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       const unregister = queue.registerSource({
         origin: view.origin,
         isCurrent: view.isCurrent,
-        settle: (record, outcome) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq), failed.has(record.seq))),
+        settle: (record, outcome, failed) => track(closed ? undefined : laneFor(record.target), view.settle(record, outcome, reasons.get(record.seq) ?? (failed ? REASON.claimTurnEnded : undefined), failed)),
       })
       views.set(view.origin, view)
       return () => { unregister(); if (views.get(view.origin) === view) views.delete(view.origin) }

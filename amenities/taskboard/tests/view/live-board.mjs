@@ -55,6 +55,14 @@ async function bootBoard({ sessionId, frame }, board) {
   const React = hostRequire('react')
   const { createRoot } = hostRequire('react-dom/client')
   for (const entry of hostModules.values()) for (const sheet of Object.values(entry.meta?.().stylesheets ?? {})) document.head.append(Object.assign(document.createElement('style'), { textContent: typeof sheet.text === 'function' ? sheet.text({ asset: (x) => x }) : sheet.text }))
+  const nameOf = (at) => at.getAttribute('data-fishball-action') ?? (at.matches('h1,h2,h3,button') ? at.localName + ' "' + at.textContent.trim() + '"' : at.localName)
+  // Every focus() that took effect while the page had no focus of its own, and what an Escape was heard as.
+  const takenAway = []
+  const heard = []
+  const nativeFocus = HTMLElement.prototype.focus
+  HTMLElement.prototype.focus = function focus(...args) { const away = !document.hasFocus(); nativeFocus.apply(this, args); if (away && document.activeElement === this) takenAway.push(nameOf(this)) }
+  addEventListener('keydown', (event) => { if (event.key === 'Escape') heard.push(event.target.closest('dialog') ? 'keydown in the dialog' : 'keydown outside it') }, true)
+  addEventListener('cancel', () => heard.push('cancel'), true)
   const calls = []
   window.fetch = (input) => {
     const path = new URL(String(input), document.baseURI).pathname
@@ -79,7 +87,9 @@ async function bootBoard({ sessionId, frame }, board) {
   hostRequire(board.module).apply(ctx)
   while (!slots.has(board.slot)) await new Promise((resolve) => setTimeout(resolve, 5))
   const Body = slots.get(board.slot)
-  createRoot(document.getElementById('board')).render(React.createElement(Body, { sessionId, inputActions: { insertQuote: () => true }, useTabInfo: () => ({ tab: { visible: true } }) }))
+  const displayed = hostStore(true)
+  const useTabInfo = () => ({ tab: { visible: React.useSyncExternalStore(displayed.subscribe, displayed.getSnapshot) } })
+  createRoot(document.getElementById('board')).render(React.createElement(Body, { sessionId, inputActions: { insertQuote: () => true }, useTabInfo }))
   await new Promise((resolve) => setTimeout(resolve, 50))
   for (const sink of sinks) sink.frame({ managerSessionId: frame.managerSessionId, board: frame })
   const waiting = (path) => calls.filter((call) => call.path === path && !call.done)
@@ -87,11 +97,30 @@ async function bootBoard({ sessionId, frame }, board) {
     ready: () => Boolean(document.querySelector('#board h2')),
     answer(path, value) { const [call] = waiting(path); if (!call) throw new Error('nothing waits at ' + path); call.done = true; call.answer(value); return true },
     deliver(next) { frame = next; for (const sink of sinks) sink.frame({ managerSessionId: next.managerSessionId, board: next }); return true },
-    waiting: (path) => waiting(path).length, count: (path) => calls.filter((call) => call.path === path).length,
+    /** The owner shows another tab of the column, or this one again: DSH keeps the body mounted, undrawn. */
+    display(on) { document.getElementById('board').style.display = on ? 'flex' : 'none'; displayed.set(on); return true },
+    waiting: (path) => waiting(path).length, sent: () => calls.length, count: (path) => calls.filter((call) => call.path === path).length,
     /** A text box's text and whether it has the focus. */
     textOf: (selector) => { const el = document.querySelector(selector); return { text: el.textContent.replaceAll('\u00a0', ' '), focused: document.activeElement === el } },
     /** The focused control's action name, else its tag. */
     focused: () => { const at = document.activeElement; return at.getAttribute('data-fishball-action') ?? at.localName },
+    /** The focused control's action name, else its tag, a heading's or a button's with its text. */
+    focusName: () => nameOf(document.activeElement),
+    takenAway: () => takenAway, heard: () => heard, blur: () => document.activeElement.blur(),
+    /**
+     * A browser that follows the HTML standard: a frame's document keeps its own activeElement while the outer page has the focus, until
+     * that element goes. Chromium forgets it (body) as soon as the focus leaves the frame. Everything else stays the browser's.
+     */
+    keepActive() {
+      const kept = document.activeElement
+      const native = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement').get
+      Object.defineProperty(document, 'activeElement', { configurable: true, get() { const at = native.call(document); return at === document.body && kept.isConnected && !document.hasFocus() ? kept : at } })
+      return true
+    },
+    /** The place on screen, as its section is named, and whether a dialog is open there. */
+    place: () => document.querySelector('#board section[aria-label]')?.getAttribute('aria-label') ?? null,
+    dialogOpen: () => document.querySelector('dialog')?.matches(':modal') === true,
+    dialogTitles: () => [...document.querySelectorAll('dialog[open] h3')].map((node) => node.textContent),
     /** The centre of the first drawn `selector`, scrolled into view. */
     centre(selector) { const el = [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] },
   }
@@ -134,11 +163,20 @@ export async function hostedBoard(c, { sessionId, frame }) {
       await tab.click(at[0], at[1] + SIZE.inputHeight)
       await settle()
     },
+    /** The owner goes to another window and comes back: minimised, headless Chromium answers document.hasFocus() false in every page. */
+    async away(gone) {
+      const { windowId } = await env.devtools.send('Browser.getWindowForTarget', { targetId: tab.targetId })
+      await env.devtools.send('Browser.setWindowBounds', { windowId, bounds: { windowState: gone ? 'minimized' : 'normal' } })
+      await settle()
+      await settle()
+    },
     /** The owner clicks into the outer page's input. */
     async goOut() { await tab.click(SIZE.inputHeight, SIZE.inputHeight / 2); await settle() },
     async type(text) { await tab.type(text); await settle() },
     async space() { await tab.press({ key: ' ', code: 'Space', keyCode: 32, text: ' ' }); await settle() },
     async enter() { await tab.press({ key: 'Enter', code: 'Enter', keyCode: 13, text: String.fromCharCode(13) }); await settle() },
+    async tab() { await tab.press({ key: 'Tab', code: 'Tab', keyCode: 9 }); await settle() },
+    async escape() { await tab.press({ key: 'Escape', code: 'Escape', keyCode: 27 }); await settle() },
     /** The owner clicks into the hosted page's composer. */
     async goCompose() { await this.click('#' + COMPOSER) },
     composer: () => ask('textOf', '#' + COMPOSER),

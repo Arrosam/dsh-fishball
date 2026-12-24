@@ -71,9 +71,33 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
 
 ## A release
 
-1. Set the release version in every package (all 11 manifests, their exact
-   cross-pins, and `VERSION` in `dsh-fishball/scripts/release/constants.mjs` and
-   `dsh-fishball-instance/scripts/release/constants.mjs`), commit, and get it onto the commit you release.
+1. **Raise the version before every release.** The owner decides the number and the date. A version that is already out must
+   not be used again: `dsh-instance` updates the Fishball in its child DSH only when the `fishball-core` there has
+   another version than its own (`src/native-runtime/placement.js`, `installPackedSet`). With an unchanged version, users
+   who have 1.3.1 keep the old Fishball after upgrading, and nothing tells them. A new child would get the published
+   package of that number from npm, not the new build. (npm also refuses new content under a published version.)
+
+   Raise all of these together, to the same version, and commit them onto the commit you release:
+   - `version` in the 9 published manifests: `package.json` (`dsh-fishball-bundle`),
+     `dsh-fishball-instance/packages/dsh-instance`, `dsh-fishball/packages/core`, `dsh-fishball/packages/shared`,
+     `amenities/heartbeat`, `amenities/taskboard`, and `dsh-connector`, `dsh-connector-adapter` and
+     `dsh-connector-shared` in `dsh-connector/packages/`;
+   - `version` in the private manifests that carry the release version: `test-support`,
+     `dsh-connector/integration/package-icons`, `dsh-connector/packages/dsh-connector-test-helpers`,
+     `dsh-connector/packages/dsh-connector/ui`, `dsh-fishball/packages/core/ui` and its `fishball-page`,
+     `fishball-child-plugins` and `fishball-recommend-plugins`, and `integration-core-ui`, `integration-page-stream`,
+     `integration-page-ui`, `integration-release` and `test-helpers` in `dsh-fishball/packages/`;
+   - every exact pin of one of these packages in any manifest's dependency fields, also in
+     `dsh-fishball-instance/integration/release` and `dsh-fishball-instance/packages/test-helpers`, which have no such version
+     themselves;
+   - `VERSION` in `dsh-fishball/scripts/release/constants.mjs` and `dsh-fishball-instance/scripts/release/constants.mjs`,
+     and in the tests' `dsh-fishball/packages/core/tests/support/members.mjs` and
+     `dsh-fishball/packages/integration-release/tests/constants.mjs`;
+   - `package-lock.json`, written again by npm;
+   - the install commands and version notes in the READMEs, and `docs/releases/unreleased.md` moved to `<version>.md`.
+
+   Then search for the old version: only history, release notes and tests about upgrading from it may still name it
+   (`git grep -nF "<old version>" -- ':!docs/releases' ':!*/docs/history/*'`).
 2. Tag that commit `v<version>` and push the tag:
 
    ```bash

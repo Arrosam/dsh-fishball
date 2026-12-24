@@ -37,6 +37,8 @@ node dsh-fishball/scripts/test.mjs fishball-taskboard --file=projects
   the hooks in `view/constants.mjs` `V3`. Rendered rows skip without Chromium. Where the board's tab stands in the right
   column matters (`taskboard-entry-sidebar`), the page gets DSH's own served sidebar client instead of the double
   ([view/dsh-sidebar.mjs](<view/dsh-sidebar.mjs>), which also says what it does not prove).
+- **Stored boards**: [script-watch/world.mjs](<script-watch/world.mjs>) starts the row of `ps1-worker/world.mjs` on a board
+  file in a profile home of its own, to restart on it, make it unwritable or fail its write.
 
 Waits are harness timing only (`WAIT`); no oracle depends on them. There is no wait derived from an oracle any more:
 the wake idle trigger (the owner, 2026-12-10) evaluates a stop as soon as Fishball is idle after its latest turn, so

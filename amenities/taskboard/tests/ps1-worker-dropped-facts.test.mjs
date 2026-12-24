@@ -67,6 +67,21 @@ for (const [label, boot, make, find, stirs, reads] of CASES) {
     for (let i = 0; i < 3; i += 1) assert.deepEqual(withWords((await reads(later)).filter((r) => r.wake), words), [], 'after a restart')
   })
 
+  test('DROP-6 ' + label + ' was part of a failed turn, but the board could not write when core said so: after the restart core says it again, and it is never sent again', async (t) => {
+    const w = await boot(t)
+    const words = await make(w)
+    const [record] = waiting(find(w, words))
+    assert.ok(record, 'precondition: it waits')
+    w.domain.global.set = async () => { throw new Error('fbtest disk full') }
+    await assert.rejects(w.drop([record], { failed: true }), 'the board says that it could not take it')
+    const later = await world(t, { doc: clone(w.doc()) })
+    // Core still knows this key as settled: what the board publishes of it again at its start is delivered to nobody.
+    const same = find(later, words).filter((r) => r.key === record.key)
+    await later.drop(same.length > 0 ? same : [clone(record)], { failed: true })
+    await stirs(later)
+    for (let i = 0; i < 3; i += 1) assert.deepEqual(withWords((await reads(later)).filter((r) => r.wake), words), [])
+  })
+
   test('DROP-2 ' + label + ' was taken by a turn that was stopped before it was read, not failed: sent again, ' + REDELIVERIES + ' times at most', async (t) => {
     const w = await boot(t)
     const words = await make(w)

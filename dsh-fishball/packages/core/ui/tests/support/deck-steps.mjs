@@ -49,8 +49,15 @@ export const frontKey = async (d) => (await d.state()).deck?.front?.key ?? null
 export const order = (s) => [s.deck.front.key, ...s.deck.backs.map((b) => b.key)]
 /** The front's options whose aria-checked is "true", in option order. */
 export const pickedLabels = (s) => s.deck.front.options.filter((o) => o.checked === 'true').map((o) => o.label)
+/** Allow once takes no press for this long after its card came to the front (ms); a step waits a little longer. */
+export const ALLOW_GUARD_MS = 500
+const GUARD_MARGIN_MS = 100
+/** On an approval card: wait until Allow once takes a press. Any other card answers at once. */
+export async function allowReady(d) {
+  if (await d.run('document.querySelector(' + show(HOOK.front + ' [data-fishball-deck-approval]') + ') !== null')) await d.frontAged(ALLOW_GUARD_MS + GUARD_MARGIN_MS)
+}
 /** Click each option label in turn on the front card. */
-export async function pick(d, clicks) { for (const label of clicks) await d.clickOn(HOOK.option(label)) }
+export async function pick(d, clicks) { for (const label of clicks) { await allowReady(d); await d.clickOn(HOOK.option(label)) } }
 /**
  * Skip over typed text (the owner's confirmed decision, 2026-12-13): the first click only asks. Asserted before the
  * second click: exactly the Skip confirmation tooltip shows, the same card is still in front and nothing more was posted
@@ -233,6 +240,18 @@ export const GESTURE = String(function gesture(seat, selector, type, init) {
   editor.removeEventListener(type, seen)
   return { prevented: event.defaultPrevented, reached }
 })
+/** Page-side: a paste or a drop carrying `flavours` ({type: data}) and maybe a file, on DSH's editor; answers whether it was default-prevented. */
+const TRANSFER = String(function transfer(selector, type, flavours, withFile) {
+  const data = new DataTransfer()
+  for (const [flavour, value] of Object.entries(flavours)) data.setData(flavour, value)
+  if (withFile) data.items.add(new File(['fbtest'], 'fbtest.txt', { type: 'text/plain' }))
+  const init = { bubbles: true, cancelable: true }
+  const event = type === 'paste' ? new ClipboardEvent(type, { ...init, clipboardData: data }) : new DragEvent(type, { ...init, dataTransfer: data })
+  document.querySelector(selector).dispatchEvent(event)
+  return event.defaultPrevented
+})
+/** `type`: 'paste' or 'drop'. The stand-in editor inserts nothing itself: false means DSH's own editor would take it. */
+export const transferTo = (d, type, flavours, withFile = false) => d.run('(' + TRANSFER + ')(' + [HOOK.dshInput, type, flavours, withFile].map(show).join(', ') + ')')
 /** The undo and redo gestures [name, type, init], and a plain key that is neither. */
 export const UNDO = Object.freeze([
   ['Mod+Z', 'keydown', { key: 'z', code: 'KeyZ', mod: true }],

@@ -80,19 +80,10 @@ export function prepare() { if (process.env[CALL_ORIGIN.env]) tracePoll() }
 
 export const ops = ({ ctx, model, world }) => {
   model.judge ??= { answers: [], calls: [], releases: [] }
-  let watchOutput
-  const watchCalls = []
   if (!model.judgeWrapped) {
     model.judgeWrapped = true
     const stream = FakeAdapter.prototype.stream
     FakeAdapter.prototype.stream = async function* (options) {
-      const outputTool = (options.tools ?? []).find(({ name }) => name === 'structured_output')
-      if (watchOutput && outputTool) {
-        watchCalls.push({ sessionId: options.sessionId, name: outputTool.name })
-        const args = watchOutput
-        watchOutput = undefined
-        return yield* chunksFor([{ tool: outputTool.name, args }])
-      }
       const dsh = EXT.dshPurposes.includes(options.purpose)
       const noSession = options.sessionId === undefined || options.sessionId === null
       const judged = (options.tools ?? []).some(({ name }) => name === EXT.judgeTool)
@@ -130,8 +121,6 @@ export const ops = ({ ctx, model, world }) => {
     return { ok: true, revision, ...seeded.result }
   }
   return {
-    fakeWatchOutput({ output }) { watchOutput = output; return true },
-    fakeWatchCalls: () => watchCalls,
     /**
      * A02 seeded precondition (../watch-seed.mjs): the stored board's watching card `taskId` armed with a new definition
      * from `output` or the saved `hookId` (`sourceTaskId`: a taskDone source), written straight to the board's open

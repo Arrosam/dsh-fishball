@@ -10,8 +10,8 @@ import { row as interactionRow } from 'dsh-connector-test-helpers/connector-worl
 import { ARGUMENTS_STATUS, BUDGET, FIXTURE, IX, K1, REFUSAL, RELAYED, RISK, SURFACE } from 'dsh-connector-test-helpers/connector-world/interactions-constants'
 import {
   A, answer, argsFor, asked, assertCovered, bytes, cid, decided, eventually, free, listed,
-  managed, pending, permissionOption, prefixGrant, principal, quiet, resultOf, resultsOf, session, setLimit, step,
-  stockFor, tok, untilStock, userClicks, world,
+  lowCommand, managed, pending, permissionOption, permissionsFor, prefixGrant, principal, quiet, resultOf, resultsOf, session, setLimit, step,
+  stockFor, tok, turn, untilStock, userClicks, world,
 } from 'dsh-connector-test-helpers/connector-world/interactions'
 
 const SPEC = Object.freeze({
@@ -123,18 +123,23 @@ export function registerAutoRejectIncompleteArgumentCases(sdk) {
     })
   }
 
-  row('excerpt boundary and grant', 'complete arguments at the excerpt limit remain eligible; a standing grant can cover a later truncated call', async (t) => {
+  // Approval cards (SPEC A10): completeness comes before any grant (a grant used to cover a truncated call).
+  row('excerpt boundary and grant', 'complete arguments at the excerpt limit remain eligible; a later truncated call its grant names is still rejected, with no offer', async (t) => {
     const w = await world(sdk, SPEC.world)
     const p = await principal(t, w)
     const sid = await managed(w, p)
     t.after(() => free(w, sid))
-    const base = SPEC.command + tok('prefix')
+    const base = lowCommand('prefix')
     await setLimit(t, w, excerptField, bytes(JSON.stringify(argsFor(SPEC.shell, base))))
     const r = await asked(w, p, sid, { tool: SPEC.shell, text: base })
     assert.equal(r.d.argumentsStatus, ARGUMENTS_STATUS.complete)
     assert.equal((await answer(p, r, A.grant(prefixGrant(base)))).accepted, true)
     assert.equal((await decided(w, base, sid)).outcome, IX.outcome.allowed)
-    await assertCovered(w, p, sid, SPEC.shell, base + ' ' + tok('covered'))
+    await assertCovered(w, p, sid, SPEC.shell, base)
+    const text = base + ' ' + tok('over')
+    await turn(w, sid, [step(SPEC.shell, argsFor(SPEC.shell, text), cid('over'))])
+    assert.equal((await decided(w, text, sid)).outcome, IX.outcome.rejected)
+    assert.deepEqual([await permissionsFor(p, text), await stockFor(w, text)], [[], []])
   })
 
   row('unmanaged', 'oversized unmanaged arguments still go to the user', async (t) => {

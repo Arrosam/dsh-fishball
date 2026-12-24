@@ -36,14 +36,14 @@ const ERR = Object.freeze({
     // B1 (the user, 2026-12-01): a question may also name the request its approve option approves; D1(b) of the wake
     // prompt optimization (2026-12-08): and the request it asks about.
     // C1 (2026-12-10): and its Markdown detail.
-    question: 'must be an object {id, question, header?, detail?, options?, multi_select?, choiceRequired?, notice?, request?, about?}',
+    question: 'must be an object {id, question, header?, detail?, options?, multi_select?, choiceRequired?, notice?, about?}',
     string: 'required, a non-empty string',
     distinctId: (j) => 'must be distinct; already used by questions[' + j + '].id',
     optionalString: 'must be a string when given',
     options: 'must be an array of option objects when given',
     bareOption: 'must be an object {label, description?}, not a bare string',
     // H3 (the user, 2026-11-30): an option may also carry approve, so the rule names it.
-    option: 'must be an object {label, description?, approve?, needsNote?}',
+    option: 'must be an object {label, description?, needsNote?}',
     distinctLabel: (k) => 'must be distinct within the question; already used by options[' + k + '].label',
     flag: 'must be true or false when given',
   }),

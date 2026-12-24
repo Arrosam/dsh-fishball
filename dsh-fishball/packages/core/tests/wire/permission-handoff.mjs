@@ -144,7 +144,7 @@ async function deferredWorld() {
 }
 
 // One world: DT-01's turn end over every kind (the permission flag-true offer is EP-01's), then EP-02's notice.
-const handoffRow = () => caseTest(id, 'DT-01 turn end over every kind', 'one turn end over permissions (flag true / false / absent), a question and a plan review → every offer reaches the manager turn and no target ask_user is offered (EP-01 flag true); nothing sent to the target (no approval_answer, no question_answer, no notice), no card; then a polled notice with the removed code permission-escalated, correlated to a live permission → no card, no notice on either target, and Fishball\'s own approval_answer reaches the target unchanged (EP-02 permission-escalated notice)', testOptions, async () => {
+const handoffRow = () => caseTest(id, 'DT-01 turn end over every kind', 'one turn end over permissions (flag true / false / absent), a question and a plan review → every offer reaches the manager turn and no target ask_user is offered (EP-01 flag true); nothing sent to the target (no approval_answer, no question_answer, no notice), no card; then a polled notice with the removed code permission-escalated, correlated to a live permission → no card, no notice on either target, and Fishball\'s own approval_answer reaches the target, without a risk (EP-02 permission-escalated notice)', testOptions, async () => {
   const world = await deferredWorld()
   const box = mailbox()
   const office = await openTarget(world, HANDOFF.office)
@@ -168,7 +168,9 @@ const handoffRow = () => caseTest(id, 'DT-01 turn end over every kind', 'one tur
   await assertNothingToUser(world, lab)
   const result = await runTool(world, toolNameOf(office.source, TOOL.approvalAnswer), answerArgs(offer))
   assert.equal(result.ok, true, JSON.stringify(result))
-  assert.deepEqual(calls(office.remote, TOOL.approvalAnswer), [answerArgs(offer)])
+  // A risk the model still names is ignored: a reject carries none (SPEC B10, 2026-12-23).
+  const { risk: _named, ...rejected } = answerArgs(offer).answer
+  assert.deepEqual(calls(office.remote, TOOL.approvalAnswer), [{ ...answerArgs(offer), answer: rejected }])
   assert.deepEqual(calls(lab.remote, TOOL.approvalAnswer), [])
   assert.deepEqual(await cards(world), [])
 })

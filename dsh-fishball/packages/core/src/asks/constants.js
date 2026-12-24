@@ -18,6 +18,57 @@ export const CARD_STATE = Object.freeze({ open: 'open' })
 export const ASK_TOOL = Object.freeze({ fileCard: 'ask_user', withdrawQuestions: 'ask_user_withdraw' })
 
 /**
+ * An approval card (the owner, 2026-12-23): the system makes all of it from the live request (approval-requests.js); the
+ * session gives only which request and why. `unavailable`: why a card can no longer allow its request, also the `reason`
+ * of a refused send.
+ */
+const UNAVAILABLE = Object.freeze({
+  ended: 'request-ended', changed: 'request-changed', moved: 'request-moved', unreadable: 'request-unreadable',
+  incomplete: 'request-incomplete', hidden: 'request-hidden', unsupported: 'request-unsupported', asked: 'request-asked',
+  /** On a card of its own: the owner's rejection did not reach the request's DSH, which may still be waiting. */
+  undelivered: 'rejection-undelivered',
+})
+export const APPROVAL_CARD = Object.freeze({
+  /** ask_user's argument and its two fields; the record and list field has the same name. */
+  field: 'approval', requestRef: 'requestRef', reason: 'reason',
+  questionId: 'approval',
+  question: (toolName) => `Allow ${JSON.stringify(toolName)} once?`,
+  allow: 'Allow once',
+  reject: 'Reject',
+  unavailable: UNAVAILABLE,
+  /** The reasons that also end a rejection: the request is not there, or not the card's issuer's, any more. */
+  over: Object.freeze([UNAVAILABLE.ended, UNAVAILABLE.changed, UNAVAILABLE.moved, UNAVAILABLE.undelivered]),
+  /** How long core waits for a DSH's live list before an answer to a card, in ms: then the request counts as unreadable. */
+  readMs: 8_000,
+  /** An assessment's `blocked` words as reasons, and its risks and mask mark (the connector's mcp-schema ASSESSMENT, restated). */
+  blocked: Object.freeze({ incomplete: UNAVAILABLE.incomplete, hidden: UNAVAILABLE.hidden }),
+  risks: Object.freeze(['low', 'high', 'unknown']),
+  masked: 'masked',
+  /** The session's reason, in code points; the characters that could hide or reorder text are refused, not removed. */
+  reasonChars: 160,
+  reasonRefused: /[^\P{Cc}\t\n\r]|\p{Cf}|[\u034F\u115F\u1160\u17B4\u17B5\u3164\uFFA0]/u,
+  /** The connector's bound on an answer's reason (PAYLOAD_LIMITS.reasonChars). */
+  rejectChars: 500,
+  rejectFailed: 'the rejection could not be sent',
+  invalid: 'ask_user: for a permission request give only {"approval": {"requestRef": "<its offerId, or a prompt\'s promptId>", "reason": "<why it is needed, one line, at most 160 characters>"}}. The system writes the rest of the card, so no other field is taken, and plain text without control or invisible characters only.',
+  notFiled: 'No card was filed. ',
+  notSent: ' Nothing was sent.',
+  /** Why, for the session: when a card is refused and when an answer is (high-risk.js). */
+  why: Object.freeze({
+    [UNAVAILABLE.ended]: 'No open request of yours has that reference. Read the live requests again.',
+    [UNAVAILABLE.changed]: 'That request was offered again. Use its current offerId.',
+    [UNAVAILABLE.moved]: 'That request is not yours to decide. A task session decides its own workers\' requests, main those no task owns; a Project session decides none.',
+    [UNAVAILABLE.unreadable]: 'The request cannot be read from its DSH now. Try again later.',
+    [UNAVAILABLE.incomplete]: 'The request\'s arguments are incomplete, so nobody can allow it. Reject it and have the session send shorter calls.',
+    [UNAVAILABLE.hidden]: 'A credential in the request may be what it runs or acts on, so nobody can allow it. Reject it and have the session pass the credential another way, such as a variable or a file it names.',
+    [UNAVAILABLE.unsupported]: 'That DSH\'s connector cannot say what the request does (it needs an update). Reject it, or release the session so its own DSH asks the owner.',
+    [UNAVAILABLE.asked]: 'This request already has an open card, or the owner rejected it.',
+  }),
+  /** Shown once in main's deck where cards of an earlier build are stored (DESIGN §42.11). */
+  upgrade: Object.freeze({ cardId: 'question-approvals-upgrade', question: '旧批准与自动放行规则已停用\nPrevious approvals and automatic rules are disabled' }),
+})
+
+/**
  * One ask_user description builder for both roles: the card's wire/envelope rules are shared, only
  * the audience wording and the high-risk/about sentence differ. Main asks the user beside native
  * ask_user_question; a task asks the owner only through this card.
@@ -35,11 +86,9 @@ function cardDescription(role) {
     `Make the card self-contained: the ${actor} answers from the card alone, so state what is decided and why, and the facts by name (session, task, file, error, numbers); put each option's consequence in its description, recommended option first.`,
     `Long material goes in context (card-level Markdown) or a question's detail (Markdown), not in the question line. Images the ${actor} needs (e.g. screenshots) go in images [{path, caption?}] (absolute local file paths: PNG, JPEG, GIF or WebP); place image n in context with ![caption](image:n). Do not wait or poll. Answers and skips are held until the user finishes or dismisses the deck, then arrive together in one wake ${task ? 'to this task session' : 'alongside other work'}: each readable summary is followed by the envelope {cards: [{cardId, answers}]} naming the card, each answer naming its question id with selected (the chosen option labels) and custom (the user's own text); an empty selection without text means skipped. Other questions may still be pending.`,
     'A user message without that envelope answers no question: it is an ordinary message, and your questions stay pending.',
-    task
-      ? "To ask the owner to approve a high-risk permission request of your worker, use one single-choice question with request {sessionId, requestId} (the request's approvalId, or a prompt's promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user's text: rejecting is never a bare choice); after the owner answers, cite that cardId and question id as userApproval in the allow of that very request."
-      : project
-        ? "A Project card is never proof of the owner's high-risk approval (C06); only a main-manager card or a bound task's own card can approve a high-risk permission request."
-        : "To ask the user to approve a high-risk permission request, use one single-choice question with request {sessionId, requestId} (the request's approvalId, or a prompt's promptId) and choiceRequired: true, whose approving option has approve: true (its other options then need the user's text: rejecting is never a bare choice); then cite that cardId and question id as userApproval in the allow of that very request.",
+    project
+      ? "A Project card is never proof of the owner's high-risk approval (C06); only a main-manager card or a bound task's own card can approve a high-risk permission request."
+      : `To ask the ${actor} to approve a permission request${task ? ' of your worker' : ''}, give only approval {requestRef, reason} and no questions: requestRef is the request's offerId${task ? '' : " (or a prompt's promptId)"}, reason one plain line of at most 160 characters. The system writes the card from the real request, with "Allow once" and "Reject". Once the ${actor} allowed it, cite that cardId and question id "approval" as userApproval in the allow of that very request. A rejection is sent for you; do not ask again.`,
     task
       ? "When a question asks the owner about a worker's request, set about {sessionId, requestId} (requestId: the request's approvalId): that request is then named as already asked in your undecided-request reminder while the question is open."
       : project
@@ -192,7 +241,7 @@ export const QUESTION_CARD = Object.freeze({
     detailField: 'detail',
     rule: Object.freeze({
       questions: 'required, a non-empty array of question objects',
-      question: 'must be an object {id, question, header?, detail?, options?, multi_select?, choiceRequired?, notice?, request?, about?}',
+      question: 'must be an object {id, question, header?, detail?, options?, multi_select?, choiceRequired?, notice?, about?}',
       tooLong: (limit) => `at most ${limit} characters`,
       images: 'must be an array of image objects {path, caption?} when given',
       tooManyImages: (limit) => `at most ${limit} images`,
@@ -209,19 +258,14 @@ export const QUESTION_CARD = Object.freeze({
       optionalText: 'must be a string when given',
       options: 'must be an array of option objects when given',
       bareOption: 'must be an object {label, description?}, not a bare string',
-      option: 'must be an object {label, description?, approve?, needsNote?}',
+      option: 'must be an object {label, description?, needsNote?}',
       distinctLabel: (index) => `must be distinct within the question; already used by options[${index}].label`,
       composerLabel: (index) => `must differ from options[${index}].label by more than outer spaces`,
       composerCharacter: 'must not contain U+FFFC or U+E100-U+E11D (characters DSH\'s composer removes from text it is given)',
       flag: 'must be true or false when given',
       misnamed: (field) => `not a field; use ${field}`,
-      oneApprove: 'at most one option may have approve: true',
-      approveSingle: 'must not be true on a question with an approve option',
-      request: 'must be {sessionId, requestId}, both non-empty strings',
       about: 'must be {sessionId, requestId}, both non-empty strings',
-      requestNeeded: 'required on a question with an approve option: {sessionId, requestId} of the request it approves',
-      approveNeeded: 'needs exactly one option with approve: true',
-      approveChoice: 'must be true on a question with an approve option: typed text alone never approves, so the card asks for a choice',
+      approvalOnly: 'not taken on a question: to ask about a permission request call ask_user with only approval {requestRef, reason}',
       choiceOptions: 'needs options to choose from',
       noticeOptions: 'must be omitted on a notice: a notice has no options; its card shows only Skip',
       noticeOnly: 'must not be given on a notice: a notice has no options; its card shows only Skip',
@@ -377,6 +421,7 @@ export const QUESTION_IMAGE = Object.freeze({
 
 /** Background log lines (printf format); never a question, reason or token. */
 export const ASK_LOG = Object.freeze({
+  answeredFailed: 'an answered permission request could not be recorded (%s)',
   commitFailed: 'ask card %s: the answer could not be sent (%s)',
   noticeFailed: 'Fishball notice for new asks failed (%s)',
   imageCleanupFailed: 'ask card images could not be removed (%s)',

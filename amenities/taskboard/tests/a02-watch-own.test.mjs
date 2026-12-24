@@ -21,9 +21,7 @@
  *   hookId wh_… (the new definition), title, kind, state armed, armedAt = the write clock, dueAt}; status stays
  *   watching, the version increases; a replacement (armed or fired) leaves exactly one current arm. The answer is
  *   {ok: true, task} with task = taskboard_read_own's card. A refusal writes nothing (no orphan definition).
- * - Main's arming paths are refused task-not-owned: taskboard_update {status watching, watch {hookId}} on a watching
- *   card, and taskboard_write_watch_hook {taskId: <watching card>} before its subagent starts. write_watch_hook keeps
- *   TASK_KIND_WATCHING for a work card, not-found for an unknown id, and saving a definition alone without taskId.
+ * - Main's arming path is refused task-not-owned: taskboard_update {status watching, watch {hookId}} on a watching card.
  *   Main's other updates are unchanged. A task calling main's tools is not-manager; a task calling watch_own with
  *   another task's id or none is refused by the guards (task-not-owned / task-id-required).
  *
@@ -38,9 +36,8 @@
  * A02-U1 (acceptance A02-1, ST unarmed → armed) timer 60000 at a fixed clock → one commit, watch armed, dueAt = clock
  *   + 60000, armedAt = clock, watchHooks + 1 holding the hookId, version up, answer = read_own's card.
  * A02-U2 (acceptance A02-2, DT caller × path) B (own Session) without taskId / with A's taskId / with its own work id;
- *   main's update {watching, watch {A's hookId}}; main's write_watch_hook {taskId A} (check and commit) → refused, A's
- *   version, watch id, dueAt and watchHooks unchanged byte for byte; main's write_watch_hook keeps not-found and
- *   TASK_KIND_WATCHING and saving alone; main's note/title update and drop still work; B arms its own watch.
+ *   main's update {watching, watch {A's hookId}}; refused, A's version, watch id, dueAt and
+ *   watchHooks unchanged byte for byte; main's note/title update and drop still work; B arms its own watch.
  * A02-U3 (acceptance A02-3, ST armed → armed) delayMs 0 and a past instant → no write, same arm; a future instant →
  *   exactly one current arm (new id, kind time, dueAt that instant).
  * A02-U4 (BVA delayMs) 0, −1, 1.5, 0.5, "60000", null, true, MAX_SAFE+1, missing refused; 1 accepted.
@@ -62,7 +59,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { importBound } from 'fishball-test-helpers/bind'
 import { inputs, row } from './system/cases.mjs'
-import { FAKE_CORE, FIXTURE, KIND as SYS_KIND, STATUS as SYS_STATUS, TOOL, TOOLS, WATCH } from './system/constants.mjs'
+import { FAKE_CORE, FIXTURE, KIND as SYS_KIND, STATUS as SYS_STATUS, TOOL, TOOLS } from './system/constants.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { WORK_BRIEF } from './work-brief.mjs'
 import { HOOK_DEF, KIND, STATUS, answer, v4World } from './v4-support.mjs'
@@ -93,7 +90,7 @@ const DATA = Object.freeze({
   offsetMs: 12_345,
   /** +13:00 (Pacific/Auckland in summer) in minutes: an ISO instant with an explicit non-UTC offset. */
   plus13Minutes: 13 * 60, plus13: '+13:00',
-  blank: ' \t\n ', note: 'fbtest a02 note', instruction: 'fbtest a02 write a watch hook',
+  blank: ' \t\n ', note: 'fbtest a02 note',
   unknownTask: FIXTURE.oldId(402), unknownHook: 'wh_fbtest-a02-unknown',
   script: 'printf ok',
 })
@@ -237,7 +234,7 @@ test('A02-U1 acceptance A02-1 (ST unarmed → armed): at a fixed clock the unarm
   assert.equal(stored.watch.dueAt - clock, DATA.minuteMs, 'due one minute after the submit clock')
 })
 
-test('A02-U2 acceptance A02-2 (DT caller × path): B without taskId, with A\'s taskId, with its own work id; main\'s update naming A\'s hookId; main\'s write_watch_hook {taskId A}: refused, A\'s version, watch id, dueAt and definitions byte for byte unchanged; main\'s other paths unchanged', async (t) => {
+test('A02-U2 acceptance A02-2 (DT caller × path): B without taskId, with A\'s taskId, with its own work id; main\'s update naming A\'s hookId: refused, A\'s version, watch id, dueAt and definitions byte for byte unchanged; main\'s other paths unchanged', async (t) => {
   const w = await v4World(t)
   const A = await ownCard(w, 'A')
   const armed = await armTimer(w, A, DATA.hourMs)
@@ -257,21 +254,12 @@ test('A02-U2 acceptance A02-2 (DT caller × path): B without taskId, with A\'s t
     ['main\'s update with A\'s existing hookId', () => w.service.update({ id: A.id, status: STATUS.watching, watch: { hookId } })],
     ['main\'s update with A\'s hookId at A\'s version', () => w.service.update({ id: A.id, status: STATUS.watching, watch: { hookId }, expectedVersion: armed.version })],
     ['main\'s update arming C with A\'s hookId', () => w.service.update({ id: C.id, status: STATUS.watching, watch: { hookId } })],
-    ['main\'s write_watch_hook check {taskId A}', () => w.service.checkWatchHook({ instruction: DATA.instruction, taskId: A.id })],
-    ['main\'s write_watch_hook {taskId A} with a written definition', () => w.writeWatch({ taskId: A.id }, HOOK_DEF.timer('fbtest a02 main hook'))],
   ], (label, fn) => mainRefused(w, fn, A02.code.notOwned))
   assert.equal(snapshot(), before, 'A\'s version, watch id, dueAt and the definitions are unchanged')
   assert.equal(w.task(C.id).watch?.state ?? null, null, 'C is still unarmed')
 
-  // write_watch_hook's earlier checks stay: a work card and an unknown id; without taskId it saves a definition only.
-  await mainRefused(w, () => w.service.checkWatchHook({ instruction: DATA.instruction, taskId: B.id }), A02.code.kindWatching)
-  await mainRefused(w, () => w.service.checkWatchHook({ instruction: DATA.instruction, taskId: DATA.unknownTask }), A02.code.notFound)
-  const tasks = json(w.doc().tasks)
-  const hooks = w.doc().watchHooks.length
-  const saved = await w.writeWatch({}, HOOK_DEF.timer('fbtest a02 saved only'))
-  assert.equal(saved?.ok, true, 'saving a definition alone: ' + json(saved))
-  assert.deepEqual([json(w.doc().tasks), w.doc().watchHooks.length], [tasks, hooks + 1], 'a definition only, no card changed')
-  await mainRefused(w, () => w.service.update({ id: C.id, status: STATUS.watching, watch: { hookId: saved.hook.id } }), A02.code.notOwned)
+  const unused = await w.saveHook(HOOK_DEF.timer('fbtest a02 saved only'))
+  await mainRefused(w, () => w.service.update({ id: C.id, status: STATUS.watching, watch: { hookId: unused.id } }), A02.code.notOwned)
 
   // Main's other uses of taskboard_update are unchanged on a watching card.
   await w.ok({ id: A.id, note: DATA.note })
@@ -535,15 +523,12 @@ row(world, 'A02-1', 'own timer', 'ST unarmed → armed: a watching card created 
   assert.ok((await tb.call('coreTaskRoles')).taskTools.includes(A02.tool), 'registered through taskTools.register')
 })
 
-row(world, 'A02-2', 'nobody else arms A', 'DT: B (own Session) without taskId and with A\'s taskId; B forcing main\'s update with A\'s hookId; main\'s update with A\'s hookId; main\'s write_watch_hook {taskId A} (no subagent call): all refused; A\'s version, watch id, dueAt and the stored definitions are byte for byte unchanged; write_watch_hook keeps TASK_KIND_WATCHING, not-found and saving alone', async (tb) => {
+row(world, 'A02-2', 'nobody else arms A', 'DT: B (own Session) without taskId and with A\'s taskId; B forcing main\'s update with A\'s hookId; main\'s update with A\'s hookId: all refused; A\'s version, watch id, dueAt and the stored definitions are byte for byte unchanged', async (tb) => {
   const A = await watchingTask(tb, 'a02 A')
   const B = await watchingTask(tb, 'a02 B')
   const card = await armed(tb, A, timer(DATA.dayMs, 'fbtest a02 A hook'))
   await tb.quiet()
   const keep = await storedArm(tb, A.id)
-  const children = async () => (await tb.call('fakeWatchCalls')).length
-  await tb.call('fakeWatchOutput', { output: WATCH.armedOutput('fbtest a02 never used') })
-  const calls = await children()
   await inputs([
     ['B without taskId', () => ownTool(tb, B.session, A02.tool, { hook: timer(DATA.minuteMs) }), A02.code.required],
     ['B with A\'s taskId', () => ownTool(tb, B.session, A02.tool, { taskId: A.id, hook: timer(DATA.minuteMs) }), A02.code.notOwned],
@@ -553,10 +538,7 @@ row(world, 'A02-2', 'nobody else arms A', 'DT: B (own Session) without taskId an
     refusedOut(await call(), code)
     assert.equal(await storedArm(tb, A.id), keep, 'A\'s version, watch id, dueAt and the definitions unchanged')
   })
-  assert.equal(await children(), calls, 'no write_watch_hook subagent ran')
   assert.equal((await storedCard(tb, B.id)).watch?.state ?? null, null, 'B is unarmed')
-  // TB2a: main has no taskboard_write_watch_hook at all; the service's save-only check is covered by A02-U2.
-  assert.equal((await tb.call('visibleTools', { sessionId: tb.manager, names: [TOOL.writeWatchHook] }))[TOOL.writeWatchHook], false, 'main has no write_watch_hook')
 })
 
 row(world, 'A02-3', 'replace', 'ST armed → armed: A replaces with delayMs 0 and with an already past instant: refused, nothing written, the original arm stays; then a future instant: exactly one current arm (new id, kind time, dueAt that instant)', async (tb) => {

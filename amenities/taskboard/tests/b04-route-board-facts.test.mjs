@@ -164,7 +164,7 @@ async function b04World(t, { doc, mainRecords = [], at: from = START, mainOpen =
   await importFacts(store, stateOf, core.manager)
   const make = () => createScheduler({
     store, stateOf, manager: core.manager, enqueueForTask: core.enqueueForTask, changed: core.changed,
-    now: () => at, newId, logger: { warn: () => {} }, runPoll: async () => false,
+    now: () => at, newId, logger: { warn: () => {} },
   })
   let scheduler = make()
   t.after(() => scheduler.dispose())
