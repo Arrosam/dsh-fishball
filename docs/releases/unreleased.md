@@ -60,16 +60,22 @@ released, and update the links to this file.
 ## Changes
 
 - **A watch is now a prompt and a countdown.** Every so many whole minutes (60 unless you choose otherwise, from 1 up) the prompt
-  wakes one Fishball session, which checks and ends quietly when nothing is new. When it finds what it was waiting for, it says so,
-  the watch stops and the tasks waiting for it go on. See [the design](<../design/simple-watch/README.md>).
+  runs once in a new session of its own. When it finds what it was waiting for, the watch stops, the tasks waiting for it go on, and
+  Fishball's main chat or the Project session tells you. See [the design](<../design/simple-watch/README.md>).
   - **You** create one with **New watch** on the task board, and can edit, pause, resume or drop it there. **A task session** can set
-    one for itself, **a Project session** for itself or its tasks, and **the main chat** for itself, any Project's session or any
-    task's session. In another Project the main chat can change watches only, nothing else.
+    one on its own task, **a Project session** in its own Project, and **the main chat** in every Project. In another Project the main
+    chat can change watches only, nothing else.
   - **Every check costs one model turn, even when nothing is new**: every hour up to 24 turns a day, every minute up to 1,440. There is
     no lower limit on the interval; the form shows the number before you save.
-  - A busy session skips a round: your messages, answers and permission requests always come first. After sleep or a restart there is
-    one late check. A failed check is not repeated at once; the card says so, and the watch goes on.
-  - A watch does not wake an archived session or one that failed to start. Its card then shows **Waiting** and why.
+  - **Every check is kept on disk** as a session that no sidebar shows, because DSH cannot delete one: at least 0.4 MB a day for an
+    hourly watch, 22 MB for a one-minute watch.
+  - **What a check may do:** read files on this computer, run commands and reach the web, so it could also send what it reads there. It
+    cannot change files, and every permission request is refused without asking you. It cannot use connected (MCP) tools such as mail
+    unless you switch single ones on in Fishball settings → **Approvals & wake** → **Connected tools for watch checks**. **A tool you
+    switch on runs without asking you, every time.**
+  - A check never interrupts a conversation. At most three run at once; after sleep or a restart each watch gets one late check. A failed
+    check is not repeated at once; the card says so, and the watch goes on.
+  - Archiving a Project stops its watches, and moving a task to another Project pauses its watch.
 - **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
   grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
   never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).

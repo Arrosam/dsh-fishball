@@ -36,13 +36,13 @@ documents them below).
   engineering lead (`taskSessions`, on by default, §2 "Automatic task sessions"); with the setting off a
   new task is a board card until its manager starts that session (an already bound task keeps its Session).
 - **Two task kinds** (v4, the owner 2026-12-09). A **work** task is worked by sessions. A **watching**
-  task is a watch: a prompt that wakes its own task Session, or its Project's session, each time its countdown ends (§3 Watches).
+  task is a watch: a prompt that runs in a new Session of its own each time its countdown ends (§3 Watches).
   There is no backlog status: `todo` and the `watching` status
   of a work task are gone.
 - **Host-enforced statuses** (§3.1). No model approves or infers a transition.
 - **Wakes** (§5): no status is passive. Unattended work and unlocked blocks wake the owning
   Project manager: the non-Default Project's Project session, or main as root Project session for
-  Default tasks. A watch's check goes to the one session it wakes, and an old trigger that fires
+  Default tasks. A watch's check wakes nobody, its find goes to the managing session, and an old trigger that fires
   to that task's own Session alone (A04) when it has one. Final-approval completion, owner Drop and
   manager follow-ups of a Default task wake main; the same manager-level facts of a non-Default
   task wake only its owning Project session, never main (owner decisions 1 and 2, 2026-12-19). A
@@ -111,7 +111,7 @@ Task    = { id: 't_<uuid>', kind: 'work' | 'watching', project_id, title, note, 
             blockedReason?: 'waiting_for_owner', block?, review?, procedure?,
             additions?: [{ id: 'ad_<uuid>', text, at }],  // ordered requirement additions after the brief (B06)
             latestReport?: { text, at },  // the task's latest published report, replaced only by another publish (U12)
-            watch?,                 // {id: 'wa_…', prompt, everyMinutes, target: 'task'|'project', state: 'armed'|'paused'|'fired', dueAt?, running?, taken?, lastCheck?, firedAt?} (§3 Watches);
+            watch?,                 // {id: 'wa_…', prompt, everyMinutes, state: 'armed'|'paused'|'fired', own?, dueAt?, running?, lastCheck?, note?, found?, firedAt?} (§3 Watches);
                                     // old watching tasks: {id: 'wa_…', hookId, title, kind, state: 'armed'|'fired', armedAt, dueAt?, taskId?, firedAt?}, or a schema:2 record that is history
             migratedFrom?: 'todo' } // a v3.2 todo task, until its first status change (§8)
 Binding = { bindingId, taskId, targetId, endpointEpoch, sessionId, title, attachedAt,
@@ -221,7 +221,7 @@ pinned to `p_default`; watches alone reach every Project, §3 Watches). Main has
 |---|---|---|
 | `taskboard_read` | main: `taskIds?` (subset), `project?` (ID or exact path); Project session: `taskIds?` (own direct tasks only), `project?` (own Project ID or exact path; any other is `project-not-owned`) | main: `{ok, revision, managerSessionId, timeZone, now, paused, updater, targets:[{targetId, name, state}], unassigned:[{targetId, sessionId, title, state}], unfinished, memos, watchHooks, defaultProjectId, projects:[{id, name, parent_project_id, project_path, icon, projectSessionId, projectSessionStatus, archived, running, direct, subtree}], procedures, home, scope?, tasks:[TaskView]}`; Project session: `{ok, revision, timeZone, now, paused, targets, defaultProjectId, projects:[own + descendant entries], procedures:[available to own Project], scope:{project, direct, subtree}, tasks:[own direct TaskView]}` (no memos, watchHooks, unassigned, home or other Projects' tasks) |
 | `taskboard_add` | `tasks` (1+ work `{title, goal, criteria, background, note?, status, block?, procedure?, kind?}`, or watching `{kind: "watching", watch, title?, status?}`), `project?` (main: omitted or `p_default`/its path only, anything else `project-not-owned`, except in a call whose items are all watching; Project session: own Project ID/path or omitted, anything else `project-not-owned`) | `{ok, revision, project:{id, project_path}, created:[{id, title, project_id, handoff | watch}]}` (a watching card answers its `watch` with `turnsPerDay` and `nextCheckAt`; `handoff`: work card `{ok: true, taskSessionId}` with `taskSessions: true`, else `{ok: false, code: 'task-sessions-disabled'}`, Add below) |
-| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch: {prompt?, everyMinutes?, target?} | null` sets, changes or ends a watch (§3 Watches); an old arm `{hookId, taskId?}` with `status: "watching"` is only for an old card's own bound task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
+| `taskboard_update` | `id`, `expectedVersion?`, and either edits (`title, note, status, block?, review?, watch?, procedure?`) or a move (`project_id` alone); `watch: {prompt?, everyMinutes?} | null` sets, changes or ends a watch (§3 Watches); an old arm `{hookId, taskId?}` with `status: "watching"` is only for an old card's own bound task Session (A02) | `{ok, revision, task}`; a close move also carries `sessions` / `taskSession` where defined |
 | `taskboard_append` | `id`, `text`, `expectedVersion?` (B06): append one requirement addition in order; the brief, owner words and note are never replaced | `{ok, revision, addition, task}` (a card with no task Session queues no task wake; with `taskSessions` off that is every new card) |
 | `taskboard_project` | main only: `action: "create" {name, parent_project_id?, icon?, goal, criteria, background}`, or `action: "start" {id, icon?, goal?, criteria?, background?}`; `rename`/`list`/`delete` are refused `project-not-allowed`; a Project session gets a refusal-only entry (Projects below) | `{ok, revision, project:<Project view entry>, session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; see Projects/Project sessions below |
 | `taskboard_project_message` | main only: `project` (ID or exact path), `text` (nonblank, exact text kept) | `{ok: true, project:{id, project_path}, sessionId, state: "queued"}`; see Project sessions below |
@@ -233,7 +233,7 @@ pinned to `p_default`; watches alone reach every Project, §3 Watches). Main has
 | `taskboard_detach` | `taskId`, `bindingId` | `{ok, revision, closed: bool}` |
 | `taskboard_procedure` | `action: list {project?} | create {name, stages, project_id?} | update {id, expectedVersion, name?, stages?} | delete {id}` | a Project session (and main's `p_default` scope) lists only procedures available to its own Project (own + ancestors + global), creates only its own Project's procedure, and updates/deletes only its own Project's procedures; foreign/global/ancestor are `project-not-owned` |
 | `taskboard_step` | `taskId`, `stepId?`, `action: done | skip | redo | block | revise`, `expectedVersion?`, `review?`, `note?`, `block?`, `stages?` | the existing step rules, scoped to own direct tasks (`task-not-in-project` for a foreign/missing task; `revise` only on its own task copy) |
-| `taskboard_watch` | `action: pause {id} | resume {id} | found {id, armId, text}`, `expectedVersion?` | `{ok, revision, task}`; §3 Watches |
+| `taskboard_watch` | `action: pause {id} | resume {id}`, `expectedVersion?` | `{ok, revision, task}`; §3 Watches |
 
 `taskboard_project_message` is listed in its own row above and detailed under Project sessions.
 
@@ -276,7 +276,7 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     is `invalid-input` field `tasks[i].kind`.
   - `procedure` is allowed with any work status (§9); it is refused on a watching item.
   - **Handoff (split tasks S04/S04a; unless `taskSessions` is off).** Watching items are
-    excluded from it: their first check starts their Session, by the same journal and the manager's `start` path. With the setting off (§2
+    excluded from it: they never get a Session. With the setting off (§2
     Automatic task sessions) none of this journal/handoff runs and each created card answers `handoff:
     {ok: false, code: 'task-sessions-disabled'}`. When the setting is on, the batch commit also writes one
     `handoffs` request keyed by the
@@ -481,7 +481,6 @@ sessions}`, `task` the own card view). Refusals change nothing.
 | Attach / detach a worker session (`taskboard_attach`, `_detach`) | Default direct tasks only | own direct tasks only | no (own work sessions via core's work-session tools: W01/W02) |
 | Steps (`taskboard_step`) | Default direct tasks incl. stage revision of own task copy | own direct tasks incl. stage revision of own task copy | own step only (done, skip, block on current stage; redo current/earlier; B07), never past the owner's review, no revision |
 | Set, change, pause, resume or drop a watch (`taskboard_add`, `_update`, `taskboard_watch`) | every Project; in another one than Default nothing but the watch | own Project only | set or change its own (`taskboard_watch_own`) |
-| Report a check as found | a Default watch that wakes main | own Project's watches that wake it | own card's watch |
 | Arm an old trigger again (`taskboard_watch_own {hook}`) | no (`task-not-owned`, A02) | no (`task-not-owned`) | own old watching card only (A02) |
 | Fishball cards (`ask_user`, `ask_user_withdraw`) | main-issued cards | Project-issued cards scoped to own Project/subtree; never high-risk proof | task-issued cards behind bound `taskId` |
 
@@ -764,18 +763,18 @@ pre-CANCEL-IMPL/pre-PS1 wording (code copy outside this contract; DESIGN §42.8)
 
 ### Watches
 
-A watch ([design](<../../../docs/design/simple-watch/README.md>), approved 2026-12-24; `src/prompt-watch.js`) is a prompt and a countdown on one task:
-`{prompt, everyMinutes = 60, target = "task"}`. The prompt has 1–4,000 characters and the interval is any whole number of minutes from 1 up (the owner: no limit). A **watching task** is
-nothing but its watch; its title is the prompt's first line unless given. A **work task that has its own Session** can carry one too (`target: "task"` only; without a Session `TASK_SESSION_UNAVAILABLE`).
+A watch ([design](<../../../docs/design/simple-watch/README.md>), approved 2026-12-24; `src/prompt-watch.js`, `src/check-runner.js`) is a prompt and a countdown on one task:
+`{prompt, everyMinutes = 60}`. The prompt has 1–4,000 characters and the interval is any whole number of minutes from 1 up (the owner: no limit). A **watching task** is
+nothing but its watch and never has a Session or worker (`watch-no-task-session`, `watch-not-attachable`); its title is the prompt's first line unless given. A **work task** can carry one too. Watches do not depend on `taskSessions`.
 
-- **Target.** `task` wakes the task's own Session, `project` the session of the Project the task is in now (main for Default); that Project must be active when it is set. Both use the existing lanes.
-- **Countdown.** `scheduler.plan` → `resolveChecks` moves `dueAt` to now + interval when it expires and records one check (`checkId`: the arm id) for the target. The first check of a watching task without a Session starts that Session, and is its first brief. Checks are bookkeeping: no version, no activity, no wake record, no reminder counted. A long absence gives one late check.
-- **Busy.** Core's driver (`wake-queue/driver.js` `leaveOutChecks`) hands a check only to an idle lane with nothing else waiting, without the quiet window, and otherwise settles it `discarded`. It is never queued behind other work, never tried again and never moves another record's deadline.
-- **Failed.** A check whose turn ends in an error, or whose session cannot be run, sets `lastCheck {at, failed, code?}`; the next one comes on time. It is no incident of the task (`failures.js`), unless the Session had not taken its first brief in: that is a failed start.
-- **Held.** The view's `hold` says why the session cannot be woken: `board-paused`, `stopped`, `start-failed`, `not-started`, `archived` or `deleted` (its Project). Nothing is started or woken, and one check follows when it is over. A deleted task Session is found out by the attempt to resume it: the check failed.
-- **Found.** `taskboard_watch_own` / `taskboard_watch` `{action: "found", armId, text}`, from the woken session only: `text` becomes `latestReport`, the state `fired`, and dependency hooks on the watching task resolve once. A replaced arm or another state is `watch-state-conflict`.
+- **Countdown.** `scheduler.plan` → `resolveChecks`: when `dueAt` passes it moves to now + interval and one check starts (`running {id, at}`). At most one per watch, a round due meanwhile is skipped; at most three on the board, counted until their Session is closed, the longest overdue first. Checks are bookkeeping: no version, no activity, no wake, no reminder. A long absence gives one late check. A stored check no live one stands for (a restart cut it) is cleared.
+- **Check.** `fishballInstance.taskSessions.runCheck({taskId, text, signal})` (core, board-only) runs `text` in a new Session and answers `{status: "nothing", note?}`, `{status: "found", text, note?}` or `{status: "failed", code}`. `text` holds the prompt, the time, the last check, the last report and the note. Codes: DSH's own, or `check-timeout` (10 minutes), `check-no-result`, `check-cancelled`, `check-failed`. A core without the method answers every check with the board's `unavailable` code.
+- **Nothing / failed.** `lastCheck {at, failed?, code?}`, and `note` when one was left. Nobody is told; the next check comes on time.
+- **Found.** `found {text, at}`, state `fired`; dependency hooks on the watching task resolve once. One fact `watch-found:<arm id>` goes to the Project that manages the task (main for Default), also when the task is dropped or moved meanwhile, and again if a Stop took it unread. It is no wake of the task itself.
+- **Waiting for its own watch.** While a watch set with `taskboard_watch_own` (`own`) runs on a work task, that task is not reminded and counts no reminder in vain (`waitsForWatch`); an owner's instruction still reaches it. When the watch stops, it is due again and its reminder quotes the find. A watch set by a manager or the owner has no such effect.
+- **Held.** The view's `hold`: `board-paused`, `stopped` or `archived` (its Project or one that contains it). Nothing is checked, a running check is cancelled, and one check follows when it is over.
 - **Rights.** Main may add watching tasks to every active Project, change, pause and resume every watch and drop every watching task (`service.js` `watchScope`, `isWatchWrite`); any other field in the same call, or a mixed batch, is refused as before.
-- **Pause, change, drop, close** end the arm, so a queued check is obsolete. A change of a paused watch leaves it paused. A reopened watching task is paused, and its session or manager gets the owner's words until it is resumed, changed or dropped.
+- **Pause, change, drop, close and a move to another Project** end the arm and cancel its running check. A move pauses the watch; a change of a paused one leaves it paused. A reopened watching task is paused, and its manager gets the owner's words until it is resumed, changed or dropped.
 
 **Old watching tasks are never converted**; they refuse a prompt (`watch-state-conflict`). A schema:2 record (a scheduled watch of an earlier build) checks nothing; one with `firstReplyAt` still meets its dependents, and nothing new may wait for one. The rest of this section is about old triggers.
 
@@ -1249,11 +1248,11 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   reads "Waiting for you", beside any running work. No progress or percentages.
 - **A watching task's card** ([design](<../../../docs/design/simple-watch/README.md>)) keeps the eye **Watch** badge. Its chip says
   **Active**, **Paused**, **Found** or **Waiting** (held, with the reason below); an old one **Old watch**, or the retired mark. The card shows the
-  prompt, `Every <n> minutes`, a countdown to the next check, whom it wakes, and the last check (`Last check failed, <time> (<code>). The next one runs on time.`).
+  prompt, `Every <n> minutes`, a countdown to the next check or **Checking now**, what was found and when, and the last check (`Last check failed, <time> (<code>). The next one runs on time.`).
   **Edit** opens the form in the card; **Pause** / **Resume** and **Drop** sit beside it. A work task that carries a watch shows the same lines and
   controls in a box on its own card.
 - **New watch** (the eye button in the corner of Home, for Default, and of a Project's page) opens the form: what to watch for, every how many minutes (60), and
-  what it can cost (`One model turn per check · Up to <n> turns a day`, for every interval). It creates a watching task with its own session. Archived pages hide it.
+  what it can cost (`One model turn per check · Up to <n> turns a day`, for every interval). It creates a watching task. Archived pages hide it.
 - **Quote.** A card's title is one native button with a quote mark at the card's top right; a click on
   the card's plain parts, Enter or Space quotes the task into Fishball's composer through DSH's own
   session action `inputActions.insertQuote(text, summary)` (the one DSH's selection Quote calls): the
@@ -1281,7 +1280,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
 - **Archive / Unarchive / Delete project** (not on Default Project): **Archive project** is the primary
   header action on an active non-archived Project and opens a short confirmation explaining that
   archiving suspends this Project's and its sub-Projects' Project sessions through DSH while tasks,
-  cards, reviews, watches and work sessions keep their behavior and records; confirming calls `POST
+  cards, reviews and work sessions keep their behavior and records, and its watches stop until it is restored; confirming calls `POST
   project/archive`. **Unarchive project** submits `POST project/unarchive` with the optional nonblank
   instruction (omitted when the trimmed field is blank). Both routes publish a fresh board frame after
   the core call, so an open page updates Archived/active without reload; a refused write shows its
@@ -1304,7 +1303,7 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
 | `POST /api/fishball-taskboard/approve` | `{taskId, expectedVersion, reviewId, feedback?}` → `{ok, revision, task, sessions, archive?}` (§3.1; `archive: {sessionId, outcome: 'archived'}` when the whole task's Session was archived) |
 | `POST /api/fishball-taskboard/send-back` | `{taskId, reviewId, feedback}` → `{ok, revision, task}` (§3.1) |
 | `POST /api/fishball-taskboard/drop` | `{taskId, expectedVersion}` → `{ok, revision, task, sessions:[{bindingId, sessionId, targetId, outcome}]}` with outcome `released`, `stopped`, `detached` or `failed` (§3.1) |
-| `POST /api/fishball-taskboard/watch/save` | `{project, prompt, everyMinutes}` creates a watching task → as `taskboard_add`; `{taskId, prompt, everyMinutes, expectedVersion}` changes a watch (its target stays) → `{ok, revision, task}` |
+| `POST /api/fishball-taskboard/watch/save` | `{project, prompt, everyMinutes}` creates a watching task → as `taskboard_add`; `{taskId, prompt, everyMinutes, expectedVersion}` changes a watch → `{ok, revision, task}` |
 | `POST /api/fishball-taskboard/watch/pause`, `…/watch/resume` | `{taskId, expectedVersion}` → `{ok, revision, task}`; 409 `watch-state-conflict` when its state does not fit |
 | `POST /api/fishball-taskboard/reopen` | `{taskId, expectedVersion, instruction}` → `{ok, revision, task}` (§3.1); 409 `TASK_SESSION_UNAVAILABLE` for a closed card without its committed task Session; 503 `TASK_REOPEN_FAILED` with `sessionId` and `reason` when core's controlled resume fails |
 | `POST /api/fishball-taskboard/reopen-message` | `{taskId, sessionId, expectedVersion, message, submissionId}` → `{ok, revision, task, submissionId, noticeId}` (U13a; same errors as Reopen, plus 400 `invalid-input` field `submissionId`, 409 `stale` field `sessionId` on binding mismatch or `submissionId` on a conflicting replay) |
