@@ -6,10 +6,10 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { FIXTURE } from './view/constants.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
-import { callShape, callsTo, okJson } from './view/tbui-page.mjs'
-import { PATTERN, findControls, show } from './view/tbui-readers.mjs'
+import { callShape, callsTo, okJson, tbuiProject } from './view/tbui-page.mjs'
+import { PATTERN, findControls, isDisabled, show } from './view/tbui-readers.mjs'
 import { dshSidebar, savedLayouts } from './view/dsh-sidebar.mjs'
-import { LIBRARY, TCP, docs, notes, shelf, frameOf, scene, visit, askMain, assertArchivedPage, openLibrary, assertClean, rootOf, assertPlace } from './view/project-sessions.mjs'
+import { LIBRARY, TCP, docs, failBay, notes, shelf, frameOf, scene, visit, askMain, assertArchivedPage, openLibrary, assertClean, rootOf, assertPlace } from './view/project-sessions.mjs'
 
 /** The entry's session (docs, whose board is left at its procedure library), and main. */
 const D = docs.projectSessionId
@@ -130,6 +130,26 @@ export function registerEntrySidebar() {
       s.tab.answer(TBUI.route.unarchive, () => okJson({ projectId: shelf.id, sessions: [] }))
       await s.tab.press(findControls(s.tab, PATTERN.unarchive)[0], 'Unarchive project')
       assert.deepEqual(callsTo(s.tab, TBUI.route.unarchive).map(callShape), [{ method: 'POST', path: TBUI.route.unarchive, body: { projectId: shelf.id } }], 'one unarchive')
+      assertClean(s.tab, label)
+    })
+  }
+
+  // ================================================================ a Project without a running session
+  const bare = tbuiProject('p_tes_bare', 'Bare bay', { legacy: true })
+  /** [what the Project is, the Project, the action its page offers]. */
+  const SESSIONLESS = [['never had a session', bare, 'start-with-brief'], ['failed to start', failBay, TCP.action.retryStart]]
+  for (const [label, project, start] of SESSIONLESS) {
+    caseTest('TES-09', label, 'EP (a Project that ' + label + '; asked for while main is on screen, and from another session): main\'s board shows its page, with ' + start + ', and Delete project in its menu', async (c) => {
+      const s = await onDsh(c, M, { frame: frameOf(1, { projects: [bare] }) })
+      for (const [from, ask] of [['main', () => s.tab.openProject(project.id)], ['another session', () => askMain(s, project)]]) {
+        await s.tab.goHome()
+        await ask()
+        assertOneBoard(s, M, null, 'from ' + from)
+        assertPlace(s, { board: project.name, open: [] }, 'from ' + from)
+        assert.deepEqual(s.tab.action(start).map(isDisabled), [false], from + ': ' + start)
+        await s.tab.press(s.tab.action('more-project')[0], 'More project actions')
+        assert.equal(s.tab.action('delete-project').length, 1, from + ': Delete project')
+      }
       assertClean(s.tab, label)
     })
   }

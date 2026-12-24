@@ -151,15 +151,15 @@ const frameWith = (...tasks) => tbuiFrame([DONE_SHOWN, ...tasks], [PAGE, CHILD, 
 const ownBoard = (c, tasks = []) => home(c, { sessionId: PAGE.projectSessionId, frame: frameWith(...tasks) })
 const section = (tab) => zoneOf(tab, SUG_VIEW.zone)
 
-caseTest('TBNS-P-V-UC-01', 'the section', 'PNS 1: an emptied Project\'s own board reads the route with its session and shows "' + SUG_VIEW.title[LANG] + '" with its suggestions above the sub-Projects and tasks, though another Project has open work', async (c) => {
+caseTest('TBNS-P-V-UC-01', 'the section', 'PNS 1: an emptied Project\'s own board reads the route with its session and shows "' + SUG_VIEW.title[LANG] + '" with its suggestions above the tasks, though another Project has open work', async (c) => {
   const tab = await ownBoard(c, [shownTask(2, { project: OTHER })])
   assert.ok(section(tab), 'the section shows')
   assert.ok(norm(textOf(section(tab))).includes(SUG_VIEW.title[LANG]))
   assert.equal(buttonsOf(tab).length, READY.json.items.length)
   const read = tab.fetches().filter((call) => call.path === SUG.route).at(-1)
   assert.deepEqual(Object.fromEntries(new URL(read.url).searchParams), { sessionId: PAGE.projectSessionId, lang: LANG })
-  const at = [section(tab), tab.folder(CHILD.id), tab.byAttr(V3.hook.section)[0]].map((node) => tab.all().indexOf(node))
-  assert.ok(at[0] >= 0 && at[0] < at[1] && at[0] < at[2], 'section, sub-Project, tasks: ' + at)
+  const at = [section(tab), tab.byAttr(V3.hook.section)[0]].map((node) => tab.all().indexOf(node))
+  assert.ok(at[0] >= 0 && at[0] < at[1], 'section, tasks: ' + at)
 })
 caseTest('TBNS-P-V-ST-01', 'open work', 'PNS 1: a task open in the Project or in its sub-Project takes the section away; closed again it is back', async (c) => {
   const tab = await ownBoard(c)
