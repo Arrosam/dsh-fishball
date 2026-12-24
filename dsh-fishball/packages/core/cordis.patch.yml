@@ -206,21 +206,6 @@
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }
           - *compaction
-    # Scheduled Watch checks (docs/design/watch-redesign): every delivery is a fresh Session
-    # with the exact allowlist root (vetted read-only MCP tools + preset-scoped watch_finish),
-    # no fs/bash/subagent/schedule/taskboard/message/tool-ask rows, and never the default preset.
-    - id: preset-fishball-watch
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: fishball-watch
-        name: Fishball Watch
-        description: Scheduled fresh-session Watch checks with read-only tools.
-        order: 920
-        plugins:
-          - id: watch-tool-root
-            name: fishball-taskboard/watch-tool-root
-          - id: watch-finish
-            name: fishball-taskboard/watch-finish
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
       name: ./src/guards/row.js

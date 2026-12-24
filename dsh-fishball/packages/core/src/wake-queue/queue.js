@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, WAKE_RELEASE, wakeClassOf } from 'fishball-shared/wake-source'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { journalLimits } from '../manager/journal-limits.js'
-import { isTaskWake } from './notices.js'
+import { isCheck, isTaskWake } from './notices.js'
 import { MAIN_TARGET, WAKE_STORE, digest, matchesTarget, newHash, prefixOf, projectMessageIdOf, validDelivery, validRequest, wakeRefusal, wakeTarget } from './store.js'
 export { projectMessageIdOf }
 
@@ -138,7 +138,7 @@ export function appendTo(state, inputs, { timeMs, dueAtMs }) {
     if (print !== undefined) throw wakeRefusal(WAKE_REFUSAL.conflict)
     if (isTaskWake(input) && wakesTask(state.pending, input)) throw wakeRefusal(WAKE_REFUSAL.unavailable)
     known.set(identityOf(input), input.print)
-    added.push(Object.freeze({ seq: seq++, ...input, timeMs, ...(input.class === WAKE_CLASS.ordinary ? { dueAtMs } : {}) }))
+    added.push(Object.freeze({ seq: seq++, ...input, timeMs, ...(input.class === WAKE_CLASS.ordinary ? { dueAtMs: isCheck(input) ? timeMs : dueAtMs } : {}) }))
   }
   if (added.length === 0 && stamps.size === 0) return { state, value: Object.freeze([]) }
   const pending = stamps.size === 0 ? state.pending

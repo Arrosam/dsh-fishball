@@ -40,6 +40,7 @@
  *   a live turn end, never when `llm/stream` is entered before the model runs.
  * - Turn facts: every turn end of the bound session is published once to `onTurnEnd` listeners,
  *   off the publication stack; a turn end this binding did not see is never invented (ruling c).
+ * - Watch checks (notices.js isCheck): given to an idle lane with nothing else waiting, or left out for good (`leaveOutChecks`).
  * - Standing (Q04): before a task lane activates, after each wait returns (idle, activation), inside the maintenance
  *   job right before `followup`, at the pre-step admission point and in the continuation branch, the lane's delivery
  *   standing (`standing(target)`, recipients.js) is read again; the judgement made when a batch was taken is never
@@ -57,6 +58,7 @@ import { HOST } from '../events/constants.js'
 import { codeOf } from '../events/diagnostics.js'
 import { createHandover } from '../events/handover.js'
 import { CONNECTOR_WAKE } from '../events/wake.js'
+import { isCheck } from './notices.js'
 import { buildProjectMessage, buildWakeMessage, completeWakeItems, freezeWakeMessage, isProjectMessage, isProjectMessageRecord, projectMessageMatches, verifyAdmission, wakeDigest } from './message.js'
 import { isWakeMessageId, messageIdOf, projectMessageIdOf } from './queue.js'
 import { MAIN_TARGET, matchesTarget, WAKE_STORE, wakeRefusal, wakeTarget } from './store.js'
@@ -432,6 +434,26 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     dismiss(lane, handoff.messageId, handoff.members.map(({ seq }) => seq), REASON.deliveryRetired)
   }
 
+  /**
+   * Leaves out the lane's waiting checks (notices.js isCheck): a check goes to an idle session with nothing else to do, or not at all.
+   * So the owner's words, an answer, a request or a worker's event never wait behind one, nor does one extend their quiet window.
+   * The round is over, never tried again; `failed`: because its session could not be run, which the board shows on the watch.
+   */
+  function leaveOutChecks(lane, failed = false) {
+    const taken = lane.queue.take({ include: isCheck })
+    if (taken !== null) dismiss(lane, taken.messageId, taken.members.map(({ seq }) => seq), undefined, OUTCOME.discarded, [], failed)
+    // Those their source holds back or no longer wants cannot be taken, and must not pile up either.
+    const rest = lane.queue.pending().filter(isCheck).map(({ seq }) => seq)
+    if (rest.length > 0) track(lane, lane.queue.settle(messageIdOf(rest, lane.target), OUTCOME.discarded, rest, [], undefined, failed))
+  }
+  /** Whether the lane has a check that must be left out now: other work waits or runs, or its source no longer wants it. */
+  function checksGiveWay(lane, include) {
+    if (!lane.queue.pending().some(isCheck)) return false
+    return needsResume(lane) || (lane.bound !== undefined && lane.bound.agent.status !== HOST.idle)
+      || lane.queue.dueAt((record) => isCheck(record) && include(record)) === null
+      || lane.queue.dueAt((record) => !isCheck(record) && include(record)) !== null
+  }
+
   /** An admitted step's continuation is given up (`reason`, logged): no resume input will be sent for it. */
   function dropRequest(lane, messageId, reason) {
     warn(WAKE_DRIVER.log.continuationDropped, messageId, reason)
@@ -632,7 +654,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     if (!canDispatch(lane)) return
     const standing = standingOf(lane)
     // Held waits for its next change (a queue write, a publication, an idle edge, a recheck): no retry timer.
-    if (standing.state === STANDING.held) return
+    if (standing.state === STANDING.held) return leaveOutChecks(lane)
     isolate(lane, standing)
     if (needsResume(lane) && !continues(lane.recovery, standing)) {
       dropRequest(lane, lane.recovery.messageId, standing.reason ?? WAKE_DRIVER.identityChanged)
@@ -655,6 +677,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
       return checkLane(lane)
     }
     const include = deliverable(standing)
+    if (checksGiveWay(lane, include)) leaveOutChecks(lane)
     const dueAt = needsResume(lane) ? now() : lane.queue.dueAt(include)
     if (dueAt === null) {
       disarmLane(lane)
@@ -680,11 +703,13 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     } catch (error) {
       if (closed) return
       warn(WAKE_DRIVER.log.activateFailed, codeOf(error))
+      leaveOutChecks(lane, true)
       return retryLater(lane)
     } finally {
       lane.activating = false
     }
-    if (closed || activated === WAKE_DRIVER.awaitBinding) return
+    if (closed) return
+    if (activated === WAKE_DRIVER.awaitBinding) return leaveOutChecks(lane, true)
     if (lane.bound === undefined) {
       warn(WAKE_DRIVER.log.notBound)
       return retryLater(lane)
@@ -828,6 +853,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
         lane.backoffUntilMs = 0
       })
     } catch {
+      leaveOutChecks(lane)
       return afterIdle(lane, gate)
     }
     void job.catch((error) => {
@@ -869,6 +895,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     // A direct input always enters; it carries queued work only while the lane is current, and only work of its identity.
     const standing = standingOf(lane)
     if (standing.state !== STANDING.current) return decision
+    leaveOutChecks(lane)
     const carried = decision.messages.find((message) => lane.frozen.has(message.id))
     // Never turn a foreign or edited same-id input back into the frozen message.
     if (carried && !ownedItems(lane, carried)) return decision
