@@ -268,6 +268,9 @@ function followUp({ wakes, facts }, task, key, units, address, restarted = false
 const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient !== FACT_RECIPIENT.task
   && wake.owner === undefined && (!isWatching(task) || (wake.recipient === FACT_RECIPIENT.project && wake.edge === firedWatchNotice(task)))
 
+/** Whether what waits for a task's Session on `wake` is a reminder, whose entry names the find: not the words of its owner or manager. */
+const bringsFind = ({ pendingKey, owner } = {}) => pendingKey !== undefined && pendingKey !== owner?.noticeId
+  && ![SCHEDULE.notice.addition, SCHEDULE.notice.exchange].some((prefix) => pendingKey.startsWith(prefix))
 /**
  * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
  * a presentation: after acceptance only the edge remains. A new run of the same step is new work.
@@ -453,7 +456,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       const { found: _told, ...record } = wakes[task.id]
       wakes[task.id] = record
       // No reminder brings it (the task waits for something else, or its work sessions run): it is told by itself, once.
-      if (!taskUnits(task).some(({ id }) => wakes[id]?.pendingKey !== undefined)) {
+      if (!taskUnits(task).some(({ id }) => bringsFind(wakes[id]))) {
         const noticeId = WATCH.ownNotice(found)
         facts[noticeId] = { noticeId, taskIds: [task.id], foundId: found, wake: true, text: WATCH.ownFound(task, task.watch.found), ...address }
       }

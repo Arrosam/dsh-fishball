@@ -98,6 +98,14 @@ for (const [doing, row, who] of [
   })
 }
 
+test('SW-FND-01 in progress with its manager\'s words not read yet: the find is told beside them, once', async (t) => {
+  const { w, id } = await arrange(t, {}, MANAGER)
+  accepted(await w.act(P.own, 'message', { taskId: id, text: 'fbtest use the short form' }))
+  await finds(w, id)
+  const read = await turn(w, id)
+  assert.deepEqual(['fbtest use the short form', LAMP].map((words) => read.filter((text) => text.includes(words)).length), [1, 1], json(read))
+})
+
 const BLOCKED = Object.freeze({ then: block(() => ({ kind: 'time', at: Date.now() + 5000 * HOUR })) })
 const IN_REVIEW = Object.freeze({ then: async (w, { id }) => accepted(await w.own(id, 'taskboard_submit_own', { taskId: id, review: REVIEW })) })
 const STEP_IN_REVIEW = Object.freeze({ make: procedure(true), then: (w, x) => stepDone(w, x, x.first, { review: REVIEW }) })
