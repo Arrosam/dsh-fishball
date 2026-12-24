@@ -71,8 +71,8 @@ Entry: [`../model-dialog.test.mjs`](<../model-dialog.test.mjs>). Ported from `te
 | SES-VIEW-EP-01 null / absent / not an array | EP | `sessions` [] |
 | SES-VIEW-EP-02 connecting / failed / not-set / unknown | EP | `sessions` [] even with a list |
 | SES-VIEW-EP-03 en/zh; SES-VIEW-EP-04 | EP | Untitled → "Untitled session" / "未命名会话"; heading word; titles verbatim |
-| SES-SB-EP-01 en/zh; -EP-02 | EP | The list `[data-fishball-target-sessions]` inside the target's item without a press, items with an ongoing dot and the title; no control; markup as text |
-| SES-SB-DT-01 (3) / SES-SB-ST-01..03 | DT / ST | No list without sessions, unknown or not connected; the list goes when sessions end, hides while the stream is not live; details disclosure unaffected |
+| SES-SB-EP-01 en/zh; -EP-02 | EP | The list `[data-fishball-target-sessions]` inside the target's item once its row is pressed, items with an ongoing dot and the title; no control; markup as text |
+| SES-SB-DT-01 (3) / SES-SB-ST-01..03 | DT / ST | No list without sessions, unknown or not connected; the list goes when sessions end, hides while the stream is not live; every row is collapsed at first (no list, no details), no frame expands one, and an expanded one stays so, also while another is opened, until pressed again |
 
 ## Not here
 

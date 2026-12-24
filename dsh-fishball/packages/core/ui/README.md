@@ -35,8 +35,8 @@ The guard override notice was removed by user decision. Other status and pairing
     descendants subtree from the frame's `viewers`/`projects`/`projectSessions` mapping, and task/
     unknown sessions to no deck; each entry is keyed to its issuer round and per-viewing-session state
     (drafts, pending post, closed decks, live frame) is kept apart;
-  - `client.strip.js`: each DSH target in the sidebar, its inline details, Connect / Cancel / Retry, its
-    pairing choices and its running managed sessions;
+  - `client.strip.js`: each DSH target in the sidebar, collapsed until the owner expands it: its running
+    managed sessions, its inline details, Connect / Cancel / Retry and its pairing choices;
   - `client.brand.js`: Fishball's logo, wordmark and state in DSH's sidebar brand row; the wide brand
     button opens the one manager session (LOGO-BUTTON);
   - One EventSource for the page (core's `/api/fishball/page/events`), demultiplexed by topic; other

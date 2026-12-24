@@ -504,14 +504,13 @@ export function registerTargetsCases() {
     const a = targetView(0, { control: 'connect', state: ST.notSet })
     const b = targetView(1, { control: 'connect', state: ST.notSet })
     await p.deliver((await viewModule()).targetsView(snapshotOf([a, b]), EN, zone))
-    // Rows may open one at a time (an accordion keeps every other row visible), so each is opened in turn.
-    const open = async (name) => { if (String(p.row(name).props['aria-expanded']) !== 'true') await p.toggle(name) }
-    await open(a.name)
+    await p.toggle(a.name)
     await p.press(p.control(p.item(a.name), FRAME.control.connect.en)[0])
     assert.equal(enabled(p.control(p.item(a.name), FRAME.control.connect.en)[0]), false, 'A\'s Connect not locked while sending')
-    await open(b.name)
+    await p.toggle(b.name)
     assert.equal(enabled(p.control(p.item(b.name), FRAME.control.connect.en)[0]), true, 'B\'s Connect locked by A\'s press')
-    await open(a.name)
+    await p.toggle(a.name)
+    await p.toggle(a.name)
     assert.equal(enabled(p.control(p.item(a.name), FRAME.control.connect.en)[0]), false, 'A\'s lock was lost by closing and reopening it')
     release()
     await p.settle()

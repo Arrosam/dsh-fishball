@@ -84,7 +84,7 @@ export async function sidebarPage(t, { lang = 'en', mark = true, navigation = tr
     async deliver(frame) { const live = streams(); assert.ok(live.length > 0, `no ${SIDEBAR.streamPath} stream: ${JSON.stringify(p.sources.opened.map((s) => s.url))}`); for (const s of live) s.deliver(frame); await p.settle() },
     async fail(closed) { for (const s of streams()) s.fail({ closed }); await p.settle() },
     async toggle(label) { await p.press(row(label)) },
-    /** Open `label`'s row unless it is open (rows may open one at a time). */
+    /** Open `label`'s row unless it is open. */
     async open(label) { if (expanded(row(label)) !== 'true') await p.press(row(label)) },
     press: (node) => p.press(node),
     /** Buttons and links under `among` whose own text is `label`. */

@@ -10,18 +10,18 @@
  * Fishball's (PLAN-MULTI §6.1). There is no chat-top card any more (D03).
  *
  * Every target is a row: its name as plain text (D06; never HTML), or Q01's placeholder, and its
- * state's dot and badge. Pressing a row expands its details inline in the sidebar, no modal (Q08);
- * the other rows stay in place. Selecting is a view selection only (Q09): it sends nothing and sets
- * no routing default. The details hold why, the address (the URL is shown only here, Q01), the
+ * state's dot and badge. Every row is collapsed when the page loads. Pressing one expands its running
+ * sessions and its details inline in the sidebar, no modal (Q08), until it is pressed again; the other
+ * rows stay as they are. Expanding is a view selection only (Q09): it sends nothing and sets no
+ * routing default. The details hold why, the address (the URL is shown only here, Q01), the
  * contributed-tool count with zero shown, the live-name capability, the target's control (Connect /
  * Cancel), Retry when failed, its pairing warning and choices, and a way to core's settings page,
  * where targets are added, removed and edited. Every press names the stable `targetId` (core's
  * `SEAM_TARGETS.route`). Connect opens the approval page in a new tab with no link back to this
  * page, and also shows it as a link (a browser may block an open after an await unnoticed).
  *
- * Under a target's row, without a press and whatever its details show, its running managed sessions
- * (`targetsView` `sessions`: the sessions this Fishball started or was handed on that DSH, while
- * they run): each a running dot and its title as plain text (D06). The list is named by its
+ * Under an expanded target's row (the owner, 2026-12-24), its running managed sessions (`targetsView`
+ * `sessions`: the sessions this Fishball started or was handed on that DSH, while they run): each a running dot and its title as plain text (D06). The list is named by its
  * heading for assistive technology only, as DSH's sidebar nests sessions under a workspace without
  * a caption. The items are not controls: the session lives on the remote DSH, so there is nothing
  * here to open. The list goes once no session runs, and while the stream is not live (it would be
@@ -270,8 +270,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One target: its row (name, dot, badge), its running sessions while the stream is live, and,
-     * while open, its details (Q08: inline, no modal).
+     * One target: its row (name, dot, badge) and, while open, its running sessions if the stream is
+     * live and its details (Q08: inline, no modal).
      */
     function Target({ ctx, kit, lang, presses, target, words, live, staleBadge, open, onToggle, labelMotion }) {
       const tone = toneOf(target, live)
@@ -291,21 +291,23 @@ window.__ModuleLoader__.load({
           // Plain text children: React escapes them, so a markup-looking name is shown as it is (D06).
           h('span', { className: C.name, 'data-fishball-target-name': true, 'data-placeholder': target.name === null ? '' : undefined }, name),
           h('span', { ref: badge, className: C.look }, h(Tag, { tone: tone.tag, className: C.badge }, h('span', { 'data-fishball-target-badge': true }, live ? target.badge : staleBadge)))),
-        live && target.sessions?.length > 0 ? h(Sessions, { target, words }) : null,
+        open && live && target.sessions?.length > 0 ? h(Sessions, { target, words }) : null,
         open ? h(Details, { ctx, kit, lang, presses, target, words, live, id: detailsId }) : null)
     }
 
     /**
-     * Which target's details are open: a view selection only (Q09), never sent anywhere. Held by
+     * Which targets are open: a view selection only (Q09), never sent anywhere. Held by
      * the part, not the component, because DSH remounts the sidebar's content between its rail,
      * its wide column and rc.1's drawer, and a rail dot opens its target in the wide list.
      */
     function selection() {
-      let current = null
+      let current = new Set()
+      const change = (edit) => { current = new Set(current); edit(current); for (const listener of [...listeners]) listener() }
       const listeners = new Set()
       return Object.freeze({
         get: () => current,
-        set(next) { if (next === current) return; current = next; for (const listener of [...listeners]) listener() },
+        open: (targetId) => change((ids) => ids.add(targetId)),
+        toggle: (targetId) => change((ids) => { if (!ids.delete(targetId)) ids.add(targetId) }),
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
       })
     }
@@ -332,7 +334,7 @@ window.__ModuleLoader__.load({
         const lang = kit.useLang(ctx)
         React.useEffect(() => { stream.use(lang) }, [lang])
         const { frame: view, health } = React.useSyncExternalStore(stream.subscribe, stream.get)
-        const openId = React.useSyncExternalStore(selected.subscribe, selected.get)
+        const openIds = React.useSyncExternalStore(selected.subscribe, selected.get)
         const labelMotion = Object.freeze({ allowed: kit.useMotionAllowed(), cardMotion })
         const live = health === kit.HEALTH.live
         const targets = view?.targets ?? []
@@ -346,7 +348,7 @@ window.__ModuleLoader__.load({
             targets.map((target) => h(RailDot, {
               key: target.targetId, kit, labelMotion, target, live,
               label: TARGETS_UI.railLabel(shownName(target), live ? target.badge : staleBadge), state: toneOf(target, live).dot,
-              onClick: () => { selected.set(target.targetId); expandSidebar() },
+              onClick: () => { selected.open(target.targetId); expandSidebar() },
             })))
         }
         const title = view?.title ?? TARGETS_UI.title[lang] ?? TARGETS_UI.title.en
@@ -362,7 +364,7 @@ window.__ModuleLoader__.load({
           targets.length === 0 ? null : h('ul', { className: C.list },
             targets.map((target) => h(Target, {
               key: target.targetId, ctx, kit, lang, presses, target, words: view.words, live, staleBadge, labelMotion,
-              open: openId === target.targetId, onToggle: () => selected.set(openId === target.targetId ? null : target.targetId),
+              open: openIds.has(target.targetId), onToggle: () => selected.toggle(target.targetId),
             }))))
       }
     }

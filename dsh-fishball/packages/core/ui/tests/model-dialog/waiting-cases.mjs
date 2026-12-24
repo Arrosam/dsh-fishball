@@ -4,7 +4,7 @@
  * - frame (targetsView): each session is {sessionId, title, state}; title falls back to the untitled
  *   word; state 'running' and 'waiting' pass through, any other word (or none) reads 'running';
  *   the view words gain `waiting`: en "Waiting for you", zh "等待你处理";
- * - sidebar (client.strip.js through fishball-ui's client): a waiting session is drawn with DSH's
+ * - sidebar (client.strip.js through fishball-ui's client), on an expanded row: a waiting session is drawn with DSH's
  *   StateDot state 'warning' (no spinner), a running one with 'ongoing'; each session item carries
  *   data-fishball-target-session-state="running" | "waiting".
  * Techniques: EP (state words: running, waiting, unknown, '', absent, a non-string), DT (state → dot ×
@@ -76,12 +76,14 @@ export function registerWaitingSessionsCases() {
     const p = await sidebarPage(c)
     const list = [session(0, STATE.running), session(1, STATE.waiting)]
     await p.deliver(await frameOf([targetView(0, { runningSessions: list })]))
+    await p.open(targetView(0).name)
     assertDrawn(p, list, 'mixed')
   })
   t('WAIT-SB-BVA-01', 'one waiting', 'a list of only one waiting session is drawn (a waiting session alone shows the list)', async (c) => {
     const p = await sidebarPage(c)
     const list = [session(0, STATE.waiting)]
     await p.deliver(await frameOf([targetView(0, { runningSessions: list })]))
+    await p.open(targetView(0).name)
     assertDrawn(p, list, 'one waiting')
   })
   t('WAIT-SB-ST-01', 'running → waiting → running', 'one session across frames: ongoing → warning → ongoing, its state hook following', async (c) => {
@@ -89,6 +91,7 @@ export function registerWaitingSessionsCases() {
     for (const state of [STATE.running, STATE.waiting, STATE.running]) {
       const list = [session(0, state)]
       await p.deliver(await frameOf([targetView(0, { runningSessions: list })]))
+      await p.open(targetView(0).name)
       assertDrawn(p, list, 'frame ' + state)
     }
   })
