@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, bid, evaluateContexts, taskRecord, tid } from './tb2a/world.mjs'
-import { P, QUESTION, T1, W1, accepted, fixture, json, next, world } from './ps1-worker/world.mjs'
+import { P, QUESTION, T1, W1, accepted, fixture, json, next, procedureTask, world } from './ps1-worker/world.mjs'
 import { newId } from './ps1-worker/unstarted.mjs'
 import { HOOK_DEF } from './v4-support.mjs'
 import { seedArm, seedLegacyWatching } from './watch-seed.mjs'
@@ -144,3 +144,49 @@ for (const status of CLOSED) {
     assert.deepEqual(await entries(), { watching: [], feedback: [], openRequests: [], leadFailures: [], dependencies: { [stays]: [T1.def, status] } })
   })
 }
+
+// What an open task or step of a Project waits on (the task's id and its status now, nothing else of it). Decision table:
+// the awaited task open / closed, in this Project / another; the hook a dependency / another; the block on a task / a step.
+test('OPEN-SNAP-DT-01 a Project\'s task blocked on another task shows that task\'s id and status now, also once it is dropped and has no entry itself; a block on the owner\'s answer or on a time stays reason and hook', async (t) => {
+  const [asking, timed] = [71, 72].map(tid)
+  const w = await world(t, { doc: fixture({
+    patch: { [T1.own2]: { status: S.blocked, block: dependency(1, T1.own) } },
+    tasks: [
+      taskRecord({ id: asking, projectId: P.own, status: S.blocked, block: feedback(2) }),
+      taskRecord({ id: timed, projectId: P.own, status: S.blocked, block: { id: bid(3), reason: REASON, createdAt: 1, hook: { kind: 'time', at: Date.now() + DAY_MS } } }),
+    ],
+  }) })
+  const blocks = async () => Object.fromEntries((await snapshot(w, P.own)).tasks.map((task) => [task.id, [task.status, task.block]]))
+  const others = { [asking]: [S.blocked, { reason: REASON, hook: 'userFeedback' }], [timed]: [S.blocked, { reason: REASON, hook: 'time' }] }
+  const waits = (status) => [S.blocked, { reason: 'fbtest after it', hook: 'dependency', dependsOn: T1.own, status }]
+  assert.deepEqual(await blocks(), { ...others, [T1.own]: [S.inProgress, undefined], [T1.own2]: waits(S.inProgress) })
+  await close(w, P.own, T1.own, S.dropped)
+  assert.deepEqual(await blocks(), { ...others, [T1.own2]: waits(S.dropped) }, 'the dropped task has no entry; its waiting task has')
+})
+
+test('OPEN-SNAP-DT-02 a Project\'s task that waits on a task of another Project shows its id and status now and nothing else of it', async (t) => {
+  const title = 'fbtest foreign card'
+  const w = await world(t, { doc: fixture({ patch: { [T1.sib]: { title }, [T1.own2]: { status: S.blocked, block: dependency(1, T1.sib) } } }) })
+  for (const status of [S.inProgress, S.dropped]) {
+    if (status === S.dropped) await close(w, P.sib, T1.sib, status)
+    const shown = await snapshot(w, P.own)
+    assert.deepEqual(ids(shown.tasks), [T1.own, T1.own2])
+    assert.deepEqual(shown.tasks.find((task) => task.id === T1.own2).block, { reason: 'fbtest after it', hook: 'dependency', dependsOn: T1.sib, status })
+    assert.ok(!json(shown).includes(title), 'no title of the other Project\'s task')
+  }
+})
+
+test('OPEN-SNAP-DT-03 a running procedure\'s step that waits on a task shows the block with that task\'s id and status now, also once it is dropped; the step beside it has no block', async (t) => {
+  const w = await world(t)
+  const { id, left, right } = await procedureTask(w)
+  const reason = 'fbtest step after it'
+  accepted(await w.manage(P.own, W1.step, { taskId: id, stepId: left, action: 'block', block: { reason, hook: { kind: 'dependency', taskId: T1.own } } }), 'precondition: block the step')
+  for (const status of [S.inProgress, S.dropped]) {
+    if (status === S.dropped) await close(w, P.own, T1.own, status)
+    const { procedure } = (await snapshot(w, P.own)).tasks.find((task) => task.id === id)
+    assert.deepEqual(procedure.steps, [
+      { id: left, name: 'Left', status: S.blocked, review: false, block: { reason, hook: 'dependency', dependsOn: T1.own, status } },
+      { id: right, name: 'Right', status: S.inProgress, review: false },
+    ])
+  }
+})

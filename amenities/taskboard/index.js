@@ -340,7 +340,7 @@ export async function apply(ctx, config) {
         const ownerWords = (exec) => ownerWordsOf(manager, exec)
         const splitTaskSessions = taskSessions()
         for (const tool of projectEntries({ service, agent, identity, ownerWords, taskSessions: splitTaskSessions })) agentCtx.tools.register(tool)
-        registerProjectPrompt(agentCtx, service, scope, splitTaskSessions)
+        registerProjectPrompt(agentCtx, service, scope, splitTaskSessions, store)
         agentCtx.effect(() => () => notifyChanged())
       }))
     }

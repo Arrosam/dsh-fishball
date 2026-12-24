@@ -8,7 +8,7 @@ import { GUIDE, NAMESPACE, TOOL } from './constants/host.js'
 import { PROJECT } from './constants/projects.js'
 import { isClosed, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { MANUAL_TABLE_TEXT, TASK_START_TEXT } from './constants/transitions.js'
-import { pendingHook } from './blocks.js'
+import { dependencyStatus, HOOK, pendingHook } from './blocks.js'
 import { requestsView } from './exchanges.js'
 import { MEMO_CONTEXT } from './constants/presentation.js'
 import { SCRIPT_WATCH } from './constants/script-watch.js'
@@ -46,22 +46,36 @@ function projectGuide(taskSessions) {
 
 /** A watch in one line of the snapshot; its prompt is on the card. No time of a check: each one would write the snapshot into the conversation again. */
 const watchSummary = ({ state, everyMinutes, hold, found }) => ({ state, everyMinutes, ...(hold === undefined ? {} : { hold }), ...(found ? { found } : {}) })
-const taskSummary = (task) => ({
+/**
+ * Why a task or step is blocked. One that waits on a task names it with its status now, as main's snapshot does: a dropped
+ * task is not listed here, and one of another Project never is.
+ */
+const blockSummary = ({ reason, hook }, statusOf) => ({
+  reason, hook: hook.kind, ...(hook.kind === HOOK.dependency ? { dependsOn: hook.taskId, status: statusOf(hook.taskId) } : {}),
+})
+const stepSummary = (step, statusOf) => ({
+  id: step.id, name: step.name, status: step.status, review: step.review === true,
+  ...(step.block?.hook?.kind === HOOK.dependency ? { block: blockSummary(step.block, statusOf) } : {}),
+})
+const taskSummary = (task, statusOf) => ({
   id: task.id, title: task.title, kind: task.kind, status: task.status, version: task.version,
   ...(task.review ? { review: task.review } : {}),
   ...(task.leadFailure ? { leadFailure: task.leadFailure } : {}),
   ...(task.watch?.state === WATCH_STATE.retired ? { watch: SCRIPT_WATCH.mark } : task.watch ? { watch: watchSummary(task.watch) } : {}),
-  ...(task.block?.hook ? { block: { reason: task.block.reason, hook: task.block.hook.kind } } : {}),
+  ...(task.block?.hook ? { block: blockSummary(task.block, statusOf) } : {}),
   ...(task.procedure ? {
     procedure: {
       name: task.procedure.name, stage: task.procedure.stage, complete: task.procedure.complete,
-      steps: (task.procedure.stages[task.procedure.stage]?.steps ?? []).map((step) => ({ id: step.id, name: step.name, status: step.status, review: step.review === true })),
+      steps: (task.procedure.stages[task.procedure.stage]?.steps ?? []).map((step) => stepSummary(step, statusOf)),
     },
   } : {}),
 })
 
-/** Render the live snapshot from the scoped board read; never touches memos or other Projects' tasks. */
-export function renderProjectBoard(view, scope) {
+/**
+ * Render the live snapshot from the scoped board read; never touches memos or other Projects' tasks. `statusOf(taskId)`: the
+ * status of a task that one of its own waits on, in whichever Project; null when it does not exist.
+ */
+export function renderProjectBoard(view, scope, statusOf) {
   if (view === undefined) return PROJECT_PROMPT.absent
   const own = view.projects.find((item) => item.id === scope.projectId)
   if (own === undefined) return PROJECT_PROMPT.absent
@@ -82,7 +96,7 @@ export function renderProjectBoard(view, scope) {
     counts: { direct: view.scope?.direct, subtree: view.scope?.subtree },
     projects: view.projects.map(({ id, name, parent_project_id, project_path, icon, direct, subtree }) => ({ id, name, parent_project_id, project_path, icon, direct, subtree })),
     // Open tasks only: DSH keeps every changed copy of this text in the conversation, and closed tasks only accumulate.
-    tasks: view.tasks.filter((task) => !isClosed(task)).map(taskSummary),
+    tasks: view.tasks.filter((task) => !isClosed(task)).map((task) => taskSummary(task, statusOf)),
     pendingReviews,
     waitingCards,
     // Requests its task sessions filed that wait for this manager's answer (exchanges.js).
@@ -95,7 +109,7 @@ export function renderProjectBoard(view, scope) {
  * Register the Project role's prompt content: the Project board guide (after the core persona) and a
  * live snapshot filtered by the trusted scope. No memo section or compaction reminder is registered.
  */
-export function registerProjectPrompt(agentCtx, service, scope, taskSessions) {
+export function registerProjectPrompt(agentCtx, service, scope, taskSessions, store) {
   const prompt = agentCtx.systemPrompt
   prompt.section({ name: PROJECT_PROMPT.sectionName, order: prompt.getSectionOrder(GUIDE.anchor) + GUIDE.offset, text: projectGuide(taskSessions) })
   prompt.context({
@@ -104,7 +118,10 @@ export function registerProjectPrompt(agentCtx, service, scope, taskSessions) {
     required: true,
     interpolate: false,
     text: () => {
-      try { return renderProjectBoard(service.read({}, scope), scope) } catch { return PROJECT_PROMPT.absent }
+      try {
+        const statuses = new Map(store.read().tasks.map((task) => [task.id, dependencyStatus(task)]))
+        return renderProjectBoard(service.read({}, scope), scope, (taskId) => statuses.get(taskId) ?? null)
+      } catch { return PROJECT_PROMPT.absent }
     },
   })
 }
