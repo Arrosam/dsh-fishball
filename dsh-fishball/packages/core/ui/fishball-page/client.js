@@ -324,10 +324,10 @@ window.__ModuleLoader__.load({
       seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, seatGapPx: 8,
       /**
        * The main session's wide row (the owner, 2026-12-25): taller than a Project's, with a larger tile and name.
-       * The tile starts `seatShiftPx` before the Projects' icon column; `edgePx` is above the row and between it
+       * The tile starts `seatShiftPx` before the Projects' icon column, so that all the names start at one x; `edgePx` is above the row and between it
        * and the line under it, `belowPx` between that line and what follows. The rail keeps its icon sizes.
        */
-      main: Object.freeze({ rowPx: 44, seatPx: 26, seatShiftPx: 3, seatGapPx: 9, namePx: 15, edgePx: 6, belowPx: 4 }),
+      main: Object.freeze({ rowPx: 44, seatPx: 26, seatShiftPx: 5, seatGapPx: 7, namePx: 15, edgePx: 6, belowPx: 4 }),
       /** The spinner a folded row shows for a hidden running session. */
       heldSpinPx: 12,
       /** A session counts as active for this long after its last message (owner, 2026-12-21). */
