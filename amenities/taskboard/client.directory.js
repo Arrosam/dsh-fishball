@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
 
       /**
        * Every screen's frame: its heading (focused on open), `corner` and `lines`; Home's bar is main's mark in the
-       * cockpit band, a Project's own board has that Project's (`mark`), a child's is Back and its directory (the owner, 2026-12-05). `quote` (`{ id, onClick }`, a Project's
+       * cockpit band, a Project's own board has that Project's (`mark`), a child's is its directory (the owner, 2026-12-05), after Back on a screen that has one (a Project's page has none). `quote` (`{ id, onClick }`, a Project's
        * screen) makes the directory's current level quote that Project.
        */
       function Screen({ t, title, mark, back, trail, quote, corner, band, focus, headingRef, lines, extra, children }) {
@@ -21,12 +21,12 @@ window.__ModuleLoader__.load({
         // The board passes its own ref, so an action that removes the focused control can move focus here.
         const heading = headingRef ?? own
         React.useEffect(() => { if (focus) heading.current?.focus({ preventScroll: true }) }, [])
-        const top = h('div', { className: S.top }, ...(back
-          ? [iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }), h(Crumbs, { t, trail, title, quote, headingRef: heading })]
+        const top = h('div', { className: S.top }, ...(trail
+          ? [back ? iconButton(back.label, IconChevronLeftOutlineRegular, back.onClick, { [HOOK.action]: BOARD.action.back }) : null, h(Crumbs, { t, trail, title, quote, headingRef: heading })]
           : [mark ?? h(MainMark, { size: BOARD.headingIconPx, className: S.headingIcon }), h('h2', { className: S.heading, tabIndex: -1, ref: heading }, title)]), corner ?? null)
         // A child screen enters whole; Home's zones enter on their own (client.board.js Zone).
-        return h('section', { className: classes(S.screen, back && S.enter), 'aria-label': title, ...extra },
-          h('header', { className: back ? S.sticky : S.cockpit, [HOOK.sticky]: true }, top, band),
+        return h('section', { className: classes(S.screen, trail && S.enter), 'aria-label': title, ...extra },
+          h('header', { className: trail ? S.sticky : S.cockpit, [HOOK.sticky]: true }, top, band),
           lines.filter(Boolean).map((line, index) => h(Notice, { key: index, ...line })),
           children)
       }

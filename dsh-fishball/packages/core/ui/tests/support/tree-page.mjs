@@ -323,7 +323,7 @@ function prepareTree(args, spec, createReact) {
     },
   }
   ctx[spec.service.stream] = stream
-  const board = { openProject(target) { world.boardOpens.push({ ...target }) } }
+  const board = { openProject(target) { world.boardOpens.push({ ...target }) }, openRoot() {} }
   ctx.get = (name) => (name === spec.service.stream ? stream : name === spec.service.board ? board : name === spec.service.status ? sessionStatus : ctx[name])
   // `heldSettings`: DSH's one settings read is still unanswered (its forms loading) until answerSettings.
   const coreForm = store({ status: spec.heldSettings ? 'loading' : 'ready', writable: true, value: {}, base: {}, revision: 1 })

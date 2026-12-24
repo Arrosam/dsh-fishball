@@ -173,7 +173,7 @@ function clickTarget(row) {
 async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], activity = {}, openHandler, session, nav = {}, now = NOW } = {}) {
   const state = {
     opens: [], provided: new Map(), current: store({ key: null }), listed: [...listed], activity: { ...activity },
-    refreshes: [], subs: [], expands: 0, boardOpens: [], bindings: new Map(), lastFrame: {}, health: HEALTH.live, React: null, openHandler: openHandler ?? null,
+    refreshes: [], subs: [], expands: 0, boardOpens: [], rootOpens: [], bindings: new Map(), lastFrame: {}, health: HEALTH.live, React: null, openHandler: openHandler ?? null,
     /** DSH's Session status table (ctx.uiSession.sessionStatus): empty here. */
     status: store(new Map()),
   }
@@ -214,7 +214,7 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
         openSession(id) { state.opens.push(id); return (state.openHandler ?? defaultOpen)(id, state) },
         async archiveSession() {}, async startSession() {}, async forkSession() {},
       }
-      const services = { [SERVICE.stream]: stream, [SERVICE.board]: { openProject(target) { state.boardOpens.push({ ...target }) } } }
+      const services = { [SERVICE.stream]: stream, [SERVICE.board]: { openProject(target) { state.boardOpens.push({ ...target }) }, openRoot(target) { state.rootOpens.push({ ...target }) } } }
       ctx.get = (name) => (Object.hasOwn(services, name) ? services[name] : ctx[name])
       nav.prepare?.(pageArg, ctx, state)
     },
@@ -365,6 +365,19 @@ caseTest('SPS-MAIN-UC-01', 'return to main', 'pressing the main row while a Proj
   await tp.press(tp.mainRow())
   assert.equal(tp.state.opens.length, opens, 'pressing main while main is shown opened a session')
   assert.equal(tp.current(), MAIN)
+})
+
+caseTest('SPS-MAIN-UC-02', 'main\'s board to its top', 'pressing the main row, from a Project session and with main shown, asks the board service each time to put main\'s board back at its top (openRoot {sessionId: <main id>}); opening a Project does not', async (c) => {
+  const a = project('a', 'Alpha')
+  const tp = await readyPage(c, [a])
+  await tp.press(tp.projectRow(a))
+  assert.deepEqual(tp.state.rootOpens, [], 'a Project opened')
+  await tp.press(tp.mainRow())
+  assert.equal(tp.current(), MAIN, 'main shown')
+  assert.deepEqual(tp.state.rootOpens, [{ sessionId: MAIN }], 'from Alpha')
+  await tp.press(tp.mainRow())
+  assert.deepEqual(tp.state.rootOpens, [{ sessionId: MAIN }, { sessionId: MAIN }], 'with main shown')
+  assert.deepEqual([tp.state.boardOpens, tp.page.log.errors], [[], []])
 })
 
 /** Main-row status decision table: how the page starts -> the status word and whether Retry follows. */

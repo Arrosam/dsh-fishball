@@ -4,12 +4,12 @@
 // information are the served client of the DSH under test (view/dsh-sidebar.mjs). EP / DT / ST, from the requirements alone.
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { FIXTURE } from './view/constants.mjs'
+import { FIXTURE, TASKBOARD } from './view/constants.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, okJson, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, findControls, isDisabled, show } from './view/tbui-readers.mjs'
 import { dshSidebar, savedLayouts } from './view/dsh-sidebar.mjs'
-import { LIBRARY, TCP, docs, failBay, notes, shelf, frameOf, scene, visit, askMain, assertArchivedPage, openLibrary, assertClean, rootOf, assertPlace } from './view/project-sessions.mjs'
+import { LIBRARY, TCP, docs, failBay, notes, shelf, frameOf, scene, visit, askMain, assertArchivedPage, openLibrary, assertClean, assertHome, rootOf, assertPlace } from './view/project-sessions.mjs'
 
 /** The entry's session (docs, whose board is left at its procedure library), and main. */
 const D = docs.projectSessionId
@@ -133,6 +133,24 @@ export function registerEntrySidebar() {
       assertClean(s.tab, label)
     })
   }
+
+  // ================================================================ the sidebar's main row
+  caseTest('TES-10', 'openRoot', 'ST (main\'s board at an archived Project\'s page): openRoot for main, asked from another session or with main on screen, puts the board back at its top, Default Project; with the board closed by the owner it opens none', async (c) => {
+    const s = await onDsh(c, M)
+    const openRoot = async () => { s.tab.world.root.get(TASKBOARD.service).openRoot({ sessionId: M }); await s.tab.settle() }
+    await askMain(s, shelf)
+    await openRoot()
+    assertHome(s, 'main on screen')
+    await askMain(s, shelf)
+    await visit(s, notes.projectSessionId)
+    await openRoot()
+    await visit(s, M)
+    assertHome(s, 'asked from notes\' session')
+    await moved(s, (o) => o.close(M))
+    await openRoot()
+    assert.deepEqual(s.sidebar.boards(M), [], 'the closed board stays closed')
+    assertClean(s.tab, 'openRoot')
+  })
 
   // ================================================================ a Project without a running session
   const bare = tbuiProject('p_tes_bare', 'Bare bay', { legacy: true })

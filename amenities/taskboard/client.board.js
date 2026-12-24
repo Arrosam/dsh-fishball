@@ -258,7 +258,7 @@ window.__ModuleLoader__.load({
        * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
        * headed by Default's name), or the Project whose own Project session shows it.
        * `arrivals` (`createArrivals`) hands on the Project place the sidebar asked main's board for; `arrival` numbers this
-       * session's entries that show the board, each of which puts it back at `root`. `onLeave` calls back when the
+       * session's entries that show the board and the sidebar's returns to main, each of which puts it back at `root`. `onLeave` calls back when the
        * board's session goes off screen.
        */
       function ManagerBoard({ t, board, lost, closed, recovered, language, inputActions, page, root, arrivals, arrival, onLeave }) {
@@ -440,13 +440,12 @@ window.__ModuleLoader__.load({
         const archivedIds = archivedIdsOf(list(board.projects), forest)
         const emptied = own && !archivedIds.has(here)
           && !board.tasks.some((task) => isOpen(task) && !archivedIds.has(task.project_id) && forest.path(task.project_id).some((level) => level.id === here))
-        // A Project's title bar: Back to its parent level, its directory; its header strip owns lifecycle actions.
-        // The root of a Project session's board has no level above it: no Back and no directory.
+        // A Project's title bar: its directory; its header strip owns lifecycle actions.
+        // The root of a Project session's board has no level above it: no directory.
         const parentPlace = own ? null : {
           trail: trailTo(project.parent_project_id ?? BOARD.home),
           // The directory's current level quotes this Project, as a card's title quotes its task.
           quote: { id: project.id, onClick: (event) => quoteProject(project, event) },
-          back: { label: t('back'), onClick: () => visit({ at: project.parent_project_id ?? BOARD.home, back: true }) },
         }
         return framed(h(Screen, {
           ...frame, title: project.name, mark: h(ProjectMark, { project }), ...parentPlace,
@@ -518,7 +517,7 @@ window.__ModuleLoader__.load({
        * stays collapsed until the next entry, and the column's own expand or the header checklist reopens it in place.
        * A board already displayed is not opened again: DSH would flash its pane. The body stays mounted between entries,
        * so each such entry is also counted (`countOf`) for the board to return to its root. Main is entered as before (its
-       * board is left alone) unless the sidebar opens a Project's page there (`openPlace`).
+       * board is left alone) unless the sidebar opens a Project's page there (`openPlace`) or its main row is pressed (`openRoot`).
        * Leaving for one of DSH's global panels (Plugins, Scheduled tasks) and coming back is an entry too (the owner, 2026-12-22).
        */
       function createArrivals(ctx, showBoard) {
@@ -537,10 +536,15 @@ window.__ModuleLoader__.load({
         // The sessions whose board is displayed, as last seen while each was on screen.
         const displayed = new Set()
         const isExpanded = () => ctx.sidebarRight.isExpanded?.() === true
-        // Each session's entries that showed its board, and the mounted tabs following their own session's.
+        // Each session's returns of its board to its root, and the mounted tabs following their own session's.
         const counts = new Map()
         const listeners = new Set()
         const countOf = (sessionId) => counts.get(sessionId) ?? 0
+        /** Puts `sessionId`'s board, if it has one mounted, at its asked place or its root. */
+        const openRoot = (sessionId) => {
+          counts.set(sessionId, countOf(sessionId) + 1)
+          for (const listener of listeners) listener()
+        }
         ctx.effect(() => mounted.subscribe(() => {
           const now = mounted.getSnapshot()
           if (now !== awaiting?.sessionId) awaiting = undefined
@@ -551,6 +555,7 @@ window.__ModuleLoader__.load({
         const arrivals = {
           mounted,
           countOf,
+          openRoot,
           subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
           /** Main (`sessionId`), on screen or about to be, shows its board at Project `at`. */
           openPlace(sessionId, at) {
@@ -596,8 +601,7 @@ window.__ModuleLoader__.load({
               expected = undefined
             }
             if (root !== BOARD.home || asked) {
-              counts.set(sessionId, countOf(sessionId) + 1)
-              for (const listener of listeners) listener()
+              openRoot(sessionId)
               if (dismissed || displayed.has(sessionId)) return
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
               // rather than taking the header (and its checklist) down from inside an effect.
@@ -642,7 +646,11 @@ window.__ModuleLoader__.load({
         }
         const arrivals = createArrivals(ctx, showBoard)
         // The page's sidebar opens a Project here that has no session DSH can show (none, not started, archived): its page is a place on main's board.
-        ctx.provide(BOARD.service, Object.freeze({ openProject: ({ sessionId, projectId }) => arrivals.openPlace(sessionId, projectId) }))
+        // Its main row puts main's board back at the top.
+        ctx.provide(BOARD.service, Object.freeze({
+          openProject: ({ sessionId, projectId }) => arrivals.openPlace(sessionId, projectId),
+          openRoot: ({ sessionId }) => arrivals.openRoot(sessionId),
+        }))
         ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
         ctx.effect(() => {
           const style = document.createElement('style')

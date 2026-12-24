@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
        * here, so the list never needs the board open.
        */
       pageStream: 'fishballPageStream', topic: 'fishball-taskboard', projects: 'projects',
-      /** The task board's client service that opens a Project's page on main's board (taskboard client.resources.js BOARD.service), restated. */
+      /** The task board's client service that opens a Project's page on main's board and puts that board back at its top (taskboard client.resources.js BOARD.service), restated. */
       boardView: 'fishballTaskboardView',
       /**
        * Fishball's cards: core's topic on the same stream (fishball-shared SEAM_PAGE_STREAM.topic.asks) with every
@@ -4155,7 +4155,8 @@ window.__ModuleLoader__.load({
               icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, { ...shown, size: wide ? TREE.seatPx : TREE.railSeatPx })),
               meta: status === null ? h(Activity, { hidden: null, time: timeOf(facts.at, time, false) }) : null,
               light: lightOf(facts), unread: facts.unread,
-              onClick: () => session.back(),
+              // Main's board returns to Default Project, a Project's page having no Back of its own (the owner, 2026-12-24).
+              onClick: () => { session.back(); ctx.get?.(SIDEBAR.boardView)?.openRoot({ sessionId: assigned }) },
             }),
             status === null ? null : h(React.Fragment, null,
               // The status's live region holds its whole sentence for assistive technology (visually

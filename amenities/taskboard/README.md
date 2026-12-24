@@ -159,7 +159,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   (In progress, Blocked, Awaiting review and Watching; no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
   (two rows, the third peeking; a zone has no click of its own: its heading or body presses its numeral — Needs you Awaiting review, Running In progress, Blocked Blocked — which is highlighted and lists that status), next steps and memos; the band's Procedures button
   opens the global procedures. The board lists no Projects: the page's sidebar list "Project sessions" is the only one, and it
-  opens an archived Project's page here through the client service `fishballTaskboardView.openProject`. Archived Projects are excluded from
+  opens an archived Project's page here through the client service `fishballTaskboardView.openProject`; its Main
+  session row puts the board back at Home (`openRoot`). Archived Projects are excluded from
   Home's counts and zones. A **Project** shows its own tasks in status sections
   under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar (work
   statuses only; watching tasks are not in it) and counts. A non-Default Project page header carries

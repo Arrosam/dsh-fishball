@@ -1,8 +1,8 @@
 /**
- * The title bar and directory (TBD-*; DIR, the owner, 2026-12-05): Back and the directory nav on every child screen,
- * the current level its h2 (aria-current page, focused after a move); Back to the parent level or the place a screen was
- * opened from, restoring that place's scroll offset; forward moves open at the top; the "…" list's motion (DISCLOSE); the
- * current Project's quote (PQ). The fold's boundary is TBPV-BVA-02.
+ * The title bar and directory (TBD-*; DIR, the owner, 2026-12-05): the directory nav on every child screen, with Back on
+ * all but a Project's page (the owner, 2026-12-24), the current level its h2 (aria-current page, focused after a move);
+ * a crumb to its level, Back to the place a screen was opened from, restoring that place's scroll offset; forward moves
+ * open at the top; the "…" list's motion (DISCLOSE); the current Project's quote (PQ). The fold's boundary is TBPV-BVA-02.
  */
 import assert from 'node:assert/strict'
 import { until } from 'fishball-test-helpers/wait'
@@ -56,13 +56,11 @@ async function offsetIs(tab, value, why) {
 const blurAll = (tab) => { for (const e of tab.world.dom.hosted()) e.focused = false }
 const headingFocused = (tab) => tab.world.dom.hosted().some((e) => e.localName === 'h2' && e.getAttribute(H.current) === DIR.page && e.focused)
 /**
- * A child screen's title bar: one Back (aria-label "Back") and one directory nav, both in the same header, the nav
+ * A child screen's title bar: one directory nav, after one Back (aria-label "Back") unless `backs` is 0, in the same header, the nav
  * starting with the Home fish crumb (aria-label "Home", no visible text) and ending in the current h2 named `name`.
  */
-function assertChildBar(tab, name, why) {
-  const [b, moreBack] = back(tab)
-  assert.ok(b && !moreBack, why + ': one Back')
-  assert.equal(b.props['aria-label'], DIR.copy.back, why + ': Back\'s label')
+function assertChildBar(tab, name, why, backs = 1) {
+  assert.deepEqual(back(tab).map((n) => n.props['aria-label']), Array(backs).fill(DIR.copy.back), why + ': ' + backs + ' Back')
   const [n, moreNav] = nav(tab)
   assert.ok(n && !moreNav, why + ': one directory nav')
   const home = homeCrumb(tab)
@@ -71,8 +69,8 @@ function assertChildBar(tab, name, why) {
   const h = heading(tab)
   assert.ok(h && contains(n, h), why + ': the current level is the h2 in the nav')
   if (name !== undefined) assert.equal(norm(textOf(h)), name, why + ': the current level')
-  const header = findAll(tab.tree(), (x) => x !== n && contains(x, n) && contains(x, b)).at(-1)
-  assert.ok(header, why + ': Back and the nav share the title bar')
+  const header = findAll(tab.tree(), (x) => x !== n && contains(x, n) && back(tab).every((b) => contains(x, b))).at(-1)
+  assert.ok(header, why + ': the nav and any Back share the title bar')
 }
 
 // ------------------------------------------------------------------------------- PQ: the current Project's quote (feature 2)
@@ -93,11 +91,11 @@ const lines = (tab) => [...tab.lines(Q.role.status), ...tab.lines(Q.role.alert)]
 export function registerDirectoryCases() {
   // ================================================================ title bars (EP; Home's is cases.mjs TBV-UC-01)
   for (const [label, p, ancestors, deletable] of [['Default Project', DEFAULT_PROJECT, [], false], ['a root', R, [], true], ['a nested Project', C, [R], true]]) {
-    caseTest('TBD-EP-02', label, label + ': Back and the directory (Home fish' + (ancestors.length ? ', ' + ancestors.map((x) => x.name).join(', ') : '') + ', then the h2 "' + p.name + '") in the sticky header with the summary counts; no "Task board" title, no Settings gear; Procedures' + (deletable ? ' and Delete project' : ', no Delete project') + '; no breadcrumb outside the header', async (c) => {
+    caseTest('TBD-EP-02', label, label + ': the directory without Back (Home fish' + (ancestors.length ? ', ' + ancestors.map((x) => x.name).join(', ') : '') + ', then the h2 "' + p.name + '") in the sticky header with the summary counts; no "Task board" title, no Settings gear; Procedures' + (deletable ? ' and Delete project' : ', no Delete project') + '; no breadcrumb outside the header', async (c) => {
       const tab = await at(c, p.id)
-      assertChildBar(tab, p.name, label)
+      assertChildBar(tab, p.name, label, 0)
       const band = sticky(tab)
-      assert.ok(band && contains(band, nav(tab)[0]) && contains(band, back(tab)[0]), 'the title bar is in the sticky header')
+      assert.ok(band && contains(band, nav(tab)[0]), 'the title bar is in the sticky header')
       assert.ok(tab.byAttr(H.count).some((n) => contains(band, n)), 'the summary counts in the sticky header')
       assert.deepEqual(crumbs(tab), [DIR.crumb.home, ...ancestors.map((x) => x.id)], 'the crumbs')
       assert.ok(!norm(textOf(band)).includes(DIR.copy.title), 'no "Task board" title on a Project')
@@ -180,7 +178,7 @@ export function registerDirectoryCases() {
     await pressBack(inC)
     assert.equal(current(inC), C.name, 'the task flow → Child two')
   })
-  caseTest('TBD-ST-05', 'Back and scroll', 'forward moves (a Project opened from the sidebar) open at the top; Back goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no Back or directory); a crumb jump back restores Home\'s offset; a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
+  caseTest('TBD-ST-05', 'moves and scroll', 'forward moves (a Project opened from the sidebar) open at the top; the parent\'s crumb goes to the parent level, focuses its current h2 and restores each place\'s offset (Child two → Root one 300 → Home 250, no directory); a later forward move to Root one opens at the top again; Settings\' Back restores Home\'s offset', async (c) => {
     const tab = await at(c, null)
     scrollport(tab).scrollTop = 250
     await tab.openProject(R.id)
@@ -189,17 +187,15 @@ export function registerDirectoryCases() {
     await tab.openProject(C.id)
     await offsetIs(tab, 0, 'Child two opens at the top')
     blurAll(tab)
-    await pressBack(tab)
-    assert.ok(current(tab) === R.name && headingFocused(tab), 'Back → Root one, its h2 focused: ' + current(tab))
-    await offsetIs(tab, 300, 'Back restores Root one')
-    await pressBack(tab)
-    assert.deepEqual([nav(tab).length, back(tab).length, Boolean(sticky(tab))], [0, 0, true], 'Back → Home')
-    await offsetIs(tab, 250, 'Back restores Home')
+    await tab.press(tab.byAttr(H.crumb, R.id)[0], 'Root one\'s crumb')
+    assert.ok(current(tab) === R.name && headingFocused(tab), 'the crumb → Root one, its h2 focused: ' + current(tab))
+    await offsetIs(tab, 300, 'the crumb restores Root one')
+    await tab.press(homeCrumb(tab), 'Home crumb')
+    assert.deepEqual([nav(tab).length, Boolean(sticky(tab))], [0, true], 'the Home crumb → Home')
+    await offsetIs(tab, 250, 'the crumb restores Home')
     await tab.openProject(R.id)
     await offsetIs(tab, 0, 'a forward move opens at the top, not at the old offset')
-    await tab.openProject(C.id)
     await tab.press(homeCrumb(tab), 'Home crumb')
-    await offsetIs(tab, 250, 'a crumb jump restores Home')
     scrollport(tab).scrollTop = 180
     await tab.press(tab.action(A.settings)[0], 'gear')
     await offsetIs(tab, 0, 'Settings opens at the top')
