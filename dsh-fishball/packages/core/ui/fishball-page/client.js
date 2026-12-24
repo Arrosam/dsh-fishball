@@ -166,6 +166,7 @@ window.__ModuleLoader__.load({
     /** DSH's turn group keeps Fishball's Markdown bubbles outside the process disclosure. */
     const MESSAGE = Object.freeze({
       tool: 'message_user', argument: 'message', meta: 'fishballMessage',
+      quoteArgument: 'quote', quoteMessageIdArgument: 'quoteMessageId', quoteMeta: 'fishballMessageQuote',
       kind: 'fishball-message', target: 'chat', groupTree: 'turn',
       visibility: Object.freeze({ visible: 'visible', hidden: 'hidden' }),
       event: Object.freeze({ direct: 'tool/call', program: 'tool/ptc-dispatch-start', result: 'tool/result',
@@ -177,6 +178,8 @@ window.__ModuleLoader__.load({
       role: Object.freeze({ start: 'start', update: 'update' }),
       unknownTool: 'UNKNOWN_TOOL', slot: 'conversation.chat.node', locale: 'chat',
       bubble: 'data-fishball-message', sent: 'data-fishball-sent', textInteractionSource: 'data-text-interaction-source',
+      quoteBar: 'data-fishball-quote', quoteExpanded: 'data-quote-expanded', quoteHighlight: 'fishball-quote-highlight',
+      quoteHighlightMs: 1600, quoteScroll: Object.freeze({ behavior: 'smooth', block: 'center' }),
       // After the call's own tool row: on a reloaded page that row also anchors at the `tool/call` seq
       // (no streamed delta is left), and a tie leaves the order to the engine. DSH places its own
       // synthetic rows the same way (ui-chat CHAT_SYNTHETIC_SEQ_OFFSETS, at most ±0.9).
@@ -432,6 +435,11 @@ window.__ModuleLoader__.load({
         `${root}:not(${deepseek}) ${avatarOf}{background:${fishEye} center/contain no-repeat ${fish.bodyColor};${masked(fishBody)}}`,
         `${root}${deepseek} ${avatarOf}{background:${AVATAR.deepseekColor};${masked(deepseekMark)}}`,
         `${root} ${message}>[data-slot="conversation.chat.node"]>*{padding:8px 14px;border-radius:var(--dsw-radius-xs) var(--dsw-radius-xl) var(--dsw-radius-xl) var(--dsw-radius-xl);background:var(--dsw-alias-bg-module-platform);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l2);min-width:0}`,
+        // The quote strip sits above the Markdown inside the bubble, clamped to two lines until a
+        // click cannot jump (no target found) and unfolds the full quote text.
+        `${root} ${message} [${MESSAGE.quoteBar}]{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;width:100%;margin:0 0 6px;padding:4px 8px;border:0;border-left:2px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);background:var(--dsw-specific-bubble);color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xxs-12);text-align:left;cursor:pointer}`,
+        `${root} ${message} [${MESSAGE.quoteBar}][${MESSAGE.quoteExpanded}]{display:block;-webkit-line-clamp:unset}`,
+        `${root} .${MESSAGE.quoteHighlight}{box-shadow:0 0 0 2px var(--dsw-alias-brand-primary,var(--dsw-alias-border-l2))!important;transition:box-shadow .2s ease}`,
         // Tables stay inside the bubble and scroll there (the user, 2026-11-28: wide tables were cut
         // off at the bubble's edge). DSH's wide-table wrapper (`.md-table-wide`) breaks out of the
         // column and, on hover-capable pointers, scrolls only while hovered (overflow-x hidden
@@ -667,11 +675,13 @@ window.__ModuleLoader__.load({
     const BRAND_ICON = Object.freeze({ [AVATAR.brand.style.fishball]: FishMark, [AVATAR.brand.style.deepseek]: FishLogo })
 
     /** Direct calls record JSON text; a PTC dispatch records already normalized arguments. */
+    function parsedArguments(args) {
+      if (typeof args !== 'string') return args
+      try { return JSON.parse(args) } catch { return null }
+    }
+
     function messageOf(args) {
-      if (typeof args === 'string') {
-        try { args = JSON.parse(args) } catch { return null }
-      }
-      const text = args?.[MESSAGE.argument]
+      const text = parsedArguments(args)?.[MESSAGE.argument]
       return typeof text === 'string' && text.trim() !== '' ? text : null
     }
 
@@ -680,16 +690,36 @@ window.__ModuleLoader__.load({
       return turn <= cutover.lastLegacyTurn ? MESSAGE.phase.legacy : MESSAGE.phase.direct
     }
 
-    function messageNode(context, { text, visibility, turn, phase, seq, step }) {
+    /** A usable quote needs a non-blank `quote`; `quoteMessageId` is optional and also trimmed-checked. */
+    function quoteInfo(quote, quoteMessageId) {
+      if (typeof quote !== 'string' || quote.trim() === '') return null
+      const id = typeof quoteMessageId === 'string' && quoteMessageId.trim() !== '' ? quoteMessageId : undefined
+      return { quote, ...(id === undefined ? {} : { quoteMessageId: id }) }
+    }
+
+    function argQuote(args) {
+      const parsed = parsedArguments(args)
+      if (!parsed || typeof parsed !== 'object') return null
+      return quoteInfo(parsed[MESSAGE.quoteArgument], parsed[MESSAGE.quoteMessageIdArgument])
+    }
+
+    function sentQuote(data) {
+      const meta = data?.meta?.[MESSAGE.quoteMeta]
+      if (!meta || typeof meta !== 'object') return null
+      return quoteInfo(meta.quote, meta.quoteMessageId)
+    }
+
+    function messageNode(context, { text, visibility, turn, phase, seq, step, quote, quoteMessageId }) {
       if (text === null || context.start === undefined) return null
       const location = context.start.location
       const current = context.current.get(MESSAGE.target)
-      if (current?.data.text === text && current.location === location && current.visibility === visibility) return current
+      if (current?.data.text === text && current?.data.quote === quote && current?.data.quoteMessageId === quoteMessageId
+        && current.location === location && current.visibility === visibility) return current
       return {
         key: context.key, kind: MESSAGE.kind, id: context.id, target: MESSAGE.target,
         anchorSeq: phase === MESSAGE.phase.legacy ? seq + MESSAGE.anchorOffset : seq,
         location, visibility, groupTree: MESSAGE.groupTree,
-        data: Object.freeze({ text, turn, phase, seq, step }),
+        data: Object.freeze({ text, turn, phase, seq, step, ...(quote !== undefined ? { quote, ...(quoteMessageId !== undefined ? { quoteMessageId } : {}) } : {}) }),
       }
     }
 
@@ -736,8 +766,10 @@ window.__ModuleLoader__.load({
           if (event.type === MESSAGE.event.assistant) return { phase: MESSAGE.phase.direct, ready: false,
             seq: event.seq, turn: event.data.turn, step: event.data.step }
           const settled = event.type === MESSAGE.event.result || event.type === MESSAGE.event.programResult
+          const quote = settled ? sentQuote(event.data) : argQuote(event.data.arguments)
           return { phase: settled ? MESSAGE.phase.sent : MESSAGE.phase.legacy, ready: true,
             text: settled ? sentText(event.data) : messageOf(event.data.arguments),
+            ...(quote !== null ? { quote: quote.quote, quoteMessageId: quote.quoteMessageId } : {}),
             seq: event.seq, turn: event.data.turn ?? location?.turn?.turn, visibility: MESSAGE.visibility.visible }
         },
         update: (context, { event }) => {
@@ -819,18 +851,52 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Find the quoted message's seat in the current document without throwing on odd ids. */
+    function findQuotedElement(id) {
+      if (typeof document === 'undefined' || typeof id !== 'string' || id === '') return null
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(id) : String(id).replace(/["\\]/g, '\\$&')
+      for (const selector of [`[data-message-id="${escaped}"]`, `[data-chat-node-key="${escaped}"]`]) {
+        try { const found = document.querySelector(selector); if (found) return found } catch { /* try the next lookup */ }
+      }
+      try { return document.getElementById(id) } catch { return null }
+    }
+
     /** One message Node: Fishball's bubble around DSH's own Markdown, with the chat's labels. */
     function MessageNodeView({ node, t, fileMentions }) {
+      const [quoteExpanded, setQuoteExpanded] = React.useState(false)
       const labels = React.useMemo(() => {
         const L = MESSAGE.labels
         return { code: { copyLabel: t(L.copy), copiedLabel: t(L.copied), toolbarLabels: { codeLabel: t(L.code), wrapLabel: t(L.wrap), unwrapLabel: t(L.unwrap) } }, footnotes: t(L.footnotes) }
       }, [t])
+      const onQuoteClick = (event) => {
+        event?.preventDefault?.()
+        event?.stopPropagation?.()
+        try {
+          const target = node.data.quoteMessageId === undefined ? null : findQuotedElement(node.data.quoteMessageId)
+          if (target !== null) {
+            target.scrollIntoView?.({ ...MESSAGE.quoteScroll })
+            target.classList?.add(MESSAGE.quoteHighlight)
+            setTimeout(() => { try { target.classList?.remove(MESSAGE.quoteHighlight) } catch { /* target gone */ } }, MESSAGE.quoteHighlightMs)
+            return
+          }
+          setQuoteExpanded(value => !value)
+        } catch {
+          try { setQuoteExpanded(true) } catch { /* never break the bubble on a quote click */ }
+        }
+      }
+      const quoteBar = typeof node.data.quote === 'string' && node.data.quote.trim() !== ''
+        ? h('button', { type: 'button', [MESSAGE.quoteBar]: '',
+          ...(quoteExpanded ? { [MESSAGE.quoteExpanded]: '' } : {}),
+          title: node.data.quote, onClick: onQuoteClick }, node.data.quote)
+        : null
       // Opt this custom bubble into DSH's text interactions. DSH owns the quote pill,
       // composer insertion and Markdown serialization, just as for its native bubbles.
       // ChatView's MarkdownDelegateProvider resolves local image paths through DSH's file API.
       return h('div', { [MESSAGE.bubble]: '', [MESSAGE.textInteractionSource]: '',
         ...(node.data.phase === MESSAGE.phase.sent ? { [MESSAGE.sent]: '' } : {}),
-        ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: MESSAGE.nativeStepKey(REPLY_FOLD.assistant, node.data.turn, node.data.step) } : {}) }, h(MarkdownText, { text: node.data.text, labels, fileMentions }))
+        ...(node.data.phase === MESSAGE.phase.direct ? { [MESSAGE.final]: MESSAGE.nativeStepKey(REPLY_FOLD.assistant, node.data.turn, node.data.step) } : {}) },
+      ...(quoteBar !== null ? [quoteBar] : []), h(MarkdownText, { text: node.data.text, labels, fileMentions }))
     }
 
     /** Fold one reply seat (REPLY_FOLD): DSH's own `hidden`, with the page's mark saying it set it. */

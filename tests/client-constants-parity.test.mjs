@@ -17,6 +17,7 @@ const read = {
   brand: () => sourceOf(PKG + 'core/ui/client.brand.js'),
   seam: () => sourceOf(PKG + 'shared/ui-seam.js'),
   asks: () => sourceOf(PKG + 'core/src/asks/constants.js'),
+  messageTool: () => sourceOf(PKG + 'core/src/manager/message-tools.js'),
   contracts: () => sourceOf(PKG + 'core/contracts/constants.js'),
   notice: () => sourceOf(PKG + 'core/src/manager/notice-source.js'),
   pending: () => sourceOf(PKG + 'core/src/manager/pending-requests.js'),
@@ -108,4 +109,14 @@ test('HOST-PARITY-06 HIDDEN_INPUT sources equal their owners', () => {
 
 test('HOST-PARITY-07 FRAME_READY equals the connector shell\'s copy of the contract', () => {
   assertRows([{ label: 'FRAME_READY', got: constantOf(read.page(), 'FRAME_READY'), expected: constantOf(read.shell(), 'FRAME_READY') }])
+})
+
+test('HOST-PARITY-08 fishball-page MESSAGE quote keys and meta equal MESSAGE_TOOL', () => {
+  const copy = constantOf(read.page(), 'MESSAGE')
+  const owner = read.messageTool()
+  assertRows([
+    { label: 'quoteArgument', got: copy.quoteArgument, expected: stringKeyOf(owner, 'MESSAGE_TOOL', 'quoteArgument') },
+    { label: 'quoteMessageIdArgument', got: copy.quoteMessageIdArgument, expected: stringKeyOf(owner, 'MESSAGE_TOOL', 'quoteMessageIdArgument') },
+    { label: 'quoteMeta', got: copy.quoteMeta, expected: stringKeyOf(owner, 'MESSAGE_TOOL', 'quoteMeta') },
+  ])
 })
