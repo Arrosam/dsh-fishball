@@ -26,9 +26,10 @@ export async function installationOf(sdk) {
 
 /**
  * A real runtime on a scratch main home whose child is child-driver.mjs, launched exactly as the runtime
- * spawns DSH (same executable, environment, folder, pipes and preload; only DSH's own bin is replaced).
+ * spawns DSH (same executable, environment, folder, pipes and preload; only DSH's own bin is replaced by
+ * `driver`). `beforeSpawn(profile)` may change the child profile once the start has placed the set.
  */
-export async function startWorld(t, sdk, { packageManager } = {}) {
+export async function startWorld(t, sdk, { packageManager, driver = DRIVER.file, beforeSpawn = () => {} } = {}) {
   const scope = cleanups(t)
   const root = tempRoot(scope, DRIVER.tempPrefix)
   useFishballRepo(scope, fakeFishball(root).repo)
@@ -44,8 +45,9 @@ export async function startWorld(t, sdk, { packageManager } = {}) {
     const overlay = args[args.indexOf(DRIVER.patch) + 1]
     const file = path.join(path.dirname(overlay), FILE.name)
     atSpawn.push({ file, exists: fs.existsSync(file), childEnv: options.env })
+    beforeSpawn(path.join(options.env.DSH_HOME, ...DRIVER.profile))
     const preload = args.slice(args.lastIndexOf(DRIVER.preload)).slice(0, 2)
-    return spawnProcess(command, [...preload, path.join(import.meta.dirname, DRIVER.file), overlay, report], options)
+    return spawnProcess(command, [...preload, path.join(import.meta.dirname, driver), overlay, report], options)
   }
   const runtime = createNativeRuntime({ mainHome, installAnchor: installAnchor(sdk), packageManager }, { spawn })
   scope.defer(() => runtime.shutdown())

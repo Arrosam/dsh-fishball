@@ -15,7 +15,7 @@ loader against a real cordis Context with `profileContext.overlayPaths`
 
 - DSH's Preview Notice still follows the mode: `notice.test.mjs` in
   [fishball-integration-core-ui](<../../../integration-core-ui/README.md>).
-- Installs, updates and uninstalls on a real hosted child's own Plugins page: `child-installs.test.mjs` in the
-  instance's hosted-child integration package.
+- Installs, updates and uninstalls on a real hosted child's own Plugins page, and the protection of Fishball's own
+  bundles there: `child-installs.test.mjs` in the instance's hosted-child integration package.
 - The CP-R2-* to CP-R5-* rows (the style rule and the notice) were removed with `fishball-child-plugins`
   (2026-12-25).

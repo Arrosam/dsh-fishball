@@ -6,16 +6,11 @@
  * own environment to the report file.
  */
 import fs from 'node:fs'
-import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { DRIVER, MODULE, UNDEFINED } from './constants.mjs'
+import { DRIVER, UNDEFINED } from './constants.mjs'
+import { ownLaunch } from './launch.mjs'
 
-const [overlayFile, reportFile] = process.argv.slice(2)
-const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
-const row = readJson(overlayFile).flatMap((op) => op.insert ?? []).find((entry) => entry.id === MODULE.overlayRow)
-const home = process.env.DSH_HOME
-const dir = path.join(home, ...DRIVER.profile)
-const { installAnchor } = readJson(path.join(row.config.mainHome, ...DRIVER.runtime, DRIVER.active))
+const { row, reportFile, home, dir, installAnchor } = ownLaunch()
 const disposers = []
 const ctx = {
   profileContext: { home, dir, installAnchor },

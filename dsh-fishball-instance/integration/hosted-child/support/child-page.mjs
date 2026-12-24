@@ -28,19 +28,22 @@ const post = (origin, pathname, cookie, body) => new Promise((resolve, reject) =
   request.end(payload)
 })
 
+/** `call(method, args)` on the plugin manager of the DSH at `origin`, the child's or the main one, as its signed-in page calls it. */
+export const managerCall = ({ origin, cookie }) => (name, args = {}) => stage('plugin manager ' + name, async () => {
+  const method = RPC.manager + name
+  const { status, text } = await post(origin, RPC.path(method), cookie, { type: RPC.type, rpcId: randomUUID(), method, payload: { args } })
+  if (status !== HTTP.ok) throw new Error(method + ' answered ' + status + ': ' + text)
+  const { result } = JSON.parse(text)
+  if (result.ok !== true) throw new Error(method + ' failed: ' + show(result.error))
+  return result.value
+})
+
 /** The admitted child page: `call(method, args)` on the child's plugin manager answers its value; `answer(name)` is what plugin `name` serves. */
 export async function childPage(host) {
   const { origin, cookie } = await admitChild(host)
   return {
     origin, cookie,
-    call: (name, args = {}) => stage('child ' + name, async () => {
-      const method = RPC.manager + name
-      const { status, text } = await post(origin, RPC.path(method), cookie, { type: RPC.type, rpcId: randomUUID(), method, payload: { args } })
-      if (status !== HTTP.ok) throw new Error(method + ' answered ' + status + ': ' + text)
-      const { result } = JSON.parse(text)
-      if (result.ok !== true) throw new Error(method + ' failed: ' + show(result.error))
-      return result.value
-    }),
+    call: managerCall({ origin, cookie }),
     async answer(name) {
       const response = await testFetch(origin + routeOf(name))
       const text = await response.text()
