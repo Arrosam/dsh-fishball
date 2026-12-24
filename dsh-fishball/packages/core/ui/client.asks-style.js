@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-ui',
   chunk: 'client.asks-style.js',
   factory() {
-    function part({ ASKS_UI, LAYOUT, HOVER, IMAGE, MOTION }) {
+    function part({ ASKS_UI, LAYOUT, HOVER, OPTION_HOVER_LAYER, IMAGE, MOTION }) {
       const C = Object.freeze({
         id: 'fishball-asks-style', pile: 'fb-deck-pile', miniTabs: 'fb-deck-mini-tabs', dot: 'fb-deck-dot', count: 'fb-deck-count',
         peek: 'fb-deck-peek', chevron: 'fb-deck-chevron', sentLine: 'fb-deck-sent', tick: 'fb-deck-tick', wait: 'fb-deck-wait',
@@ -162,7 +162,8 @@ window.__ModuleLoader__.load({
         // "向左对齐"). His earlier "居中" meant VERTICAL centring (上下居中): align-items centres the mark and the text block
         // in the row, for a one-line and a wrapped label alike; nothing centres horizontally (option-centre.test.mjs). --fb-mark is the mark's side, --fb-mark-gap the space beside it.
         `.${C.option}{--fb-mark:16px;--fb-mark-gap:10px;display:grid;grid-template-columns:var(--fb-mark) minmax(0,1fr);column-gap:var(--fb-mark-gap);align-items:center;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:var(--dsw-radius-sm);background:var(--fb-card);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3);text-align:start;color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer;transition:background var(--fb-t),box-shadow var(--fb-t),transform 120ms var(--fb-ease)}`,
-        `.${C.option}:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid);box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l4)}`,
+        // Hover adds a layer and replaces nothing: the option's own background and border (a picked one's kind colour) stay.
+        `.${C.option}:hover:not(:disabled){background-image:linear-gradient(${OPTION_HOVER_LAYER},${OPTION_HOVER_LAYER})}`,
         `.${C.option}:active:not(:disabled){transform:scale(.985)}`,
         `.${C.option}:disabled{cursor:default;opacity:.6}`,
         `.${C.mark}{width:var(--fb-mark);height:var(--fb-mark);border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dsw-alias-border-l4);transition:box-shadow var(--fb-t),background var(--fb-t)}`,

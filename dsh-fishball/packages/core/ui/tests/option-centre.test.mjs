@@ -17,8 +17,9 @@
 import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { deckLive } from './support/deck-live.mjs'
-import { deckFrame, multi, qCard, reviewCard, single } from './support/deck-cards.mjs'
-import { deckCase, pick, until } from './support/deck-steps.mjs'
+import { HOOK, deckFrame, multi, qCard, reviewCard, single } from './support/deck-cards.mjs'
+import { deckCase, outsideSpot, pick, pickedLabels, show, until } from './support/deck-steps.mjs'
+import { channels } from './support/tree-page.mjs'
 
 const live = deckLive()
 after(() => live.stop())
@@ -167,5 +168,67 @@ for (const [row, make, width, lines] of ALIGN) {
       assert.ok(r.narrowCentres.every((offset) => Math.abs(offset) > TOLERANCE_PX), 'C6 a text line is centred horizontally: ' + where)
       assert.ok(r.spill <= TOLERANCE_PX, 'C7 an option leaves the options column: ' + where)
     }
+  })
+}
+
+/**
+ * DECK-OPTION-HOVER-01: the real pointer on an option adds ONE translucent white layer over the option's own look.
+ * H1 at rest the option draws no background image; hovered, its computed background-image is one linear-gradient whose
+ *    every stop is white with 0 < alpha < 1 (the strength is a design value, not pinned);
+ * H2 hovered, its computed background-color and box-shadow (its drawn border) are those it has at rest; the pointer gone,
+ *    all three are the resting values again;
+ * H3 a locked (disabled) option gets no highlight.
+ * Techniques: EP (card kind), decision table (selected × hovered × disabled), state transition (rest → hover → rest).
+ */
+const HOVER = Object.freeze([
+  ['single choice', () => qCard([single('q', 'FBTEST-OH which?', ['甲', '乙'])]), ['甲', '乙']],
+  ['multi choice', () => qCard([multi('q', 'FBTEST-OH which?', ['甲', '乙'])]), ['甲', '乙']],
+  ['a review card', () => reviewCard('fbtest-oh-review', 'FBTEST-OH review'), ['接受', '退回']],
+])
+const COLOUR = /(?:rgba?|color)\([^()]*\)/g
+/** One linear-gradient of colour stops only (each colour written as #), after an optional direction. */
+const ONE_GRADIENT = /^linear-gradient\((?:[^#(),]+, )?#[^#(),]*(?:, #[^#(),]*)+\)$/
+const isWhiteVeil = (image) => ONE_GRADIENT.test(image.replace(COLOUR, '#'))
+  && image.match(COLOUR).map(channels).every(([r, g, b, alpha]) => [r, g, b].every((v) => v === 255) && alpha > 0 && alpha < 1)
+/** Page-side: once the page's finite animations and transitions are over, whether the option is hovered and how it is painted. */
+const PAINT = String(async function paint(selector) {
+  const finite = document.getAnimations().filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+  await Promise.all(finite.map((a) => a.finished.catch(() => {})))
+  const button = document.querySelector(selector)
+  const { backgroundImage, backgroundColor, boxShadow } = getComputedStyle(button)
+  return { hovered: button.matches(':hover'), look: { backgroundImage, backgroundColor, boxShadow } }
+})
+/** The option's look with the real pointer on it (`on`) or on the window beside the cards. */
+async function lookOf(d, label, on) {
+  const paint = () => d.run('(' + PAINT + ')(' + show(HOOK.option(label)) + ')')
+  await paint()
+  const at = on ? await d.centre(HOOK.option(label)) : await outsideSpot(d)
+  await d.move(at.x, at.y)
+  const { hovered, look } = await paint()
+  assert.equal(hovered, on, 'precondition: the pointer is ' + (on ? 'on ' : 'off ') + label)
+  return look
+}
+
+for (const [row, make, labels] of HOVER) {
+  deckCase('DECK-OPTION-HOVER-01', row, 'H1/H2/H3: ' + row + ', one option selected and one not → the pointer on either adds one translucent white gradient and leaves its background colour and box-shadow as at rest; locked, neither is highlighted', async (t) => {
+    const d = await live.open(t, { lang: 'zh' })
+    await d.deliver(deckFrame([make()]))
+    await d.openDeck()
+    await pick(d, [labels[0]])
+    const picked = await until(d, (s) => pickedLabels(s).length > 0)
+    assert.deepEqual(pickedLabels(picked), [labels[0]], 'precondition: only the first option is selected')
+    for (const label of labels) {
+      const rest = await lookOf(d, label, false)
+      const hover = await lookOf(d, label, true)
+      const where = label + ' ' + show({ rest, hover })
+      assert.equal(rest.backgroundImage, 'none', 'H1 a layer at rest: ' + where)
+      assert.ok(isWhiteVeil(hover.backgroundImage), 'H1 the hover layer is not one translucent white gradient: ' + where)
+      assert.deepEqual({ ...hover, backgroundImage: rest.backgroundImage }, rest, 'H2 the hover changed the option\'s own background or border: ' + where)
+      assert.deepEqual(await lookOf(d, label, false), rest, 'H2 the look did not return to rest: ' + where)
+    }
+    await d.fail(false)
+    const locked = await until(d, (s) => s.deck.front.options.every((o) => o.disabled))
+    assert.ok(locked.deck.front.options.every((o) => o.disabled), 'precondition: a stale stream locks the options')
+    for (const label of labels) assert.deepEqual(await lookOf(d, label, true), await lookOf(d, label, false), 'H3 a locked option is highlighted: ' + label)
   })
 }
