@@ -197,7 +197,7 @@ window.__ModuleLoader__.load({
     const STATUS_PARTS = `[${PAGE.statusKind}],[${PAGE.navKind}="${NAV.retry}"]`
     /**
      * The sidebar's "Project sessions" list (docs/design/sidebar-project-sessions, approved by the
-     * owner 2026-12-20): the main session, always first, then every openable Project session by its
+     * owner 2026-12-20): the main session, always first, then every active Project by its
      * last message, newest first. It replaces the "Fishball" entry beside Settings; its first row
      * takes over that return to main with the status and Retry. The list is that entry's successor
      * in DSH's own `sidebar.footer.action` list, so it shares the foot with Settings: the owner's
@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
        * here, so the list never needs the board open.
        */
       pageStream: 'fishballPageStream', topic: 'fishball-taskboard', projects: 'projects',
-      /** The task board's client service that opens an archived Project's page (taskboard client.resources.js BOARD.service), restated. */
+      /** The task board's client service that opens a Project's page on main's board (taskboard client.resources.js BOARD.service), restated. */
       boardView: 'fishballTaskboardView',
       /**
        * Fishball's cards: core's topic on the same stream (fishball-shared SEAM_PAGE_STREAM.topic.asks) with every
@@ -290,8 +290,6 @@ window.__ModuleLoader__.load({
       view: Object.freeze({ list: 'list', rail: 'rail' }),
       /** A time that is a visible descendant's message (an expanded row's branch time), not the row's own. */
       inherited: 'inherited',
-      /** A Project row with no session of its own, shown for a descendant's (pressing it only folds or unfolds). */
-      groupKind: 'group',
       twistie: Object.freeze({ open: 'open', closed: 'closed', none: 'none' }),
       /** The four icon looks (iconLookOf): a drawn glyph and/or a palette colour over the built-in glyph. */
       icon: Object.freeze({ drawnColor: 'drawn-color', drawn: 'drawn', color: 'color', preset: 'preset' }),
@@ -3399,39 +3397,35 @@ window.__ModuleLoader__.load({
     /** A non-blank string. */
     const filled = value => typeof value === 'string' && value.trim() !== ''
     /**
-     * A Project's own session state when it has a session this list draws (README "结构"): one that
-     * opens (`active`), or one still starting or that failed to start (drawn disabled); else null, and the
-     * Project shows only as a grouping row above a descendant's session, if at all.
+     * A Project's own session state: one that opens (`active`), or one still starting or that failed to start;
+     * null without a session. A row whose session does not open opens the Project's page instead (openProject).
      */
     const sessionStateOf = project => (filled(project.projectSessionId) && Object.values(SIDEBAR.status).includes(project.projectSessionStatus) ? project.projectSessionStatus : null)
     /**
-     * The Project forest of the board's records (README "结构"): first level = Home's and Default's
-     * children (Default itself is the main session's row); an archived Project is hidden with its whole
-     * subtree; a Project shows when it has a session or a shown descendant. Walked from Home only, so a
-     * record whose parent chain never reaches it (none from the board) shows nowhere and no cycle loops.
-     * `children(key)` lists the shown children in board order; `record(id)`, `parentOf(id)`.
+     * The Project forest of the board's records (README "结构"): every Project that is not archived; first level =
+     * Home's and Default's children (Default itself is the main session's row). Unarchive restores one Project alone, so
+     * one below an archived parent hangs from its nearest shown ancestor. `children(key)` lists the children in board
+     * order; `record(id)`, `parentOf(id)`.
      */
     function projectForest(projects) {
       const records = new Map((projects ?? []).filter(project => project !== null && typeof project === 'object' && filled(project.id)).map(project => [project.id, project]))
+      const shown = id => id !== PROJECT.defaultId && records.has(id) && records.get(id).archived !== true
       const parentOf = id => {
-        const parent = records.get(id)?.parent_project_id
-        return filled(parent) && parent !== PROJECT.defaultId && records.has(parent) ? parent : TREE.home
+        let parent = records.get(id)?.parent_project_id
+        while (records.get(parent)?.archived === true) parent = records.get(parent).parent_project_id
+        return shown(parent) ? parent : TREE.home
       }
       const kids = new Map()
-      for (const id of records.keys()) {
-        if (id === PROJECT.defaultId) continue
-        const key = parentOf(id)
-        kids.set(key, [...(kids.get(key) ?? []), id])
-      }
-      const shown = new Map()
-      const visit = key => (kids.get(key) ?? []).filter(id => {
-        if (records.get(id).archived === true) return false
-        const own = visit(id)
-        shown.set(id, own)
-        return own.length > 0 || sessionStateOf(records.get(id)) !== null
-      })
-      shown.set(TREE.home, visit(TREE.home))
-      return Object.freeze({ children: key => shown.get(key) ?? [], record: id => records.get(id), parentOf, has: id => shown.has(id) && id !== TREE.home })
+      for (const id of [...records.keys()].filter(shown)) kids.set(parentOf(id), [...(kids.get(parentOf(id)) ?? []), id])
+      return Object.freeze({ children: key => kids.get(key) ?? [], record: id => records.get(id), parentOf, has: shown })
+    }
+    /**
+     * How a Project row shows its session (sessionStateOf): `unstarted` while it is starting or failed to start (it then says
+     * so and draws no light of its own), and its state word, `unavailable` being a refused open.
+     */
+    function rowStateOf(sessionState, unavailable) {
+      const unstarted = sessionState !== null && sessionState !== SIDEBAR.status.active
+      return { unstarted, state: unstarted ? sessionState : sessionState !== null && unavailable ? SIDEBAR.unavailable : undefined }
     }
     /** The more urgent of two signals (TREE.urgency), either possibly null. */
     const urgent = (a, b) => (b !== null && (a === null || TREE.urgency[b] > TREE.urgency[a]) ? b : a)
@@ -3444,8 +3438,8 @@ window.__ModuleLoader__.load({
      * running, any attention, a message within TREE.activeWindowMs, or on screen now. `lights` are the row's
      * own true facts in TREE.light's order, the first one drawn: the failure is core's projection, which stays
      * after the reply is read, and `asked` (askedSessions) adds Fishball's cards to DSH's own requests. Neither
-     * moves `attention` or `active`: folds and a folded parent's count stay DSH's, and childLights repeats these beside it. `null` session: a grouping
-     * row's empty facts.
+     * moves `attention` or `active`: folds and a folded parent's count stay DSH's, and childLights repeats these beside it. `null` session: the
+     * empty facts of a row without one.
      */
     function sessionFacts(sessionId, { list, statuses, asked, now, shown }) {
       if (sessionId === null) return NO_FACTS
@@ -3697,7 +3691,6 @@ window.__ModuleLoader__.load({
       const H = SIDEBAR.hook
       const V = TREE.var
       const rail = `.${C.root}[${H.root}="${SIDEBAR.view.rail}"]`
-      const disabled = `:is(:disabled,[aria-disabled="true"])`
       const spinner = `[${H.dotState}="${TREE.signal.running}"]`
       const L = TREE.light
       const ink = name => `var(${L.var(name)})`
@@ -3726,12 +3719,11 @@ window.__ModuleLoader__.load({
         `${rail} .${C.row}{width:36px;height:36px;padding:0;justify-content:center}`,
         // Hover: the row's own background with main's theme colour (hoverTintOf) mixed in, never a second layer. Before the look is
         // published (syncAppearance) there is no theme colour: a row then takes DSH's hover fill, the current one keeps its own.
-        `@media (hover:hover){[${AVATAR.iconAttr}] .${C.row}:hover:not(${disabled}){background:color-mix(in srgb,var(${V.tint}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}`
-          + `:root:not([${AVATAR.iconAttr}]) .${C.row}:hover:not(${disabled}):not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}}`,
+        `@media (hover:hover){[${AVATAR.iconAttr}] .${C.row}:hover{background:color-mix(in srgb,var(${V.tint}) ${TREE.hoverMixPercent}%,var(${V.rowBg}))}`
+          + `:root:not([${AVATAR.iconAttr}]) .${C.row}:hover:not([aria-current="true"]){${V.rowBg}:var(--dsw-alias-interactive-bg-hover)}}`,
         `.${C.row}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}`,
         // The current row: its fill, bold name and accent, beside aria-current.
         `.${C.row}[aria-current="true"]{${V.rowBg}:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-state-business-primary);font-weight:600}`,
-        `.${C.row}${disabled}{cursor:default;color:var(--dsw-alias-label-tertiary)}`,
         `.${C.icon}{flex:none;display:inline-flex;color:var(--dsw-alias-label-secondary)}`,
         `.${C.row}[aria-current="true"] .${C.icon}{color:inherit}`,
         // A long, RTL or Unicode name is cut visually; its full path is in its tooltip and accessible name.
@@ -4014,13 +4006,13 @@ window.__ModuleLoader__.load({
          * and time or state word; in the rail its icon alone, with its light on the corner, or without one
          * `childLight`, that of the sessions the rail hides. Both are
          * named by `label` (labelOf: aria-label and DSH's Tooltip), so a row says there what its light
-         * means and why it is disabled or unavailable. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
+         * means and why it is unavailable. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function SessionRow({ wide, kind, sessionId, projectId, name, label, icon, current, meta, state, disabled, navKind, navIcon, rowRef, onClick, light, childLight, unread, currentInside }) {
+        function SessionRow({ wide, kind, sessionId, projectId, name, label, icon, current, meta, state, navKind, navIcon, rowRef, onClick, light, childLight, unread, currentInside }) {
           const narrow = useNarrow()
           const { hook, css } = SIDEBAR
           const row = h('button', {
-            ref: rowRef, type: 'button', className: wide ? css.row + ' ' + css.treeRow : css.row, disabled, onClick, 'aria-label': label,
+            ref: rowRef, type: 'button', className: wide ? css.row + ' ' + css.treeRow : css.row, onClick, 'aria-label': label,
             'aria-current': current ? 'true' : undefined, [hook.kind]: kind, [hook.session]: sessionId ?? undefined, [hook.project]: projectId,
             [hook.state]: state, [PAGE.navKind]: navKind, [AVATAR.navAttr]: navIcon,
             [hook.signal]: light, [hook.unread]: unread ? '' : undefined, [hook.currentInside]: currentInside ? '' : undefined,
@@ -4179,8 +4171,7 @@ window.__ModuleLoader__.load({
          * One row of the tree (README "规则"): its lines, state lane, triangle, icon, name and right edge.
          * A row that rises among its siblings floats in where it lands (`floatIn`, none under reduced
          * motion); the rows it passes stay still, and `live` is false while the times still load. A
-         * grouping row only folds or unfolds; a starting or failed one is disabled; pressing any other
-         * opens its session through the page's own approval (openProject).
+         * press opens the Project (openProject); only its triangle folds or unfolds.
          */
         function TreeRow({ tree, row, step, text, live, now, unavailable, tabbable, onToggle }) {
           const ref = React.useRef(null)
@@ -4190,9 +4181,7 @@ window.__ModuleLoader__.load({
           const { hook, css } = SIDEBAR
           const record = tree.record(row.id)
           const sessionState = sessionStateOf(record)
-          const grouping = sessionState === null
-          const disabled = !grouping && sessionState !== SIDEBAR.status.active
-          const state = disabled ? sessionState : !grouping && unavailable ? SIDEBAR.unavailable : undefined
+          const { unstarted, state } = rowStateOf(sessionState, unavailable)
           const facts = tree.facts(row.id)
           const folded = row.has && !row.open
           const hidden = folded ? tree.below(row.id) : null
@@ -4201,21 +4190,21 @@ window.__ModuleLoader__.load({
           const time = at === null ? undefined : activityLabel(at, now, text)
           const toggle = () => onToggle(row.id, row.open)
           const light = lightOf(facts)
-          const label = labelOf(text, pathOf(record), disabled ? { state, below } : { state, time, facts, below, hidden })
+          const label = labelOf(text, pathOf(record), unstarted ? { state, below } : { state, time, facts, below, hidden })
           return h(Tooltip, { ...PAGE.tooltip.rail, ...PAGE.tooltip.row, label }, h('li', {
             ref, role: TREE.role.item, className: css.row + ' ' + css.treeRow, tabIndex: tabbable ? TREE.tabbable : TREE.untabbable,
             'aria-label': label,
             'aria-level': row.level + 1, 'aria-expanded': row.has ? String(row.open) : undefined,
-            'aria-current': facts.current ? 'true' : undefined, 'aria-disabled': disabled ? 'true' : undefined,
-            [hook.kind]: grouping ? SIDEBAR.groupKind : SIDEBAR.kind.project, [hook.project]: row.id,
-            [hook.session]: grouping ? undefined : record.projectSessionId, [hook.state]: state, [hook.level]: row.level,
-            [hook.signal]: disabled ? undefined : light, [hook.unread]: !disabled && facts.unread ? '' : undefined,
+            'aria-current': facts.current ? 'true' : undefined,
+            [hook.kind]: SIDEBAR.kind.project, [hook.project]: row.id,
+            [hook.session]: sessionState === null ? undefined : record.projectSessionId, [hook.state]: state, [hook.level]: row.level,
+            [hook.signal]: unstarted ? undefined : light, [hook.unread]: !unstarted && facts.unread ? '' : undefined,
             [hook.currentInside]: folded && hidden.current ? '' : undefined,
             style: { [TREE.var.start]: startOf(row.level, step) + 'px' },
-            onClick: () => (grouping ? toggle() : disabled ? null : openProject(record)),
+            onClick: () => openProject(record),
           },
           h(Lines, { row, step }),
-          disabled ? null : h(Lane, { light }),
+          unstarted ? null : h(Lane, { light }),
           h(Twistie, { state: !row.has ? SIDEBAR.twistie.none : row.open ? SIDEBAR.twistie.open : SIDEBAR.twistie.closed, onToggle: toggle }),
           h(Seat, { size: TREE.seatPx }, h(Face, { look: iconLookOf(record, TREE.seatPx, TREE.glyphPx) })),
           // Chromium drops the ellipsis of a name that shrinks in place, so a changed right edge remounts it.
@@ -4223,8 +4212,22 @@ window.__ModuleLoader__.load({
           state !== undefined ? h('span', { className: css.activity }, h(HeldLights, { below }), stateWord(text, state))
             : h(Activity, { hidden, below, time: timeOf(at, time, row.open && at !== facts.at) })))
         }
-        /** Open a Project's session; a refused or failed open marks the row (`unopened`), a success clears it. */
+        /**
+         * Open a Project's page as a place on main's board, for one with no session DSH can show (none yet, not started,
+         * archived): the board is asked first, then main comes on screen (a no-op while it is there).
+         */
+        function openPage(record) {
+          const sessionId = manager.get()
+          if (sessionId === null) return
+          ctx.get?.(SIDEBAR.boardView)?.openProject({ sessionId, projectId: record.id })
+          session.back()
+        }
+        /**
+         * Open a Project: its session, else its page (openPage). A refused or failed open marks the row (`unopened`), a
+         * success clears it.
+         */
         function openProject(record) {
+          if (sessionStateOf(record) !== SIDEBAR.status.active) return openPage(record)
           const sessionId = record.projectSessionId
           const settle = (opened) => {
             const next = new Set(unopened.get())
@@ -4390,39 +4393,23 @@ window.__ModuleLoader__.load({
         /**
          * The rail (README "窄屏和图标栏"): main and the first-level Projects, each icon with its own session's
          * light on its corner, or without one the first of the sessions below it, which the rail never shows
-         * as rows. A grouping icon widens the sidebar onto its branch.
+         * as rows.
          */
         function RailList({ tree, text, failed }) {
           return h('ul', { className: SIDEBAR.css.list }, tree.sorted(TREE.home).map(id => {
             const record = tree.record(id)
             const sessionState = sessionStateOf(record)
-            const grouping = sessionState === null
-            const disabled = !grouping && sessionState !== SIDEBAR.status.active
-            const state = disabled ? sessionState : !grouping && failed.has(record.projectSessionId) ? SIDEBAR.unavailable : undefined
+            const { unstarted, state } = rowStateOf(sessionState, failed.has(record.projectSessionId))
             const facts = tree.facts(id)
             const below = childLights(tree, id)
             return h('li', { key: id }, h(SessionRow, {
-              wide: false, kind: grouping ? SIDEBAR.groupKind : SIDEBAR.kind.project, sessionId: grouping ? undefined : record.projectSessionId, projectId: id,
-              name: nameOf(record), label: labelOf(text, pathOf(record), disabled ? { state, below } : { state, facts, below }), current: facts.current, currentInside: tree.branch(id).current && !facts.current,
-              state, disabled, light: disabled ? undefined : lightOf(facts), childLight: TREE.signal[below[0]?.light],
+              wide: false, kind: SIDEBAR.kind.project, sessionId: sessionState === null ? undefined : record.projectSessionId, projectId: id,
+              name: nameOf(record), label: labelOf(text, pathOf(record), unstarted ? { state, below } : { state, facts, below }), current: facts.current, currentInside: tree.branch(id).current && !facts.current,
+              state, light: unstarted ? undefined : lightOf(facts), childLight: TREE.signal[below[0]?.light],
               icon: h(Face, { look: iconLookOf(record, TREE.railSeatPx, TREE.railGlyphPx) }),
-              onClick: () => {
-                if (!grouping) return openProject(record)
-                setFolds(tree, [[id, true]], null)
-                ctx.layout.toggleSidebar()
-              },
+              onClick: () => openProject(record),
             }))
           }))
-        }
-        /**
-         * Open an archived Project's page. DSH shows no archived session, so the page is a place on main's board: the board
-         * is asked first, then main comes on screen (a no-op while it is there).
-         */
-        function openArchived(record) {
-          const sessionId = manager.get()
-          if (sessionId === null) return
-          ctx.get?.(SIDEBAR.boardView)?.openProject({ sessionId, projectId: record.id })
-          session.back()
         }
         /** Every archived Project, at any level, in board order, under a box that filters them by name. */
         function ArchivedList({ projects, text }) {
@@ -4436,7 +4423,7 @@ window.__ModuleLoader__.load({
             shown.length === 0 ? h('p', { className: css.empty, [hook.empty]: '' }, text.noArchived)
               : h('ul', { className: css.list, 'aria-label': text.archived }, shown.map(record => h('li', { key: record.id }, h(SessionRow, {
                 wide: true, kind: kind.project, projectId: record.id, name: nameOf(record), label: pathOf(record),
-                icon: h(Face, { look: iconLookOf(record, TREE.seatPx, TREE.glyphPx) }), onClick: () => openArchived(record),
+                icon: h(Face, { look: iconLookOf(record, TREE.seatPx, TREE.glyphPx) }), onClick: () => openPage(record),
               })))))
         }
         /**

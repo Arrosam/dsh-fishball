@@ -64,7 +64,7 @@ window.__ModuleLoader__.load({
           unseen: /(\u{1F3F4}(?:\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}|\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}|\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073})\u{E007F}|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*|[0-9#*]\uFE0F\u20E3|(?<=[\p{L}\p{N}\p{M}])\u200C(?=\p{Script=Arabic})|(?<=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])[\u200C\u200D]|(?<=\p{L})\u200D(?=[\u094d\u09cd\u0a4d\u0acd\u0b4d\u0bcd\u0c4d\u0ccd\u0d4d\u0dca])|\p{Unified_Ideograph}[\uFE00-\uFE02\u{E0100}-\u{E01EF}]|(?<=(?![\u180B-\u180F])\p{Script=Mongolian})[\u180B-\u180D\u180F])|[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}\p{Variation_Selector}]/gu,
         }),
         pageView: Object.freeze({ client: 'fishballPageView' }),
-        /** The board's own client service: fishball-page's sidebar opens an archived Project's page through it (its SIDEBAR.boardView). */
+        /** The board's own client service: fishball-page's sidebar opens the page of a Project without an open session through it (its SIDEBAR.boardView). */
         service: 'fishballTaskboardView',
         /** Home in the view's navigation: no Project (the host's Projects at Home have no parent). */
         home: null,

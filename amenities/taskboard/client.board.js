@@ -641,7 +641,7 @@ window.__ModuleLoader__.load({
           sidebar.openTab(BOARD.kind, ...(held ? [{ replaceTab: held.id }] : []))
         }
         const arrivals = createArrivals(ctx, showBoard)
-        // The page's sidebar opens an archived Project here: DSH shows no archived session, so its page is a place on main's board.
+        // The page's sidebar opens a Project here that has no session DSH can show (none, not started, archived): its page is a place on main's board.
         ctx.provide(BOARD.service, Object.freeze({ openProject: ({ sessionId, projectId }) => arrivals.openPlace(sessionId, projectId) }))
         ctx.effect(() => ctx.locale.register(BOARD.locale, { en, zh }), BOARD.name + ': dictionaries')
         ctx.effect(() => {
