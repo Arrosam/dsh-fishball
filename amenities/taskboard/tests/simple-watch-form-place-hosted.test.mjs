@@ -69,6 +69,9 @@ const placeCase = (id, part, title, run) => caseTest('SWU-PLACE-' + id, part, ti
 
 // ================================================================ 1. New watch pressed
 const SHORT_PX = 190
+/** A pane the form fits in with little else, and the space between it and the first row. */
+const LOW_PX = 300
+const GAP_PX = 12
 const PRESSES = [
   ...['home', 'project'].flatMap((key) => Object.entries(SCROLL).flatMap(([label, share]) => [false, true].map((dark) => ({ key, label, share, dark })))),
   ...['home', 'project'].flatMap((key) => [{ key, label: 'with no task', share: 0, empty: true }, { key, label: 'in a pane shorter than the form', share: 0.5, short: true }]),
@@ -98,6 +101,8 @@ async function filled(b) {
 for (const at of [BOARDS.home, BOARDS.project]) {
   placeCase('02', at.name, 'New watch pressed again on ' + at.name + ' with the form scrolled out of view → it is in view again with what was typed', async (c) => {
     const b = await open(c, at)
+    // Low enough that the form can leave the view on any board.
+    await b.ask('height', (await b.read('pane')).top + LOW_PX)
     await filled(b)
     await scroll(b, 1)
     assertSeen(await seen(b, NEW_FORM), { inView: false, onTop: false })
@@ -109,11 +114,9 @@ for (const at of [BOARDS.home, BOARDS.project]) {
   for (const [way, close] of [['Cancel', (b) => b.press(NEW_FORM + ' ' + action('cancel'))], ['a save', async (b) => { await b.press(action('watch-save')); await b.ask('answer', ROUTE, { json: { ok: true, revision: 2 } }) }]]) {
     placeCase('03', at.name + ', ' + way, 'the form closed by ' + way + ' on ' + at.name + ' → it is gone, nothing moved further than its room, and New watch opens an empty one', async (c) => {
       const b = await open(c, at)
-      const { end } = await b.read('pane')
       await filled(b)
-      const [before, first] = [await b.read('pane'), await firstRow(b)]
-      const room = before.end - end
-      assert.ok(room > 0, 'precondition: the form takes room')
+      const [before, first, [form]] = [await b.read('pane'), await firstRow(b), await b.read('boxes', NEW_FORM)]
+      const room = form.bottom - form.top + GAP_PX
       await close(b)
       await b.read('still')
       assert.deepEqual(await b.read('boxes', '[' + FORM + ']'), [])
