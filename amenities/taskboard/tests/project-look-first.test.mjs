@@ -126,6 +126,8 @@ const WHEN = Object.freeze({
   main: whenRule('use one that fits or create it, and move the theme’s open tasks there'),
   project: whenRule('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there'),
 })
+/** What a Project session reads directly before the rule, and main nowhere: its Project is already the one for its own theme (word for word as in core's PW-PERSONA-01). */
+const OWN_THEME = 'This Project is already the one for its own theme: keep that work here as tasks; the next rule is about a narrower theme inside it.'
 /** The rules WHEN replaced: chores stay tasks, themed or long-running work gets a Project; and its own first wording. */
 const OLD_RULE = /\bchores?\b|\bthemed\b|long-running|only when none (?:does|fits)|Project is right only|both hold/i
 test('LOOK-FIRST-EP-09 when a theme gets its own Project: main\'s create tool and a Project session\'s guide, tool and refusal hint say the one rule word for word, each with its role\'s action, and what an explicit owner request leads to; both add tools say to check it; no guide or tool of either keeps an older rule; task sessions on and off', async (t) => {
@@ -135,10 +137,15 @@ test('LOOK-FIRST-EP-09 when a theme gets its own Project: main\'s create tool an
     const { hint } = await w.callProject(own, CREATE, { action: 'create', name: 'fbtest when', ...BRIEF }, { callId: 'call-when', turn: 1 })
     const holds = (label, text, part) => assert.ok(text.includes(part), label + ', taskSessions ' + taskSessions + ': ' + text)
     holds('main create tool', main.tools.get(CREATE).description, WHEN.main + ' When the owner asks for a Project, create it unless one already fits.')
-    for (const [label, text] of [['guide', guideText(own)], ['tool', own.tools.get(CREATE).description], ['hint', hint]]) holds('Project session ' + label, text, WHEN.project + ' When the owner asks for a sub-Project, say the same.')
+    for (const [label, text] of [['guide', guideText(own)], ['tool', own.tools.get(CREATE).description], ['hint', hint]]) {
+      holds('Project session ' + label, text, OWN_THEME + ' ' + WHEN.project + ' When the owner asks for a sub-Project, say the same.')
+      assert.equal(text.split(OWN_THEME).length - 1, 1, label + ' says it once: ' + text)
+    }
+    const textsOf = (role) => guideText(role) + json([...role.tools.values()].map((tool) => [tool.description, tool.parameters]))
+    assert.equal(textsOf(main).includes(OWN_THEME), false, 'main is not told it')
     for (const role of [main, own]) {
       holds('add tool', role.tools.get(TB2A.tool.add).description, 'Check too whether the task’s theme now needs its own child Project.')
-      assert.doesNotMatch(guideText(role) + json([...role.tools.values()].map((tool) => [tool.description, tool.parameters])), OLD_RULE)
+      assert.doesNotMatch(textsOf(role), OLD_RULE)
     }
   }
 })

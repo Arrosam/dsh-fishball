@@ -48,6 +48,12 @@ const PROJECT_WHEN = Object.freeze({
 })
 
 /**
+ * Said to a Project session right before the rule (owner, 2026-12-25): the rule always holds for the Project's own theme, so
+ * without this it may propose a sub-Project for itself. The board's PROJECT.createHint says it word for word.
+ */
+const OWN_THEME = 'This Project is already the one for its own theme: keep that work here as tasks; the next rule is about a narrower theme inside it.'
+
+/**
  * Root's judgement of where work belongs. Guidance only: no host code classifies work, so it never says a tool refuses
  * either choice.
  * It names no board tool, as HOLD_OFF, because main's persona is also composed when the board plugin is absent; the
@@ -59,7 +65,7 @@ const WORK_PLACEMENT = `- ${PROJECT_WHEN.main} When the owner asks for a Project
  * A Project session's counterpart: only main creates Projects (owner, 2026-12-23; the board refuses anyone else), and the
  * need for one goes through the owner, since a request passed on to main would start the chain again.
  */
-const PROJECT_PLACEMENT = `- ${PROJECT_WHEN.project} When the owner asks for a sub-Project, say the same. Only main creates Projects; do not ask main to create it.`
+const PROJECT_PLACEMENT = `- ${OWN_THEME} ${PROJECT_WHEN.project} When the owner asks for a sub-Project, say the same. Only main creates Projects; do not ask main to create it.`
 
 /** The shared permission-risk rubric both roles judge their own requests by. */
 const RISK_LOW = '- Low risk: read, search, list; reversible or regenerable work inside the session’s own workspace (build, test, format, install declared dependencies, edit, commit locally); workspace-write for that work.'
