@@ -216,6 +216,10 @@ export async function apply(ctx, config) {
     void service.recoverClose().catch(() => {})
     bound = service
     disposers.push(() => { if (bound === service) bound = undefined })
+    disposers.push(
+      ctx.on(HOST.sessionArchived, ({ sessionId }) => { if (bound === service) service.sessionArchived(sessionId) }),
+      ctx.on(HOST.sessionUnarchiving, ({ sessionId }) => { if (bound === service) service.sessionUnarchiving(sessionId) }),
+    )
     // Main's identity icon (docs/project-icon.md): Default Project's self-drawn icon goes to core, which shows it in
     // Fishball's brand and offers it to connected DSHs. Sent at attach (the board persists it, so a restart sends it
     // again) and on every change of it; an older core without the member is skipped. Leaving the board clears it

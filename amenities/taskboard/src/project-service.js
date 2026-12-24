@@ -647,12 +647,35 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const wereArchived = restored.map((item) => item.projectSessionId)
     const instructed = instruction === undefined ? undefined : project.id
     const answer = await changeArchive(target, projects, 'unarchive', () => changed((current) => unarchiving(current, wereArchived, instructed)))
+    await goOn(restored, (current) => tellUnarchived(current, wereArchived), instructed)
+    return answer
+  }
+  /** What rested in the `restored` Projects goes on: the tasks and sessions told so, the starts that waited run. */
+  async function goOn(restored, tell = (doc) => doc, instructed) {
     await board.write((current, at) => {
-      const next = withRestored(tellUnarchived(current, wereArchived), restored, { at, newId, instructed })
+      const next = withRestored(tell(current), restored, { at, newId, instructed })
       return next === current ? {} : { doc: next }
     })
     void recoverStarts().catch(() => {})
-    return answer
+  }
+
+  /** The Project whose session DSH itself archives or restores (its sidebar), not a call of this service. */
+  const nativelyChanged = (sessionId) => board.read().projects.find((project) => boundProjectSessionId(project) === sessionId
+    && !archiveUnderway(project) && !claimOf(board.read())?.projects.has(project.id))
+  /** DSH archived one session: if it is a Project's, what works in that Project stops as well. */
+  function sessionArchived(sessionId) {
+    const project = nativelyChanged(sessionId)
+    if (project !== undefined) stopWork([project])
+  }
+  /** DSH only announces that a session is about to leave the archive: look again until it has, then that Project goes on. */
+  function sessionUnarchiving(sessionId, left = PROJECT.reclaim.unarchiveCheck.times) {
+    if (nativelyChanged(sessionId) === undefined) return
+    setTimeout(() => {
+      const project = core() == null ? undefined : nativelyChanged(sessionId)
+      if (project === undefined) return
+      if (!archivedProject(project)) void goOn([project]).catch(() => {})
+      else if (left > 1) sessionUnarchiving(sessionId, left - 1)
+    }, PROJECT.reclaim.unarchiveCheck.ms).unref?.()
   }
 
   /**
@@ -936,6 +959,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     archiveProject: async (body) => reclaim(archiveTarget(body, false)),
     decideArchive,
     unarchiveProject: unarchive,
+    sessionArchived, sessionUnarchiving,
     startProjectRoute,
     projectSession,
     /** A deletion interrupted by a restart continues before anything else may touch its members. */

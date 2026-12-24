@@ -60,7 +60,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   without unfinished tasks it archives at once, unless a Project session still runs: `project-open-work` {reason: "running", count}.
   Unarchive (owner only) restores the Project and the sub-Projects that were archived along with it (`archivedWith`), not one archived
   before; each task that has something to do is told once to go on, and so is a Project session whose turn the archive cut (`cut`).
-  A stop the owner or a manager had made stays. Default refuses `default-project`.
+  A stop the owner or a manager had made stays. A Project session archived or restored in DSH itself does the same to its own Project
+  alone. Default refuses `default-project`.
   **Between Projects** (`src/project-exchange.js`): main and every Project session have
   `taskboard_project_exchange` (`ask` a related Project, `answer` a received question once) and
   `taskboard_project_search` (`q`, `projectId`, `scope`). Related means an ancestor up to main or a descendant;

@@ -2,7 +2,7 @@
 // the rule alone: through core's real question channel and the real board, the task's session gets the owner's words once and
 // waking; its manager (a Project session, or main for a Default task) and main get no record and no turn; also while the
 // manager is in a long turn, with other cards open in the same deck, and with the Project archived (task unblocked, card
-// gone). A manager's own question (not escalated) still goes to the manager. Whole task and step.
+// gone, the words kept until it is back). A manager's own question (not escalated) still goes to the manager. Whole task and step.
 // Level: one booted DSH 0.3 with core and fishball-taskboard, no stand-in between them; the owner answers over core's route.
 // Techniques: decision table (manager x unit), state of the manager when the answer arrives, EP (escalated / own question).
 import assert from 'node:assert/strict'
@@ -125,7 +125,7 @@ test('B2c other cards stay open in the same deck: the answered question\'s task 
   for (const text of words) await nothingNew([project.session, main], before, text, 'both answered')
 })
 
-test('B2d the Project was archived (by DSH itself: the board refuses it while a task is open) while the question stood: the answer unblocks the task, its card is gone and the task\'s session gets the words once', OPTIONS, async () => {
+test('B2d the Project was archived in DSH itself while the question stood: the answer unblocks the task and its card is gone; the task\'s session rests until the Project is back, then gets the words once', OPTIONS, async () => {
   const project = await createProject()
   const task = await createTask(project.session)
   const asked = await escalate(project.session, task)
@@ -135,8 +135,33 @@ test('B2d the Project was archived (by DSH itself: the board refuses it while a 
   const words = next('OWNER WORDS')
   await ownerAnswers(asked.card, words)
   await when(async () => { const block = await blockOf(task); return (!block || block.unlockedAt) && !await isOpen(asked.card) }, 'unblocked, card gone')
+  await sleep(BUDGET.quietMs)
+  assert.deepEqual(await carrying(task.session, words), [], 'nothing reaches the task meanwhile')
+  assert.equal(await h.call('oaNativeArchive', { sessionId: project.session, archived: false }), false, 'harness: unarchived')
   await taskHasIt(task, asked, words)
   assert.deepEqual([await carrying(project.session, words), await carrying(main, words)], [[], []])
+})
+
+test('B2f a Project archived in DSH itself: its task\'s running turn is stopped and nothing wakes the task; the Project back, the task is told once to go on', OPTIONS, async () => {
+  const project = await createProject()
+  const task = await createTask(project.session)
+  await quiet(project.session, task.session)
+  await h.call('oaOwnerSays', { sessionId: task.session, text: next('long'), hold: true })
+  await when(() => h.call('oaHeld', { sessionId: task.session }), 'the task is in a turn')
+  await h.call('oaNativeArchive', { sessionId: project.session, archived: true })
+  await sleep(1_000)
+  // The scripted model answers a cut request only once it is let go.
+  await h.call('oaRelease', { sessionId: task.session })
+  await when(async () => { const { started, ended } = await history(task.session); return started === ended }, 'its turn ends')
+  const { started, ends } = await history(task.session)
+  assert.equal(ends.at(-1).kind, 'aborted', 'stopped, not finished: ' + json(ends))
+  await sleep(BUDGET.quietMs)
+  assert.equal((await history(task.session)).started, started, 'at rest')
+  await h.call('oaNativeArchive', { sessionId: project.session, archived: false })
+  const told = async () => (await carrying(task.session, 'has restored it')).filter((m) => m.wakes.some((kind) => kind !== WAKE_CLASS.context))
+  await when(async () => (await told()).length > 0, 'told to go on')
+  await quiet(task.session)
+  assert.equal((await told()).length, 1, 'once')
 })
 
 for (const step of [false, true]) {
