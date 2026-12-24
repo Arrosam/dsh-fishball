@@ -1,7 +1,8 @@
 /**
  * The launch overlay a start writes (README "How it starts"; R-HOST-04; design §6.2; Q-5; the
  * isolation decided 2026-11-15: Fishball never reads the user's skills or project instructions):
- * HMR off, the child's own origin and port, the two instance rows (the lifecycle row and the
+ * DSH's own hmr row left as the profile has it (dsh-fishball DESIGN §28: the child's Plugins page needs it to
+ * uninstall), the child's own origin and port, the two instance rows (the lifecycle row and the
  * child-side row dsh-instance-child), the isolation of instructions and skills; no guard row, no
  * token. Read through the public composedProfile (`overlay`), and applied over the child's loaded
  * profile with the SDK's own dsh-app-boot, as `dsh --patch` applies it.
@@ -17,6 +18,7 @@ import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { cleanups } from '@dsh-instance/test-helpers/scratch'
 import { CHILD, GUARDED_ROWS, OVERLAY, POLICY_ROWS, SET, SHIPPED_PRESETS } from './constants.mjs'
 import { show } from '@dsh-instance/test-helpers/json'
+import { importInstance } from '../support/instance.mjs'
 import { composeWorld, effectiveRows, findRows, insertedOf, touchedOf } from './subject.mjs'
 
 const { instructions, skills } = OVERLAY.isolation
@@ -41,20 +43,36 @@ eachSdk((sdk) => {
     assert.deepEqual(inserted.map((row) => row.id).sort(), [...OVERLAY.runtimeRows].sort())
     for (const row of inserted) assert.equal(row.required, true, row.id + ' is not required')
   })
-  caseTest(sdk, 'HOST-UC-06', 'post', 'the launch overlay disables nothing but hmr: no guarded row, no shipped preset, no dsh-instance', async (t) => {
+  caseTest(sdk, 'HOST-UC-06', 'post', 'the launch overlay disables nothing: no hmr, no guarded row, no shipped preset, no dsh-instance', async (t) => {
     const { result } = await composed(t, sdk)
-    assert.deepEqual(result.overlay.filter((op) => op?.disabled === true).map((op) => op.id), [OVERLAY.hmr])
+    assert.deepEqual(result.overlay.filter((op) => op?.disabled === true).map((op) => op.id), [])
   })
   // Isolation (row 6 as amended in 57ae8e96): a shipped preset row nests the isolated plugins, so it
   // may carry a config-only op; an op that sets or clears `disabled` on it is a guard op, forbidden.
-  caseTest(sdk, 'HOST-UC-06', 'post', 'the launch overlay touches only the allowed rows: hmr, origin and port, the two instance rows, and the isolation rows', async (t) => {
+  caseTest(sdk, 'HOST-UC-06', 'post', 'the launch overlay touches only the allowed rows: origin and port, the two instance rows, and the isolation rows', async (t) => {
     const { result } = await composed(t, sdk)
-    const allowed = [OVERLAY.hmr, ...OVERLAY.origin]
-    assert.deepEqual(touchedOf(result.overlay).filter((id) => !allowed.includes(id) && !isIsolation(id)), [], 'rows beyond the allowed ones')
+    assert.deepEqual(touchedOf(result.overlay).filter((id) => !OVERLAY.origin.includes(id) && !isIsolation(id)), [], 'rows beyond the allowed ones')
     assert.deepEqual(touchedOf(result.overlay).filter((id) => [...GUARDED_ROWS, ...POLICY_ROWS].includes(id)), [], 'guard or policy rows in the overlay')
     const presetOps = result.overlay.filter((op) => SHIPPED_PRESETS.includes(op?.id))
     assert.deepEqual(presetOps.filter((op) => Object.keys(op).some((key) => !OVERLAY.presetOpKeys.includes(key))).map((op) => op.id), [], 'a shipped preset op is not config only')
-    assert.ok(result.overlay.some((op) => op?.id === OVERLAY.hmr && op.disabled === true), 'hmr is not switched off')
+  })
+  caseTest(sdk, 'HOST-UC-06', 'post', "the composed child's hmr row is exactly the row its profile composes without the overlay: on, same config", async (t) => {
+    const { world, result } = await composed(t, sdk)
+    const [profile, child] = [await effectiveRows(sdk, world.mainHome, []), await effectiveRows(sdk, world.mainHome, result.overlay)].map((rows) => findRows(rows, OVERLAY.hmr))
+    assert.equal(profile.length, 1, 'precondition: DSH composes one hmr row')
+    assert.deepEqual(child, profile)
+    assert.notEqual(child[0].disabled, true, 'hmr is off')
+  })
+  /** EP: each row the launcher needs, missing from the profile (R-HOST-04; UNSUPPORTED_PROFILE). */
+  caseTest(sdk, 'HOST-UC-06', 'post', 'a profile without an hmr row is refused, with it accepted (UNSUPPORTED_PROFILE)', async (t) => {
+    const { world, result } = await composed(t, sdk)
+    const { launchOverlay } = await importInstance(sdk, 'src/native-runtime/overlay.js')
+    const rows = await effectiveRows(sdk, world.mainHome, [])
+    const record = { hostId: 'fbtest-host', instanceId: 'fbtest-instance' }
+    const overlayOf = (entries) => launchOverlay(result.paths, record, path.join(world.root, 'native-child.js'), {}, {}, entries)
+    assert.doesNotThrow(() => overlayOf(rows))
+    assert.ok(rows.some((row) => row.id === OVERLAY.hmr), 'precondition: hmr is a top-level row')
+    assert.throws(() => overlayOf(rows.filter((row) => row.id !== OVERLAY.hmr)), { code: OVERLAY.unsupported })
   })
   caseTest(sdk, 'HOST-UC-06', 'post', 'the composed child keeps every shipped preset disabled: true, the isolation config ops included', async (t) => {
     const { world, result } = await composed(t, sdk)
