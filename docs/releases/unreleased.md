@@ -72,7 +72,8 @@ released, and update the links to this file.
   of the same plugin, uninstall it and restart Fishball, or pnpm removes the `node_modules` in your folder.
 - **You can install, update and uninstall plugins on Fishball's own Plugins page.** In a Fishball that runs inside your DSH
   this failed in 1.3.1. It now uses your DSH's package manager and its registry and proxy settings, and a change applies at
-  once. Installing from your DSH's Plugins page still works.
+  once. Installing from your DSH's Plugins page still works. Fishball itself is updated, uninstalled and switched off
+  in your DSH, not on its own page.
 - **Watchdog and the Consultant are removed.**
 
 ## Upgrade notes

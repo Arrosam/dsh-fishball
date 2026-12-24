@@ -219,7 +219,8 @@ Plugins are installed, updated and uninstalled from Fishball's own Plugins page 
 (design §28). Both run the same pnpm with the same settings: at each start the instance hands the
 child this DSH's pnpm command and the environment its plugin manager gives it
 (`package-manager.json` in the launch directory, `mainPackageManager`), and the child uses them for
-package operations only. With its own private home, the child's pnpm refused the store the set
+package operations only. That page lists Fishball's own bundles read-only (`protectOwnBundles`):
+they are updated with the instance, and without them there is no Fishball to open. With its own private home, the child's pnpm refused the store the set
 install had linked (`ERR_PNPM_UNEXPECTED_STORE`). A change on Fishball's page applies at once.
 
 For this DSH's side the instance mounts DSH's own plugin manager for the child profile, on first use, in an isolated
@@ -366,7 +367,7 @@ path to run one area: `node ../../scripts/test-package.mjs . tests/placement`.
 | `tests/pages` | the settings page, Restart, the Fishball tab and the per-bundle buttons, on a scripted DSH page |
 | `tests/onboarding` | first-open onboarding and the child model selection, including reasoning effort |
 | `tests/fishball-dir-perms` | directory permission checks and host and UI notices |
-| `tests/package-manager` | the main DSH's pnpm and environment handed to the child's plugin manager |
+| `tests/package-manager` | the main DSH's pnpm and environment handed to the child's plugin manager; the instance's own bundles protected in it |
 | `tests/hmr-barrier` | host reload and child shutdown ordering |
 | `tests/remote-embed` | opt-in remote embedding and the host/child relay contract |
 | `tests/stderr-log` | the child's stderr log: line buffering through redaction, one rotation, the cut |

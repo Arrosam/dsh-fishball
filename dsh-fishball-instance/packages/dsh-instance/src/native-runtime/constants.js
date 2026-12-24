@@ -362,7 +362,8 @@ export const REFUSAL = Object.freeze({
 
 /**
  * The bundles of the child profile the instance itself owns, which the Fishball tab neither lists
- * nor uninstalls (design §28; lead, 2026-11-20: one constant for them): the child's base bundles
+ * nor uninstalls, and the child's own Plugins page neither updates, uninstalls nor switches off
+ * (child.js protectOwnBundles) (design §28; lead, 2026-11-20: one constant for them): the child's base bundles
  * (RUNTIME.profile.bundles, restored by installation.js at every start), the placed Fishball set
  * (PLACEMENT.bundles, re-placed at every start by placement.js), the set's member libraries
  * (PLACEMENT.checkout.libraries) and dsh-instance itself. Removing a bundle from the child's bundle

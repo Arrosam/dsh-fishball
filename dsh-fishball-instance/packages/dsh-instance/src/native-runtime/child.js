@@ -1,9 +1,10 @@
 import net from 'node:net'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { realpath, readFile, chmod, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { RUNTIME, READY_CAPABILITIES, runtimeLimits, fail, loopbackOrigin } from './constants.js'
+import { CHILD_OWN_BUNDLES, PLACEMENT, RUNTIME, READY_CAPABILITIES, runtimeLimits, fail, loopbackOrigin } from './constants.js'
 import { jsonPrivate, readPrivate, writePrivate, privateDirectory, launchPath, snapshotPath, pathsFor, lifecycleLog } from './files.js'
 import { inside } from '../lib/files.js'
 import { Wire, ChannelPublisher, proof, sameProof } from './wire.js'
@@ -53,6 +54,21 @@ async function usePackageManager(ctx, directory) {
   ctx.profileContext.packageManager = { command, args, env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value ?? undefined])) }
 }
 
+/**
+ * Protect the bundles the instance owns (CHILD_OWN_BUNDLES) in this child's own plugin manager, as the
+ * main DSH's Fishball tab does (DESIGN §28). DSH's PluginManager asks its `protectsManager` whether a
+ * bundle carries plugin management; it then lists that bundle read-only and refuses to update, uninstall
+ * or switch it off (`management-required`). DSH offers no setting for it, so its class is extended here,
+ * in the child process only. `protectsManager` is private to DSH: tests/package-manager checks it at each
+ * DSH version.
+ */
+async function protectOwnBundles(installAnchor) {
+  const { PluginManager } = await import(pathToFileURL(createRequire(installAnchor).resolve(PLACEMENT.install.manager)).href)
+  const own = new Set(CHILD_OWN_BUNDLES)
+  const { protectsManager } = PluginManager.prototype
+  PluginManager.prototype.protectsManager = function (name) { return own.has(name) || protectsManager.call(this, name) }
+}
+
 /** Mounted only by the explicit private CLI overlay, not the legacy Fishball entrypoint. */
 export async function applyNativeChild(ctx, config) {
   // Imported here, not at the top: the module opens the parent pipe (fd 3) as it loads, so a static
@@ -92,6 +108,7 @@ export async function applyNativeChild(ctx, config) {
     } else if (core.has(entry.name) && core.get(entry.name) !== physical) fail('CHILD_RESOLUTION_MISMATCH')
   }
   await usePackageManager(ctx, directory)
+  await protectOwnBundles(record.installAnchor)
   const secret = await readPrivate(path.join(paths.root, RUNTIME.secret))
   // T16's provider-sync target, the hosted token's channel (credential.js), onboarding's
   // child-model channel (child-model.js) and the exposure channel (exposure.js), each on its own
