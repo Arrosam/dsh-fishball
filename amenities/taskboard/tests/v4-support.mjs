@@ -83,8 +83,8 @@ export const WAKE = Object.freeze({
   unarmedWhy: 'it has no armed watch (it is new, or the owner reopened it).',
   unlockedByFire: 'the constraint you set was lifted',
   firedDependency: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
-  /** Updated, A01 (the lead, 2026-12-19): the watching task is created by taskboard_add. */
-  mustWait: 'Must wait for an outside event → taskboard_add a watching task (kind and status "watching"), then status "blocked" with a "dependency" hook on it',
+  /** Updated 2026-12-24: no watch source ships, so no watching task can be created for it. */
+  mustWait: 'Must wait for an outside event → status "blocked" with a "time" hook, then check it yourself (quiet until that time).',
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   repeat: (k) => 'Task board: repeat ' + k + ' of the owner\'s instruction below',
   /** The owner's mixed presentation (2026-12-15): a fire whose task alone woke Fishball is its one sentence. */

@@ -20,8 +20,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   beside them as `ownerWords` (content blocks, `[]` for none), never a tool argument. A **watching**
   task keeps monitoring something that keeps happening; each time it fires its own task Session (if
   it has one) is told why and takes its reaction, then re-arms itself (split task A04). It is `watching`
-  or `dropped` and is created by `taskboard_add` with `kind` and `status` `watching`, unarmed, then
-  armed only by its own task Session with `taskboard_watch_own` (split task A02). There is no `todo`.
+  or `dropped`; an existing one is armed only by its own task Session with `taskboard_watch_own` (split task A02).
+  **No new one can be created in this version:** it must be a scheduled Watch, that needs a watch source, and none ships
+  (`watch-source-unavailable`). For an outside event, block the task with a `time` hook, or let a plugin report it. There is no `todo`.
   Each new work task gets its own task session, its engineering lead (`taskSessions`, on by default); with
   the setting off a new task is a board card until its manager starts that session. A scheduled watching
   task has none (Project sessions work either way).

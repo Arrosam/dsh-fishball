@@ -1,4 +1,5 @@
 /** The manual status table and the board's refusal codes with their recovery hints (contract §3.1). */
+import { NO_WATCH_SOURCE } from './watch-sources.js'
 import { STATUS, TASK_KIND } from './statuses.js'
 import { TEXT } from './presentation.js'
 import { TOOL } from './host.js'
@@ -56,7 +57,7 @@ export const TRANSITION_CODE = Object.freeze({
   /** A running procedure's task status follows its steps, and a final review waits for its last stage (unopened too); a complete one is never set done by hand. */
   procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
-const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (${TASK_START_TEXT.lead}, or ${TASK_START_TEXT.existing()}), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or a dependency on a watching task for an outside event. There is no backlog status.`
+const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (${TASK_START_TEXT.lead}, or ${TASK_START_TEXT.existing()}), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or "time" to check again for an outside event. There is no backlog status.`
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.inProgressViaRunning]: `Nobody sets in_progress by hand: ${TASK_START_TEXT.lead}, ${TASK_START_TEXT.existing('and make it run')}, or have it prompt an attached one; a running attached session moves an open work task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to in_progress).`,
@@ -66,7 +67,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, tell its task session: once one of its work sessions runs, the task is in_progress again.',
   [TRANSITION_CODE.initialRequired]: `Give each new task a status (a watching task, kind "${TASK_KIND.watching}": ${STATUS.watching}). ` + CREATE_HINT,
   [TRANSITION_CODE.initialNotAllowed]: `A new work task starts ${STATUS.inProgress} or ${STATUS.blocked}; a watching task (kind "${TASK_KIND.watching}") starts ${STATUS.watching}. ` + CREATE_HINT,
-  [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. A watching task is created by ${TOOL.add} with kind and status "${STATUS.watching}", with no hook yet. It is watching or dropped; it is never blocked, in review or done. Only its own task session arms or re-arms its watch with ${TOOL.watchOwn}.`,
+  [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. ${NO_WATCH_SOURCE.rule} An existing watching task is watching or dropped; it is never blocked, in review or done. Only its own task session arms or re-arms its watch with ${TOOL.watchOwn}.`,
   [TRANSITION_CODE.procedureIncomplete]: `This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead: staff it (${TASK_START_TEXT.lead}, which staffs its steps; staffing a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.`,
 })
 /** Statuses removed in v4, refused invalid-input on `status` with the replacement named. */
