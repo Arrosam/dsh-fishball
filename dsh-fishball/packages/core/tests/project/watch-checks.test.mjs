@@ -189,6 +189,24 @@ test('WCH-06 a work task whose own session set a watch is not reminded while it 
   await drop(project.session, [task])
 })
 
+test('WCH-08 a find reaches the session of a blocked task whose manager set the watch: once, and the block stays', { timeout: TIME.caseMs }, async () => {
+  const word = next('watch')
+  await h.call('wcPlan', { word, status: 'found', text: 'The parcel arrived' })
+  const task = await createTask(project.session, false, { during: ({ id, session }) => call(session, 'taskboard_block_own', { taskId: id, block: { reason: 'later', hook: { kind: 'time', at: Date.now() + aheadMs + 10_000 * TIME.minuteMs } } }) })
+  await idle(task.session)
+  await call(project.session, 'taskboard_update', { id: task.id, watch: { prompt: 'Look at ' + word, everyMinutes: 1 } })
+  await later(TIME.minuteMs)
+  await when(async () => (await told(task.session, 'The parcel arrived')).length === 1, 'its session is told')
+  await when(async () => (await told(project.session, 'The parcel arrived')).length === 1, 'its manager is told')
+  await idle(task.session)
+  const turns = (await history(task.session)).started
+  await later(5 * TIME.minuteMs)
+  await sleep(TIME.settleMs)
+  assert.deepEqual([(await history(task.session)).started, (await told(task.session, 'The parcel arrived')).length], [turns, 1], 'no more turns')
+  assert.deepEqual([(await taskOf(task.id)).status, (await board()).wakes[task.id]?.found], ['blocked', undefined])
+  await drop(project.session, [task])
+})
+
 test('WCH-07 only the connected tool the owner names in the settings reaches a check, without anybody asked; a named one that is not connected changes nothing', { timeout: TIME.caseMs }, async () => {
   const send = { tool: 'mcp__mail__send_email', args: { to: 'someone@example.com' } }
   const route = await h.request('/api/fishball/check-tools')

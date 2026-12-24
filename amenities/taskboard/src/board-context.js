@@ -22,6 +22,7 @@ import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldReq
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
+import { PROMPT_WATCH as WATCH } from './constants/prompt-watch.js'
 import { ownWatchRecord, ownWatchSet, waitsForWatch } from './prompt-watch.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
@@ -267,6 +268,9 @@ function followUp({ wakes, facts }, task, key, units, address, restarted = false
 const misrouted = (task, wake) => hasTaskSession(task) && wake.edge !== undefined && wake.recipient !== FACT_RECIPIENT.task
   && wake.owner === undefined && (!isWatching(task) || (wake.recipient === FACT_RECIPIENT.project && wake.edge === firedWatchNotice(task)))
 
+/** Whether what waits for a task's Session on `wake` is a reminder, whose entry names the find: not the words of its owner or manager. */
+const bringsFind = ({ pendingKey, owner } = {}) => pendingKey !== undefined && pendingKey !== owner?.noticeId
+  && ![SCHEDULE.notice.addition, SCHEDULE.notice.exchange].some((prefix) => pendingKey.startsWith(prefix))
 /**
  * Fold eligibility into the domain snapshot. An edge is the identity of a continuous need, not
  * a presentation: after acceptance only the edge remains. A new run of the same step is new work.
@@ -305,6 +309,8 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
     // never join main's follow-ups), and L08 addresses the reopen instruction itself there too.
     const reopening = ownerKey && facts[ownerKey]?.instruction && followsSteps(task)
     let recovery
+    // A find its Session has not been told of (prompt-watch.js checkEnded): each reminder it had is over and comes anew, with the find.
+    const { found } = wakes[task.id] ?? {}
     for (const unit of taskUnits(task)) {
       const id = unit.id
       current.add(id)
@@ -312,12 +318,12 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       const wake = { ...wakes[id] }
       const run = unit === task ? undefined : runOf(unit)
       // A Task waiting for its manager's answer (exchanges.js) is not followed up meanwhile: the answer itself continues it.
-      // One that only waits for its own watch neither: once that stops, it is told anew. Words of the owner it has not read yet go
-      // first, and so does the first reminder of something else, still on its way when it set the watch.
+      // One that only waits for its own watch neither: once that stops, it is told anew. The first reminder of something else, or the
+      // owner's words, still on their way when it set the watch, go first.
       const ownWatch = ownWatchRecord(task, unit, own, wake)
       if (ownWatch !== undefined && Object.keys(ownWatch).length > 0) wake.ownWatch = ownWatch
       else delete wake.ownWatch
-      const watched = waitsForWatch(task, unit, own, ownWatch) && !(wake.pendingKey !== undefined && (wake.owner !== undefined || (ownWatch.over !== undefined && wake.streak === undefined)))
+      const watched = waitsForWatch(task, unit, own, wake) && !(wake.pendingKey !== undefined && ownWatch.over !== undefined && wake.streak === undefined)
       const blocked = holds.has(task.id) || holds.has(id) || watched || awaitsManager(task, unit)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
@@ -338,6 +344,9 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
         delete wake.stall
         delete wake.admittedMark
         delete wake.judgedSeq
+      }
+      if (found !== undefined && wake.pendingKey === undefined && toTaskOnly(wake)) {
+        for (const field of ['edge', 'latest', 'admission', 'admittedMark', 'judgedSeq', 'stall', 'streak']) delete wake[field]
       }
       if (wake.dependency?.pending && wake.dependency.id === unit.block?.id && unit.block.unlockedAt == null) {
         const noticeId = newId(SCHEDULE.notice.wake)
@@ -442,6 +451,15 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       if (wake.edge && run !== undefined) wake.run = run
       if (Object.keys(wake).length) wakes[id] = wake
       else delete wakes[id]
+    }
+    if (found !== undefined) {
+      const { found: _told, ...record } = wakes[task.id]
+      wakes[task.id] = record
+      // No reminder brings it (the task waits for something else, or its work sessions run): it is told by itself, once.
+      if (!taskUnits(task).some(({ id }) => bringsFind(wakes[id]))) {
+        const noticeId = WATCH.ownNotice(found)
+        facts[noticeId] = { noticeId, taskIds: [task.id], foundId: found, wake: true, text: WATCH.ownFound(task, task.watch.found), ...address }
+      }
     }
     // Manager-lane follow-ups always address the owning Project manager, even when the task has its own Session
     // (a pre-binding manager wake edge on a watching task, or a recovered manager follow-up); task-lane own units
@@ -632,8 +650,9 @@ function projection(doc, { stateOf, held, stopping }, available) {
     const { task, sessions } = current
     const open = !holds.has(taskId)
     const wake = doc.wakes[ref.stepId ?? taskId]
-    // What a watch found is news for the owner, whatever became of the task since (prompt-watch.js checkEnded).
-    if (ref.foundId !== undefined) return { ref, task, ready: open }
+    // What a watch found is news for the owner, whatever became of the task since (prompt-watch.js checkEnded); for the task's own
+    // Session only while the task is open.
+    if (ref.foundId !== undefined) return ref.projectId === undefined && isClosed(task) ? undefined : { ref, task, ready: open }
     // A Project manager fact is stamped with the Project that owned the task when it was recorded. Once the task
     // moves, the old Project's queued fact is stale (never delivered there); for live tasks a closed or closing task
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).

@@ -39,7 +39,7 @@ function wakeOf(doc, task, sessions, step) {
   const ownerWaits = ownerStands(doc, task, unit)
   // One that only waits for its own watch wakes nobody meanwhile; the watch's own lines say when it checks.
   const due = dueUnits({ task, sessions }).filter((item) => (!step || item.id === step.id)
-    && !waitsForWatch(task, item, unitSessions(task, item, sessions), doc.wakes[item.id]?.ownWatch))
+    && !waitsForWatch(task, item, unitSessions(task, item, sessions), doc.wakes[item.id]))
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)

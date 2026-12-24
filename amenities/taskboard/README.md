@@ -146,7 +146,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   commands and reaches the web, but changes no file, asks for no permission and has only the connected tools the owner named in
   Fishball's settings. What it **found** stops the watch, releases the tasks that wait for it and goes once to the session that manages
   the task, for the owner to hear. A failed check is only shown and not repeated before the next one. A task that waits for a watch it set
-  itself is not reminded while it waits for nothing else; a resolved hook, a due step or a work session that stopped without a report still wakes it. An archived Project's watches stop.
+  itself is not reminded while it waits for nothing else; a resolved hook, a due step, words of the owner or a work session that stopped without a report still wakes it. A find is told to the
+  task's own session too, whatever the task waits for. An archived Project's watches stop, those of the Projects in it only when they are archived too.
 - **Blocks and old watches**: A block requires one time, dependency, or user-feedback hook, at creation
   too. An old watching task with a timer, time or task-done trigger fires and stays `watching` (shown **Fired**) with one `watchNoticeCurrent`
   trigger fact for its task Session; the task's response and single re-arm (new arm id) replace that
