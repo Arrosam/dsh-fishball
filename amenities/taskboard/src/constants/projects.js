@@ -82,7 +82,7 @@ export const PROJECT_DRAWN = Object.freeze({
  * When a theme gets its own child Project (owner, 2026-12-24): one rule for main's tool and what a Project session is told, each
  * with the action its tools allow; core's personas state it word for word (its PROJECT_WHEN).
  */
-const whenRule = (action) => `Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ${action}. Otherwise create the task in the current Project and get it done; a single task, even a long or large one, is not a reason for a new Project.`
+const whenRule = (action) => `Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ${action}. Otherwise create the task in the current Project and get it done; a single task is not a reason for a new Project, and one final deliverable counts as one task, however long it is or however many parts it has.`
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
   whenRule: whenRule('use one that fits or create it, and move the theme’s open tasks there'),

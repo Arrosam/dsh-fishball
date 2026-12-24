@@ -564,7 +564,7 @@ create it; when the rule below calls for a sub-Project, or the owner asks for on
   brief).
 - **When a theme gets its own Project (owner, 2026-12-24).** When a series of tasks belongs to one theme and the owner is still raising tasks on it, checked before another
   task is added on a theme that already has tasks. Main creates it and moves the theme's open tasks there; a Project session tells the owner which one is needed, keeps the tasks until it exists and then moves them there.
-  Otherwise the task is created in the current Project; a single task, however long or large, is no reason for a Project. An explicit owner request for one is
+  Otherwise the task is created in the current Project; a single task is no reason for a Project, and one final deliverable counts as one task, however long it is or however many parts it has. An explicit owner request for one is
   followed. One wording (`PROJECT.whenRule` and `PROJECT.createHint`, core's `PROJECT_WHEN`), no host check. It replaces the 2026-12-21 rule (chores stay tasks, themed or long-running work gets a Project).
 - **Look first.** The owner (2026-12-23): look for an existing Project first. As written in main's guide and this
   tool's text: read the board before `create` and use a Project with the same or a clearly matching purpose, under any parent; ask the owner

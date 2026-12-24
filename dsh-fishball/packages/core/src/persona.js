@@ -41,7 +41,7 @@ const NEW_PROJECT = 'Put the whole request in its brief, new tasks included: its
  * When a theme gets its own child Project (owner, 2026-12-24): one rule for both managers, each with the action its tools allow.
  * The board's texts say it word for word (its PROJECT.whenRule and PROJECT.createHint).
  */
-const projectWhen = (action) => `Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ${action}. Otherwise create the task in the current Project and get it done; a single task, even a long or large one, is not a reason for a new Project.`
+const projectWhen = (action) => `Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ${action}. Otherwise create the task in the current Project and get it done; a single task is not a reason for a new Project, and one final deliverable counts as one task, however long it is or however many parts it has.`
 const PROJECT_WHEN = Object.freeze({
   main: projectWhen('use one that fits or create it, and move the theme’s open tasks there'),
   project: projectWhen('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there'),

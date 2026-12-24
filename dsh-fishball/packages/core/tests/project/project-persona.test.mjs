@@ -162,7 +162,7 @@ const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boo
 /** The clauses of a persona text: sentences cut at semicolons. */
 const clausesOf = (text) => sentencesOf(text).flatMap((sentence) => sentence.split(';')).map((clause) => clause.trim())
 /** When a theme gets its own child Project: one rule, each role with its own action, word for word as the board's texts say it (taskboard: project-look-first LOOK-FIRST-EP-09). */
-const whenRule = (action) => 'Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ' + action + '. Otherwise create the task in the current Project and get it done; a single task, even a long or large one, is not a reason for a new Project.'
+const whenRule = (action) => 'Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ' + action + '. Otherwise create the task in the current Project and get it done; a single task is not a reason for a new Project, and one final deliverable counts as one task, however long it is or however many parts it has.'
 const WHEN = Object.freeze({
   main: whenRule('use one that fits or create it, and move the theme’s open tasks there'),
   project: whenRule('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there'),
