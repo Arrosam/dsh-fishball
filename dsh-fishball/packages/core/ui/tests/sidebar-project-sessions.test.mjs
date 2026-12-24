@@ -27,7 +27,7 @@
  * aria-label, which also carries the state word or the time shown (SPS-TIME-*; SPS-ATTR-EP-01, SPS-NAME-BVA-01, SPS-ELIG-DT-02, SPS-OPEN-DT-01).
  *
  * Every Project that is not archived is listed and opens (the owner, 2026-12-24): its active session, else its page on
- * main's board (SPS-ELIG-DT-01/02, SPS-PAGE-DT-01, SPS-RAIL-EP-01).
+ * main's board (SPS-ELIG-DT-01/02, SPS-PAGE-DT-01, SPS-PAGE-ST-01, SPS-RAIL-EP-01).
  *
  * Techniques:
  * - EP: slot registrations (footer entry id, no -1.5 occupant, no SessionList service member); CSS support of :has()
@@ -509,6 +509,32 @@ for (const [label, wide] of [['wide', true], ['rail', false]]) {
     }
   })
 }
+
+// Closing a panel makes DSH show the session behind it again; the board drops a request made before that.
+caseTest('SPS-PAGE-ST-01', 'a DSH panel over another Project', 'with a DSH global panel open over another Project\'s session, pressing a Project that is archived, never had a session, is starting or failed to start asks the board service for its page once, only after the panel is closed; main ends on screen', async (c) => {
+  const shown = project('a', 'Alpha')
+  for (const [what, fields] of [['is archived', { archived: true }], ...PAGE_ROWS]) {
+    const p = project('p', 'Paper', fields)
+    const panelsAtAsk = []
+    let layout
+    const tp = await readyPage(c, [shown, p], { nav: { prepare(_page, ctx) {
+      layout = ctx.layout
+      const board = ctx.get(SERVICE.board)
+      const { openProject } = board
+      board.openProject = (target) => { panelsAtAsk.push(layout.panelInfo.getSnapshot().activePanelId); return openProject(target) }
+    } } })
+    await tp.press(tp.projectRow(shown))
+    layout.selectPanel(SIDEBAR.pluginsPanel)
+    await tp.settle()
+    assert.deepEqual([tp.current(), layout.panelInfo.getSnapshot().activePanelId], [shown.projectSessionId, SIDEBAR.pluginsPanel], what + ': precondition: the panel over Alpha')
+    if (p.archived) await tp.press(tp.archiveToggle())
+    await tp.press(tp.projectRow(p))
+    assert.deepEqual(tp.state.boardOpens, [{ sessionId: MAIN, projectId: p.id }], what)
+    assert.deepEqual(panelsAtAsk, [null], what + ': the panel open when the board was asked')
+    assert.deepEqual([tp.current(), layout.panelInfo.getSnapshot().activePanelId], [MAIN, null], what + ': main on screen')
+    assert.deepEqual(tp.page.log.errors, [], what)
+  }
+})
 
 caseTest('SPS-ATTR-EP-01', 'project row attributes', 'a project row is a tree item (li[role=treeitem] inside ul[role=tree]) with kind project, data-fishball-session=<projectSessionId>, data-fishball-project=<projectId>, the bare Project name as text and the full project_path as aria-label, no title (changed for the tree, 2026-12-21: no longer a <button>; for the status lights, 2026-12-23: aria-label instead of title)', async (c) => {
   const parent = project('handbook', 'Handbook')

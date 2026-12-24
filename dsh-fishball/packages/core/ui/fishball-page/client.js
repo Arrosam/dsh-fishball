@@ -4214,13 +4214,14 @@ window.__ModuleLoader__.load({
         }
         /**
          * Open a Project's page as a place on main's board, for one with no session DSH can show (none yet, not started,
-         * archived): the board is asked first, then main comes on screen (a no-op while it is there).
+         * archived): main is brought back first (a no-op while it is there), then the board is asked. Closing one of DSH's
+         * global panels shows the session under it for a moment, and the board drops a request made before that.
          */
         function openPage(record) {
           const sessionId = manager.get()
           if (sessionId === null) return
-          ctx.get?.(SIDEBAR.boardView)?.openProject({ sessionId, projectId: record.id })
           session.back()
+          ctx.get?.(SIDEBAR.boardView)?.openProject({ sessionId, projectId: record.id })
         }
         /**
          * Open a Project: its session, else its page (openPage). A refused or failed open marks the row (`unopened`), a
