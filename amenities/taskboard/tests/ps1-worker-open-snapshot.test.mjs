@@ -41,6 +41,8 @@ function withWatching(doc, project) {
   const seeded = seedLegacyWatching(doc, { title: 'fbtest open watch' }, { at, newId, project })
   return { id: seeded.task.id, doc: seedArm(seeded.doc, seeded.task.id, { output: HOOK_DEF.timer('fbtest open timer', DAY_MS) }, { at, newId }).doc }
 }
+/** The whole context text `manager`'s next model request gets. */
+const sent = async (w, manager) => evaluateContexts(await w.infoOf(manager)).map(({ text }) => text)
 const read = async (w, args = {}) => accepted(await w.manage(P.own, W1.read, args), 'taskboard_read')
 const close = async (w, manager, id, status) => accepted(await w.manage(manager, W1.update, { id, status }), 'close ' + id)
 
@@ -56,7 +58,7 @@ async function everyStatus(t) {
 test('OPEN-SNAP-EP-01 a Project with one task of each status: tasks has the four open ones with their usual fields and nothing of the closed ones; counts, projects, pendingReviews and waitingCards still cover the whole Project', async (t) => {
   const { w, watching } = await everyStatus(t)
   const shown = await snapshot(w, P.own)
-  const base = (id, kind = 'work') => { const { title, status, version } = w.task(id); return { id, title, kind, status, version } }
+  const base = (id) => { const { title, status } = w.task(id); return { id, title, status } }
   const review = (await read(w, { taskIds: [T1.review] })).tasks[0].review
   assert.equal(review.id, REVIEW.id, 'precondition')
   const byId = Object.fromEntries(shown.tasks.map((task) => [task.id, task]))
@@ -65,7 +67,7 @@ test('OPEN-SNAP-EP-01 a Project with one task of each status: tasks has the four
     [T1.own]: base(T1.own),
     [T1.own2]: { ...base(T1.own2), block: { reason: REASON, hook: 'userFeedback' } },
     [T1.review]: { ...base(T1.review), review },
-    [watching]: { ...base(watching, 'watching'), watch: { state: 'armed' } },
+    [watching]: { ...base(watching), watch: { state: 'armed' } },
   })
   assert.deepEqual(shown.tasks.map((task) => task.status).sort(), [S.awaitingReview, S.blocked, S.inProgress, S.watching], 'each open status')
   for (const words of [...Object.keys(TITLE), ...Object.values(TITLE)]) assert.ok(!json(shown).includes(words), 'nothing of a closed task: ' + words)
@@ -144,6 +146,18 @@ for (const status of CLOSED) {
     assert.deepEqual(await entries(), { watching: [], feedback: [], openRequests: [], leadFailures: [], dependencies: { [stays]: [T1.def, status] } })
   })
 }
+
+// DSH appends the whole snapshot again whenever its text changed, so what the snapshot does not show must not change it.
+test('OPEN-SNAP-ST-02 a Project\'s snapshot stays the same text when only a note changes, so DSH sends no new copy; a status change is a new one', async (t) => {
+  const w = await world(t)
+  const before = await sent(w, P.own)
+  const { version } = w.task(T1.own)
+  accepted(await w.manage(P.own, W1.update, { id: T1.own, note: 'fbtest new note' }), 'note')
+  assert.ok(w.task(T1.own).version > version, 'precondition: the write counts')
+  assert.deepEqual(await sent(w, P.own), before)
+  await close(w, P.own, T1.own, S.dropped)
+  assert.notDeepEqual(await sent(w, P.own), before)
+})
 
 // What an open task or step of a Project waits on (the task's id and its status now, nothing else of it). Decision table:
 // the awaited task open / closed, in this Project / another; the hook a dependency / another; the block on a task / a step.
