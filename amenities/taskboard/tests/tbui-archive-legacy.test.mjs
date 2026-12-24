@@ -486,4 +486,26 @@ for (const [lang, names] of Object.entries(ICON_ONLY)) {
   })
 }
 
+/** The owner, 2026-12-24: any Project can be archived; its dialog says what that does to unfinished tasks. */
+const UNFINISHED = Object.freeze({ en: 'Unfinished tasks stop now and go on when you restore the Project.', zh: '没做完的任务会停下，恢复后接着做。' })
+for (const [lang, line] of Object.entries(UNFINISHED)) {
+  caseTest('TBUI-ARCHIVE-OPEN-DT', lang, '(' + lang + ') the archive dialog has the one line "' + line + '" while the Project or a sub-Project that is not archived has an open task; none for closed tasks, another Project\'s or those of an archived sub-Project', async (c) => {
+    const deep = tbuiProject('p_deep', 'Deep drawer', { parent: beta })
+    const { tab } = await activePage(c, alpha, [DEFAULT, alpha, beta, deep], { lang })
+    await tab.press(tab.action('archive-project')[0], 'Archive')
+    const lines = () => findAll([dialogs(tab)[0]], (n) => n.tag === 'p').map((n) => norm(textOf(n)))
+    assert.deepEqual(lines(), [], 'no task')
+    let revision = 1
+    for (const [label, tasks, projects, shown] of [
+      ['its own', [task(1, { project: alpha, status: 'blocked' })], [beta, deep], true],
+      ['closed, and another Project\'s', [task(1, { project: alpha, status: 'done' }), task(2, { project: DEFAULT })], [beta, deep], false],
+      ['a sub-Project\'s', [task(1, { project: deep })], [beta, deep], true],
+      ['an archived sub-Project\'s', [task(1, { project: beta })], [{ ...beta, archived: true }, { ...deep, archived: true }], false],
+    ]) {
+      await tab.deliver(frameOf([DEFAULT, alpha, ...projects], tasks, revision += 1))
+      assert.deepEqual(lines(), shown ? [line] : [], label)
+    }
+  })
+}
+
 registerTbuiArchiveLegacy()

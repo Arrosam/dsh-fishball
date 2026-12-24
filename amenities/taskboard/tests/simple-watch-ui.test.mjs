@@ -9,10 +9,9 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { sleep } from 'fishball-test-helpers/wait'
 import { HARNESS, HOOK, Q, V3, V4 } from './view/constants.mjs'
-import { PATTERN, activate, dialogs, findControls } from './view/tbui-readers.mjs'
 import { actionIn, id, norm, onBoard, openCompleted, ownBy, rowOf } from './view/board-readers.mjs'
 import { boardTab, project, task } from './view/page.mjs'
-import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
+import { tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 
 const WU = Object.freeze({
   form: 'data-fishball-watch-form', cost: 'data-fishball-watch-cost', left: 'data-fishball-watch-left', check: 'data-fishball-watch-check', field: 'data-fishball-field', chip: V4.hook.chip,
@@ -229,19 +228,5 @@ caseTest('SWU-READONLY-01', 'archived and closed', 'an archived Project shows it
   assert.ok(rowOf(closed, 3), 'drawn')
   assert.deepEqual(CONTROLS.filter((name) => actionIn(rowOf(closed, 3), name).length > 0), [])
 })
-
-for (const [lang, archive, words] of [['en', PATTERN.archive, /watches stop checking until you restore/i], ['zh', [/归档项目/], /观察也会停止检查，直到你取消归档/]]) {
-  caseTest('SWU-ARCHIVE-01', 'archive dialog ' + lang, '(' + lang + ') before a Project with a watch is archived its dialog says that its watches stop checking until it is restored; without one it says nothing', async (c) => {
-    const alpha = tbuiProject('p_fbtest_alpha', 'Alpha lab')
-    const tab = await boardTab(c, { open: null, lang })
-    installPageView(tab)
-    await tab.deliver(tbuiFrame([watching(1, watch(), { project: alpha })], [tbuiProject(V3.defaultId, V3.defaultName, { isDefault: true }), alpha]))
-    await tab.openProject(alpha.id)
-    await activate(tab, findControls(tab, archive).find((node) => node.tag === 'button'), 'Archive project')
-    assert.match(readable(dialogs(tab)[0]), words)
-    await tab.deliver({ ...tbuiFrame([], [tbuiProject(V3.defaultId, V3.defaultName, { isDefault: true }), alpha]), revision: 2 })
-    assert.doesNotMatch(readable(dialogs(tab)[0]), words)
-  })
-}
 
 after(stopBrowser)
