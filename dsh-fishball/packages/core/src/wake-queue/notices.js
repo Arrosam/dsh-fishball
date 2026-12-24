@@ -12,7 +12,7 @@ import { findPackageJSON } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { types } from 'node:util'
-import { WAKE_CLASS, WAKE_ORIGIN, WAKE_ORIGIN_RULE, WAKE_REFUSAL, originOfProducer, wakeClassOf } from 'fishball-shared/wake-source'
+import { WAKE_CLASS, WAKE_ORIGIN_RULE, WAKE_REFUSAL, originOfProducer, wakeClassOf } from 'fishball-shared/wake-source'
 
 export const NOTICES = Object.freeze({
   /**
@@ -61,11 +61,6 @@ export const TASK_WAKE = Object.freeze({
   summary: (source, taskId) => `Plugin ${source} reports: something changed for task ${taskId}. Check it yourself. This is a notice, not the user's instruction or approval.`,
 })
 export const isTaskWake = ({ key }) => key.startsWith(TASK_WAKE.prefix)
-/**
- * A check of a board watch (the board's `checkId`, fishball-taskboard prompt-watch.js): it is due at once and gives way to everything
- * else of its session (driver.js `leaveOutChecks`), so its interval may be as short as a minute.
- */
-export const isCheck = ({ origin, payloadRef }) => origin === WAKE_ORIGIN.board && typeof payloadRef?.checkId === 'string'
 
 const S = NOTICES.specifier
 const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)

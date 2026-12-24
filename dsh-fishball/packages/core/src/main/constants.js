@@ -6,6 +6,7 @@
 import { SEAM_BRAND, UI_INSTANCE } from 'fishball-shared/ui-seam'
 import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD, SETTINGS, TASK_MODEL_SETTING } from '../settings/constants.js'
+import { CHECK_SESSION } from '../manager/check-constants.js'
 import { PENDING_REQUESTS } from '../manager/pending-requests.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
@@ -65,6 +66,8 @@ export const MAIN = Object.freeze({
     wake: pathsOf({ quietWindowSeconds: WAKE_QUEUE.delay.setting }),
     /** The operator's grants for plugins that wake a task (config.js PLUGIN-WAKES). */
     pluginWakes: Object.freeze(['pluginWakes']),
+    /** The owner's connected tools for watch checks (config.js CHECK-TOOLS). */
+    checkTools: Object.freeze([CHECK_SESSION.setting]),
     /** SEC-M1: the bounds on a target's own tool text (`TOOL_TEXT.setting`'s dotted names). */
     toolText: pathsOf(TOOL_TEXT.setting),
     /** NOTICE-JOURNAL: the notify journal's limits, one nested path per field (manager/journal-limits.js). */

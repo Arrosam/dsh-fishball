@@ -15,7 +15,7 @@ import { TASK_SESSION } from './task-session.js'
 export const TASK_SESSIONS = Object.freeze({
   member: 'taskSessions', create: 'taskSessions.create', reserve: 'taskSessions.reserve', ensure: 'taskSessions.ensure',
   withdrawInput: 'taskSessions.withdrawInput', restoreInput: 'taskSessions.restoreInput', archive: 'taskSessions.archive',
-  stopActivity: 'taskSessions.stopActivity', archiveTask: 'taskSessions.archiveTask', reopen: 'taskSessions.reopen',
+  runCheck: 'taskSessions.runCheck', stopActivity: 'taskSessions.stopActivity', archiveTask: 'taskSessions.archiveTask', reopen: 'taskSessions.reopen',
   services: Object.freeze({ agents: 'agents', workspaceRegistry: 'workspaceRegistry', archivedSessions: 'archivedSessionIds' }),
   registryArchive: 'archiveSession',
   /** L03/L06: DSH's forced archive stops the task Session's own turn, jobs, subagents and active schedules; paused/ended schedules stay. */
@@ -70,6 +70,7 @@ const NO_LIFECYCLE = Object.freeze({
  *   L08 `reopen(request)` on the same lifecycle is main/index.js's controlled owner reopen; without it the optional
  *   `reopen` member is not exposed, so an older composition keeps the board's legacy reopen.
  *   L03 `archive`: board-only forced archive of the task's original Session through DSH's workspace registry.
+ *   `runCheck(request)` on the same lifecycle is one check of a watch in a Session of its own (check-session.js); optional like `reopen`.
  *   An optional `retireWakes(taskId)` on the same lifecycle retires the task generation's wakes before the L03 archive.
  * @returns {Readonly<{reserve(request: {requestId: string, position: number}): {sessionId: string},
  *   create(request: {taskId: string, brief: object[]}): Promise<{sessionId: string, handle: object}>,
@@ -96,6 +97,7 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
     ? (taskId) => lifecycle.archiveTask(taskId) : (taskId) => NO_LIFECYCLE.archiveTask(taskId)
   const retireWakes = typeof lifecycle?.retireWakes === 'function' ? (taskId) => lifecycle.retireWakes(taskId) : undefined
   const reopen = typeof lifecycle?.reopen === 'function' ? (request) => lifecycle.reopen(request) : undefined
+  const runCheck = typeof lifecycle?.runCheck === 'function' ? (request) => lifecycle.runCheck(request) : undefined
   const member = Object.freeze({
     [NOTICES.tracker]: NOTICES.trackerOptions,
     /** S04a: the deterministic Session id of one item of a host request; pure, creates nothing. */
@@ -143,6 +145,15 @@ export function createTaskSessionsMember(ctx, handoff, withdrawInput = () => 0, 
      * that same ID under a new generation, or fail without creating a replacement. The board commits the new
      * status/generation only after `{ok: true}` so ordinary delivery stays closed while restoration is in doubt.
      */
+    ...(runCheck === undefined ? {} : {
+      /** One check of a watch, in a Session of its own; board-only. It answers its outcome and rejects only a bad caller or request. */
+      async runCheck(request) {
+        boardCallerOf(ctx, member, this, TASK_SESSIONS.runCheck)
+        const { taskId, text, signal } = request ?? {}
+        if (typeof taskId !== 'string' || taskId.trim() === '' || typeof text !== 'string' || text.trim() === '') throw wakeRefusal(WAKE_REFUSAL.invalid)
+        return runCheck({ taskId, text, signal })
+      },
+    }),
     ...(reopen === undefined ? {} : {
       async reopen(request) {
         boardCallerOf(ctx, member, this, TASK_SESSIONS.reopen)

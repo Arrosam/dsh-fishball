@@ -37,6 +37,9 @@
  * each by exact package name, Project id and task id. Empty by default; read at each call and again before the hand-over
  * (wake-queue/task-wakes.js). A malformed value or entry grants nothing.
  *
+ * CHECK-TOOLS (the owner, 2026-12-24): `checkTools`, the connected MCP tools a watch's check may use, by exact public name, for all
+ * watches. Empty by default. Read live, so a tool taken off is gone at once.
+ *
  * Single sidebar URL: `exposure.url` is gone; a stored value is an unknown key, kept and never read. The
  * Fishball port is not core's: it is the instance's own setting (dsh-instance `childPort`, owner
  * 2026-12-06), which core's page only shows.
@@ -47,6 +50,7 @@ import { WAKE_QUEUE } from '../../contracts/constants.js'
 import { QUICK_ACCESS_FIELD, TASK_MODEL_SETTING } from '../settings/constants.js'
 import { HIGH_RISK } from '../asks/high-risk.js'
 import { TOOL_TEXT } from '../bridge/constants.js'
+import { CHECK_SESSION } from '../manager/check-constants.js'
 import { NOTICE_JOURNAL } from '../manager/journal-limits.js'
 
 const text = () => Schema.string().volatile()
@@ -75,6 +79,8 @@ export const Config = Schema.object({
   // Loose at every level, so one malformed entry grants nothing and takes nothing from the others.
   pluginWakes: Schema.array(Schema.object(Object.fromEntries(['package', 'projectId', 'taskId'].map((field) => [field, Schema.string().loose()]))).loose())
     .default([]).loose().volatile(),
+  // CHECK-TOOLS: a malformed value or entry gives a check no tool (settings/check-tools.js checkToolsOf).
+  [CHECK_SESSION.setting]: Schema.array(Schema.string().loose()).default([]).loose().volatile(),
   // SEC-M1: the bounds on a target's own tool text (bridge/constants.js TOOL_TEXT). A malformed stored value reads
   // as the default (`loose`), so a bad value neither stops startup nor lifts the bound.
   toolText: Schema.object(Object.fromEntries(Object.keys(TOOL_TEXT.defaults)

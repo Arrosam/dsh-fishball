@@ -206,6 +206,31 @@
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }
           - *compaction
+    # One check of a board watch (src/manager/check-session.js): a Session of its own, read-only and never asking. Its root is an
+    # allowlist (src/tool-registry.js CHECK_ALLOWED), whatever a Host row or plugin adds; the connected MCP tools the owner named
+    # (`checkTools`) are added for the check alone.
+    - id: preset-fishball-check
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: fishball-check
+        name: Fishball Check
+        description: One check of a Fishball watch.
+        order: 920
+        plugins:
+          - id: tool-registry-native
+            name: fishball-core/check-tool-registry
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config: { read: true, readImage: true, write: false, edit: false }
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+            config: *task-shell
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+            config: *task-shell
+          - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
       name: ./src/guards/row.js
