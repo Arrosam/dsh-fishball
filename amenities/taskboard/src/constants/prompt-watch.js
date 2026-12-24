@@ -22,6 +22,8 @@ export const PROMPT_WATCH = Object.freeze({
   notice: (armId) => 'watch-found:' + armId,
   /** The most checks of one watch in a day, each one model turn; a fraction for an interval over a day. */
   turnsPerDay: (everyMinutes) => (everyMinutes > DAY_MINUTES ? Number((DAY_MINUTES / everyMinutes).toFixed(2)) : Math.ceil(DAY_MINUTES / everyMinutes)),
+  /** What a task needs its Session for besides its watch (prompt-watch.js needsOf); a resolved hook is its block's id. */
+  need: Object.freeze({ step: (run) => 'step:' + run, review: 'review', worker: (bindingId, since) => 'worker:' + bindingId + ':' + since }),
   /** What a check starts with. Its Session remembers nothing, so all it knows of earlier checks is said here. */
   check: ({ title }, { prompt, everyMinutes, lastCheck, found, note }, now) => [
     `One check of the watch ${quoted(title)}, which runs every ${everyMinutes} minute${everyMinutes === 1 ? '' : 's'}. Its prompt:`,

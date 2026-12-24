@@ -22,7 +22,7 @@ import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldReq
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
-import { waitsForWatch } from './prompt-watch.js'
+import { ownWatchRecord, ownWatchSet, waitsForWatch } from './prompt-watch.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
 
@@ -201,6 +201,15 @@ const taskUnits = (task) => followsSteps(task) ? [...wokenUnits(task), task] : w
 const eligible = (task, unit, sessions, owner) => (unit === task && followsSteps(task)
   ? owner && awaitsFishball(task, unit) && canRemind(unit, sessions)
   : isEligible({ task, unit, sessions }))
+/** `doc` with the watch `taskId`'s own Session just set taken as its answer to all the task needs now (prompt-watch.js waitsForWatch). */
+export function withOwnWatchSet(doc, taskId, stateOf) {
+  const task = taskIn(doc, taskId)
+  const sessions = workersOf(doc, task, stateOf)
+  return { ...doc, wakes: taskUnits(task).reduce((wakes, unit) => {
+    const wake = wakes[unit.id] ?? {}
+    return { ...wakes, [unit.id]: { ...wake, ownWatch: ownWatchSet(task, unit, unitSessions(task, unit, sessions), wake) } }
+  }, doc.wakes) }
+}
 /**
  * Whether a unit's current wake went to its task's own Session (FACT_RECIPIENT.task): its derived edge (`wake.recipient`,
  * split task B04), its watch fire notice (`wake.recipient`, A04: watches.js fire) or its standing owner instruction
@@ -303,8 +312,12 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       const wake = { ...wakes[id] }
       const run = unit === task ? undefined : runOf(unit)
       // A Task waiting for its manager's answer (exchanges.js) is not followed up meanwhile: the answer itself continues it.
-      // One that only waits for its own watch neither: once that stops, it is told anew. Words of the owner it has not read yet go first.
-      const watched = waitsForWatch(task) && !(wake.owner !== undefined && wake.pendingKey !== undefined)
+      // One that only waits for its own watch neither: once that stops, it is told anew. Words of the owner it has not read yet go
+      // first, and so does the first reminder of something else, still on its way when it set the watch.
+      const ownWatch = ownWatchRecord(task, unit, own, wake)
+      if (ownWatch !== undefined && Object.keys(ownWatch).length > 0) wake.ownWatch = ownWatch
+      else delete wake.ownWatch
+      const watched = waitsForWatch(task, unit, own, ownWatch) && !(wake.pendingKey !== undefined && (wake.owner !== undefined || (ownWatch.over !== undefined && wake.streak === undefined)))
       const blocked = holds.has(task.id) || holds.has(id) || watched || awaitsManager(task, unit)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
