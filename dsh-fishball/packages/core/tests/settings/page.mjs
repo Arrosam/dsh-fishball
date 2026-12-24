@@ -19,6 +19,7 @@
  * rendered tree (tabs, cards, fields by their label, visibility under the kit's collapses).
  */
 import { importBound } from 'fishball-test-helpers/bind'
+import { remoteMethod } from 'fishball-test-helpers/remote-method'
 import { createWorld, loadPage, settle } from 'fishball-test-helpers/scripted-page'
 import { findAll, textOf, walk } from 'fishball-test-helpers/react-shim'
 import { until } from 'fishball-test-helpers/wait'
@@ -37,10 +38,10 @@ const ok = (json) => ({ status: ROUTE.ok, json })
 function pluginManager(world) {
   const record = (name, args, value = {}) => { world.manager.calls.push({ name, args }); return { ok: true, value } }
   return {
-    listBundles: async () => record('listBundles', [], world.manager.bundles),
-    listPlugins: async () => record('listPlugins', [], world.manager.plugins),
-    setBundleEnabled: async (...args) => record('setBundleEnabled', args),
-    setPluginEnabled: async (...args) => record('setPluginEnabled', args, { application: 'applied' }),
+    listBundles: remoteMethod('listBundles', 1, () => record('listBundles', [], world.manager.bundles)),
+    listPlugins: remoteMethod('listPlugins', 0, () => record('listPlugins', [], world.manager.plugins)),
+    setBundleEnabled: remoteMethod('setBundleEnabled', 2, (...args) => record('setBundleEnabled', args)),
+    setPluginEnabled: remoteMethod('setPluginEnabled', 2, (...args) => record('setPluginEnabled', args, { application: 'applied' })),
   }
 }
 

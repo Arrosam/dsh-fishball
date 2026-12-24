@@ -14,6 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { caseTest } from './cases.mjs'
+import { remoteMethod } from './remote-method.mjs'
 import { createWorld, loadPage } from './scripted-page.mjs'
 import { findAll, textOf, walk } from './react-shim.mjs'
 
@@ -48,13 +49,13 @@ export const ADDON_PAGE = Object.freeze({
 function pluginManager(world) {
   const record = (name, args, value) => { world.manager.calls.push({ name, args }); return { ok: true, value } }
   return {
-    listBundles: async () => record('listBundles', [], [{ name: world.manager.bundle, rows: world.manager.rows.map(({ rowId, entryId }) => ({ rowId, entryId })) }]),
-    listPlugins: async () => record('listPlugins', [], world.manager.rows.map(({ entryId, enabled }) => ({ entryId, enabled }))),
-    async setPluginEnabled(entryId, on) {
+    listBundles: remoteMethod('listBundles', 1, () => record('listBundles', [], [{ name: world.manager.bundle, rows: world.manager.rows.map(({ rowId, entryId }) => ({ rowId, entryId })) }])),
+    listPlugins: remoteMethod('listPlugins', 0, () => record('listPlugins', [], world.manager.rows.map(({ entryId, enabled }) => ({ entryId, enabled })))),
+    setPluginEnabled: remoteMethod('setPluginEnabled', 2, (entryId, on) => {
       const row = world.manager.rows.find((r) => r.entryId === entryId)
       if (row) row.enabled = on
       return record('setPluginEnabled', [entryId, on], { application: world.manager.application })
-    },
+    }),
   }
 }
 

@@ -1069,7 +1069,7 @@ window.__ModuleLoader__.load({
       const unwrap = (answer) => (answer?.ok === true ? answer.value : answer)
       React.useEffect(() => {
         let live = true
-        Promise.resolve().then(() => ctx.get(REMOTE_PLUGINS).listBundles()).then((answer) => {
+        Promise.resolve().then(() => ctx.get(REMOTE_PLUGINS).listBundles({})).then((answer) => {
           if (live) setBundle((unwrap(answer) ?? []).find?.((item) => item.name === PAGE.packageName) ?? null)
         }, () => { if (live) setBundle(null) })
         return () => { live = false }
@@ -1078,7 +1078,7 @@ window.__ModuleLoader__.load({
         setOpen(!open)
         if (readme !== undefined) return
         try {
-          const detail = unwrap(await ctx.get(REMOTE_PLUGINS).readBundleDetail(PAGE.packageName, t('lang')))
+          const detail = unwrap(await ctx.get(REMOTE_PLUGINS).readBundleDetail(PAGE.packageName, t('lang'), {}))
           setReadme(detail?.status === README_FOUND ? detail.markdown : null)
         } catch { setReadme(null) }
       }
@@ -1165,4 +1165,4 @@ window.__ModuleLoader__.load({
     return { name: PAGE.id, inject: ['slots', 'locale', 'configForms'], apply, ui: UI_CLIENT }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 175af72530f09461 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): d87065beb170ef8d */
