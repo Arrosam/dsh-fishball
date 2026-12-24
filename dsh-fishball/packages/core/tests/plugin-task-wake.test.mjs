@@ -11,6 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { WAKE_CLASS, WAKE_ORIGIN } from 'fishball-shared/wake-source'
 import { rejectedCalls } from './manager/traced-receiver.mjs'
 import { R, TW, bootTaskWake, grant, internalKey, json, oldForm, refused, startedProject, withP4, withTaskWake } from './task-wake/world.mjs'
@@ -225,6 +226,8 @@ test('C4 ST once core has closed a granted call is wake-closed, whatever the tas
     w.seed('t-closed', { open: false })
     await w.wake('t', 'k')
     await w.raw.ctx.loader.remove(w.raw.mainRow.options.id)
+    // The loader does not wait for core's own effects to end, one after another.
+    await setImmediate()
     for (const id of ['t', 't-closed', 't-none']) await refused(() => w.wake(id, 'k'), R.closed, id)
   })
 })

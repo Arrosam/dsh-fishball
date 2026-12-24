@@ -78,9 +78,9 @@ test('PS1 PROJECT_PERSONA_ROLE: Project manager, own-Project writes, subtree rea
   assert.match(lower, /read[- ]only|only\b[^.\n]*\bread\b|\bread\b[^.\n]*only/, 'file tools are read/read_image only')
 })
 
-// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project is refusal-only for a Project session (owner,
+// Updated for PROJECT_WORK (owner, 2026-12-21): taskboard_project only reclaims a child for a Project session (owner,
 // 2026-12-23: only main creates Projects).
-test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new work task gets its session automatically and this Project starts one that is missing or failed, refusal-only taskboard_project, manager facts wake this Project not main, and no stale own-task-session wording', () => {
+test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new work task gets its session automatically and this Project starts one that is missing or failed, taskboard_project only to reclaim a child, manager facts wake this Project not main, and no stale own-task-session wording', () => {
   const text = persona.PROJECT_PERSONA_ROLE
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
   assert.match(text, /taskSessions/i, 'names the taskSessions setting')
@@ -93,8 +93,8 @@ test('PS1 PROJECT_PERSONA_ROLE CANCEL-IMPL copy (updated, PS1-WORKER C6): a new 
     /A task gets its own brief and session when created/i,
     /Each task gets its own (?:Fishball )?task session/i,
   ]) assert.doesNotMatch(text, stale, 'conflicting early own-task-session wording is gone: ' + stale)
-  const refusal = lines.find((line) => /refusal-only/i.test(line))
-  assert.ok(refusal?.includes('taskboard_project'), 'taskboard_project is refusal-only: ' + refusal)
+  const reclaim = lines.find((line) => /only reclaims a finished direct child Project \(only main creates Projects\)/.test(line))
+  assert.ok(reclaim?.includes('taskboard_project'), 'taskboard_project only reclaims a child: ' + reclaim)
   const facts = lines.find((line) => /Manager-level facts/i.test(line))
   assert.ok(facts, 'states manager-level fact routing')
   assert.match(facts, /wake this Project session/i, 'manager-level facts wake this Project session: ' + facts)
