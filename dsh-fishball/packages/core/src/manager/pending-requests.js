@@ -26,7 +26,8 @@
  *      that turn admitted (clock-free), or its `at` is at or after that turn's start (unknown when
  *      core bound mid-turn: then only the offers decide). `at` is the connector host's clock and the
  *      start is this one's; a skewed clock only moves a request to the next reminder (ahead) or lists
- *      it once more (behind), never loses it, so no margin is applied;
+ *      it once more (behind), never loses it, so no margin is applied. Not so a permission request that turn had read
+ *      before it ended in an error: nobody handled it, so it is listed at once;
  *   2. a request one of the watched Session's own cards (C01: the cards it filed) still asks the user about (a pending question whose
  *      `about`, or approval card, names it): it is named on one "already asked" line only. Its
  *      answer or withdrawal makes it remindable again at the next work turn end.
@@ -461,7 +462,11 @@ export function watchPendingRequests({ agentCtx, agent, targets, cards = () => [
     for (const code of unknown) logger?.warn(P.log.ownerUnknown, code)
     const open = cards()
     const asked = askedRequests(open)
-    const arrived = ({ descriptor }) => ended.offers.has(descriptor.offerId) || (Number.isFinite(ended.startedAt) && descriptor.at >= ended.startedAt)
+    // A permission request the turn had read, and then ended in an error, is named at once (the owner, 2026-12-24). This starts
+    // no loop: the reminder's own turn handles no work, so its end names nothing its Session was reminded of.
+    const lost = ({ descriptor }) => fact.error === true && kindOf(descriptor) === KIND.permission
+    const arrived = (request) => (ended.offers.has(request.descriptor.offerId) ? !lost(request)
+      : Number.isFinite(ended.startedAt) && request.descriptor.at >= ended.startedAt)
     const askedOf = ({ sessionId, descriptor }) => asked.get(askedKey(sessionId, descriptor.approvalId))
     // After a turn that handled no work, only what it was never told of.
     const listed = live.filter((request) => !arrived(request) && askedOf(request) === undefined && (ended.work.size > 0 || !reminded.has(requestKey(request))))
