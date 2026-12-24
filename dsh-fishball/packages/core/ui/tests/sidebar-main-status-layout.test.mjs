@@ -11,6 +11,9 @@
  *  L3 with words twice as long, also unbroken, still nothing meets or leaves the list; only the name may end in an ellipsis.
  *  L4 "starting" (no Retry): its word whole, nothing meets.
  *  L5 controls: the rail, the row without a status, the Project rows under it.
+ *  L6 (the owner, 2026-12-25) the row is named "Everything" and stands above the "Project sessions" heading, taller than a
+ *     Project's row with a larger icon, a line between it and the heading; it keeps its place while the Project rows scroll,
+ *     in the column, the drawer and the rail, light and dark; the keyboard reaches it before the heading's archive button.
  * Techniques: DT (status x language x width), BVA (DSH's narrowest and widest column), EP (long words, spaced and unbroken).
  */
 import assert from 'node:assert/strict'
@@ -29,7 +32,7 @@ after(stopFrameEnvironment)
 const WIDTH = Object.freeze({ drawer: 240, minimum: 264, standard: 280, maximum: 420 })
 const DRAWER_VIEWPORT = 600
 const COLUMNS = Object.freeze([WIDTH.minimum, WIDTH.standard, WIDTH.maximum])
-const BOX = Object.freeze({ row: 36, retryRail: 36, retryMin: 28, near: 1, sub: 0.5 })
+const BOX = Object.freeze({ row: 36, mainRow: 44, mainIcon: 26, retryRail: 36, retryMin: 28, near: 1, sub: 0.5 })
 const LANGS = Object.freeze(['en', 'zh'])
 /** What brings each status of the main row (LITE start options). */
 const STARTS = Object.freeze({
@@ -216,12 +219,71 @@ layoutCase('MSL-EP-02', 'control: the rail', 'L5 control (the collapsed sidebar,
   for (const [i, r] of column.slice(1).entries()) assert.ok(r.y >= column[i].bottom - BOX.sub, 'top to bottom: ' + show(column))
   assert.equal(m.reach.retry, true, 'a pointer reaches Retry')
 })
-layoutCase('MSL-EP-03', 'control: no status', 'L5 control (no status; every width): the main row is as wide as the list and ' + BOX.row + ' px high, its name whole, the Project rows below it', async (t) => {
+layoutCase('MSL-EP-03', 'control: no status', 'L5 control (no status; every width): the main row is as wide as the list and ' + BOX.mainRow + ' px high, its name whole, the Project rows below it', async (t) => {
   const found = []
   await atEveryWidth(t, null, 'en', (m, { at }) => {
     assert.deepEqual([m.status, m.retry], [null, null], 'no status, no Retry')
-    if (Math.abs(m.row.x - m.list.x) > BOX.sub || Math.abs(m.row.right - m.list.right) > BOX.sub || round(m.row.bottom - m.row.y) !== BOX.row) found.push(at + ': the row is ' + show([m.row, m.list]))
+    if (Math.abs(m.row.x - m.list.x) > BOX.sub || Math.abs(m.row.right - m.list.right) > BOX.sub || round(m.row.bottom - m.row.y) !== BOX.mainRow) found.push(at + ': the row is ' + show([m.row, m.list]))
     found.push(...faults(m).map((fault) => at + ': ' + fault))
   })
   assert.deepEqual(found, [])
+})
+
+/** Page-side: the main row, the heading and the Project rows, and the line between them. */
+const PLACE = String(function place(hooks) {
+  const section = document.querySelector('section[' + hooks.list + ']')
+  const row = section.querySelector('[' + hooks.kind + '=main]')
+  const list = section.querySelector('ul')
+  const head = section.querySelector('button[aria-pressed]')?.parentElement ?? null
+  const holder = row.parentElement
+  const y = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [r.top, r.bottom] }
+  const tile = row.querySelector('svg').parentElement
+  const at = row.getBoundingClientRect()
+  return {
+    name: row.querySelector('.' + hooks.name)?.textContent ?? null, label: row.getAttribute('aria-label'), row: y(row), head: y(head), first: y(list.firstElementChild), list: y(list), section: y(section),
+    line: [holder.getBoundingClientRect().bottom, parseFloat(getComputedStyle(holder).borderBottomWidth)], tile: tile.getBoundingClientRect().width,
+    scrolled: list.scrollTop, scrolls: list.scrollHeight > list.clientHeight, reached: row.contains(document.elementFromPoint((at.left + at.right) / 2, (at.top + at.bottom) / 2)),
+    order: [...section.querySelectorAll('button')].slice(0, 2).map((b) => (b === row ? 'main' : b.getAttribute('aria-pressed') === null ? 'other' : 'archive')),
+  }
+})
+const SCROLL = String(function scroll(hooks) { const list = document.querySelector('section[' + hooks.list + '] ul'); list.scrollTop = list.scrollHeight; return true })
+const MANY = 24
+const PLACES = Object.freeze({
+  column: Object.freeze({ options: Object.freeze({ collapsed: false }), wide: true }),
+  drawer: Object.freeze({ options: Object.freeze({ width: DRAWER_VIEWPORT, collapsed: false }), wide: true }),
+  rail: Object.freeze({ options: Object.freeze({ collapsed: true }), wide: false }),
+})
+for (const [where, { options, wide }] of Object.entries(PLACES)) {
+  for (const lang of LANGS) {
+    layoutCase('MSL-ST-01', where + ', ' + lang, 'L6 ST (' + where + ', ' + MANY + ' Projects, scrolled to the end): "Everything" is first, above the heading and the Project rows, over a line, and does not move', async (t) => {
+      const p = await treePage(t, forest(Array.from({ length: MANY }, (_, i) => node('n' + i))), { ...options, lang, dsh: true })
+      await p.appearance({ icon: 'fishball', color: 'magenta' })
+      await p.settle()
+      const before = await onPage(p, PLACE, TREE.hooks)
+      assert.ok(before.scrolls, 'precondition: the Project rows scroll')
+      assert.match(before.label, /^Everything/, 'accessible name')
+      assert.equal(before.name, wide ? 'Everything' : null)
+      assert.ok(before.line[1] > 0 && before.row[1] <= before.line[0], 'a line under the row: ' + show(before))
+      assert.ok(before.line[0] <= (wide ? before.head : before.first)[0] + BOX.sub, 'above what follows: ' + show(before))
+      if (wide) {
+        assert.ok(before.head[1] <= before.first[0] + BOX.sub, 'the heading stays over the Project rows')
+        assert.deepEqual([round(before.row[1] - before.row[0]), round(before.first[1] - before.first[0]), round(before.tile)], [BOX.mainRow, BOX.row, BOX.mainIcon])
+        assert.deepEqual(before.order, ['main', 'archive'], 'the keyboard order')
+      }
+      await onPage(p, SCROLL, TREE.hooks)
+      await p.settle()
+      const after = await onPage(p, PLACE, TREE.hooks)
+      assert.ok(after.scrolled > 0 && after.first[1] < after.list[0], 'the Project rows went up: ' + show(after))
+      assert.deepEqual([after.row, after.head, after.line], [before.row, before.head, before.line], 'the row and the heading stay')
+      assert.equal(after.reached, true, 'a pointer still reaches the row')
+    })
+  }
+}
+layoutCase('MSL-ST-02', 'no Project yet', 'L6 control (no Project): the row still stands above the heading in the column; the rail draws no line under a row with nothing below', async (t) => {
+  const line = String(function line(hooks) { const row = document.querySelector('[' + hooks.kind + '=main]'); return parseFloat(getComputedStyle(row.parentElement).borderBottomWidth) })
+  for (const [collapsed, drawn] of [[false, true], [true, false]]) {
+    const p = await treePage(t, [], { collapsed, dsh: true })
+    await p.settle()
+    assert.equal(await onPage(p, line, TREE.hooks) > 0, drawn, collapsed ? 'rail' : 'column')
+  }
 })

@@ -199,7 +199,8 @@ window.__ModuleLoader__.load({
     const STATUS_PARTS = `[${PAGE.statusKind}],[${PAGE.navKind}="${NAV.retry}"]`
     /**
      * The sidebar's "Project sessions" list (docs/design/sidebar-project-sessions, approved by the
-     * owner 2026-12-20): the main session, always first, then every active Project by its
+     * owner 2026-12-20): the main session, always first and above the heading (its row is named "Everything",
+     * the owner, 2026-12-25), then every active Project by its
      * last message, newest first. It replaces the "Fishball" entry beside Settings; its first row
      * takes over that return to main with the status and Retry. The list is that entry's successor
      * in DSH's own `sidebar.footer.action` list, so it shares the foot with Settings: the owner's
@@ -321,6 +322,12 @@ window.__ModuleLoader__.load({
       rowPx: 36, gapPx: 2, elbowRadiusPx: 6, elbowEndGapPx: 2, hookShortPx: 1,
       /** Icon seat: a palette tile, or a bare glyph centred in it; the rail's are larger, as its other icons. */
       seatPx: 20, glyphPx: 16, railSeatPx: 24, railGlyphPx: 18, seatGapPx: 8,
+      /**
+       * The main session's wide row (the owner, 2026-12-25): taller than a Project's, with a larger tile and name.
+       * The tile starts `seatShiftPx` before the Projects' icon column, so that all the names start at one x; `edgePx` is above the row and between it
+       * and the line under it, `belowPx` between that line and what follows. The rail keeps its icon sizes.
+       */
+      main: Object.freeze({ rowPx: 44, seatPx: 26, seatShiftPx: 5, seatGapPx: 7, namePx: 15, edgePx: 6, belowPx: 4 }),
       /** The spinner a folded row shows for a hidden running session. */
       heldSpinPx: 12,
       /** A session counts as active for this long after its last message (owner, 2026-12-21). */
@@ -998,7 +1005,7 @@ window.__ModuleLoader__.load({
      * palette tile (surface ground, ink glyph at 2/3; light/dark by DRAWN_ICON.dark).
      */
     const DrawnIcon = drawnIconView(h, { tileClass: DRAWN.css.tile, toneClass: DRAWN.css.tone, tileAttr: DRAWN.tileAttr })
-    /** The main session row's icon: the appearance tile the sidebar mark draws, at the row's icon seat size (TREE `seatPx` / `railSeatPx`), as the Project tiles. */
+    /** The main session row's icon: the appearance tile the sidebar mark draws, at the row's icon seat size (TREE `main.seatPx` / `railSeatPx`), as the Project tiles. */
     const AppearanceTile = appearanceTileView(h, { tileClass: AVATAR.tile, vars: AVATAR.vars })
     /**
      * The narrow sheet's dismissal and focus (the user, 2026-11-18, choice 8A): pointer/key events,
@@ -1033,7 +1040,7 @@ window.__ModuleLoader__.load({
         settings: 'Settings',
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
         asked: (from, to) => `${from} asked ${to}`,
-        sessions: 'Project sessions', main: 'Main session', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
+        sessions: 'Project sessions', main: 'Main session', mainRow: 'Everything', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
         archived: 'Archived Projects', searchArchived: 'Search archived Projects', noArchived: 'No archived Projects found',
         // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
         inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects',
@@ -1047,7 +1054,7 @@ window.__ModuleLoader__.load({
       zh: {
         settings: '设置',
         asked: (from, to) => `${from}询问了${to}`,
-        sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
+        sessions: '项目会话', main: '主会话', mainRow: 'Everything', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
         archived: '已归档的项目', searchArchived: '搜索已归档的项目', noArchived: '没有找到已归档的项目',
         inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话',
         lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
@@ -3721,6 +3728,7 @@ window.__ModuleLoader__.load({
       const C = SIDEBAR.css
       const H = SIDEBAR.hook
       const V = TREE.var
+      const M = TREE.main
       const rail = `.${C.root}[${H.root}="${SIDEBAR.view.rail}"]`
       const spinner = `[${H.dotState}="${TREE.signal.running}"]`
       const L = TREE.light
@@ -3736,14 +3744,16 @@ window.__ModuleLoader__.load({
         `${DRAWN_ICON.dark} .${C.root}{${inks(L.inkDark)};${V.tint}:var(${AVATAR.hoverVar.dark})}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
         `.${C.head}{display:flex;align-items:center;justify-content:space-between;padding:6px 2px 2px 8px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
-        // The main session stays in place; only the Project rows scroll.
+        // The main session stays in place at the top, above the heading, with a line under it; only the Project rows scroll.
         `.${C.main}{display:flex;flex-wrap:wrap;align-items:center;gap:2px;flex:none;min-width:0}`,
+        `.${C.main}:not(:last-child){padding-bottom:${M.edgePx}px;margin-bottom:${M.belowPx}px;border-bottom:.5px solid var(--dsw-alias-border-l3)}`,
         `${rail} .${C.main}{flex-direction:column}`,
+        `.${C.root}:not([${H.root}="${SIDEBAR.view.rail}"]) .${C.main}{margin-top:${M.edgePx}px}`,
         // Wide: the row, its status and Retry need more than the column's usual width together. The row and Retry share the first
         // line, Retry at its end; a status with a Retry (every one but `starting`) takes the next, under the name.
         `.${C.main}>.${C.treeRow}{flex:1 1 auto;width:auto}`,
         `.${C.main}>.${PAGE.css.row}{width:auto;margin-inline-start:auto}`,
-        `.${C.main}>.${C.treeRow}~.${PAGE.css.status}:not([${PAGE.statusKind}="${NAV_STATUS.starting.kind}"]){order:1;flex-basis:100%;box-sizing:border-box;padding:0 4px 6px ${startOf(0, TREE.stepMaxPx) + TREE.twistiePx + TREE.twistieGapPx + TREE.seatPx + TREE.seatGapPx}px}`,
+        `.${C.main}>.${C.treeRow}~.${PAGE.css.status}:not([${PAGE.statusKind}="${NAV_STATUS.starting.kind}"]){order:1;flex-basis:100%;box-sizing:border-box;padding:0 4px 6px ${startOf(0, TREE.stepMaxPx) + TREE.twistiePx + TREE.twistieGapPx - M.seatShiftPx + M.seatPx + M.seatGapPx}px}`,
         `.${C.list}{display:flex;flex-direction:column;gap:${TREE.gapPx}px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin:2px 0 0;padding:0 0 8px;list-style:none}`,
         `${rail} .${C.list}{align-items:center}`,
         `.${C.row}{${V.rowBg}:transparent;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:${TREE.rowPx}px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:var(${V.rowBg});color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14);text-align:left;cursor:pointer}`,
@@ -3798,6 +3808,9 @@ window.__ModuleLoader__.load({
         `.${C.row}[${H.currentInside}] .${C.twistie}{color:var(--dsw-alias-state-business-primary)}`,
         // The icon seat: the palette tile or a bare glyph centred in it, so every name starts at one place.
         `.${C.seat}{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;margin-inline-end:${TREE.seatGapPx}px}`,
+        `.${C.main}>.${C.treeRow}{height:${M.rowPx}px}`,
+        `.${C.main}>.${C.treeRow} .${C.name}{font-size:${M.namePx}px;font-weight:600}`,
+        `.${C.main}>.${C.treeRow} .${C.seat}{margin-inline:${-M.seatShiftPx}px ${M.seatGapPx}px}`,
         `${rail} .${C.seat}{margin:0}`,
         `.${C.face}{display:inline-flex;align-items:center;justify-content:center;line-height:0}`,
         // Unread: the name in bold (the lane holds the dot), and the time when it is the row's own.
@@ -4032,13 +4045,13 @@ window.__ModuleLoader__.load({
         /**
          * One row of the Project sessions list (SIDEBAR) drawn as a native button: the main session,
          * and in the rail each first-level Project. In the wide column: the state lane, an empty
-         * triangle column (so main's icon and name line up with the tree's first level), the icon, name
+         * triangle column (so main's light and icon stand in the tree's columns), the icon, name
          * and time or state word; in the rail its icon alone, with its light on the corner, or without one
          * `childLight`, that of the sessions the rail hides. Both are
          * named by `label` (labelOf: aria-label and DSH's Tooltip), so a row says there what its light
          * means and why it is unavailable. `aria-current` marks the view shown now. A native button, so Tab, Enter and Space work.
          */
-        function SessionRow({ wide, kind, sessionId, projectId, name, label, icon, current, meta, state, navKind, navIcon, rowRef, onClick, light, childLight, unread, currentInside }) {
+        function SessionRow({ wide, kind, sessionId, projectId, name, label, icon, seatPx = TREE.seatPx, current, meta, state, navKind, navIcon, rowRef, onClick, light, childLight, unread, currentInside }) {
           const narrow = useNarrow()
           const { hook, css } = SIDEBAR
           const row = h('button', {
@@ -4050,7 +4063,7 @@ window.__ModuleLoader__.load({
           },
           wide ? h(Lane, { light }) : null,
           wide ? h(Twistie, { state: SIDEBAR.twistie.none }) : null,
-          h(Seat, { size: wide ? TREE.seatPx : TREE.railSeatPx, badge: wide ? undefined : light ?? childLight }, icon),
+          h(Seat, { size: wide ? seatPx : TREE.railSeatPx, badge: wide ? undefined : light ?? childLight }, icon),
           wide ? h('span', { className: css.name }, name) : null,
           wide ? meta : null)
           return railTooltip(narrow, wide, label, row, { disabled: false, ...(wide ? PAGE.tooltip.row : {}) })
@@ -4140,7 +4153,7 @@ window.__ModuleLoader__.load({
             })))
         }
         /**
-         * The main session's row, always first and never scrolled away: back to the manager's
+         * The main session's row ("Everything"), always first, above the heading, and never scrolled away: back to the manager's
          * conversation (the "Fishball" entry it replaces), and, while the page is not protected,
          * its status and Retry beside it (in the rail below it).
          */
@@ -4178,11 +4191,12 @@ window.__ModuleLoader__.load({
           const time = wide && status === null && facts.at !== null ? activityLabel(facts.at, now, text) : undefined
           return h('div', { ref: box, className: SIDEBAR.css.main },
             h(SessionRow, {
-              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.main, label: labelOf(text, text.main, { time, facts }), current, navKind: NAV.fishball,
+              wide, kind: SIDEBAR.kind.main, sessionId: assigned, name: text.mainRow, label: labelOf(text, text.mainRow, { time, facts }), current, navKind: NAV.fishball,
               // The main session's appearance tile, as the sidebar mark draws it; the row's hook names the icon shown.
               navIcon: shown?.look.icon,
               // Its seat stays empty, at its size, until the look is certain (mountAppearance).
-              icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, { ...shown, size: wide ? TREE.seatPx : TREE.railSeatPx })),
+              seatPx: TREE.main.seatPx,
+              icon: h('span', { className: SIDEBAR.css.face }, h(AppearanceTile, { ...shown, size: wide ? TREE.main.seatPx : TREE.railSeatPx })),
               meta: status === null ? h(Activity, { hidden: null, time: timeOf(facts.at, time, false) }) : null,
               light: lightOf(facts), unread: facts.unread,
               // Main's board returns to Default Project, a Project's page having no Back of its own (the owner, 2026-12-24).
@@ -4459,8 +4473,8 @@ window.__ModuleLoader__.load({
               })))))
         }
         /**
-         * The Project sessions list (SIDEBAR), in the sidebar's foot above Settings: main first, then the
-         * Project tree (TREE), or in the rail main and the first level. The heading's archive button shows the
+         * The Project sessions list (SIDEBAR), in the sidebar's foot above Settings: main first, then the heading and
+         * the Project tree (TREE), or in the rail main and the first level. The heading's archive button shows the
          * archived Projects (ArchivedList) in the tree's place.
          */
         function SessionList({ wide }) {
@@ -4521,10 +4535,10 @@ window.__ModuleLoader__.load({
           return h('section', {
             ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions,
           },
+          h(MainRow, { wide, text, current: view === PAGE.view.main, facts: sessionFacts(mainId, read), now }),
           wide ? h('div', { className: SIDEBAR.css.head }, text.sessions,
             h(Tooltip, { ...PAGE.tooltip.rail, label: text.archived }, h(Button, { ...PAGE.button, type: 'button', className: PAGE.css.iconButton, 'aria-label': text.archived, 'aria-pressed': archived, onClick: () => setArchived(!archived) },
               h(IconArchiveOutlineRegular, { size: PAGE.icon.wide })))) : null,
-          h(MainRow, { wide, text, current: view === PAGE.view.main, facts: sessionFacts(mainId, read), now }),
           !wide ? (top.length === 0 ? null : h(RailList, { tree, text, failed }))
             : projects === null ? null
               : archived ? h(ArchivedList, { projects, text })

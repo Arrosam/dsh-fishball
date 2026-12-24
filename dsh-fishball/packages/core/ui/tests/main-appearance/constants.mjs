@@ -53,8 +53,8 @@ export const HOOK = Object.freeze({
 })
 /** The fish's eye path (tag v0.1.0 assets/icon.svg) and the glyph / tile sizes. */
 export const FISH_EYE = 'M14.6 7.4 h2 v2 h-2 Z'
-/** `row`: the tile of the wide list's main row, the Project tiles' size (the owner, 2026-12-23), its glyph in the same proportion; every other tile, the icon rail's included, is `tile`. */
-export const SIZE = Object.freeze({ tile: 24, glyph: 16, row: 20 })
+/** `row`: the tile of the wide list's main row, larger than a Project's 20px (the owner, 2026-12-25), its glyph in the same proportion; every other tile, the icon rail's included, is `tile`. */
+export const SIZE = Object.freeze({ tile: 24, glyph: 16, row: 26 })
 const ROW_GLYPH = SIZE.row * SIZE.glyph / SIZE.tile
 /** Of the main row's `nodes`: its view's glyph side (`side`; only the wide row draws a name) and how many of its svgs have it. */
 export function rowGlyphs(nodes) {

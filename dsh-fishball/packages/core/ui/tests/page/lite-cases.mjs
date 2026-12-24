@@ -63,8 +63,8 @@ const command = (id) => ({ id, defaults: NATIVE[id] })
 const commands = (ids) => ids.map(command)
 const desired = (id) => ({ code: DESIRED[id], modifiers: [...ALL_FOUR] })
 // Sidebar Project sessions (2026-12-20): the explicit return to Fishball is the Project sessions list's main row
-// (accessible name 'Main session'), no longer the removed 'Fishball' footer entry.
-const STATUS = Object.freeze({ en: 'Fishball shortcut protection unavailable', zh: 'Fishball 快捷键保护不可用', retry: 'Retry', fishball: 'Main session' })
+// (accessible name 'Everything'), no longer the removed 'Fishball' footer entry.
+const STATUS = Object.freeze({ en: 'Fishball shortcut protection unavailable', zh: 'Fishball 快捷键保护不可用', retry: 'Retry', fishball: 'Everything' })
 const MAC = 'web:macos'
 const LINUX_PLATFORM = 'Linux x86_64'
 /** Bounded wait for asynchronous page work (host-side only; never a product readiness oracle). */

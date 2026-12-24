@@ -3,7 +3,7 @@
  * ([data-settings-tab]), with the active section's purpose line under the tabs and one tabpanel.
  *
  * Residue (lead, 2026-12-22, R7): the Sidebar logo setting is gone from the page's copy in both languages; General's
- * purpose line names the main session's appearance instead.
+ * purpose line names Fishball's appearance instead.
  *
  * Techniques: EP (the tab list and the first tab's panel; the page's languages), ST (each tab selected in turn → its panel).
  */

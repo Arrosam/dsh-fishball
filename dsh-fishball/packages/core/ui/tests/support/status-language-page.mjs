@@ -38,8 +38,8 @@ import { FRAME_LAYOUT as L } from '../package/polish-constants.mjs'
 /** The requirement's vocabulary (DESIGN.md §41.4 rows 7 and 9; the page copy of task U05). */
 export const U05 = Object.freeze({
   text: Object.freeze({
-    en: Object.freeze({ back: 'Main session', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', failed: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' }),
-    zh: Object.freeze({ back: '主会话', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', failed: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' }),
+    en: Object.freeze({ back: 'Everything', settings: 'Settings', starting: 'Starting Fishball…', unavailable: 'Fishball session unavailable', failed: 'Fishball shortcut protection unavailable', pending: 'Preparing Fishball shortcut protection', retry: 'Retry' }),
+    zh: Object.freeze({ back: 'Everything', settings: '设置', starting: '正在启动 Fishball…', unavailable: 'Fishball 会话不可用', failed: 'Fishball 快捷键保护不可用', pending: '正在准备 Fishball 快捷键保护', retry: '重试' }),
   }),
   kinds: Object.freeze({ starting: 'starting', unavailable: 'unavailable', failed: 'failed', pending: 'pending' }),
   hooks: Object.freeze({ status: 'data-fishball-nav-status', nav: 'data-fishball-nav', departure: 'data-fishball-departure', tooltip: 'data-fbtest-tooltip', slot: 'data-fbtest-slot', list: 'data-fishball-sessions' }),

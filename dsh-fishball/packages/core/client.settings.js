@@ -453,9 +453,9 @@ window.__ModuleLoader__.load({
       'restartRefused.busy': 'A Fishball plugin change is still running. Wait for it, then restart.',
       'restartRefused.recovery-required': 'A failed plugin update left Fishball\'s plugin files unverified. Use Check for updates on Plugins → Fishball first.',
       // The main session's appearance card (docs/design/main-session-appearance).
-      'appearance.title': 'Main session appearance', 'appearance.iconLegend': 'Icon', 'appearance.colorLegend': 'Theme color', 'appearance.hex': 'Hex color',
+      'appearance.title': 'Fishball appearance', 'appearance.iconLegend': 'Icon', 'appearance.colorLegend': 'Theme color', 'appearance.hex': 'Hex color',
       'appearance.hexInvalid': 'Invalid hex. Use #RGB or #RRGGBB.', 'appearance.preview': 'Sidebar preview',
-      'appearance.projectSessions': 'Project sessions', 'appearance.mainSession': 'Main session', 'appearance.mainTime': '10:42',
+      'appearance.projectSessions': 'Project sessions', 'appearance.mainSession': 'Everything', 'appearance.mainTime': '10:42',
       'appearance.sampleDesign': 'Design system and components', 'appearance.sampleDesignTime': '09:18',
       'appearance.sampleNotes': 'Research notes', 'appearance.sampleNotesTime': 'Mon', 'appearance.sampleLaunch': 'Launch plan', 'appearance.sampleLaunchTime': 'Fri',
       'appearance.icon.fishball': 'Fishball', 'appearance.icon.chat': 'Chat', 'appearance.icon.folder': 'Folder', 'appearance.icon.flag': 'Flag',
@@ -491,9 +491,9 @@ window.__ModuleLoader__.load({
       'config.unknown': 'Connect 需要先完成配置（{code}）。',
       'restartRefused.busy': 'Fishball 插件更改仍在进行。请等它结束后再重启。',
       'restartRefused.recovery-required': '一次失败的插件更新使 Fishball 的插件文件处于未验证状态。请先在“插件 → Fishball”中使用“检查更新”。',
-      'appearance.title': '主会话外观', 'appearance.iconLegend': '图标', 'appearance.colorLegend': '主题色', 'appearance.hex': '十六进制颜色',
+      'appearance.title': 'Fishball 外观', 'appearance.iconLegend': '图标', 'appearance.colorLegend': '主题色', 'appearance.hex': '十六进制颜色',
       'appearance.hexInvalid': '无效的颜色值。请使用 #RGB 或 #RRGGBB。', 'appearance.preview': '侧栏预览',
-      'appearance.projectSessions': '项目会话', 'appearance.mainSession': '主会话', 'appearance.mainTime': '10:42',
+      'appearance.projectSessions': '项目会话', 'appearance.mainSession': 'Everything', 'appearance.mainTime': '10:42',
       'appearance.sampleDesign': '设计系统与组件', 'appearance.sampleDesignTime': '09:18',
       'appearance.sampleNotes': '调研笔记', 'appearance.sampleNotesTime': '周一', 'appearance.sampleLaunch': '发布计划', 'appearance.sampleLaunchTime': '周五',
       'appearance.icon.fishball': 'Fishball', 'appearance.icon.chat': '对话', 'appearance.icon.folder': '文件夹', 'appearance.icon.flag': '旗帜',
@@ -790,7 +790,7 @@ window.__ModuleLoader__.load({
       tick: 'M5 12l5 5L20 6', panel: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16',
       /** The key that picks a focused radio (KeyboardEvent `key`). */
       pickKey: ' ',
-      choicePx: 26, rowPx: 18, tickPx: 10, swatchTickPx: 16, panelPx: 16,
+      choicePx: 26, rowPx: 18, mainTilePx: 26, tickPx: 10, swatchTickPx: 16, panelPx: 16,
       /** The mockup's stroke weights of the tick and the sidebar toggle, and the tick's ink on a filled swatch. */
       stroke: Object.freeze({ tick: 3, panel: 1.8 }), swatchInk: '#fff',
       css: Object.freeze({
@@ -798,7 +798,7 @@ window.__ModuleLoader__.load({
         pickers: 'fb-ap-pickers', radio: 'fb-ap-radio', choice: 'fb-ap-choice', wide: 'fb-ap-wide', wideCell: 'fb-ap-wide-cell', swatch: 'fb-ap-swatch', custom: 'fb-ap-custom', dot: 'fb-ap-dot', tick: 'fb-ap-tick',
         editor: 'fb-ap-editor', hex: 'fb-ap-hex', error: 'fb-ap-error', figure: 'fb-ap-figure', caption: 'fb-ap-caption', summary: 'fb-ap-summary',
         stage: 'fb-ap-stage', sidebar: 'fb-ap-sidebar', brand: 'fb-ap-brand', word: 'fb-ap-word', tag: 'fb-ap-tag', panel: 'fb-ap-panel',
-        head: 'fb-ap-head', row: 'fb-ap-row', main: 'fb-ap-main', name: 'fb-ap-name', time: 'fb-ap-time', tile: 'fb-ap-tile',
+        head: 'fb-ap-head', lead: 'fb-ap-lead', row: 'fb-ap-row', main: 'fb-ap-main', name: 'fb-ap-name', time: 'fb-ap-time', tile: 'fb-ap-tile',
         foot: 'fb-ap-foot', status: 'fb-ap-status', controls: 'fb-ap-controls',
       }),
       /** The tile's colours per mode (appearanceTileRules), and the mode's own accent pair the choices read. */
@@ -870,7 +870,8 @@ window.__ModuleLoader__.load({
           + 'box-shadow:0 0 0 1.5px var(--dsw-alias-label-primary-inverted),2px 2px 0 1.5px ' + accent + '}',
         '.' + K.head + '{padding:14px 10px 6px;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-strong-12)}',
         '.' + K.row + '{display:flex;align-items:center;gap:9px;height:38px;padding:0 10px;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}',
-        '.' + K.main + '{border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13)}',
+        '.' + K.lead + '{padding:6px 0;border-bottom:.5px solid var(--dsw-alias-border-l2)}',
+        '.' + K.main + '{height:44px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xs-strong-13);font-size:15px}',
         '.' + K.name + '{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
         '.' + K.time + '{flex:none;color:var(--dsw-alias-label-tertiary);font:var(--dsw-font-xxs-12)}',
         ...appearanceTileRules({ tileClass: K.tile, vars: V }),
@@ -882,7 +883,7 @@ window.__ModuleLoader__.load({
         // type, spacing and glyphs shrink as the mockup's (index.html, 665px and 380px). The wide Session drawing row
         // keeps its own height, padding, type and tick (narrowChoice).
         '@container (max-width:' + LOOK.narrowPx + 'px){.' + K.columns + '{grid-template-columns:minmax(0,1fr);gap:18px}.' + K.stage + '{min-height:0;padding:14px}'
-          + '.' + K.row + ':not(.' + K.main + '),.' + K.head + '{display:none}.' + K.main + '{margin-top:8px}.' + K.icons + '{gap:6px}'
+          + '.' + K.row + ':not(.' + K.main + '),.' + K.head + '{display:none}.' + K.lead + '{padding:8px 0 0;border-bottom:0}.' + K.icons + '{gap:6px}'
           + '.' + K.sidebar + '{padding:13px 8px 8px}.' + K.brand + '{padding-bottom:18px}.' + K.group + '+.' + K.group + '{margin-top:16px}'
           + narrowChoice + '{min-height:60px;padding:6px 0}.' + K.choice + '>svg{width:22px;height:22px}' + narrowChoice + '>.' + K.tick + '{top:3px;right:3px}'
           + '.' + K.swatch + '{gap:6px;padding-inline:7px;font:var(--dsw-font-xxs-12)}.' + K.radio + ':checked+.' + K.swatch + '{font:var(--dsw-font-xxs-strong-12)}}',
@@ -1075,9 +1076,11 @@ window.__ModuleLoader__.load({
                 h('span', { className: K.word }, LOOK.brand.name, h('span', { className: K.tag, 'data-fishball-appearance-preview-tag': true }, LOOK.brand.tag)),
                 h('svg', { className: K.panel, width: LOOK.panelPx, height: LOOK.panelPx, viewBox: MAIN_APPEARANCE.viewBox.join(' '), 'aria-hidden': 'true' },
                   h('path', { d: LOOK.panel, fill: 'none', stroke: 'currentColor', strokeWidth: LOOK.stroke.panel, strokeLinejoin: 'round' }))),
+              // The sidebar's order (fishball-page SessionList): main's row, a line, then the heading and the Projects.
+              h('div', { className: K.lead },
+                h('div', { className: K.row + ' ' + K.main, 'data-fishball-appearance-preview-main': true },
+                  h(AppearanceTile, { look, drawn, size: LOOK.mainTilePx }), h('span', { className: K.name }, t('appearance.mainSession')), h('span', { className: K.time }, t('appearance.mainTime')))),
               h('div', { className: K.head }, t('appearance.projectSessions')),
-              h('div', { className: K.row + ' ' + K.main, 'data-fishball-appearance-preview-main': true },
-                h(AppearanceTile, { look, drawn }), h('span', { className: K.name }, t('appearance.mainSession')), h('span', { className: K.time }, t('appearance.mainTime'))),
               LOOK.sample.map(sampleRow)))))))
     }
 

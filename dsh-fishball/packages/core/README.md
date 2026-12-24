@@ -158,14 +158,14 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
   named tool that is not connected; checks then run without it. **A tool that is on runs without asking you**, because DSH's sandbox does not
   reach MCP tools. Only this page writes the list; no agent tool does.
 - **Task session model** (`taskModel.provider`, `.model`, `.reasoningEffort`): the model of Fishball's task
-  sessions only; main, Project sessions and workers never use it. Unset (**Follow main**), tasks run on main's
+  sessions only; main, Project sessions and workers never use it. Unset (**Follow Fishball**), tasks run on main's
   model and effort. With a model and no effort (**Model default**), or an effort the model does not support, the
   model's own default effort is used. A save reaches idle tasks at once without waking them, a running task after
   its turn, and a reopened task when it resumes. A chosen model that is unavailable is never replaced by main's:
   task turns end in DSH's model error, and the card says so, until it is back, another is chosen or it is reset.
-- **Main session appearance** (`appearance.icon`, `appearance.color`): the icon (a preset, or `drawing`
+- **Fishball appearance** (`appearance.icon`, `appearance.color`): the icon (a preset, or `drawing`
   for main's own drawing) and the theme colour (a preset, or a `#RGB` / `#RRGGBB`), saved together. An
-  invalid value reads as unset. DESIGN "Main session appearance".
+  invalid value reads as unset. DESIGN "Fishball appearance".
 - **Wake delay (seconds)** (`wake.quietWindowSeconds`, default 10, whole numbers 0–2,147,483):
   a save applies to the next ordinary event, not to a pending deadline. Zero still waits for idle.
   Old class overrides and batch limits have no effect.
