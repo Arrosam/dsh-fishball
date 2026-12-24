@@ -381,6 +381,8 @@ function next(pattern, text, at) {
 const TEXT = Object.freeze({ command: 'command', program: 'program', data: 'data' })
 const VALUE_END = Object.freeze({ [TEXT.command]: /[\s"'`&;|,(){}<>]/g, [TEXT.program]: /[\s"'`&;|,(){}<>]/g, [TEXT.data]: /[\r\n"',}&]|\s#/g })
 const FORM_END = /&/g
+/** A workflow's expression, which may hold a literal: it ends with its braces, or at least with its line. */
+const EXPRESSION = Object.freeze({ opens: '${{', end: /\}\}|[\r\n]/g })
 const CLOSES = Object.freeze({ '"': /(?<=(?:^|[^\\])(?:\\\\){0,50})"/g, "'": /'/g, '`': /`/g, '\\"': /\\"/g, "\\'": /\\'/g, '\\`': /\\`/g })
 
 const inHeader = (text, index) => /(?:-[a-zA-Z]*H|--header)[ =]?$/.test(text.slice(Math.max(0, index - 12), index))
@@ -423,7 +425,7 @@ function credentialsOf(text, kind, words = []) {
     start += ASSESS.scheme.exec(text)?.[0].length ?? 0
     // A value ends at the quote it was opened with; inside the quotes of its whole word (a header, a form field), at theirs.
     const around = open !== undefined && close === undefined ? next(CLOSES[open], text, start) : text.length
-    let end = quote !== undefined ? next(CLOSES[quote], text, start) : text[start] === '[' ? next(/\]/g, text, start) : around === text.length ? next(VALUE_END[kind], text, start) : inHeader(text, match.index) ? around : Math.min(around, next(FORM_END, text, start))
+    let end = quote !== undefined ? next(CLOSES[quote], text, start) : text[start] === '[' ? next(/\]/g, text, start) : around === text.length ? next(text.startsWith(EXPRESSION.opens, start) ? EXPRESSION.end : VALUE_END[kind], text, start) : inHeader(text, match.index) ? around : Math.min(around, next(FORM_END, text, start))
     // The shell joins what stands together: a value goes on behind a quote or a backslash, to the end of its word.
     if (kind === TEXT.command && close === undefined && (text[end - 1] === '\\' || /^["'][^\s;&|<>(),]/.test(text.slice(end, end + 2)))) end = holding(words, { start, end: start })?.end ?? end
     spans.push({ start, end, free: /^(?:authorization|cookie)$/i.test(name) && inHeader(text, match.index) })

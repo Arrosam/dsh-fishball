@@ -20,7 +20,7 @@ const ONE_SHOT = ['command', 'description', 'timeoutMs', 'workdir', 'run_in_back
 export const DECLARED = Object.freeze({
   bash: ONE_SHOT, pwsh: ONE_SHOT, read: ['file_path', 'offset', 'limit'], read_image: ['file_path'], glob: ['pattern', 'path'],
   write: ['file_path', 'content', ...ESCALATION], edit: ['file_path', 'old_string', 'new_string', 'replace_all', ...ESCALATION], apply_patch: ['input', ...ESCALATION],
-  run_code: ['code', 'description'], terminal_send: ['sessionId', 'text', 'submit', 'run_in_background'],
+  run_code: ['code', 'description', 'timeoutMs', ...ESCALATION], terminal_send: ['sessionId', 'text', 'submit', 'run_in_background'],
 })
 /** A1: arguments that are no fields, where the tool declares them; `workdir` only of a one-shot shell. */
 export const PROSE = Object.freeze(['description', 'justification', 'sandbox_permissions'])
@@ -224,9 +224,9 @@ export const ASKED_MODES = Object.freeze([
   ...['', 'full', 'DANGER-FULL-ACCESS', 'workspace-write ', 'read-only \u00b7 checked by the system'].flatMap((asked) => [MODE.readOnly, MODE.write].map((mode) => [mode, asked, false])),
 ])
 /** Tools that declare `sandbox_permissions`, and tools that do not. [part, call, takes]. */
-export const DECLARES_MODE = Object.freeze([['bash', bash('ls')], ['write', tool('write', { file_path: 'a.txt', content: 'x' })], ['apply_patch', patch('*** Add File: a.txt', '+x')]])
+export const DECLARES_MODE = Object.freeze([['bash', bash('ls')], ['write', tool('write', { file_path: 'a.txt', content: 'x' })], ['apply_patch', patch('*** Add File: a.txt', '+x')], ['run_code', tool('run_code', { code: 'return 1' })]])
 export const NO_MODE = Object.freeze([
-  ['read', tool('read', { file_path: 'a.txt' })], ['glob', tool('glob', { pattern: '*.js' })], ['terminal_send', tool('terminal_send', { sessionId: 't', text: 'ls' })], ['run_code', tool('run_code', { code: 'return 1' })], ['another tool', tool('mcp__board__run', { id: 1 })],
+  ['read', tool('read', { file_path: 'a.txt' })], ['glob', tool('glob', { pattern: '*.js' })], ['terminal_send', tool('terminal_send', { sessionId: 't', text: 'ls' })], ['a run_code that declares none', tool('run_code', { code: 'return 1' }), ['code', 'description']], ['another tool', tool('mcp__board__run', { id: 1 })],
   ['a bash that declares none', bash('ls'), DECLARED.bash.filter((name) => name !== 'sandbox_permissions')], ['a bash that keeps its state', tool('bash', { command: 'ls' }), ['command']],
 ])
 

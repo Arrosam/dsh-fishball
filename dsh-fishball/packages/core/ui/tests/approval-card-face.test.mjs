@@ -488,18 +488,23 @@ deckCase('APPR-D3-ST-02', 'a long rejected call', 'D3 × C3 ST: an undelivered r
     await pressOn(d, PRESS.expand)
   }
 })
-deckCase('APPR-D3-ST-03', 'read, then undelivered', 'D3 ST: a long card shown whole, ticked and Allow once chosen, then the same card as an undelivered rejection → no checkbox, no option, a send posts nothing; listed as open again → not reviewed, nothing chosen', async (t) => {
+deckCase('APPR-D3-ST-03', 'read, then unreadable, open again and undelivered', 'C3/C4/D3 ST: a long card shown whole, ticked and Allow once chosen, then its request cannot be read for a while → no checkbox, no option, a send posts nothing; open again (the same request, so C3 keeps the tick) → Allow once can be chosen but is not, and a send posts nothing; chosen anew, then the card as an undelivered rejection → again no checkbox, no option, nothing posted', async (t) => {
   const { d, card, next } = await openApproval(live, t, commandCard(glyphs(300)))
   await reviewAll(d)
-  await allow(d)
-  await d.deliver(deckFrame([unavailableCard(card, UNDELIVERED), next]))
-  const face = await untilFace(d, (f) => f.options.length === 0)
-  assert.deepEqual([squash(face.state), face.reviewed, face.options], [FACE_WORDS.en.undelivered, null, []])
-  for (const [way, send] of SEND_WAYS) { await send(d); await assertNoPost(d, way) }
+  const over = async (reason, words) => {
+    await allow(d)
+    await d.deliver(deckFrame([unavailableCard(card, reason), next]))
+    const face = await untilFace(d, (f) => f.options.length === 0)
+    assert.deepEqual([squash(face.state), face.reviewed, face.options], [words, null, []])
+    for (const [way, send] of SEND_WAYS) { await send(d); await assertNoPost(d, reason + ', ' + way) }
+  }
+  await over('request-unreadable', FACE_WORDS.en.unreadable)
+  // Core lists such a card as open again; an undelivered rejection is a card of its own and never comes back as open.
   await d.deliver(deckFrame([card, next]))
   const open = await untilFace(d, (f) => f.options.length === 2)
-  assert.deepEqual([open.reviewed?.checked ?? false, optionOf(open, ASKED.allow).disabled], [false, true])
+  assert.deepEqual([open.reviewed?.checked, optionOf(open, ASKED.allow).disabled], [true, false])
   await assertNothingChosen(d, '', 'open again')
+  await over(UNDELIVERED, FACE_WORDS.en.undelivered)
 })
 
 // ============================================================================ every other card

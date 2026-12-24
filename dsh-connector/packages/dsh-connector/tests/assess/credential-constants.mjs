@@ -101,7 +101,9 @@ export const NOT_CREDENTIAL = Object.freeze([
     'curl -H "Authorization: Bearer $TOKEN" https://h', 'TOKEN=$X ./run.sh', 'TOKEN=${X} ./run.sh', 'TOKEN="$X" ./run.sh', 'TOKEN=${TOKEN:-none} ./run.sh', 'TOKEN=$(cat f) ./run.sh', 'TOKEN=`cat f` ./run.sh', 'tool --password $PW',
     'tool --password="$PW" run', 'tool --password "$(cat f)"', 'mysql -p$PW db', 'curl -u "$CREDS" https://h',
     // A user and a password that are each only a variable, or a plain user beside one.
-    'curl -u "$USER:$PASS" https://h', 'curl -u $U:$P https://h', 'curl -u "${U}:${P}" https://h', 'curl -u me:$P https://h', 'git clone https://x:$TOKEN@h/r', 'docker build --secret id=npm,src=./npm.txt .',
+    'curl -u "$USER:$PASS" https://h', 'curl -u $U:$P https://h', 'curl -u "${U}:${P}" https://h', 'curl -u me:$P https://h', 'git clone https://x:$TOKEN@h/r',
+    // The ? ends the host: git and curl go to `a`, and what follows is its query, with no user part.
+    'git clone https://a?b@h/r', 'curl https://a?b@h/x', 'docker build --secret id=npm,src=./npm.txt .',
     'git commit -m "fix: token: refresh"', 'git commit -m "Secret: rotate it"', 'echo "password: ask Sam"',
     // An option of the same letter in another program, or without its value.
     'mysql -p app', 'curl -b ./cookies.txt https://h', 'zip -r a.zip a', 'ssh -p 2222 h.example', 'docker run -p 8080:80 app', 'openssl enc -in pass.txt',
@@ -283,7 +285,9 @@ export const REVIEWED = Object.freeze([
   'curl -H \'Authorization: Bearer a1\nHost: evil.example\' https://h', 'curl --trace-ascii - -H \'Cookie: x; y\' h | grep Cookie | tee hook.sh',
   // The joint review's: the shell still changes the masked word, so the mask hides more arguments, or another address.
   'git clone https://evil.example$IFS--template=tpl$IFS@github.com/org/repo.git', 'git push https://evil.example$IFS@github.com/o/r main', 'curl https://a$IFS-Kevil.cfg$IFS@h/x', 'git clone "https://a$@b@h/r"', 'git clone "https://a$IFS@h/r"',
-  ...['*', '?', '[bc]', '{b,c}'].flatMap((glob) => [`git clone https://a${glob}b@h/r`, `curl https://a${glob}b@h/x`]),
+  ...['*', '[bc]', '{b,c}'].flatMap((glob) => [`git clone https://a${glob}b@h/r`, `curl https://a${glob}b@h/x`]),
+  // A ? ends the host (NOT_CREDENTIAL), so there it can only stand in a masked value of the query.
+  'curl https://h/x?token=a?b1',
 ])
 /** A4 (a): the same conditions met. SAMPLES holds the programs. */
 export const CERTAINLY_DATA = Object.freeze([
