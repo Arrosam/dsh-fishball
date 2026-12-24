@@ -18,13 +18,16 @@
  *   DSH's real sidebar sheets (package/frame-layout.mjs's frame).
  *
  * Sidebar Project tree (owner requirements, 2026-12-21; the tree's own rows are sidebar-project-tree / -state /
- * -icons.test.mjs): Project rows are li[role=treeitem] (roving tabindex, aria-disabled) inside ul[role=tree]; the shown
+ * -icons.test.mjs): Project rows are li[role=treeitem] (roving tabindex) inside ul[role=tree]; the shown
  * name is the bare name (title the project_path); order is the per-parent branch-time sort; the rail shows main and
  * first-level Projects only. Rows here that contradicted those were changed (SPS-ELIG-DT-01/02, SPS-ATTR-EP-01,
  * SPS-NAME-BVA-01, SPS-RAIL-EP-01, SPS-KEY-EP-01); the page's sessionStatus service is a scripted empty table.
  *
  * Status lights (owner requirements, 2026-12-23; sidebar-status-lights.test.mjs): a row's full path moved from title to
  * aria-label, which also carries the state word or the time shown (SPS-TIME-*; SPS-ATTR-EP-01, SPS-NAME-BVA-01, SPS-ELIG-DT-02, SPS-OPEN-DT-01).
+ *
+ * Every Project that is not archived is listed and opens (the owner, 2026-12-24): its active session, else its page on
+ * main's board (SPS-ELIG-DT-01/02, SPS-PAGE-DT-01, SPS-RAIL-EP-01).
  *
  * Techniques:
  * - EP: slot registrations (footer entry id, no -1.5 occupant, no SessionList service member); CSS support of :has()
@@ -58,12 +61,12 @@ import { FRAME_LAYOUT as FRAME } from './package/polish-constants.mjs'
 const H = Object.freeze({
   list: 'data-fishball-sessions', empty: 'data-fishball-sessions-empty', kind: 'data-fishball-session-kind',
   session: 'data-fishball-session', project: 'data-fishball-project', state: 'data-fishball-session-state',
-  time: 'data-fishball-session-time', nav: 'data-fishball-nav', status: 'data-fishball-nav-status',
+  time: 'data-fishball-session-time', signal: 'data-fishball-session-signal', nav: 'data-fishball-nav', status: 'data-fishball-nav-status',
   current: 'aria-current', label: 'aria-label', title: 'title', pressed: 'aria-pressed',
   targets: 'data-fishball-targets', target: 'data-fishball-target',
 })
 const VIEW = Object.freeze({ list: 'list', rail: 'rail' })
-const KIND = Object.freeze({ main: 'main', project: 'project', group: 'group' })
+const KIND = Object.freeze({ main: 'main', project: 'project' })
 /** The tree's roles and hooks (Sidebar Project tree DOM contract). */
 const TREE_DOM = Object.freeze({ tree: 'tree', item: 'treeitem', li: 'li', ul: 'ul', disabled: 'aria-disabled', twistie: 'data-fishball-twistie' })
 const NAV_WORD = Object.freeze({ fishball: 'fishball', retry: 'retry' })
@@ -428,7 +431,7 @@ caseTest('SPS-MAIN-ST-02', 'starting -> known', 'while the first lookup is pendi
 })
 
 // ------------------------------------------------------------------------------------------------ B: which Projects
-caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived never, session id null / empty / blank never (no descendant shown), active (running or idle) clickable, starting and start-failed disabled, any other status none; a child nests under its parent (the tree requirement, 2026-12-21: its recent message keeps the branch open and lifts it); rows without times keep the frame order', async (c) => {
+caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived never, every other Project (changed by the owner, 2026-12-24): active (running or idle) with its session; session id null / empty / blank or another status as an ordinary row without a session, state word, time or light; starting and start-failed too; a child nests under its parent (the tree requirement, 2026-12-21: its recent message keeps the branch open and lifts it); rows without times keep the frame order', async (c) => {
   const parent = project('idle', 'Idle')
   const projects = [
     project('default', 'Default', { id: DEFAULT_PROJECT }),
@@ -448,7 +451,14 @@ caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived neve
     project('archstart', 'ArchivedStarting', { archived: true, projectSessionStatus: PROJECT_STATUS.starting }),
   ]
   const tp = await readyPage(c, projects, { activity: { [sid('child')]: NOW - 10 * MINUTE } })
-  assert.deepEqual(tp.order(), [KIND.main, 'p_sps_idle', 'p_sps_child', 'p_sps_running', 'p_sps_starting', 'p_sps_failed'])
+  const without = ['nullsid', 'emptysid', 'blanksid', 'nullstatus', 'stopped', 'upper', 'nostatus']
+  assert.deepEqual(tp.order(), [KIND.main, ...['idle', 'child', 'nullsid', 'emptysid', 'blanksid', 'running', 'starting', 'failed', 'nullstatus', 'stopped', 'upper', 'nostatus'].map((key) => 'p_sps_' + key)])
+  for (const key of without) {
+    const row = tp.row('p_sps_' + key)
+    assert.deepEqual([row.props[H.kind], row.props[H.session], row.props[H.state], row.props[H.signal], tp.timeOf(row)], [KIND.project, undefined, undefined, undefined, undefined], key)
+    assert.equal(row.props[H.label], rowLabel(projects.find((p) => p.id === tp.keyOf(row)).project_path), key + ' says its name alone')
+    assert.ok(!isDisabled(row), key + ' is clickable')
+  }
   for (const key of ['running', 'idle', 'child']) {
     const row = tp.row('p_sps_' + key)
     assert.equal(row.props[H.kind], KIND.project, key + ' kind')
@@ -460,21 +470,43 @@ caseTest('SPS-ELIG-DT-01', 'decision table', 'rows: Default never, archived neve
 })
 
 for (const lang of LANGS) {
-  caseTest('SPS-ELIG-DT-02', lang, '(' + lang + ') starting and start-failed rows are disabled (aria-disabled tree items), carry their state and read ' + show(COPY[lang].starting) + ' / ' + show(COPY[lang].failed) + '; none of them was opened', async (c) => {
+  caseTest('SPS-ELIG-DT-02', lang, '(' + lang + ') starting and start-failed rows carry their state and read ' + show(COPY[lang].starting) + ' / ' + show(COPY[lang].failed) + ', and are not disabled (changed by the owner, 2026-12-24)', async (c) => {
     const s = project('starting', 'Booting', { projectSessionStatus: PROJECT_STATUS.starting })
     const f = project('failed', 'Broken', { projectSessionStatus: PROJECT_STATUS.failed })
     const tp = await readyPage(c, [s, f], { lang })
     const starting = tp.projectRow(s)
     const failed = tp.projectRow(f)
-    assert.equal(String(starting.props[TREE_DOM.disabled]), 'true', 'starting aria-disabled')
+    assert.ok(!isDisabled(starting) && !isDisabled(failed), 'not disabled')
     assert.equal(starting.props[H.state], STATE.starting)
     assert.ok(textOf(starting).includes(COPY[lang].starting), 'starting text: ' + show(texts(starting)))
-    assert.equal(String(failed.props[TREE_DOM.disabled]), 'true', 'start-failed aria-disabled')
     assert.equal(failed.props[H.state], STATE.startFailed)
     assert.ok(textOf(failed).includes(COPY[lang].failed), 'start-failed text: ' + show(texts(failed)))
     assert.equal(starting.props[H.label], rowLabel(s.project_path, { state: COPY[lang].starting }), 'starting aria-label')
     assert.equal(failed.props[H.label], rowLabel(f.project_path, { state: COPY[lang].failed }), 'start-failed aria-label')
-    assert.ok(!tp.state.opens.includes(s.projectSessionId) && !tp.state.opens.includes(f.projectSessionId), 'a disabled row was opened')
+  })
+}
+
+/** A Project whose session DSH cannot show -> its page. */
+const PAGE_ROWS = Object.freeze([
+  ['never had a session', { projectSessionId: null, projectSessionStatus: null }],
+  ['is starting', { projectSessionStatus: PROJECT_STATUS.starting }],
+  ['failed to start', { projectSessionStatus: PROJECT_STATUS.failed }],
+])
+for (const [label, wide] of [['wide', true], ['rail', false]]) {
+  caseTest('SPS-PAGE-DT-01', label, label + ': pressing a Project that never had a session, is starting or failed to start asks the board service to open it on main ({sessionId: <main id>, projectId}) once and shows main; its session is not opened, and the sidebar stays as wide as it was', async (c) => {
+    const shown = project('a', 'Alpha')
+    for (const [what, fields] of PAGE_ROWS) {
+      const p = project('p', 'Paper', fields)
+      const tp = await readyPage(c, [shown, p], { wide })
+      await tp.press(tp.projectRow(shown))
+      const before = tp.state.opens.length
+      await tp.press(tp.projectRow(p))
+      assert.deepEqual(tp.state.boardOpens, [{ sessionId: MAIN, projectId: p.id }], what)
+      assert.deepEqual(tp.state.opens.slice(before), [MAIN], what + ': sessions opened by the press')
+      assert.deepEqual(tp.currentKeys(), [KIND.main], what + ': main shown')
+      assert.deepEqual([tp.state.expands, tp.page.log.toggles], [0, 0], what + ': the sidebar was widened')
+      assert.deepEqual(tp.page.log.errors, [], what)
+    }
   })
 }
 
@@ -813,7 +845,8 @@ for (const lang of LANGS) {
       assert.equal(row.props[H.project], p.id)
       assert.equal(row.props[H.kind], KIND.project)
     }
-    assert.ok(isDisabled(tp.projectRow(ps[2])), 'starting stays disabled in the rail')
+    assert.equal(tp.projectRow(ps[2]).props[H.state], STATE.starting)
+    assert.ok(!isDisabled(tp.projectRow(ps[2])), 'starting is not disabled in the rail')
     assert.deepEqual(tp.currentKeys(), [KIND.main])
     await tp.press(tp.projectRow(ps[0]))
     assert.equal(tp.current(), ps[0].projectSessionId, 'a rail row opens its session')

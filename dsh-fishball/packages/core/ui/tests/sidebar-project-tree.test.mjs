@@ -8,8 +8,8 @@
  *
  * Techniques:
  * - EP: structure (levels, roots under Home and under p_default, main outside the tree, names / titles), lines;
- * - decision tables: which records get a row (archived subtree, group rows, disabled starting / start-failed,
- *   p_default); the activity of a hidden child -> auto expanded / collapsed; Enter / Space by row kind;
+ * - decision tables: which records get a row and where (archived, below an archived parent, without a session, starting /
+ *   start-failed, p_default); the activity of a hidden child -> auto expanded / collapsed; Enter / Space by row kind;
  * - BVA: the indent step by deepest visible level 1, 4 | 5 | 6 | 7 | 8 | 9, 10; the 24-hour activity window
  *   (23.9 h / 24.1 h); a 9-level chain and a 120-character name;
  * - state transitions: live sort (lift within parents), no reorder on click / open / icon / rename / running,
@@ -87,63 +87,59 @@ caseTest('TREE-STRUCT-EP-01', 'levels', 'rows nest by parent_project_id in place
   await noErrors(p)
 })
 
-caseTest('TREE-ELIG-DT-01', 'decision table', 'archived hides its whole subtree; an archived child alone hides; a record without its own session (null / blank id, any status but active / starting / start-failed) and with a visible descendant is a group row (kind group, no data-fishball-session, aria-expanded); without a visible descendant it has no row; starting / start-failed rows are aria-disabled with their state and word', async (c) => {
+/** Asks of the board service to open these Projects' pages on main. */
+const pagesOf = (...names) => names.map((k) => ({ sessionId: TREE.main, projectId: pid(k) }))
+
+caseTest('TREE-ELIG-DT-01', 'decision table', 'every Project that is not archived has a row of kind project (changed by the owner, 2026-12-24): one below an archived parent hangs from its nearest non-archived ancestor, else the first level; one without its own session (null / blank id, any status but active / starting / start-failed), with children or none, is an ordinary row without data-fishball-session, state, light or time; starting / start-failed rows keep their state and word; none is aria-disabled; an archived one and p_default have no row', async (c) => {
   const ps = [defaultProject(), ...forest([
     node('arch', { archived: true }, [node('archkid')]),
-    node('live', {}, [node('livearch', { archived: true }), node('livekid')]),
-    node('grpnull', { projectSessionId: null }, [node('grpnullkid')]),
-    node('grpblank', { projectSessionId: '   ' }, [node('grpblankkid')]),
-    node('grpstopped', { projectSessionStatus: 'stopped' }, [node('grpstoppedkid')]),
-    node('lonely', { projectSessionId: null }),
-    node('lonelyarch', { projectSessionId: null }, [node('lonelyarchkid', { archived: true })]),
+    node('live', {}, [node('livearch', { archived: true }, [node('deeparch', { archived: true }, [node('orphan')])]), node('livekid')]),
+    node('none', { projectSessionId: null }, [node('nonekid')]),
+    node('blank', { projectSessionId: '   ' }),
+    node('stopped', { projectSessionStatus: 'stopped' }),
     node('start', { projectSessionStatus: TREE.projectStatus.starting }),
     node('fail', { projectSessionStatus: TREE.projectStatus.failed }),
   ])]
-  const recent = Object.fromEntries(['archkid', 'livekid', 'livearch', 'grpnullkid', 'grpblankkid', 'grpstoppedkid', 'lonelyarchkid'].map((k, i) => [sid(k), ago(1 + i / 10)]))
-  const p = await page(c, ps, { activity: recent })
+  const p = await page(c, ps, { activity: { [sid('livekid')]: ago(1), [sid('orphan')]: ago(2), [sid('nonekid')]: ago(3) } })
   if (!p) return
-  const rows = await visible(p)
-  for (const k of ['arch', 'archkid', 'livearch', 'lonely', 'lonelyarch', 'lonelyarchkid']) assert.equal(rows[pid(k)], undefined, k + ' must have no row')
-  assert.equal(rows[TREE.defaultProject], undefined, 'p_default has no row')
-  assert.equal(rows[pid('live')].kind, K.project)
-  assert.ok(rows[pid('livekid')], 'the live child is shown')
-  for (const g of ['grpnull', 'grpblank', 'grpstopped']) {
-    const r = rows[pid(g)]
-    assert.ok(r, g + ' group row shown')
-    assert.equal(r.kind, K.group, g + ' kind')
-    assert.equal(r.session, null, g + ' carries no session')
-    assert.equal(r.expanded, 'true', g + ' aria-expanded')
-    assert.ok(rows[pid(g + 'kid')], g + ' child shown')
+  const [, ...shown] = await p.rows()
+  const levels = [['live', 1], ['livekid', 2], ['orphan', 2], ['none', 1], ['nonekid', 2], ['archkid', 1], ['blank', 1], ['stopped', 1], ['start', 1], ['fail', 1]]
+  assert.deepEqual(shown.map((r) => [r.key, r.level]), levels.map(([k, level]) => [pid(k), String(level)]))
+  for (const r of shown) assert.deepEqual([r.kind, r.ariaDisabled], [K.project, null], r.key)
+  const rows = byKey(shown)
+  for (const k of ['blank', 'stopped']) {
+    const r = rows[pid(k)]
+    assert.deepEqual([r.session, r.state, r.signal, r.time, r.expanded, r.text], [null, null, null, null, null, 'Project ' + k], k)
   }
+  assert.deepEqual([rows[pid('none')].session, rows[pid('none')].state, rows[pid('none')].time?.kind], [null, null, TREE.inherited], 'none: only its child\'s time')
   for (const [k, state, word] of [['start', 'starting', TREE.copy.en.starting], ['fail', 'start-failed', TREE.copy.en.failed]]) {
     const r = rows[pid(k)]
-    assert.ok(r, k + ' shown')
-    assert.equal(r.ariaDisabled, 'true', k + ' aria-disabled')
     assert.equal(r.state, state, k + ' state')
     assert.ok(r.text.includes(word), k + ' word: ' + show(r.text))
   }
-  const before = (await p.opens()).length
-  await p.click(pid('start'))
-  await p.click(pid('fail'))
-  assert.equal((await p.opens()).length, before, 'a disabled row opened a session')
-  assert.equal(await p.current(), TREE.main)
   await noErrors(p)
 })
 
-caseTest('TREE-GROUP-UC-01', 'group click', 'clicking a group row only collapses / expands it (its child hides / shows); no session is opened and the current view stays', async (c) => {
+caseTest('TREE-PAGE-UC-01', 'a parent without a session', 'pressing the row of a Project that never had a session opens its page (the board service, once, on main) and shows main, without folding its children; only its triangle, Left and Right fold and unfold it, opening nothing', async (c) => {
   const p = await page(c, forest([node('g', { projectSessionId: null }, [node('g1')])]), { activity: { [sid('g1')]: ago(1) } })
   if (!p) return
-  const opens = (await p.opens()).length
+  await p.click(pid('g1'))
+  assert.equal(await p.current(), sid('g1'), 'precondition: its child is shown')
+  const expanded = async (value, what) => assert.deepEqual([(await p.row(pid('g'))).expanded, Boolean(await p.row(pid('g1')))], [String(value), value], what)
+  await p.click(pid('g'), 'twistie')
+  await expanded(false, 'folded by the triangle')
+  await p.focus(pid('g'))
+  await p.key('right')
+  await expanded(true, 'unfolded by Right')
+  await p.key('left')
+  await expanded(false, 'folded by Left')
+  await p.click(pid('g'), 'twistie')
+  assert.deepEqual([await p.boardOpens(), await p.current()], [[], sid('g1')], 'folding opened something')
   await p.click(pid('g'))
-  let rows = await visible(p)
-  assert.equal(rows[pid('g')].expanded, 'false', 'collapsed by the click')
-  assert.equal(rows[pid('g1')], undefined, 'child hidden')
-  await p.click(pid('g'))
-  rows = await visible(p)
-  assert.equal(rows[pid('g')].expanded, 'true', 'expanded again')
-  assert.ok(rows[pid('g1')], 'child shown again')
-  assert.equal((await p.opens()).length, opens, 'a group click opened a session')
+  await expanded(true, 'pressing the row leaves it unfolded')
+  assert.deepEqual(await p.boardOpens(), pagesOf('g'))
   assert.equal(await p.current(), TREE.main)
+  await noErrors(p)
 })
 
 caseTest('TREE-TWISTIE-UC-01', 'triangle vs row', 'clicking the triangle of a project row with children only folds / unfolds it (twistie closed / open, aria-expanded false / true), never opens; clicking the row opens its session and marks it aria-current', async (c) => {
@@ -482,7 +478,7 @@ caseTest('KEY-EXPAND-ST-01', 'right / left', 'Right on a collapsed row expands i
   assert.equal(await p.activeKey(), pid('a'), 'Left on a2 moves to a')
 })
 
-caseTest('KEY-OPEN-DT-01', 'Enter / Space by kind', 'Enter and Space open a project row; on a group row they toggle it (no open); on a disabled (starting) row they open nothing', async (c) => {
+caseTest('KEY-OPEN-DT-01', 'Enter / Space by session', 'Enter and Space open the session of a Project that has an active one, and the page of one without a session or still starting, as a press does', async (c) => {
   const extra = forest([node('g', { projectSessionId: null }, [node('g1')]), node('s', { projectSessionStatus: TREE.projectStatus.starting })])
   const p = await page(c, [...KEY_TREE.projects, ...extra], { activity: { ...KEY_TREE.activity(), [sid('g1')]: ago(4), [sid('s')]: ago(5) } })
   if (!p) return
@@ -492,17 +488,13 @@ caseTest('KEY-OPEN-DT-01', 'Enter / Space by kind', 'Enter and Space open a proj
   await p.focus(pid('a2'))
   await p.key('space')
   assert.equal(await p.current(), sid('a2'), 'Space opened a2')
-  const opens = (await p.opens()).length
-  await p.focus(pid('g'))
-  await p.key('enter')
-  assert.equal((await p.row(pid('g'))).expanded, 'false', 'Enter toggled the group closed')
-  await p.key('space')
-  assert.equal((await p.row(pid('g'))).expanded, 'true', 'Space toggled the group open')
-  await p.focus(pid('s'))
-  await p.key('enter')
-  await p.key('space')
-  assert.equal((await p.opens()).length, opens, 'a group or disabled row opened a session')
-  assert.equal(await p.current(), sid('a2'))
+  assert.deepEqual(await p.boardOpens(), [])
+  for (const [key, name] of [['g', 'enter'], ['s', 'space']]) {
+    await p.focus(pid(key))
+    await p.key(name)
+  }
+  assert.deepEqual(await p.boardOpens(), pagesOf('g', 's'))
+  assert.equal(await p.current(), TREE.main)
 })
 
 // ------------------------------------------------------------------------------------------------ hold

@@ -17,6 +17,7 @@
  *   `health` is called unconditionally, a frame's answer (`false` = refused) is reported to the case. The topics a
  *   case feeds are 'fishball-taskboard' (Projects) and 'asks' (Fishball's cards, status lights 2026-12-23);
  * - `ctx.provide`: records the page's services (fishballPageView);
+ * - `ctx.get('fishballTaskboardView')`: the task board's service; the Projects it is asked to open are recorded;
  * - `ctx.configForms`: LITE's, with core's settings form ('fishball-core') holding the main session's `appearance` a
  *   case saves (none saved at the start: Fishball's magenta);
  * - the locale: LITE's `bind(ns)(key)` over `dicts`; the 'workspace' table holds DSH's own compact waiting
@@ -54,7 +55,7 @@ export const TREE = Object.freeze({
     nav: 'data-fishball-nav', navStatus: 'data-fishball-nav-status', seatBadge: 'data-fishball-seat-badge', name: 'fishball-session-name', tip: 'data-fbtest-tooltip', tipDelay: 'data-fbtest-tooltip-delay', tipFocusDelay: 'data-fbtest-tooltip-focus-delay', treeList: 'fishball-sessions-list', slot: 'data-fbtest-slot', themeVar: '--fishball-theme',
   }),
   view: Object.freeze({ list: 'list', rail: 'rail' }),
-  kind: Object.freeze({ main: 'main', project: 'project', group: 'group' }),
+  kind: Object.freeze({ main: 'main', project: 'project' }),
   twistie: Object.freeze({ open: 'open', closed: 'closed', none: 'none' }),
   signal: Object.freeze({ warning: 'warning', ongoing: 'ongoing', done: 'done', error: 'error' }),
   inherited: 'inherited',
@@ -71,7 +72,7 @@ export const TREE = Object.freeze({
   defaultProject: 'p_default', activityKey: 'fishballLastMessageAt', failedKey: 'fishballReplyFailed', defaultTheme: '#EC0A6E',
   main: 'session-fishball-case',
   idPrefix: 'p_tree_', sessionPrefix: 'session-fishball-project-tree-',
-  service: Object.freeze({ stream: 'fishballPageStream', topic: 'fishball-taskboard', asks: 'asks', view: 'fishballPageView', status: 'uiSession.sessionStatus' }),
+  service: Object.freeze({ stream: 'fishballPageStream', topic: 'fishball-taskboard', asks: 'asks', view: 'fishballPageView', board: 'fishballTaskboardView', status: 'uiSession.sessionStatus' }),
   /** The page stream's health words and a projection read's states (DSH SessionProjectionSnapshot). */
   health: Object.freeze({ live: 'live', stale: 'stale', closed: 'closed' }),
   load: Object.freeze({ idle: 'idle', loading: 'loading', ready: 'ready', error: 'error', migration: 'migration-required' }),
@@ -237,7 +238,7 @@ function prepareTree(args, spec, createReact) {
     return { getSnapshot: () => value, subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } }, set(next) { value = next; for (const fn of [...listeners]) fn() } }
   }
   const world = {
-    listed: [spec.main], running: {}, opens: [], refreshes: [], provided: new Map(), subs: [], statuses: {},
+    listed: [spec.main], running: {}, opens: [], boardOpens: [], refreshes: [], provided: new Map(), subs: [], statuses: {},
     /** Projection values and read state by session; what a cold read finds in the log: {values, state}. */
     values: {}, loads: {}, stored: {}, reads: {},
     /** The page stream's last frame by topic and its health. */
@@ -322,7 +323,8 @@ function prepareTree(args, spec, createReact) {
     },
   }
   ctx[spec.service.stream] = stream
-  ctx.get = (name) => (name === spec.service.stream ? stream : name === spec.service.status ? sessionStatus : ctx[name])
+  const board = { openProject(target) { world.boardOpens.push({ ...target }) } }
+  ctx.get = (name) => (name === spec.service.stream ? stream : name === spec.service.board ? board : name === spec.service.status ? sessionStatus : ctx[name])
   // `heldSettings`: DSH's one settings read is still unanswered (its forms loading) until answerSettings.
   const coreForm = store({ status: spec.heldSettings ? 'loading' : 'ready', writable: true, value: {}, base: {}, revision: 1 })
   const settingsRead = store(spec.heldSettings ? { view: undefined, error: null } : { view: {}, error: null })
@@ -506,6 +508,7 @@ function prepareTree(args, spec, createReact) {
     setAppearance(value) { const was = coreForm.getSnapshot(); coreForm.set({ ...was, value: value === null ? {} : { [spec.core.field]: value }, revision: was.revision + 1 }); return true },
     current: () => current.getSnapshot().key,
     opens: () => [...world.opens],
+    boardOpens: () => [...world.boardOpens],
     async openProject(target) { const view = world.provided.get(spec.service.view); return view ? await view.openProjectSession(target) : 'no view' },
     describe() {
       const root = section()
@@ -766,6 +769,7 @@ export async function openTree(t, { width = L.widths.desktop, collapsed, lang = 
     activeKey: () => call('activeKey'),
     current: () => call('current'),
     opens: () => call('opens'),
+    boardOpens: () => call('boardOpens'),
     async openProject(target) { const out = await call('openProject', target); await handle.tick(); return out },
     async hover(key) { const at = await call('centre', key); await live.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] }); await handle.tick() },
     async toggleSidebar() { await call('toggleSidebar'); await live.settle(); await handle.tick() },

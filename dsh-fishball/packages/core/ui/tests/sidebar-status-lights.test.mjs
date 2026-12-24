@@ -365,11 +365,11 @@ const READ_ROWS = Object.freeze([
   ['enderror', { projectSessionStatus: START_FAILED }, true, { state: TREE.load.error }], ['endmigration', { projectSessionStatus: START_FAILED }, true, { state: TREE.load.migration }],
   ['carried', { projectSessionStatus: START_FAILED }, false],
   ['unknown', { projectSessionStatus: 'stopped' }, false], ['nostatus', { projectSessionStatus: null }, false], ['archived', { archived: true }, false],
-  ['archivedfailed', { archived: true, projectSessionStatus: START_FAILED }, false], ['belowarchived', { projectSessionStatus: START_FAILED }, false, undefined, 'archivedabove'],
+  ['archivedfailed', { archived: true, projectSessionStatus: START_FAILED }, false], ['belowarchived', { projectSessionStatus: START_FAILED }, true, undefined, 'archivedabove'],
 ])
 /** Saved values without fishballReplyFailed (saved before that projection existed), and with both; the other rows have no entry. */
 const LISTED = Object.freeze({ active: { values: { [AT]: 5 } }, starting: { values: { [AT]: 5 } }, startfailed: { values: { [AT]: 5 } }, carried: { values: { [AT]: 5, [FAILED]: true } } })
-caseTest('SSL-COLD-DT-02', 'which Projects are read', 'every shown Project whose session\u2019s saved values in DSH\u2019s list lack fishballReplyFailed (an idle entry without the key, or no entry) is read exactly once, whatever its status (active, starting, start-failed), hidden below a folded parent too; one whose saved values already have it is not read and shows it; not read either: one of another status or none, archived, or inside an archived subtree, or without a session id; no later list, status, cards or board change and no remount asks again, whether the read ended ready, in an error or needing a migration', async (c) => {
+caseTest('SSL-COLD-DT-02', 'which Projects are read', 'every shown Project whose session\u2019s saved values in DSH\u2019s list lack fishballReplyFailed (an idle entry without the key, or no entry) is read exactly once, whatever its status (active, starting, start-failed), hidden below a folded parent too; one whose saved values already have it is not read and shows it; one below an archived Project too (changed by the owner, 2026-12-24: it is shown); not read either: one of another status or none, archived, or without a session id; no later list, status, cards or board change and no remount asks again, whether the read ended ready, in an error or needing a migration', async (c) => {
   const under = Object.groupBy(READ_ROWS, ([, , , , above]) => above ?? 'par')
   const nodes = (rows) => rows.map(([k, fields]) => node(k, fields))
   const ps = forest([node('par', {}, [...nodes(under.par), node('nosession', { projectSessionId: null }), node('blank', { projectSessionId: '  ', projectSessionStatus: START_FAILED }), node('archivedabove', { archived: true }, nodes(under.archivedabove))]), node('top', { projectSessionStatus: START_FAILED })])
@@ -391,7 +391,7 @@ caseTest('SSL-COLD-DT-02', 'which Projects are read', 'every shown Project whose
   await noErrors(p)
 })
 
-caseTest('SSL-COLD-ST-02', 'a failure the list does not carry', 'a start-failed Project\u2019s failed reply that only its log knows (its saved values in the list have a time but no fishballReplyFailed, as when it failed before that projection existed) lights its folded parent\u2019s red mark and its parent\u2019s rail icon, and their names, once the one read answers; its own row stays disabled without a light, and its cards are main\u2019s', async (c) => {
+caseTest('SSL-COLD-ST-02', 'a failure the list does not carry', 'a start-failed Project\u2019s failed reply that only its log knows (its saved values in the list have a time but no fishballReplyFailed, as when it failed before that projection existed) lights its folded parent\u2019s red mark and its parent\u2019s rail icon, and their names, once the one read answers; its own row says so without a light, and its cards are main\u2019s', async (c) => {
   const ps = forest([node('par', {}, [node('kid', { projectSessionStatus: START_FAILED })])])
   const p = await page(c, ps, { projections: { [sid('kid')]: { values: { [AT]: 5 } } }, stored: { [sid('kid')]: { values: { [AT]: 5, [FAILED]: true } } } })
   if (!p) return
@@ -404,7 +404,7 @@ caseTest('SSL-COLD-ST-02', 'a failure the list does not carry', 'a start-failed 
   await assertRows(p, { par: [], [MAIN]: ['answer'] }, 'its card', { kids: { par: kids } })
   await unfold(p, 'par')
   const kid = await p.row(pid('kid'))
-  assert.deepEqual([kid.ariaDisabled, kid.signal, kid.lane, kid.state], ['true', null, null, START_FAILED], 'its own row')
+  assert.deepEqual([kid.signal, kid.lane, kid.state], [null, null, START_FAILED], 'its own row')
   assert.equal((await p.refreshes()).filter((id) => id === sid('kid')).length, 1, 'read once')
   await noErrors(p)
 })
@@ -544,7 +544,8 @@ caseTest('SSL-WAIT-DT-01', 'what still replies', 'a running session keeps its sp
 })
 
 // ------------------------------------------------------------------------------------------------ 6. whose light
-/** par > kid > deep, beside: sib; the archived arch > archkid; start / fail (no session yet); grp (no session) > grpkid. */
+/** par > kid > deep, beside: sib; the archived arch > archkid; start / fail (no session yet); grp (no session) > grpkid.
+ *  archkid hangs from the first level: its parent is archived. */
 const ROUTE_TREE = Object.freeze([defaultProject(), ...forest([
   node('par', {}, [node('kid', {}, [node('deep')])]), node('sib'), node('arch', { archived: true }, [node('archkid')]),
   node('start', { projectSessionStatus: TREE.projectStatus.starting }), node('fail', { projectSessionStatus: TREE.projectStatus.failed }),
@@ -560,27 +561,27 @@ const ROUTES = Object.freeze([
   ['a task\u2019s card', taskCard(pid('kid')), 'kid'],
   ['a task\u2019s card, first level', taskCard(pid('sib')), 'sib'],
   ['a task\u2019s review', taskCard(pid('par'), { source: 'fishball-taskboard:review', requiresAnswer: true }), 'par'],
-  ['a task below a grouping Project', taskCard(pid('grpkid')), 'grpkid'],
+  ['a task below a Project without a session', taskCard(pid('grpkid')), 'grpkid'],
   ['a task of the default Project', taskCard(TREE.defaultProject), MAIN],
   ['a task without a Project', taskCard(undefined), MAIN],
   ['a task of a null Project', taskCard(null), MAIN],
   ['a task of an unknown Project', taskCard(pid('nowhere')), MAIN],
   ['a task of an archived Project', taskCard(pid('arch')), MAIN],
-  ['a task inside an archived subtree', taskCard(pid('archkid')), MAIN],
+  ['a task of a Project below an archived one', taskCard(pid('archkid')), 'archkid'],
   ['a task of a starting Project', taskCard(pid('start')), MAIN],
   ['a task of a Project that failed to start', taskCard(pid('fail')), MAIN],
   ['a task of a Project without a session', taskCard(pid('grp')), MAIN],
   ['a task of a Project with a blank session', taskCard(pid('blank')), MAIN],
   ['a task of a Project in another status', taskCard(pid('stopped')), MAIN],
   ['an archived Project\u2019s own card', ownCard('arch'), MAIN],
-  ['the own card of a Project inside an archived subtree', ownCard('archkid'), MAIN],
+  ['the own card of a Project below an archived one', ownCard('archkid'), 'archkid'],
   ['a starting Project\u2019s own card', ownCard('start'), MAIN],
   ['the own card of a Project\u2019s earlier session', ownCard('kid', { sessionId: 'session-fbtest-earlier' }), MAIN],
 ])
 /** The first-level Project above a target of ROUTES (main: itself). */
 const rootOf = (key) => ({ kid: 'par', deep: 'par', grpkid: 'grp' })[key] ?? key
 for (const [label, collapsed] of [['wide', false], ['rail', true]]) {
-  caseTest('SSL-ROUTE-DT-01', label, label + ': each card lights exactly one session and no other row, parent, ancestor or viewer: main\u2019s card main; a Project\u2019s own card that Project; a task\u2019s card its Project now; everything without a usable Project row main' + (collapsed ? ' (a deeper Project has no icon: its first-level one shows the light for it, changed for R15, 2026-12-23: nothing did)' : ''), async (c) => {
+  caseTest('SSL-ROUTE-DT-01', label, label + ': each card lights exactly one session and no other row, parent, ancestor or viewer: main\u2019s card main; a Project\u2019s own card that Project; a task\u2019s card its Project now; everything without a Project session shown main' + (collapsed ? ' (a deeper Project has no icon: its first-level one shows the light for it, changed for R15, 2026-12-23: nothing did)' : ''), async (c) => {
     const p = await routePage(c, { collapsed })
     if (!p) return
     const seen = []
@@ -607,7 +608,7 @@ caseTest('SSL-ROUTE-DT-02', 'together', 'all those cards in one frame light the 
   assert.deepEqual(await lit(p), [])
 })
 
-caseTest('SSL-ROUTE-ST-01', 'moves', 'the light follows at once: a task moved to another Project, to the default Project and back; its Project archived (main), its parent archived (main), both restored, its Project\u2019s session replaced; an own card stays with its session until that is no longer the Project\u2019s. The page only, over frames given here: that core resends the cards on a move is fishball-core\u2019s PS1-W10-LIVE-MOVE-01', async (c) => {
+caseTest('SSL-ROUTE-ST-01', 'moves', 'the light follows at once: a task moved to another Project, to the default Project and back; its Project archived (main) and restored, its parent archived (its own row still, changed by the owner, 2026-12-24) and restored, its Project\u2019s session replaced; an own card stays with its session until that is no longer the Project\u2019s. The page only, over frames given here: that core resends the cards on a move is fishball-core\u2019s PS1-W10-LIVE-MOVE-01', async (c) => {
   const p = await routePage(c)
   if (!p) return
   const boardWith = (key, fields) => ROUTE_TREE.map((r) => (r.id === pid(key) ? { ...r, ...fields } : r))
@@ -626,7 +627,7 @@ caseTest('SSL-ROUTE-ST-01', 'moves', 'the light follows at once: a task moved to
   await p.deliver(ROUTE_TREE)
   await at('kid restored', 'kid')
   await p.deliver(boardWith('par', { archived: true }))
-  await at('its parent archived', MAIN)
+  await at('its parent archived', 'kid')
   await p.deliver(boardWith('kid', { projectSessionStatus: TREE.projectStatus.starting }))
   await at('kid starting', MAIN)
   await p.deliver(boardWith('kid', { projectSessionId: sid('kidnew') }))
@@ -856,9 +857,9 @@ caseTest('SSL-HIDE-ST-03', 'native request', 'DSH\u2019s own request below a fol
   await assertRows(p, { p: [] }, 'neither')
 })
 
-/** Folded rows with a state word, and a grouping row: each hides one failed and one asking child. */
+/** Folded rows with a state word, and one without a session: each hides one failed and one asking child. */
 for (const lang of LANGS) {
-  caseTest('SSL-HIDE-DT-01', lang, '(' + lang + ') a folded row with a state word (Unavailable, Start failed, Starting) and a folded grouping row repeat them too: red then yellow before the word, no spinner or count beside a state word; named after the word', async (c) => {
+  caseTest('SSL-HIDE-DT-01', lang, '(' + lang + ') a folded row with a state word (Unavailable, Start failed, Starting) and a folded row without a session repeat them too: red then yellow before the word, no spinner or count beside a state word; named after the word', async (c) => {
     const words = { ...TREE.copy[lang], gone: { en: 'Unavailable', zh: '不可用' }[lang] }
     const S_ = TREE.projectStatus
     const states = { start: [{ projectSessionStatus: S_.starting }, words.starting], fail: [{ projectSessionStatus: S_.failed }, words.failed], gone: [{}, words.gone], grp: [{ projectSessionId: null }, undefined] }
@@ -888,11 +889,11 @@ for (const lang of LANGS) {
 /** Who counts as a hidden child: the child's record fields, and whether its failed reply is repeated. */
 const WHO_ROWS = Object.freeze([
   ['active', {}, true], ['starting', { projectSessionStatus: TREE.projectStatus.starting }, true], ['startfailed', { projectSessionStatus: TREE.projectStatus.failed }, true],
-  ['nosession', { projectSessionId: null }, false], ['otherstatus', { projectSessionStatus: 'stopped' }, false], ['archived', { archived: true }, false], ['archivedabove', { archived: true }, false, 'below'],
-  ['belowgroup', { projectSessionId: null }, true, 'below'], ['belowfailed', { projectSessionStatus: TREE.projectStatus.failed }, true, 'below'], ['unavailable', {}, true],
+  ['nosession', { projectSessionId: null }, false], ['otherstatus', { projectSessionStatus: 'stopped' }, false], ['archived', { archived: true }, false], ['archivedabove', { archived: true }, true, 'below'],
+  ['belownone', { projectSessionId: null }, true, 'below'], ['belowfailed', { projectSessionStatus: TREE.projectStatus.failed }, true, 'below'], ['unavailable', {}, true],
 ])
 for (const [label, collapsed] of [['folded', false], ['rail', true]]) {
-  caseTest('SSL-HIDE-DT-02', label, label + ': a failed reply counts for the row above when its Project is shown and has a session: active, starting, failed to start (changed 2026-12-23, the code review: it did not count), marked Unavailable by a refused open, below a grouping or a start-failed Project; not archived or below an archived one, without a session nor of another status', async (c) => {
+  caseTest('SSL-HIDE-DT-02', label, label + ': a failed reply counts for the row above when its Project is shown and has a session: active, starting, failed to start (changed 2026-12-23, the code review: it did not count), marked Unavailable by a refused open, below a Project without a session, a start-failed or an archived one (changed by the owner, 2026-12-24: the last did not count); not archived, without a session nor of another status', async (c) => {
     // Every parent also has a plain child, so each has something to fold; x is the child, y the one below it.
     const ps = forest(WHO_ROWS.map(([k, fields]) => node(k, {}, [node(k + 'x', fields, [node(k + 'y')]), node(k + 'z')])))
     const p = await page(c, ps, { activity: quiet(ps), listed: [TREE.main, ...ps.map((r) => r.projectSessionId).filter((id) => id && id !== sid('unavailablex'))] })
@@ -1064,7 +1065,7 @@ for (const [lang, via] of [['en', VIA.card], ['zh', VIA.native]]) {
   })
 }
 
-caseTest('SSL-RAIL-DT-02', 'grouping and disabled icons', 'rail: a grouping icon and a disabled one (starting, start failed) show the highest light below them and name it, without a signal of their own (changed for R15, 2026-12-23: a grouping icon had none); main shows its own only, and none for its Projects', async (c) => {
+caseTest('SSL-RAIL-DT-02', 'icons without a running session', 'rail: the icon of a Project without a session, starting or failed to start shows the highest light below it and names it, without a signal of its own; main shows its own only, and none for its Projects', async (c) => {
   const kinds = { grp: [{ projectSessionId: null }], start: [{ projectSessionStatus: TREE.projectStatus.starting }, TREE.copy.en.starting], fail: [{ projectSessionStatus: TREE.projectStatus.failed }, TREE.copy.en.failed] }
   const below = [...FACTS.map((f) => [f]), [...FACTS]]
   const icons = Object.entries(kinds).flatMap(([k, [fields, state]]) => below.map((facts, i) => ({ key: k + i, fields, state, facts })))
@@ -1389,7 +1390,7 @@ for (const [lang, collapsed] of [['en', false], ['zh', false], ['en', true]]) {
   })
 }
 
-caseTest('SSL-TIP-DT-01', 'delays', 'DSH\u2019s Tooltip of every row of the wide list (main, a Project, one inside another, a grouping row, a starting and a failed one) waits 500 ms for the pointer and for keyboard focus; a rail icon\u2019s has no delay, also after the list was wide, and the list\u2019s has it again after the rail', async (c) => {
+caseTest('SSL-TIP-DT-01', 'delays', 'DSH\u2019s Tooltip of every row of the wide list (main, a Project, one inside another, one without a session, a starting and a failed one) waits 500 ms for the pointer and for keyboard focus; a rail icon\u2019s has no delay, also after the list was wide, and the list\u2019s has it again after the rail', async (c) => {
   const ps = forest([node('a', {}, [node('a1')]), node('g', { projectSessionId: null }, [node('g1')]), node('start', { projectSessionStatus: TREE.projectStatus.starting }), node('fail', { projectSessionStatus: TREE.projectStatus.failed })])
   const p = await page(c, ps, { activity: { ...quiet(ps), [sid('a1')]: ago(1), [sid('g1')]: ago(1) } })
   if (!p) return
