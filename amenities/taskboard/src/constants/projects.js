@@ -83,6 +83,11 @@ export const PROJECT_DRAWN = Object.freeze({
  * with the action its tools allow; core's personas state it word for word (its PROJECT_WHEN).
  */
 const whenRule = (action) => `Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ${action}. Otherwise create the task in the current Project and get it done; a single task is not a reason for a new Project, and one final deliverable counts as one task, however long it is or however many parts it has.`
+/**
+ * Said to a Project session right before the rule (owner, 2026-12-25): the rule always holds for the Project's own theme, so
+ * without this it may propose a sub-Project for itself. Core's Project persona says it word for word (its OWN_THEME).
+ */
+const OWN_THEME = 'This Project is already the one for its own theme: keep that work here as tasks; the next rule is about a narrower theme inside it.'
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
   whenRule: whenRule('use one that fits or create it, and move the theme’s open tasks there'),
@@ -116,7 +121,7 @@ export const PROJECT = Object.freeze({
    * What a session refused a create is told, and the Project guide says beforehand (owner, 2026-12-23): a brief quotes
    * the request its Project came from, so a session that may create repeats it. The owner carries the need to main.
    */
-  createHint: `Only the main session creates Projects. Do not retry with another name or parent, and do not ask main to create it. ${whenRule('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there')} When the owner asks for a sub-Project, say the same.`,
+  createHint: `Only the main session creates Projects. Do not retry with another name or parent, and do not ask main to create it. ${OWN_THEME} ${whenRule('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there')} When the owner asks for a sub-Project, say the same.`,
   /** Who asked for a deletion preview; a confirm token is valid only for the same caller. */
   caller: Object.freeze({ owner: 'owner', manager: 'manager' }),
   token: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),
