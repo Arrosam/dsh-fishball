@@ -84,7 +84,7 @@ test('TOLD-PERSONA-01 Project persona: in every turn the owner did not start, a 
   const sentences = sentencesOf(persona.PROJECT_PERSONA_ROLE)
   const at = sentences.findIndex((s) => /\bevery other turn\b/i.test(s))
   assert.ok(at > 0, 'names the turns the owner did not start')
-  assert.match(sentences[at - 1], /\bfinal reply\b.*\bonly\b.*\btheir own message or card answer\b/i, 'says when a final reply is shown')
+  assert.match(sentences[at - 1], /\bfinal reply\b.*\bonly\b.*\btheir own message or card answer started\b[^.]*\bsent nothing with message_user\b/i, 'says when a final reply is shown')
   assert.match(sentences[at], /\bonly\b.*\bmessage_user\b/i)
   for (const start of [/\bbrief\b/, /\bmain\b/, /\banother Project\b/, /\bboard\b/]) assert.match(sentences[at], start, 'names the start ' + start)
   assert.match(sentences[at + 1], /\bwatch\b[^.]*\bfound\b/i, 'a watch\'s find is told')
