@@ -520,7 +520,12 @@ window.__ModuleLoader__.load({
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
         const watchProject = here === BOARD.home ? board.defaultProjectId : here
-        const newWatch = hereArchived ? null : iconButton(t('watchNew'), IconEyeOutlineRegular, () => setWatchForm(WATCH_NEW), { [HOOK.action]: BOARD.action.newWatch })
+        // Opening it brings it in view (client.directory.js); pressed again, one scrolled away is back in view at the board's top.
+        const openWatchForm = () => {
+          if (watchForm === WATCH_NEW) places.scrollport.rootRef.current.scrollTop = 0
+          setWatchForm(WATCH_NEW)
+        }
+        const newWatch = hereArchived ? null : iconButton(t('watchNew'), IconEyeOutlineRegular, openWatchForm, { [HOOK.action]: BOARD.action.newWatch })
         const createWatch = async (fields) => (await write.send(BOARD.route[BOARD.owner.watchCreate.route], { project: watchProject, ...fields }, BOARD.owner.watchCreate)).done
         const watchNew = watchForm === WATCH_NEW ? h(WatchForm, { key: WATCH_NEW, view, save: createWatch, close: () => setWatchForm(undefined) }) : null
         const settings = iconButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), { [HOOK.action]: BOARD.action.settings })

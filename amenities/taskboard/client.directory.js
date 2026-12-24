@@ -115,6 +115,11 @@ window.__ModuleLoader__.load({
         const sticky = root.querySelector(marked(HOOK.sticky))
         return { top: Math.max(rect.top, sticky?.getBoundingClientRect().bottom ?? rect.top), bottom: rect.bottom }
       }
+      /** How far the board scrolls to show `rect` whole, or from its top when `port` is too short. */
+      const intoView = (rect, port) => {
+        const above = rect.top - BOARD.panePx - port.top
+        return above < 0 ? above : Math.max(0, Math.min(rect.bottom + BOARD.panePx - port.bottom, above))
+      }
       const motionOf = (root) => !reducedMotion() && typeof root.getAnimations === 'function'
       /** The shared motion classes a row can wear (client.style.js). */
       const MOTIONS = Object.freeze([S.enter, S.move, S.recolor])
@@ -173,7 +178,9 @@ window.__ModuleLoader__.load({
             row.status = attr(row.node, HOOK.status)
             if (row.hook === HOOK.task) row.destination = next.get(row.value)
           }
-          return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed, before }
+          const [node] = visibleNodes(root, HOOK.watchForm)
+          const form = node && { node, rect: node.getBoundingClientRect() }
+          return { rows, visible, rect, port, active, status, offset: root.scrollTop, animate, changed, before, form }
         }
 
         stopMotion() {
@@ -199,9 +206,15 @@ window.__ModuleLoader__.load({
             return element === row.node && (!isRow(row) || (!snapshot.changed.has(row.value) && !this.animations.has(element)))
           }
           const nearest = rows.filter((row) => row.hook === HOOK.sectionToggle).sort((a, b) => Math.abs(a.rect.top - rect.top) - Math.abs(b.rect.top - rect.top))
+          // The one watch form, where the owner types: while it is in view it is what keeps its place, before any row.
+          const [form] = visibleNodes(root, HOOK.watchForm)
+          const opened = form !== undefined && form !== snapshot.form?.node
+          const held = form !== undefined && !opened && inPort(snapshot.form.rect, snapshot.port)
           const anchor = visible.find(stable) ?? nearest.find(stable)
-          const target = anchor ? root.scrollTop + rowFace(now(anchor)).getBoundingClientRect().top - anchor.rect.top : offset
+          const target = held ? root.scrollTop + form.getBoundingClientRect().top - snapshot.form.rect.top : anchor ? root.scrollTop + rowFace(now(anchor)).getBoundingClientRect().top - anchor.rect.top : offset
           root.scrollTop = Math.max(0, Math.min(target, root.scrollHeight - root.clientHeight))
+          // It opens above the rows, or within one at an edge, and the rows just kept their place: bring it in view.
+          if (opened) root.scrollTop += intoView(form.getBoundingClientRect(), viewOf(root, rect))
           const focused = root.ownerDocument.activeElement
           // A write disables its action while waiting, so native focus may blur before the live move.
           const movedWriteFocus = this.writeFocus && snapshot.changed.has(this.writeFocus.id) ? this.writeFocus : null
