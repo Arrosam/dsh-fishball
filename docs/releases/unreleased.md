@@ -38,9 +38,8 @@ released, and update the links to this file.
   session's own command use is unchanged, and so are existing timer, time and task-done triggers.
   - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
     (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
-    This version has no other automatic check for something outside Fishball, and **no new watching task can be created**: a
-    scheduled watch needs a watch source, and none ships yet. Ask Fishball to check again at a set time, or let a plugin
-    you installed and allowed report it (below). Then drop the card. Existing timer, time and task-done triggers keep working.
+    If you still need the check, create a new watch with a prompt and an interval (below), make the waiting tasks wait for it, and
+    drop the old card. Existing timer, time and task-done triggers keep working.
   - **Copies of the board from before are kept**, with the scripts in them:
     `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak` and, after an upgrade from 1.3.1, also
     `storages/fishball_task_scopes_v4.pre-watch-v2-<time>.json.bak`. They and the old `.fishball-taskboard-watches` folders may
@@ -49,8 +48,28 @@ released, and update the links to this file.
     (`fishball-taskboard/watch`) are gone, and so are the example script and `TASKBOARD_WATCH_STATE_DIR`. Keys starting with
     `fishball-task-wake:` are now refused by `manager.enqueueWake` and `manager.notify`.
 
+- **The scheduled watches of earlier builds stop.** They, their sources (Gmail was the last), the `fishball-watch` agent preset,
+  `watch_finish` and the tools `taskboard_watch_pause`, `taskboard_watch_resume` and `taskboard_watch_convert` are gone, and so
+  are the package entries `fishball-taskboard/watch`, `/watch-tool-root` and `/watch-finish`.
+  - **Before you upgrade, delete the old Fishball Watch schedules by hand** in DSH's **Automation** page. The upgrade does not touch
+    them; one that stays would go on starting sessions with a preset that no longer exists.
+  - **Old watches are not converted.** Their cards stay as history and check nothing. Create a new watch with a prompt and an
+    interval for each one you still need, change the tasks that wait for the old card to wait for the new one, then drop the old card.
+    What an old watch had already found still counts.
+
 ## Changes
 
+- **A watch is now a prompt and a countdown.** Every so many whole minutes (60 unless you choose otherwise, from 1 up) the prompt
+  wakes one Fishball session, which checks and ends quietly when nothing is new. When it finds what it was waiting for, it says so,
+  the watch stops and the tasks waiting for it go on. See [the design](<../design/simple-watch/README.md>).
+  - **You** create one with **New watch** on the task board, and can edit, pause, resume or drop it there. **A task session** can set
+    one for itself, **a Project session** for itself or its tasks, and **the main chat** for itself, any Project's session or any
+    task's session. In another Project the main chat can change watches only, nothing else.
+  - **Every check costs one model turn, even when nothing is new**: every hour up to 24 turns a day, every minute up to 1,440. There is
+    no lower limit on the interval; the form shows the number before you save.
+  - A busy session skips a round: your messages, answers and permission requests always come first. After sleep or a restart there is
+    one late check. A failed check is not repeated at once; the card says so, and the watch goes on.
+  - A watch does not wake an archived session or one that failed to start. Its card then shows **Waiting** and why.
 - **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
   grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
   never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).

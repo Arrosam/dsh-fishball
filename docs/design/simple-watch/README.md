@@ -1,52 +1,36 @@
 # A watch is a prompt and a countdown
 
-[Static mockup](mockup.html) · [English](watch-en.png) · [中文](watch-zh.png) · Base `96d1bbd72` (`b28e05af3` + `bda211269`).
+[Static mockup](mockup.html) · [English](watch-en.png) · [中文](watch-zh.png) · Base `96d1bbd72`. The owner approved this plan on 2026-12-24 and changed it in three places (below); this text is the plan as built.
 
-Gmail’s removal (`53f4e9d73`) left `WATCH_SOURCE_MANIFESTS` fixed and empty. Every new watch fails validation. **Remove the source requirement and use the board’s existing timer and task session.** No new scheduler, session type or queue.
+Gmail’s removal (`53f4e9d73`) left the list of watch sources empty, so every new watch failed validation. **The source requirement is gone: a watch uses the board’s existing timer and the sessions that already exist.** No new scheduler, session type or queue.
 
-## Decisions
+## The owner's answers
 
-| When | Recommended behaviour |
+1. 「可以，开始写，同时观察也可以由Project为自己创建或者Main session为其他会话创建。」 A Project session can create a watch that wakes itself, and main can create one for any Project's session, any task's own session, or itself (Default Project's manager). “Sessions” are Fishball's main, Project and Task sessions, not work sessions in a connected DSH.
+2. 「不限制」 No minimum interval: any whole number of minutes from 1 up, 60 by default. The line with the turns a day is shown for every value.
+3. 「继续，下次到点再检查」 A failed check does not pause the watch. That round is dropped, not retried at once, and the card shows that the last check failed.
+
+## Rules
+
+| When | Behaviour |
 |---|---|
-| Define | On a `watching` card, `watch: {prompt, everyMinutes}`. Require nonblank text (existing 4,000-character limit) and **15–1,440 whole minutes**: keep today’s floor, allow once a day. Use existing arm ID, state and absolute `dueAt` for runtime only. Derive the card title from the first nonblank line, clipped to the title limit. No separate brief, source or stop rule. |
-| Create or edit | Main/Project uses `taskboard_add` (kind `watching`, infer status) or `taskboard_update` (id, expectedVersion, complete watch). Owner uses **New watch** in the current project or **Edit** on the card. Owner routes call the same scoped, version-checked writes. Save starts a full interval; editing a paused watch leaves it paused. No turn on save. |
-| First expiry | Defer the usual add handoff. If unbound, reuse `taskboard_task`’s start path (reserve → ensure → bind), with the prompt as the first brief. That **is** the wake; never also enqueue it. Task sessions default on; if disabled, refuse activation, never substitute main or Project. |
-| Every expiry | `scheduler.plan` → `resolveWatches` advances `dueAt` to **now + interval at expiry**, not turn end. Commit at most one task-only fact with that change. Send the prompt and arm ID via `enqueueForTask` under normal task permissions and approvals. |
-| Busy or late | Skip if a start or fact is pending or a bound session fails `taskRecoverable`. Recheck idleness at enqueue; discard busy, stale or refused ticks instead of retrying publication. Key by arm and deadline. After sleep or restart, take **one late wake** if free, then a full interval. No catch-up on idle. |
-| Nothing new | End quietly. The arm stays active, never “fired” or “unarmed” on a tick. Treat timer input like manager words, not a reminder in `board-context`: no stall count, no fake progress. The three-unanswered-reminder limit still applies to ordinary work. |
-| Found | Extend `taskboard_watch_own` with `{action: "found", armId, text}`. For the bound session and current active arm only, save the ordinary latest report and mark fired in one write. Clear the deadline and release dependents once. No legacy re-arm reminder or self-drop. |
-| Pause or close | Pause clears the deadline. Resume starts a full interval. Pause, edit, drop and close invalidate pending input (including an unadmitted first brief) and old arm IDs, not running turns. Respect board pause, Stop and close holds. Reopen paused. |
-| Failure | Pause on failed start or turn. Show the failure and tell the manager once. Drop failed-turn messages; never retry automatically. On explicit resume use the current prompt at next expiry, not a saved brief or generic continuation. |
+| Define | `task.watch: {prompt, everyMinutes, target}`. Prompt 1–4,000 characters. A **watching task** is nothing but its watch; its title comes from the prompt's first line unless given. A **work task that already has its own session** may carry a watch too, so main can have an existing task session check something. |
+| Whom it wakes | One target: `task`, the task's own session, or `project`, the session of the Project the task is in (main for Default). Both use the wake lanes that exist. |
+| Who may write | A task session: its own watch. A Project session: its own Project. Main: watches in every Project, and there nothing else: create watching tasks, change, pause, resume, drop them, and set or end the watch of a work task. The owner: **New watch** on the page (its own session), Edit, Pause, Resume, Drop. Only the woken session reports “found”. |
+| Save | Starts a full interval and costs no turn. Changing a paused watch leaves it paused. |
+| First check | A watching task without a session gets it now, through the ordinary start; its first brief is the check. If that start fails, its manager is told once and the watch waits until somebody starts the session. With automatic task sessions switched off, only `target: project` can be created. |
+| Every check | The deadline moves to **now + interval at expiry**, not at the turn's end, and one check goes to the target. After sleep, a restart or a hold there is **one** late check, then a full interval. |
+| Busy | Core hands a check only to an idle session with nothing else waiting, and at once. Otherwise that round is left out for good. The owner's messages, answers, permission requests and worker events therefore always come first, also with a one-minute watch, and checks never pile up or prolong another wake's quiet window. |
+| Nothing new | The session ends its turn quietly. No reminder is counted, no report is written, the task's version does not change. |
+| Failed | The round is dropped. The card says “Last check failed” with the time and code; it is no failure of the task, so its manager is not woken. |
+| Found | `action: "found"` with the check's `armId` and a text: the text is the task's latest report, the watch stops, and tasks waiting for the watching task are released once. |
+| Stop | Pause, change, drop and close give up a queued check and the old `armId`, not a running turn. A reopened watching task stays paused; whoever leads it gets the owner's words. |
+| Target gone | An archived session, a failed or missing start, a stopped task, a paused board: no start and no wake. The card shows **Waiting** and the reason; the check follows once when that is over. A deleted session cannot be resumed and is never replaced: the card shows that the last check failed, each time. |
 
-**Cost.** Each delivered check costs one model turn, even with no news. Every 15 minutes means up to **96 turns/day or 2,880 in 30 days per watch**; hourly means 24/day. A floor limits frequency, not spend: context, tools, model and watch count vary. Default the form to 60 minutes and show turns/day before saving and in tool results. Keep Pause visible; no new budget system.
+**Cost.** One model turn per check, also with no news: every 60 minutes up to 24 a day, every 15 minutes 96, every minute 1,440. The form shows it before saving, and the tools answer it (`turnsPerDay`).
 
-## Remove the scheduled-watch machinery
+## What was removed
 
-DSH 0.3.0-rc.2 (`@deepseek-ai/dsh-schedule` README and `lib/index.js`) persists schedules independently. Today’s RRULE targets `new`, so checks can overlap. Even `every` targets a fixed cadence, not the board’s pause, close and failure rules. Keep one clock: the board already persists deadlines and core already checks task availability (`main/index.js:taskRecoverableFor`).
+The scheduled-watch machinery: sources and their inventory, the vetted tool root, the `fishball-watch` preset, `watch_finish`, the coordinator over DSH's schedules, calendar windows, stop rules, run history, conversion, their page panels and the package's `./watch`, `./watch-tool-root` and `./watch-finish` exports. Script retirement and the board backups stay, and so does `pluginWakes`.
 
-Estimated product diff, grouped under `amenities/taskboard` (`src/` implied for server modules). Tests and docs excluded.
-
-| Files | Remove / replace | − | + |
-|---|---|---:|---:|
-| `watch/**` (5,128 lines), `constants/watch-sources.js` | Delete sources, inventory, vetted tool root, provider IDs, fresh-session coordinator, calendar/window compiler, receipts, reply criteria, `watch_finish`, dedupe, durable reports, run history, conversion and read models. Keep script retirement, shared backup helpers, minimal classification and pause/resume. | 4,900 | 35 |
-| `index.js`, `package.json`, `service.js`, `store.js`, `view.js`, `watch-routes.js` | Remove host port, exports, conversion journal checks and schedule setup; wire owner writes and compact view. | 250 | 95 |
-| `board.js`, `watches.js`, `scheduler.js`, `board-context.js`, `handoff.js`, `task-lead.js`, `blocks.js`, `owner.js`, `wake.js` | Replace v2 branches with validation, due check, first brief, cancellation and found. | 130 | 180 |
-| `project-{entries,tools,prompt}.js`, `task-entries.js`, `prompt.js`, `constants/{host,transitions,script-watch}.js` | Remove convert, refusals and “no source” advice. Teach the two fields and quiet checks. | 65 | 35 |
-| `client.js`, `client.{watch,board,cards,resources,style}.js` | Remove source chips, health, evidence, checks, stop rules and chat conversion. Reuse WatchCard, panel, inputs, buttons and page clock. | 390 | 140 |
-| `dsh-fishball/packages/core/` → `cordis.patch.yml`, `src/{persona,main/index,wake-queue/queue}.js` | Delete `fishball-watch` preset and old re-arm advice; guard watch enqueue only. Keep `pluginWakes` unchanged. | 30 | 25 |
-| **Total** | **About 5,255 fewer lines** | **5,765** | **510** |
-
-**Existing cards.** No migration or automatic conversion. Keep legacy timer/time/task-done behaviour and retired scripts inert. Read schema 2 as inactive history, not an unarmed watch; preserve prior `firstReplyAt` for dependencies. No new waits on inactive cards. Removing the preset does not delete host jobs: remove those manually before upgrading, not by scanning all schedules. Refresh the guides and release text changed in `bda211269`. Release note:
-
-> Legacy triggers stay as they are; before upgrading, delete old Fishball Watch schedules in Automation, then recreate any scheduled watches you still need with a prompt and interval and relink waiting tasks.
-
-### Implementation tests
-
-- Tool/page parity in both languages: blank, 4,000/4,001 characters, 14/15/1,440/1,441 minutes, fractions, stale edits, wrong project, disabled sessions.
-- Fake clock: no early turn; first brief once, same session thereafter; concurrent evaluations, pending publication, slow turn across three ticks, sleep and restart never queue a second check.
-- Four empty checks stay active; ordinary reminders still stop at three. Found releases a waiter once. Pause/edit/drop racing delivery suppresses stale prompts; old turns cannot finish replacements; failure tells once and never replays.
-- Load mixed old cards without rewriting them. Verify script retirement, manual host cleanup, unchanged plugin wakes and no remaining preset, source controls or obsolete advice.
-
-### Owner decision
-
-**Is up to 96 turns per watch per day acceptable?** Recommend yes, with the 15-minute floor, hourly default and visible cost estimate. This is a spending choice, not a technical minimum.
+**Existing cards are not converted.** Old timer, time and task-done triggers keep working; retired scripts and old scheduled watches check nothing. An old scheduled watch that had found its reply still releases what waits for it; nothing new can wait for one. The upgrade does not touch the host's schedules, so they must be deleted by hand first ([release note](<../../releases/unreleased.md>)).
