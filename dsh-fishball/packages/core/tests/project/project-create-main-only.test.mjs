@@ -148,7 +148,7 @@ test('CREATE-PROJECT-02 a Project session at every level is refused in a later t
     assertRefused(await attemptInTurn(w, first.sessionId, again), again, 'a repeated attempt')
     await assertBoardUnchanged(w, before, 'Project sessions')
     assert.deepEqual(new Set(w.raw.requests.map((request) => request.sessionId).filter((id) => id.startsWith(P4.prefix))), new Set(tree.map((project) => project.sessionId)), 'no other Project Session ran')
-    await assertStartedOnce(w, await w.createProject('fbtest again', third.id))
+    await assertStartedOnce(w, await w.createProject('fbtest again', second.id))
   })
 })
 
