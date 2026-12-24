@@ -27,8 +27,8 @@ import { corePatch } from '../support/core-world.mjs'
 import { SEAM_TARGETS } from '../support/targets-oracle.mjs'
 import { PATH, TARGET } from '../settings/constants.mjs'
 import { set, unset } from '../settings/page.mjs'
-import { CLEAR, DEEPSEEK, FIXTURE, HARNESS, ICON, LOOK, TOOL, geometry, legacy, look, stored } from './constants.mjs'
-import { chosen, iconWorld, lookTarget, notSent, quiet, reconnected, relisted, sentArgs, target, untilCount } from './world.mjs'
+import { CLEAR, DEEPSEEK, FIRST_WORD_MS, FIXTURE, HARNESS, ICON, LOOK, TOOL, geometry, legacy, look, stored } from './constants.mjs'
+import { chosen, iconWorld, inWait, lookTarget, notSent, quiet, reconnected, relisted, sentArgs, target, untilCount, withinWait } from './world.mjs'
 import { legacyTool, lookTool, nestedTool } from './wire.mjs'
 
 const T = { timeout: HARNESS.boot + HARNESS.connectMs * 8 }
@@ -273,48 +273,56 @@ function registerEventCases() {
 // ---- refusals, connections, a restart
 function registerConnectionCases() {
   // The board's first word after a start, or the end of the wait for it, is one event for every target (lead, 2026-12-23).
+  // Which of the two comes next is known only while the wait lasts, so a start that outlasted it is made anew.
   for (const [kind, label, event, happens] of [
-    ['refuse', 'refused', 'the end of the wait for a board', async () => {}],
-    ['fail', 'failed', 'the board\'s first word (null)', (w) => w.set(null)],
+    ['refuse', 'refused', 'the end of the wait for a board', async (w, at, deadline) => inWait(deadline, at)],
+    ['fail', 'failed', 'the board\'s first word (null)', async (w, at, deadline) => { await w.set(null); if (at < deadline) inWait(deadline) }],
   ]) {
     caseTest('MAIN-LOOK-DT-02', label, 'a call ' + label + ' on connect is made once more at ' + event + ', then not by itself (' + HARNESS.noTimerMs / 1000 + ' s); the next tools list repeats it; a ' + label + ' save followed by another save → the new value; a ' + label + ' save followed by a drawing event → sent again; ' + label + ' with a newer save waiting → the newer one; once accepted, a tools list sends nothing', T, async () => {
       const w = await iconWorld({ settings: stored('rocket', 'violet') })
       const office = await lookTarget()
-      office[kind]()
       await w.connect(office)
-      await untilCount(office.identityArgs, 1, 'on connect, ' + label)
-      await happens(w)
-      await sentArgs(office, 2, look('rocket', 'violet'), event)
-      assert.deepEqual(office.identityArgs()[0], look('rocket', 'violet'), 'on connect')
-      await notSent(office, 2, 'no event', HARNESS.noTimerMs)
+      await untilCount(office.identityArgs, 1, 'on the first connect')
+      const from = await withinWait(async () => {
+        await w.coreOff()
+        const before = office.identityArgs().length
+        office[kind]()
+        await w.coreOn()
+        await untilCount(office.identityArgs, before + 1, 'on connect, ' + label)
+        await happens(w, office.identityAts()[before], await w.providedAt() + FIRST_WORD_MS)
+        return before
+      })
+      await sentArgs(office, from + 2, look('rocket', 'violet'), event)
+      assert.deepEqual(office.identityArgs()[from], look('rocket', 'violet'), 'on connect')
+      await notSent(office, from + 2, 'no event', HARNESS.noTimerMs)
       office.accept()
       await relisted(office)
-      await sentArgs(office, 3, look('rocket', 'violet'), 'the next tools list')
+      await sentArgs(office, from + 3, look('rocket', 'violet'), 'the next tools list')
 
       office[kind]()
       await w.choose('flag', 'coral')
-      await sentArgs(office, 4, look('flag', 'coral'), 'a save, ' + label)
+      await sentArgs(office, from + 4, look('flag', 'coral'), 'a save, ' + label)
       office.accept()
       await w.choose('book', 'coral')
-      await sentArgs(office, 5, look('book', 'coral'), 'the next save')
+      await sentArgs(office, from + 5, look('book', 'coral'), 'the next save')
 
       office[kind]()
       await w.choose('flask', 'mint')
-      await sentArgs(office, 6, look('flask', 'mint'), 'another save, ' + label)
+      await sentArgs(office, from + 6, look('flask', 'mint'), 'another save, ' + label)
       office.accept()
       await w.set(ICON.a)
-      await sentArgs(office, 7, look('flask', 'mint'), 'the next drawing event')
+      await sentArgs(office, from + 7, look('flask', 'mint'), 'the next drawing event')
 
       office[kind]()
       const held = office.hold()
       await w.choose('chat', 'amber')
-      await untilCount(office.identityArgs, 8, 'the save in flight')
+      await untilCount(office.identityArgs, from + 8, 'the save in flight')
       office.accept()
       await w.choose('folder', 'amber')
       held.release()
-      await sentArgs(office, 9, look('folder', 'amber'), 'the save that waited')
+      await sentArgs(office, from + 9, look('folder', 'amber'), 'the save that waited')
       await relisted(office)
-      await notSent(office, 9, 'a tools list after acceptance')
+      await notSent(office, from + 9, 'a tools list after acceptance')
     })
   }
 

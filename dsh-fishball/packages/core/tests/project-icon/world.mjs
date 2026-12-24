@@ -72,6 +72,8 @@ export async function target(name, { identity = legacyTool } = {}) {
     fake,
     identityArgs: () => argsOf(TOOL.identity),
     accessArgs: () => argsOf(TOOL.accessUrl),
+    /** When each identity.set call arrived. */
+    identityAts: () => fake.callsOf(TOOL.identity).map((c) => c.at),
     /** When the last identity.set call arrived. */
     lastAt: () => fake.callsOf(TOOL.identity).at(-1)?.at,
     problems: () => script.problems,
@@ -144,7 +146,7 @@ export async function iconWorld({ quickAccessUrl, settings = {}, home = wireHome
     /** The recorded status emissions, each {at, icon, board}; `emits`: their icons alone. */
     told: () => h.call(MAIN_ICON.op.emits),
     emits: async () => (await w.told()).map(({ icon }) => icon),
-    /** When core last provided `fishballInstance` (ms epoch; the DSH runs on this machine). */
+    /** When core last provided `fishballInstance` (ms epoch; the DSH runs on this machine). Exact after `coreOn` only: at a boot these ops exist seconds later than the service. */
     providedAt: () => h.call(MAIN_ICON.op.provided),
     /** Core off, then on again in the running DSH: a fresh start of core, with no word from a board. */
     async coreOff() { await h.call('disableCoreAt') },
@@ -195,8 +197,28 @@ export async function sentArgs(t, count, args, why) {
 /** After a quiet interval, `t` has exactly `count` identity.set calls, all within the schema it listed. */
 export async function notSent(t, count, why, ms) {
   await quiet(ms)
+  hasSent(t, count, why)
+}
+/** `t` has exactly `count` identity.set calls now, all within the schema it listed. */
+export function hasSent(t, count, why) {
   assert.equal(t.identityArgs().length, count, why + ': the number of identity.set calls: ' + show(t.identityArgs()))
   assert.deepEqual(t.problems(), [], why + ': calls outside the listed schema')
+}
+/** The wait for a board was over before the case could look: this start of core tells nothing about it. */
+class WaitOver extends Error {}
+/** A case can only judge a wait while it lasts: `at` (now, or when a call arrived) at its end or later throws WaitOver. */
+export function inWait(deadline, at = Date.now()) {
+  const late = at - deadline
+  if (late >= -HARNESS.earlyMs) throw new WaitOver('harness: the wait was over before the case could look (' + late + ' ms late)')
+}
+/**
+ * Runs `attempt`, which starts core anew, until one start was fast enough to look within the wait. The wait is real time, so on
+ * a busy machine a start may outlast it. Only that is tried again (HARNESS.starts at most); any other failure is the case's.
+ */
+export async function withinWait(attempt) {
+  for (let left = HARNESS.starts - 1; ; left--) {
+    try { return await attempt() } catch (error) { if (!(error instanceof WaitOver) || left === 0) throw error }
+  }
 }
 /** The connector announces a changed tool list; waits until core has listed the tools again. */
 export async function relisted(t) {

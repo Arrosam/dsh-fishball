@@ -18,9 +18,11 @@ import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { until } from 'fishball-test-helpers/wait'
 import { CLEAR, DEEPSEEK, FIRST_WORD_MS, FIXTURE, HARNESS, ICON, LOOK, TOOL, atWaitEnd, geometry, legacy, look, stored } from './constants.mjs'
-import { iconWorld, lookTarget, notSent, relisted, sentArgs, target, untilCount } from './world.mjs'
+import { hasSent, iconWorld, inWait, lookTarget, notSent, quiet, relisted, sentArgs, target, untilCount, withinWait } from './world.mjs'
 
-const T = { timeout: HARNESS.boot + HARNESS.connectMs * 4 }
+const T = { timeout: HARNESS.boot + HARNESS.connectMs * 4 * HARNESS.starts }
+/** Every case here starts core first and looks within the wait that begins there. */
+const waitCase = (id, row, title, run) => caseTest(id, row, title, T, () => withinWait(run))
 const show = (v) => JSON.stringify(v)
 const DRAWING = stored('drawing', 'leaf')
 
@@ -54,15 +56,17 @@ async function started(settings) {
   assert.deepEqual(office.accessArgs().at(-1), { [TOOL.accessArgument]: FIXTURE.quickAccessUrl }, 'set_access_url argument')
   return { w, office, old, from, deadline }
 }
-/** The case can only judge the wait while it lasts: a machine too slow for that fails here, not as a wrong call. */
-function inWait(deadline) { assert.ok(Date.now() < deadline, 'harness: the wait was over before the case could look (' + (Date.now() - deadline) + ' ms late)') }
 /** `office` is connected and still got nothing since the start. */
 async function held({ office, from, deadline }, why) {
-  await notSent(office, from.office, why, HARNESS.holdMs)
-  inWait(deadline)
+  await quiet(HARNESS.holdMs)
+  // A call at the wait's end is right, so only one before it is judged once the wait is over.
+  const sent = office.identityAts().slice(from.office)
+  if (sent.length === 0 || sent[0] >= deadline - HARNESS.earlyMs) inWait(deadline)
+  hasSent(office, from.office, why)
 }
 /** `office`'s one call since the start came before the wait's end. */
 async function atOnce({ office, from, deadline }, args, why) {
+  inWait(deadline)
   await sentArgs(office, from.office + 1, args, why)
   assert.ok(office.lastAt() < deadline, why + ': only sent ' + (office.lastAt() - deadline) + ' ms after the wait\'s end')
 }
@@ -128,17 +132,16 @@ const DETACHED = Object.freeze([
 
 export function registerLookWaitCases() {
   for (const [row, settings, word, args] of WAITING) {
-    caseTest('MAIN-LOOK-WAIT-DT-01', row, 'started with ' + show(settings) + ': connected, the newer target gets nothing (the older one {icon: null} and both the quick access URL at once); the board\'s first word sends ' + show(args.appearance) + ' at once, once', T, async () => {
+    waitCase('MAIN-LOOK-WAIT-DT-01', row, 'started with ' + show(settings) + ': connected, the newer target gets nothing (the older one {icon: null} and both the quick access URL at once); the board\'s first word sends ' + show(args.appearance) + ' at once, once', async () => {
       const start = await started(settings)
-      await sentArgs(start.old, start.from.old + 1, legacy(null), 'the older target on connect')
-      await held(start, 'before the board spoke')
+      await Promise.all([sentArgs(start.old, start.from.old + 1, legacy(null), 'the older target on connect'), held(start, 'before the board spoke')])
       await start.w.set(word)
       await atOnce(start, args, 'the first word')
     })
   }
 
   for (const [row, settings, args] of PRESETS) {
-    caseTest('MAIN-LOOK-WAIT-EP-01', row, 'started with ' + show(settings) + ' and no word from a board: sent on connect, before the wait\'s end; the board\'s null and the wait\'s end then send nothing', T, async () => {
+    waitCase('MAIN-LOOK-WAIT-EP-01', row, 'started with ' + show(settings) + ' and no word from a board: sent on connect, before the wait\'s end; the board\'s null and the wait\'s end then send nothing', async () => {
       const start = await started(settings)
       await atOnce(start, args, 'on connect')
       await start.w.set(null)
@@ -150,7 +153,7 @@ export function registerLookWaitCases() {
     ['the drawing chosen', DRAWING, look('fishball', 'leaf'), look('drawing', 'leaf', geometry(ICON.a))],
     ['nothing saved', {}, look('fishball', 'magenta'), look('drawing', 'mint', geometry(ICON.a))],
   ]) {
-    caseTest('MAIN-LOOK-WAIT-BVA-01', row, 'no board at all: a tools list and the time before ' + FIRST_WORD_MS + ' ms send nothing; then ' + show(args.appearance) + ' without a drawing, once and within ' + HARNESS.lateMs + ' ms; a board that speaks later updates it', T, async () => {
+    waitCase('MAIN-LOOK-WAIT-BVA-01', row, 'no board at all: a tools list and the time before ' + FIRST_WORD_MS + ' ms send nothing; then ' + show(args.appearance) + ' without a drawing, once and within ' + HARNESS.lateMs + ' ms; a board that speaks later updates it', async () => {
       const start = await started(settings)
       await relisted(start.office)
       await held(start, 'connected and listed again')
@@ -160,7 +163,7 @@ export function registerLookWaitCases() {
     })
   }
 
-  caseTest('MAIN-LOOK-WAIT-ST-01', 'saved during the wait', 'another colour for the drawing → still nothing; then Rocket · Violet → at once; a drawing and the wait\'s end → nothing more', T, async () => {
+  waitCase('MAIN-LOOK-WAIT-ST-01', 'saved during the wait', 'another colour for the drawing → still nothing; then Rocket · Violet → at once; a drawing and the wait\'s end → nothing more', async () => {
     const start = await started(DRAWING)
     await start.w.choose('drawing', 'coral')
     await held(start, 'the drawing in another colour')
@@ -171,30 +174,33 @@ export function registerLookWaitCases() {
   })
 
   for (const [row, settings, word, shown, act, after] of DETACHED) {
-    caseTest('MAIN-LOOK-WAIT-DT-02', row, 'started with ' + show(settings) + ' and shown ' + show(shown.appearance) + ', then the board detaches (null): the older target gets {icon: null} at once, the newer one nothing' + (act ? '; ' + act.title : '') + ' → ' + (after.atOnce ? show(after.atOnce.appearance) + ' at once, and nothing at the wait\'s end' : after.atEnd ? show(after.atEnd.appearance) + ' ' + FIRST_WORD_MS + ' ms after the detach' : 'nothing, also after ' + FIRST_WORD_MS + ' ms'), T, async () => {
+    waitCase('MAIN-LOOK-WAIT-DT-02', row, 'started with ' + show(settings) + ' and shown ' + show(shown.appearance) + ', then the board detaches (null): the older target gets {icon: null} at once, the newer one nothing' + (act ? '; ' + act.title : '') + ' → ' + (after.atOnce ? show(after.atOnce.appearance) + ' at once, and nothing at the wait\'s end' : after.atEnd ? show(after.atEnd.appearance) + ' ' + FIRST_WORD_MS + ' ms after the detach' : 'nothing, also after ' + FIRST_WORD_MS + ' ms'), async () => {
       const away = await detached(await spoken(settings, word, shown))
-      if (act) await act.run(away)
+      if (act) { await act.run(away); inWait(away.deadline) }
       if (after.atOnce) await atOnce(away, after.atOnce, act.title)
       if (after.atEnd) await atEnd(away, after.atEnd, 'the wait\'s end')
       else await notSent(away.office, away.from.office + (after.atOnce ? 1 : 0), 'after the wait\'s end', FIRST_WORD_MS + HARNESS.lateMs)
     })
   }
 
-  caseTest('MAIN-LOOK-WAIT-ST-02', 'detached twice', 'the board detaches, attaches with the same drawing and detaches again before the first wait\'s end: only the second wait\'s end sends the fish', T, async () => {
+  waitCase('MAIN-LOOK-WAIT-ST-02', 'detached twice', 'the board detaches, attaches with the same drawing and detaches again before the first wait\'s end: only the second wait\'s end sends the fish', async () => {
     const away = await detached(await spoken(DRAWING, ICON.a, DRAWN))
     await away.w.set(ICON.a)
     await held(away, 'the same drawing again')
     await atEnd(await detached(away), FISH, 'the second wait\'s end')
   })
 
-  caseTest('MAIN-LOOK-WAIT-ST-03', 'stopped during the wait', 'core stopped during the wait and started again at once: the first wait\'s end sends nothing, only the second one\'s does; stopped again during a wait and left off → nothing at all, and the DSH still answers', T, async () => {
+  waitCase('MAIN-LOOK-WAIT-ST-03', 'stopped during the wait', 'core stopped during the wait and started again at once: the first wait\'s end sends nothing, only the second one\'s does; stopped again during a wait and left off → nothing at all, and the DSH still answers', async () => {
     const first = await started(DRAWING)
     const second = await started(DRAWING)
     assert.ok(second.deadline > first.deadline, 'core was not started anew')
+    const between = first.office.identityAts().slice(first.from.office, second.from.office)
+    if (between.length > 0) inWait(first.deadline, between[0])
     await sentArgs(second.office, first.from.office + 1, look('fishball', 'leaf'), 'the second wait\'s end')
     assert.ok(second.office.lastAt() >= second.deadline, 'sent ' + (second.deadline - second.office.lastAt()) + ' ms before the second wait\'s end')
-    const { w, office, from } = await started(DRAWING)
+    const { w, office, from, deadline } = await started(DRAWING)
     await w.coreOff()
+    inWait(deadline)
     await notSent(office, from.office, 'core is off', FIRST_WORD_MS + HARNESS.lateMs)
     await w.coreOn()
   })

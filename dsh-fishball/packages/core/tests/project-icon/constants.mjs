@@ -66,7 +66,7 @@ export const legacy = (value) => ({ [TOOL.identityArgument]: offered(value) })
 /** After `fishballInstance` is provided, or a board detaches, how long core waits for a board's word before it does without. */
 export const FIRST_WORD_MS = 5000
 
-/** Test data and harness waits only. */
+/** Test data and harness waits only. `starts`: how often a case starts core at most to look within its wait (world.mjs `withinWait`). */
 export const FIXTURE = Object.freeze({
   name: Object.freeze({ office: 'Office-DSH', lab: 'Lab-DSH' }),
   quickAccessUrl: 'https://fb.example/?token=fbtest-icon-owner',
@@ -75,6 +75,6 @@ export const FIXTURE = Object.freeze({
   invalid: 'invalid-arguments',
   boardRow: 'fbtest-board-row',
 })
-export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, holdMs: 1200, earlyMs: 5, lateMs: 1500, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
+export const HARNESS = Object.freeze({ boot: 180000, connectMs: 60000, pollMs: 100, quietMs: 2000, noTimerMs: 10000, holdMs: 1200, starts: 5, earlyMs: 5, lateMs: 1500, listChanged: 'notifications/tools/list_changed', toolsList: 'tools/list' })
 /** Whether something `late` ms from a wait's end came at that end. The wait's timer and the timestamps read different clocks, so a few ms before it still count. */
 export const atWaitEnd = (late) => late >= -HARNESS.earlyMs && late < HARNESS.lateMs

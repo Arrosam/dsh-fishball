@@ -16,7 +16,9 @@ and the connector") and core's contracts (`index.d.ts` `FishballInstance.mainIco
 [world.mjs](<world.mjs>): a booted standalone Fishball DSH (../support/core-world.mjs `bootCore`) with this area's extension
 [ext.mjs](<ext.mjs>) (core's own world ops plus `mainIcon.set` and a status emission recorder), and fake target DSHs that list
 embed-UI's identity tool (or not), can refuse it, and can announce `tools/list_changed`. A reconnect is the fake dropping its
-issued tokens and streams (`dropAccess`). A board is `mainIcon.set` from the case, or on a restart the stand-in row
+issued tokens and streams (`dropAccess`). The wait for a board is 5 s of real time, so a case that has to look within it runs in
+`withinWait`: only a start of core that outlasted the wait is made again (`HARNESS.starts` at most), any other failure stands.
+A board is `mainIcon.set` from the case, or on a restart the stand-in row
 [fixtures/board-row.mjs](<fixtures/board-row.mjs>), which speaks as it attaches (or `boardAfterMs` later) and says null as it detaches. [wire.mjs](<wire.mjs>) holds the identity tool as an older and a newer connector list
 it; a fake refuses any call outside the schema it lists, and every step checks that none was refused for that. [constants.mjs](<constants.mjs>) restates the contract's values.
 
