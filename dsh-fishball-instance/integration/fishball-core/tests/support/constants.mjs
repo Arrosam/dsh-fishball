@@ -46,6 +46,12 @@ export const CORE_ROWS = Object.freeze({
   uiPackageRows: Object.freeze(['fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
 })
 
+/** Core's rows that follow the mode, and the instance's launch file (a start's one --patch file, in launches/<instance id>). */
+export const MODE = Object.freeze({
+  launchFile: 'launch.patch.yml', childPlugins: 'fishball-child-plugins', recommend: 'fishball-recommend-plugins',
+  settings: 'ui-settings-general', notice: 'welcomeNoticeVersion', noticeVersion: '2026-09-28.1',
+})
+
 /**
  * The placed set (README "Placement"): fishball-core alone since the owner's decision of 2026-12-05;
  * an amenity member (heartbeat) is a dependency core bundles, not a selected bundle.

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { RUNTIME, PLACEMENT, HOST_LAUNCH, fail, NativeRuntimeError } from './constants.js'
 import { privateDirectory, writePrivate, exists, snapshotPath, writeProfileBundles, sameBundles } from './files.js'
 import { inside } from '../lib/files.js'
-import { declaredLiveLinks, placeBundles, snapshotLifecycle } from './placement.js'
+import { folderGone, placeBundles, snapshotLifecycle } from './placement.js'
 
 export async function resolveInstallation(installAnchor) {
   if (typeof installAnchor !== 'string' || !path.isAbsolute(installAnchor)) fail('INVALID_INSTALLATION')
@@ -135,10 +135,9 @@ async function nativeProfileBundles(boot, profileDir) {
 
 export async function initializeProfile(paths, installation, preflight, mainWorkspaces, signal, fishballLiveRepo) {
   const args = { mainHome: paths.mainHome, runtimeRoot: paths.root, workspace: paths.workspace, mainWorkspaces, installRoot: installation.installRoot, profileDir: paths.profile }
-  // The layout is already privately owned. Validate the startup manifest before reading its
-  // exact prior live-link declarations, then reject ambient ancestry before importing DSH.
+  // The layout is already privately owned. Reject ambient ancestry before importing DSH.
   await validateStartupFiles(paths)
-  await preflight({ ...args, replacingLinks: await declaredLiveLinks(paths.profile) })
+  await preflight(args)
   const boot = await import(pathToFileURL(installation.bootPath).href)
   if (boot.resolveProfileDir(RUNTIME.profileName, paths.home) !== paths.profile) fail('PROFILE_PATH_MISMATCH')
   const fresh = !await exists(path.join(paths.profile, 'package.json'))
@@ -150,11 +149,13 @@ export async function initializeProfile(paths, installation, preflight, mainWork
   await validateStartupFiles(paths)
   const profile = boot.loadProfileDirectory('fishball', paths.profile, installation.installAnchor)
   // Every enabled bundle DSH skipped blocks the start, named with DSH's reason (R-BND-03); the
-  // host's launch detail bounds and redacts that message before any page shows it.
-  if (profile.skippedBundles.length) {
+  // host's launch detail bounds and redacts that message before any page shows it. Only a plugin
+  // whose own folder was moved or deleted does not: Fishball runs without it (the owner, 2026-12-24).
+  const blocking = profile.skippedBundles.filter(({ packageName }) => !folderGone(paths.profile, packageName))
+  if (blocking.length) {
     // The first blocking bundle's name travels as a field (K3 `ChildStatus.plugin`, HOST-ST-01 #3);
     // the message names them all, with DSH's reasons.
-    throw Object.assign(new NativeRuntimeError(PLACEMENT.code.incompatible, PLACEMENT.incompatible(profile.skippedBundles)), { [PLACEMENT.pluginField]: profile.skippedBundles[0].packageName })
+    throw Object.assign(new NativeRuntimeError(PLACEMENT.code.incompatible, PLACEMENT.incompatible(blocking)), { [PLACEMENT.pluginField]: blocking[0].packageName })
   }
   const resolution = await boot.createRuntimeResolution({ installAnchor: installation.installAnchor, profile, home: paths.home })
   const result = await preflight({ ...args, resolution, liveLinks })

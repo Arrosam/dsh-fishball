@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { importDsh } from '../dsh.mjs'
 import { DSH_PATCH, DshPatchHelper } from '../dsh-patch.mjs'
 
 const T = Object.freeze({
@@ -20,7 +21,7 @@ const T = Object.freeze({
   rowId: 'fbtest-row',
   moduleName: 'fbtest-module',
   started: Object.freeze(['dsh-base']),
-  overlays: Object.freeze(['fbtest-overlay']),
+  overlayPaths: Object.freeze(['/fbtest/overlay.yml']),
   plain: Object.freeze({ fbtestPlain: 1 }),
 })
 // One inserted row whose fields are DSH '!!js' expressions, as a bundle patch writes them.
@@ -149,13 +150,23 @@ test('HLP-PATCH-DT-01 resolve evaluates a loaded !!js value in contextFor(profil
   }
 })
 
-test('HLP-PATCH-EP-03 profileContextOf answers frozen copies of the started bundles and overlays', () => {
+test('HLP-PATCH-EP-03 profileContextOf answers frozen copies of the started bundles and overlay paths', () => {
   const h = new DshPatchHelper()
   const started = [...T.started]
-  const context = h.profileContextOf(started, T.overlays)
+  const context = h.profileContextOf(started, T.overlayPaths)
   started.push(T.moduleName)
-  assert.deepEqual(context, { startedBundles: [...T.started], overlays: [...T.overlays] })
+  assert.deepEqual(context, { startedBundles: [...T.started], overlayPaths: [...T.overlayPaths] })
   assert.ok(Object.isFrozen(context.startedBundles))
-  assert.ok(Object.isFrozen(context.overlays))
-  assert.deepEqual(h.profileContextOf([]), { startedBundles: [], overlays: [] }, 'overlays default to none')
+  assert.ok(Object.isFrozen(context.overlayPaths))
+  assert.deepEqual(h.profileContextOf([]), { startedBundles: [], overlayPaths: [] }, 'overlay paths default to none')
+})
+
+test('HLP-PATCH-EP-04 the installed DSH reads the launch\'s patch files from the field profileContextOf fills', async (t) => {
+  const { readProfilePatches } = await importDsh('dsh-app-boot')
+  const file = writePatch(t)
+  const h = new DshPatchHelper()
+  const home = path.join(path.dirname(file), 'home')
+  const read = (paths) => readProfilePatches(T.moduleName, { ...h.profileContextOf([], paths), home, patchPath: path.join(home, T.patchFile) }, { layers: [], patches: [] })
+  assert.deepEqual(read([]), [])
+  assert.deepEqual(h.insertedRows(read([file])).map(({ id }) => id), [T.rowId])
 })

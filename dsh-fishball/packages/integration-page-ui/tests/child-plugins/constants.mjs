@@ -18,10 +18,10 @@ export const ROWS = Object.freeze({
   moduleName: 'fbtest-overlay-module',
 })
 
-/** The two modes as the launch overlay files that make them (R1, ported in fishball-core's own tests). */
+/** The two modes: launched with the instance's own launch file, or with none (R1, ported in fishball-core's own tests). */
 export const MODE = Object.freeze({
-  instanceRun: Object.freeze({ name: 'instance-run', overlays: Object.freeze([Object.freeze([ROWS.instanceChild])]) }),
-  standalone: Object.freeze({ name: 'standalone', overlays: Object.freeze([]) }),
+  instanceRun: Object.freeze({ name: 'instance-run', launched: true }),
+  standalone: Object.freeze({ name: 'standalone', launched: false }),
 })
 
 /** fishball-child-plugins' sub-package (fishball-ui's `files` ships it; its own manifest names the entries). */
@@ -120,5 +120,5 @@ export const DETAIL_ACTION = 'Fbtest detail action'
 /** R2-09: a contributed detail action whose words begin like DSH's Update label (BVA look-alike). */
 export const CONTRIBUTED_UPDATE = 'Update notes'
 
-/** Scratch files for launch overlays. */
-export const SCRATCH = Object.freeze({ prefix: 'fbtest-cp-ui-', overlayFile: 'launch-overlay.yml', empty: '[]\n', insertHead: '- insert:\n', label: 'fbtest-cp-ui' })
+/** The scratch home of the instance's launch file. */
+export const SCRATCH = Object.freeze({ prefix: 'fbtest-cp-ui-', insertHead: '- insert:\n', label: 'fbtest-cp-ui' })

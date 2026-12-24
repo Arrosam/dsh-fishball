@@ -10,8 +10,9 @@
  *   them, as for the retired fishball-board), the owner's other bundles keep their relative order with
  *   fishball-core last, and the owner's other packages stay;
  * - EP PLACE-WITHDRAWN-02: a child without the umbrella is unaffected (bundles and dependencies);
- * - EP PLACE-WITHDRAWN-03: a node_modules slot of that name that placement does not own (a link out
- *   of the profile, a folder of another package) is left as it is.
+ * - EP PLACE-WITHDRAWN-03: of a node_modules slot of that name that placement does not own, an
+ *   undeclared link out of the profile is removed (never what it leads to) and a folder of another
+ *   package is left as it is.
  * The packed start (declaration removed before the packed install) is the release integration's row.
  */
 import assert from 'node:assert/strict'
@@ -149,26 +150,25 @@ eachSdk((sdk) => {
     }
   })
 
-  /** Slots of the umbrella's name placement does not own: [part, plant(world, slot) → { kept: folder that must keep its files, link: true when the slot is a link that must stay }]. */
+  /** Slots of the umbrella's name placement does not own: [part, plant(world, slot) → the folder that must keep its files, whether the slot stays]. */
   const FOREIGN = [
     ['symlink out of the profile', (world, slot) => {
       const kept = path.join(world.root, RETIRED_COPIES.outside)
       writePackageFolder(kept, NAME, CONTENT)
       fs.symlinkSync(kept, slot, 'dir')
-      return { kept, link: true }
-    }],
-    ['folder of another package', (world, slot) => (writePackageFolder(slot, LIVE.unrelated, CONTENT), { kept: slot, link: false })],
+      return kept
+    }, false],
+    ['folder of another package', (world, slot) => (writePackageFolder(slot, LIVE.unrelated, CONTENT), slot), true],
   ]
-  for (const [part, plantSlot] of FOREIGN) {
-    caseTest(sdk, 'PLACE-WITHDRAWN-03', part, `EP an undeclared ${MODULES}/${NAME} slot placement does not own (${part}) → copy start: left as it is (a link is neither removed nor followed)`, async (t) => {
+  for (const [part, plantSlot, stays] of FOREIGN) {
+    caseTest(sdk, 'PLACE-WITHDRAWN-03', part, `EP an undeclared ${MODULES}/${NAME} slot placement does not own (${part}) → copy start: ${stays ? 'left as it is' : 'the link is removed, never followed'}`, async (t) => {
       const world = await liveWorld(t, sdk)
       await world.compose()
       const slot = placedCopy(world.mainHome, NAME, MODULES)
-      const { kept, link } = plantSlot(world, slot)
+      const kept = plantSlot(world, slot)
       const before = filesBelow(kept)
-      // Only that nothing is removed is required here; whether the start accepts the foreign slot is not.
-      await Promise.allSettled([world.compose()])
-      assert.equal(fs.lstatSync(slot).isSymbolicLink(), link, 'the slot keeps its kind')
+      await world.compose()
+      assert.equal(fs.lstatSync(slot, { throwIfNoEntry: false })?.isDirectory() ?? false, stays)
       assert.deepEqual(filesBelow(kept), before, 'the foreign folder keeps every entry')
     })
   }

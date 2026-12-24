@@ -17,9 +17,11 @@ const FIXTURE = Object.freeze({
 const CODE = Object.freeze({
   path: 'PREFLIGHT_PATH', containment: 'PREFLIGHT_CONTAINMENT', install: 'PREFLIGHT_INSTALL',
   git: 'PREFLIGHT_GIT_ANCESTOR', node: 'PREFLIGHT_NODE_ANCESTOR', visible: 'NESTED_WORKSPACE_VISIBLE',
-  resolution: 'PREFLIGHT_RESOLUTION', link: 'PREFLIGHT_LINK', manifest: 'PREFLIGHT_MANIFEST', limit: 'PREFLIGHT_LIMIT', missingTarget: 'ENOENT',
+  resolution: 'PREFLIGHT_RESOLUTION', link: 'PREFLIGHT_LINK', manifest: 'PREFLIGHT_MANIFEST', limit: 'PREFLIGHT_LIMIT',
 })
 const SCOPE = Object.freeze({ installation: 'installation', profile: 'profile' })
+/** The folders pnpm manages as a whole in the child profile's node_modules. */
+const MANAGED = Object.freeze(['@fbtest', '.bin', '.pnpm'])
 const OWNED_PATHS = Object.freeze(['workspace', 'profileDir'])
 
 async function layoutFor(t) {
@@ -52,6 +54,15 @@ const assertPreserved = async (...files) => {
 async function directoryLink(target, link) {
   await mkdir(dirname(link), { recursive: true })
   await symlink(target, link, 'dir')
+}
+
+/** `count` empty files in `directory`, which is created. */
+async function fillEntries(directory, count) {
+  await mkdir(directory, { recursive: true })
+  for (let start = 0; start < count; start += FIXTURE.fileBatch) {
+    const size = Math.min(count - start, FIXTURE.fileBatch)
+    await Promise.all(Array.from({ length: size }, (_, offset) => writeFile(join(directory, FIXTURE.filePrefix + (start + offset)), '')))
+  }
 }
 
 async function assertVisibility(layout, mainWorkspaces, paths) {
@@ -160,12 +171,12 @@ describe('native preflight dependency resolution and links', () => {
     }
     const installedAlias = join(layout.installRoot, FIXTURE.alias)
     await directoryLink(attached, installedAlias)
-    // The profile may use its own version or resolve to the installation, not to ambient data.
+    // The profile may use its own version, the installation's, or that of a plugin in an outside folder.
     for (const [scope, directory, code] of [
       [SCOPE.installation, installed], [SCOPE.profile, attached], [SCOPE.profile, installed],
       [SCOPE.installation, attached, CODE.resolution], [SCOPE.installation, external, CODE.resolution],
       [SCOPE.installation, installedAlias, CODE.resolution],
-      [SCOPE.profile, fallback, CODE.resolution], [SCOPE.profile, external, CODE.resolution],
+      [SCOPE.profile, fallback], [SCOPE.profile, external],
     ]) {
       const options = { ...layout, resolution: { entries: [packageEntry(scope, name, directory)] } }
       if (code) await refuse(options, code)
@@ -186,7 +197,7 @@ describe('native preflight dependency resolution and links', () => {
     await accept({ ...layout, resolution: { entries: [packageEntry(SCOPE.profile, core, declared)] } })
   })
 
-  it('accepts a dependency link into the installation and refuses a link to an external package', async t => {
+  it('accepts a package link into the installation and to an external folder', async t => {
     const layout = await layoutFor(t)
     const installed = slot(layout.installRoot, FIXTURE.package)
     await writeManifest(installed, packageManifest(FIXTURE.package))
@@ -195,64 +206,91 @@ describe('native preflight dependency resolution and links', () => {
     const external = join(layout.scratch, FIXTURE.outside, FIXTURE.core)
     await writeManifest(external, packageManifest(FIXTURE.core))
     await directoryLink(external, slot(layout.profileDir, FIXTURE.core))
-    await refuse(layout, CODE.link)
+    await accept(layout)
   })
 
-  it('exempts only an exact live profile slot and does not inspect its external checkout', async t => {
+  for (const [part, parent] of [['outside', 'scratch'], ['in the runtime', 'runtimeRoot'], ['in the workspace', 'workspace']]) it('accepts a linked plugin ' + part + ' without inspecting its contents', async t => {
     const layout = await layoutFor(t)
     const name = FIXTURE.linked
-    const external = join(layout.scratch, FIXTURE.outside, name)
-    const liveLinks = new Map([[name, external]])
-    const resolution = { entries: [packageEntry(SCOPE.profile, name, external)], linkedRoots: [linkedRoot(name, external)] }
-    await writeManifest(external, FIXTURE.invalidJson)
+    const folder = join(layout[parent], FIXTURE.outside, name)
+    const dependency = slot(folder, FIXTURE.package)
+    await writeManifest(folder, packageManifest(name))
+    await writeManifest(dependency, packageManifest(FIXTURE.package))
+    // Each of these is refused in a private package.
+    await writeManifest(slot(dependency, FIXTURE.core), FIXTURE.invalidJson)
+    await writeManifest(slot(dependency, FIXTURE.coreSlot), FIXTURE.manifestPadding.repeat(FIXTURE.manifestBytes + 1))
+    await symlink(join(dependency, FIXTURE.manifest), slot(dependency, FIXTURE.manifest))
+    await fillEntries(join(folder, FIXTURE.modules, FIXTURE.other), FIXTURE.entries + 1)
     const profileSlot = slot(layout.profileDir, name)
-    await directoryLink(external, profileSlot)
-    await accept({ ...layout, resolution, liveLinks })
-    const otherTarget = join(layout.scratch, FIXTURE.outside, FIXTURE.package)
-    await writeManifest(otherTarget, packageManifest(name))
-    // Test the slot independently of the inventory, which has its own target check.
-    await refuse({ ...layout, liveLinks: new Map([[name, otherTarget]]) }, CODE.link)
-    assert.equal(await readlink(profileSlot), external)
-    await directoryLink(external, slot(layout.workspace, name))
-    await refuse({ ...layout, resolution, liveLinks }, CODE.link)
+    await directoryLink(folder, profileSlot)
+    const resolution = {
+      entries: [packageEntry(SCOPE.profile, name, folder), packageEntry(SCOPE.profile, FIXTURE.package, dependency)],
+      linkedRoots: [linkedRoot(name, folder)],
+    }
+    await accept({ ...layout, resolution })
+    assert.equal(await readlink(profileSlot), folder)
   })
 
-  it('accepts an exact declared dangling link for replacement but leaves it untouched', async t => {
+  it('accepts a dangling package link but leaves it untouched', async t => {
     const layout = await layoutFor(t)
-    const name = FIXTURE.linked
-    const profileSlot = slot(layout.profileDir, name)
-    const missing = join(layout.scratch, FIXTURE.missing)
-    const target = relative(dirname(profileSlot), missing)
+    const profileSlot = slot(layout.profileDir, FIXTURE.linked)
+    const target = relative(dirname(profileSlot), join(layout.scratch, FIXTURE.missing))
     await directoryLink(target, profileSlot)
-    // Link declarations are absolute; the on-disk link can be relative to its slot.
-    await refuse(layout, CODE.missingTarget)
-    await refuse({ ...layout, replacingLinks: new Map([[name, missing + FIXTURE.other]]) }, CODE.missingTarget)
-    await accept({ ...layout, replacingLinks: new Map([[name, missing]]) })
+    await accept(layout)
     assert.equal(await readlink(profileSlot), target)
   })
 
-  it('inspects the nested manifests of a linked plugin inside the runtime', async t => {
+  for (const entry of MANAGED) {
+    for (const [part, folder, code, dangling] of [
+      ['into the runtime', layout => join(layout.runtimeRoot, FIXTURE.package)],
+      ['into the installation', layout => join(layout.installRoot, FIXTURE.package)],
+      ['outside', layout => join(layout.scratch, FIXTURE.outside), CODE.link],
+      ['outside, dangling', layout => join(layout.scratch, FIXTURE.missing), CODE.link, true],
+    ]) {
+      it((code ? 'refuses' : 'accepts') + ' a link in place of the profile\'s node_modules/' + entry + ' that leads ' + part, async t => {
+        const layout = await layoutFor(t)
+        const target = folder(layout)
+        if (!dangling) await mkdir(target)
+        const managed = slot(layout.profileDir, entry)
+        await directoryLink(target, managed)
+        if (code) await refuse(layout, code)
+        else await accept(layout)
+        assert.equal(await readlink(managed), target)
+      })
+    }
+
+    it('accepts a workspace plugin whose own node_modules/' + entry + ' leads outside, dangling or not', async t => {
+      const layout = await layoutFor(t)
+      const name = FIXTURE.linked
+      const plugin = join(layout.workspace, name)
+      const outside = join(layout.scratch, FIXTURE.outside)
+      await writeManifest(plugin, packageManifest(name))
+      await directoryLink(plugin, slot(layout.profileDir, name))
+      await directoryLink(outside, slot(plugin, entry))
+      const options = { ...layout, resolution: { entries: [packageEntry(SCOPE.profile, name, plugin)], linkedRoots: [linkedRoot(name, plugin)] } }
+      await accept(options)
+      await mkdir(outside)
+      await accept(options)
+    })
+  }
+
+  for (const owner of ['profileDir', 'workspace']) it('inspects the nested manifests of a real private package under ' + owner, async t => {
     const layout = await layoutFor(t)
-    const name = FIXTURE.linked
-    const plugin = join(layout.runtimeRoot, name)
-    await writeManifest(plugin, packageManifest(name))
-    const options = { ...layout, resolution: { entries: [packageEntry(SCOPE.profile, name, plugin)], linkedRoots: [linkedRoot(name, plugin)] } }
-    const nested = slot(plugin, FIXTURE.core)
-    await accept(options)
+    const nested = slot(slot(layout[owner], FIXTURE.package), FIXTURE.core)
     await writeManifest(nested, packageManifest(FIXTURE.core))
-    await accept(options)
+    await accept(layout)
     await writeManifest(nested, FIXTURE.invalidJson)
-    await refuse(options, CODE.manifest)
+    await refuse(layout, CODE.manifest)
   })
 
-  it('distinguishes an external inventory entry from an external linked root', async t => {
+  it('accepts an external linked root with or without its inventory entry', async t => {
     const layout = await layoutFor(t)
     const name = FIXTURE.linked
     const plugin = join(layout.scratch, name)
     await writeManifest(plugin, packageManifest(name))
     const linkedRoots = [linkedRoot(name, plugin)]
-    await refuse({ ...layout, resolution: { linkedRoots } }, CODE.link)
-    await refuse({ ...layout, resolution: { entries: [packageEntry(SCOPE.profile, name, plugin)], linkedRoots } }, CODE.resolution)
+    await accept({ ...layout, resolution: { linkedRoots } })
+    await accept({ ...layout, resolution: { entries: [packageEntry(SCOPE.profile, name, plugin)], linkedRoots } })
   })
 })
 
@@ -286,13 +324,7 @@ describe('native preflight manifest and tree limits', () => {
     const roots = [layout.workspace, layout.profileDir].map(owner => join(owner, FIXTURE.modules))
     // Split the entries so the overflow checks the aggregate cap, not a single-directory cap.
     const perRoot = FIXTURE.entries / roots.length
-    for (const root of roots) {
-      await mkdir(root)
-      for (let start = 0; start < perRoot; start += FIXTURE.fileBatch) {
-        const size = Math.min(perRoot - start, FIXTURE.fileBatch)
-        await Promise.all(Array.from({ length: size }, (_, offset) => writeFile(join(root, FIXTURE.filePrefix + (start + offset)), '')))
-      }
-    }
+    for (const root of roots) await fillEntries(root, perRoot)
     await accept(layout)
     await writeFile(join(roots[0], FIXTURE.filePrefix + perRoot), '')
     await refuse(layout, CODE.limit)

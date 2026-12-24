@@ -81,7 +81,7 @@ released, and update the links to this file.
   never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
 - **Each Project has its own session.** In 1.3.1 a Project was only a folder for tasks, and the main chat managed them all. Now a
   new Project gets a session that manages its tasks and reports; the main chat keeps the overview and manages only the
-  tasks in the Default Project. Press a Project's tile on the task board to open its session and talk to it directly. Project
+  tasks in the Default Project. Press a Project in the sidebar to open its session and talk to it directly. Project
   sessions use the main chat's model. Projects from 1.3.1 get a session only once they are started (see the upgrade notes).
 - **Only the main chat can create Projects.** A Project session that needs a sub-Project tells you which one and why; ask the
   main chat to create it.
@@ -89,8 +89,8 @@ released, and update the links to this file.
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
   main chat for a Default task) is told once and decides whether to start it again or ask you.
-- **A Project whose start failed is not retried automatically either.** The main chat is told. Press the Project's tile
-  on the task board to see the reason and **Retry start** (「重试启动」), or ask the main chat to start it again. A start that a restart only interrupted still goes on by itself.
+- **A Project whose start failed is not retried automatically either.** The main chat is told. Press the Project
+  in the sidebar to see the reason and **Retry start** (「重试启动」), or ask the main chat to start it again. A start that a restart only interrupted still goes on by itself.
 - **New approval cards.** The system writes the card from the real request: what runs, where, with which access, and why it is
   risky; the session adds only its reason. "Allow once" stands above "Reject", and text without a choice is a rejection.
 - **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git add` with
@@ -101,6 +101,12 @@ released, and update the links to this file.
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.
 - **Task sessions have their own model and reasoning effort** in Fishball's settings; unset follows the main chat.
+- **Installing a plugin into Fishball from a local folder works now.** Before, Fishball could not start any more after such an
+  install, not even after an uninstall. Fishball loads the plugin's code directly from that folder: an edit applies at the next
+  restart, and if the folder is moved or deleted, Fishball starts without the plugin. Uninstall it before you install a tarball
+  or Git copy of the same plugin, or pnpm removes the `node_modules` in your folder.
+- **Fishball's own Plugins page no longer offers installs, updates and uninstalls that fail there.** It says to use the main DSH
+  instead, and the **Fishball Recommended** tab is only in the main DSH again. This was broken in 1.3.1.
 - **An idle task session is reminded three times, then left alone.** If three reminders in a row change nothing, its manager
   (the Project session, or the main chat for a Default task) is told once and decides what happens next. Progress on the task or
   a new message to it starts the count again. Reminders whose turn failed or was cut by a restart do not count, so there can be more.
@@ -123,14 +129,8 @@ released, and update the links to this file.
 
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
-- **A Project from 1.3.1 that was never started looks stuck.** Its tile on the task board does not open its page ("Not done: … has no
-  Project session to open.", 「未完成：… 没有可打开的项目会话。」), and it cannot be archived. No data is lost.
-  - **What to do:** ask Fishball in the main chat to start the Project with a short brief. This runs the Project's first model
-    turn. After that turn its tile opens it, and **Archive project** (「归档项目」) and **Delete project** (「删除项目」, in
-    the **More project actions** menu, 「更多项目操作」) work.
-  - **Without starting it, if it has an open task:** on the main chat's task board, find that task under **Needs you**,
-    **Running** or **Blocked** (「需要你处理」「运行中」「受阻」), or press the number of its status at the top. Press the
-    Project's name under the task's title. The page opens, with **Delete project** in the same menu. Archiving still needs a start.
+- **A Project from 1.3.1 that was never started has no session yet.** Press it in the sidebar: its page opens with **Start with
+  brief** and **Delete project** (「删除项目」). It cannot be archived before it is started.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
   when it fires.
 - **Do not open an upgraded task board with an older version that still accepts it** (a development build from before script watches were

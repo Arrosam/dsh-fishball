@@ -343,6 +343,8 @@ class NativeRuntime {
       this.ports = { requestedPort, busy: false }
       const ports = await launchPort(requestedPort)
       const trusted = trustedAuthority(exposure.exposedUrl)
+      // fishball-core tells an instance-run child from a standalone one by this file's path (its
+      // cordis.patch.yml, the three `overlayPaths` tests): change the path there and here together.
       const overlay = path.join(directory, 'launch.patch.yml')
       await writePrivate(overlay, launchOverlay(this.paths, record, childModule, this.limits, this.options.control ?? {}, profile.entries, this.options.child?.() ?? undefined, profile.hmrRoots, { ...ports, trustedHost: trusted ?? null }), true)
       const preload = pathToFileURL(path.join(path.dirname(childModule), 'src/native-runtime/parent-watch.js')).href

@@ -31,6 +31,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { REFUSAL, RUNTIME } from '../native-runtime/constants.js'
+import { removeLeftoverLinks } from '../native-runtime/placement.js'
 
 export const CHILD_UPDATES = Object.freeze({
   /** One held check of a package: an exact recommendation, none, none established, or a refused list. */
@@ -243,6 +244,7 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
       if (current === undefined || current.version !== item.from) return { code: U.code.stale }
       if (!existsSync(file(U.files.lockfile))) return { code: U.code.noLockfile }
       base = await snapshot()
+      await removeLeftoverLinks(facts.dir)
     } catch (error) { return { code: outcome.codeOf(error) } }
     const requestId = randomUUID()
     // DSH's own steps name the phase the owner sees (checking, installing, restoring).

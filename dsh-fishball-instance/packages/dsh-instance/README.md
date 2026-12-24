@@ -61,7 +61,8 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   starting with `!` excludes that path. The record
   `fishball-placement.json` keeps your switches: a plugin is on at its first placement, a later
   disable survives, and one deleted while off comes back off. An enabled plugin the child cannot
-  load fails the start with `PROFILE_INCOMPATIBLE`, naming it.
+  load fails the start with `PROFILE_INCOMPATIBLE`, naming it, unless it was installed from a folder
+  that no longer exists.
 - **Ready:** the child's base services are mounted, its `appReady` has fired and its web server
   listens with the admission route registered. States: `disabled`, `waiting`, `starting`, `ready`,
   `stopping`, `stopped`, `failed`.
@@ -254,6 +255,15 @@ Routes (owner-only, same-origin): `GET /api/dsh-instance/plugins`, `POST …/plu
 `plugin-manager/install-state` and `install-log` events. Uninstall first runs `pnpm remove` for
 a package the child profile declares, then drops the plugin from the child's list, so a failed
 removal (`remove-failed`) changes nothing.
+
+A plugin installed from a local folder is a link to that folder: Fishball loads the code directly
+from there, and an edit applies at the next restart. If the folder is moved or deleted, Fishball
+starts without the plugin. Links of folder plugins that are no longer installed are removed at
+uninstall, before an install or update and at every start, never what they point to. At an install pnpm
+makes a file the plugin names under `bin` executable, with Unix line endings in its first line. Uninstall
+a folder plugin before you install a tarball or Git copy of the same name, or pnpm removes the
+`node_modules` in your folder. The start does not inspect the folder's contents. The start refuses a link out of the runtime in place of a folder pnpm manages itself
+(`node_modules/@scope`, `.bin`, `.pnpm`) with `PREFLIGHT_LINK`, because pnpm would write and delete through it.
 
 ### Updates
 

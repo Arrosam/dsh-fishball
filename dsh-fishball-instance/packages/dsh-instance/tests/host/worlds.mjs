@@ -231,25 +231,34 @@ function writeChildProfile(profile, packages) {
  * `restart`: what the child's restart returns (a promise holds it).
  */
 export async function pluginWorld(t, sdk, { enabled = false, restart, packages = TOGGLE_ONLY } = {}) {
-  const Context = await cordisOf(sdk)
-  const { createChildPlugins } = await load(sdk, 'childPlugins')
   const home = scratch(t)
   const profile = childProfile(home)
   const manifest = path.join(profile, MANIFEST)
   writeChildProfile(profile, packages)
   const pnpm = fakePnpm(home)
+  const world = await childPluginsOf(t, sdk, home, { enabled, restart, pluginManager: { pnpmCommand: pnpm.command } })
+  const text = () => fs.readFileSync(manifest, 'utf8')
+  return { ...world, home, text, modules: path.join(profile, SDK.nodeModules), pnpm: pnpm.calls, bundles: () => JSON.parse(text()).dsh.profile.bundles }
+}
 
+/**
+ * createChildPlugins on `sdk` for the child profile already under `home`. `pluginManager` is the
+ * main manager's service, `packageManager` the launcher's pnpm facts ({command, args, env}), if any.
+ */
+export async function childPluginsOf(t, sdk, home, { enabled = false, restart, pluginManager = {}, packageManager } = {}) {
+  const Context = await cordisOf(sdk)
+  const { createChildPlugins } = await load(sdk, 'childPlugins')
   const ctx = new Context()
   scopeOf(t).defer(() => ctx.fiber.dispose())
   ctx.provide('loader', { config: [], entries: () => [], list: () => [] })
-  ctx.provide('pluginManager', { pnpmCommand: pnpm.command })
+  ctx.provide('pluginManager', pluginManager)
   ctx.provide('profileContext', {
     name: 'main', home, cwd: home, dir: home, patchPath: path.join(home, PATCH),
-    installAnchor: installAnchor(sdk), startedBundles: [], overlays: [], telemetryDisabledEnv: '1',
+    installAnchor: installAnchor(sdk), startedBundles: [], overlayPaths: [], telemetryDisabledEnv: '1',
+    ...(packageManager ? { packageManager } : {}),
   })
   const warnings = []
   let restarts = 0
   const plugins = createChildPlugins({ ctx, enabled: () => enabled, restart: () => { restarts++; return restart?.() }, warn: (...args) => warnings.push(args) })
-  const text = () => fs.readFileSync(manifest, 'utf8')
-  return { plugins, text, warnings, restarts: () => restarts, pnpm: pnpm.calls, bundles: () => JSON.parse(text()).dsh.profile.bundles }
+  return { plugins, warnings, restarts: () => restarts }
 }

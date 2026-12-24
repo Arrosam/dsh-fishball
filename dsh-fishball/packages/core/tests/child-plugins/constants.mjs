@@ -12,8 +12,6 @@ export const ROWS = Object.freeze({
   instanceChild: 'dsh-instance-child',
   /** An unrelated row an overlay may insert. */
   other: 'fbtest-overlay-row',
-  /** Ids next to the child-side id that are not it (BVA near misses). */
-  nearMisses: Object.freeze(['dsh-instance', 'dsh-instance-child-extra', 'xdsh-instance-child', 'DSH-INSTANCE-CHILD']),
   /** A module name for overlay rows (never loaded: the rows only compose). */
   moduleName: 'fbtest-overlay-module',
 })

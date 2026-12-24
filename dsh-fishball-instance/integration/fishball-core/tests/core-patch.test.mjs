@@ -13,14 +13,31 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { cleanups } from '@dsh-instance/test-helpers/scratch'
+import { cordisOf, importSdk } from '@dsh-instance/test-helpers/sdk'
 import { missingSibling } from '@dsh-instance/test-helpers/siblings'
-import { composeChild, coreDir, corePatch, insertedBy, nearestManifestDir, rowFile } from './support/compose.mjs'
-import { CORE_ROWS, SET } from './support/constants.mjs'
+import { composeChild, coreDir, corePatch, findRows, insertedBy, nearestManifestDir, rowFile } from './support/compose.mjs'
+import { CORE_ROWS, MODE, SET } from './support/constants.mjs'
 
 const skip = missingSibling('fishball')
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
 
 eachSdk((sdk) => {
+  caseTest(sdk, 'HOST-UC-08', 'mode', "the instance's own launch file makes the real core hosted: child-plugins on, Recommended off, the Preview Notice version set; without it the reverse", async (t) => {
+    const c = await composeChild(sdk, cleanups(t))
+    const [Context, { interpolate }] = [await cordisOf(sdk), await importSdk(sdk, '@deepseek-ai/cordis-plugin-loader')]
+    const rowOf = (id) => findRows(c.entries, id)[0]
+    const modeOf = async (overlayPaths) => {
+      const ctx = new Context()
+      ctx.provide('profileContext', Object.freeze({ startedBundles: [], overlayPaths }))
+      const valueOf = (value) => interpolate(ctx, { value }).value
+      try {
+        return [!valueOf(rowOf(MODE.childPlugins).disabled), !valueOf(rowOf(MODE.recommend).disabled), valueOf(rowOf(MODE.settings).config)[MODE.notice]]
+      } finally { await ctx.fiber.dispose() }
+    }
+    assert.deepEqual(await modeOf([path.join(c.paths.launches, c.record.instanceId, MODE.launchFile)]), [true, false, MODE.noticeVersion])
+    assert.deepEqual(await modeOf([]), [false, true, undefined])
+  }, { skip })
+
   caseTest(sdk, 'HOST-EP-03', 7, "core's patch has no path row whose nearest package.json is fishball-core's, except its guards row fishball-core-guards", async () => {
     const own = fs.realpathSync(coreDir())
     const into = insertedBy(await corePatch(sdk)).filter((r) => rowFile(r.name) !== null && nearestManifestDir(rowFile(r.name)) === own).map((r) => r.id)

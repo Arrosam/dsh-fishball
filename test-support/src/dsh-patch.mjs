@@ -91,6 +91,6 @@ export class DshPatchHelper {
     try { return (await this.dshModule('cordis-plugin-loader')).interpolate(ctx, { value }).value } finally { await ctx.fiber?.dispose?.() }
   }
 
-  /** A `profileContext` value: the bundles already started and the launch overlays. */
-  profileContextOf(startedBundles, overlays = []) { return { startedBundles: Object.freeze([...startedBundles]), overlays: Object.freeze([...overlays]) } }
+  /** A `profileContext` value: the bundles already started and the absolute paths of the launch's `--patch` files. */
+  profileContextOf(startedBundles, overlayPaths = []) { return { startedBundles: Object.freeze([...startedBundles]), overlayPaths: Object.freeze([...overlayPaths]) } }
 }

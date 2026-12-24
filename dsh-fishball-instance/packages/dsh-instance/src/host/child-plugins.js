@@ -27,7 +27,8 @@
  * profile through the main HMR and refuse `bundle-in-use` while the main DSH runs the same rows
  * (lead, 2026-11-20, Q3). For a package the child profile declares it first runs `pnpm remove`
  * with DSH's own runner, naming the registry the package came from as DSH's removal does, and only
- * then drops the name from the child's bundle list, so a failed removal changes nothing.
+ * then drops the name from the child's bundle list, so a failed removal changes nothing. The
+ * link of a plugin installed from a folder is removed before pnpm runs (placement.js removeUnlinked).
  *
  * A change made while the instance is switched off is still written, but the child is not
  * restarted; the answer then says `applied: 'next-start'` (else `'restarting'`).
@@ -41,7 +42,7 @@ import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { CHILD_OWN_BUNDLES, PLACEMENT, REFUSAL, RUNTIME } from '../native-runtime/constants.js'
 import { pathsFor, writeProfileBundles } from '../native-runtime/files.js'
-import { hostModule } from '../native-runtime/placement.js'
+import { hostModule, removeLeftoverLinks, removeUnlinked } from '../native-runtime/placement.js'
 import { createChildPluginUpdates, registryUpdatable } from './child-plugin-updates.js'
 
 export const CHILD_PLUGINS = Object.freeze({
@@ -132,7 +133,7 @@ export function childProfileFacts(main) {
     name: RUNTIME.profileName, dir: paths.profile, patchPath: path.join(paths.profile, 'cordis.patch.yml'),
     installAnchor: main.installAnchor, cwd: paths.profile, home: paths.home,
     ...(main.packageManager === undefined ? {} : { packageManager: main.packageManager }),
-    startedBundles: Object.freeze([]), overlays: Object.freeze([]), telemetryDisabledEnv: undefined,
+    startedBundles: Object.freeze([]), overlayPaths: Object.freeze([]), telemetryDisabledEnv: undefined,
   })
 }
 
@@ -407,6 +408,7 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
           dropped = cancelled.delete(requestId)
         }
         if (dropped) return refusal(C.cancelled)
+        await removeLeftoverLinks(facts.dir)
         const result = await live.installBundle(spec, { enabled: false, requestId, ...(approvedBuilds === undefined ? {} : { approvedBuilds }) })
         if (result.application === C.cancelled) return refusal(C.cancelled)
         if (!outcome.installed(result)) {
@@ -473,7 +475,8 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
         if (bundle === undefined || !(bundle.installed || bundle.enabled)) return refusal(C.code.unknown)
         // pnpm first: a failed removal answers remove-failed and leaves the list as it was. An
         // installation-owned copy is never removed by pnpm; dropping it from the list is all.
-        if (bundle.installed && bundle.availability !== C.shipped) await removePackage(name)
+        if (bundle.installed && bundle.availability !== C.shipped) await removeUnlinked(facts.dir, name, () => removePackage(name))
+        await removeLeftoverLinks(facts.dir)
         await dropBundle(name)
         return { ok: true, name, applied: applyChange() }
       })

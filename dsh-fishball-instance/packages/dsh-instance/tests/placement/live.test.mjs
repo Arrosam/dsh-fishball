@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
+import { treeState } from '@dsh-instance/test-helpers/folder-plugin'
 import { BUNDLES, CHILD, CODE, FAKE_REPO, MANIFEST, MEMBER_PACKAGES, OVERLAY, RETIRED_BOARD, RETIRED_CONSULTANT, RETIRED_COPIES, SET } from './constants.mjs'
 import {
   LIVE, LIVE_PACKAGES, MODULES, VENDOR, assertDefaultPlacement, assertLiveResolution, declareDependencies, declareUnrelated, filesBelow, linkSpec, liveDependencySpecs,
@@ -287,7 +288,7 @@ eachSdk((sdk) => {
     await assert.rejects(world.composeLive(), /fishball-shared/i)
   })
 
-  caseTest(sdk, 'LIVE-EP-02', 'mismatched managed link', 'rejects a managed profile slot that points to an undeclared checkout location without replacing it', async (t) => {
+  caseTest(sdk, 'LIVE-EP-02', 'mismatched managed link', 'puts a managed profile slot that points elsewhere back to the selected checkout; the folder it pointed to is untouched', async (t) => {
     const world = await liveWorld(t, sdk)
     const { mainHome, liveRepo } = world
     await world.compose()
@@ -297,20 +298,23 @@ eachSdk((sdk) => {
     // The copy start placed the member as a real copy; an interrupted switch left a link to elsewhere in its slot.
     deleteCopies(mainHome, MEMBER)
     fs.symlinkSync(target, slot, 'dir')
-    const before = declareDependencies(mainHome, liveDependencySpecs(liveRepo))
-    await assert.rejects(world.composeLive(), new RegExp(MEMBER, 'i'))
-    assert.equal(fs.readlinkSync(slot), target, 'the mismatched link must not be replaced')
-    assert.deepEqual(profileManifest(mainHome), before)
-    assert.ok(fs.lstatSync(placedCopy(mainHome, SET.core, MODULES)).isDirectory(), 'other managed slots must not be replaced')
+    declareDependencies(mainHome, liveDependencySpecs(liveRepo))
+    const before = treeState(target)
+    await world.composeLive()
+    assertLiveResolution(world)
+    assert.deepEqual(treeState(target), before)
   })
 
-  caseTest(sdk, 'LIVE-EP-02', 'unrelated link', 'refuses an unrelated external profile link even inside the selected checkout', async (t) => {
+  caseTest(sdk, 'LIVE-EP-02', 'unrelated link', 'keeps the owner\'s own folder link beside the live set, even one inside the selected checkout', async (t) => {
     const world = await liveWorld(t, sdk)
     await world.compose()
     const target = packages(world.liveRepo, LIVE.unrelated)
     writeFile(path.join(target, MANIFEST), { name: LIVE.unrelated, version: SET.version })
-    fs.symlinkSync(target, placedCopy(world.mainHome, LIVE.unrelated, MODULES), 'dir')
+    const slot = placedCopy(world.mainHome, LIVE.unrelated, MODULES)
+    fs.symlinkSync(target, slot, 'dir')
     declareDependencies(world.mainHome, { [LIVE.unrelated]: linkSpec(target) })
-    await assert.rejects(world.composeLive(), /unrelated-plugin/i)
+    await world.composeLive()
+    assertLiveResolution(world)
+    assert.equal(fs.readlinkSync(slot), target)
   })
 })

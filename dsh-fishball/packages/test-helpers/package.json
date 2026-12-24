@@ -23,6 +23,7 @@
     "./fake-dom": "./fake-dom.mjs",
     "./fake-llm": "./fake-llm.mjs",
     "./frozen": "./frozen.mjs",
+    "./instance-launch": "./instance-launch.mjs",
     "./manager-question-cards": "./manager-question-cards.mjs",
     "./packages": "./packages.mjs",
     "./react-shim": "./react-shim.mjs",

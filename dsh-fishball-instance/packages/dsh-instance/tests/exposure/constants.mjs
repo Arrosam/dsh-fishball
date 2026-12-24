@@ -42,6 +42,7 @@ export const CHILD_ROW = Object.freeze({ file: 'child-row.js', name: 'dsh-instan
 /** What a launch passes: the child binds this host only, an automatic port is 0, a trusted host its own flag. */
 export const LAUNCH_ARGS = Object.freeze({
   host: '--host', loopback: '127.0.0.1', port: '--port', automatic: 0, trustedHost: '--trusted-host', patch: '--patch',
+  launches: Object.freeze(['fishball', 'runtime', 'launches']), launchFile: 'launch.patch.yml',
   /** Debugger flags the host may run with; none may reach the child (README "Hosted child permissions"). */
   debuggerPlants: Object.freeze(['--inspect=0', '--inspect-brk']),
   debugger: /^--(?:inspect|debug)/,
