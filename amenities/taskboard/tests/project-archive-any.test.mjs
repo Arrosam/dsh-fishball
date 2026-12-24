@@ -9,7 +9,7 @@ import test from 'node:test'
 import { TB2A } from './tb2a/world.mjs'
 import { P, QUESTION, T1, TARGET, W1, accepted, ensured, holdEnsures, json, next, refused, sessionsOf, until, withWords, work } from './ps1-worker/world.mjs'
 import { viewOf } from './script-watch/world.mjs'
-import { LED, ROUTE, aboutProject, archive, archiveWorld, current, restores } from './project-archive/world.mjs'
+import { LED, ROUTE, aboutProject, archive, archiveWorld, current, natively, restores } from './project-archive/world.mjs'
 
 const S = TB2A.status
 const O = W1.outcome
@@ -74,6 +74,37 @@ for (const [kind, { led, before, workers = [], during, unled = false, told, held
     if (held) assert.equal(withWords(got, held).length, 1, json(got.map((r) => r.text)))
     for (let i = 0; i < 2; i += 1) await w.taskTurn(id)
     assert.equal(restores(w, id).length, told, 'and never again')
+  })
+}
+
+const OWN_WATCH = (w) => w.own(ID, 'taskboard_watch_own', { taskId: ID, watch: WATCH }).then((out) => accepted(out, 'precondition: its own watch'))
+/** How the archive came and went for a task with a watch of its own that was in the middle of a turn. */
+const CUT = Object.freeze({
+  'on the page': {},
+  'on the page, with a restart in between': { restart: true },
+  'in DSH itself': { native: true },
+})
+for (const [how, { restart = false, native = false }] of Object.entries(CUT)) {
+  test('ARCHIVE-WATCH-ST archived ' + how + ' in the middle of its turn, a task whose own watch runs is told once at the restore, one that only waits for its watch is told nothing; idle at the next archive it is told nothing more', async (t) => {
+    const first = await archiveWorld(t)
+    await OWN_WATCH(first)
+    accepted(await first.own(T1.own2, 'taskboard_watch_own', { taskId: T1.own2, watch: WATCH }))
+    await archive(first, P.own, { busy: [ID], cut: [ID], ...(native ? { by: () => natively(first, P.own, true) } : {}) })
+    assert.deepEqual([restores(first, ID).length, current(first, ID)], [0, []], 'at rest')
+    const w = restart ? await first.restarted() : first
+    const back = async () => {
+      if (!native) return accepted(await w.restore(P.own))
+      await natively(w, P.own, false)
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    }
+    const told = () => [ID, T1.own2].map((id) => restores(w, id).length)
+    await back()
+    if (native) await until(() => told()[0], 'the task is told')
+    assert.deepEqual(told(), [1, 0])
+    for (let i = 0; i < 3; i += 1) await w.taskTurn(ID)
+    await archive(w, P.own, native ? { by: () => natively(w, P.own, true) } : {})
+    await back()
+    assert.deepEqual(told(), [1, 0], 'idle the next time')
   })
 }
 

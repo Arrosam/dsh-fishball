@@ -102,6 +102,11 @@ export function projectSessionRunning(project) {
     const standing = core?.['projectSessions']?.standing?.(project.id)
     if (typeof standing?.running === 'boolean') return standing.running
   } catch { /* fall back to the agents service */ }
+  return liveSessionRunning(sessionId, core)
+}
+/** Whether a task's own Session is in a turn now, read live and never stored. */
+export const taskSessionRunning = (task) => nonblank(task.taskSessionId) && liveSessionRunning(task.taskSessionId, projectCore())
+function liveSessionRunning(sessionId, core) {
   let agents = projectAgents()
   if ((agents === undefined || agents === null) && core && typeof core.agents?.get === 'function') agents = core.agents
   try {

@@ -30,11 +30,11 @@ import {
 } from './projects.js'
 import {
   boundProjectSessionId, buildProjectBrief, isLegacyProject, projectBriefBlocks, projectCore, projectHandoffStateOf,
-  projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, projectSessionRunning, withProjectHandoff,
+  projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, projectSessionRunning, taskSessionRunning, withProjectHandoff,
 } from './project-handoff.js'
 import { deletionReleased, retried, startFailed, tellNeedsStart, tellUnarchived, unarchiving, withStarted } from './project-start.js'
 import {
-  archiveRequests, broughtBack, openTasksOf, parentIdOf, requireIdle, takenAlong, unfinishedOf, withArchiveMarks, withArchiveRequest, withDeclined, withFinalStatus, withRestored, withoutRequests,
+  archiveRequests, broughtBack, busyTasks, openTasksOf, parentIdOf, requireIdle, takenAlong, unfinishedOf, withArchiveMarks, withArchiveRequest, withDeclined, withFinalStatus, withRestored, withTasksCut, withoutRequests,
 } from './project-reclaim.js'
 import { isSuspended } from './project-suspend.js'
 import { activeBindings } from './tasks.js'
@@ -593,7 +593,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     const along = takenAlong(doc, project, archivedProject).filter((item) => boundProjectSessionId(item) !== null)
     // Its own session last: a call that fails on the way leaves the Project active, to be archived again.
     const projects = [...along, project]
-    const marked = (current) => withArchiveMarks(current, project, along, projectSessionRunning)
+    const marked = (current) => withArchiveMarks(current, project, along, projectSessionRunning, taskSessionRunning)
     try {
       // With nothing to mark it waits for no other write.
       const answer = await changeArchive(target, projects, 'archive', async () => { if (marked(board.read()) !== board.read()) await changed(marked) })
@@ -665,7 +665,10 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   /** DSH archived one session: if it is a Project's, what works in that Project stops as well. */
   function sessionArchived(sessionId) {
     const project = nativelyChanged(sessionId)
-    if (project !== undefined) stopWork([project])
+    if (project === undefined) return
+    const cut = busyTasks(board.read(), project, taskSessionRunning)
+    if (withTasksCut(board.read(), project.id, cut) !== board.read()) void changed((doc) => withTasksCut(doc, project.id, cut)).catch(() => {})
+    stopWork([project])
   }
   /** DSH only announces that a session is about to leave the archive: look again until it has, then that Project goes on. */
   function sessionUnarchiving(sessionId, left = PROJECT.reclaim.unarchiveCheck.times) {

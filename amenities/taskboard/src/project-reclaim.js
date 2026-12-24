@@ -4,11 +4,13 @@
  * and go on once it is restored. The parent's session may archive a finished child by itself; for one with unfinished tasks the
  * owner is asked first, on a card (panels.js).
  * On the Project record: `archivedWith`, the Project it was archived along with and comes back with; `cut`, the archive ended a turn
- * of its session; `archiveRequest` `{id, at}`, its parent's session asked the owner to archive it.
+ * of its session; `cutTasks`, the ids of its tasks whose session's turn it ended; `archiveRequest` `{id, at}`, its parent's session
+ * asked the owner to archive it.
  * Pure: project-service.js archives in between. The status is written from the board, not by the child's model, so an archive waits
  * for no turn and cannot be left half done by one.
  */
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { MESSAGE } from './constants/presentation.js'
 import { PROJECT } from './constants/projects.js'
 import { FACT_RECIPIENT } from './constants/scheduling.js'
@@ -52,14 +54,28 @@ const changedProjects = (doc, change) => {
   const projects = doc.projects.map(change)
   return projects.every((item, at) => item === doc.projects[at]) ? doc : { ...doc, projects }
 }
-/** `doc` with what the archive of `project` and `along` leaves on their records. `running`: whether a Project's session is in a turn now. */
-export const withArchiveMarks = (doc, project, along, running) => {
+/** The ids of `project`'s open tasks whose session is in a turn now (`running(task)`). */
+export const busyTasks = (doc, project, running) => openTasksOf(doc, [project]).filter((task) => hasTaskSession(task) && running(task)).map(({ id }) => id)
+/** `project` with `ids` as the tasks whose turn its archive ends. */
+const withCutTasks = (project, ids) => {
+  const { cutTasks: before = [], ...rest } = project
+  return isDeepStrictEqual(before, ids) ? project : { ...rest, ...(ids.length > 0 ? { cutTasks: ids } : {}) }
+}
+/** `doc` with that alone marked: DSH itself archived `projectId`'s session. */
+export const withTasksCut = (doc, projectId, ids) => changedProjects(doc, (item) => (item.id === projectId ? withCutTasks(item, ids) : item))
+/**
+ * `doc` with what the archive of `project` and `along` leaves on their records. `running`, `taskRunning`: whether a Project's or a
+ * task's session is in a turn now; what an earlier try of the same archive marked stays.
+ */
+export const withArchiveMarks = (doc, project, along, running, taskRunning) => {
   const with_ = new Set(along.map(({ id }) => id))
-  return changedProjects(doc, (item) => {
-    if (item.id !== project.id && !with_.has(item.id)) return item
+  return changedProjects(doc, (record) => {
+    if (record.id !== project.id && !with_.has(record.id)) return record
+    const archivedWith = with_.has(record.id) ? project.id : undefined
+    const again = record.archivedWith !== undefined && record.archivedWith === archivedWith
+    const item = withCutTasks(record, [...new Set([...(again ? record.cutTasks ?? [] : []), ...busyTasks(doc, record, taskRunning)])])
     const { archivedWith: before, cut: wasCut, ...rest } = item
-    const archivedWith = with_.has(item.id) ? project.id : undefined
-    const cut = running(item) || (before !== undefined && before === archivedWith && wasCut === true)
+    const cut = running(item) || (again && wasCut === true)
     return before === archivedWith && (wasCut === true) === cut ? item
       : { ...rest, ...(archivedWith === undefined ? {} : { archivedWith }), ...(cut ? { cut } : {}) }
   })
@@ -67,13 +83,14 @@ export const withArchiveMarks = (doc, project, along, running) => {
 
 /**
  * `doc` with everything that was at work in the restored `projects` told once to go on: each task its Session leads, unless it waits
- * for something or was stopped before, and a Project's session whose turn the archive cut. `instructed`: the Project whose session
- * the owner's instruction sets going.
+ * for something (its own watch too, if the archive cut no turn of it) or was stopped before, and a Project's
+ * session whose turn the archive cut. `instructed`: the Project whose session the owner's instruction sets going.
  */
 export function withRestored(doc, projects, { at, newId, instructed }) {
   const isIn = inside(projects)
+  const cutTasks = new Set(doc.projects.filter((item) => projects.some(({ id }) => id === item.id)).flatMap((item) => item.cutTasks ?? []))
   const told = doc.tasks
-    .filter((task) => isIn(task) && !isClosed(task) && hasTaskSession(task) && awaitsFishball(task) && !isOnlyWatch(task) && !ownWatchRuns(task) && !isStopped(doc, task.id))
+    .filter((task) => isIn(task) && !isClosed(task) && hasTaskSession(task) && awaitsFishball(task) && !isOnlyWatch(task) && (!ownWatchRuns(task) || cutTasks.has(task.id)) && !isStopped(doc, task.id))
     // In the one message, since it takes the place of the reminder that would have told how the task's block was lifted.
     .reduce((next, { id }) => {
       const task = next.tasks.find((item) => item.id === id)
@@ -83,8 +100,8 @@ export function withRestored(doc, projects, { at, newId, instructed }) {
   return cut.filter((item) => item.id !== instructed && item.projectSessionStatus === PROJECT.session.status.active).reduce((next, { id }) => withNotice(next, {
     noticeId: RECLAIM.restoredNotice + randomUUID(), taskIds: [], wake: true, text: RECLAIM.projectGoOn, recipient: FACT_RECIPIENT.project, projectId: id,
   }), changedProjects(told, (item) => {
-    if (!projects.some(({ id }) => id === item.id) || (item.cut === undefined && item.archivedWith === undefined && item.archiveRequest === undefined)) return item
-    const { cut: _cut, archivedWith: _with, archiveRequest: _asked, ...rest } = item
+    if (!projects.some(({ id }) => id === item.id) || (item.cut === undefined && item.archivedWith === undefined && item.archiveRequest === undefined && item.cutTasks === undefined)) return item
+    const { cut: _cut, cutTasks: _tasks, archivedWith: _with, archiveRequest: _asked, ...rest } = item
     return rest
   }))
 }

@@ -165,7 +165,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     queueCalls: { setSource: [], enqueueForTask: [], enqueueForProject: [], withdrawProjectTask: [] },
     listeners: { turnEnd: [], taskTurnEnd: [], projectTurnEnd: [], targetsChange: [] },
     ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
-    archivedProjects: new Set(archived), runningProjects: new Set(), page: undefined,
+    archivedProjects: new Set(archived), runningProjects: new Set(), runningSessions: new Set(), page: undefined,
   }
   const domain = {
     global: { get: () => state.doc, set: async (next) => { disk?.write(next); state.doc = next; state.writes.push(next) } },
@@ -328,7 +328,10 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
   /** DSH services only the cases that name them have. */
   const services = {
     ...(language === undefined ? {} : { settings: { describe: () => [{ ns: 'locale', value: { preference: language } }] } }),
-    ...(archived === undefined ? {} : { workspaceRegistry: { get archivedSessionIds() { return [...state.archivedProjects] } } }),
+    ...(archived === undefined ? {} : {
+      workspaceRegistry: { get archivedSessionIds() { return [...state.archivedProjects] } },
+      agents: { get: (id) => (state.runningSessions.has(id) ? { status: 'running' } : undefined) },
+    }),
   }
   const ctx = {
     logger: () => ({ warn: log('warn'), error: log('error'), info: log('info'), debug: log('debug') }),

@@ -29,10 +29,23 @@ export async function archiveWorld(t, { led = LED, doc = fixture({ led }), disk 
     async restarted() { w.stopRow(); await w.settle(2); return archiveWorld(t, { disk, archived: [...w.state.archivedProjects], ...options }) },
   })
 }
-/** The owner archives `id`, and core ends the turn its archive cut in each of `running` Projects' sessions and `cut` tasks' sessions. */
-export async function archive(w, id, { running = [], cut = [] } = {}) {
+/** DSH's own archive of Project `id`'s session, past the board (`archived` false: its restore, announced before it is one). */
+export async function natively(w, id, archived) {
+  const sessionId = w.session(id)
+  if (archived) w.state.archivedProjects.add(sessionId)
+  w.hostEmit(archived ? 'workspace/session-archived' : 'workspace/session-unarchiving', { sessionId })
+  if (!archived) w.state.archivedProjects.delete(sessionId)
+  await w.settle(12)
+}
+/**
+ * The owner archives `id` (`by`: another way), and core ends the turn its archive cut in each of `running` Projects' sessions and `cut`
+ * tasks' sessions; `busy`: the tasks whose session DSH shows in a turn when the archive comes.
+ */
+export async function archive(w, id, { running = [], cut = [], busy = [], by = async () => accepted(await w.byOwner(id), 'archive') } = {}) {
   for (const each of running) w.runningProject(each)
-  const out = accepted(await w.byOwner(id), 'archive')
+  for (const each of busy) w.state.runningSessions.add(w.sessionOf(each))
+  const out = await by()
+  for (const each of busy) w.state.runningSessions.delete(w.sessionOf(each))
   for (const each of running) { w.runningProject(each, false); await w.projectTurn(each, 'interrupted') }
   for (const each of cut) await w.taskTurn(each, 'interrupted')
   await w.settle(12)

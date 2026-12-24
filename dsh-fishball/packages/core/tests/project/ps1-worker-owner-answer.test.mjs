@@ -142,9 +142,10 @@ test('B2d the Project was archived in DSH itself while the question stood: the a
   assert.deepEqual([await carrying(project.session, words), await carrying(main, words)], [[], []])
 })
 
-test('B2f a Project archived in DSH itself: its task\'s running turn is stopped and nothing wakes the task; the Project back, the task is told once to go on', OPTIONS, async () => {
+for (const watching of [false, true]) test('B2f a Project archived in DSH itself: its task\'s running turn is stopped and nothing wakes the task; the Project back, the task' + (watching ? ', whose own watch runs,' : '') + ' is told once to go on', OPTIONS, async () => {
   const project = await createProject()
   const task = await createTask(project.session)
+  if (watching) await call(task.session, 'taskboard_watch_own', { taskId: task.id, watch: { prompt: 'fbtest look', everyMinutes: 600 } })
   await quiet(project.session, task.session)
   await h.call('oaOwnerSays', { sessionId: task.session, text: next('long'), hold: true })
   await when(() => h.call('oaHeld', { sessionId: task.session }), 'the task is in a turn')
