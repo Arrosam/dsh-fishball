@@ -170,21 +170,26 @@ export const PROJECT = Object.freeze({
     never: ({ id, name }) => `Project ${JSON.stringify(name)} (${id}) needs to be started: it is from before Projects had sessions of their own, and something now waits for it. Start it with ${TOOL.project} {action: "start", id: "${id}", goal, criteria, background}: a complete brief from what the board and the owner say; ask the owner if you do not know. You cannot answer or decide what waits: its own session does once it runs.`,
     goOn: 'Your first turn did not finish, and you were started again. Your brief is above: check what is already there, then carry it out.',
   }),
-  /** A parent takes a child Project back (project-reclaim.js): what its session is told, and why it is refused while work is open. */
+  /** A Project is archived and goes back to its parent (project-reclaim.js): what the sessions are told, and what the owner is asked. */
   reclaim: Object.freeze({
-    notice: 'project-reclaimed:',
+    notice: 'project-reclaimed:', restoredNotice: 'project-restored:', declinedNotice: 'project-archive-declined:',
     /** The whole final status, in code points. */
     statusChars: 600,
     head: ({ id, name }) => `Project ${JSON.stringify(name)} (${id}) was reclaimed and archived. Its final status:`,
     goal: (goal) => `Goal: ${goal}`,
-    counts: (done, dropped) => `Tasks: ${done} done, ${dropped} dropped.`,
+    counts: (done, dropped, unfinished) => `Tasks: ${done} done, ${dropped} dropped${unfinished === 0 ? '' : `, ${unfinished} unfinished (stopped; they go on when the owner restores the Project)`}.`,
     task: (title, report) => (report === undefined ? `- ${title}` : `- ${title}: ${report}`),
-    reason: Object.freeze({ projects: 'projects', tasks: 'tasks', running: 'running' }),
-    hint: Object.freeze({
-      projects: 'It has sub-Projects that are not archived. Reclaim those first.',
-      tasks: 'It has open tasks. Finish, drop or move them first.',
-      running: 'Its Project session is still working. Try again once it is idle.',
-    }),
+    /** How long a restore waits for the archive's stops that are still on their way (ms). */
+    stopWaitMs: 5_000,
+    reason: 'running', hint: 'Its Project session, or one of a sub-Project, is still working. Try again once it is idle.',
+    /** `lifted`: how the constraint it had set was resolved meanwhile, if it was. */
+    taskGoOn: (lifted) => 'Your Project was archived, which stopped your turn and your work sessions. The owner has restored it.'
+      + (lifted === undefined ? '' : ` Meanwhile the constraint you had set was lifted: ${lifted}.`)
+      + ' Check the state of your work and of your work sessions, then continue.',
+    projectGoOn: 'Your Project was archived in the middle of your turn. The owner has restored it, and its tasks go on. Check what is already done, then continue.',
+    /** What the archive tool answers its caller while the owner has not decided. */
+    asked: 'It has unfinished tasks, so the owner was asked on a card. Nothing is archived or stopped meanwhile. You will be told what they decide; do not ask again.',
+    declined: ({ id, name }, words) => `The owner declined to archive Project ${JSON.stringify(name)} (${id}). It goes on as before; do not ask again unless something changed.${words === undefined ? '' : ` Their words: ${JSON.stringify(words)}`}`,
   }),
   run: Object.freeze({
     /** A Project session start failure without a core typed code. */

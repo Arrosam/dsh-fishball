@@ -15,6 +15,7 @@ import { codePoints } from './input.js'
 import { openHandoffOf } from './handoff.js'
 import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
+import { isAtRest } from './project-suspend.js'
 import { ownWatchRuns, waitsForWatch, watchView } from './prompt-watch.js'
 import { isPromptWatch, isScheduledWatch } from './watch/classification.js'
 
@@ -43,8 +44,8 @@ function wakeOf(doc, task, sessions, step) {
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
-  // The owner's Stop: main's pauses the whole board, a task's own (B05) only that task.
-  if (doc.paused || isStopped(doc, task.id)) return at(WAKE_STATE.paused)
+  // The owner's Stop: main's pauses the whole board, a task's own (B05) only that task. An archived Project's tasks rest too.
+  if (doc.paused || isAtRest(doc, task.id)) return at(WAKE_STATE.paused)
   if (ownerWaits || due.length > 0) return at(due.some((item) => isUnstaffed(task, item, sessions)) ? WAKE_STATE.nextStep : WAKE_STATE.due)
   const watch = ownWatchRuns(task) ? task.watch : armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)

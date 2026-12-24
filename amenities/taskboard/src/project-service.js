@@ -8,8 +8,8 @@
  * a failed start leaves the record with start-failed and the same reserved id for an explicit retry (never an
  * automatic one). Default Project is sessionless. Legacy non-default Projects without session/brief refuse session actions
  * (project-session-unavailable) until an explicit start with a complete brief migrates them; nothing is
- * silently minted. Live archive state comes from core/DSH; archive is the reclaim of one Project by its parent
- * (project-reclaim.js) and unarchive restores one Project; neither touches a task or card.
+ * silently minted. Live archive state comes from core/DSH; an archive takes the active sub-Projects along and stops what works
+ * in them, and an unarchive brings those back and tells it to go on (project-reclaim.js); neither changes a task's status or card.
  */
 import { CLOSE_SOURCE, END_REASON, SESSION_OUTCOME } from './constants/closes.js'
 import { HOST } from './constants/host.js'
@@ -22,7 +22,7 @@ import { CODE, canonicalProjectCode } from './constants/transitions.js'
 import { checkFields, codePoints, invalid, isRecord, nonblank, refusal, refusalValue, revisedTask } from './input.js'
 import { newId, taskIn } from './board-context.js'
 import { withActivity, withNotice, withStatus } from './tasks.js'
-import { sessionOut } from './close.js'
+import { controlSession, sessionOut, stopTaskSession } from './close.js'
 import { OWNER_TEXT } from './wake.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import {
@@ -33,13 +33,18 @@ import {
   projectIconId, projectIconOf, projectSessionArchived, projectSessionIdOf, projectSessionRunning, withProjectHandoff,
 } from './project-handoff.js'
 import { deletionReleased, retried, startFailed, tellNeedsStart, tellUnarchived, unarchiving, withStarted } from './project-start.js'
-import { parentIdOf, requireNoOpenWork, withFinalStatus } from './project-reclaim.js'
+import {
+  archiveRequests, broughtBack, openTasksOf, parentIdOf, requireIdle, takenAlong, unfinishedOf, withArchiveMarks, withArchiveRequest, withDeclined, withFinalStatus, withRestored, withoutRequests,
+} from './project-reclaim.js'
+import { isSuspended } from './project-suspend.js'
+import { activeBindings } from './tasks.js'
 import { serialQueue } from './store.js'
 import { drawnFieldsOf, parseProjectSvg, projectIconColor, withDrawnIcon, withoutDrawnIcon } from './project-icon.js'
 import { PROJECT_DRAWN } from './constants/projects.js'
 import { withoutUnseen } from './constants/unseen.js'
 
 const OWNER_DELETE_ARGS = Object.freeze(['id', 'confirm_token'])
+const STOP_REASON = 'Its Project was archived'
 const DEFAULT_PROJECT = PROJECT.defaultId
 const SESSION_STATE = PROJECT.session.handoff
 const SESSION_STATUS = PROJECT.session.status
@@ -96,12 +101,14 @@ function projectTarget(body, extraKeys = []) {
   return { id: body[field], field }
 }
 
-export function createProjectService({ board, closes, scheduler, instance, notify, archivedOf }) {
+export function createProjectService({ board, closes, scheduler, instance, notify, archivedOf, recoverStarts = async () => {} }) {
   // Deletions run one at a time (their own queue; each claim is taken on the close queue).
   const deletions = serialQueue()
   const ensuring = new Map()
   /** The Project Session ids of each archive/unarchive call core has not answered yet, one array per call. */
   const archiving = new Set()
+  /** The stops of the last archives that have not ended: a restore waits a while for them, so none lands on work that goes on again. */
+  let stopping = Promise.resolve()
   const core = typeof instance === 'function' ? instance : () => instance ?? projectCore()
   /** Archive state is live in core/DSH, not the board document; a frame publish refreshes open pages. */
   const archivedProject = (project) => {
@@ -536,17 +543,16 @@ export function createProjectService({ board, closes, scheduler, instance, notif
   }
 
   /**
-   * Archive or unarchive the target Project's own Project session through core. Archive state lives in core/DSH and writes
+   * Archive or unarchive the Project sessions of `projects`, `project`'s own among them, in one call to core. Archive state lives in core/DSH and writes
    * no board document: a frame is published so open Project pages read Archived/active at once, even after a refusal.
    * `prepare`: a board write needed before core changes anything, made once nothing refuses and no start can come in between.
    */
-  async function changeArchive({ project, field, instruction }, method, prepare = async () => {}) {
+  async function changeArchive({ project, field, instruction }, projects, method, prepare = async () => {}) {
     refuseWhileStarting(board.read(), project, field)
-    const sessionId = boundProjectSessionId(project)
-    if (sessionId === null) throw refusal(CODE.projectSessionUnavailable, field)
+    if (boundProjectSessionId(project) === null) throw refusal(CODE.projectSessionUnavailable, field)
     const pss = projectSessionsCapability()
     if (typeof pss?.[method] !== 'function') throw refusal(CODE.projectSessionUnavailable)
-    const sessionIds = [sessionId]
+    const sessionIds = projects.map(boundProjectSessionId).filter((sessionId) => sessionId !== null)
     let result
     let failure
     archiving.add(sessionIds)
@@ -567,31 +573,85 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     return next === doc ? {} : { doc: next }
   })
 
-  /** The one archive (project-reclaim.js): the Project goes back to its parent, whose session is told its final status once it is archived. */
+  /**
+   * Stops what works on the open tasks of the archived `projects`: each task's own Session, and its work sessions. Not waited for by the
+   * archive; one that cannot be reached goes on, and what it reports waits for the restore.
+   */
+  function stopWork(projects) {
+    const doc = board.read()
+    const stops = openTasksOf(doc, projects).filter((task) => isSuspended(doc, task)).flatMap((task) => [
+      stopTaskSession(core, task.id, { taskSessionId: task.taskSessionId }),
+      ...activeBindings(doc, task.id).map((binding) => controlSession(core, binding, HOST.sessionStop, STOP_REASON)),
+    ])
+    stopping = Promise.all([stopping, ...stops])
+  }
+
+  /** The one archive: the Project goes back to its parent, whose session is told its final status once it is archived. */
   async function reclaim(target) {
     const { project, doc } = target
     if (archivedOrUnderway(project)) throw refusal(CODE.projectArchived, target.field)
-    requireNoOpenWork(doc, project, { archived: archivedProject, running: projectSessionRunning })
-    const answer = await changeArchive(target, 'archive')
-    await changed((current) => withFinalStatus(current, projectById(current, project.id, target.field)))
-    return answer
+    const along = takenAlong(doc, project, archivedProject).filter((item) => boundProjectSessionId(item) !== null)
+    // Its own session last: a call that fails on the way leaves the Project active, to be archived again.
+    const projects = [...along, project]
+    const marked = (current) => withArchiveMarks(current, project, along, projectSessionRunning)
+    try {
+      // With nothing to mark it waits for no other write.
+      const answer = await changeArchive(target, projects, 'archive', async () => { if (marked(board.read()) !== board.read()) await changed(marked) })
+      await changed((current) => withFinalStatus(withoutRequests(current, projects), projectById(current, project.id, target.field)))
+      return answer
+    } finally { stopWork(projects) }
   }
 
-  /** taskboard_project "archive": only the session of the Project's direct parent may reclaim it (main's for Default Project). */
-  function reclaimChild(args, { scope, sessionId } = {}) {
+  /**
+   * taskboard_project "archive": only the session of the Project's direct parent may reclaim it (main's for Default Project). With
+   * unfinished tasks the owner decides first (`decideArchive`); the request is on the board, so it waits over a restart too.
+   */
+  async function reclaimChild(args, { scope, sessionId } = {}) {
     const target = archiveTarget({ id: args.id }, false)
-    if (scope?.projectId !== parentIdOf(target.project) || (scope.role === HOST.role.main && !isLiveMain(scope, sessionId))) throw refusal(CODE.projectNotOwned, target.field)
-    return reclaim(target)
+    const { project, doc } = target
+    if (scope?.projectId !== parentIdOf(project) || (scope.role === HOST.role.main && !isLiveMain(scope, sessionId))) throw refusal(CODE.projectNotOwned, target.field)
+    if (archivedOrUnderway(project)) throw refusal(CODE.projectArchived, target.field)
+    const projects = [project, ...takenAlong(doc, project, archivedProject)]
+    if (unfinishedOf(doc, projects).length === 0) {
+      requireIdle(projects, projectSessionRunning)
+      return reclaim(target)
+    }
+    if (boundProjectSessionId(project) === null) throw refusal(CODE.projectSessionUnavailable, target.field)
+    refuseWhileStarting(doc, project, target.field)
+    await board.write((current, at) => {
+      if (claimOf(current)?.projects.has(project.id)) throw refusal(CODE.projectDeleting)
+      const next = withArchiveRequest(current, project, newId(ID.archiveRequest), at)
+      return next === current ? {} : { doc: next }
+    })
+    return { ok: true, projectId: project.id, pending: true, next: PROJECT.reclaim.asked }
   }
 
-  /** Only the selected Project comes back: its sub-Projects were each reclaimed on their own. */
+  /** The owner's answer to one archive they were asked about (panels.js); an answered or withdrawn request is no more there. */
+  async function decideArchive({ requestId, allow, words }) {
+    const project = archiveRequests(board.read(), archivedProject).find((item) => item.project.archiveRequest.id === requestId)?.project
+    if (project === undefined) return
+    if (allow) await reclaim(archiveTarget({ projectId: project.id }, false))
+    else await changed((doc) => withDeclined(doc, projectById(doc, project.id, 'projectId'), words))
+  }
+
+  /** The selected Project comes back with the sub-Projects that were archived along with it; one archived before stays archived. */
   async function unarchive(body) {
+    let timer
+    await Promise.race([stopping, new Promise((resolve) => { timer = setTimeout(resolve, PROJECT.reclaim.stopWaitMs) })])
+    clearTimeout(timer)
     const target = archiveTarget(body, true)
-    const { project, instruction } = target
+    const { project, instruction, doc } = target
+    const projects = [project, ...broughtBack(doc, project, archivedProject)]
     // Core answers ok for a session that is not archived too, whose first turn may well run.
-    const wereArchived = archivedProject(project) ? [project.projectSessionId] : []
-    const answer = await changeArchive(target, 'unarchive', () => changed((doc) => unarchiving(doc, wereArchived, instruction === undefined ? undefined : project.id)))
-    await changed((doc) => tellUnarchived(doc, wereArchived))
+    const restored = projects.filter(archivedProject)
+    const wereArchived = restored.map((item) => item.projectSessionId)
+    const instructed = instruction === undefined ? undefined : project.id
+    const answer = await changeArchive(target, projects, 'unarchive', () => changed((current) => unarchiving(current, wereArchived, instructed)))
+    await board.write((current, at) => {
+      const next = withRestored(tellUnarchived(current, wereArchived), restored, { at, newId, instructed })
+      return next === current ? {} : { doc: next }
+    })
+    void recoverStarts().catch(() => {})
     return answer
   }
 
@@ -874,6 +934,7 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     setDrawnProjectIcon,
     renameProject: renameProjectRoute,
     archiveProject: async (body) => reclaim(archiveTarget(body, false)),
+    decideArchive,
     unarchiveProject: unarchive,
     startProjectRoute,
     projectSession,

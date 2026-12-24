@@ -38,6 +38,7 @@ import { TASK_SESSIONS_SETTING } from './config.js'
 import { createProcedureService } from './procedure-service.js'
 import { createProjectExchange } from './project-exchange.js'
 import { createProjectService } from './project-service.js'
+import { isAtRest, isSuspended } from './project-suspend.js'
 import {
   HANDOFF, createHandoffRunner, disabledHandoff, handOff, handoffIncomplete, handoffRecordOf, handoffRecords,
   markBriefAdmitted, markHandoffBound, newHandoffRequest, pruneHandoffs, isStartFailed, tellStartFailure } from './handoff.js'
@@ -106,7 +107,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   const closes = createCloseService({ board, instance, scheduler })
   const reviews = createOwnerService({ board, inventory: sessions, closes, sessionsFor, stateOf, taskOut, instance })
   const procedures = createProcedureService({ board, closes, sessionsFor, taskOut, cards })
-  const projects = createProjectService({ board, closes, scheduler, instance, notify, archivedOf: projectArchived })
+  const projects = createProjectService({ board, closes, scheduler, instance, notify, archivedOf: projectArchived, recoverStarts: () => recoverHandoffs() })
   const exchanges = createProjectExchange({ board, instance, archived: projectArchived })
 
   /** A whole-board read with each Project's goal, shortened: the page's own board view goes without. */
@@ -430,7 +431,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * inside the attach's own write, and core then stops and releases it. The stop itself reaches those attached before it.
    */
   function checkStartable(doc, taskId) {
-    if (isStopped(doc, taskId)) throw refusal(CODE.taskStopped, WORKER.taskField, undefined, { hint: EXCHANGE_TEXT.stoppedStart })
+    if (isAtRest(doc, taskId)) throw refusal(CODE.taskStopped, WORKER.taskField, undefined, { hint: EXCHANGE_TEXT.stoppedStart })
   }
   /** The attach of `args.sessionId` on the one target epoch `target` (`{targetId, endpointEpoch}`), already resolved. */
   async function attachOn(target, args, scope, guardedStart = false) {
@@ -528,7 +529,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       if (task === undefined) return null
       const standing = { taskSessionId: task.taskSessionId ?? null, generation: task[TASK_SESSION.generationField] ?? TASK_SESSION.firstGeneration }
       const closing = closes.closingFor(taskId, standing, doc)
-      return { ...standing, open: !isClosed(task) && !closing, closing, ...(isStopped(doc, taskId) || scheduler.stopping?.(task.taskSessionId) === true ? { stopped: true } : {}) }
+      return { ...standing, open: !isClosed(task) && !closing, closing, ...(isAtRest(doc, taskId) || scheduler.stopping?.(task.taskSessionId) === true ? { stopped: true } : {}) }
     },
     /**
      * PS1: the task's committed Project id now (p_default for Default/legacy tasks), null for an unknown task.
@@ -768,7 +769,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (typeof instance()?.[HANDOFF.member]?.ensure !== 'function') return []
     // A Session its manager started (task-lead.js) is finished whatever the automatic setting says now.
     const automatic = splitTaskSessions()
-    const wanted = (item) => !isStartFailed(item) && (automatic || item.onDemand === true)
+    // One whose Project is archived starts with the restore (project-service.js).
+    const wanted = (item) => !isStartFailed(item) && (automatic || item.onDemand === true) && !isSuspended(store.read(), store.read().tasks.find(({ id }) => id === item.taskId))
     const untold = (record) => record.items.filter((item) => isStartFailed(item) && item.toldAt === undefined)
     if (handoffRecords(store.read()).some((record) => untold(record).length > 0)) {
       await board.write((doc, at) => ({

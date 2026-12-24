@@ -21,6 +21,7 @@ import { anyIn, closingJournals, factAddress, hasTaskSession, managerAddress, un
 import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldRequests, settleTelling, withdrawStranded } from './exchanges.js'
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
+import { isAtRest } from './project-suspend.js'
 import { UNSET_LANGUAGE } from './language.js'
 import { PROMPT_WATCH as WATCH } from './constants/prompt-watch.js'
 import { ownWatchRecord, ownWatchSet, waitsForWatch } from './prompt-watch.js'
@@ -107,12 +108,12 @@ const isWholeTaskClosing = (doc, taskId) => claimOf(doc)?.tasks.has(taskId) === 
 /**
  * A task Session's turn that ended abnormally (`TURN_OUTCOME.interrupted`: an error or a cut the owner did not make):
  * its manager is told once, since nobody leads the task's workers until that Session goes on. Not for a task its manager
- * or owner stopped: that end was asked for. One cut while the task is being closed is kept (`cutByClose`) until that close
+ * or owner stopped, or whose Project was archived: that end was asked for. One cut while the task is being closed is kept (`cutByClose`) until that close
  * has ended: it stands, or it did not go through and the manager is told then (`tellCutEnds`).
  */
 function taskFailed(doc, { taskId, sessionId, errorCode, startedAtMs }, key, at) {
   const task = boundTask(doc, taskId, sessionId)
-  if (!task || isClosed(task) || isStopped(doc, taskId) || (Number.isFinite(startedAtMs) && startedAtMs <= doc.wakes[taskId]?.stoppedAt)) return doc
+  if (!task || isClosed(task) || isAtRest(doc, taskId) || (Number.isFinite(startedAtMs) && startedAtMs <= doc.wakes[taskId]?.stoppedAt)) return doc
   if (isWholeTaskClosing(doc, taskId)) return withTaskWake(doc, taskId, (record) => ({ ...record, cutByClose: SCHEDULE.notice.failed + key }))
   const told = tellFailure(doc, task, SCHEDULE.notice.failed + key, { cause: FAILURE.cause.turn, ...(errorCode === undefined ? {} : { code: errorCode }) })
   // The Session's brief was never taken in, so this is a failed start: it waits for its manager like any (owner, 2026-12-22),
@@ -435,7 +436,7 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
           if (inherited) {
             restart.delete(id)
             // A Session whose last turn failed waits for its manager, who was told: a restart is no new try.
-            if (!doc.paused && !isStopped(doc, task.id) && doc.wakes[task.id]?.failed === undefined && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
+            if (!doc.paused && !isAtRest(doc, task.id) && doc.wakes[task.id]?.failed === undefined && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
           }
           if (resume) resumed.push({ id, edge: wake.edge })
           else if (!quiet && !waiting && (ownTurn !== undefined || !toTask || recovery !== undefined)) {
@@ -637,7 +638,7 @@ function projection(doc, { stateOf, held, stopping }, available) {
   const holds = held(doc)
   const tasks = new Map(doc.tasks.map((task) => [task.id, { task, sessions: workersOf(doc, task, stateOf) }]))
   const wholeTaskClosing = (taskId) => isWholeTaskClosing(doc, taskId)
-  const stopped = new Set(doc.tasks.filter((task) => hasTaskSession(task) && isStopped(doc, task.id)).map((task) => task.taskSessionId))
+  const stopped = new Set(doc.tasks.filter((task) => hasTaskSession(task) && isAtRest(doc, task.id)).map((task) => task.taskSessionId))
   // Only what would wake a stopped task is held: its context (the stop notice above all) still rides its next input.
   const laneHeld = (record) => record.target?.sessionId !== undefined && !isContext(record)
     && (stopped.has(record.target.sessionId) || stopping(record.target.sessionId))
@@ -1066,7 +1067,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
         if (projectStop) return { doc: claimOf(doc)?.projects.has(projectId) ? withConsumedTurn(doc, fact) : projectTurnEnded(withConsumedTurn(doc, fact), fact) }
         return { doc: withConsumedTurn(taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue), fact) }
       }
-      const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
+      const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isAtRest(doc, taskId))
       derivedAt = now()
       const derived = derive(doc, options, repeat ? { key: end, sessionId: fact.sessionId, taskId, projectId } : undefined)
       // A turn end that is not judged (failed, cut, or while paused) consumes its lane's admissions (FIX-WAKELOOP).

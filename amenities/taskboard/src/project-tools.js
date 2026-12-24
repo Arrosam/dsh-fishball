@@ -102,7 +102,7 @@ export function ownProjectText(taskSessions = TASK_SESSIONS_SETTING.defaultValue
 const NOT_HERE = 'Not available here.'
 
 /** The reclaim in the words main's tool and a Project session's share. */
-export const RECLAIM_TEXT = 'reclaim one of your direct child Projects whose work is over. Its session is archived and its short final status comes to you. Refused project-open-work while it has unarchived sub-Projects, open tasks or a running session; its watches do not count and stop checking. Only the owner can unarchive it.'
+export const RECLAIM_TEXT = 'reclaim one of your direct child Projects, with its sub-Projects. Their sessions are archived and the short final status comes to you; their watches stop checking. When they have unfinished tasks the owner is asked first, on a card: the call answers pending, nothing stops meanwhile, and you are told what they decide. Refused project-open-work while one of these sessions is still working on a finished Project. Only the owner can unarchive it.'
 
 /**
  * Tools a Project session has only in part or not at all (never mounted on main): they answer project-not-allowed.

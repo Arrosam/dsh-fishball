@@ -100,6 +100,33 @@ export const REVIEW_CARD = Object.freeze({
 })
 
 /**
+ * The owner's permission card for a parent session's archive of a Project with unfinished tasks (panels.js), worded as the review
+ * card is. `shown`: how many tasks it names.
+ */
+export const ARCHIVE_CARD = Object.freeze({
+  shown: 5,
+  /** Who asked, when it is main: its Default Project says the owner nothing here. */
+  main: 'Fishball',
+  decision: Object.freeze({ allow: 'allow', decline: 'decline' }),
+  copy: Object.freeze({
+    en: Object.freeze({
+      option: Object.freeze({ allow: 'Allow', decline: 'Decline' }),
+      question: 'Archive this Project with its unfinished tasks?',
+      detail: (from) => `Asked by ${from}. These tasks stop now and go on when you restore the Project:`,
+      more: (count) => `- and ${count} more`,
+      refused: (code) => `Not done: ${code}`,
+    }),
+    zh: Object.freeze({
+      option: Object.freeze({ allow: '允许', decline: '拒绝' }),
+      question: '归档这个项目？它还有没做完的任务。',
+      detail: (from) => `${from} 请求归档。这些任务会停下，恢复项目后接着做：`,
+      more: (count) => `- 还有 ${count} 个`,
+      refused: (code) => `未完成：${code}`,
+    }),
+  }),
+})
+
+/**
  * The owner's question card the wake-loop guard files when it blocks a unit by itself (FIX-WAKELOOP, wake.js STALL
  * text; docs/design/wake-loop-guard): an ordinary projected userFeedback question (panels.js shows the task title as
  * its header), worded once at creation in the language of DSH's Settings → Language preference (src/language.js), as

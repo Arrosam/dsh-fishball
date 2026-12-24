@@ -17,6 +17,7 @@ import { isRecord, nonblank } from './input.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import { failureOver, tellFailure } from './failures.js'
 import { isManagerStopped } from './wake.js'
+import { isSuspended } from './project-suspend.js'
 
 export const HANDOFF = Object.freeze({
   /** core's instance member; a core without it hands nothing off. */
@@ -322,8 +323,8 @@ export function createHandoffRunner({ store, instance, board, logger }) {
           const next = failureOver(markHandoffProgress(doc, { requestId, position: item.position, admitted, at }), item.taskId, [FAILURE.cause.start])
           return next === doc ? {} : { doc: next }
         }, 'progress')
-        // A manager's stop during the start latched the task, but the brief goes straight to the Session: stop that turn too.
-        if (isManagerStopped(store.read(), item.taskId)) await sessions.stopActivity?.(item.taskId)
+        // Its manager's stop, or its Project's archive, came during the start, but the brief goes straight to the Session: stop that turn too.
+        if (isManagerStopped(store.read(), item.taskId) || isSuspended(store.read(), store.read().tasks.find(({ id }) => id === item.taskId))) await sessions.stopActivity?.(item.taskId)
         return { ok: true, taskSessionId: item.sessionId }
       } catch (error) {
         const code = codeOf(error)
