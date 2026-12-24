@@ -52,7 +52,7 @@ for packing and **24.9+** for DSH. After starting DSH, open Fishball from the si
   Its rows and saved settings continue under core's patch, so nothing is asked of the user.
   A `fishball-consultant` an earlier instance placed (the Consultant was removed, the owner, 2026-12-22)
   is a retired library like fishball-board: its declaration is dropped, a managed live link unlinked
-  and an owned copy deleted. Sources: the bundled
+  and an owned copy deleted. One installed by itself also loses its `dsh.profile.bundles` entry. Sources: the bundled
   tarballs in a packed instance. From a checkout, `FISHBALL_REPO` can explicitly select the monorepo
   root or a legacy Fishball checkout root; it overrides automatic source lookup. In the monorepo,
   core and shared live in `dsh-fishball/packages/`, and the Fishball amenity packages (heartbeat,

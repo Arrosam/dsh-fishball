@@ -500,13 +500,14 @@ export async function removeLeftoverLinks(profile) {
 }
 
 /**
- * `manifest` without the withdrawn bundles' declarations and `dsh.profile.bundles` entries
- * (PLACEMENT.withdrawnBundles), or undefined when it holds none of them. Every other bundle keeps
- * its place.
+ * `manifest` without the declarations and `dsh.profile.bundles` entries of the packages no placement
+ * declares any more (retiredPackages), or undefined when it holds none of them. A retired library may
+ * be listed as a bundle too: fishball-consultant could be installed by itself, and DSH does not boot a
+ * profile that lists a bundle it cannot find. Every other bundle keeps its place.
  * @returns {{manifest: object, bundles: string[]} | undefined}
  */
-function withoutWithdrawnBundles(manifest) {
-  const names = PLACEMENT.withdrawnBundles.map(({ name }) => name)
+function withoutRetiredPackages(manifest) {
+  const names = retiredPackages.map(({ name }) => name)
   const bundles = manifest.dsh?.profile?.bundles ?? []
   const held = (name) => Object.hasOwn(manifest.dependencies ?? {}, name) || bundles.includes(name)
   if (!names.some(held)) return undefined
@@ -526,7 +527,7 @@ function withoutWithdrawnBundles(manifest) {
  *   itself declares the members;
  * - every other bundle keeps its place, and the placed ones follow in PLACEMENT.bundles order:
  *   fishball-core last so its guards apply to the preceding rows (R-FB-12);
- * - a withdrawn bundle (PLACEMENT.withdrawnBundles: fishball-amenities) loses its managed live link
+ * - a retired package (retiredPackages) loses its managed live link
  *   first (retireLiveLinks), then its declaration and bundle entry, before anything is installed; a
  *   copy or packed start then deletes its owned copies like a retired library's.
  * Copy/packed placement completes before the final bundle selection is written.
@@ -547,9 +548,9 @@ export async function placeBundles(paths, boot, installation, signal, fishballLi
   const liveLinks = new Map(live.map(({ name, root }) => [name, root]))
   const previous = liveDependencies(before.dependencies)
   await retireLiveLinks(paths.profile, previous, liveLinks)
-  // Withdraw a former set bundle before anything is installed: once the new fishball-core is in
+  // Withdraw retired packages before anything is installed: once the new fishball-core is in
   // place, a still-selected fishball-amenities would insert the same rows and stop the child's boot.
-  const withdrawal = withoutWithdrawnBundles(before)
+  const withdrawal = withoutRetiredPackages(before)
   if (withdrawal) {
     await writeProfileBundles(boot, paths.profile, withdrawal.manifest, withdrawal.bundles)
     before = boot.readProfileManifest(RUNTIME.profileName, paths.profile)
