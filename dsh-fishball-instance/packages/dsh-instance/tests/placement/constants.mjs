@@ -18,7 +18,7 @@
  *   declares nor selects it after any start; its managed live link is removed, its owned copies
  *   under vendor/ and node_modules/ too; other bundles keep their relative order with fishball-core
  *   last; a child without it is unaffected; repeated starts are idempotent;
- * - the launch overlay (README "How it starts", R-HOST-04, design §6.2): HMR off, origin and port,
+ * - the launch overlay (README "How it starts", R-HOST-04, design §6.2): DSH's hmr row untouched, origin and port,
  *   the two instance rows, the isolation of instructions and skills; no guard row, no token.
  * Fixture paths are POSIX and converted to the platform separator by the cases.
  */
@@ -214,7 +214,10 @@ export const CHILD = Object.freeze({
 
 /** HOST-EP-03 row 6 / R-HOST-04 / design §6.2: what the launch overlay may carry. */
 export const OVERLAY = Object.freeze({
+  /** DSH's configuration reload: no overlay entry unless live development watches module roots. */
   hmr: 'hmr',
+  /** The refusal of a profile that lacks a row the launcher needs. */
+  unsupported: 'UNSUPPORTED_PROFILE',
   /** The two instance runtime rows (Q-5; I-HOST, I-READY): the lifecycle row and the child-side row. */
   runtimeRows: Object.freeze(['fishball-native-child', 'dsh-instance-child']),
   /** The child's own origin and port (V2 PG-ORIGIN). */

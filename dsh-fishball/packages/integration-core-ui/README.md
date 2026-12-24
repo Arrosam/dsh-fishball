@@ -37,5 +37,5 @@ manager, credential and session services; core's published `fishballInstance` / 
 contracts; the profile manifest and reorder record; owner routes; the page's boot graph; the scripted model. This
 package's world ops are in `tests/support/world-ext.mjs`; row states are judged by `tests/support/rows.mjs`.
 
-The message_user page rows in Chromium (MSG-PAGE-*, MSG-PAGING-*, MSG-STREAM-*) and the child-plugins rows
-(CP-R2…R5) are in [fishball-integration-page-ui](<../integration-page-ui/README.md>).
+The message_user page rows in Chromium (MSG-PAGE-*, MSG-PAGING-*, MSG-STREAM-*) are in
+[fishball-integration-page-ui](<../integration-page-ui/README.md>).

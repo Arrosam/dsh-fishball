@@ -19,8 +19,7 @@
  * The list grants nothing: an entry is installed through DSH's own Plugins page install dialog,
  * after your click, as any spec you type would be. It has two readers, so it lives in fishball-shared:
  * the Fishball Recommended tab (fishball-recommend-plugins, fishball-ui's since F-UI), which reads it
- * through recommendedList() and is on only in a standalone Fishball (DESIGN §28: an instance-run
- * child installs nothing itself; dsh-instance shows its own copy of the list in the main DSH), and
+ * through recommendedList() (dsh-instance shows its own copy of the list in the main DSH), and
  * fishball-core's persona, which names its packages by category (core never imports fishball-ui).
  */
 

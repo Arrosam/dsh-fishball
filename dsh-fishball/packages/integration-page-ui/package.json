@@ -3,7 +3,7 @@
   "version": "1.3.1",
   "private": true,
   "type": "module",
-  "description": "Integration tests: fishball-ui's page parts over fishball-core: fishball-page drawing message_user rows in DSH's real web UI (headless Chromium over a booted DSH with core + fishball-ui), and fishball-child-plugins' client on DSH's Plugins page with DSH's real locale runtime and dictionaries (scripted page + Chromium). Never shipped.",
+  "description": "Integration tests: fishball-ui's page parts over fishball-core: fishball-page drawing message_user rows in DSH's real web UI (headless Chromium over a booted DSH with core + fishball-ui). Never shipped.",
   "dependencies": {
     "fishball-core": "1.3.1",
     "fishball-ui": "1.3.1"

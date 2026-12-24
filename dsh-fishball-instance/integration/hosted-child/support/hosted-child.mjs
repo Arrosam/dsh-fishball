@@ -94,7 +94,7 @@ export const SET = Object.freeze({
   instance: 'dsh-instance',
 })
 
-/** README "The child": the launch overlay's rows. */
+/** README "The child": the launch overlay's rows. DSH's own `hmr` row has no entry in it. */
 export const OVERLAY = Object.freeze({
   hmr: 'hmr',
   runtimeRows: Object.freeze(['fishball-native-child', 'dsh-instance-child']),

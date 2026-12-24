@@ -1,7 +1,7 @@
 /**
  * Values the cases check. Guard policy: core's contract README "Guards" (the guard rows are read from
  * core's patch by guards.mjs, since bafdd900 removed them from contracts/guards.d.ts); launch overlay: the instance README ("How it
- * starts": HMR off, the two instance rows, the isolation; "No guard row and no token") and design
+ * starts": DSH's own hmr row untouched, the two instance rows, the isolation; "No guard row and no token") and design
  * §6.2 (R-HOST-04); placement: README "Placement" (core alone, last; fishball-ui retired as a
  * standalone bundle, the amenity members supplied by core, which bundles them since 2026-12-05).
  */
@@ -28,8 +28,8 @@ export const POLICY = Object.freeze({
   defaultPermissionPreset: 'read-only',
   defaultAgentPreset: 'fishball',
 })
-/** The DSH-shipped agent presets core's patch switches off, not deleted (core contracts/README.md "Guards"). */
-export const SHIPPED_PRESETS = Object.freeze(['preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal'])
+/** The DSH-shipped agent presets core's patch switches off, not deleted (core contracts/README.md "Guards"; chat since DSH 0.3). */
+export const SHIPPED_PRESETS = Object.freeze(['preset-standard', 'preset-chat', 'preset-ptc', 'preset-cordis', 'preset-minimal'])
 /** A stored owner preference wider than read-only (SET-EP-12 input; DSH's own mode name). */
 export const WIDER = 'workspace-write'
 
@@ -43,12 +43,12 @@ export const CORE_ROWS = Object.freeze({
    * "Combine fishball-core + fishball-ui components"; this repo 8fdd0ef "place unified fishball-core
    * bundle"): path rows into core's own ui/ sub-packages, each with its own package.json.
    */
-  uiPackageRows: Object.freeze(['fishball-page', 'fishball-recommend-plugins', 'fishball-child-plugins']),
+  uiPackageRows: Object.freeze(['fishball-page', 'fishball-recommend-plugins']),
 })
 
-/** Core's rows that follow the mode, and the instance's launch file (a start's one --patch file, in launches/<instance id>). */
+/** Core's rows a hosted child was once told apart by (only the notice still is; DESIGN §28 of dsh-fishball), and the instance's launch file (a start's one --patch file, in launches/<instance id>). */
 export const MODE = Object.freeze({
-  launchFile: 'launch.patch.yml', childPlugins: 'fishball-child-plugins', recommend: 'fishball-recommend-plugins',
+  launchFile: 'launch.patch.yml', removed: 'fishball-child-plugins', recommend: 'fishball-recommend-plugins',
   settings: 'ui-settings-general', notice: 'welcomeNoticeVersion', noticeVersion: '2026-09-28.1',
 })
 

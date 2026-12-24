@@ -1,26 +1,23 @@
 /**
- * CHILD-PLUGINS, fishball-core's part that core's own patch decides (DESIGN.md §28 R1): in an
- * instance-run child (one of the launch's --patch files is the instance's own launch file,
- * fishball-test-helpers/instance-launch) fishball-child-plugins runs and fishball-recommend-plugins does
- * not; standalone the reverse. What the files contain decides nothing. Level: integration, offline: the
- * current DSH's dsh-app-boot composes its shipped bundles, core's cordis.patch.yml and the launch
- * overlay files (loadOverlayPatches, composeEntries); each row's `disabled` is resolved by DSH's own
- * loader (cordis-plugin-loader interpolate) against a real cordis Context providing `profileContext`
- * with those files' paths. Nothing of fishball-ui is loaded: only core's patch names the two rows.
+ * CHILD-PLUGINS, fishball-core's part that core's own patch decides (DESIGN.md §28): a hosted child
+ * offers the same Plugins page as a standalone Fishball, so fishball-recommend-plugins runs in both modes
+ * and no fishball-child-plugins row (the 2026-11-20 workaround) exists. A child is instance-run when one of
+ * the launch's --patch files is the instance's own launch file (fishball-test-helpers/instance-launch).
+ * Level: integration, offline: the current DSH's dsh-app-boot composes its shipped bundles, core's
+ * cordis.patch.yml and the launch overlay files (loadOverlayPatches, composeEntries); each row's `disabled`
+ * is resolved by DSH's own loader (cordis-plugin-loader interpolate) against a real cordis Context providing
+ * `profileContext` with those files' paths. Nothing of fishball-ui is loaded: only core's patch names the row.
  *
  * | Case | Technique | Input | Expected |
  * |---|---|---|---|
- * | CP-R1-01 | DT rule 1, EP | no launch overlay | child off, recommend on |
- * | CP-R1-02 | DT rule 2, EP | the instance's launch file | child on, recommend off |
- * | CP-R1-03 | EP | another patch file inserting dsh-instance-child | standalone |
- * | CP-R1-05 | EP | two overlay files, the second is the launch file | instance-run |
- * | CP-R1-06 | BVA (empty) | the launch file with no patch | instance-run |
- * | CP-R1-07 | EP, BVA (near misses) | every launch of the shared table: homes, ids, near misses of each path segment | by the path alone |
- * | CP-R1-08 | BVA (no context, no field) | two rows of that table | standalone |
- * | CP-R1-09 | EP (exclusive) | both modes (the CP-R1-01 and -02 rows) | each row composed once; exactly one of the two on |
+ * | CP-R1-01 | DT rule 1, EP | no launch overlay | recommend composed once and on; no fishball-child-plugins |
+ * | CP-R1-02 | DT rule 2, EP | the instance's launch file | the same |
+ * | CP-R1-07 | EP, BVA (near misses) | every launch of the shared table: homes, ids, near misses of each path segment | recommend on for all |
+ * | CP-R1-08 | BVA (no context, no field) | two rows of that table | recommend on |
+ * | F05-1 | EP | the instance's launch file | the scheduler's backend rows on, its global UI and a nested instance off |
  *
- * Every row asserts CP-R1-09's "composed once" as well as its mode, so CP-R1-09 is named on the two
- * rows whose inputs are its two modes.
+ * CP-R1-03, -05, -06 and -09 (which files make the mode, exactly one of the two rows on) went with the mode
+ * itself. DSH's Preview Notice row still follows the mode: NOTICE rows, fishball-integration-core-ui.
  */
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -31,7 +28,6 @@ import { TempDirsHelper } from 'fishball-test-helpers/temp-dirs'
 import { composedWith, corePatchRows, findRows, insertedRows, patchOf, resolvedWith } from '../support/core-static.mjs'
 import { ROWS, SCHEDULER, SCRATCH } from './constants.mjs'
 
-const json = (value) => JSON.stringify(value)
 /** One launch overlay file's text: a patch inserting the given row ids. */
 const overlayYaml = (ids) => SCRATCH.insertHead + ids.map((id) => '    - { id: ' + id + ', name: ' + ROWS.moduleName + ' }\n').join('')
 
@@ -43,19 +39,14 @@ function scratch(t) {
   return dir
 }
 
-const mode = (on) => Object.freeze({ child: on, recommend: !on })
-const INSTANCE_RUN = mode(true)
-const STANDALONE = mode(false)
 const launchFile = (...ids) => Object.freeze({ launch: true, ids })
-const patchFile = (...ids) => Object.freeze({ launch: false, ids })
-/** [ids, row, title, overlay files, expected mode]. */
-const R1 = Object.freeze([
-  ['CP-R1-01 CP-R1-09', 'mode', 'no launch overlay', [], STANDALONE],
-  ['CP-R1-02 CP-R1-09', 'mode', 'the instance\'s launch file', [launchFile(ROWS.instanceChild)], INSTANCE_RUN],
-  ['CP-R1-03', 'mode', 'another patch file inserting dsh-instance-child', [patchFile(ROWS.instanceChild)], STANDALONE],
-  ['CP-R1-05', 'mode', 'two overlay files, the second is the launch file', [patchFile(ROWS.other), launchFile(ROWS.instanceChild)], INSTANCE_RUN],
-  ['CP-R1-06', 'mode', 'a launch file with no patch', [launchFile()], INSTANCE_RUN],
+/** Decision table of the mode: [id, title, overlay files]; the expected rows are the same. */
+const MODES = Object.freeze([
+  ['CP-R1-01', 'standalone: no launch overlay', []],
+  ['CP-R1-02', 'instance-run: the instance\'s launch file', [launchFile(ROWS.instanceChild)]],
 ])
+const RUNS = Object.freeze({ count: 1, on: true })
+const ABSENT = Object.freeze({ count: 0, on: [] })
 
 /**
  * The profile DSH composes for a launch with these overlay files ({launch: the instance's own launch
@@ -83,21 +74,17 @@ async function launch(t, overlayFiles, { beforeCore = [] } = {}) {
 }
 
 export function registerChildPluginCases() {
-  for (const [ids, row, title, overlays, expected] of R1) {
-    caseTest(ids, row, title, async (t) => {
+  for (const [id, title, overlays] of MODES) {
+    caseTest(id, 'mode', title + ': the Recommended tab runs, nothing hides DSH\'s installs', async (t) => {
       const { effective } = await launch(t, overlays)
-      const [child, recommend] = await Promise.all([effective(ROWS.child), effective(ROWS.recommend)])
-      const count = { child: child.count, recommend: recommend.count }
-      const on = { child: child.on, recommend: recommend.on }
-      assert.deepEqual(count, { child: 1, recommend: 1 }, 'composed rows ' + json(count))
-      assert.deepEqual(on, expected, title + ': ' + json(on))
+      assert.deepEqual(await effective(ROWS.recommend), RUNS, ROWS.recommend)
+      assert.deepEqual(await effective(ROWS.removed), ABSENT, ROWS.removed)
     })
   }
 
-  caseTest('CP-R1-07 CP-R1-08', 'paths', 'the mode follows the paths of the patch files alone, for every launch of the shared table', async (t) => {
+  caseTest('CP-R1-07 CP-R1-08', 'paths', 'the Recommended tab runs whatever the patch files\' paths, for every launch of the shared table', async (t) => {
     const { effective } = await launch(t, [])
-    const read = async (context) => ({ child: (await effective(ROWS.child, context)).on, recommend: (await effective(ROWS.recommend, context)).on })
-    const { actual, expected } = await overLaunches(read, { hosted: INSTANCE_RUN, standalone: STANDALONE })
+    const { actual, expected } = await overLaunches((context) => effective(ROWS.recommend, context), { hosted: RUNS, standalone: RUNS })
     assert.deepEqual(actual, expected)
   })
 
