@@ -11,7 +11,7 @@ import { inputs } from './system/cases.mjs'
 import { json, sharedWorld } from './system/world.mjs'
 import { SUG, SUG_WAIT } from './suggestions/names.mjs'
 import {
-  SUG_WORLD, answerOf, bytesOf, callCount, callsFrom, callsWhen, close, epochOf, heldRound, memo, oneOf, openTask, pickOf, round, selectModel, settled, shown, slot, sourcesOf,
+  SUG_WORLD, answerOf, bytesOf, callCount, callsFrom, callsWhen, close, epochOf, heldRound, memo, ofBoard, oneOf, openTask, pickOf, projectSettled, round, selectModel, settled, shown, slot, sourcesOf,
   stillCalls, stored, suggestRow, taskSlot, titlesOf,
 } from './suggestions/world.mjs'
 
@@ -67,7 +67,7 @@ suggestRow(world, 'TBNS-EP-17', 'mixed languages', 'a Chinese task, an English m
   }
   assert.equal((await archiveRoute(tb, { projectId: project.id })).status, 200)
 })
-suggestRow(world, 'TBNS-UC-02', 'the request', 'SUG 7: one session-less request with no tools, one user message of one JSON text {sources}: the ' + SUG.maxTasks + ' latest done tasks newest first {id, type, title, project}, the ' + SUG.maxMemos + ' latest memos {id, type, text}, the visible Projects {id, type, path}, ids unique, within ' + SUG.maxBytes + ' bytes; no older or dropped task, note, older memo or archived Project; the system text calls the data untrusted', async (tb) => {
+suggestRow(world, 'TBNS-UC-02', 'the request', 'SUG 7: the emptied board makes one session-less request of its own with no tools, one user message of one JSON text {sources}: the ' + SUG.maxTasks + ' latest done tasks newest first {id, type, title, project}, the ' + SUG.maxMemos + ' latest memos {id, type, text}, the visible Projects {id, type, path}, ids unique, within ' + SUG.maxBytes + ' bytes; no older or dropped task, note, older memo or archived Project; the system text calls the data untrusted', async (tb) => {
   const parent = await createSettledProject(tb, FIXTURE.name('next root'))
   const child = await createSettledProject(tb, FIXTURE.name('next leaf'), parent.id)
   const gone = await createSettledProject(tb, FIXTURE.name('next gone'))
@@ -89,8 +89,10 @@ suggestRow(world, 'TBNS-UC-02', 'the request', 'SUG 7: one session-less request 
   }
   await close(tb, archived.id)
   assert.equal((await archiveRoute(tb, { projectId: gone.id })).status, 200)
+  // `parent` emptied at "done 1" and asks for itself; its request must not take the board's answer.
+  await projectSettled(tb, parent.id)
   const { task, calls } = await round(tb, oneOf('fbtest next'), { label: 'done newest' })
-  const call = only(calls)
+  const call = only(ofBoard(calls))
   assert.deepEqual([call.sessionId, call.tools, call.roles, call.userBlocks], [null, [], ['user'], ['text']])
   assert.deepEqual([call.provider, call.model], [MODEL.provider, MODEL.model], 'main\'s own model')
   const body = JSON.parse(call.user)

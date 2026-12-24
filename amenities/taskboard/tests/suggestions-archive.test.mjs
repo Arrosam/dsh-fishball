@@ -44,9 +44,9 @@ async function assertContinues(u, epoch) {
   const { phase, items } = await u.read()
   assert.deepEqual([u.record().epoch, phase, items.map((item) => item.title)], [epoch, PHASE.ready, ['fbtest continued']])
 }
-/** Nothing of the archived Project is in the one request; the visible work is. */
+/** Nothing of the archived Project is in the board's one request; the visible work is. */
 function assertSent(u) {
-  const request = JSON.stringify(u.calls[0][1])
+  const request = JSON.stringify(u.boardCalls()[0][1])
   assert.deepEqual([OWN.title, DONE[0].title, VISIBLE.name, DONE[1].title, HIDDEN.name].map((text) => request.includes(text)), [true, true, true, false, false], request)
 }
 
@@ -88,7 +88,7 @@ caseTest('TBNS-ST-14', 'events while waiting', '(updated, B) events spread over 
   await u.pass(SUG.emptyMs)
   assert.deepEqual([u.calls.length, u.record().epoch, u.record().phase], [1, epoch, PHASE.ready])
 })
-caseTest('TBNS-DT-07', 'work opened meanwhile', '(updated, B: Default no longer waits for the archive) R3, SUG 1: work opened while the archive is unreadable, in Default or in a Project that turns out visible, has ended the round without a request once the archive is readable, and emptying the board again is a new round; opened in a Project that turns out archived it does not count and the round goes on', async (t) => {
+caseTest('TBNS-DT-07', 'work opened meanwhile', '(updated, B: Default no longer waits for the archive; PNS 2: a Project emptied meanwhile has its own request, not counted here) R3, SUG 1: work opened while the archive is unreadable, in Default or in a Project that turns out visible, has ended the round without a request once the archive is readable, and emptying the board again is a new round; opened in a Project that turns out archived it does not count and the round goes on', async (t) => {
   const { u, epoch: first } = await waiting(t)
   let epoch = first
   await inputs([['Default', undefined], ['a visible Project', VISIBLE.id]], async (_label, projectId) => {
@@ -110,7 +110,7 @@ caseTest('TBNS-DT-07', 'work opened meanwhile', '(updated, B: Default no longer 
   u.archive = readable(HIDDEN.projectSessionId)
   await u.announce()
   await u.pass(SUG.emptyMs)
-  assert.deepEqual([u.record().epoch, u.record().phase, u.calls.length], [epoch, PHASE.ready, 1])
+  assert.deepEqual([u.record().epoch, u.record().phase, u.boardCalls().length], [epoch, PHASE.ready, 1])
   assertSent(u)
 })
 caseTest('TBNS-EP-14', 'no Project session', 'R3: the archive matters only to a Project with its own session: without one the unreadable archive holds nothing back', async (t) => {
@@ -162,11 +162,11 @@ async function startedRound(u, phase, bring) {
   return { epoch, calls: u.calls.length }
 }
 const titlesRead = async (u) => { const { phase, items } = await u.read(); return [phase, items.map((item) => item.title)] }
-/** A held round `epoch`, then the archive readable and announced: a full wait, one request, the new answer alone. */
+/** The board's held round `epoch`, then the archive readable and announced: a full wait, one request, the new answer alone. */
 async function assertHeldThenAsks(u, epoch, calls) {
   const reads = u.archiveReads
   await u.pass(HOUR)
-  assert.deepEqual([u.record().epoch, u.record().phase, u.calls.length], [epoch, STORED.pending, calls], 'held')
+  assert.deepEqual([u.record().epoch, u.record().phase, u.boardCalls().length], [epoch, STORED.pending, calls], 'held')
   await u.pass(HOUR)
   assert.ok(u.archiveReads - reads <= 1, 'no polling: ' + (u.archiveReads - reads))
   assert.deepEqual(await titlesRead(u), [PHASE.active, []])
@@ -175,15 +175,15 @@ async function assertHeldThenAsks(u, epoch, calls) {
   await u.announce()
   assert.deepEqual(await titlesRead(u), [PHASE.loading, []], 'the old answer never comes back')
   await u.pass(SUG.emptyMs - 1)
-  assert.equal(u.calls.length, calls, 'a full new wait')
+  assert.equal(u.boardCalls().length, calls, 'a full new wait')
   await u.pass(1)
-  assert.equal(u.calls.length, calls + 1, 'asked once')
+  assert.equal(u.boardCalls().length, calls + 1, 'asked once')
   assert.deepEqual([u.record().epoch, ...await titlesRead(u)], [epoch, PHASE.ready, ['fbtest new']])
   await u.announce()
   await u.pass(HOUR)
-  assert.equal(u.calls.length, calls + 1, 'one request per emptying')
+  assert.equal(u.boardCalls().length, calls + 1, 'one request per emptying')
 }
-caseTest('TBNS-DT-08', 'certain work', 'B: while the archive is unreadable, work opened in ' + CERTAIN.map(([l]) => l).join(' / ') + ' ends a round that is ' + ROUNDS.map(([l]) => l).join(' / ') + ' at once: stored active, a request in flight aborted, nothing asked; closing it begins the next round (epoch + 1, pending), held and hidden until the archive is readable, then a full wait, one request and only the new answer', async (t) => {
+caseTest('TBNS-DT-08', 'certain work', 'B: while the archive is unreadable, work opened in ' + CERTAIN.map(([l]) => l).join(' / ') + ' ends a round that is ' + ROUNDS.map(([l]) => l).join(' / ') + ' at once: stored active, a request in flight aborted, nothing asked; closing it begins the next round (epoch + 1, pending), held and hidden until the archive is readable, then a full wait, one request of the board\'s own (a Project emptied with it asks for itself, PNS 2) and only the new answer', async (t) => {
   await onBoards(t, cross(ROUNDS, CERTAIN), async (u, phase, bring, projectId) => {
     const { epoch, calls } = await startedRound(u, phase, bring)
     const opened = work(projectId)
@@ -213,7 +213,7 @@ caseTest('TBNS-DT-09', 'undecided work', 'B: while the archive is unreadable, wo
     return assert.deepEqual([...await titlesRead(u), u.calls.length], phase === PHASE.ready ? [PHASE.ready, ['fbtest old'], 1] : [PHASE.ready, ['fbtest new'], 1])
   })
 })
-caseTest('TBNS-DT-10', 'no open task anywhere', 'B: closing the last open task while the archive is unreadable empties the board whichever Project it was in (' + [...CERTAIN, ...UNDECIDED].map(([l]) => l).join(' / ') + '): the next epoch, pending and held; several such emptyings ask once, for the last', async (t) => {
+caseTest('TBNS-DT-10', 'no open task anywhere', 'B: closing the last open task while the archive is unreadable empties the board whichever Project it was in (' + [...CERTAIN, ...UNDECIDED].map(([l]) => l).join(' / ') + '): the next epoch, pending and held; several such emptyings ask once for the board, for the last (a Project emptied with it asks for itself, PNS 2)', async (t) => {
   await onBoards(t, [...CERTAIN, ...UNDECIDED], async (u, projectId) => {
     const opened = work(projectId)
     await u.setTask(opened)

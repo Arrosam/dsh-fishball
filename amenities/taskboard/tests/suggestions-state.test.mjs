@@ -11,7 +11,7 @@ import { json, sharedWorld } from './system/world.mjs'
 import { archiveRoute, createSettledProject, entryOf, renameRoute, unarchiveRoute } from './ps1/system-helpers.mjs'
 import { SUG, SUG_WAIT } from './suggestions/names.mjs'
 import {
-  SUG_WORLD, answerOf, callCount, callsWhen, close, epochOf, getSuggestions, heldRound, memo, oneOf, openTask, pickOf, round, settled, shown, slot,
+  SUG_WORLD, answerOf, callCount, callsWhen, close, epochOf, getSuggestions, heldRound, memo, oneOf, openTask, pickOf, projectSettled, round, settled, shown, slot,
   stillCalls, stored, storedWhen, suggestRow, taskSlot, titlesOf,
 } from './suggestions/world.mjs'
 
@@ -175,6 +175,8 @@ suggestRow(world, 'TBNS-EP-01', 'labels', 'SUG 8, 9: a ready answer lists {index
   ])
   const inProject = await openTask(tb, 'label in project', {}, project.id)
   await close(tb, inProject.id)
+  // The Project emptied too and asks for itself first: the next scripted answer is the board's.
+  await projectSettled(tb, project.id)
   await round(tb, answerOf(pickOf('fbtest c', slot(SOURCE.project, project.name), invented), pickOf('fbtest d', taskSlot(inProject), invented)))
   assert.deepEqual((await shown(tb)).items.map((item) => item.source), [
     { kind: KINDS.project, id: project.id, project: project.name }, { kind: KINDS.task, id: inProject.id, project: project.name },
@@ -220,15 +222,17 @@ suggestRow(world, 'TBNS-ST-05', 'sources change before the answer', 'SUG 10: a m
   })
 })
 
-suggestRow(world, 'TBNS-DT-04', 'who may read', 'server interface: without a sessionId, with a Project session\'s, another session\'s or an unknown one the route answers 409 not-manager and nothing else', async (tb) => {
+suggestRow(world, 'TBNS-DT-04', 'who may read', 'server interface: without a sessionId, with another session\'s or an unknown one the route answers 409 not-manager and nothing else; a Project session\'s (PNS interface) reads its own Project alone, here none, never the board\'s suggestions', async (tb) => {
   const project = await createSettledProject(tb, FIXTURE.name('next reader'))
   await round(tb, oneOf('fbtest private'))
   await inputs([
-    ['missing', null], ['empty', ''], ['a Project session', (await entryOf(tb, project.id)).projectSessionId], ['another session', await tb.session()], ['unknown', 'session-fbtest-nobody'],
+    ['missing', null], ['empty', ''], ['another session', await tb.session()], ['unknown', 'session-fbtest-nobody'],
   ], async (_label, sessionId) => {
     const r = await getSuggestions(tb, { sessionId })
     assert.deepEqual([r.status, r.json?.ok, r.json?.code, r.text.includes('fbtest private')], [ROUTE.status.conflict, false, SUG.notManager, false], r.text)
   })
+  const own = await shown(tb, { sessionId: (await entryOf(tb, project.id)).projectSessionId })
+  assert.deepEqual([own.phase, own.items], [PHASE.none, []])
   okRoute(await archiveRoute(tb, { projectId: project.id }))
 })
 suggestRow(world, 'TBNS-UC-01', 'isolation', 'SUG 7, 11: from the emptied board to the shown answer the board\'s revision, tasks and sessions, main\'s session log, prompt sections and notices stay as they were, and page listeners are told when it lands; neither the record nor its text is in taskboard_read, the board route, the page frame, a Project\'s read or main\'s prompt', async (tb) => {

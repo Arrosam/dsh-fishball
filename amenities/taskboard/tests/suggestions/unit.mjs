@@ -76,6 +76,8 @@ export async function openUnit(timers, { projects = [], tasks = [], answer = () 
     await u.setTask({ ...now, status: STATUS.done, version: now.version + 2 })
   }
   u.record = () => store.read().suggestions
+  /** The whole board's requests alone: a Project's own request (PNS 2) never cites OWN, a done task of Default. */
+  u.boardCalls = () => u.calls.filter(([, { data }]) => data.sources.some((s) => s.id === OWN.id))
   u.read = async () => u.suggestions.read({ sessionId: MAIN, language: 'en' })
   /** One emptied board answered with `text`: the phase and titles the page then reads. */
   u.answered = async (text) => {

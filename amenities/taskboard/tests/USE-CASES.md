@@ -315,7 +315,7 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-G-UC-02 | suggestions-guide | UC | en, zh: the source lines the quoted task's bullet shows, filled in, are what quoting a task and a Project puts under the title and the name |
 | TBNS-G-ST-01 | suggestions-guide | ST | in a real DSH the guide and the start of main's request stay byte-identical after a suggestion and its quote |
 | TBNS-DT-03, ST-05 | suggestions-state | DT, ST | a source edited, deleted, renamed, dropped or archived after / before the answer lands is withdrawn; none left reads none |
-| TBNS-DT-04, EP-02 | suggestions-state | DT | not-manager (409) for any session but main; 503 without a core |
+| TBNS-DT-04, EP-02 | suggestions-state | DT | not-manager (409) for any session but main and a Project's own; a Project session reads its own Project alone; 503 without a core |
 | TBNS-UC-01 | suggestions-state | UC | revision, tasks, sessions, main's log, prompt and notices untouched; the record in no other view |
 | TBNS-RS-01..03 | suggestions-restart | ST | a waiting round asks once after a restart (DSH's default model while main has no Agent); one in flight reads failed; ready, failed and none are kept |
 | TBNS-ST-06, ST-07 | suggestions-restart | ST | a board saved without the record, empty and open; a failing write sends no request |
@@ -328,7 +328,11 @@ TBQ-EP-02 (view/card-cases) now asserts that the empty board's fish and words ar
 | TBNS-BVA-03 | suggestions-model | BVA | the request's own 120 s deadline (the step judge keeps 30 s): waited for past 30 s and at 118 s, an answer then is shown; at 120 s failed, aborted, never asked again, a late answer dropped (two boards wait side by side in real time) |
 | TBNS-EP-05, EP-06 | suggestions-model | EP, BVA | items kept or dropped (1 / 120 / 121 code points, …); the JSON structure and its fence |
 | TBNS-V-EP-01, UC-01, UC-02 | suggestions-view | EP, UC | the section's texts and place, the suggestion buttons (en, zh), the read |
-| TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | only on main's unfiltered Default Home with all four counts 0; work appearing |
+| TBNS-V-DT-01, ST-01 | suggestions-view | DT, ST | on main's unfiltered Default Home with all four counts 0 and on the root of a Project session's own board, not on a page browsed there; work appearing |
+| TBNS-P-UC-01 | suggestions-project | UC | a Project's round: its own and its sub-Projects' briefs, done tasks and report alone, one request after 3 s, kept over a restart |
+| TBNS-P-ST-01..03 | suggestions-project | ST | work in a sub-Project ends the round; no stored record: asked only when its own page reads; one task emptying three boards: three requests, one at a time |
+| TBNS-P-EP-01, EP-02 | suggestions-project | EP | nothing finished: none, never asked; archived: active, never asked |
+| TBNS-P-V-UC-01, ST-01, ST-02 | suggestions-project | UC, ST | the section on a Project's own board above sub-Projects and tasks; gone while a task is open in it or below; a press quotes the words alone |
 | TBNS-V-ST-02, ST-03, DT-02, EP-02 | suggestions-view | ST, DT | a press reads again, then quotes once as two plain lines, for each kind of source; not verified, refused or overtaken by work: nothing inserted |
 | TBNS-V-EP-04 | suggestions-view | EP | C: the accessible name says the source and what a press does (en, zh); drawn stay source, title, icon |
 | TBQ-DT-01 | view/quote-cases | DT | the sent chip: the board's user-text rule claims only the quotes the board makes and draws their words alone, the source on hover; every other quote stays DSH's |
