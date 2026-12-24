@@ -270,6 +270,12 @@ window.__ModuleLoader__.load({
 
       /** v9 ①: hovering a card behind lifts the WHOLE card (tab and body) this far, straight up. */
       const HOVER = Object.freeze({ ms: 180, lift: 6 })
+      /**
+       * A hovered option's highlight, laid over whatever background the option has (the owner, 2026-12-24): black in the
+       * light theme, white in the dark one. At these strengths both move the card's lightness by about the same step (L* 7).
+       * `darkTheme`: DSH's dark-palette hook (dsh-client-ui-theme sets it on body).
+       */
+      const OPTION_HOVER_LAYER = Object.freeze({ light: 'rgb(0 0 0 / .08)', dark: 'rgb(255 255 255 / .08)', darkTheme: 'body[data-ds-dark-theme]' })
       /** v9 ②: an image in a card is capped at this height (px), wide / narrow; the viewer shows it whole. */
       const IMAGE = Object.freeze({ maxH: Object.freeze({ wide: 260, narrow: 200 }) })
 
@@ -321,7 +327,7 @@ window.__ModuleLoader__.load({
         openProject: (name) => '打开项目「' + name + '」的会话',
         posting: '正在发送回答…',
       }
-      return { ASKS_UI, LAYOUT, MOTION, HOVER, IMAGE, COPY: Object.freeze({ en, zh }) }
+      return { ASKS_UI, LAYOUT, MOTION, HOVER, OPTION_HOVER_LAYER, IMAGE, COPY: Object.freeze({ en, zh }) }
     }
     return { part }
   },
