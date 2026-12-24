@@ -91,3 +91,16 @@ list's `protected` names): never listed, and uninstall, use and either switch an
 Before the fix, uninstalling fishball-board answered `{ok: true, applied: 'restarting'}` after
 running `pnpm remove`. The cases that pass on both are the two CP-ST-TOGGLE cases, earlier
 protected, near misses and the two third-party rows, which the fix must not change.
+
+## fba008e6: an update from the main DSH dropped a plugin installed on Fishball's page
+
+**Fix.** `child-plugin-updates.js` recorded the child profile, updated, compared and restored without holding
+DSH's profile lock throughout, so a change made on Fishball's own Plugins page in between was taken for the
+update's own mistake and written over. All of it now runs under the one lock DSH takes for the update.
+
+| Cases | Before | After |
+|---|---|---|
+| `tests/child-plugin-updates/updates-race.test.mjs` | 33 of 46 fail | 46 pass |
+| `integration/hosted-child/tests/child-install-race.test.mjs` (real host, child and pnpm) | 6 of 8 fail | 8 pass |
+
+The 13 unit cases that pass on both are guards: the other side's change comes after the update's lock is free.

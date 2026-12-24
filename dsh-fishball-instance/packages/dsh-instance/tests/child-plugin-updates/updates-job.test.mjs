@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict'
 import { caseTest } from '@dsh-instance/test-helpers/cases'
 import { show } from '@dsh-instance/test-helpers/json'
-import { APPLIED, CODE, FIX, ITEM, PHASES, RECOVERY, SDKS, STATUS } from './constants.mjs'
+import { APPLIED, CODE, FIX, ITEM, PHASES, RECOVERY, SDKS, STATUS, failuresOf } from './constants.mjs'
 import { itemStates, pkg, published, updateWorld, waitFor } from './world.mjs'
 
 const [A, B, C] = ['fbtest-u-a', 'fbtest-u-b', 'fbtest-u-c']
@@ -48,12 +48,7 @@ const MUTATIONS = Object.freeze([
 ])
 
 /** CPU-DT-FAIL rows: how item B fails. */
-const FAILURES = Object.freeze([
-  ['clean failure', { addMode: { [B]: 'clean' } }],
-  ['failure after writing', { addMode: { [B]: 'dirty' } }],
-  ['wrong version resolved', { addMode: { [B]: 'wrong' }, wrongVersion: '1.1.9' }],
-  ['another dependency changed', { addMode: { [B]: 'other' }, other: OTHER, otherVersion: '2.0.0' }],
-])
+const FAILURES = failuresOf(B, OTHER)
 
 for (const sdk of SDKS.updates) {
   caseTest(sdk, 'CPU-DT-VALIDATE', 'no check', 'update without a held check is refused stale-check, nothing written', async (t) => {

@@ -13,6 +13,7 @@ into a child it launches. **Release only** — never run it during development; 
 | `tests/child-plugins.test.mjs` | The Fishball tab's routes (README "Plugins for Fishball", "Settings page" Restart): CP-R1…R10 — fences, list, install, use, protected bundles, uninstall, remove-failed, restart (ready, queued, failed), busy and cancel on a registry that never answers, switched off, not-ready. |
 | `tests/folder-plugin.test.mjs` | A plugin installed from the owner's folder (plain and scoped name): used, edited, folder moved and back, uninstalled, reinstalled, then replaced by the published package of the same name from a loopback registry; the folder stays unchanged. |
 | `tests/child-installs.test.mjs` | Installs on Fishball's own Plugins page (dsh-fishball DESIGN §28): a tarball, a registry package (update included) and a local folder installed and uninstalled through the child's own plugin manager, sharing one pnpm store with the main DSH's installs before and after; the registry is named only in the owner's `.npmrc`; no restart of the child, and kept across one; an ordinary plugin switched off and on. Fishball's own bundles are protected there: listed as management-required, fishball-core not updated, uninstalled or switched off (nothing changes, also after a restart), but switched on again when it is off; the main DSH's own plugin manager does not protect them. |
+| `tests/child-install-race.test.mjs` | Both sides at once (dsh-fishball DESIGN §28): the main DSH updates one registry plugin while the child's own plugin manager installs another, with either side's pnpm first and with the update succeeding or its tarball refused. The child's plugin stays installed, the updated one is at its new version or back at its old one, and both run after a child restart. |
 | `tests/private-sdk-copy.test.mjs` | A compatible private SDK copy remains in place across child restarts (R4-EP-01, R4-ST-01). |
 | `tests/hosted-token.test.mjs` | The hosted token and lifecycle (README "The hosted token", "Ready", "Model sync", "Uninstall"): the first start's one entry and the child's pairing, restart and Reconnect, where the value may appear, model sync and its one automatic run, ready/stop/fatal start, reinstall succession, the uninstall command, the child stopping with its host. |
 
@@ -28,7 +29,8 @@ of a file run in order and later ones build on the earlier ones' state (restarts
   source is absent, cases are registered as skipped with the reason.
 - `npm` on the PATH, for `npm pack --offline` of the fixtures in `fixtures/` and the folder plugins (written
   into the throwaway home or a temp folder), and `pnpm`. Nothing is downloaded: the registries the tests use are
-  loopback ones, one that never answers and one that serves the tests' own packages.
+  loopback ones: one that never answers, one that serves the tests' own packages, and
+  `support/held-registry.mjs`, the same with a tarball held or refused on demand so that two pnpm runs overlap.
 
 `support/child-page.mjs` calls the child's own plugin manager as its Plugins page does (DSH's remote envelope over
 HTTP with the admitted cookie).

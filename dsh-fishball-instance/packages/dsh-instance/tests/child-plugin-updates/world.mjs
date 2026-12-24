@@ -4,25 +4,30 @@
  * pnpm is fake-pnpm.mjs, named through the main profileContext.packageManager facts
  * {command, args, env} (the launcher facts DSH's manager prefers), so every pnpm run DSH makes for
  * the child, including its registry lookups, is recorded and played against a scripted registry.
+ * otherSide() is the child's own process: a second writer that takes DSH's real lock (other-side.mjs).
  *
  * The main profile is a real directory <home>/profiles/default with its own package.json,
  * pnpm-lock.yaml, cordis.patch.yml and node_modules, as a DSH home lays it out; the child profile is
  * <home>/fishball/runtime/dsh-home/profiles/fishball (README "Plugins for Fishball").
  * Options: `hmr`/`pluginPackages` provide recording spies on the PARENT context (the safety gate).
  */
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
-import { cordisOf } from '@dsh-instance/test-helpers/sdk'
+import { cordisOf, runtimeOf } from '@dsh-instance/test-helpers/sdk'
 import { cleanups, filesUnder, tempRoot } from '@dsh-instance/test-helpers/scratch'
 import { importInstance } from '../support/instance.mjs'
 import { childProfile, installAnchor, writeFile } from '../placement/subject.mjs'
 import { FIX, ITEM } from './constants.mjs'
+import { lockMap, lockText } from './profile-files.mjs'
 
 const MANIFEST = 'package.json'
 const LOCK = 'pnpm-lock.yaml'
 const PATCH = 'cordis.patch.yml'
-const LOCK_MARK = '# fbtest-lock '
 const FAKE_PNPM = path.join(import.meta.dirname, 'fake-pnpm.mjs')
+const OTHER_SIDE = path.join(import.meta.dirname, 'other-side.mjs')
+const ATOMIC_WRITE = path.join('@deepseek-ai', 'dsh-atomic-write', 'lib', 'index.js')
 
 const scopes = new WeakMap()
 export function scopeOf(t) {
@@ -54,7 +59,6 @@ export const published = (versions) => ({ versions: Object.fromEntries(Object.en
  */
 export const pkg = (spec, extra = {}) => ({ spec, version: FIX.old, enabled: true, ...extra })
 
-const lockText = (map) => "lockfileVersion: '9.0'\n" + LOCK_MARK + JSON.stringify(map) + '\n'
 const REGISTRY_VALUE = /^[~^]?\d/
 
 function writeChild(profile, packages, lockfile) {
@@ -103,6 +107,46 @@ export function parentSpies({ hmr: withHmr = true } = {}) {
     metaOf: () => undefined,
   }
   return { calls, hmr: withHmr ? hmr : undefined, pluginPackages }
+}
+
+/**
+ * The child's own process on `profile` (other-side.mjs). `change(steps)` is one whole operation of the
+ * child's page: lock, write each [op, facts], release; it resolves once the lock was asked for and
+ * answers {done}, a promise of the end. Step by step: `lock()`, `write(op, facts)`, then `release()` or
+ * `die()`, which ends the process without releasing.
+ */
+async function otherSide(scope, sdk, profile) {
+  const child = fork(OTHER_SIDE, [path.join(runtimeOf(sdk), ATOMIC_WRITE), profile], { execArgv: [] })
+  const exited = once(child, 'exit')
+  scope.defer(async () => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await exited })
+  const answers = []
+  const waiting = []
+  const settle = () => {
+    for (const [i, { word, resolve }] of [...waiting.entries()].reverse()) {
+      const at = answers.indexOf(word)
+      if (at >= 0) { answers.splice(at, 1); waiting.splice(i, 1); resolve() }
+    }
+  }
+  child.on('message', (word) => { answers.push(word); settle() })
+  const answered = (word) => {
+    const answer = new Promise((resolve, reject) => {
+      waiting.push({ word, resolve })
+      exited.then(([code, signal]) => reject(new Error('the other side ended (' + (signal ?? code) + ') before "' + word + '"')))
+      settle()
+    })
+    // A case that failed first leaves its answer unread when the cleanup ends the process.
+    answer.catch(() => {})
+    return answer
+  }
+  await answered('up')
+  const send = (word, message) => { child.send(message); return answered(word) }
+  return {
+    lock: () => send('locked', { op: 'lock' }),
+    write: (op, facts) => send('done', { op, ...facts }),
+    release: () => send('released', { op: 'release' }),
+    die: () => { child.send({ op: 'die' }); return exited },
+    async change(steps) { await send('asked', { op: 'change', steps }); return { done: answered('changed') } },
+  }
 }
 
 /**
@@ -162,10 +206,20 @@ export async function updateWorld(t, sdk, { packages = {}, registry = {}, enable
     childManifest: () => JSON.parse(read(path.join(profile, MANIFEST))),
     childText: () => [read(path.join(profile, MANIFEST)), read(path.join(profile, LOCK))],
     resolved: (name) => JSON.parse(read(path.join(profile, 'node_modules', name, MANIFEST)) ?? 'null')?.version,
+    /** The lockfile's resolved versions, by name. */
+    locked: () => lockMap(read(path.join(profile, LOCK)) ?? ''),
+    /** What the child profile says of `name`: declared spec, locked and installed version, selected. */
+    stateOf: (name) => {
+      const manifest = w.childManifest()
+      return { spec: manifest.dependencies[name], locked: w.locked()[name], installed: w.resolved(name), selected: manifest.dsh.profile.bundles.includes(name) }
+    },
+    otherSide: () => otherSide(scope, sdk, profile),
+    /** Whether pnpm was asked `command` for `spec` (`install` has none). */
+    ran: (command, spec) => runs().filter((a) => positional(a)[0] === command && (spec === undefined || positional(a)[1] === spec)).length,
     /** Every regular file under the main profile, as [relative path, bytes]. */
     mainFiles: () => filesUnder(mainDir).map(([f, text]) => [path.relative(mainDir, f), text]).sort(([a], [b]) => (a < b ? -1 : 1)),
     setState(patch) { current = { ...current, ...patch }; save() },
-    /** Hold the fake pnpm at `key` ('list:<name>', 'view:<name>', 'add:<name>', 'install') until release(key). */
+    /** Hold the fake pnpm at `key` ('list:<name>', 'view:<name>', 'add:<name>', 'remove:<name>', 'install') until release(key). */
     hold(key) {
       const file = path.join(home, 'fbtest-cpu-hold-' + encodeURIComponent(key))
       current = { ...current, hold: { ...current.hold, [key]: file } }
@@ -198,12 +252,16 @@ export async function updateWorld(t, sdk, { packages = {}, registry = {}, enable
     /** update(), then wait until its job stopped running; answers the final updates(). */
     async updated(names) {
       const started = await plugins.update({ names })
-      if (started?.ok === false) return { started, after: await plugins.updates() }
-      await waitFor(async () => (await plugins.updates()).job?.running === false)
-      return { started, after: await plugins.updates() }
+      return { started, after: started?.ok === false ? await plugins.updates() : await settled(w) }
     },
   }
   return w
+}
+
+/** Wait until the running update job of `w` stopped; answers the final updates(). */
+export async function settled(w) {
+  await waitFor(async () => (await w.updates()).job?.running === false)
+  return w.updates()
 }
 
 /** Item states of a job, by name. */
