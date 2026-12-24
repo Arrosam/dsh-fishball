@@ -85,11 +85,14 @@ async function bootBoard({ sessionId, frame }, board) {
     sidebarRight: { mounted: hostStore(sessionId), isExpanded: () => true, openTab() {}, tabsIn: () => [] }, sidebarRightTabs: { register: nothing },
   }
   hostRequire(board.module).apply(ctx)
-  while (!slots.has(board.slot)) await new Promise((resolve) => setTimeout(resolve, 5))
+  while (!slots.has(board.slot) || !slots.has(board.header)) await new Promise((resolve) => setTimeout(resolve, 5))
   const Body = slots.get(board.slot)
   const displayed = hostStore(true)
   const useTabInfo = () => ({ tab: { visible: React.useSyncExternalStore(displayed.subscribe, displayed.getSnapshot) } })
   createRoot(document.getElementById('board')).render(React.createElement(Body, { sessionId, inputActions: { insertQuote: () => true }, useTabInfo }))
+  // The header's button serves each entry into the session; undrawn here, its effects run all the same.
+  const Header = slots.get(board.header)
+  createRoot(document.createElement('div')).render(React.createElement(Header, { sessionId }))
   await new Promise((resolve) => setTimeout(resolve, 50))
   for (const sink of sinks) sink.frame({ managerSessionId: frame.managerSessionId, board: frame })
   const waiting = (path) => calls.filter((call) => call.path === path && !call.done)
@@ -99,6 +102,8 @@ async function bootBoard({ sessionId, frame }, board) {
     deliver(next) { frame = next; for (const sink of sinks) sink.frame({ managerSessionId: next.managerSessionId, board: next }); return true },
     /** The owner shows another tab of the column, or this one again: DSH keeps the body mounted, undrawn. */
     display(on) { document.getElementById('board').style.display = on ? 'flex' : 'none'; displayed.set(on); return true },
+    /** What the page's sidebar asks for: the board of main shows this Project's place. */
+    openProject(projectId) { services.fishballTaskboardView.openProject({ sessionId, projectId }); return true },
     waiting: (path) => waiting(path).length, sent: () => calls.length, count: (path) => calls.filter((call) => call.path === path).length,
     /** A text box's text and whether it has the focus. */
     textOf: (selector) => { const el = document.querySelector(selector); return { text: el.textContent.replaceAll('\u00a0', ' '), focused: document.activeElement === el } },
@@ -152,7 +157,7 @@ export async function hostedBoard(c, { sessionId, frame }) {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60))
   const ask = async (name, ...args) => { const out = await tab.call('(name, args) => window.ask(name, args)', name, args); await settle(); return out }
   if (!await until(() => tab.evaluate('loaded'), BUDGET_MS)) throw new Error('the hosted page did not load')
-  await ask('boot', { sessionId, frame }, { module: TASKBOARD.moduleId, slot: TASKBOARD.bodySlot })
+  await ask('boot', { sessionId, frame }, { module: TASKBOARD.moduleId, slot: TASKBOARD.bodySlot, header: TASKBOARD.headerSlot })
   if (!await until(() => ask('ready'), BUDGET_MS)) throw new Error('the board was not drawn')
   return {
     ask,

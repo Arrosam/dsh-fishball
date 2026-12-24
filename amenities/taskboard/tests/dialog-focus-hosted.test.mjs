@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { after } from 'node:test'
 import { BROWSER, chromeBinary } from 'fishball-test-helpers/browser'
 import { caseTest } from 'fishball-test-helpers/cases'
-import { AUTO_JUDGE, FIXTURE, HOME, Q, V3 } from './view/constants.mjs'
+import { AUTO_JUDGE, FIXTURE, HOME, Q } from './view/constants.mjs'
 import { hostedBoard, stopLiveBoard } from './view/live-board.mjs'
 import { task } from './view/page.mjs'
 import { DEFAULT, LIBRARY, docs, release, shelf } from './view/project-sessions.mjs'
@@ -24,7 +24,7 @@ const opens = (hook, id) => '[' + hook + '="' + id + '"]'
 const PROCEDURE_HOOK = 'data-fishball-procedure'
 const ACTION = Object.freeze({
   archive: 'archive-project', confirmArchive: 'confirm-archive-project', title: 'rename-project', more: 'more-project',
-  deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project', cancel: 'cancel', toggleArchived: 'toggle-archived',
+  deleteProject: 'delete-project', confirmDelete: 'confirm-delete-project', cancel: 'cancel',
   procedures: 'procedures', create: 'new-procedure', save: 'save-procedure', deleteProcedure: 'delete-procedure', confirmDeleteProcedure: 'confirm-delete-procedure',
 })
 const ROUTE = Object.freeze({ archive: TBUI.route.archive, project: TBUI.route.delete, procedure: AUTO_JUDGE.route })
@@ -41,7 +41,9 @@ const openArchive = (b) => b.click(action(ACTION.archive))
 /** Delete asks the server for its preview first; the dialog shows it. */
 async function askDelete(b, project) { await b.click(action(ACTION.deleteProject)); await b.ask('answer', ROUTE.project, previewOf(project)) }
 async function deleteFromMenu(b, project) { await b.click(action(ACTION.more)); await askDelete(b, project) }
-async function toShelf(b) { await b.click(action(ACTION.toggleArchived)); await b.click(opens(V3.hook.project, shelf.id)) }
+/** The page's sidebar is the one list of Projects: an archived one, or one with no session of its own, opens on main's board. */
+const toProject = (project) => async (b) => { await b.goCompose(); await b.ask('openProject', project.id) }
+const toShelf = toProject(shelf)
 async function toEditor(b) { await b.click(action(ACTION.procedures)); await b.click(opens(PROCEDURE_HOOK, LIBRARY.id)) }
 async function openProcedureDelete(b) { await toEditor(b); await b.click(action(ACTION.deleteProcedure)) }
 const board = (c, sessionId) => hostedBoard(c, { sessionId, frame: frameOf() })
@@ -90,7 +92,7 @@ const WRITES = Object.freeze([
     ok({ projectId: release.id, sessions: [] }), frameOf(2, PROJECTS.map((p) => (p === release ? { ...p, archived: true } : p))), release.name, ACTION.title],
   ['(a) Delete of an archived Project, on main', FIXTURE.manager, async (b) => { await toShelf(b); await askDelete(b, shelf); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
     deletedOf(shelf), frameOf(2, without(shelf)), DEFAULT.name, heading(DEFAULT.name)],
-  ['(a) Delete of a child Project, on its parent\'s board', release.projectSessionId, async (b) => { await b.click(opens(V3.hook.project, docs.id)); await deleteFromMenu(b, docs); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
+  ['(a) Delete of a child Project, on main', FIXTURE.manager, async (b) => { await toProject(docs)(b); await deleteFromMenu(b, docs); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
     deletedOf(docs), frameOf(2, without(docs)), release.name, heading(release.name)],
   ['(a) Delete of a Project, on its own board', release.projectSessionId, async (b) => { await deleteFromMenu(b, release); await b.click(action(ACTION.confirmDelete)) }, ROUTE.project,
     deletedOf(release), frameOf(2, [DEFAULT, shelf]), release.name, ACTION.more],
@@ -217,22 +219,24 @@ for (const [label, sessionId, arrive, ask, project, trigger] of ASKED) {
     assert.equal(await b.ask('dialogOpen'), false)
   })
 }
-/** The click that brings the owner back does something else: [label, what is clicked, the title of the dialog open then]. */
-for (const [label, target, dialog] of [
-  ['another Project', opens(V3.hook.project, docs.id), null],
-  ['Procedures', action(ACTION.procedures), null],
-  ['Archive', action(ACTION.archive), 'Archive'],
+/** The click that brings the owner back does something else: [label, the session, the way to the page, what is clicked, the title of the dialog open then, the way back]. */
+const goBack = (b) => b.click(action('back'))
+for (const [label, sessionId, arrive, press, dialog, leave] of [
+  ['another Project in the sidebar', FIXTURE.manager, toProject(release), toProject(docs), null, toProject(release)],
+  ['Procedures', release.projectSessionId, async () => {}, (b) => b.click(action(ACTION.procedures)), null, goBack],
+  ['Archive', release.projectSessionId, async () => {}, (b) => b.click(action(ACTION.archive)), 'Archive', (b) => b.escape()],
 ]) {
   caseTest('DFH-ST-09', label, 'Delete of a Project pressed, its preview arrives while the owner is in the main DSH; the click that brings them back is on ' + label + ' → no Delete confirmation, there or later', async (c) => {
     if (noBrowser(c)) return
-    const [, sessionId, arrive, ask, project] = ASKED[0]
+    const [, , , ask, project] = ASKED[0]
     const b = await asked(c, sessionId, arrive, ask)
     await b.goOut()
     await b.ask('answer', ROUTE.project, previewOf(project))
-    await b.click(target)
+    await press(b)
     const titles = await b.ask('dialogTitles')
     assert.equal(titles.length, dialog ? 1 : 0, JSON.stringify(titles))
-    if (dialog) { assert.ok(titles[0].startsWith(dialog), titles[0]); await b.escape() } else await b.click(action('back'))
+    if (dialog) assert.ok(titles[0].startsWith(dialog), titles[0])
+    await leave(b)
     assert.deepEqual(await b.ask('dialogTitles'), [], 'back on the page')
   })
 }
