@@ -97,7 +97,10 @@ export async function openDsh(t, origin, cookie, { scheme = SETTINGS.themes[0] }
   t.after(() => tab.close())
   await b.waitFor(tab, `document.querySelectorAll(${JSON.stringify(NAV.tree)}).length > 0`, CHROME.loadMs, 'DSH sidebar')
   // DSH's first-run notice comes up shortly after the sidebar on a fresh profile; dismiss it when it does.
-  await b.waitFor(tab, `(() => { const d = [...document.querySelectorAll('[role=dialog]')].find((x) => ${NAV.findText(NAV.firstRun).replace('document', 'x')}); if (!d) return false; return ${clickText(NAV.firstRun, 'd')} })()`, CHROME.firstRunMs, 'the first-run notice').catch(() => false)
+  const notice = `[...document.querySelectorAll('[role=dialog]')].find((x) => ${NAV.findText(NAV.firstRun).replace('document', 'x')})`
+  const dismissed = await b.waitFor(tab, `(() => { const d = ${notice}; if (!d) return false; return ${clickText(NAV.firstRun, 'd')} })()`, CHROME.firstRunMs, 'the first-run notice').catch(() => false)
+  // DSH keeps it over the whole page until the answer is saved: a mouse click before that lands on it, not on the page.
+  if (dismissed) await b.waitFor(tab, `!${notice}`, CHROME.loadMs, 'the first-run notice to close')
   return { tab, b }
 }
 
