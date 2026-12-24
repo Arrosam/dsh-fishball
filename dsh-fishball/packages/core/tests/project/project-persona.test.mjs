@@ -178,6 +178,8 @@ const WHEN = Object.freeze({
   main: whenRule('use one that fits or create it, and move the theme’s open tasks there'),
   project: whenRule('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there'),
 })
+/** What a Project session reads directly before the rule, and main nowhere: its Project is already the one for its own theme (word for word as in taskboard: project-look-first LOOK-FIRST-EP-09). */
+const OWN_THEME = 'This Project is already the one for its own theme: keep that work here as tasks; the next rule is about a narrower theme inside it.'
 /** The rules WHEN replaced: chores stay tasks, themed or long-running work gets a Project; and its own first wording. */
 const OLD_RULE = /\bchores?\b|\bthemed\b|long-running|only when none (?:does|fits)|Project is right only|both hold/i
 /** The two manager personas, and the count or depth limits neither may state (the owner set none for main). */
@@ -191,11 +193,11 @@ const isPlacement = (line) => line.includes(NEW_PROJECT)
 
 test('PW-PERSONA-01 placement: each persona states once, word for word, when a theme gets its own child Project, with its own role\'s action and not the other\'s, and what an explicit owner request leads to; main\'s line adds the one rule for a new Project\'s tasks, and root or any other Project as parent', () => {
   const count = (name, text) => persona[name].split(text).length - 1
-  assert.deepEqual(MANAGERS.map((name) => [count(name, WHEN.main), count(name, WHEN.project)]), [[1, 0], [0, 1]], 'each persona has its own rule once')
+  assert.deepEqual(MANAGERS.map((name) => [count(name, WHEN.main), count(name, WHEN.project), count(name, OWN_THEME)]), [[1, 0, 0], [0, 1, 1]], 'each persona has its own rule once, and only the Project persona the line on its own theme')
   const lines = linesOf(persona.PERSONA_ROLE).filter(isPlacement)
   assert.equal(lines.length, 1, 'main has one placement line: ' + JSON.stringify(lines))
   for (const [what, text] of [['the rule', WHEN.main], ['an explicit request is followed', 'When the owner asks for a Project, create it unless one already fits.'], ['any parent', 'under root (p_default) or under any other Project']]) assert.ok(lines[0].includes(text), what + ': ' + lines[0])
-  assert.ok(persona.PROJECT_PERSONA_ROLE.includes(WHEN.project + ' When the owner asks for a sub-Project, say the same.'), 'a Project session takes an explicit request to the owner too')
+  assert.ok(persona.PROJECT_PERSONA_ROLE.includes('- ' + OWN_THEME + ' ' + WHEN.project + ' When the owner asks for a sub-Project, say the same.'), 'the line on its own theme opens the rule\'s bullet, and a Project session takes an explicit request to the owner too')
 })
 
 test('PW-PERSONA-02 the older rules are gone from both personas: no one-task chores for root\'s direct tasks, no Project for themed or long-running work, no "right only when both hold"', () => {
