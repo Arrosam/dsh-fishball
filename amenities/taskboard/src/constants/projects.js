@@ -78,8 +78,11 @@ export const PROJECT_DRAWN = Object.freeze({
   revision: Object.freeze({ none: 0, first: 1, step: 1 }),
   fields: Object.freeze({ svg: 'svg', color: 'color' }),
 })
+/** When a new child Project is right (owner, 2026-12-24): one rule for main's tool and what a Project session is told; core's personas state it word for word (its PROJECT_WHEN). */
+const WHEN_RULE = 'A new child Project is right only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on that theme. Otherwise create the task in the current Project and get it done: a single task, even a long or large one, is not a reason for a new Project.'
 export const PROJECT = Object.freeze({
   defaultId: 'p_default',
+  whenRule: WHEN_RULE,
   /**
    * Who makes and who moves the tasks of a new Project, one rule for main's guide and tool and `brief.taken`; core's main persona states it word for word
    * (its NEW_PROJECT). Told apart wrongly, tasks end up doubled or left behind (2026-12-24).
@@ -110,7 +113,7 @@ export const PROJECT = Object.freeze({
    * What a session refused a create is told, and the Project guide says beforehand (owner, 2026-12-23): a brief quotes
    * the request its Project came from, so a session that may create repeats it. The owner carries the need to main.
    */
-  createHint: 'Only the main session creates Projects. Do not retry with another name or parent, and do not ask main to create it. Tell the owner which sub-Projects are needed and why, so that the owner can ask main.',
+  createHint: `Only the main session creates Projects. Do not retry with another name or parent, and do not ask main to create it. ${WHEN_RULE} When both hold, or the owner asks for a sub-Project, tell the owner which one is needed and why, so that the owner can ask main.`,
   /** Who asked for a deletion preview; a confirm token is valid only for the same caller. */
   caller: Object.freeze({ owner: 'owner', manager: 'manager' }),
   token: Object.freeze({ algorithm: 'sha256', encoding: 'hex' }),

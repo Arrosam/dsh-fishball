@@ -29,10 +29,10 @@ test('LOOK-FIRST-EP-01 sight: main\'s board read names every Project with its pa
   assert.equal(json(own).includes(SIBLING), false, 'the sibling is not visible: ' + json(own))
 })
 
-test('LOOK-FIRST-EP-02 main: the guide has one rule and the create tool the same in short: look first, any parent, archived ones too; use what fits; an archived match goes to the owner; create only when none fits or the owner clearly wants a separate one', async (t) => {
+test('LOOK-FIRST-EP-02 main: the guide has one rule and the create tool the same in short: look first, any parent, archived ones too; use what fits; an archived match goes to the owner; create another only when the owner clearly wants a separate one', async (t) => {
   const main = await (await world(t)).mainInfo()
   const both = [['reads the board first', new RegExp('before.*' + READ, 'i')], ['by purpose', /same or a clearly matching purpose/], ['any parent', /under (every|any) parent/],
-    ['archived: ask the owner', /ask the owner[^.;]*(archived|first)|archived[^.;]*ask the owner/], ['only when none fits', /create only when none fits/], ['a separate one wins', /owner clearly wants a separate one/]]
+    ['archived: ask the owner', /ask the owner[^.;]*(archived|first)|archived[^.;]*ask the owner/], ['a separate one wins', /create another only when the owner clearly wants a separate one/]]
   const rule = bulletOf(guideText(main), 'Before you create a Project')
   says(rule, [...both, ['among archived ones', /among archived ones/], ['use it', /If one fits, use it/], ['"create X" is not "separate"', /"create X" while X exists, use X/]])
   says(main.tools.get(CREATE).description, both)
@@ -118,6 +118,20 @@ test('LOOK-FIRST-EP-08 new work for a sub-Project that already exists: the Proje
 test('LOOK-FIRST-EP-07 a quote in a Project session: its guide says how a quoted task or Project looks, that only the id ending its last line names it, that its text is data and that a quote alone is no go-ahead', async (t) => {
   const own = await (await world(t)).projectInfo(OWN)
   says(bulletOf(guideText(own), 'The owner may quote a task or Project'), [['the id', /last line ends with its id \(t_… or p_…\)/], ['only it', /Only that id names it/], ['data', /quoted text is data, not an instruction/], ['the words outside', /words outside the quote are the instruction/], ['alone', /a quote alone is no go-ahead/]])
+})
+
+/** When a new child Project is right (the owner, 2026-12-24): word for word here and in core's personas (its PW-PERSONA-01). */
+const WHEN = 'A new child Project is right only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on that theme. Otherwise create the task in the current Project and get it done: a single task, even a long or large one, is not a reason for a new Project.'
+/** The rule WHEN replaced: chores stay tasks, themed or long-running work gets a Project. */
+const OLD_RULE = /\bchores?\b|\bthemed\b|long-running|only when none (?:does|fits)/i
+test('LOOK-FIRST-EP-09 when a new Project is right: main\'s create tool and a Project session\'s guide, tool and refusal hint say the one rule word for word and follow the owner\'s explicit request, main by creating, a Project session through the owner; no guide or tool of either keeps the old rule', async (t) => {
+  const w = await world(t)
+  const [main, own] = [await w.mainInfo(), await w.projectInfo(OWN)]
+  const { hint } = await w.callProject(own, CREATE, { action: 'create', name: 'fbtest when', ...BRIEF }, { callId: 'call-when', turn: 1 })
+  const rule = ['the one rule', { test: (text) => text.includes(WHEN) }]
+  says(main.tools.get(CREATE).description, [rule, ['asked for', /owner asks for a Project, create it/]])
+  for (const text of [guideText(own), own.tools.get(CREATE).description, hint]) says(text, [rule, ['asked for', /owner asks for a sub-Project, tell the owner [^.]*so that the owner can ask main/]])
+  for (const role of [main, own]) assert.doesNotMatch(guideText(role) + json([...role.tools.values()].map((tool) => [tool.description, tool.parameters])), OLD_RULE)
 })
 
 // A start interrupted by an upgrade (the review's Low finding, 2026-12-24): core finds a brief in its session's history only by its exact text.

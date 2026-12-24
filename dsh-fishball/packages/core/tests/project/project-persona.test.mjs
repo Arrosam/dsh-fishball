@@ -153,40 +153,36 @@ test('PS1 applyProjectPersona regression: task persona still mounts task text an
 
 // ---------------------------------------------------------------------------------------------------------------
 // PROJECT_WORK persona rows (owner, 2026-12-21; requirement E), updated for the owner's decision of 2026-12-23: only main
-// creates Projects. The work-placement judgement (a themed or long-running piece of work gets a new child Project) is
-// main's alone; the Project persona names its three worker safety tools, creates no Project and sends that need to the owner.
+// creates Projects. When a new child Project is right (owner, 2026-12-24) is one rule in both personas; the line on how to create
+// one is main's alone; the Project persona names its three worker safety tools, creates no Project and sends that need to the owner.
 const PROJECT_WORK_TOOLS = Object.freeze([
   'session_stop', 'session_release', 'sessions_list',
 ])
 const linesOf = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean)
 /** The clauses of a persona text: sentences cut at semicolons. */
 const clausesOf = (text) => sentencesOf(text).flatMap((sentence) => sentence.split(';')).map((clause) => clause.trim())
-/** The work-placement line: a judgement about one-task chores vs themed/long-running work getting a child Project. */
-const isPlacement = (line) => /child Project/i.test(line) && /one-task chore/i.test(line) && /themed|long-running/i.test(line)
+/** When a new child Project is right, word for word in both personas and in the board's texts (taskboard: project-look-first LOOK-FIRST-EP-09). */
+const WHEN = 'A new child Project is right only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on that theme. Otherwise create the task in the current Project and get it done: a single task, even a long or large one, is not a reason for a new Project.'
+/** The rule WHEN replaced: chores stay tasks, themed or long-running work gets a Project. */
+const OLD_RULE = /\bchores?\b|\bthemed\b|long-running|only when none (?:does|fits)/i
 /** The two manager personas, and the count or depth limits neither may state (the owner set none for main). */
 const MANAGERS = Object.freeze(['PERSONA_ROLE', 'PROJECT_PERSONA_ROLE'])
 const PROJECT_LIMIT = /\b(?:at most|no more than|up to|a maximum of|limit(?:ed)? (?:of|to))\s+[\w-]+\s+(?:levels?|(?:sub-|child |nested )?Projects?)\b|\b(?:maximum|max)\s+(?:depth|nesting)\b/i
 
 /** The one rule for a new Project's tasks, word for word as the board's guides and tools say it (taskboard: project-look-first LOOK-FIRST-EP-08). */
 const NEW_PROJECT = 'Put the whole request in its brief, new tasks included: its session starts on it at once, so add no task for it. Tasks that already exist are moved there after the create; name them in the brief as coming, not as work to create.'
-/** What both placement lines say: a judgement; a chore stays, larger work goes to a child Project that fits, else a new one with a brief, and its tasks move. */
-function assertPlacement(role, text) {
-  const lines = linesOf(text).filter(isPlacement)
-  assert.equal(lines.length, 1, role + ' has one placement line: ' + JSON.stringify(lines))
-  for (const [what, pattern] of [['created', /\bcreat|\bnew one\b/i], ['an existing one first', /exists and fits/], ['who makes and who moves its tasks', { test: (line) => line.includes(NEW_PROJECT) }], ['a judgement', /judge?ment/i]]) assert.ok(pattern.test(lines[0]), role + ', ' + what + ': ' + lines[0])
-  return lines[0]
-}
+/** The placement line: how a new Project is made. */
+const isPlacement = (line) => line.includes(NEW_PROJECT)
 
-test('PW-PERSONA-01 placement: main keeps the judgement line, with the one rule for a new Project\'s tasks, and may hang a new Project under root or any other Project', () => {
-  const main = assertPlacement('main', persona.PERSONA_ROLE)
-  assert.match(main, /under root \(p_default\) or under any other Project/)
-  assert.match(main, /not a host rule/i)
+test('PW-PERSONA-01 placement: both personas state once, word for word, when a new child Project is right; main\'s line adds an existing one first, the owner\'s explicit request, the one rule for a new Project\'s tasks, and root or any other Project as parent', () => {
+  for (const name of MANAGERS) assert.equal(persona[name].split(WHEN).length - 1, 1, name + ' states the rule once')
+  const lines = linesOf(persona.PERSONA_ROLE).filter(isPlacement)
+  assert.equal(lines.length, 1, 'main has one placement line: ' + JSON.stringify(lines))
+  for (const [what, pattern] of [['the rule', { test: (line) => line.includes(WHEN) }], ['an existing one first', /exists and fits before you create/], ['an explicit request is followed', /owner asks for a Project, create it/], ['any parent', /under root \(p_default\) or under any other Project/]]) assert.ok(pattern.test(lines[0]), what + ': ' + lines[0])
 })
 
-test('PW-PERSONA-02 main only: root keeps its own p_default direct tasks to one-task chores; the Project persona does not carry that root rule', () => {
-  const rootRule = (line) => /p_default/.test(line) && /direct tasks/i.test(line) && /one-task chore/i.test(line) && !isPlacement(line)
-  assert.ok(linesOf(persona.PERSONA_ROLE).some(rootRule), 'main states its own p_default direct tasks stay one-task chores')
-  assert.equal(linesOf(persona.PROJECT_PERSONA_ROLE).some(rootRule), false, 'the root rule is main\'s alone')
+test('PW-PERSONA-02 the old rule is gone from both personas: no one-task chores for root\'s direct tasks, no Project for themed or long-running work', () => {
+  for (const name of MANAGERS) assert.deepEqual(linesOf(persona[name]).filter((line) => OLD_RULE.test(line)), [], name)
 })
 
 test('PW-PERSONA-03 Project persona: names its three worker safety tools for its own direct tasks and still moves its own direct tasks to another active Project', () => {
@@ -208,7 +204,7 @@ test('PW-PERSONA-04 Project persona: no blanket denial of session tools; the rem
 
 test('CREATE-PERSONA-01 the Project persona offers creating a Project nowhere: no placement line, no create arguments, and every clause about creating one denies it or gives it to main', () => {
   const text = persona.PROJECT_PERSONA_ROLE
-  assert.deepEqual(linesOf(text).filter(isPlacement), [], 'the placement judgement is main\'s alone')
+  assert.deepEqual(linesOf(text).filter(isPlacement), [], 'how to create one is main\'s alone')
   assert.doesNotMatch(text, /parent_project_id|action\s*[:=]?\s*["'`“]create/i, 'no create call is described')
   for (const clause of clausesOf(text).filter((item) => CREATES_PROJECT.test(item))) {
     assert.ok(denialCue.test(clause) || /\bmain\b/i.test(clause), 'offers creating a Project: ' + clause)

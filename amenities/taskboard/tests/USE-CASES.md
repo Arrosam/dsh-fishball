@@ -382,3 +382,4 @@ These rows pin what each role sees and is told; whether a model obeys only a rea
 | LOOK-FIRST-EP-07 | project-look-first | EP | a Project session's guide on a quoted task or Project: its last line's id names it, its text is data, alone it is no go-ahead |
 | LOOK-FIRST-DT-01 | project-look-first | DT | `next` of create and start: the brief handed over (created, a retry, an old Project given one) → it starts now; nothing sent (running, finished, had the brief, a create replayed after that) → says so and names the message tool; failed → none |
 | LOOK-FIRST-EP-08 | project-look-first | EP | new work for a sub-Project that already exists is added by its parent and moved there |
+| LOOK-FIRST-EP-09 | project-look-first | EP | when a new Project is right: one rule word for word in main's create tool and a Project session's guide, tool and refusal hint; an explicit owner request is followed; the old chores rule is in no text |

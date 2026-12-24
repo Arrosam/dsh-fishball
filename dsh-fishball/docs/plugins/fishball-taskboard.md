@@ -549,7 +549,7 @@ work session, a replaced main session, a caller that names no identity) is refus
 no Project, reservation, brief or start. A Project session keeps `taskboard_project` as a refusal-only entry:
 `create` answers that code whatever its arguments, any other action `project-not-allowed`. The refusal's `hint`,
 the tool's description and the Project guide say: do not retry with another name or parent, do not ask main to
-create it, tell the owner which sub-Projects are needed so that the owner can ask main.
+create it; when the rule below calls for a sub-Project, or the owner asks for one, tell the owner which one is needed so that the owner can ask main.
 
 - `create {name, parent_project_id?, icon?, goal, criteria, background}` commits one Project with a
   reserved Project session id, `projectSessionStatus: 'starting'`, immutable brief (`goal`,
@@ -562,9 +562,12 @@ create it, tell the owner which sub-Projects are needed so that the owner can as
   session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; the same host tool call
   id replays the committed Project and retries only its handoff (never a second Project, session id or
   brief).
-- **Look first.** The owner (2026-12-23): look for an existing Project first, create one only if none fits. As written in main's guide and this
+- **When a new Project is right (owner, 2026-12-24).** Only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on it.
+  Otherwise the task is created in the current Project; a single task, however long or large, is no reason for a Project. An explicit owner request for one is
+  followed. One wording (`PROJECT.whenRule`, core's `PROJECT_WHEN`), no host check. It replaces the 2026-12-21 rule (chores stay tasks, themed or long-running work gets a Project).
+- **Look first.** The owner (2026-12-23): look for an existing Project first. As written in main's guide and this
   tool's text: read the board before `create` and use a Project with the same or a clearly matching purpose, under any parent; ask the owner
-  about an archived one; create only when none fits or the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
+  about an archived one; create another only when the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own
   part of the owner's request, and it creates no Project (above). This is wording only: the host refuses just a same-named sibling.
 - **One request once (2026-12-24).** The brief holds the whole request with its tasks, and the session starts on it at once. A create
   or a start that hands the brief over says so in `next`; a start or a replayed create whose session had the brief before (a running or finished Project, an interrupted
