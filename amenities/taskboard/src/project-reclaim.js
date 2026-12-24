@@ -29,7 +29,8 @@ export function requireNoOpenWork(doc, project, { archived, running }) {
   if (running(project)) refuse(RECLAIM.reason.running, 1)
 }
 
-const shortened = (text, max) => (codePoints(text) > max ? [...text].slice(0, max - 1).join('') + MESSAGE.ellipsis : text)
+/** `text`, cut with an ellipsis past `max` code points. */
+export const shortened = (text, max) => (codePoints(text) > max ? [...text].slice(0, max - 1).join('') + MESSAGE.ellipsis : text)
 
 /** What was done in `project` and in the sub-Projects it reclaimed before. */
 function finalStatus(doc, project) {
