@@ -3,6 +3,7 @@ import { SCHEDULE } from './constants/scheduling.js'
 import { isClosed } from './constants/statuses.js'
 import { createBoardFacts, movedNoticeId, withMovedTaskFacts } from './board-context.js'
 import { resolveBlocks } from './blocks.js'
+import { createCheckRunner } from './check-runner.js'
 import { resolveChecks } from './prompt-watch.js'
 import { resolveWatches } from './watches.js'
 import { closingJournals, forceHostStatuses } from './tasks.js'
@@ -10,10 +11,10 @@ import { claimOf } from './projects.js'
 import { nextDue } from './stall.js'
 
 /** A watch may unlock a dependent block; both may advance a procedure in this same commit. */
-export function plan(doc, { now, stateOf, held = new Set() }) {
+export function plan(doc, { now, stateOf, held = new Set(), live, issue }) {
   const observed = forceHostStatuses(doc, stateOf, { at: now, held })
   const watches = resolveWatches(observed.doc, { now, held })
-  const checks = resolveChecks(watches.doc, { now, held })
+  const checks = resolveChecks(watches.doc, { now, held, live, issue })
   const blocks = resolveBlocks(checks.doc, { now, held })
   const next = forceHostStatuses(blocks.doc, stateOf, { at: now, held })
   const deadlines = [blocks.nextAt, watches.nextAt, checks.nextAt].filter(Number.isFinite)
@@ -29,9 +30,9 @@ export function plan(doc, { now, stateOf, held = new Set() }) {
  * stamped `{projectId, taskId}`; p_default resolves to main inside core at call time and a non-Default failure is
  * retried there, never sent to main. `withdrawProjectTask(projectId, taskId)`: core's idempotent withdrawal of one
  * task's queued Project-lane records after a move; this scheduler also detects committed project_id changes.
- * `firstCheck(taskId)`: starts the Session of a watching task whose first check is due (task-lead.js).
+ * `runCheck`: core's one check of a watch (check-runner.js).
  */
-export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, firstCheck = async () => {}, now, newId, logger, language }) {
+export function createScheduler({ store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, taskRecovery, changed, runCheck, now, newId, logger, language }) {
   let timer
   // The last plan's deadline, kept for a turn end's reschedule (FIX-WAKELOOP) that runs no plan of its own.
   let planned
@@ -41,6 +42,7 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
   let disposed = false
   const warn = (error) => logger.warn(SCHEDULE.factFailed, error?.code ?? error?.name)
   const facts = createBoardFacts({ store, manager, enqueueForTask, enqueueForProject, taskRecovery, changed, stateOf, held: () => holds.keys(), now, newId, warn, language })
+  const checks = createCheckRunner({ store, runCheck, now, newId, ended: () => void evaluate(), warn })
   /** facts.evaluate, noting when its derive began (none for a Stop or a repeated end): a deadline up to then was seen. */
   const judge = async (fact) => {
     const derivedAt = await facts.evaluate(fact)
@@ -117,10 +119,15 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
         if (nextDue(store.read(), judgedSince) !== undefined) schedule(planned)
         return
       }
-      const { result } = await store.change((doc) => disposed ? {} : plan(doc, { now: now(), stateOf, held: heldTasks(doc) }))
+      const issued = []
+      const issue = () => issued[issued.push(checks.issue()) - 1]
+      const { result } = await store.change((doc) => disposed ? {} : plan(doc, { now: now(), stateOf, held: heldTasks(doc), live: checks.live(), issue }))
+        .catch((error) => { issued.forEach(checks.release); throw error })
+      if (disposed) return
       planned = result.nextAt
       schedule(result.nextAt)
-      for (const taskId of result.starts) void Promise.resolve(firstCheck(taskId)).catch(warn)
+      checks.start(result.starts)
+      checks.sweep(store.read())
       await judge()
     } catch (error) { warn(error) }
   }
@@ -147,6 +154,7 @@ export function createScheduler({ store, stateOf, manager, enqueueForTask, enque
       disposed = true
       unwatchMoves?.()
       clearTimeout(timer)
+      checks.dispose()
       facts.dispose()
     },
   })

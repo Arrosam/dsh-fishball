@@ -7,7 +7,7 @@
 import { EXCHANGE_LIMIT, EXCHANGE_TEXT, TASK_ACTION } from './constants/exchanges.js'
 import { HOST } from './constants/host.js'
 import { ID, TASK_SESSION } from './constants/persistence.js'
-import { isClosed, isWatching, WATCH_STATE } from './constants/statuses.js'
+import { isClosed } from './constants/statuses.js'
 import { ACTIVITY } from './constants/presentation.js'
 import { CODE } from './constants/transitions.js'
 import { taskInScope } from './board.js'
@@ -19,8 +19,7 @@ import { HANDOFF, handoffRecords, isStartFailed, markOnDemand, newHandoffRequest
 import { actionArgs, refusal } from './input.js'
 import { activeBindings, hasTaskSession, withActivity } from './tasks.js'
 import { isManagerStopped } from './wake.js'
-import { WATCH_TARGET } from './constants/prompt-watch.js'
-import { isPromptWatch, isScheduledWatch } from './watch/classification.js'
+import { isOnlyWatch } from './watch/classification.js'
 
 const FIELD = Object.freeze({ taskId: 'taskId' })
 /** Each action's fields; any other is refused by name. */
@@ -29,8 +28,6 @@ const ACTION_FIELDS = Object.freeze({
   [TASK_ACTION.message]: ['action', 'taskId', 'text'], [TASK_ACTION.answer]: ['action', 'taskId', 'requestId', 'text'],
   [TASK_ACTION.escalate]: ['action', 'taskId', 'requestId', 'reason', 'ownerQuestion'],
 })
-/** Whether a task may have a Session: not an old scheduled watch, nor a watching task whose watch wakes its Project or does not run. */
-const startable = (task) => !isScheduledWatch(task) && !(isWatching(task) && isPromptWatch(task) && (task.watch.target !== WATCH_TARGET.task || task.watch.state !== WATCH_STATE.armed))
 const STOP_REASON = "Stopped by the task's Project manager"
 
 /**
@@ -71,12 +68,11 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
   /**
    * Gives the task its own Session on demand, through the same journaled handoff a new card's automatic one uses
    * (handoff.js): one reserved id per task, retried under that id after a failure, and nothing done for a task already led.
-   * `byManager`: the manager made this start itself and hears its failure here; a watch's first check did not, so its manager is told.
    */
-  async function start({ taskId }, scope, byManager = true) {
+  async function start({ taskId }, scope) {
     const done = await board.write((doc, at) => {
       const task = managed(doc, taskId, scope)
-      if (!hasTaskSession(task) && !startable(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
+      if (isOnlyWatch(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
       checkNotOwnerStopped(doc, task, FIELD.taskId)
       const pending = openHandoffOf(doc, taskId)
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.
@@ -100,7 +96,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
     })
     if (done.code !== undefined) return unstarted(done.code)
     if (done.requestId === undefined) return answered(done, taskId, { session: { sessionId: done.sessionId, started: done.started } })
-    const [result] = await handoffs.run(done.requestId, (item) => item.taskId === taskId, { answered: byManager })
+    const [result] = await handoffs.run(done.requestId, (item) => item.taskId === taskId, { answered: true })
     if (result?.ok !== true) return unstarted(result?.code ?? HANDOFF.code.failed)
     return answered(done, taskId, { session: { sessionId: result.taskSessionId, started: true } })
   }
@@ -176,8 +172,6 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
       return RUN[action](rest, scope)
     },
     settled,
-    /** The first check of a watching task without a Session (prompt-watch.js): starting that Session is the check. */
-    firstCheck: (taskId) => start({ taskId }, undefined, false),
     /** The Task asks its manager; `taskId` is the caller's verified binding (task-entries.js). */
     ask: ({ taskId, question, stepId }) => board.write((doc, at) => {
       const task = doc.tasks.find((item) => item.id === taskId)

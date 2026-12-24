@@ -89,6 +89,8 @@ export const WAKE_TEXT = Object.freeze({
   watchRetired: 'its script watch was retired: the board runs no scripts, and nothing shows that its condition was met.',
   watchUnarmed: 'it has no armed watch (it is new, or the owner reopened it).',
   watchReopened: 'the owner reopened it, and its watch is paused.',
+  /** Why a work task that waited for its own watch goes on: the watch has stopped with this. */
+  watchFound: (text) => ` Its watch found: ${JSON.stringify(text)}`,
   reaction: (note) => (note ? ` Your reaction when it fires (quoted): ${JSON.stringify(note)}` : ' It has no reaction note: react as its title says.'),
   /** A task migrated from v3.2's todo (docs/design/taskboard-v4 §6) says so until its first status change. */
   migrated: `it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; `,
@@ -359,7 +361,7 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
     WAKE_TEXT.entry(task, { since: task.statusAt ?? task.createdAt, now, tally }),
     ...own.map((session) => WAKE_TEXT.session(session, now) + (restarted && session.state === SESSION_STATE.idle ? WAKE_TEXT.cutByRestart : '')),
     ...steps.map((item) => WAKE_TEXT.step(item, unitSessions(task, item, sessions))),
-    INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)),
+    INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)) + (isWatching(task) || !isPromptWatch(task) || task.watch.found === undefined || task.watch.firedAt === undefined ? '' : WAKE_TEXT.watchFound(task.watch.found.text)),
     ...(kind && strengthened(stall) ? [INDENT + WAKE_TEXT.stalled(stall.count, blockable(task, unit, own))] : []),
     ...(options.length > 0 ? [INDENT + WAKE_NOTICE.label.options, ...letteredOptions(options, INDENT)] : []),
   ].join(WAKE_NOTICE.lineSeparator)

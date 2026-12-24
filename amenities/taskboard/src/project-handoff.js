@@ -67,9 +67,6 @@ export function boundProjectSessionId(project) {
   return bound || project.projectSessionStatus === SESSION.status.active ? sessionId : null
 }
 
-/** Whether DSH archived the Session `sessionId` (a task's own), read on use. */
-export const sessionArchived = (sessionId) => { const ids = archivedIds(); return Array.isArray(ids) && ids.includes(sessionId) }
-
 /** Whether this Project's Project Session is archived now, read from core/DSH on use. */
 export function projectSessionArchived(project) {
   const sessionId = projectSessionIdOf(project)
@@ -82,7 +79,8 @@ export function projectSessionArchived(project) {
       if (typeof answer === 'boolean') return answer
     }
   } catch { /* fall back to the registry set */ }
-  return sessionArchived(sessionId)
+  const ids = archivedIds()
+  return Array.isArray(ids) && ids.includes(sessionId)
 }
 
 /** Whether this Project's live Agent is running now; never stored and false for sessionless Projects. */

@@ -172,7 +172,7 @@ export async function apply(ctx, config) {
     const withdrawProjectTask = typeof boardQueue.withdrawProjectTask === 'function'
       ? (projectId, taskId) => boardQueue.withdrawProjectTask(projectId, taskId) : undefined
     const scheduler = createScheduler({
-      store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, changed: sourceChanged, firstCheck: async (taskId) => bound?.firstCheck(taskId), now, newId, logger,
+      store, stateOf, manager, enqueueForTask, enqueueForProject, withdrawProjectTask, changed: sourceChanged, runCheck: instance.taskSessions?.runCheck && ((request) => instance.taskSessions.runCheck(request)), now, newId, logger,
       taskRecovery: typeof ports.taskRecoverable === 'function' ? (taskId) => ports.taskRecoverable(taskId) : undefined,
       // The wake-loop guard's owner question card is worded in the owner's language (FIX-WAKELOOP, src/stall.js).
       language,

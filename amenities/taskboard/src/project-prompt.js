@@ -41,8 +41,8 @@ function projectGuide(taskSessions) {
   ].join('\n')
 }
 
-/** A watch in one line of the snapshot; its prompt is on the card. */
-const watchSummary = ({ state, everyMinutes, nextCheckAt, hold, lastCheck }) => ({ state, everyMinutes, nextCheckAt, hold, ...(lastCheck?.failed ? { lastCheck } : {}) })
+/** A watch in one line of the snapshot; its prompt is on the card. No time of a check: each one would write the snapshot into the conversation again. */
+const watchSummary = ({ state, everyMinutes, hold, found }) => ({ state, everyMinutes, ...(hold === undefined ? {} : { hold }), ...(found ? { found } : {}) })
 const taskSummary = (task) => isClosed(task)
   ? { id: task.id, title: task.title, status: task.status, version: task.version, ...(task.latestReport ? { latestReport: task.latestReport } : {}) }
   : {

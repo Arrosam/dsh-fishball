@@ -22,7 +22,7 @@ import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldReq
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
-import { checkCurrent, checkSettled, checksEnded, wasCheck } from './prompt-watch.js'
+import { waitsForWatch } from './prompt-watch.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
 
@@ -303,14 +303,16 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       const wake = { ...wakes[id] }
       const run = unit === task ? undefined : runOf(unit)
       // A Task waiting for its manager's answer (exchanges.js) is not followed up meanwhile: the answer itself continues it.
-      const blocked = holds.has(task.id) || holds.has(id) || awaitsManager(task, unit)
+      // One that only waits for its own watch neither: once that stops, it is told anew. Words of the owner it has not read yet go first.
+      const watched = waitsForWatch(task) && !(wake.owner !== undefined && wake.pendingKey !== undefined)
+      const blocked = holds.has(task.id) || holds.has(id) || watched || awaitsManager(task, unit)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
       // An attached worker running or waiting answers the task, but the current fire notice on the task's own lane is
       // still undelivered: dropping its edge here would derive a fresh generic follow-up once the worker goes idle,
       // duplicating a fire the task has not yet handled (A04). Re-arming or closing clears it via !awaitsFishball.
       const keepFire = unit === task && answered(own) && wake.edge === fireEdge && wake.recipient !== undefined
-      if (!awaitsFishball(task, unit) || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
+      if (!awaitsFishball(task, unit) || watched || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
         delete wake.edge
         delete wake.recipient
         delete wake.projectId
@@ -501,12 +503,12 @@ function withStallBlock(doc, { taskId, unitId, count, instruction }, { at, newId
 export const movedNoticeId = (task) => [SCHEDULE.notice.move + task.id, task.project_id, task.version].join(SCHEDULE.notice.separator)
 
 /**
- * A Project-lane fact recorded for a task that is already closed: final-approval completion (`closed: true`) or
- * the owner's Drop (`outcome: dropped`). Core's Project-lane task stamp refuses closed tasks, so these facts
+ * A Project-lane fact that stands though its task is closed: final-approval completion (`closed: true`),
+ * the owner's Drop (`outcome: dropped`) or what a watch found (`foundId`). Core's Project-lane task stamp refuses closed tasks, so these facts
  * publish as the owning Project's project-level record (taskId null, the task named in payloadRef.taskIds) and
  * follow the task's current Project when a deletion sink moves its closed record to Default.
  */
-const terminalProjectFact = (fact) => fact?.closed === true || fact?.outcome === STATUS.dropped
+const terminalProjectFact = (fact) => fact?.closed === true || fact?.outcome === STATUS.dropped || fact?.foundId !== undefined
 
 /**
  * PS1 task move bookkeeping (design §5.3): retire the old Project's manager facts for `taskId`, leave one destination
@@ -537,7 +539,7 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
     // request or failure filed after the move, before this observer ran, is already addressed to the new manager; older
     // ones are told again below (readdressFailure, readdressRequests).
     const own = (fact.exchangeId !== undefined || fact.failure !== undefined) && fact.projectId === task.project_id
-    if ((fact.instruction === true || fact.wake === false || fact.retiredArmId !== undefined || own) && !fact.closed) {
+    if ((fact.instruction === true || fact.wake === false || fact.retiredArmId !== undefined || fact.foundId !== undefined || own) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
       if (!isDeepStrictEqual(moved, fact)) changed = true
@@ -617,14 +619,14 @@ function projection(doc, { stateOf, held, stopping }, available) {
     const { task, sessions } = current
     const open = !holds.has(taskId)
     const wake = doc.wakes[ref.stepId ?? taskId]
+    // What a watch found is news for the owner, whatever became of the task since (prompt-watch.js checkEnded).
+    if (ref.foundId !== undefined) return { ref, task, ready: open }
     // A Project manager fact is stamped with the Project that owned the task when it was recorded. Once the task
     // moves, the old Project's queued fact is stale (never delivered there); for live tasks a closed or closing task
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
     if (ref.projectId !== undefined && task.project_id !== ref.projectId) return undefined
     // Kept while a close is in flight, unlike what follows: that close may be refused.
     if (ref.retiredArmId) return retiredNoticeCurrent(doc, ref) ? { ref, task, ready: open } : undefined
-    // A watch's check: only its newest, and only while the watch runs (prompt-watch.js).
-    if (ref.checkId !== undefined) return checkCurrent(doc, ref, key) ? { ref, task, ready: open } : undefined
     if (ref.closed) return task.status === STATUS.done && wake?.approval === key ? { ref, task, ready: open } : undefined
     // PS1: an owner Drop notice stays deliverable only while its task is still dropped in that same Project.
     if (ref.outcome === STATUS.dropped) return task.status === STATUS.dropped ? { ref, task, ready: open } : undefined
@@ -720,12 +722,12 @@ function projection(doc, { stateOf, held, stopping }, available) {
   }
   // Core hands every member of one message the same siblings array: work its group out once, not per member.
   const groups = new WeakMap()
-  const actionableRef = ({ ref }) => !ref.closed && ref.checkId === undefined
+  const actionableRef = ({ ref }) => !ref.closed && ref.foundId === undefined
   function groupOf(siblings) {
     if (!groups.has(siblings)) {
       const waking = siblings.filter((member) => !isContext(member))
-      // L04: completion facts are standalone information, not tasks needing follow-up, and a watch's check is its own
-      // text; only actionable waking members count toward the grouped follow-up head/tail.
+      // L04: completion facts are standalone information, not tasks needing follow-up, and so is what a watch
+      // found; only actionable waking members count toward the grouped follow-up head/tail.
       const actionable = waking.filter((member) => runnable(member).some(actionableRef))
       const woken = new Set(actionable.flatMap((member) => runnable(member).filter(actionableRef).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
       groups.set(siblings, { waking, actionable, woken })
@@ -765,8 +767,6 @@ function settleFact(doc, record, outcome, at, failed = false) {
   const { key, seq, payloadRef, timeMs } = record
   // A fact whose turn ended in an error is dropped for good, read or not (owner, 2026-12-24): like a read one it is not sent again.
   const over = outcome === FACT.admitted || failed
-  // A check is no reminder and no instruction: it leaves no trace on its task's wakes.
-  if (payloadRef?.checkId !== undefined) return { doc: checkSettled(doc, payloadRef, key, at, { admitted: outcome === FACT.admitted, failed }) }
   if (payloadRef?.needsStart !== undefined) return { doc: (over ? startRead : startUnread)(doc, payloadRef.needsStart, key) }
   // Only merged legacy records carry a wake bit per cause. New queue records store the
   // derived class; a context such as step approval may still name its task.
@@ -779,7 +779,7 @@ function settleFact(doc, record, outcome, at, failed = false) {
     next = { ...doc, legacy: remaining }
   }
   // Withdrawn for a move or a close that was tried, or its turn was stopped: told again, a bounded number of times.
-  if (!over && payloadRef?.retiredArmId !== undefined && retiredNoticeCurrent(next, payloadRef)) next = redeliver(next, record)
+  if (!over && (payloadRef?.foundId !== undefined || (payloadRef?.retiredArmId !== undefined && retiredNoticeCurrent(next, payloadRef)))) next = redeliver(next, record)
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
     if (!over && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
@@ -787,8 +787,8 @@ function settleFact(doc, record, outcome, at, failed = false) {
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, over)
     if (!over && outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
-    // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
-    if (ref.outcome === STATUS.dropped) continue
+    // A Drop notice or a watch's find tells the Project manager; it is no wake of that task (no task activity/latch).
+    if (ref.outcome === STATUS.dropped || ref.foundId !== undefined) continue
     const prior = next.wakes[taskId]
     if (prior?.approval === key) {
       const { approval: _approval, ...rest } = prior
@@ -836,8 +836,7 @@ function settleFact(doc, record, outcome, at, failed = false) {
  * In-flight suppression is per occurrence, never a gate on another call. Failures back off on
  * one persistence timer; a hung call consumes neither that timer nor any other fact's chance.
  */
-function publisher({ store, manager, enqueueForTask, enqueueForProject, now, warn, setTimer, clearTimer }) {
-  const outdated = (doc, fact) => fact.checkId !== undefined && !checkCurrent(doc, fact, fact.noticeId)
+function publisher({ store, manager, enqueueForTask, enqueueForProject, warn, setTimer, clearTimer }) {
   const busy = new Set()
   const failed = new Set()
   const retry = SCHEDULE.notifyRetry
@@ -852,9 +851,9 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, now, war
   }
   async function send(group) {
     const ids = group.map(({ noticeId }) => noticeId)
-    const [first] = group
     try {
       const events = group.map(boardEvent)
+      const [first] = group
       // A task's own fact (FACT_RECIPIENT.task) is a group of one: it has no turn, or (B05) its own Session's turn end,
       // which follows up that task alone. It goes to its task's Session alone, never to main, and a refusal is retried
       // there like any failed publication.
@@ -881,14 +880,6 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, now, war
       })
     } catch (error) {
       if (closed) return
-      // A round that cannot be handed over is dropped, never tried again before the next one (the owner, 2026-12-24).
-      if (first.checkId !== undefined) {
-        await store.change((doc) => {
-          const { [first.noticeId]: _round, ...facts } = doc.facts
-          return { doc: checkSettled({ ...doc, facts }, first, first.noticeId, now(), { failed: true }) }
-        }).catch(warn)
-        return warn(error)
-      }
       for (const id of ids) failed.add(id)
       if (!timer && store.canWrite()) {
         timer = setTimer(retryFailed, delay)
@@ -912,7 +903,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, now, war
       // completion, even when another task's close has since replaced doc.closing; recovery (L09) settles it under
       // this original key.
       if (item[COMPLETION.pending] === true) continue
-      if (outdated(doc, item) || (item.retiredArmId !== undefined && !retiredNoticeCurrent(doc, item))) { stale.push(item.noticeId); continue }
+      if (item.retiredArmId !== undefined && !retiredNoticeCurrent(doc, item)) { stale.push(item.noticeId); continue }
       // Core withdraws a retirement notice of a task being closed; it is still owed if that close is refused.
       if (item.retiredArmId !== undefined && isWholeTaskClosing(doc, item.taskIds[0])) continue
       // A terminal Project outcome (closed completion or owner Drop) is still published under its original key
@@ -952,7 +943,7 @@ function publisher({ store, manager, enqueueForTask, enqueueForProject, now, war
         const fact = facts[id]
         if (!fact) continue
         const task = current.tasks.find((item) => item.id === fact.taskIds?.[0])
-        if (outdated(current, fact) || (fact.retiredArmId !== undefined ? !retiredNoticeCurrent(current, fact) : task !== undefined && task.project_id !== fact.projectId)) {
+        if (fact.retiredArmId !== undefined ? !retiredNoticeCurrent(current, fact) : task !== undefined && task.project_id !== fact.projectId) {
           delete facts[id]
           removed = true
         }
@@ -995,7 +986,7 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
   }
   const options = { stateOf, newId: issue, held: holds, restart, stopping: fenced, taskRecovery, warn, now, language }
   const available = () => !closed && !fenced(FACT.mainLane) && store.canWrite()
-  const publications = publisher({ store, manager, enqueueForTask, enqueueForProject, now, warn, setTimer, clearTimer })
+  const publications = publisher({ store, manager, enqueueForTask, enqueueForProject, warn, setTimer, clearTimer })
   const wakeSource = Object.freeze({
     origin: WAKE_ORIGIN.board,
     isCurrent: (record) => view?.isCurrent(record) ?? false,
@@ -1040,8 +1031,8 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       if (closed) return {}
       if (stopping) {
         // A Project being deleted takes no write.
-        if (projectStop) return { doc: claimOf(doc)?.projects.has(projectId) ? withConsumedTurn(doc, fact) : checksEnded(projectTurnEnded(withConsumedTurn(doc, fact), fact), fact, now()) }
-        return { doc: checksEnded(withConsumedTurn(taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue), fact), fact, now()) }
+        if (projectStop) return { doc: claimOf(doc)?.projects.has(projectId) ? withConsumedTurn(doc, fact) : projectTurnEnded(withConsumedTurn(doc, fact), fact) }
+        return { doc: withConsumedTurn(taskId === undefined ? { ...doc, paused: { reason: PAUSE_REASON.ownerStop, at: now() } } : taskStopped(doc, fact, now(), issue), fact) }
       }
       const repeat = !doc.paused && fact?.outcome === TURN_OUTCOME.completed && (taskId === undefined || !isStopped(doc, taskId))
       derivedAt = now()
@@ -1052,10 +1043,10 @@ export function createBoardFacts({ store, manager, enqueueForTask, enqueueForPro
       const claimed = claimOf(doc)?.projects
       // A completed one is not displaced by a later error: that first turn did complete.
       if (projectId !== undefined && end && turnEnds.get(projectId)?.outcome !== TURN_OUTCOME.completed) turnEnds.set(projectId, fact)
-      const ended = [...turnEnds].filter(([id]) => !claimed?.has(id)).reduce((next, [id, last]) => { turnEnds.delete(id); return projectTurnEnded(next, last) }, end ? checksEnded(consumedDoc, fact, now()) : consumedDoc)
+      const ended = [...turnEnds].filter(([id]) => !claimed?.has(id)).reduce((next, [id, last]) => { turnEnds.delete(id); return projectTurnEnded(next, last) }, consumedDoc)
       // A completed turn of the Session itself means it leads the task again: the card shows no failure and a later move tells none.
       if (taskId !== undefined && fact.outcome === TURN_OUTCOME.completed && ended.wakes[taskId]?.failed) return { doc: turnCompleted(ended, taskId) }
-      return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted && !wasCheck(doc, fact) ? taskFailed(ended, fact, end, now()) : ended }
+      return { doc: taskId !== undefined && fact.outcome === TURN_OUTCOME.interrupted ? taskFailed(ended, fact, end, now()) : ended }
     })
     if (stopping && !projectStop) fence(lane, -1)
     // A changed hold or worker observation need not have changed the document.

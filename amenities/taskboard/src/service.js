@@ -10,15 +10,15 @@ import { PROJECT } from './constants/projects.js'
 import { SCHEDULE } from './constants/scheduling.js'
 import { CLOSED_STATUSES, isClosed, isWatching, STATUS, TASK_KIND } from './constants/statuses.js'
 import { CODE, canonicalProjectCode } from './constants/transitions.js'
-import { PROMPT_WATCH, WATCH_ACTION, WATCH_TARGET } from './constants/prompt-watch.js'
-import { foundChanges, isWatchWrite, pausedWatch, resumedWatch } from './prompt-watch.js'
+import { WATCH_ACTION } from './constants/prompt-watch.js'
+import { isWatchWrite, pausedWatch, resumedWatch } from './prompt-watch.js'
 import { checkOwnWatch, checkWatchAuthor, isPromptWatch, saveWatch } from './watches.js'
 import { addTasks, appendTask, armWatchingTask, changeMemo, checkUpdateArm, projectForScope, readArgs, reportTask, taskInScope, updateTask } from './board.js'
 import { isStopped } from './wake.js'
 import { EXCHANGE_TEXT } from './constants/exchanges.js'
 import { checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQuestionFor, pendingHook } from './blocks.js'
 import { defaultLimits } from './limits.js'
-import { isScheduledWatch } from './watch/classification.js'
+import { isOnlyWatch } from './watch/classification.js'
 import { actionArgs, checkFields, invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue, revisedTask, checkVersion } from './input.js'
 import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, taskResumed, toldByAnswer, unpaused } from './board-context.js'
 import { activeBindings, attach, closeBindings, hasTaskSession, isActive, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
@@ -51,17 +51,14 @@ const PROJECT_MESSAGE = Object.freeze({
   state: Object.freeze({ queued: 'queued' }),
   delivered: Object.freeze([PROJECT.session.handoff.queued, PROJECT.session.handoff.admitted]),
 })
-/** Each watch action's fields; `found` is the woken session's alone. */
 const WATCH_FIELDS = Object.freeze({
   [WATCH_ACTION.pause]: ['action', 'id', 'expectedVersion'], [WATCH_ACTION.resume]: ['action', 'id', 'expectedVersion'],
-  [WATCH_ACTION.found]: ['action', 'id', 'armId', 'text', 'expectedVersion'],
 })
 const RUN_WATCH = Object.freeze({
-  [WATCH_ACTION.pause]: (task) => ({ watch: pausedWatch(task) }), [WATCH_ACTION.resume]: (task, _args, clock) => ({ watch: resumedWatch(task, clock) }),
-  [WATCH_ACTION.found]: (task, args, { at }) => foundChanges(task, args, at),
+  [WATCH_ACTION.pause]: pausedWatch, [WATCH_ACTION.resume]: resumedWatch,
 })
-/** What a task session may give with taskboard_watch_own: exactly one of its three uses. */
-const OWN_WATCH = Object.freeze({ hook: 'hook', watch: 'watch', action: 'action' })
+/** What a task session may give with taskboard_watch_own: exactly one of its two uses. */
+const OWN_WATCH = Object.freeze({ hook: 'hook', watch: 'watch' })
 /**
  * The scope a manager's write keeps. Main may set, change, pause and stop the watches of every Project (the owner, 2026-12-24);
  * `allowed` says the call does nothing else, and any other write stays pinned to main's own Project.
@@ -170,8 +167,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * `author`: the calling Session's id, which an arm (status watching) needs to be the card's own (A02);
    * `feedback`: how a userFeedback block is taken (main's projected question unless given, C04).
    */
-  const updatedDoc = (doc, args, at, { author, feedback, scope } = {}) => {
-    const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback, scope, archivedOf: projectArchived, ownSessions: splitTaskSessions() }).doc.tasks, { at })
+  const updatedDoc = (doc, args, at, { author, feedback, scope, ownWatch } = {}) => {
+    const next = withTasks(doc, updateTask(doc, args, at, sessionsFor(doc), { newId, author, feedback, scope, archivedOf: projectArchived, ownWatch }).doc.tasks, { at })
     // Changing the task deals with what its Session gave up over; handing it to another Project does not.
     return Object.hasOwn(args, 'project_id') ? next : handled(next, args.id)
   }
@@ -323,35 +320,26 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   }
 
   /**
-   * A task session's own watch: `watch` sets it (null ends a work task's), `action: "found"` ends it with its report, `hook` arms
-   * an old watching card. `author` is checked against the card's binding in the write itself.
+   * A task session's own watch: `watch` sets it (null ends it), `hook` arms an old watching card. `author` is checked against the
+   * card's binding in the write itself.
    */
   async function watchOwn({ taskId, expectedVersion, ...args }, author) {
-    const [use, ...more] = Object.values(OWN_WATCH).filter((name) => Object.hasOwn(args, name))
-    if (use === undefined || more.length > 0) invalid(Object.values(OWN_WATCH).join('|'))
-    if (use === OWN_WATCH.hook) return armOwn({ taskId, hook: args.hook, expectedVersion }, author)
-    if (use === OWN_WATCH.watch ? isRecord(args.watch) && Object.hasOwn(args.watch, 'target') : args.action !== WATCH_ACTION.found) invalid(use === OWN_WATCH.watch ? 'watch.target' : use)
+    const uses = Object.values(OWN_WATCH).filter((name) => Object.hasOwn(args, name))
+    if (uses.length !== 1) invalid(Object.values(OWN_WATCH).join('|'))
+    if (uses[0] === OWN_WATCH.hook) return armOwn({ taskId, hook: args.hook, expectedVersion }, author)
     await board.write((doc, at) => {
-      const task = openTaskIn(doc, taskId, expectedVersion)
-      checkWatchAuthor(task, author)
-      if (use === OWN_WATCH.watch) return { doc: updatedDoc(doc, { id: taskId, watch: args.watch }, at) }
-      if (task.watch?.target !== WATCH_TARGET.task) throw refusal(CODE.watchStateConflict, 'watch', undefined, { hint: PROMPT_WATCH.hint.state })
-      return { doc: withWatchAction(doc, task, args, at) }
+      checkWatchAuthor(openTaskIn(doc, taskId, expectedVersion), author)
+      return { doc: updatedDoc(doc, { id: taskId, watch: args.watch }, at, { ownWatch: true }) }
     })
     return readOwn({ taskId })
   }
-  const withWatchAction = (doc, task, args, at) => handled(withTask(doc, task, revisedTask(task, RUN_WATCH[args.action](task, args, { at, newId }), at)), task.id)
-  /**
-   * taskboard_watch and the owner's Pause and Resume. A watch that wakes the caller's own Project session is the only one the
-   * caller may report as found; the task's own session reports its own (watchOwn).
-   */
+  /** taskboard_watch and the owner's Pause and Resume. */
   async function manageWatch(args, scope) {
     const { action, id, expectedVersion } = actionArgs(args, WATCH_FIELDS)
     const done = await board.write((doc, at) => {
-      const task = taskInScope(doc, id, 'id', watchScope(scope, action !== WATCH_ACTION.found))
+      const task = taskInScope(doc, id, 'id', watchScope(scope, true))
       checkVersion(task, expectedVersion)
-      if (action === WATCH_ACTION.found && task.watch?.target !== WATCH_TARGET.project) throw refusal(CODE.taskNotOwned, 'id')
-      return { doc: withWatchAction(doc, task, args, at) }
+      return { doc: handled(withTask(doc, task, revisedTask(task, { watch: RUN_WATCH[action](task, { at, newId }) }, at)), id) }
     })
     return { ...done, task: taskOut(id) }
   }
@@ -397,7 +385,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   function attachedDoc(doc, claim, expectedVersion, at, scope) {
     if (scope !== undefined) taskInScope(doc, claim.taskId, 'taskId', scope)
     const openTask = openTaskIn(doc, claim.taskId, expectedVersion)
-    if (isScheduledWatch(openTask)) throw refusal(CODE.watchNotAttachable, 'taskId')
+    if (isOnlyWatch(openTask)) throw refusal(CODE.watchNotAttachable, 'taskId')
     // A close still owns its worker until stop/release finishes, even after detachment.
     return attach(doc, claim, { at, newId, closing: closes.owns(claim) })
   }
@@ -412,7 +400,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (!isRecord(args)) invalid()
     checkSessionId(args.sessionId)
     const guardTask = typeof args.taskId === 'string' ? store.read().tasks.find((task) => task.id === args.taskId) : undefined
-    if (isScheduledWatch(guardTask)) throw refusal(CODE.watchNotAttachable, 'taskId')
+    if (isOnlyWatch(guardTask)) throw refusal(CODE.watchNotAttachable, 'taskId')
     if (scope !== undefined) {
       // A scoped caller's foreign/missing task and a worker already bound to another task are refused before
       // resolveTarget/refresh reaches the connector or managed-session service.
@@ -476,7 +464,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
       }
       // Closed cards retain their pair but can be pruned in this very commit.
       const task = openTaskIn(doc, taskId)
-      if (isScheduledWatch(task)) throw refusal(CODE.watchNoTaskSession, TASK_SESSION.field)
+      if (isOnlyWatch(task)) throw refusal(CODE.watchNoTaskSession, TASK_SESSION.field)
       if (task.taskSessionId != null || owner) throw refusal(CODE.sessionAlreadyBound, TASK_SESSION.field)
       // S04a: the journal records the binding in the same write, so a restart after binding knows it was reached.
       const next = markHandoffBound(doc, taskId, taskSessionId, at)
@@ -695,7 +683,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * cards, creates none, and retries only the items whose handoff is not yet admitted. Without core's
    * `reserve`/`ensure` members it falls back to S04's one-shot `create` handoff. `ownerWords`: the host's
    * snapshot for this call (owner-words.js).
-   * A watching card is handed off to nobody here: its first check starts its Session (prompt-watch.js). It has no journal item and
+   * A watching card is handed off to nobody here: it has no Session (prompt-watch.js), so no journal item, and
    * answers its `watch` instead of a handoff.
    */
   async function add(args, ownerWords, options = {}) {
@@ -703,7 +691,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const scope = watchScope(options?.scope, watching)
     // A replayed request is answered from its receipt before anything is validated again or the setting is read.
     const replayed = nonblank(options?.requestId) && handoffRecordOf(store.read(), options.requestId) !== undefined
-    const addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, { archivedOf: projectArchived, ownSessions: splitTaskSessions() })
+    const addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, { archivedOf: projectArchived })
     const watchesIn = (doc, created) => new Set(created.filter((card) => isWatching(doc.tasks.find((task) => task.id === card.id))).map((card) => card.id))
     /** The batch's answer: a watching card its watch, with the turns it can use; every other card its own handoff. */
     const answer = (done, handoffOf) => {
@@ -843,8 +831,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     update: updateTaskTool,
     memo: (args) => board.write((doc, at) => changeMemo(doc, args, at, newId)),
     attach: attachSession, detach: detachSession, settings, taskPort: boardPort,
-    /** taskboard_watch, the owner's watch routes and the first check of a watching task without a Session (prompt-watch.js). */
-    manageWatch, saveWatch: saveOwnerWatch, pauseWatch: ownerWatch(WATCH_ACTION.pause), resumeWatch: ownerWatch(WATCH_ACTION.resume), firstCheck: lead.firstCheck,
+    /** taskboard_watch and the owner's watch routes (prompt-watch.js). */
+    manageWatch, saveWatch: saveOwnerWatch, pauseWatch: ownerWatch(WATCH_ACTION.pause), resumeWatch: ownerWatch(WATCH_ACTION.resume),
     ...reviews, ...procedures, ...projects,
     recoverClose: closes.recover,
   })

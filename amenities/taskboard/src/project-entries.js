@@ -31,8 +31,7 @@ const FIELD_TEXT = Object.freeze({
     requestId: OWN_PROJECT_TEXT.requestId, reason: OWN_PROJECT_TEXT.escalateReason, ownerQuestion: OWN_PROJECT_TEXT.ownerQuestion,
   }),
   watch: Object.freeze({
-    action: OWN_PROJECT_TEXT.watchAction, id: OWN_PROJECT_TEXT.watchId, armId: OWN_PROJECT_TEXT.armId, text: OWN_PROJECT_TEXT.foundText,
-    expectedVersion: OWN_PROJECT_TEXT.expectedVersion,
+    action: OWN_PROJECT_TEXT.watchAction, id: OWN_PROJECT_TEXT.watchId, expectedVersion: OWN_PROJECT_TEXT.expectedVersion,
   }),
   procedure: Object.freeze({
     action: OWN_PROJECT_TEXT.procedureAction, name: OWN_PROJECT_TEXT.procedureName, project_id: OWN_PROJECT_TEXT.procedureScope,

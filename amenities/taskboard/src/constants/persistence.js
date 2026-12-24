@@ -42,6 +42,8 @@ export const ID = Object.freeze({
   exchange: 'ex_',
   /** One arm of a watch (prompt-watch.js). */
   watchArm: 'wa_',
+  /** One check of a watch. */
+  watchCheck: 'wc_',
   /** The UI's short session label: 'S-' and the first characters of the remote id. */
   shortSessionPrefix: 'S-',
 })

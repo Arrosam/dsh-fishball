@@ -161,13 +161,11 @@ export const CODE = Object.freeze({
   archiveIncomplete: 'TASK_ARCHIVE_INCOMPLETE',
   /** L07/L08: the owner's reopen could not restore the closed task's original Session; the card stays closed. */
   reopenFailed: 'TASK_REOPEN_FAILED',
-  /** A watch (prompt-watch.js) that is not in a state the call fits, or whose arm was replaced. */
+  /** A watch (prompt-watch.js) that is not in a state the call fits. */
   watchStateConflict: 'watch-state-conflict',
-  /** An old scheduled watch takes no worker; a watching task whose watch does not run, or wakes its Project, takes no task session. */
+  /** A watching task that is only its watch takes no worker and no task session (watch/classification.js isOnlyWatch). */
   watchNotAttachable: 'watch-not-attachable',
   watchNoTaskSession: 'watch-no-task-session',
-  /** A new watching task needs a task session of its own, and starting those by itself is switched off. */
-  taskSessionsDisabled: 'task-sessions-disabled',
   ...TRANSITION_CODE,
 })
 

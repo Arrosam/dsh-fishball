@@ -21,7 +21,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   task is a **watch**: a prompt and a countdown (see Watches below). It is `watching` or `dropped`. There is no `todo`.
   Each new work task gets its own task session, its engineering lead (`taskSessions`, on by default); with
   the setting off a new task is a board card until its manager starts that session. A watching
-  task gets one at its first check (Project sessions work either way).
+  task has none (Project sessions work either way).
 - **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`), Project
   `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
   guarded `taskboard_project_message` to a non-Default Project session, main-only memos, and the
@@ -121,12 +121,14 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   answer unlocks it as usual). A unit that cannot be blocked (a watching task) stops waking after four. The guides and
   core's personas tell managers to block a task with a hook when the owner says to hold off.
 - **Watches** ([design](<../../docs/design/simple-watch/README.md>)): every so many whole minutes (60 by default, from 1 up, no other
-  limit) a prompt wakes one session: the task's own, or its Project's (main for Default). A Project session sets watches for itself and
-  its tasks; main for itself and for any Project's or task's session, and in another Project it can change nothing but the watch; a task
-  session for itself; the owner with **New watch**. Each check is one model turn, also with no news, and the form and the tools show how many a day that can be.
-  A busy session skips the round, so the owner's messages, answers and permission requests always come first; a failed check is not
-  repeated before the next one, and the card says so. A session that is archived, stopped or failed to start is not woken; the card shows
-  why. A quiet check counts as no reminder. The woken session reports what it **found**: the watch stops and the tasks waiting for it go on.
+  limit) a prompt runs once in a new session of its own, which is closed again and wakes nobody. A Project session sets watches in its
+  own Project, a task session on its own task, the owner with **New watch**; main in every Project, where it can change nothing else. Each
+  check is one model turn, also with no news, and the form and the tools show how many a day that can be. At most one check per watch and
+  three on the board run at once. A check knows its prompt, what was reported before and a short note of its own; it reads files, runs
+  commands and reaches the web, but changes no file, asks for no permission and has only the connected tools the owner named in
+  Fishball's settings. What it **found** stops the watch, releases the tasks that wait for it and goes once to the session that manages
+  the task, for the owner to hear. A failed check is only shown and not repeated before the next one. A task that waits for a watch it set
+  itself is not reminded. An archived Project's watches stop.
 - **Blocks and old watches**: A block requires one time, dependency, or user-feedback hook, at creation
   too. An old watching task with a timer, time or task-done trigger fires and stays `watching` (shown **Fired**) with one `watchNoticeCurrent`
   trigger fact for its task Session; the task's response and single re-arm (new arm id) replace that
@@ -204,6 +206,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `src/projects.js`, `src/procedures.js` | Projects: names, paths, counts, the deletion scope and its fence; procedures: the library, a task's copy and its hold, the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
 | `src/blocks.js`, `src/prompt-watch.js` | block resolution; watches: definition, countdown, checks, what holds one |
+| `src/check-runner.js` | the checks that run now, and their cancelling |
 | `src/watches.js`, `src/watch/*.js` | the triggers of old watching tasks; what a stored watch is, the upgrade of removed script watches and the board's backups |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
 | `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default on); `src/routes.js`, `src/view.js`: owner routes and board/Project view |

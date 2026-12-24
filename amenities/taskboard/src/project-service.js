@@ -565,6 +565,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
     // Archive state lives in core/DSH and writes no board document: publish a frame so open Project pages
     // immediately read Archived/active again (even a partial core failure may have changed the archive set).
     publishFrame()
+    // The same holds for the watches of an archived Project: their running checks end now (check-runner.js sweep).
+    void board.write(() => ({})).catch(() => {})
     if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
     if (unarchive) await changed((doc) => tellUnarchived(doc, wereArchived))

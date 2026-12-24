@@ -75,18 +75,16 @@ window.__ModuleLoader__.load({
       const toneOf = ({ state, hold }) => (hold ? 'held' : state)
       const checkText = (t, { lastCheck }, clock) => (!lastCheck ? t('watchNoCheck')
         : t(lastCheck.failed ? 'watchCheckFailed' : 'watchChecked', { time: clock(lastCheck.at) ?? '', code: lastCheck.code ? ' (' + lastCheck.code + ')' : '' }))
-      const targetText = (t, view, task) => t('watchTarget.' + (task.watch.target === 'task' ? 'task' : task.project_id === view.defaultProjectId ? 'main' : 'project'))
-      /** A watch's facts: what it asks, how often, when next, and how the last check went. */
+      /** A watch's facts: what it asks, how often, when next, how the last check went and what one found. */
       const WatchFacts = ({ task, view, view: { t, clock }, watch = task.watch }) => h(React.Fragment, null,
         h('p', { className: S.watchPrompt }, watch.prompt),
         h('div', { className: S.watchLine, [HOOK.watch]: toneOf(watch) },
           h('span', null, plural(t, 'watchEach', watch.everyMinutes)),
-          Number.isFinite(watch.nextCheckAt) ? h(Countdown, { t, at: watch.nextCheckAt, skew: view.skew }) : null,
-          watch.hold ? h('span', { className: S.watchHeld }, t('watchHold.' + watch.hold)) : null,
-          watch.state === 'fired' ? h('span', null, t('watchFoundAt', { time: clock(watch.firedAt) ?? '' })) : null),
+          watch.checking ? h('span', null, t('watchDue')) : Number.isFinite(watch.nextCheckAt) ? h(Countdown, { t, at: watch.nextCheckAt, skew: view.skew }) : null,
+          watch.hold ? h('span', { className: S.watchHeld }, t('watchHold.' + watch.hold)) : null),
         h('div', { className: S.watchLine },
-          h('span', { className: watch.lastCheck?.failed ? S.watchHeld : undefined, [HOOK.watchCheck]: watch.lastCheck?.failed ? 'failed' : watch.lastCheck ? 'done' : 'none' }, checkText(t, watch, clock)),
-          h('span', null, targetText(t, view, task))))
+          h('span', { className: watch.lastCheck?.failed ? S.watchHeld : undefined, [HOOK.watchCheck]: watch.lastCheck?.failed ? 'failed' : watch.lastCheck ? 'done' : 'none' }, checkText(t, watch, clock))),
+        watch.found ? h('p', { className: S.watchPrompt, [HOOK.watchFound]: watch.found.at }, h('strong', null, t('watchFoundAt', { time: clock(watch.found.at) ?? '' })), ' ', watch.found.text) : null)
       /** The owner's controls of a watch: Edit, and Pause or Resume. */
       function WatchControls({ task, view, view: { t } }) {
         const kind = task.watch.state === 'armed' ? BOARD.owner.watchPause : BOARD.owner.watchResume
@@ -119,7 +117,7 @@ window.__ModuleLoader__.load({
           editing(task, view) ? editForm(task, view) : old ? h('p', { className: S.watchLine, [HOOK.watch]: tone }, oldText(t, watch, view.clock)) : h(WatchFacts, { task, view }),
           extras)
       }
-      /** The watch a work task carries for its own session, on that task's card. */
+      /** The watch a work task carries, on that task's card. */
       const WatchBox = ({ task, view }) => (task.watch?.model !== 'prompt' ? null : h('div', { className: S.watchBox },
         editing(task, view) ? editForm(task, view) : h(React.Fragment, null,
           h('div', { className: S.watchTop },
