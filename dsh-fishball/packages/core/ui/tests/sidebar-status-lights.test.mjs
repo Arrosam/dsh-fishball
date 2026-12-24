@@ -1375,7 +1375,7 @@ for (const [lang, collapsed] of [['en', false], ['zh', false], ['en', true]]) {
     const p = await page(c, ps, { lang, collapsed })
     if (!p) return
     await feeder(p).set({ [MAIN]: ['unread'], ...Object.fromEntries(BIDI.map(([k]) => [k + 'k', ['failed']])), plaink: ['failed'], plainkk: ['failed'] })
-    const says = { en: { one: (a) => ' \u00b7 Child Project \u201c' + a + '\u201d: Reply failed', two: (a, b) => ' \u00b7 Child Projects \u201c' + a + '\u201d, \u201c' + b + '\u201d: Reply failed', main: 'Main session \u00b7 Unread' }, zh: { one: (a) => ' \u00b7 \u5b50\u9879\u76ee\u300c' + a + '\u300d\uff1a\u56de\u590d\u5931\u8d25', two: (a, b) => ' \u00b7 \u5b50\u9879\u76ee\u300c' + a + '\u300d\u3001\u300c' + b + '\u300d\uff1a\u56de\u590d\u5931\u8d25', main: '\u4e3b\u4f1a\u8bdd \u00b7 \u672a\u8bfb' } }[lang]
+    const says = { en: { one: (a) => ' \u00b7 Child Project \u201c' + a + '\u201d: Reply failed', two: (a, b) => ' \u00b7 Child Projects \u201c' + a + '\u201d, \u201c' + b + '\u201d: Reply failed', main: 'Everything \u00b7 Unread' }, zh: { one: (a) => ' \u00b7 \u5b50\u9879\u76ee\u300c' + a + '\u300d\uff1a\u56de\u590d\u5931\u8d25', two: (a, b) => ' \u00b7 \u5b50\u9879\u76ee\u300c' + a + '\u300d\u3001\u300c' + b + '\u300d\uff1a\u56de\u590d\u5931\u8d25', main: 'Everything \u00b7 \u672a\u8bfb' } }[lang]
     let rows = await visible(p)
     const labels = (keys) => keys.map((k) => [k, rows[rowKey(k)].label, rows[rowKey(k)].tip])
     const twice = (pairs) => pairs.map(([k, text]) => [k, text, text])
