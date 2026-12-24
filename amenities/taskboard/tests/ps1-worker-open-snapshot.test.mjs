@@ -65,7 +65,7 @@ test('OPEN-SNAP-EP-01 a Project with one task of each status: tasks has the four
     [T1.own]: base(T1.own),
     [T1.own2]: { ...base(T1.own2), block: { reason: REASON, hook: 'userFeedback' } },
     [T1.review]: { ...base(T1.review), review },
-    [watching]: base(watching, 'watching'),
+    [watching]: { ...base(watching, 'watching'), watch: { state: 'armed' } },
   })
   assert.deepEqual(shown.tasks.map((task) => task.status).sort(), [S.awaitingReview, S.blocked, S.inProgress, S.watching], 'each open status')
   for (const words of [...Object.keys(TITLE), ...Object.values(TITLE)]) assert.ok(!json(shown).includes(words), 'nothing of a closed task: ' + words)
