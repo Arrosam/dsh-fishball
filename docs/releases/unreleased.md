@@ -72,6 +72,10 @@ released, and update the links to this file.
 
 ## Upgrade notes
 
+- **Update the connector (`dsh-agent-connector`) in every linked DSH too, also on other machines.** Until you do, that DSH's
+  permission requests can only be rejected, or released to that DSH, whatever their risk: the older connector does not say what
+  a request does. No approval card appears, and nothing on the page names the connector as the reason. You only see that
+  the task waits for you.
 - **After an upgrade from 1.3.1, a model you chose only in Fishball's own setting is no longer used.** Fishball follows the
   default model of the DSH it runs in, which is `deepseek-flash` unless you changed it. To keep your earlier model, open
   Fishball, go to **Settings → Fishball → General** and choose it once under **DSH default model → Model** (in Chinese:
@@ -80,6 +84,14 @@ released, and update the links to this file.
 
 - A Project from before Project sessions has none until it is started, on the board or by the main chat; until then its
   workers' events wait. The main chat is told once when something waits.
+- **A Project from 1.3.1 that was never started looks stuck.** Its tile on the task board does not open its page ("Not done: … has no
+  Project session to open.", 「未完成：… 没有可打开的项目会话。」), and it cannot be archived. No data is lost.
+  - **What to do:** ask Fishball in the main chat to start the Project with a short brief. This runs the Project's first model
+    turn. After that turn its tile opens it, and **Archive project** (「归档项目」) and **Delete project** (「删除项目」, in
+    the **More project actions** menu, 「更多项目操作」) work.
+  - **Without starting it, if it has an open task:** on the main chat's task board, find that task under **Needs you**,
+    **Running** or **Blocked** (「需要你处理」「运行中」「受阻」), or press the number of its status at the top. Press the
+    Project's name under the task's title. The page opens, with **Delete project** in the same menu. Archiving still needs a start.
 - A watch armed in 1.3.1 on a task without a session tells that task's Project session (the main chat for a Default task)
   when it fires.
 - **Do not open an upgraded task board with an older version that still accepts it** (a development build from before script watches were
@@ -88,8 +100,6 @@ released, and update the links to this file.
 - **You cannot go back to 1.3.1 after this version.** The task board, the card records and the main chat's log are in newer
   formats that 1.3.1 refuses, so neither Fishball nor the task board starts there; the files themselves are not damaged. Back
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
-- **Update the connector in each linked DSH too.** Until then Fishball can only reject or release that DSH's permission
-  requests, because an older connector does not say what a request does.
 - **Before you upgrade a staging or test installation (any development build), answer or skip every open approval card.** The upgrade ends such cards,
   and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
