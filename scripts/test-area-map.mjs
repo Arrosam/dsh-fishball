@@ -37,7 +37,7 @@ export const TEST_AREAS = Object.freeze({
       // These are the areas with a test that renders it.
       { files: 'client*', areas: 'view review project session watch suggestions' },
       // The shared lifecycle. Files are named one by one so that a new one has to choose its areas.
-      { files: 'src/project-entries.js src/project-exchange.js src/project-handoff.js src/project-prompt.js src/project-reclaim.js src/project-service.js src/project-start.js src/project-tools.js src/projects.js', areas: ALL },
+      { files: 'src/project-entries.js src/project-exchange.js src/project-handoff.js src/project-prompt.js src/project-reclaim.js src/project-service.js src/project-start.js src/project-suspend.js src/project-tools.js src/projects.js', areas: ALL },
       { files: 'src/owner.js src/owner-words.js src/blocks.js src/close.js src/whole-close.js src/exchanges.js src/failures.js src/handoff.js src/manager-rules.js src/sessions.js src/task-entries.js src/task-lead.js src/scheduler.js src/stall.js src/wake.js', areas: ALL },
       { files: 'src/board.js src/board-context.js src/config.js src/constants.js src/constants/ src/input.js src/language.js src/limits.js src/migration.js src/model.js src/panels.js', areas: ALL },
       { files: 'src/prompt.js src/prune.js src/routes.js src/rules.js src/service.js src/store.js src/tasks.js src/tools.js src/view.js', areas: ALL },
