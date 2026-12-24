@@ -30,7 +30,7 @@ On GitHub: **Arrosam/dsh-fishball → Settings → Environments → New environm
 
 ### 2. A trusted publisher on every package
 
-A package must already exist on npm before it can get a trusted publisher. All 10 already
+A package must already exist on npm before it can get a trusted publisher. All 9 already
 do.
 
 A new trusted publisher must complete a successful publish **within 2 days**, or it expires and must
@@ -101,11 +101,11 @@ leaked token) can no longer publish. Publishing from your terminal then needs yo
 2. Tag that commit `v<version>` and push the tag:
 
    ```bash
-   git tag v1.3.1
-   git push origin v1.3.1
+   git tag v<version>
+   git push origin v<version>
    ```
 
-3. **Actions → Publish to npm**: the `pack` job packs the 11 tarballs with the repository's packers
+3. **Actions → Publish to npm**: the `pack` job packs the 9 tarballs with the repository's packers
    (each `--check`ed) and refuses to continue unless every tarball's version equals the tag (without
    the `v`) and names this repository.
 4. The `publish` job waits for you: **Review deployments → npm-publish → Approve and deploy**.
