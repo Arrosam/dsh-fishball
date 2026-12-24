@@ -124,7 +124,6 @@ const HOLDS = Object.freeze({
   'the owner stopped the task': { hold: 'stopped', make: onTask(T1.own, P.own), on: (w, id) => w.taskTurn(id, O.stopped), off: (w, id) => w.ownerSays(id) },
   'its manager stopped the task': { hold: 'stopped', make: onTask(T1.own, P.own), on: (w, id) => w.act(P.own, 'stop', { taskId: id }), off: (w, id) => w.act(P.own, 'resume', { taskId: id }) },
   'its Project is archived': { hold: 'archived', make: watched, on: (w) => w.archiveProject(P.own), off: (w) => w.state.archivedProjects.delete(P.own) },
-  'the Project above its own is archived': { hold: 'archived', make: (w) => watched(w, P.child), on: (w) => w.archiveProject(P.root), off: (w) => w.state.archivedProjects.delete(P.root) },
   'its Project is being deleted': { hold: undefined, make: (w) => watched(w, P.sib), on: async (w) => { w.deletion = await heldDeletion(w, P.sib) }, off: (w) => w.deletion.fail() },
 })
 for (const [why, { hold, make, on, off }] of Object.entries(HOLDS)) for (const during of [false, true]) {
@@ -152,6 +151,48 @@ for (const [why, { hold, make, on, off }] of Object.entries(HOLDS)) for (const d
     assert.deepEqual(await stateOf(w, id), { state: STATE.armed, checking: undefined, hold: undefined, lastCheck: { at: Date.now() }, nextCheckAt: Date.now() + STEP })
   })
 }
+
+const restore = async (w, id) => { w.state.archivedProjects.delete(id); await w.look() }
+const PARENTS = Object.freeze({ 'the Project above its own': P.own, 'the one above that': P.root })
+for (const [which, parent] of Object.entries(PARENTS)) for (const during of [false, true]) {
+  test('SW-CNT-07 ' + which + ' is archived' + (during ? ' while its check runs' : '') + ', its own is not: that holds nothing, checks go on' + (during ? ' and the running one counts' : '') + ', the card names no hold', async (t) => {
+    const w = await watchWorld(t)
+    const id = await watched(w, P.child)
+    if (during) await w.pass(STEP)
+    w.archiveProject(parent)
+    await w.look()
+    if (during) {
+      assert.deepEqual([w.runs[0].signal.aborted, await stateOf(w, id)], [false, { state: STATE.armed, checking: true, hold: undefined, lastCheck: null, nextCheckAt: START + 2 * STEP }])
+      await w.runs[0].end(NOTHING)
+    }
+    assert.deepEqual(await stateOf(w, id), { state: STATE.armed, checking: undefined, hold: undefined, lastCheck: during ? { at: Date.now() } : null, nextCheckAt: Date.now() + STEP })
+    for (let i = 0; i < 2; i += 1) await w.round(id)
+    assert.deepEqual([w.runs.length, w.runs.some(({ signal }) => signal.aborted)], [during ? 3 : 2, false])
+  })
+}
+test('SW-CNT-07 its Project and the one above are archived: restoring only the one above leaves it held; restoring only its own brings one catch-up check, then the interval again', async (t) => {
+  const w = await watchWorld(t)
+  const id = await watched(w, P.child)
+  const both = () => { for (const project of [P.child, P.own]) w.archiveProject(project) }
+  const held = async (label) => {
+    const { length } = w.runs
+    for (let i = 0; i < 3; i += 1) await w.pass(STEP)
+    assert.deepEqual([w.runs.length, (await stateOf(w, id)).hold], [length, 'archived'], label)
+  }
+  both()
+  await held('both archived')
+  await restore(w, P.own)
+  await held('only the one above restored')
+  both()
+  await restore(w, P.child)
+  assert.deepEqual([w.runs.length, w.watch(id).dueAt], [1, Date.now() + STEP], 'one catch-up')
+  await w.runs[0].end(NOTHING)
+  assert.deepEqual(await stateOf(w, id), { state: STATE.armed, checking: undefined, hold: undefined, lastCheck: { at: Date.now() }, nextCheckAt: Date.now() + STEP })
+  await w.pass(STEP - 1)
+  assert.equal(w.runs.length, 1)
+  await w.pass(1)
+  assert.equal(w.runs.length, 2)
+})
 
 /** What ends a check at once: the change, and the state the watch is left in (undefined: it has none any more). */
 const CANCELS = Object.freeze({

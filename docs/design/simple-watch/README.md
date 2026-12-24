@@ -30,7 +30,7 @@ Gmail’s removal (`53f4e9d73`) left the list of watch sources empty, so every n
 | Found | The watch stops, the card shows the text, tasks that wait for the watching task are released once, and the managing session (main for Default) is told once. A work task's own session is due again and is told in its next reminder. |
 | Waiting for its own watch | A work task whose session set the watch is not reminded that it stands still. Whatever else needs that session wakes it as without a watch: a hook that resolved, a step that became due, a finished procedure to hand in, a work session that stopped or went away without a report. A report itself is delivered to the session, so it needs no reminder. Setting the watch again says that the task only waits for the watch, with those needs known; a manager’s change does not. |
 | Stop | Pause, change, move, drop and close cancel a running check; its answer counts no more. A reopened watching task stays paused, and its manager gets the owner's words. |
-| Not now | While the board is paused, the task is stopped or its Project (or one it is in) is archived, nothing is checked and a running check is cancelled. The card shows **Waiting** and why; one check follows when it is over. |
+| Not now | While the board is paused, the task is stopped or its own Project is archived, nothing is checked and a running check is cancelled. The card shows **Waiting** and why; one check follows when it is over. |
 
 **Cost.** One model turn per check, also with no news: every 60 minutes up to 24 a day, every minute 1,440. The form shows it before saving, and the tools answer it (`turnsPerDay`).
 

@@ -65,18 +65,12 @@ export const reopenedWatch = (watch) => ({ ...halted(watch, WATCH_STATE.paused),
 export const isWatchWrite = (task, args) => (Object.hasOwn(args, 'watch') && extraKey(args, ['id', 'expectedVersion', 'watch']) === undefined)
   || (isWatching(task) && isPromptWatch(task) && args.status === STATUS.dropped && extraKey(args, ['id', 'expectedVersion', 'status']) === undefined)
 
-/** Whether the Project `id`, or one it is in, has its Project Session archived. */
-function archivedProject(doc, id) {
-  for (let project = doc.projects.find((item) => item.id === id); project; project = doc.projects.find((item) => item.id === project.parent_project_id)) {
-    if (projectSessionArchived(project)) return true
-  }
-  return false
-}
-/** Why `task`'s watch checks nothing now, or undefined. */
+/** Why `task`'s watch checks nothing now, or undefined. Only its own Project counts: each is archived and restored by itself. */
 export function watchHold(doc, task) {
   if (doc.paused) return WATCH_HOLD.boardPaused
   if (isStopped(doc, task.id)) return WATCH_HOLD.stopped
-  return archivedProject(doc, task.project_id) ? WATCH_HOLD.archived : undefined
+  const project = doc.projects.find((item) => item.id === task.project_id)
+  return project !== undefined && projectSessionArchived(project) ? WATCH_HOLD.archived : undefined
 }
 
 /** Whether `task`'s own Session has a watch on it. One somebody else set is none: the Session may not even know of it. */
