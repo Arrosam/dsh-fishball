@@ -13,6 +13,10 @@
  * - EP PLACE-WITHDRAWN-03: of a node_modules slot of that name that placement does not own, an
  *   undeclared link out of the profile is removed (never what it leads to) and a folder of another
  *   package is left as it is.
+ * - Decision table PLACE-RETIRED-07: the retired fishball-consultant, which could also be installed by
+ *   itself, as a bundle of its own. How it was left (installed; or only its bundle name, as a start before
+ *   this rule left it) × the start mode: it is neither declared nor selected, so the child's boot finds
+ *   every bundle; the owner's bundle keeps its place and core is last.
  * The packed start (declaration removed before the packed install) is the release integration's row.
  */
 import assert from 'node:assert/strict'
@@ -20,7 +24,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
 import { show } from '@dsh-instance/test-helpers/json'
-import { CHILD, FAKE_REPO, MANIFEST, RETIRED_COPIES, SET, WITHDRAWN } from './constants.mjs'
+import { CHILD, FAKE_REPO, MANIFEST, RETIRED_CONSULTANT, RETIRED_COPIES, SET, WITHDRAWN } from './constants.mjs'
 import { LIVE, MODULES, assertDefaultPlacement, assertLiveResolution, declareDependencies, declareUnrelated, filesBelow, linkSpec, liveWorld, writePackageFolder } from './live-world.mjs'
 import { EMPTY_BUNDLE, childProfile, native, placedCopy, profileBundles, profileManifest, setProfileBundles, tracesOf, writePackage } from './subject.mjs'
 
@@ -149,6 +153,31 @@ eachSdk((sdk) => {
       assert.deepEqual(ownerDependencies(world.mainHome), kept, round)
     }
   })
+
+  const { name: consultant } = RETIRED_CONSULTANT
+  for (const installed of [true, false]) {
+    for (const [startPart, start, assertPlaced] of STARTS) {
+      const left = installed ? 'installed by itself' : 'only its bundle name left'
+      caseTest(sdk, 'PLACE-RETIRED-07', `${left}, ${startPart}`, `DT ${consultant} ${left} → ${startPart} → restart: neither declared nor selected, the owner's bundle keeps its place and core is last`, async (t) => {
+        const world = await liveWorld(t, sdk)
+        await world.compose()
+        declareOwnerBundle(world.mainHome)
+        const others = selectTail(world.mainHome, [consultant, ...EXPECTED_TAIL])
+        const kept = ownerDependencies(world.mainHome)
+        if (installed) {
+          writePackageFolder(placedCopy(world.mainHome, consultant, MODULES), consultant, CONTENT)
+          declareDependencies(world.mainHome, { [consultant]: SET.version })
+        }
+        for (const round of ['start', 'restart']) {
+          await start(world)
+          assertPlaced(world)
+          assert.deepEqual(profileBundles(world.mainHome), [...others, ...EXPECTED_TAIL], round + ': bundles')
+          assert.deepEqual(ownerDependencies(world.mainHome), kept, round + ': the owner\'s other dependencies')
+          assert.equal(Object.hasOwn(profileManifest(world.mainHome).dependencies, consultant), false, round + ': not declared')
+        }
+      })
+    }
+  }
 
   /** Slots of the umbrella's name placement does not own: [part, plant(world, slot) → the folder that must keep its files, whether the slot stays]. */
   const FOREIGN = [

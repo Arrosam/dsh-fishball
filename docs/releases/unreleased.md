@@ -145,7 +145,8 @@ released, and update the links to this file.
   and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
-- **If you installed Watchdog or the Consultant separately, remove them:**
+- **If you installed Watchdog or the Consultant separately in a DSH profile, remove them:**
   `dsh plugin --profile <profile> remove dsh-connector-watchdog` and
   `dsh plugin --profile <profile> remove fishball-consultant`. A Watchdog left behind still loads but does nothing, whatever
-  its settings say, and does not tell you so. Copies that came with the connector or Fishball need no action.
+  its settings say, and does not tell you so. Copies that came with the connector or Fishball need no action, nor does a
+  Consultant you installed into the Fishball that runs inside DSH: the first start removes it.
