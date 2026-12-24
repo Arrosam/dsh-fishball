@@ -10,7 +10,7 @@ export const REPO = fileURLToPath(new URL('../../', import.meta.url))
 export const WORKSPACE_ROOT = path.dirname(REPO)
 
 /** The one release version every package carries (requirements Q-G10; the user, REL-PACK item 1). */
-export const VERSION = '1.3.1'
+export const VERSION = '1.4.0'
 
 /** The npm dist-tag every publish uses (the owner, 2026-12-13: 1.3.0 is published under `latest`; it was `alpha` before). */
 export const DIST_TAG = 'latest'

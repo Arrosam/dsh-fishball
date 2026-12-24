@@ -24,7 +24,7 @@ split out on 2026-11-20 (6b7c53bf) and are now in the [connector](../dsh-connect
 and §27 record decisions Fishball relies on. Keep the components independently packaged and the
 Fishball-to-connector boundary on public MCP.
 
-**Current release.** 1.3.1. fishball-heartbeat and fishball-taskboard (§33) ship
+**Current release.** 1.4.0. fishball-heartbeat and fishball-taskboard (§33) ship
 inside fishball-core, which depends on and bundles them (§36); core's code and fishball-ui name none of them, and the
 hosted child places only fishball-core.
 

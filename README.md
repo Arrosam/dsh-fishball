@@ -131,10 +131,10 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 
 ### 1. Install
 
-Quit DSH first. Then install from DSH's UI (**Plugins → Add plugin → `dsh-fishball-bundle@1.3.1`**), or from your terminal (replace `web` with your DSH profile name):
+Quit DSH first. Then install from DSH's UI (**Plugins → Add plugin → `dsh-fishball-bundle@1.4.0`**), or from your terminal (replace `web` with your DSH profile name):
 
 ```bash
-dsh plugin --profile web add dsh-fishball-bundle@1.3.1
+dsh plugin --profile web add dsh-fishball-bundle@1.4.0
 ```
 
 *(pnpm may print missing-peer warnings for `@deepseek-ai/*` packages. DSH provides those at runtime, so the warnings are expected.)*
@@ -180,7 +180,7 @@ Run Fishball in its own DSH and point it at one or more DSH instances you want i
 **1. On each managed DSH:** quit it, then install the connector:
 
 ```bash
-dsh plugin --profile web add dsh-agent-connector@1.3.1
+dsh plugin --profile web add dsh-agent-connector@1.4.0
 ```
 
 The connector brings and loads `dsh-connector-adapter`; its settings are on the connector's plugin page. Watchdog (`dsh-connector-watchdog`) was removed (owner decision, PS1-ADVISOR): supervision is done by the session hierarchy. A task’s own session supervises its workers, and the Project session supervises its Project’s tasks through their reports and run events, never their transcripts. Upgrading drops its rows; an older `dsh-connector-watchdog` added on its own keeps loading until you remove it (`dsh plugin --profile web remove dsh-connector-watchdog`).
@@ -190,7 +190,7 @@ Start it, open **Plugins → Fishball connector**, and click **New token** under
 **2. On the Fishball DSH:** quit it, then install Fishball:
 
 ```bash
-dsh plugin --profile fishball add fishball-core@1.3.1
+dsh plugin --profile fishball add fishball-core@1.4.0
 ```
 
 `fishball-core` brings and loads `fishball-heartbeat` and `fishball-taskboard`.
