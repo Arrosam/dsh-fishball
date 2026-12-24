@@ -95,12 +95,15 @@ export function ops({ ctx, model, world }) {
     return instance.manager.notify(input)
   }
   const managerAgent = (sessionId) => ctx.agents.get(sessionId)
-  /** One manager turn; answers the raw request digests of that turn (tools with descriptions). */
+  /**
+   * One manager turn; answers the raw request digests of that turn (tools with descriptions). `world.turn` first waits for a
+   * turn under way, such as a wake's: its requests are not this turn's, so only as many as `world.turn` counted are taken.
+   */
   async function managerRequests(scripts = []) {
     const id = await ensure()
-    const before = model.requests.length
-    await world.turn(id, scripts)
-    return model.requests.slice(before).filter((r) => r.sessionId === id)
+    const { length } = await world.turn(id, scripts)
+    const requests = model.requests.filter((r) => r.sessionId === id)
+    return requests.slice(requests.length - length)
   }
   /** Rewrites the home patch and lets DSH reconcile the profile from disk (its config editor's path). */
   async function setHomePatch(patch, rowId) {
