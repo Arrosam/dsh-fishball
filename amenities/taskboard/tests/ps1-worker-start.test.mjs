@@ -4,9 +4,8 @@
 // start -> repeat -> led; restart), concurrency.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { TB2A } from './tb2a/world.mjs'
+import { TB2A, taskRecord, tid } from './tb2a/world.mjs'
 import { P, QUESTION, T1, W1, accepted, fixture, holdEnsures, json, next, refused, seedSession, until, world } from './ps1-worker/world.mjs'
-import { activeWatch, coordinatorHarness } from './watch-slice-a/helpers.mjs'
 
 const A = W1.action
 const C = W1.code
@@ -164,10 +163,9 @@ test('PS1W-START-EP-03 without core\'s taskSessions member the start is refused 
   assert.equal(w.task(T1.own).taskSessionId ?? null, null)
 })
 
-test('PS1W-START-EP-04 a scheduled watching task is refused watch-no-task-session, nothing reserved', async (t) => {
-  const h = await coordinatorHarness(t)
-  const { taskId } = await activeWatch(h)
-  const w = await world(t, { doc: fixture({ tasks: [{ ...h.task(taskId), project_id: P.own }] }) })
+test('PS1W-START-EP-04 an old scheduled watching task (schema 2) is refused watch-no-task-session, nothing reserved', async (t) => {
+  const taskId = tid(690)
+  const w = await world(t, { doc: fixture({ tasks: [taskRecord({ id: taskId, projectId: P.own, kind: 'watching', status: TB2A.status.watching, watch: { schema: 2, id: 'w_fbtest', waitFor: 'fbtest reply', lifecycle: { state: 'active' } } })] }) })
   refused(await w.act(P.own, A.start, { taskId }), C.watch)
   assert.deepEqual([w.taskCalls.reserve.length, w.taskCalls.ensure.length], [0, 0])
 })

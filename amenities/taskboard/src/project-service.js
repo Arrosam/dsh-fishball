@@ -555,6 +555,8 @@ export function createProjectService({ board, closes, scheduler, instance, notif
       result = await pss[method]({ projectId: project.id, projectSessionIds: sessionIds, ...(instruction === undefined ? {} : { instruction }) })
     } catch (error) { failure = error } finally { archiving.delete(sessionIds) }
     publishFrame()
+    // The same holds for the watches of an archived Project: their running checks end now (check-runner.js sweep).
+    void board.write(() => ({})).catch(() => {})
     if (failure !== undefined) throw refusalFrom(failure, CODE.projectSessionUnavailable)
     if (!isRecord(result) || result.ok !== true) throw refusalFrom(result, CODE.projectSessionUnavailable)
     return { ...result, ok: true, projectId: result.projectId ?? project.id, sessions: Array.isArray(result.sessions) ? result.sessions : sessionIds }

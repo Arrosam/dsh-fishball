@@ -1,5 +1,7 @@
 # Watch redesign: scheduled, fresh-session checks
 
+> **Superseded on 2026-12-24** by [a watch is a prompt and a countdown](../simple-watch/README.md). The code this describes is removed; kept as history.
+
 Status: **Owner approved (2026-12-20), with spike corrections below.** `split/WATCH-CONTRACT` adds shared contracts/stubs/docs only; no product behavior is implemented yet. The design branch `split/WATCH-DESIGN` was cut from `origin/staging` at `f9152680c`.
 
 > **Spike correction note (2026-12-20, `split/WATCH-CONTRACT`; full evidence in [HOST-SPIKE.md](HOST-SPIKE.md)):** The real DSH 0.3.0-rc.2 host adjusts five implementation details, now encoded in the shared Watch contract (`fishball-taskboard/watch`):

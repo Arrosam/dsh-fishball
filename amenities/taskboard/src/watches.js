@@ -1,4 +1,7 @@
-/** A saved definition is immutable; each task arm has its own ID and one consumption. */
+/**
+ * The old triggers of watching tasks (a timer, an instant or another card's completion) and what a watching task's state means
+ * to the board. New watches are prompt-watch.js. A saved definition is immutable; each task arm has its own ID and one consumption.
+ */
 import { LIMITS } from './constants/persistence.js'
 import { FACT_RECIPIENT } from './constants/scheduling.js'
 import { TOOL } from './constants/host.js'
@@ -8,10 +11,10 @@ import { explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revise
 import { factAddress, hasTaskSession, withNotice, withTasks } from './tasks.js'
 import { opened, rearmed } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
-import { isScheduledWatch, watchReplied } from './watch/classification.js'
+import { isPromptWatch, isScheduledWatch, watchReplied } from './watch/classification.js'
 
 export const WATCH_KIND = Object.freeze({ timer: 'timer', time: 'time', taskDone: 'taskDone' })
-export { WATCH_STATE, isScheduledWatch, watchReplied }
+export { WATCH_STATE, isPromptWatch, isScheduledWatch, watchReplied }
 const FIELD = Object.freeze({
   output: 'hook', kind: 'hook.kind', arm: 'watch', hookId: 'watch.hookId', taskId: 'watch.taskId', hooks: 'watchHooks',
   delay: 'hook.delayMs', at: 'hook.at', title: 'hook.title',
@@ -39,9 +42,14 @@ export const savedWatches = (doc) => doc.watchHooks ?? []
 export const armedWatch = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.armed ? task.watch : undefined
 /** A watching task's retired script arm, in every status of the card: it runs nothing and meets no dependency, and wakes nobody unless the owner reopened the card (`reopened`, owner.js). */
 export const retiredWatch = (task) => (isWatching(task) && task.watch?.state === WATCH_STATE.retired ? task.watch : undefined)
-/** An open watching task whose watch fired, or that has no arm (new, A01, or reopened): it waits for its own task session to arm or re-arm it (or the owner/board to drop it). */
-export const unarmedWatching = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && armedWatch(task) === undefined && !(retiredWatch(task) && !task.watch.reopened)
-export const firedWatch = (task) => (unarmedWatching(task) && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
+/**
+ * An open watching task that waits for someone: its old trigger fired or was never armed, or the owner reopened it. A watch with a
+ * prompt goes on by itself and, paused or found, waits for nobody.
+ */
+export const unarmedWatching = (task) => isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && armedWatch(task) === undefined
+  && !((retiredWatch(task) || isPromptWatch(task)) && !task.watch.reopened)
+/** The watch of an open watching task that fired: what its dependents wait for has happened. */
+export const firedWatch = (task) => (isWatching(task) && !isScheduledWatch(task) && task.status === STATUS.watching && task.watch?.state === WATCH_STATE.fired ? task.watch : undefined)
 /** Notice id of `task`'s current fired watch arm; undefined unless the watch fired and awaits its reaction. */
 export const firedWatchNotice = (task) => {
   const watch = firedWatch(task)

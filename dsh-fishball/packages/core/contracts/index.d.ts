@@ -204,6 +204,16 @@ export interface FishballInstance extends FishballTargetBound {
     /** S04a: deterministic reserved Session id of one item (`requestId`, `position`) of one host request; pure. */
     reserve(request: { readonly requestId: string; readonly position: number }): { readonly sessionId: string }
     create(request: { readonly taskId: string; readonly brief: readonly TaskBriefBlock[] }): Promise<{ readonly sessionId: string; readonly handle: { readonly agent: { readonly id: string }; dispose(): Promise<void> } }>
+    /**
+     * One check of a watch (board-only; optional, an older core has none): a new Session of its own, read-only, never asking for a
+     * permission, with file reading, commands and one result tool. `text` is its first message, before core's own rules. It resolves
+     * once that Session is closed and rejects only a non-board caller or a blank `taskId`/`text` (`wake-invalid`): a Session that could
+     * not be made, a failed turn, no answer, ten minutes without one and an aborted `signal` all answer `failed` with a code.
+     */
+    runCheck?(request: { readonly taskId: string; readonly text: string; readonly signal?: AbortSignal }): Promise<
+      { readonly status: 'nothing'; readonly note?: string } | { readonly status: 'found'; readonly text: string; readonly note?: string }
+      | { readonly status: 'failed'; readonly code: string }
+    >
     withdrawInput?(taskId: string): number
     restoreInput?(taskId: string, restore?: boolean): number
     stopActivity?(taskId: string): Promise<{ readonly ok: true; readonly taskId: string; readonly sessionId: string | null; readonly stopped: boolean }>

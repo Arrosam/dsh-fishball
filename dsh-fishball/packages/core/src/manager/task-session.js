@@ -32,6 +32,7 @@ import { mkdir } from 'node:fs/promises'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import { defaultModelOf } from '../model/selection.js'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { isTaskId } from './roles.js'
 import { TASK_BRIEF } from '../../contracts/constants.js'
 
@@ -114,9 +115,9 @@ export function reservedTaskSessionId(requestId, position) {
 }
 
 /**
- * Create one role's blank ordinary-session factory over one row context. Shared by task-session.js
- * and project-session.js: the only per-role differences are supplied in `spec` (preset, id prefix,
- * subject identity, sandbox policy and messages). A session starts blank with no lineage to main or
+ * Create one role's blank ordinary-session factory over one row context. Shared by task-session.js,
+ * project-session.js and check-session.js: the only per-role differences are supplied in `spec` (preset, id prefix,
+ * subject identity, sandbox and approval policy, DSH's `origin` mark and messages). A session starts blank with no lineage to main or
  * another role (no parentSession/seed/fork metadata), mounts the role preset, installs DSH's model
  * selection and calls the role setup with the trusted subject id.
  * @param {object} ctx - the owning row's Cordis context.
@@ -187,7 +188,8 @@ export function createOrdinarySessionFactory(ctx, options, spec) {
     // blank with no lineage to main or another session (§41.1).
     const handle = await agents.create({
       sessionId,
-      meta: { cwd: recordedCwd, agentPreset: presetId },
+      meta: { cwd: recordedCwd, agentPreset: presetId, ...(spec.origin === undefined ? {} : { origin: spec.origin }) },
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
       agentOptions: selection == null ? followDefault() : { ...selection },
       setup: async (agentCtx, agent) => {
         installModelSelection(agentCtx)
@@ -197,6 +199,7 @@ export function createOrdinarySessionFactory(ctx, options, spec) {
         // keeps it and nothing appends it again. It must precede 'agent/created', where DSH's permission
         // presets pin the deployment's read-only default into a Session that has no mode yet.
         if (spec.sandbox !== undefined) setSandboxMode(agent.session, spec.sandbox)
+        if (spec.approval !== undefined) setApprovalPolicy(agent.session, spec.approval)
         await presets.mount(agentCtx, presetId)
         await setup(agentCtx, agent, spec.identityOf(subject))
       },
@@ -241,7 +244,7 @@ function taskSubjectOf(request) {
   return taskId
 }
 
-const TASK_SESSION_PROFILE = Object.freeze({
+export const TASK_SESSION_PROFILE = Object.freeze({
   preset: TASK_SESSION.preset,
   sessionPrefix: TASK_SESSION.sessionPrefix,
   services: TASK_SESSION.services,

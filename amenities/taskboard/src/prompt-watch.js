@@ -1,0 +1,169 @@
+/**
+ * A watch (docs/design/simple-watch): `task.watch = {id, prompt, everyMinutes, state, own?, dueAt?, running?, lastCheck?, note?, found?, firedAt?}`.
+ * When its countdown ends, its prompt runs once in a new Session of its own (core's check-session.js, run by check-runner.js), and a
+ * full interval starts again. `running` is that check, at most one per watch: a round that comes due meanwhile is skipped. What the
+ * next check knows of the earlier ones is `lastCheck`, `found` (the last report) and `note`. A watching task is nothing but its
+ * watch; a work task may carry one too, and is not reminded while one its own Session set (`own`) runs (waitsForWatch).
+ * `id` names the arm: every change of the watch gives it a new one, and the check of the one before is cancelled.
+ * Checks are the board's bookkeeping, not changes of the task: they raise no version, so a short interval never makes an edit or
+ * an approval stale.
+ */
+import { ID, LIMITS } from './constants/persistence.js'
+import { CHECK_STATUS, PROMPT_WATCH as WATCH, WATCH_HOLD } from './constants/prompt-watch.js'
+import { isClosed, isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
+import { CODE } from './constants/transitions.js'
+import { checkFields, codePoints, explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
+import { projectSessionArchived } from './project-handoff.js'
+import { claimOf } from './projects.js'
+import { hasTaskSession, managerAddress, withNotice, withTasks } from './tasks.js'
+import { halted, isPromptWatch } from './watch/classification.js'
+import { isStopped } from './wake.js'
+
+const stateRefusal = () => refusal(CODE.watchStateConflict, 'watch', undefined, { hint: WATCH.hint.state })
+const nextDue = (at, everyMinutes) => explicitInstant(at + everyMinutes * WATCH.minuteMs)
+const counting = (task) => isPromptWatch(task) && task.watch.state === WATCH_STATE.armed && !isClosed(task)
+
+const armed = ({ dueAt: _due, running: _running, reopened: _reopened, firedAt: _fired, ...watch }, { at, newId }) => ({
+  ...watch, id: newId(ID.watchArm), state: WATCH_STATE.armed, dueAt: nextDue(at, watch.everyMinutes),
+})
+
+/**
+ * The watch of `task` set or changed by `input` ({prompt, everyMinutes?}; what a change leaves out stays). A paused one stays
+ * paused. `own`: the task's own Session sets it.
+ */
+export function definedWatch(task, input, { at, newId, own = false, field = 'watch' }) {
+  checkFields(input, WATCH.fields, field)
+  const current = isPromptWatch(task) ? task.watch : undefined
+  const watch = { everyMinutes: WATCH.defaultMinutes, ...current, ...input, ...(own ? { own } : {}) }
+  const { everyMinutes } = watch
+  if (!Number.isSafeInteger(everyMinutes) || everyMinutes < WATCH.minMinutes || !Number.isFinite(nextDue(at, everyMinutes))) invalid(field + '.everyMinutes')
+  const next = armed({ ...watch, prompt: taskText(watch.prompt, WATCH.promptChars, field + '.prompt') }, { at, newId })
+  return current?.state === WATCH_STATE.paused && current.reopened !== true ? halted(next, WATCH_STATE.paused) : next
+}
+
+/** A watching task's title from its prompt: the first line with words, within the title's bound. */
+export function titleOf(prompt) {
+  const line = nonblank(prompt) ? prompt.split('\n').find(nonblank).trim() : ''
+  return codePoints(line) > LIMITS.titleChars.max ? [...line].slice(0, LIMITS.titleChars.max - 1).join('') + '…' : line
+}
+
+export function pausedWatch(task) {
+  if (!counting(task)) throw stateRefusal()
+  return halted(task.watch, WATCH_STATE.paused)
+}
+export function resumedWatch(task, clock) {
+  if (!isPromptWatch(task) || isClosed(task) || task.watch.state === WATCH_STATE.armed) throw stateRefusal()
+  return armed(task.watch, clock)
+}
+/** The watch of a task that moves to another Project: whoever manages it now decides whether it goes on (the owner, 2026-12-24). */
+export const movedWatch = (task) => (counting(task) ? { watch: pausedWatch(task) } : {})
+/** The watch of a watching task the owner reopened: whoever leads it is told, with the owner's words, until it is set, resumed or dropped. */
+export const reopenedWatch = (watch) => ({ ...halted(watch, WATCH_STATE.paused), reopened: true })
+
+/** Whether `args` change nothing of `task` but its watch: all that main may write in another Project (service.js). */
+export const isWatchWrite = (task, args) => (Object.hasOwn(args, 'watch') && extraKey(args, ['id', 'expectedVersion', 'watch']) === undefined)
+  || (isWatching(task) && isPromptWatch(task) && args.status === STATUS.dropped && extraKey(args, ['id', 'expectedVersion', 'status']) === undefined)
+
+/** Whether the Project `id`, or one it is in, has its Project Session archived. */
+function archivedProject(doc, id) {
+  for (let project = doc.projects.find((item) => item.id === id); project; project = doc.projects.find((item) => item.id === project.parent_project_id)) {
+    if (projectSessionArchived(project)) return true
+  }
+  return false
+}
+/** Why `task`'s watch checks nothing now, or undefined. */
+export function watchHold(doc, task) {
+  if (doc.paused) return WATCH_HOLD.boardPaused
+  if (isStopped(doc, task.id)) return WATCH_HOLD.stopped
+  return archivedProject(doc, task.project_id) ? WATCH_HOLD.archived : undefined
+}
+
+/**
+ * Whether `task` only waits for the watch its own Session set, so that Session is not reminded of it (the owner, 2026-12-24). A watch
+ * somebody else set does not say so: the Session may not even know of it.
+ */
+export const waitsForWatch = (task) => !isWatching(task) && counting(task) && task.watch.own === true
+
+/**
+ * The checks to start at `now`, the longest overdue first, as far as `PROMPT_WATCH.parallel` allows; each gets its next deadline.
+ * `live`: the ids of the checks whose Session is not closed yet; a stored one that is not among them is over without an answer (a
+ * former process ran it, or it was cancelled while its task took no write). `issue()`: a new check's id, live from then on.
+ * However long the board was away, that is one check per watch. One that is held (watchHold) or finds no room keeps its past deadline,
+ * so it checks as soon as that is over.
+ */
+export function resolveChecks(doc, { now, held = new Set(), live = new Set(), issue }) {
+  const next = new Map()
+  const ready = doc.tasks.filter((task) => counting(task) && !held.has(task.id)).map((task) => {
+    if (task.watch.running === undefined || live.has(task.watch.running.id)) return task
+    const { running: _over, ...watch } = task.watch
+    next.set(task.id, watch)
+    return { ...task, watch }
+  })
+  const starts = []
+  const deadlines = []
+  const free = []
+  for (const task of ready) {
+    const { watch } = task
+    const later = nextDue(now, watch.everyMinutes)
+    if (watch.dueAt > now) deadlines.push(watch.dueAt)
+    // Its own check still runs: this round is skipped.
+    else if (watch.running !== undefined) { next.set(task.id, { ...watch, dueAt: later }); deadlines.push(later) }
+    // What ends a hold is not always a write here (an archive): it is looked at again after one interval at the latest.
+    else if (watchHold(doc, task) !== undefined) deadlines.push(later)
+    else free.push(task)
+  }
+  for (const task of free.sort((a, b) => a.watch.dueAt - b.watch.dueAt).slice(0, Math.max(WATCH.parallel - live.size, 0))) {
+    const id = issue()
+    const dueAt = nextDue(now, task.watch.everyMinutes)
+    starts.push({ id, taskId: task.id, text: WATCH.check(task, task.watch, now) })
+    next.set(task.id, { ...task.watch, dueAt, running: { id, at: now } })
+    deadlines.push(dueAt)
+  }
+  return {
+    doc: next.size === 0 ? doc : { ...doc, tasks: doc.tasks.map((task) => (next.has(task.id) ? { ...task, watch: next.get(task.id) } : task)) },
+    nextAt: deadlines.length === 0 ? undefined : Math.min(...deadlines), starts,
+  }
+}
+
+/** Whether the running check `id` is still wanted: its arm stands, and nothing holds the watch. */
+export function checkWanted(doc, { id, taskId }) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  return task !== undefined && counting(task) && task.watch.running?.id === id && !claimOf(doc)?.tasks.has(taskId) && watchHold(doc, task) === undefined
+}
+
+const withWatch = (doc, task, watch) => ({ ...doc, tasks: doc.tasks.with(doc.tasks.indexOf(task), { ...task, watch }) })
+/**
+ * `doc` with how the check `id` ended (core's outcome, or cancelled). A failed one is only shown: the next comes on time (the owner,
+ * 2026-12-24). A find stops the watch and is told once to whoever manages the task, for the owner to hear.
+ */
+export function checkEnded(doc, { id, taskId }, { status, text, note, code }, at) {
+  const task = doc.tasks.find((item) => item.id === taskId)
+  // A Project deletion that claimed the task fences every other write to it (projects.js fenceDeletion).
+  if (task?.watch?.running?.id !== id || claimOf(doc)?.tasks.has(taskId)) return doc
+  const { running: _over, ...stored } = task.watch
+  const watch = { ...stored, ...(note === undefined ? {} : { note }) }
+  if (status === CHECK_STATUS.cancelled) return withWatch(doc, task, stored)
+  if (status === CHECK_STATUS.nothing) return withWatch(doc, task, { ...watch, lastCheck: { at } })
+  if (status !== CHECK_STATUS.found) return withWatch(doc, task, { ...watch, lastCheck: { at, failed: true, ...(code === undefined ? {} : { code }) } })
+  const found = { text, at }
+  const next = revisedTask(task, { watch: { ...halted(watch, WATCH_STATE.fired), firedAt: at, lastCheck: { at }, found } }, at)
+  return withNotice(withTasks(doc, doc.tasks.with(doc.tasks.indexOf(task), next), { at }), {
+    noticeId: WATCH.notice(watch.id), taskIds: [taskId], foundId: watch.id, wake: true, text: WATCH.foundNotice(task, found, hasTaskSession(task)), ...managerAddress(task),
+  })
+}
+
+/** The watch as the page and the tools show it. */
+export function watchView(doc, task) {
+  const { id, prompt, everyMinutes, state, dueAt, firedAt, lastCheck, running, found } = task.watch
+  const hold = counting(task) ? watchHold(doc, task) : undefined
+  return {
+    model: 'prompt', id, prompt, everyMinutes, state, turnsPerDay: WATCH.turnsPerDay(everyMinutes),
+    ...(state === WATCH_STATE.armed && hold === undefined ? { nextCheckAt: dueAt } : {}), ...(running === undefined ? {} : { checking: true }),
+    ...(hold === undefined ? {} : { hold }), ...(state === WATCH_STATE.fired ? { firedAt } : {}), lastCheck: lastCheck ?? null, found: found ?? null,
+  }
+}
+/** A stored watch as a later start may read it: anything else is a damaged board (store.js). */
+export const validWatch = (task) => !isRecord(task.watch) || task.watch.prompt === undefined
+  || (nonblank(task.watch.prompt) && nonblank(task.watch.id) && Number.isSafeInteger(task.watch.everyMinutes) && task.watch.everyMinutes >= WATCH.minMinutes
+    && [WATCH_STATE.armed, WATCH_STATE.paused, WATCH_STATE.fired].includes(task.watch.state)
+    && (task.watch.state !== WATCH_STATE.armed || Number.isFinite(task.watch.dueAt)))

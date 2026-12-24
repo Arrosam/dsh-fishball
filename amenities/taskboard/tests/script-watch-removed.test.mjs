@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { WATCH_TOOL } from '../src/watch/contract.js'
+import { TOOL } from '../src/constants/host.js'
 import { emptyDoc } from '../src/store.js'
 import { saveWatch } from '../src/watches.js'
 import { P, T1, json, refused, world } from './ps1-worker/world.mjs'
@@ -57,7 +57,6 @@ const TRIES = Object.freeze([
   ['the task\'s own session, with a timer\'s delay as well', own({ ...POLL_DEF, delayMs: 60_000 }), 'hook.kind'],
   ['a new watching task', (w) => w.manage(P.own, T.add, { tasks: [{ title: 'fbtest new', kind: 'watching', status: S.watching, watch: POLL_DEF }] })],
   ['a new watching task of main', (w) => w.manage(P.default, T.add, { tasks: [{ title: 'fbtest new', kind: 'watching', status: S.watching, watch: { schema: 2, ...POLL_DEF } }] })],
-  ['a conversion', (w) => w.manage(P.own, T.watchConvert, { id: at(1), watch: POLL_DEF })],
 ])
 for (const [who, act, field] of TRIES) {
   test('SR-3 a script definition from ' + who + ' is refused ' + INVALID + ' and changes nothing', async (t) => {
@@ -97,10 +96,10 @@ for (const [label, watch] of [
   })
 }
 
-test('SR-7 the service, the watch contract and the package carry nothing that writes or runs a script', async (t) => {
+test('SR-7 the service, the tools and the package carry nothing that writes or runs a script', async (t) => {
   const { service } = await v4World(t)
   assert.deepEqual(['saveWatchHook', 'checkWatchHook'].filter((name) => Object.hasOwn(service, name)), [])
-  assert.deepEqual([WATCH_TOOL.writeWatchHook, Object.values(WATCH_TOOL).includes(WRITER)], [undefined, false])
+  assert.equal(Object.values(TOOL).includes(WRITER), false)
   assert.deepEqual(['src/watch-runner.js', 'examples'].filter((name) => fs.existsSync(path.join(PACKAGE, name))), [])
   assert.deepEqual(manifest.files.filter((name) => name.startsWith('examples')), [])
   const named = ['dsh-bash-local', 'dsh-sandbox', 'dsh-tools'].filter((name) => Object.hasOwn(manifest.peerDependencies, '@deepseek-ai/' + name))

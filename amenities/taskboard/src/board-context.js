@@ -22,6 +22,7 @@ import { awaitsManager, exchangeCurrent, readdressRequests, redeliver, retoldReq
 import { awaitsFishball, boardHead, boardNotice, boardTail, canRemind, completionFact, GROUP, isEligible, isManagerStopped, isOwnerStopped, isStopped, procedureStallEntry, WAKE_TEXT, wakeEntry, wokenUnits } from './wake.js'
 import { backingOff, blockable, blocksNow, consumed, elapsed, handlingMark, judged, leadMark, remindedAgain, remindedOut, stallBlocked, stands, unjudged } from './stall.js'
 import { UNSET_LANGUAGE } from './language.js'
+import { waitsForWatch } from './prompt-watch.js'
 import { firedWatchNotice, readdressFires, watchNoticeCurrent } from './watches.js'
 import { retiredNoticeCurrent, retiredNoticeText } from './watch/retirement.js'
 
@@ -302,14 +303,16 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
       const wake = { ...wakes[id] }
       const run = unit === task ? undefined : runOf(unit)
       // A Task waiting for its manager's answer (exchanges.js) is not followed up meanwhile: the answer itself continues it.
-      const blocked = holds.has(task.id) || holds.has(id) || awaitsManager(task, unit)
+      // One that only waits for its own watch neither: once that stops, it is told anew. Words of the owner it has not read yet go first.
+      const watched = waitsForWatch(task) && !(wake.owner !== undefined && wake.pendingKey !== undefined)
+      const blocked = holds.has(task.id) || holds.has(id) || watched || awaitsManager(task, unit)
       const moved = wake.run !== undefined && wake.run !== run
       if (task.status !== STATUS.done) delete wake.approval
       // An attached worker running or waiting answers the task, but the current fire notice on the task's own lane is
       // still undelivered: dropping its edge here would derive a fresh generic follow-up once the worker goes idle,
       // duplicating a fire the task has not yet handled (A04). Re-arming or closing clears it via !awaitsFishball.
       const keepFire = unit === task && answered(own) && wake.edge === fireEdge && wake.recipient !== undefined
-      if (!awaitsFishball(task, unit) || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
+      if (!awaitsFishball(task, unit) || watched || (answered(own) && !keepFire) || moved || misrouted(task, wake)) {
         delete wake.edge
         delete wake.recipient
         delete wake.projectId
@@ -500,12 +503,12 @@ function withStallBlock(doc, { taskId, unitId, count, instruction }, { at, newId
 export const movedNoticeId = (task) => [SCHEDULE.notice.move + task.id, task.project_id, task.version].join(SCHEDULE.notice.separator)
 
 /**
- * A Project-lane fact recorded for a task that is already closed: final-approval completion (`closed: true`) or
- * the owner's Drop (`outcome: dropped`). Core's Project-lane task stamp refuses closed tasks, so these facts
+ * A Project-lane fact that stands though its task is closed: final-approval completion (`closed: true`),
+ * the owner's Drop (`outcome: dropped`) or what a watch found (`foundId`). Core's Project-lane task stamp refuses closed tasks, so these facts
  * publish as the owning Project's project-level record (taskId null, the task named in payloadRef.taskIds) and
  * follow the task's current Project when a deletion sink moves its closed record to Default.
  */
-const terminalProjectFact = (fact) => fact?.closed === true || fact?.outcome === STATUS.dropped
+const terminalProjectFact = (fact) => fact?.closed === true || fact?.outcome === STATUS.dropped || fact?.foundId !== undefined
 
 /**
  * PS1 task move bookkeeping (design §5.3): retire the old Project's manager facts for `taskId`, leave one destination
@@ -536,7 +539,7 @@ export function withMovedTaskFacts(doc, taskId, fromProjectId, at, issue = newId
     // request or failure filed after the move, before this observer ran, is already addressed to the new manager; older
     // ones are told again below (readdressFailure, readdressRequests).
     const own = (fact.exchangeId !== undefined || fact.failure !== undefined) && fact.projectId === task.project_id
-    if ((fact.instruction === true || fact.wake === false || fact.retiredArmId !== undefined || own) && !fact.closed) {
+    if ((fact.instruction === true || fact.wake === false || fact.retiredArmId !== undefined || fact.foundId !== undefined || own) && !fact.closed) {
       const moved = { ...fact, ...address }
       nextFacts[id] = moved
       if (!isDeepStrictEqual(moved, fact)) changed = true
@@ -611,17 +614,13 @@ function projection(doc, { stateOf, held, stopping }, available) {
     if (ref.needsStart !== undefined || ref.startedAgain !== undefined) return startFactCurrent(doc, key, ref) ? { ref, ready: true } : undefined
     const [taskId] = ref.taskIds ?? []
     if (!taskId) return { ref, ready: true }
-    // Watch reports are durable manager reports (payloadRef.reportId). Once queued they stay
-    // deliverable independent of open-task currency: a later Drop/close or task move must not
-    // withdraw the owner's reply report from its original owning lane.
-    if (typeof ref.reportId === 'string' && ref.reportId !== '') {
-      return { ref, task: tasks.get(taskId)?.task, ready: true }
-    }
     const current = tasks.get(taskId)
     if (!current) return undefined
     const { task, sessions } = current
     const open = !holds.has(taskId)
     const wake = doc.wakes[ref.stepId ?? taskId]
+    // What a watch found is news for the owner, whatever became of the task since (prompt-watch.js checkEnded).
+    if (ref.foundId !== undefined) return { ref, task, ready: open }
     // A Project manager fact is stamped with the Project that owned the task when it was recorded. Once the task
     // moves, the old Project's queued fact is stale (never delivered there); for live tasks a closed or closing task
     // also makes a move/context/instruction fact obsolete (only the final completion fact below applies to a done task).
@@ -723,13 +722,14 @@ function projection(doc, { stateOf, held, stopping }, available) {
   }
   // Core hands every member of one message the same siblings array: work its group out once, not per member.
   const groups = new WeakMap()
+  const actionableRef = ({ ref }) => !ref.closed && ref.foundId === undefined
   function groupOf(siblings) {
     if (!groups.has(siblings)) {
       const waking = siblings.filter((member) => !isContext(member))
-      // L04: completion facts are standalone information, not tasks needing follow-up; only actionable
-      // waking members count toward the grouped follow-up head/tail.
-      const actionable = waking.filter((member) => runnable(member).some(({ ref }) => !ref.closed))
-      const woken = new Set(actionable.flatMap((member) => runnable(member).filter(({ ref }) => !ref.closed).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
+      // L04: completion facts are standalone information, not tasks needing follow-up, and so is what a watch
+      // found; only actionable waking members count toward the grouped follow-up head/tail.
+      const actionable = waking.filter((member) => runnable(member).some(actionableRef))
+      const woken = new Set(actionable.flatMap((member) => runnable(member).filter(actionableRef).map(({ ref }) => ref.taskIds?.[0]).filter(Boolean)))
       groups.set(siblings, { waking, actionable, woken })
     }
     return groups.get(siblings)
@@ -779,7 +779,7 @@ function settleFact(doc, record, outcome, at, failed = false) {
     next = { ...doc, legacy: remaining }
   }
   // Withdrawn for a move or a close that was tried, or its turn was stopped: told again, a bounded number of times.
-  if (!over && payloadRef?.retiredArmId !== undefined && retiredNoticeCurrent(next, payloadRef)) next = redeliver(next, record)
+  if (!over && (payloadRef?.foundId !== undefined || (payloadRef?.retiredArmId !== undefined && retiredNoticeCurrent(next, payloadRef)))) next = redeliver(next, record)
   for (const ref of refs) for (const taskId of ref.taskIds ?? []) {
     // A worker's report withdrawn unread from the old Project's lane because the task moved goes to its present one.
     if (!over && key.startsWith(SCHEDULE.notice.report) && ref.projectId !== undefined) next = readdressReport(next, taskId, record, ref)
@@ -787,8 +787,8 @@ function settleFact(doc, record, outcome, at, failed = false) {
     if (ref.projectId !== undefined && next.tasks.find((task) => task.id === taskId)?.project_id !== ref.projectId) continue
     if (ref.exchangeId !== undefined && ref.projectId !== undefined) next = settleTelling(next, taskId, ref.exchangeId, key, over)
     if (!over && outcome === FACT.dismissed && ref.projectId === undefined && (ref.exchangeId ?? ref.additionId) !== undefined) next = redeliver(next, record)
-    // A Drop notice tells the Project manager; it is not a wake edge of the dropped task (no task activity/latch).
-    if (ref.outcome === STATUS.dropped) continue
+    // A Drop notice or a watch's find tells the Project manager; it is no wake of that task (no task activity/latch).
+    if (ref.outcome === STATUS.dropped || ref.foundId !== undefined) continue
     const prior = next.wakes[taskId]
     if (prior?.approval === key) {
       const { approval: _approval, ...rest } = prior

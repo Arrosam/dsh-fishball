@@ -72,7 +72,7 @@ function fixtureDoc({ withTasks = true } = {}) {
 // taskboard_project is mounted for a Project to archive its direct child Projects (2026-12-24, project-reclaim.test.mjs); it
 // refuses everything else (owner, 2026-12-23: only main creates Projects).
 const REQUIRED_PROJECT_TOOLS = Object.freeze([
-  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watchPause, T.watchResume, T.watchConvert, T.setProjectIcon, T.project, T.task,
+  T.read, T.add, T.update, T.append, T.attach, T.detach, T.procedure, T.step, T.watch, T.setProjectIcon, T.project, T.task,
   T.projectExchange, T.projectSearch,
 ].sort())
 

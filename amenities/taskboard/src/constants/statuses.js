@@ -44,8 +44,9 @@ export const SESSION_STATE = Object.freeze({ running: 'running', waiting: 'waiti
 /**
  * A watching task's arm: armed (quiet), fired (wakes Fishball until it re-arms or drops the task), or retired: a script
  * arm that had not matched when script watches were removed (watch/retirement.js). A retired one is only shown.
+ * A watch with a prompt (prompt-watch.js) is armed, paused or fired (found), and wakes nobody by its state.
  */
-export const WATCH_STATE = Object.freeze({ armed: 'armed', fired: 'fired', retired: 'retired' })
+export const WATCH_STATE = Object.freeze({ armed: 'armed', paused: 'paused', fired: 'fired', retired: 'retired' })
 
 export const TASK_DEFAULTS = Object.freeze({ note: '' })
 

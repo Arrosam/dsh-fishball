@@ -44,8 +44,8 @@ export async function quiet(...sessionIds) {
 }
 
 /** Boots the one world of this test file (config: the board row's settings; `quietWindowSeconds`: core's, 1 unless given); answers its handle and main's session id. */
-export async function boot(config, { quietWindowSeconds } = {}) {
-  booting = { packages: [BOARD], extension: EXTENSION, profileConfig: quietWindowSeconds === undefined ? HARNESS.profileConfig : { ...HARNESS.profileConfig, wake: { quietWindowSeconds } }, overlay: config === undefined ? [] : [{ id: BOARD.name, config }] }
+export async function boot(config, { quietWindowSeconds, extension = EXTENSION, overlay = [] } = {}) {
+  booting = { packages: [BOARD], extension, profileConfig: quietWindowSeconds === undefined ? HARNESS.profileConfig : { ...HARNESS.profileConfig, wake: { quietWindowSeconds } }, overlay: [...overlay, ...(config === undefined ? [] : [{ id: BOARD.name, config }])] }
   h = await bootCore(undefined, booting)
   main = (await h.call('ensure')).id
   return { h, main }

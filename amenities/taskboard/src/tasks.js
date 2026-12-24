@@ -12,6 +12,7 @@ import { BLOCKED_REASON, CLOSED_STATUSES, DERIVED_ORDER, isWatching, STATUS } fr
 import { CODE } from './constants/transitions.js'
 import { forcedBlocked, forcedInProgress, waitEnded } from './rules.js'
 import { nonblank, refusal, revisedTask } from './input.js'
+import { closedWatch, isPromptWatch } from './watch/classification.js'
 import { firedWatch, recordWatchEvents } from './watches.js'
 import { advanced, changedStep, claimStep, currentSteps, isComplete, isUnopened, opened, resetSteps, runOf, stepReviews, unendedSteps, withStep } from './procedures.js'
 
@@ -116,8 +117,8 @@ export function withTasks(doc, next, { at, blockedReason }) {
       ...(rest.exchanges && CLOSED_STATUSES.includes(task.status) ? { exchanges: rest.exchanges.map((item) => (item.state === EXCHANGE_STATE.open ? { ...item, state: EXCHANGE_STATE.withdrawn } : item)) } : {}),
       ...(task.status === STATUS.blocked && block ? { block } : {}),
       ...(task.status === STATUS.awaitingReview && review ? { review } : {}),
-      // A watching task keeps its arm in every status (its card shows what it watches); a work task never has one.
-      ...(watch && isWatching(task) ? { watch } : {}),
+      // A task keeps its watch in every status (its card shows what it watches), but a closed one's no longer runs.
+      ...(isPromptWatch(task) && CLOSED_STATUSES.includes(task.status) ? { watch: closedWatch(watch) } : watch ? { watch } : {}),
       ...(reason !== undefined ? { blockedReason: reason } : {}),
     }
   })

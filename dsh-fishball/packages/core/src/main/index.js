@@ -91,6 +91,8 @@ import { createProjectSessionsMember } from '../manager/project-sessions-member.
 import { createModelFollowers } from '../manager/task-model.js'
 import { defaultModelOf, selectionOf } from '../model/selection.js'
 import { TASK_SESSIONS, createTaskSessionsMember } from '../manager/task-sessions-member.js'
+import { createChecks } from '../manager/check-session.js'
+import { checkToolsOf, registerCheckToolRoutes } from '../settings/check-tools.js'
 import { PENDING_REQUESTS, RequestScope, TaskRequestScope, watchPendingRequests } from '../manager/pending-requests.js'
 import { attachPrivateSkills } from '../manager/skills.js'
 import { createPageStream } from '../page/stream.js'
@@ -710,7 +712,9 @@ export async function apply(ctx, config) {
     gate: briefGate,
     logger,
   })
-  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput, taskClose)
+  /** One check of a board watch in a new Session, on the task-session model (check-session.js). */
+  const runCheck = createChecks(ctx, { model: () => session.currentModel(), follow: taskModels.follow, directory: taskHandoff.directory, named: () => checkToolsOf(setting('checkTools')) })
+  const taskSessions = createTaskSessionsMember(ctx, taskHandoff, suspendTaskInput, restoreTaskInput, { ...taskClose, runCheck })
   // PS1: Project Sessions are blank ordinary Sessions under their reserved ids, created/resumed only through the
   // board's fail-closed handoff. Their role setup runs the project ledger (persona, direct replies, message_user,
   // Project cards, silent answer copies), prepares/publishes their own wake lane and follows main's model.
@@ -1392,6 +1396,7 @@ export async function apply(ctx, config) {
   const webCallback = webServer === undefined ? undefined : createWebCallback({ webServer })
   if (webCallback !== undefined) ctx.effect(() => () => webCallback.dispose())
   ctx.effect(() => registerTargetRoutes(ctx, targets, { callbackFor: (request) => webCallback?.callbackFor(request) }))
+  ctx.effect(() => registerCheckToolRoutes(ctx))
   ctx.effect(() => registerExposureRoutes(ctx, { clientModules: () => ctx.get(EXPOSURE.probe.clientModules) }))
   const frame = () => {
     const rows = waiting.list()

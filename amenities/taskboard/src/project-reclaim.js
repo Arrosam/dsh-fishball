@@ -13,18 +13,19 @@ import { CODE } from './constants/transitions.js'
 import { codePoints, refusal } from './input.js'
 import { projection } from './projects.js'
 import { withNotice } from './tasks.js'
+import { isOnlyWatch } from './watch/classification.js'
 
 const { reclaim: RECLAIM } = PROJECT
 
 /** The Project whose session manages `project`'s parent level: Home's Projects are Default Project's, that is main's. */
 export const parentIdOf = (project) => project.parent_project_id ?? PROJECT.defaultId
 
-/** Refuses while `project` still has open work, so a reclaim never has to move or drop any. `archived`, `running`: the live state of a Project. */
+/** Refuses while `project` still has open work, so a reclaim never has to move or drop any. Its watching tasks stay: archived, they check nothing (docs/design/simple-watch). `archived`, `running`: the live state of a Project. */
 export function requireNoOpenWork(doc, project, { archived, running }) {
   const refuse = (reason, count) => { throw refusal(CODE.projectOpenWork, undefined, undefined, { reason, count, hint: RECLAIM.hint[reason] }) }
   const children = doc.projects.filter((item) => item.parent_project_id === project.id && !archived(item)).length
   if (children > 0) refuse(RECLAIM.reason.projects, children)
-  const open = doc.tasks.filter((task) => task.project_id === project.id && !isClosed(task)).length
+  const open = doc.tasks.filter((task) => task.project_id === project.id && !isClosed(task) && !isOnlyWatch(task)).length
   if (open > 0) refuse(RECLAIM.reason.tasks, open)
   if (running(project)) refuse(RECLAIM.reason.running, 1)
 }

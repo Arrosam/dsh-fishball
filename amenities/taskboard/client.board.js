@@ -13,9 +13,9 @@ window.__ModuleLoader__.load({
       useFeed, Corner, Screen, BoardPane, usePlaces, FlowIcon, TaskFlow, ProcedureLibrary, draftOf,
       ProcedureEditorScreen, needsOf, taskDecision, useQuote, sentQuoteRule, SentQuote, Summary, StatusSections,
       ProjectDeleteDialog, useProjectDelete, ProjectHeader,
-      ProjectMark, moveFocus, ANY_CONTROL,
+      ProjectMark, WatchForm, moveFocus, ANY_CONTROL,
     }) {
-      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconLoadingOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular } = ui
+      const { IconChecklistOutlineRegular, IconCloseOutlineRegular, IconEyeOutlineRegular, IconLoadingOutlineRegular, IconSettingsOutlineRegular, IconWarningOutlineRegular } = ui
       /** A task list's counts per status (Home's open counts exclude archived Projects' tasks). */
       const countTasks = (tasks) => {
         const result = Object.fromEntries(statuses.map((status) => [status, 0]))
@@ -253,6 +253,7 @@ window.__ModuleLoader__.load({
         return { byId, path }
       }
 
+      const WATCH_NEW = 'new-watch'
       /**
        * The manager's board: its screens, disclosures and the owner's one pending action; a card's quote goes into `inputActions` (DSH's composer face) as DSH's own Quote does.
        * `root` is the board's top (`boardRootOf`): Default's root on main (the all-Project top place, `BOARD.home`,
@@ -279,6 +280,8 @@ window.__ModuleLoader__.load({
           page.get(BOARD.pageView.client)?.syncProjects?.(list(board.projects))
         }, [board.projects, page])
         const id = React.useId()
+        // The one open watch form: WATCH_NEW, or the id of the task whose watch is edited.
+        const [watchForm, setWatchForm] = React.useState(undefined)
         const [sections, setSections] = React.useState(() => new Map())
         // Home's listed status (`{ status }`, pressed only through its numeral, see pressNumeral); none: the zones.
         const [homeFilter, setHomeFilter] = React.useState(undefined)
@@ -305,6 +308,7 @@ window.__ModuleLoader__.load({
           onMove: ({ located, keepOutcome }) => {
             if (located) setHomeFilter(undefined)
             setPending(undefined)
+            setWatchForm(undefined)
             dropLookups()
             if (!keepOutcome) write.clear()
           },
@@ -336,6 +340,8 @@ window.__ModuleLoader__.load({
         const pendingStands = pendingTask !== undefined && isOpen(pendingTask) === (pending.kind === BOARD.owner.drop.name)
         React.useLayoutEffect(() => { if (pending && !pendingStands) setPending(undefined) }, [pending, pendingStands])
         const clock = React.useMemo(() => clockOf(board, language), [board.timeZone, board.now, language])
+        // The board's clock against this browser's, for the countdowns.
+        const skew = React.useMemo(() => (Number.isFinite(board.now) ? board.now - Date.now() : 0), [board.now])
         const { quote, quoteProject, quoteSuggestion, refuseQuote, tip } = useQuote({ t, write, inputActions, rootRef: places.scrollport.rootRef })
         const deletion = useProjectDelete({ t, write, forest, places, titleId: id + '-delete' })
         // A deletion preview, asked for or open, goes once its Project's page does: to another place (a live frame can move the board),
@@ -414,7 +420,7 @@ window.__ModuleLoader__.load({
           })
         }
         const view = {
-          t, clock, language, pending, busy: write.busy, quote, quoteSuggestion, refuseQuote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
+          t, clock, skew, language, pending, busy: write.busy, watchForm, setWatchForm, quote, quoteSuggestion, refuseQuote, act, openReport, forest, filter: homeFilter, setFilter: setHomeFilter,
           page, readOnly: hereArchived, rootRef: places.scrollport.rootRef,
           openProcedures: () => { setProcedureScope(here); go(BOARD.screen.procedures) },
           openFlow: (taskId) => { setFlowTaskId(taskId); go(BOARD.screen.flow) },
@@ -426,6 +432,10 @@ window.__ModuleLoader__.load({
           flipped: (key) => flips.has(key),
           flip: (key) => setFlips((current) => { const next = new Set(current); if (!next.delete(key)) next.add(key); return next }),
         }
+        const watchProject = here === BOARD.home ? board.defaultProjectId : here
+        const newWatch = hereArchived ? null : iconButton(t('watchNew'), IconEyeOutlineRegular, () => setWatchForm(WATCH_NEW), { [HOOK.action]: BOARD.action.newWatch })
+        const createWatch = async (fields) => (await write.send(BOARD.route[BOARD.owner.watchCreate.route], { project: watchProject, ...fields }, BOARD.owner.watchCreate)).done
+        const watchNew = watchForm === WATCH_NEW ? h(WatchForm, { key: WATCH_NEW, view, save: createWatch, close: () => setWatchForm(undefined) }) : null
         const settings = iconButton(t('boardSettings'), IconSettingsOutlineRegular, () => go(BOARD.screen.settings), { [HOOK.action]: BOARD.action.settings })
         // Archived Project pages are read-only: no procedure-library edits and no task owner writes.
         const procedures = hereArchived ? null : iconButton(t('procedures'), FlowIcon, view.openProcedures, { [HOOK.action]: BOARD.action.procedures })
@@ -435,7 +445,7 @@ window.__ModuleLoader__.load({
         if (here === BOARD.home) {
           const archivedSet = archivedIdsOf(list(board.projects), forest)
           const homeCounts = countTasks(board.tasks.filter((task) => !archivedSet.has(task.project_id)))
-          return framed(h(Screen, { ...frame, title: defaultName ?? t('title'), band: h(Pulse, { view, counts: homeCounts }), corner: h(Corner, null, procedures, settings) }, h(Home, { view, board })))
+          return framed(h(Screen, { ...frame, title: defaultName ?? t('title'), band: h(Pulse, { view, counts: homeCounts }), corner: h(Corner, null, newWatch, procedures, settings) }, watchNew, h(Home, { view, board })))
         }
         const direct = board.tasks.filter((task) => task.project_id === here)
         const project = forest.byId.get(here)
@@ -461,8 +471,9 @@ window.__ModuleLoader__.load({
               supersede: (drop) => { dropLookups(); dropHeaderLookup.current = drop },
             }),
             h(Summary, { view, counts: project.subtree, direct })),
-          corner: h(Corner, null, procedures),
+          corner: h(Corner, null, newWatch, procedures),
         },
+        watchNew,
         emptied ? h(NextSteps, { view, board, sessionId: project.projectSessionId }) : null,
         h(StatusSections, { view, tasks: direct }),
         statuses.every((status) => !project.subtree?.[status]) ? h(Empty, { t }) : null,

@@ -30,7 +30,7 @@ export const TB2A = Object.freeze({
     read: 'taskboard_read', add: 'taskboard_add', update: 'taskboard_update', append: 'taskboard_append',
     attach: 'taskboard_attach', detach: 'taskboard_detach', procedure: 'taskboard_procedure', step: 'taskboard_step',
     project: 'taskboard_project', projectMessage: 'taskboard_project_message', task: 'taskboard_task', memo: 'taskboard_memo',
-    watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
+    watch: 'taskboard_watch',
     setProjectIcon: 'set_project_icon',
     projectExchange: 'taskboard_project_exchange', projectSearch: 'taskboard_project_search',
   }),

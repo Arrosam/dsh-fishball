@@ -26,6 +26,7 @@
     "./tool-registry": "./src/tool-registry.js",
     "./task-tool-registry": "./src/task-tool-registry.js",
     "./project-tool-registry": "./src/project-tool-registry.js",
+    "./check-tool-registry": "./src/check-tool-registry.js",
     "./session-route": "./src/session/route.js",
     "./session-activity": "./src/session/activity.js",
     "./package.json": "./package.json"

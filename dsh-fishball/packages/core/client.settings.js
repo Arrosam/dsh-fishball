@@ -341,6 +341,7 @@ window.__ModuleLoader__.load({
         taskModel: Object.freeze(['taskModel']),
         wake: Object.freeze(['wake']),
         toolText: Object.freeze(['toolText']),
+        checkTools: Object.freeze(['checkTools']),
         noticeJournal: Object.freeze(['noticeJournal']),
       }),
       highRiskDefault: true,
@@ -357,6 +358,8 @@ window.__ModuleLoader__.load({
         keys: 'keys', slackPercent: 'slackPercent', maxMiB: 'maxMiB',
         defaults: Object.freeze({ keys: 10000, slackPercent: 25, maxMiB: 128 }),
       }),
+      /** src/manager/check-constants.js `CHECK_SESSION.route`: the connected tools' names, and what they all start with. */
+      checkTools: 'api/fishball/check-tools', connectedPrefix: 'mcp__',
       exposure: Object.freeze({ test: 'api/fishball/exposure/test' }),
       /** DSH's own default-model settings row (dsh-base row id `agent-default-model`); Fishball follows it. */
       defaultModel: Object.freeze({ namespace: 'agent-default-model', fields: Object.freeze({ provider: 'provider', model: 'model', reasoningEffort: 'reasoningEffort' }) }),
@@ -1303,6 +1306,32 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The connected tools checks of watches may use: one switch per tool that is connected now, and per named one that is not, so
+     * that it can still be switched off. Names are never typed.
+     */
+    function CheckToolsCard({ card }) {
+      const { kit } = card
+      const immediate = useImmediate(card)
+      const [connected] = useRoute(SHARED.checkTools, (answer) => Array.isArray(answer?.tools))
+      const stored = at(card.value, SHARED.path.checkTools)
+      const named = Array.isArray(stored) ? stored.filter((name) => typeof name === 'string' && name.startsWith(SHARED.connectedPrefix)) : []
+      const now = connected?.tools ?? []
+      const writing = React.useRef(false)
+      const toggle = async (name, on) => {
+        if (writing.current) return
+        writing.current = true
+        try { await immediate.save([op(SHARED.path.checkTools, on ? [...named, name] : named.filter((item) => item !== name))]) } finally { writing.current = false }
+      }
+      const names = [...new Set([...now, ...named])].sort()
+      return h(kit.Card, { k: 'fb.card.checkTools', state: card.state, saved: immediate.saved, 'data-fishball-check-tools': true },
+        names.map((name) => h(kit.Item, { key: name, name, 'data-fishball-check-tool': name,
+          tags: connected && !now.includes(name) ? h(kit.KitTag, { tone: 'plain' }, kit.copy.word('notConnected')) : null,
+          end: h(kit.Switch, { checked: named.includes(name), label: name, disabled: card.disabled, onChange: (on) => toggle(name, on) }) })),
+        names.length === 0 && connected !== undefined ? h('span', { className: kit.css.muted }, kit.copy.word(connected === null ? 'unavailable' : 'noCheckTools')) : null,
+        immediate.error)
+    }
+
+    /**
      * A staged card of whole-number settings under one nested path (the wake delay, the notice journal, SEC-M1's
      * tool text bounds): each field shows its stored value, or its default, which is also its placeholder; Save
      * writes them together.
@@ -1486,7 +1515,7 @@ window.__ModuleLoader__.load({
       const sections = [
         { id: S.general, key: 'fb.general', render: () => [h(ModelCard, { key: 'model', card }), h(TaskModelCard, { key: 'taskModel', card }), h(AppearanceCard, { key: 'appearance', card }), h(IdentityCard, { key: 'identity', card })] },
         { id: S.connections, key: 'fb.connections', render: () => [h(ConnectionsSection, { key: 'connections', card }), h(ToolTextCard, { key: 'toolText', card })] },
-        { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(WakeCard, { key: 'wake', card }), h(JournalCard, { key: 'journal', card })] },
+        { id: S.approvals, key: 'fb.approvals', render: () => [h(ApprovalsCard, { key: 'approvals', card }), h(CheckToolsCard, { key: 'checkTools', card }), h(WakeCard, { key: 'wake', card }), h(JournalCard, { key: 'journal', card })] },
         { id: S.addons, key: 'fb.addons', render: ({ registry }) => renderSlot?.(addonSlot, { registry, hosted, requestRestart: () => setRestart((current) => ({ ...current, asked: true })) }) ?? null },
         { id: S.plugins, key: 'fb.plugins', render: () => h(PluginsCard, { card }) },
       ]

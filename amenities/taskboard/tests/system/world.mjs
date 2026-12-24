@@ -151,7 +151,7 @@ export class Taskboard {
    * helper sends in_progress (work started now, which wakes Fishball while no session runs) unless `extra.status` is given.
    */
   async addOne(title, extra = {}, project) {
-    // Watch redesign: legacy schema-less watching cards can no longer be created by taskboard_add; tests of the
+    // docs/design/simple-watch: legacy trigger watching cards can no longer be created by taskboard_add; tests of the
     // existing armed legacy engine seed the card as a stored-board fixture instead.
     if (extra.kind === KIND.watching) return this.seedLegacyWatching({ ...extra, title, ...opt('project', project) })
     return (await this.ok(TOOL.add, { ...opt('project', project), tasks: [{ ...WORK_BRIEF, title, status: STATUS.inProgress, ...extra }] })).created[0].id
@@ -245,6 +245,8 @@ export class Taskboard {
     const raw = await this.call('storageUnit', { domain: STORE.domain })
     return raw === null ? null : JSON.parse(raw).global
   }
+  /** The card as the board's file holds it; of an old watch the view shows only what a person needs (its arm and hook ids are not on it). */
+  async storedTask(id) { return (await this.storedBoard()).tasks.find((t) => t.id === id) }
   async storedBindings() { return (await this.storedBoard())?.bindings ?? [] }
   async endedBinding(bindingId) {
     let found

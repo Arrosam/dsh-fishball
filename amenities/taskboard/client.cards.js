@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       vocabText, statusText, plural, reducedMotion, classes, joinText, button, iconButton, native, chevron, disclosure, Chip, Notice,
       codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, pageFocused, marked,
       StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
-      WatchCard, watchViewOf,
+      WatchCard, WatchBox,
     }) {
       const {
         IconArchiveOutlineRegular, IconCheckCircleFillRegular, IconCloseCircleFillRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular, IconEyeOutlineRegular,
@@ -234,25 +234,13 @@ window.__ModuleLoader__.load({
         ? h('span', { className: S.owners }, h(Approve, { view, decision: REVIEW_DECISION.task(view, task) }), h(OwnerSlot, { task, kind, view }))
         : h(OwnerSlot, { task, kind, view }))
 
-      /** A watching task (its own kind, Task Board v4) and whether its legacy watch fired: fired cards sort first in Watching. */
+      /** A watching task (its own kind, Task Board v4) and whether its watch found what it waits for (an old one fired): those sort first in Watching. */
       const isWatchingTask = (task) => task.kind === BOARD.watching
-      const isFired = (task) => isWatchingTask(task) && task.status === BOARD.watching && watchViewOf(task).legacy?.state === BOARD.fired
+      const isFired = (task) => isWatchingTask(task) && task.status === BOARD.watching && task.watch?.state === BOARD.fired
       const chipOf = (task) => (isFired(task) ? BOARD.fired : task.status)
       /** A task's chip, and a watching task's eye badge beside it (condensed rows keep the closed status chip and the badge). */
       const StatusMarks = ({ t, task }) => h(React.Fragment, null, h(Chip, { t, status: chipOf(task) }),
         isWatchingTask(task) ? h('span', { className: classes(S.badge, S.watchBadge) }, h(IconEyeOutlineRegular, { size: BOARD.smallIcon }), t('watchBadge')) : null)
-      /** Only a frame carrying the Watch read model (CONTRACT §1) uses the redesign card; a raw v1 arm keeps the old card until the host refreshes. */
-      const isWatchView = (task) => isWatchingTask(task) && (task.watch?.model === BOARD.watch.models.scheduled || task.watch?.model === BOARD.watch.models.legacy)
-      /** A legacy v1 frame's watch line (no read model): hook title with next/fired time, or no armed watch. */
-      function WatchLine({ t, task, clock }) {
-        if (!isWatchingTask(task) || task.status !== BOARD.watching) return null
-        const watch = task.watch
-        const text = !watch ? t('watchUnarmed')
-          : isFired(task) ? t('watchFired', { time: clock(watch.firedAt), title: watch.title })
-            : Number.isFinite(watch.dueAt) ? t('watchNext', { title: watch.title, time: clock(watch.dueAt) }) : watch.title
-        return h('div', { className: S.meta, [HOOK.watch]: watch?.state ?? BOARD.unarmed }, h('span', null, text))
-      }
-
       /** Shared card facts (full card, expanded condensed row); a procedure step's sessions are listed under their step. */
       const taskFacts = (task, view, sessions, { note = true } = {}) => [
         h(SessionList, { t: view.t, sessions: sessions.filter((session) => !session.stepId), title: task.title }), h(Report, { task, view }),
@@ -302,21 +290,17 @@ window.__ModuleLoader__.load({
       /** A task as the view draws it: a full card while open, condensed to one line once closed. */
       const TaskNode = ({ task, view }) => h(isOpen(task) ? FullRow : CondensedRow, { task, view })
 
-      /** A full card: v1 frames and work tasks keep the v4 card; a Watch read-model watching task uses the redesign card and panel. */
+      /** A watching task's wake line would only repeat its countdown. */
+      const WatchMeta = ({ view, task }) => h(WakeMeta, { t: view.t, clock: view.clock, task: task.wake?.state === BOARD.wakeState.waiting ? { ...task, wake: undefined } : task })
+      /** A full card: a watching task's is its watch; a work task's shows the watch it may carry. */
       function FullRow({ task, view, view: { t } }) {
-        if (isWatchView(task)) {
-          const watch = watchViewOf(task)
+        if (isWatchingTask(task) && task.watch) {
           return h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
             h(WatchCard, {
-              task, view,
-              title: h(QuoteButton, { task, view }),
-              onCardClick: (event) => { if (quotesOnClick(event)) view.flip(BOARD.flip.watch + task.id) },
-              extras: h(React.Fragment, null,
-                h(WakeMeta, { t, task, clock: view.clock }),
-                task.procedure ? h(CardProcedure, { task, view }) : null,
-                ...taskFacts(task, view, list(task.sessions), { note: watch.model === BOARD.watch.models.legacy })),
-              dropSlot: view.readOnly ? null : h(OwnerSlot, { task, kind: BOARD.owner.drop, view }),
-              dropConfirm: !view.readOnly && isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
+              task, view, title: h(QuoteButton, { task, view }), onCardClick: cardClick(task, view),
+              extras: h(React.Fragment, null, h(WatchMeta, { view, task }), task.procedure ? h(CardProcedure, { task, view }) : null, ...taskFacts(task, view, list(task.sessions))),
+              dropSlot: h(OwnerSlot, { task, kind: BOARD.owner.drop, view }),
+              dropConfirm: isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
             }))
         }
         return h('li', { [HOOK.task]: task.id, [HOOK.status]: task.status },
@@ -324,8 +308,8 @@ window.__ModuleLoader__.load({
             h('div', { className: S.head }, h(QuoteButton, { task, view })),
             h('div', { className: S.meta }, h(StatusMarks, { t, task }), view.readOnly ? null : h(OwnerActions, { task, kind: BOARD.owner.drop, view })),
             !view.readOnly && isPending(view, task, BOARD.owner.drop) ? h(DropConfirm, { task, view }) : null,
-            h(WatchLine, { t, task, clock: view.clock }),
             h(WakeMeta, { t, task, clock: view.clock }),
+            h(WatchBox, { task, view }),
             task.procedure ? h(CardProcedure, { task, view }) : null,
             ...taskFacts(task, view, list(task.sessions))))
       }

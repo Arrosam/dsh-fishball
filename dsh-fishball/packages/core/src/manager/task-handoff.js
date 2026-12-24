@@ -446,5 +446,7 @@ export function createTaskHandoff(ctx, { sessions, port, gate = createTaskBriefG
     return { sessionId: done.sessionId, admitted: done.admitted, state: done.state }
   }
 
-  return Object.freeze({ create, reserve, ensure, resumeForTask, checkReopen, resumeReopen })
+  /** The task's own folder, where its Session and its watch's checks (check-session.js) work. */
+  const directory = (taskId) => path.join(tasksFolder(), taskId)
+  return Object.freeze({ create, reserve, ensure, resumeForTask, checkReopen, resumeReopen, directory })
 }

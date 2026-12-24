@@ -20,7 +20,7 @@ const waitersOn = (doc, taskId) => doc.tasks.filter((task) => !isClosed(task)).f
 
 /**
  * A new trigger on a retired card would let its fire stand for the condition the script watched, so it is refused while
- * anything still waits on the card (its re-arm in board.js, its conversion in coordinator.js).
+ * anything still waits on the card (its re-arm in board.js).
  */
 export function checkNoRetiredWaiters(doc, task) {
   if (retiredWatch(task) && waitersOn(doc, task.id).length > 0) throw refusal(CODE.scriptWatchRetired, undefined, undefined, { hint: SCRIPT_WATCH.hint })

@@ -13,7 +13,8 @@ import { isWatching, SESSION_STATE, STATUS } from './constants/statuses.js'
 import { HOOK } from './blocks.js'
 import { REVIEW } from './reviews.js'
 import { allowedTargets, transitionRefusal } from './rules.js'
-import { firedWatch, retiredWatch, unarmedWatching } from './watches.js'
+import { WATCH_ACTION } from './constants/prompt-watch.js'
+import { firedWatch, isPromptWatch, retiredWatch, unarmedWatching } from './watches.js'
 import { anyIn, runsProcedure, unitSessions, unitsOf } from './tasks.js'
 import { currentSteps, isComplete, runOf } from './procedures.js'
 import { blockable, strengthened } from './stall.js'
@@ -87,6 +88,9 @@ export const WAKE_TEXT = Object.freeze({
   watchFired: (watch, now) => `its watch ${JSON.stringify(watch.title)} (${watch.kind}) fired${ago(watch.firedAt, now)}${watch.evidence ? ': ' + watch.evidence : ''}.`,
   watchRetired: 'its script watch was retired: the board runs no scripts, and nothing shows that its condition was met.',
   watchUnarmed: 'it has no armed watch (it is new, or the owner reopened it).',
+  watchReopened: 'the owner reopened it, and its watch is paused.',
+  /** Why a work task that waited for its own watch goes on: the watch has stopped with this. */
+  watchFound: (text) => ` Its watch found: ${JSON.stringify(text)}`,
   reaction: (note) => (note ? ` Your reaction when it fires (quoted): ${JSON.stringify(note)}` : ' It has no reaction note: react as its title says.'),
   /** A task migrated from v3.2's todo (docs/design/taskboard-v4 §6) says so until its first status change. */
   migrated: `it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; `,
@@ -127,12 +131,13 @@ const OPTION = Object.freeze({
   attach: option(`Not finished → ${START.lead}: it plans the work and starts the work sessions.`),
   ask: option(`Needs the owner's decision → status "${STATUS.blocked}" with block {reason, hook: {kind: "${HOOK.feedback}", question}} (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → status "${STATUS.blocked}" with block {reason, hook} of kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
-  event: option(`Must wait for an outside event → status "${STATUS.blocked}" with a "${HOOK.time}" hook, then check it yourself (quiet until that time).`, STATUS.blocked),
+  event: option(`Must wait for an outside event → create a watching task for it, then status "${STATUS.blocked}" with a "${HOOK.dependency}" hook on that task (quiet until it finds the event).`, STATUS.blocked),
   drop: option(`No longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
   resume: option(`Resume the work → ${START.lead} (the task returns to ${STATUS.inProgress} when one of its work sessions runs).`),
   // blocked → blocked is the same-status write rules.js accepts: the new block replaces the resolved one, so it stops waking.
   reblock: option(`The wait continues → status "${STATUS.blocked}" again with a new block {reason, hook}: it replaces the resolved one (quiet until the new hook resolves).`, STATUS.blocked),
   react: option(`React now → ${START.lead}: it carries out the reaction.`),
+  resumeWatch: option(`Watch again → ${TOOL.watch} {id, action: "${WATCH_ACTION.resume}"}, or change it with ${TOOL.update} {id, watch} (quiet from then on).`),
   stepAttach: option(`Staff it → ${START.lead}: it works through the steps, redo notes included.`),
   stepSkip: option(`Not needed → ${TOOL.step} skip.`),
   stepDone: option(`Its last report meets the step's instruction (and the step judge's note, if any) → ${TOOL.step} done (a review step's done carries its review).`),
@@ -165,6 +170,7 @@ const OWN_OPTION = Object.freeze({
   reblock: option(`The wait continues → ${TOOL.blockOwn} {taskId, block: {reason, hook}} again with a new block {reason, hook}: it replaces the resolved one (quiet until the new hook resolves).`, STATUS.blocked),
   react: option((own) => (own.length ? `React → prompt work session ${sessionIds(own)} with the reaction (a running session keeps it quiet).`
     : `React now → start a work session with ${WORK_TOOL.start} and your taskId (and stepId on a procedure), and brief it with the reaction.`)),
+  setWatch: option(`Watch again → ${TOOL.watchOwn} {taskId, watch: {prompt, everyMinutes}}; what you leave out stays (quiet from then on).`, STATUS.watching),
   rearm: option(`Reacted, keep watching → ${TOOL.watchOwn} {taskId, hook: {title, kind: "timer", delayMs} or {kind: "time", at}} (quiet until it fires again).`, STATUS.watching),
   stepAttach: option(`Staff it → start a work session with ${WORK_TOOL.start}, your taskId and stepId, and brief it with the step's redo note, if any.`),
   stepSkip: option(`Not needed → ${TOOL.step} {taskId, action: "skip", stepId}.`),
@@ -187,6 +193,8 @@ const KIND = Object.freeze({
   watching: { why: (task, now) => (firedWatch(task) ? WAKE_TEXT.watchFired(task.watch, now) : WAKE_TEXT.watchUnarmed) + WAKE_TEXT.reaction(task.note), options: [OPTION.react, OPTION.drop] },
   /** A retired script watch the owner reopened (owner.js); by itself it is never woken for. */
   retired: { why: WAKE_TEXT.watchRetired, options: [OPTION.drop] },
+  /** A watch with a prompt wakes nobody by itself; the owner's reopening does, with their words (prompt-watch.js reopenedWatch). */
+  watchReopened: { why: WAKE_TEXT.watchReopened, options: [OPTION.resumeWatch, OPTION.drop] },
   /** "Needs a session": a step that no session has worked on yet. */
   stepUnstaffed: { why: 'the step is due and no session works on it.', options: [OPTION.stepAttach, OPTION.stepSkip, OPTION.dropTask] },
   stepAttended: { why: 'its session stopped and the step is not finished.', options: [OPTION.stepDone, OPTION.stepPrompt, OPTION.stepRedo, OPTION.stepAsk, OPTION.dropTask] },
@@ -208,6 +216,7 @@ const OWN_KIND = Object.freeze({
   unlocked: { why: WAKE_TEXT.lifted, options: [OWN_OPTION.resume, OWN_OPTION.submit, OWN_OPTION.reblock] },
   watching: { why: (task, now) => (firedWatch(task) ? WAKE_TEXT.watchFired(task.watch, now) : WAKE_TEXT.watchUnarmed) + WAKE_TEXT.reaction(task.note), options: [OWN_OPTION.react, OWN_OPTION.rearm] },
   retired: { why: WAKE_TEXT.watchRetired, options: [OWN_OPTION.rearm] },
+  watchReopened: { why: WAKE_TEXT.watchReopened, options: [OWN_OPTION.setWatch] },
   stepUnstaffed: { why: 'the step is due and no session works on it.', options: [OWN_OPTION.stepAttach, OWN_OPTION.stepSkip] },
   stepAttended: { why: 'its session stopped and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepPrompt, OWN_OPTION.stepRedo, OWN_OPTION.askProject, OWN_OPTION.stepAsk] },
   stepUnattended: { why: 'no session is attached and the step is not finished.', options: [OWN_OPTION.stepDone, OWN_OPTION.stepAttach, OWN_OPTION.stepRedo, OWN_OPTION.askProject, OWN_OPTION.stepAsk] },
@@ -240,7 +249,7 @@ export const OWNER_TEXT = Object.freeze({
   approveActivity: ownerActivity('approved by the owner'),
   stepApproveActivity: ownerActivity('step review approved by the owner'),
   approveOvertaken: ownerOvertaken('approval'),
-  reopenHeading: 'Task board: the owner reopened a task. It is open again (a work task in_progress, a watching task watching with no arm) and the host started no session for it. Re-plan it.',
+  reopenHeading: 'Task board: the owner reopened a task. It is open again (a work task in_progress, a watching task watching, with its watch paused or without a trigger) and the host started no session for it. Re-plan it.',
   reopenInstruction: (text) => `  The owner's instruction (their words, quoted): ${JSON.stringify(text)}`,
   reopenNotice: (entry, instruction) => [OWNER_TEXT.reopenHeading, entry, OWNER_TEXT.reopenInstruction(instruction), WAKE_TEXT.closing].join('\n'),
   reopenTaskHeading: 'Task board: the owner reopened this task. Its original session and history are restored; continue from them and carry out the instruction below.',
@@ -308,7 +317,7 @@ function kindOf(task, unit, own, role) {
   const kinds = role === HOST.role.task ? OWN_KIND : KIND
   if (unit === task) {
     if (retiredWatch(task)) return kinds.retired
-    if (isWatching(task)) return kinds.watching
+    if (isWatching(task)) return isPromptWatch(task) ? kinds.watchReopened : kinds.watching
     if (isUnlocked(task)) return kinds.unlocked
     if (task.procedure && isComplete(task.procedure)) return kinds.procedureComplete
     return attended ? kinds.attended : kinds.unattended
@@ -352,7 +361,7 @@ export function wakeEntry({ task, sessions, step = null, instruction: context, n
     WAKE_TEXT.entry(task, { since: task.statusAt ?? task.createdAt, now, tally }),
     ...own.map((session) => WAKE_TEXT.session(session, now) + (restarted && session.state === SESSION_STATE.idle ? WAKE_TEXT.cutByRestart : '')),
     ...steps.map((item) => WAKE_TEXT.step(item, unitSessions(task, item, sessions))),
-    INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)),
+    INDENT + WAKE_TEXT.why + (context ?? whyOf(kind, task, unit, now)) + (isWatching(task) || !isPromptWatch(task) || task.watch.found === undefined || task.watch.firedAt === undefined ? '' : WAKE_TEXT.watchFound(task.watch.found.text)),
     ...(kind && strengthened(stall) ? [INDENT + WAKE_TEXT.stalled(stall.count, blockable(task, unit, own))] : []),
     ...(options.length > 0 ? [INDENT + WAKE_NOTICE.label.options, ...letteredOptions(options, INDENT)] : []),
   ].join(WAKE_NOTICE.lineSeparator)

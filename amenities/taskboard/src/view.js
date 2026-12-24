@@ -1,6 +1,6 @@
 /** The board as the read tool, the owner's routes and the page stream show it (contract §3–§4). Pure. */
 import { PROJECT } from './constants/projects.js'
-import { isClosed, SESSION_STATE, isWatching, taskKind } from './constants/statuses.js'
+import { isClosed, SESSION_STATE, isWatching, taskKind, WATCH_STATE } from './constants/statuses.js'
 import { unfinishedCount } from './board.js'
 import { reviewOf } from './reviews.js'
 import { armedWatch, retiredWatch, savedWatches } from './watches.js'
@@ -15,7 +15,8 @@ import { codePoints } from './input.js'
 import { openHandoffOf } from './handoff.js'
 import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
-import { buildWatchDetailView } from './watch/read-model-builder.js'
+import { waitsForWatch, watchView } from './prompt-watch.js'
+import { isPromptWatch, isScheduledWatch } from './watch/classification.js'
 
 const WAKE_STATE = Object.freeze({
   due: 'due', waiting: 'waiting', running: 'running', unknown: 'unknown', notActionable: 'not-actionable', paused: 'paused',
@@ -36,14 +37,15 @@ function wakeOf(doc, task, sessions, step) {
     state, reason: state, ...(nextAt === undefined ? {} : { nextAt }), ...(lastAt === undefined ? {} : { lastAt }),
   })
   const ownerWaits = ownerStands(doc, task, unit)
-  const due = dueUnits({ task, sessions }).filter((item) => !step || item.id === step.id)
+  // One that only waits for its own watch wakes nobody meanwhile; the watch's own lines say when it checks.
+  const due = waitsForWatch(task) ? [] : dueUnits({ task, sessions }).filter((item) => !step || item.id === step.id)
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   // The owner's Stop: main's pauses the whole board, a task's own (B05) only that task.
   if (doc.paused || isStopped(doc, task.id)) return at(WAKE_STATE.paused)
   if (ownerWaits || due.length > 0) return at(due.some((item) => isUnstaffed(task, item, sessions)) ? WAKE_STATE.nextStep : WAKE_STATE.due)
-  const watch = armedWatch(task)
+  const watch = waitsForWatch(task) ? task.watch : armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
   const hook = pendingHook(unit)
   if (hook?.kind === HOOK.dependency && retiredWatch(doc.tasks.find((item) => item.id === hook.taskId))) return at(WAKE_STATE.watchRetired)
@@ -69,11 +71,18 @@ export function leadFailureOf(doc, task) {
   if (incident?.cause === FAILURE.cause.unhandled) return { kind: LEAD_FAILURE.unhandled, count: incident.count }
   return turnFailed(doc, task.id) ? { kind: LEAD_FAILURE.turn, ...(incident.code === undefined ? {} : { code: incident.code }) } : undefined
 }
+/** An old watching card's trigger: what it was, and what became of it; an old scheduled watch only ended. */
+function oldWatchView(task) {
+  const { watch = {} } = task
+  if (isScheduledWatch(task)) return { model: 'old', state: 'ended', title: watch.waitFor ?? null, kind: 'scheduled' }
+  const { state = null, title = null, kind = null, dueAt, firedAt } = watch
+  return { model: 'old', state, title, kind, ...(state === WATCH_STATE.armed && dueAt !== undefined ? { dueAt } : {}), ...(firedAt === undefined ? {} : { firedAt }) }
+}
 /**
  * One card as the board shows it, computed from that card's own data: its bindings, procedure, review, wake and
  * activity. Nothing of another task enters it, so it is also the task role's whole read of itself (split task B02).
  */
-export function taskView(doc, task, { stateOf, projects = projection(doc), now, scheduleOf, watchOptions } = {}) {
+export function taskView(doc, task, { stateOf, projects = projection(doc) } = {}) {
   const sessions = sessionsOf(doc, task.id, stateOf)
   // Wakes read the workers the board's wakes are decided by (B05: never the task's own Session).
   const workers = workersOf(doc, task, stateOf)
@@ -82,13 +91,11 @@ export function taskView(doc, task, { stateOf, projects = projection(doc), now, 
   // Host ownership and bookkeeping are not card fields. Only remote workers appear in sessions.
   const { taskSessionId: _owner, review: _privateReview, everAttached: _bookkeeping, statusAt: _statusAt, watch: _storedWatch, ...fields } = task
   const review = reviewOf(task)
-  const watchView = isWatching(task) ? buildWatchDetailView(task, {
-    now, doc, schedule: scheduleOf?.(task), ...(watchOptions ?? {}),
-  }) : undefined
+  const watch = isPromptWatch(task) ? watchView(doc, task) : isWatching(task) ? oldWatchView(task) : undefined
   return {
     // A task saved without a kind is work (constants/statuses.js taskKind).
     ...fields, kind: taskKind(task), project_path: projects.path(task.project_id), sessions, allowed: allowedTargets(task, sessions),
-    ...(watchView ? { watch: watchView } : {}),
+    ...(watch ? { watch } : {}),
     ...(task.procedure ? { procedure: procedureView(task.procedure, sessions, (step) => wakeOf(doc, task, workers, step)) } : {}),
     ...(review ? { review } : {}),
     ...(lock ? { lock } : {}),
@@ -102,7 +109,7 @@ export function taskView(doc, task, { stateOf, projects = projection(doc), now, 
  * The whole board. `taskIds` narrows the tasks; `project` narrows them to that folder's direct tasks
  * and adds its `scope`. `listed`: the listed sessions, so unattached ones show as unassigned.
  */
-export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, project, scheduleOf, watchOptions }) {
+export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, project }) {
   const projects = projection(doc)
   const attached = new Set(activeBindings(doc).map(sessionKey))
   const wanted = doc.tasks.filter((task) => (taskIds === undefined || taskIds.includes(task.id)) && (project === undefined || task.project_id === project.id))
@@ -120,6 +127,6 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     procedures: doc.procedures.map((item) => libraryEntry(doc, projects, item)),
     home: projects.home,
     ...(scope ? { scope: { project: projects.ref(scope.id), direct: scope.direct, subtree: scope.subtree } } : {}),
-    tasks: wanted.map((task) => taskView(doc, task, { stateOf, projects, now, scheduleOf, watchOptions })),
+    tasks: wanted.map((task) => taskView(doc, task, { stateOf, projects })),
   }
 }

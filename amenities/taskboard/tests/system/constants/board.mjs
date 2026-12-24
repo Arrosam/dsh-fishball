@@ -20,12 +20,12 @@ export const TOOL = Object.freeze({
   append: 'taskboard_append',
   /** PS1-WORKER (the owner, 2026-12-22): the manager's one tool on a task's own session (start, message, answer, escalate, stop, resume). */
   task: 'taskboard_task',
-  /** Watch redesign: manager owner-intent tools mounted for main and Project sessions. */
-  watchPause: 'taskboard_watch_pause', watchResume: 'taskboard_watch_resume', watchConvert: 'taskboard_watch_convert',
+  /** docs/design/simple-watch: a manager's pause, resume or found of a watch, mounted for main and Project sessions. */
+  watch: 'taskboard_watch',
   /** Main's and a Project session's questions to related Projects and the search of those (2026-12-24). */
   projectExchange: 'taskboard_project_exchange', projectSearch: 'taskboard_project_search',
 })
-/** Main's mounted tools (TB2a + Watch redesign's pause/resume/convert). */
+/** Main's mounted tools (TB2a + the watch tool). */
 export const TOOLS = Object.freeze(Object.values(TOOL))
 export const AUTHORED = Object.freeze({
   block: Object.freeze({ reason: 'Wait for the fixture deadline', hook: Object.freeze({ kind: 'time', at: '2099-01-01T00:00:00Z' }) }),

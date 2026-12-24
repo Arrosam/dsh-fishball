@@ -1,7 +1,7 @@
 // System rows of the board (C §3, §3.1, §4): tool scope, attach and its refusals (R3-P1-3), the host-derived in_progress
 // and its locks, detach and release, the owner's zone, the withdrawn routes and the guide. Status table: status-table.
 import assert from 'node:assert/strict'
-import { WORK_BRIEF } from './work-brief.mjs'
+import { WORK_BRIEF, withBrief } from './work-brief.mjs'
 import { APPROVE, AUTHORED, BOARD_EXTRA_KEYS, CLOSING, CODE, FIXTURE, INITIAL, INVENTORY, KIND, NTW, OWNER, RETIRED_STATUS, ROUTE, ROUTINE, RUN_ROWS, SESSION_STATE, STATUS, TARGET, TOOL, TOOLS, WITHDRAWN } from './system/constants.mjs'
 import { inputs, listPage, refused, refusedWith, row, sessionOf, setWorker, statusChange, worker } from './system/cases.mjs'
 import { unchanged } from './system/owner.mjs'
@@ -65,11 +65,11 @@ const ADD_REFUSALS = Object.freeze([
   ['in_progress with a block', { status: STATUS.inProgress, block: AUTHORED.block }, CODE.invalidInput, INITIAL.block(0)],
   ['blocked with a time hook whose at is not an instant', { status: STATUS.blocked, block: { reason: 'fbtest', hook: { kind: 'time', at: 'fbtest-not-a-time' } } }, CODE.invalidInput, INITIAL.block(0) + '.hook.at'],
   // Updated, A01: taskboard_add creates watching cards (status watching only, no block).
-  ['kind watching (in_progress)', { status: STATUS.inProgress, kind: KIND.watching }, CODE.initialNotAllowed, INITIAL.status(0)],
-  ['kind watching (status watching with a block)', { status: STATUS.watching, block: AUTHORED.block, kind: KIND.watching }, CODE.invalidInput, INITIAL.block(0)],
+  ['kind watching (in_progress)', { status: STATUS.inProgress, kind: KIND.watching, watch: { prompt: 'fbtest look' } }, CODE.initialNotAllowed, INITIAL.status(0)],
+  ['kind watching (status watching with a block)', { status: STATUS.watching, block: AUTHORED.block, kind: KIND.watching, watch: { prompt: 'fbtest look' } }, CODE.invalidInput, INITIAL.block(0)],
 ])
 row(world, 'TBS-DT-03', 'add decision table', 'v4 §3: ' + ADD_REFUSALS.map(([label, , code, field]) => label + ' → ' + code + ' ' + field).join('; ') + '; nothing is written. Accepted: in_progress (kind omitted or "work") and blocked with block {reason, hook}, each kind work at version 1, the blocked one carrying its block', async (tb) => {
-  await inputs(ADD_REFUSALS, (label, fields, code, field) => refusedAdd(tb, [{ ...WORK_BRIEF, title: FIXTURE.title(label), ...fields }], (out) => {
+  await inputs(ADD_REFUSALS, (label, fields, code, field) => refusedAdd(tb, [withBrief({ title: FIXTURE.title(label), ...fields })], (out) => {
     refusedWith(out, code, field)
   }))
   const { created } = await tb.ok(TOOL.add, { tasks: [item('accepted plain'), item('accepted work', { kind: KIND.work }), { ...WORK_BRIEF, title: FIXTURE.title('accepted blocked'), status: STATUS.blocked, block: AUTHORED.block }] })

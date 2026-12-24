@@ -19,7 +19,7 @@ import { HANDOFF, handoffRecords, isStartFailed, markOnDemand, newHandoffRequest
 import { actionArgs, refusal } from './input.js'
 import { activeBindings, hasTaskSession, withActivity } from './tasks.js'
 import { isManagerStopped } from './wake.js'
-import { isScheduledWatch } from './watch/classification.js'
+import { isOnlyWatch } from './watch/classification.js'
 
 const FIELD = Object.freeze({ taskId: 'taskId' })
 /** Each action's fields; any other is refused by name. */
@@ -72,7 +72,7 @@ export function createTaskLead({ store, board, handoffs, instance, taskOut }) {
   async function start({ taskId }, scope) {
     const done = await board.write((doc, at) => {
       const task = managed(doc, taskId, scope)
-      if (isScheduledWatch(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
+      if (isOnlyWatch(task)) throw refusal(CODE.watchNoTaskSession, FIELD.taskId)
       checkNotOwnerStopped(doc, task, FIELD.taskId)
       const pending = openHandoffOf(doc, taskId)
       // A bound Session whose brief is only queued is already started; one whose last try failed is tried again.

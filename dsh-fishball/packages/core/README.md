@@ -8,7 +8,7 @@
 
 - **Coordinates many DSHs from one place.** Link each DSH by its MCP endpoint; Fishball sees their sessions side by side, named after each DSH.
 - **Asks you only when it must.** Managed sessions' permission requests, questions and plan reviews come to Fishball first. What it cannot settle within your words reaches you as question cards above the composer of Fishball's chat.
-- **Keeps a Task Board.** Work and watching tasks in Projects, each Project's own Project session (Project sessions are read-only for files and talk to the owner in Fishball's conversation style), with the sessions attached to them; each new work task gets its own session, which leads the work (`taskSessions`, on by default).
+- **Keeps a Task Board.** Work and watching tasks in Projects, each Project's own Project session (Project sessions are read-only for files and talk to the owner in Fishball's conversation style), with the sessions attached to them; each new work task gets its own session, which leads the work (`taskSessions`, on by default). Each check of a watch runs in a new session that is closed again and shown in no sidebar (`src/manager/check-session.js`); it can read files, run commands and reach the web, but change no file and ask for no permission.
 - **Remembers how you like it.** A persona, private Skills and creator-only own schedules.
 - **Stays outside your files.** It reaches a managed DSH only through that DSH's public MCP endpoint (`dsh-agent-connector`), never through its files.
 
@@ -159,6 +159,10 @@ Core's own page on DSH's Plugins page (`client.js` with `client.settings.js`, in
   hosted instance's first-run onboarding wizard writes the same child-DSH default. The instance's
   model sync copies providers and model lists only and never sets the default; task-board
   model choices are independent.
+- **Connected tools for watch checks** (`checkTools`): the connected MCP tools that the checks of all watches may use, by exact public
+  name (`mcp__<server>__<tool>`, no wildcards), none by default. The card lists what is connected now, so names are picked, and marks a
+  named tool that is not connected; checks then run without it. **A tool that is on runs without asking you**, because DSH's sandbox does not
+  reach MCP tools. Only this page writes the list; no agent tool does.
 - **Task session model** (`taskModel.provider`, `.model`, `.reasoningEffort`): the model of Fishball's task
   sessions only; main, Project sessions and workers never use it. Unset (**Follow main**), tasks run on main's
   model and effort. With a model and no effort (**Model default**), or an effort the model does not support, the

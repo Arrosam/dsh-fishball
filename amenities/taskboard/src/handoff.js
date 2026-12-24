@@ -49,8 +49,6 @@ export const HANDOFF = Object.freeze({
     unavailable: 'task-session-unavailable',
     /** The config switch is off: the card was created, but no task session was reserved or briefed. */
     disabled: 'task-sessions-disabled',
-    /** A scheduled watching card: its Host schedule is its trigger, so it never gets a task session. */
-    scheduled: 'scheduled-watch',
     /** The Session was started, but its first turn ended with an error before it took its brief in (an unavailable model). */
     firstTurn: 'task-first-turn-failed',
     /** A rejection that carries no code of its own. */
@@ -117,7 +115,7 @@ export function newHandoffRequest({ requestId, at, project, created, tasks, rese
   const byId = new Map(tasks.map((task) => [task.id, task]))
   return {
     requestId, at, project, created: structuredClone(created),
-    // A card without a reservation (a scheduled watch) is part of the request but is never handed off.
+    // A card without a reservation (a watching task) is part of the request but is never handed off.
     items: created.flatMap((card, position) => (reservations[position] === undefined ? [] : [{
       position, taskId: card.id, sessionId: reservations[position].sessionId,
       messageId: handoffMessageId(card.id), brief: briefOf(byId.get(card.id)),

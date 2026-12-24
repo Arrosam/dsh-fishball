@@ -141,8 +141,8 @@ window.__ModuleLoader__.load({
           }, h(ProjectIcon, { icon: id, size: BOARD.projectIcons.pickerPx }), h('span', null, t('projectIcon.' + id))))))
       }
 
-      /** Archive confirmation: Cancel and primary Archive project; Escape/Cancel closes. */
-      function ArchiveDialog({ t, project, onConfirm, onCancel, busy, titleId }) {
+      /** Archive confirmation: Cancel and primary Archive project; Escape/Cancel closes. `watches`: the Project has watches, which the archive stops. */
+      function ArchiveDialog({ t, project, watches, onConfirm, onCancel, busy, titleId }) {
         const ref = React.useRef(null)
         useDialogFocus(ref)
         return h('dialog', {
@@ -151,6 +151,7 @@ window.__ModuleLoader__.load({
           onKeyDown: (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); event.stopPropagation(); onCancel() } },
         },
           h('div', { className: classes(S.dialogHead, S.archiveHead) }, h(IconArchiveOutlineRegular, { size: BOARD.icon }), h('h3', { id: titleId }, t('archiveTitle', { name: project.name }))),
+          watches ? h('p', { className: S.dialogText }, t('archiveWatches')) : null,
           h('div', { className: S.dialogActions },
             button(t('cancel'), onCancel, { variant: BOARD.variant.outline, [HOOK.action]: BOARD.action.cancel }),
             button(t('archiveProject'), onConfirm, { variant: BOARD.variant.primary, disabled: busy, [HOOK.action]: BOARD.action.confirmArchive })))
@@ -394,7 +395,7 @@ window.__ModuleLoader__.load({
               avatar, h('div', { className: S.projectIdentity }, nameControl, stateChip, startError),
               actions.length ? h('div', { className: S.projectActions }, actions) : null,
               briefForm, picker, line)),
-          archiveOpen ? h(ArchiveDialog, { t, project, titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
+          archiveOpen ? h(ArchiveDialog, { t, project, watches: board.tasks.some((task) => task.project_id === project.id && task.status === BOARD.watching), titleId: archiveTitleId, busy: write.busy, onConfirm: () => { void confirmArchive() }, onCancel: () => setArchiveOpen(false) }) : null)
       }
 
       return { ProjectHeader }

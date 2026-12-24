@@ -206,21 +206,31 @@
             name: '@deepseek-ai/dsh-tool-fs'
             config: { read: true, readImage: true, write: false, edit: false }
           - *compaction
-    # Scheduled Watch checks (docs/design/watch-redesign): every delivery is a fresh Session
-    # with the exact allowlist root (vetted read-only MCP tools + preset-scoped watch_finish),
-    # no fs/bash/subagent/schedule/taskboard/message/tool-ask rows, and never the default preset.
-    - id: preset-fishball-watch
+    # One check of a board watch (src/manager/check-session.js): a Session of its own, read-only and never asking. Its root is an
+    # allowlist (src/tool-registry.js CHECK_ALLOWED), whatever a Host row or plugin adds; the connected MCP tools the owner named
+    # (`checkTools`) are added for the check alone.
+    - id: preset-fishball-check
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: fishball-watch
-        name: Fishball Watch
-        description: Scheduled fresh-session Watch checks with read-only tools.
+        id: fishball-check
+        name: Fishball Check
+        description: One check of a Fishball watch.
         order: 920
         plugins:
-          - id: watch-tool-root
-            name: fishball-taskboard/watch-tool-root
-          - id: watch-finish
-            name: fishball-taskboard/watch-finish
+          - id: tool-registry-native
+            name: fishball-core/check-tool-registry
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config: { read: true, readImage: true, write: false, edit: false }
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+            config: *task-shell
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+            config: *task-shell
+          - *compaction
     # Core's one-time bundle self-reorder (src/guards/).
     - id: fishball-core-guards
       name: ./src/guards/row.js

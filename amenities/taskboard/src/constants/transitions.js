@@ -1,5 +1,5 @@
 /** The manual status table and the board's refusal codes with their recovery hints (contract §3.1). */
-import { NO_WATCH_SOURCE } from './watch-sources.js'
+import { PROMPT_WATCH } from './prompt-watch.js'
 import { STATUS, TASK_KIND } from './statuses.js'
 import { TEXT } from './presentation.js'
 import { TOOL } from './host.js'
@@ -41,7 +41,7 @@ const tableText = (table) => Object.entries(table).filter(([, targets]) => targe
   .map(([from, targets]) => from + TEXT.arrow + [targets.slice(0, -1).join(', '), targets.at(-1)].filter(Boolean).join(' or ')).join('; ')
 /** MANUAL_TARGETS in words, so the hint and the tool text never drift from it. */
 export const MANUAL_TABLE_TEXT = tableText(MANUAL_TARGETS[TASK_KIND.work])
-  + `; a watching task: ${tableText(MANUAL_TARGETS[TASK_KIND.watching])} (only its own task session re-arms it with ${TOOL.watchOwn})`
+  + `; a watching task: ${tableText(MANUAL_TARGETS[TASK_KIND.watching])} (pause, resume or change its watch instead of its status)`
 
 /** Refusal codes of the host's status rules (contract §3.1). */
 export const TRANSITION_CODE = Object.freeze({
@@ -57,7 +57,7 @@ export const TRANSITION_CODE = Object.freeze({
   /** A running procedure's task status follows its steps, and a final review waits for its last stage (unopened too); a complete one is never set done by hand. */
   procedureIncomplete: 'PROCEDURE_INCOMPLETE',
 })
-const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (${TASK_START_TEXT.lead}, or ${TASK_START_TEXT.existing()}), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or "time" to check again for an outside event. There is no backlog status.`
+const CREATE_HINT = `Create a task ${STATUS.inProgress} only when you staff it in this turn (${TASK_START_TEXT.lead}, or ${TASK_START_TEXT.existing()}), else ${STATUS.blocked} with block {reason, hook}: "dependency" for order, "time" to revisit, "userFeedback" when the owner decides, or a dependency on a watching task for an outside event. There is no backlog status.`
 /** The recovery line each transition refusal carries. */
 export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.inProgressViaRunning]: `Nobody sets in_progress by hand: ${TASK_START_TEXT.lead}, ${TASK_START_TEXT.existing('and make it run')}, or have it prompt an attached one; a running attached session moves an open work task to in_progress. A done or dropped task is never moved by its sessions; only the owner can reopen it (to in_progress).`,
@@ -67,7 +67,7 @@ export const TRANSITION_HINT = Object.freeze({
   [TRANSITION_CODE.notAllowed]: 'Pick one of the allowed statuses. The table: ' + MANUAL_TABLE_TEXT + '. For rework on an awaiting_review task, tell its task session: once one of its work sessions runs, the task is in_progress again.',
   [TRANSITION_CODE.initialRequired]: `Give each new task a status (a watching task, kind "${TASK_KIND.watching}": ${STATUS.watching}). ` + CREATE_HINT,
   [TRANSITION_CODE.initialNotAllowed]: `A new work task starts ${STATUS.inProgress} or ${STATUS.blocked}; a watching task (kind "${TASK_KIND.watching}") starts ${STATUS.watching}. ` + CREATE_HINT,
-  [TRANSITION_CODE.taskKindWatching]: `Only a watching task takes a watch. ${NO_WATCH_SOURCE.rule} An existing watching task is watching or dropped; it is never blocked, in review or done. Only its own task session arms or re-arms its watch with ${TOOL.watchOwn}.`,
+  [TRANSITION_CODE.taskKindWatching]: `An old trigger belongs to a watching task only, and only its own task session arms it with ${TOOL.watchOwn}. A watching task is watching or dropped; it is never blocked, in review or done.`,
   [TRANSITION_CODE.procedureIncomplete]: `This task follows a procedure: its status follows its current steps until the last stage ends, and its final review waits for that end, even before the procedure opens. Change a step instead: staff it (${TASK_START_TEXT.lead}, which staffs its steps; staffing a first-stage step opens an unopened procedure) or taskboard_step (done, skip, redo, block); the last done may carry the review that moves it to awaiting_review. A procedure task is never set done by hand: the owner approves its review. You can always set dropped.`,
 })
 /** Statuses removed in v4, refused invalid-input on `status` with the replacement named. */
@@ -167,25 +167,11 @@ export const CODE = Object.freeze({
   archiveIncomplete: 'TASK_ARCHIVE_INCOMPLETE',
   /** L07/L08: the owner's reopen could not restore the closed task's original Session; the card stays closed. */
   reopenFailed: 'TASK_REOPEN_FAILED',
-  /** Watch redesign (slice A): scheduled Watches are not work cards, and finish/tool refusals keep their own codes. */
-  watchSourceUnavailable: 'watch-source-unavailable',
-  watchPresetUnavailable: 'watch-preset-unavailable',
-  watchNotScheduled: 'watch-not-scheduled',
-  watchStopMet: 'watch-stop-met',
+  /** A watch (prompt-watch.js) that is not in a state the call fits. */
   watchStateConflict: 'watch-state-conflict',
-  watchScheduleFailed: 'watch-schedule-failed',
-  watchScheduleConflict: 'schedule_conflict',
-  watchScheduleNotFound: 'schedule_not_found',
+  /** A watching task that is only its watch takes no worker and no task session (watch/classification.js isOnlyWatch). */
   watchNotAttachable: 'watch-not-attachable',
   watchNoTaskSession: 'watch-no-task-session',
-  receiptPending: 'receipt-pending',
-  unknownWatch: 'unknown-watch',
-  paused: 'paused',
-  stopped: 'stopped',
-  duplicate: 'duplicate',
-  invalid: 'invalid',
-  sourceNotSelected: 'source-not-selected',
-  coverageIncomplete: 'coverage-incomplete',
   ...TRANSITION_CODE,
 })
 

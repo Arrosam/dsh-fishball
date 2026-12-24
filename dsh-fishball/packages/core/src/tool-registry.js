@@ -2,6 +2,7 @@
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tool-registry-native'
 import { QUESTION_CARD } from './asks/constants.js'
+import { CHECK_SESSION } from './manager/check-constants.js'
 
 // Exact rc.2 entry names, not prefixes: private skills, guarded work tools and
 // unrelated plugin contributions must continue to resolve normally.
@@ -47,6 +48,13 @@ const ROLE_DENIED = Object.freeze({
   task: new Set([...DENIED, QUESTION_CARD.nativeTool]),
   project: new Set([...DENIED, QUESTION_CARD.nativeTool, ...LOCAL_EFFECTS]),
 })
+
+/**
+ * Everything a watch's check may use (manager/check-session.js), so an allowlist: whatever a plugin or a connected MCP server adds
+ * stays out. DSH's read-only sandbox does not reach an MCP tool, which could send or delete with nobody asked: only those the owner
+ * named in the settings (CHECK_SESSION.setting) are added, by check-session.js for the check itself.
+ */
+const CHECK_ALLOWED = new Set(['read', 'read_image', 'bash', 'pwsh', CHECK_SESSION.tool])
 
 // These providers write their own instructions outside ToolDefinition.guidance.
 const SECTIONS = new Set(['tool:session-query', 'computer-use:dsh-cua', 'team:policy'])
@@ -112,7 +120,7 @@ class FishballToolRegistry extends NativeToolRegistry {
 export const name = 'fishball-tool-registry'
 export const inject = ['tools', 'systemPrompt']
 
-/** Mount a Fishball root denying `denied` (one of ROLE_DENIED) in the mounting preset or Agent scope. */
+/** Mount a Fishball root denying what `denied` has (one of ROLE_DENIED, or all but CHECK_ALLOWED) in the mounting preset or Agent scope. */
 function mountRoot(ctx, denied) {
   if (scopeOf(ctx) === undefined) throw new Error(HOST.missingScope)
   // Registered before the root: a same-scope duplicate throws here, leaving no
@@ -160,6 +168,14 @@ export function apply(ctx) {
 /** The task root, published as its own entry (task-tool-registry.js). */
 export function applyTask(ctx) {
   mountRoot(ctx, ROLE_DENIED.task)
+}
+
+/**
+ * The root of a watch's check, published as its own entry (check-tool-registry.js). `named()`: the owner's connected tools, read at
+ * each look, so one that is taken off the list is gone at once; one that is not connected is simply not there.
+ */
+export function applyCheck(ctx, { named = () => [] } = {}) {
+  mountRoot(ctx, { has: (name) => !CHECK_ALLOWED.has(name) && !(name.startsWith(CHECK_SESSION.connectedPrefix) && named().includes(name)) })
 }
 
 /** The Project root, published as its own entry (project-tool-registry.js). */

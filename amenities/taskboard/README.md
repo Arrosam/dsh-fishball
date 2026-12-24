@@ -18,13 +18,9 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   is created by `taskboard_add` with an explicit `in_progress` or `blocked` (with a hook). Fishball
   writes its goal, criteria and background; the host stores the owner's own words from that turn
   beside them as `ownerWords` (content blocks, `[]` for none), never a tool argument. A **watching**
-  task keeps monitoring something that keeps happening; each time it fires its own task Session (if
-  it has one) is told why and takes its reaction, then re-arms itself (split task A04). It is `watching`
-  or `dropped`; an existing one is armed only by its own task Session with `taskboard_watch_own` (split task A02).
-  **No new one can be created in this version:** it must be a scheduled Watch, that needs a watch source, and none ships
-  (`watch-source-unavailable`). For an outside event, block the task with a `time` hook, or let a plugin report it. There is no `todo`.
+  task is a **watch**: a prompt and a countdown (see Watches below). It is `watching` or `dropped`. There is no `todo`.
   Each new work task gets its own task session, its engineering lead (`taskSessions`, on by default); with
-  the setting off a new task is a board card until its manager starts that session. A scheduled watching
+  the setting off a new task is a board card until its manager starts that session. A watching
   task has none (Project sessions work either way).
 - **Tools by role.** Main gets the all-Project read-only index (`taskboard_read`), Project
   `create`/`start` (`taskboard_project`, `rename`/`list`/`delete` refused `project-not-allowed`), the
@@ -118,8 +114,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   it returns to `in_progress`. A managed session may belong to only one live task. Refusals include
   the allowed statuses and a hint; the [contract](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#31-status-rules-host-code-the-same-rules-for-every-manual-change>) lists the transition rules.
 - **Wakes**: no status is passive. Unattended In progress work (including new, reopened, sent-back
-  and migrated tasks), unattended blocked tasks whose hook resolved, and watching tasks with no arm
-  wake the owning manager: the owning Project session for a non-Default task, or main as the root
+  and migrated tasks), unattended blocked tasks whose hook resolved, and old or reopened watching tasks
+  with nothing armed wake the owning manager: the owning Project session for a non-Default task, or main as the root
   Project session for a Default task. Final-approval completion, owner Drop and manager follow-ups
   of a non-Default task go only to its owning Project session and never wake main; Default tasks
   wake main. A task move wakes only its destination manager (main when the destination is Default,
@@ -142,11 +138,20 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   blockable unit itself on a projected userFeedback question card (one non-waking notice to its manager; the owner's
   answer unlocks it as usual). A unit that cannot be blocked (a watching task) stops waking after four. The guides and
   core's personas tell managers to block a task with a hook when the owner says to hold off.
-- **Blocks and watches**: A block requires one time, dependency, or user-feedback hook, at creation
-  too. A watching task fires and stays `watching` (shown **Fired**) with one `watchNoticeCurrent`
+- **Watches** ([design](<../../docs/design/simple-watch/README.md>)): every so many whole minutes (60 by default, from 1 up, no other
+  limit) a prompt runs once in a new session of its own, which is closed again and wakes nobody. A Project session sets watches in its
+  own Project, a task session on its own task, the owner with **New watch**; main in every Project, where it can change nothing else. Each
+  check is one model turn, also with no news, and the form and the tools show how many a day that can be. At most one check per watch and
+  three on the board run at once. A check knows its prompt, what was reported before and a short note of its own; it reads files, runs
+  commands and reaches the web, but changes no file, asks for no permission and has only the connected tools the owner named in
+  Fishball's settings. What it **found** stops the watch, releases the tasks that wait for it and goes once to the session that manages
+  the task, for the owner to hear. A failed check is only shown and not repeated before the next one. A task that waits for a watch it set
+  itself is not reminded. An archived Project's watches stop.
+- **Blocks and old watches**: A block requires one time, dependency, or user-feedback hook, at creation
+  too. An old watching task with a timer, time or task-done trigger fires and stays `watching` (shown **Fired**) with one `watchNoticeCurrent`
   trigger fact for its task Session; the task's response and single re-arm (new arm id) replace that
   state, and old trigger notices stay obsolete. A dependency on a watching task resolves when it fires.
-  The board runs no scripts: a script watch from an older board is backed up and marked retired, never fired
+  Old watches are never converted; an old scheduled one checks nothing. The board runs no scripts: a script watch from an older board is backed up and marked retired, never fired
   ([Retired script watches](<../../dsh-fishball/docs/plugins/fishball-taskboard.md#retired-script-watches>)).
 - **Caps** (row settings, default 500 each): `maxOpenTasks` open tasks (adding past it is refused
   `limit-reached`); `maxClosedTasks` done/dropped tasks, past which the oldest closed tasks nothing still
@@ -183,8 +188,8 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
   form for goal, criteria and background and POSTs the flat fields; both use the registered owner
   start route. Archive/unarchive change no task/card/watch state and publish a fresh
-  board frame so open pages update Archived/active without reload. A watching task's card shows a Watch badge and
-  a Watching or Fired chip. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
+  board frame so open pages update Archived/active without reload. A watching task's card shows its prompt, a countdown
+  to the next check, how the last one went, and Edit, Pause or Resume. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
   lists and edits the library. The owner can Drop, Approve, Reopen, Send back, edit a Project's icon/name,
   Archive/Unarchive a Project and delete a Project (archive its Project sessions first, drop its
@@ -204,12 +209,15 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
 | `client.js` | the Task board tab (browser half): the entry, which loads its parts and starts the tab |
 | `client.resources.js`, `client.kit.js`, `client.style.js` | the browser constants and copy (en/zh); the shared kit (requests, write outcomes, primitives, the board feed); the style sheet |
 | `client.directory.js`, `client.procedure.js`, `client.project.js` | the screen frame, directory and scrollport (places, scroll, focus); procedures; Project header strip, icon picker, rename, archive/unarchive and brief/retry UI |
+| `client.watch.js` | the watch form, a watching task's card and the watch lines on a work task |
 | `client.cards.js`, `client.board.js` | a Project page's cards and review decisions (with the chat review row); the manager's board, Home, settings and the registrations |
 | `src/board.js`, `src/rules.js`, `src/tasks.js` | task/memo rules; the status rules; bindings, activity and host-forced statuses |
 | `src/input.js` | the input boundary (refusals, key checks, bounded text, explicit instants, versioned records, action → keys dispatch) |
 | `src/projects.js`, `src/procedures.js` | Projects: names, paths, counts, the deletion scope and its fence; procedures: the library, a task's copy and its hold, the step actions |
 | `src/wake.js`, `src/scheduler.js` | reminder eligibility, wake text and delivery |
-| `src/blocks.js`, `src/watches.js`, `src/watch/retirement.js` | block resolution; reusable watch definitions and arms; the upgrade of removed script watches |
+| `src/blocks.js`, `src/prompt-watch.js` | block resolution; watches: definition, countdown, checks, what holds one |
+| `src/check-runner.js` | the checks that run now, and their cancelling |
+| `src/watches.js`, `src/watch/*.js` | the triggers of old watching tasks; what a stored watch is, the upgrade of removed script watches and the board's backups |
 | `src/sessions.js`, `src/updater.js`, `src/model.js`, `src/updater-constants.js` | session states; returns and the step judge; the model port |
 | `src/service.js`, `src/tools.js`, `src/project-tools.js`, `src/project-entries.js`, `src/project-handoff.js`, `src/project-prompt.js`, `src/config.js` | shared task operations composing the services below; main coordinator tools; own-Project tool text/entries; Project handoff/brief/live view helpers; Project-filtered prompt/live context; typed settings (`taskSessions` default on); `src/routes.js`, `src/view.js`: owner routes and board/Project view |
 | `src/close.js`, `src/owner.js`, `src/reviews.js` | the one close queue, its recovery and the connector's stop and release; the owner's Drop, Approve, Send back and Reopen; review payloads and the decision rule |

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fishball · Watch / 观察</title>
+<style>
+/* Static WatchPanel / WatchCard, using client.style.js spacing and light theme fallbacks. */
+:root { --line:var(--dsw-alias-border-l2,#e1e3e7); --secondary:var(--dsw-alias-label-secondary,#555b65);
+  --tone:var(--dsw-alias-state-business-primary,#476fda); --surface:var(--dsw-alias-layer-1,#fff);
+  --radius:var(--dsw-radius-md,10px); --small:var(--dsw-radius-sm,6px) }
+* { box-sizing:border-box }
+body { margin:0; background:var(--surface); color:var(--dsw-alias-label-primary,#20232a); font:13px/1.5 system-ui,sans-serif }
+main { max-width:610px; margin:0 auto; padding:24px; display:grid; gap:16px }
+h1,h2,p { margin:0 } h1 { font-size:16px } h2,strong { font-size:14px; font-weight:600 }
+header,.row,.actions,.badge { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+header { justify-content:space-between; border-bottom:1px solid var(--line); padding-bottom:12px }
+a,small,.badge,.chip,.meta,label { font-size:12px; color:var(--secondary) }
+a { text-underline-offset:3px }
+section,article { border:1px solid var(--line); border-radius:var(--radius); display:grid }
+section { padding:12px; gap:12px; background:color-mix(in srgb,var(--tone) 3%,var(--surface)) }
+article { gap:6px; padding:10px 12px }
+label { display:grid; gap:4px; font-weight:600 }
+button,input,textarea { font:400 13px/1.5 system-ui,sans-serif; color:inherit; background:var(--surface); border:1px solid #d5d8de; border-radius:var(--small) }
+input,button { height:28px; padding:0 10px; font-size:12px }
+textarea { resize:none; width:100%; padding:8px 10px; color:#20232a }
+input { width:76px; font-weight:500 }
+button.primary { background:var(--tone); border-color:transparent; color:white; font-weight:500 }
+.actions { margin-inline-start:auto } .meta { gap:10px }
+.badge { gap:3px; border:1px solid #cdd8f4; border-radius:4px; height:19px; padding:0 6px }
+.chip { border-radius:12px; background:color-mix(in srgb,var(--tone) 10%,var(--surface)); padding:1px 8px }
+svg { color:var(--tone) } time { font-variant-numeric:tabular-nums; color:#20232a; font-weight:600 }
+body:not(:target) [lang=zh],body:target [lang=en] { display:none }
+</style>
+<body id="zh">
+<main aria-label="Fishball">
+  <header>
+    <h1><span lang="en">Task board</span><span lang="zh">任务板</span></h1>
+    <a href="#zh" lang="en">中文</a><a href="#en" lang="zh">English</a>
+  </header>
+  <section>
+    <h2><span lang="en">New watch</span><span lang="zh">新建观察</span></h2>
+    <label><span lang="en">What should I watch for?</span><span lang="zh">要观察什么？</span>
+      <textarea rows="3" lang="en">Check the release page for version 2.4. When it ships, send me the link and summarize the changes.</textarea>
+      <textarea rows="3" lang="zh">查看发布页上是否已有 2.4 版。发布后，把链接发给我，并概括这次更新的内容。</textarea>
+    </label>
+    <div class="row">
+      <label for="interval"><span lang="en">Every</span><span lang="zh">每隔</span></label>
+      <input id="interval" type="number" min="1" value="60">
+      <span lang="en">minutes</span><span lang="zh">分钟检查一次</span>
+    </div>
+    <div class="row">
+      <small lang="en">One model turn per check · Up to 24 turns a day</small>
+      <small lang="zh">每次检查调用模型一轮，每天最多 24 轮</small>
+      <div class="actions">
+        <button><span lang="en">Cancel</span><span lang="zh">取消</span></button>
+        <button class="primary"><span lang="en">Start watch</span><span lang="zh">开始观察</span></button>
+      </div>
+    </div>
+  </section>
+  <article>
+    <div class="row">
+      <strong><span lang="en">Check the build for PR #82</span><span lang="zh">检查 PR #82 的构建状态</span></strong>
+      <span class="badge">
+        <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M1.5 10Q10 -3 18.5 10Q10 23 1.5 10Z"/><circle cx="10" cy="10" r="2.8"/>
+        </svg><span lang="en">Watch</span><span lang="zh">观察</span>
+      </span>
+      <span class="chip"><span lang="en">Active</span><span lang="zh">活跃</span></span>
+      <div class="actions">
+        <button><span lang="en">Edit</span><span lang="zh">编辑</span></button>
+        <button class="primary"><span lang="en">Pause</span><span lang="zh">暂停</span></button>
+      </div>
+    </div>
+    <p lang="en">Let me know when all checks pass.</p><p lang="zh">所有检查都通过后告诉我。</p>
+    <div class="row meta">
+      <span lang="en">Every 30 minutes · Next check in <time>12:48</time></span>
+      <span lang="zh">每 30 分钟检查一次 · 距下次检查还有 <time>12:48</time></span>
+    </div>
+    <div class="row meta">
+      <span lang="en" style="color:var(--dsw-alias-state-warn-primary,#a15c00)">Last check failed, 12:17. The next one runs on time.</span>
+      <span lang="zh" style="color:var(--dsw-alias-state-warn-primary,#a15c00)">上次检查失败，12:17。下次照常检查。</span>
+    </div>
+  </article>
+</main>
+</body>
+</html>

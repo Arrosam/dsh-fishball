@@ -133,20 +133,25 @@ test('PS1 contracts PROJECT_BRIEF/PROJECT_REFUSAL/PROJECT_MESSAGE/PROJECT_CARD: 
   assert.deepEqual({ ...PROJECT_CARD.scope }, { all: 'all', subtree: 'subtree' })
 })
 
-test('PS1 static: package.json exports ./project-tool-registry; cordis.patch.yml preset-fishball-project has the read-only project row', async () => {
-  const pkg = JSON.parse(await readFile(path.join(CORE, 'package.json'), 'utf8'))
-  assert.equal(pkg.exports['./project-tool-registry'], './src/project-tool-registry.js')
+/** The lines of cordis.patch.yml's row `id`, up to its next sibling. */
+async function presetRow(id) {
   const yaml = await readFile(path.join(CORE, 'cordis.patch.yml'), 'utf8')
   const lines = yaml.split('\n')
-  const start = lines.findIndex((line) => /^\s*-\s*id:\s*preset-fishball-project\s*$/.test(line))
-  assert.ok(start >= 0, 'preset-fishball-project row exists')
+  const start = lines.findIndex((line) => new RegExp('^\\s*-\\s*id:\\s*' + id + '\\s*$').test(line))
+  assert.ok(start >= 0, id + ' row exists')
   const indent = lines[start].match(/^\s*/)[0].length
   let end = lines.length
   for (let i = start + 1; i < lines.length; i++) {
     const sibling = lines[i].match(/^(\s*)-\s/)
     if (sibling && sibling[1].length <= indent) { end = i; break }
   }
-  const block = lines.slice(start, end).join('\n')
+  return lines.slice(start, end).join('\n')
+}
+
+test('PS1 static: package.json exports ./project-tool-registry; cordis.patch.yml preset-fishball-project has the read-only project row', async () => {
+  const pkg = JSON.parse(await readFile(path.join(CORE, 'package.json'), 'utf8'))
+  assert.equal(pkg.exports['./project-tool-registry'], './src/project-tool-registry.js')
+  const block = await presetRow('preset-fishball-project')
   assert.match(block, /@deepseek-ai\/dsh-agent-preset/)
   assert.match(block, /^\s+id:\s*['"]?fishball-project['"]?\s*$/m, 'preset config id fishball-project')
   assert.ok(block.includes('fishball-core/project-tool-registry'), 'project tool root registered in the preset')
@@ -161,6 +166,18 @@ test('PS1 static: package.json exports ./project-tool-registry; cordis.patch.yml
   const sameCompaction = block.includes('*compaction')
     || (block.includes('@deepseek-ai/dsh-compaction-basic') && block.includes('@deepseek-ai/dsh-command-compact'))
   assert.ok(sameCompaction, 'same built-in compaction group as main/task')
+})
+
+// docs/design/simple-watch: the session of one check of a watch.
+test('watch check static: package.json exports ./check-tool-registry; cordis.patch.yml preset-fishball-check mounts that root, read-only file tools and the platform\'s shell, and nothing else', async () => {
+  const pkg = JSON.parse(await readFile(path.join(CORE, 'package.json'), 'utf8'))
+  assert.equal(pkg.exports['./check-tool-registry'], './src/check-tool-registry.js')
+  const block = await presetRow('preset-fishball-check')
+  assert.match(block, /@deepseek-ai\/dsh-agent-preset/)
+  assert.match(block, /^\s+id:\s*['"]?fishball-check['"]?\s*$/m, 'preset config id fishball-check')
+  const modules = [...block.matchAll(/^\s+name:\s*'?((?:@deepseek-ai|fishball-core)\/[\w-]+)'?\s*$/gm)].map(([, name]) => name).slice(1)
+  assert.deepEqual(modules, ['fishball-core/check-tool-registry', '@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh'])
+  assert.match(block, /\{ read: true, readImage: true, write: false, edit: false \}/)
 })
 
 test('PS1 static contracts/index.d.ts: project identity, registerProjectSetup, port/record/standing/brief/card/message/projectSessions types', async () => {

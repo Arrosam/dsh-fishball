@@ -83,8 +83,8 @@ export const WAKE = Object.freeze({
   unarmedWhy: 'it has no armed watch (it is new, or the owner reopened it).',
   unlockedByFire: 'the constraint you set was lifted',
   firedDependency: (id) => '(watching task ' + id + ' fired), but it is still blocked.',
-  /** Updated 2026-12-24: no watch source ships, so no watching task can be created for it. */
-  mustWait: 'Must wait for an outside event → status "blocked" with a "time" hook, then check it yourself (quiet until that time).',
+  /** Updated 2026-12-24: the wait is a "time" hook. */
+  mustWait: 'Must wait for an outside event → create a watching task for it, then status "blocked" with a "dependency" hook on that task (quiet until it finds the event).',
   migratedTodo: 'it was To do before Task Board v4 (no backlog status): start it, block it with a hook, or drop it; ',
   repeat: (k) => 'Task board: repeat ' + k + ' of the owner\'s instruction below',
   /** The owner's mixed presentation (2026-12-15): a fire whose task alone woke Fishball is its one sentence. */
@@ -236,7 +236,7 @@ export async function v4World(t, { limits = {}, states = {}, doc = emptyDoc() } 
       await w.seedArm(card.id, { output, ...extra })
       return card.id
     },
-    /** Legacy watching fixture for tests of the existing armed engine (new watching cards are scheduled v2). */
+    /** Legacy watching fixture for tests of the existing armed engine (new watching cards are watches with a prompt). */
     async legacyWatching(title, fields = {}) {
       const { result } = await store.change((d) => {
         const seeded = seedLegacyWatching(d, { ...fields, title }, { at, newId, maxOpen: caps.openTasks })

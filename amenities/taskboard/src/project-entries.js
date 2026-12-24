@@ -12,7 +12,6 @@ import { extraKey, refusal } from './input.js'
 import { createMainOnly } from './projects.js'
 import { boardTool, fieldsOf, hostRequestId } from './tools.js'
 import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, SET_ICON_TEXT, ownProjectText } from './project-tools.js'
-import { watchTools } from './watch/watch-tools.js'
 
 const FIELD_TEXT = Object.freeze({
   read: Object.freeze({ taskIds: OWN_PROJECT_TEXT.taskIds, project: OWN_PROJECT_TEXT.project }),
@@ -31,6 +30,9 @@ const FIELD_TEXT = Object.freeze({
   task: Object.freeze({
     action: OWN_PROJECT_TEXT.taskAction, taskId: OWN_PROJECT_TEXT.taskId, text: OWN_PROJECT_TEXT.taskText,
     requestId: OWN_PROJECT_TEXT.requestId, reason: OWN_PROJECT_TEXT.escalateReason, ownerQuestion: OWN_PROJECT_TEXT.ownerQuestion,
+  }),
+  watch: Object.freeze({
+    action: OWN_PROJECT_TEXT.watchAction, id: OWN_PROJECT_TEXT.watchId, expectedVersion: OWN_PROJECT_TEXT.expectedVersion,
   }),
   procedure: Object.freeze({
     action: OWN_PROJECT_TEXT.procedureAction, name: OWN_PROJECT_TEXT.procedureName, project_id: OWN_PROJECT_TEXT.procedureScope,
@@ -66,6 +68,7 @@ const OPERATION = Object.freeze({
   attach: Object.freeze({ tool: TOOL.attach, run: (service, args, _exec, scope) => service.attach(args, scope) }),
   detach: Object.freeze({ tool: TOOL.detach, run: (service, args, _exec, scope) => service.detach(args, scope) }),
   task: Object.freeze({ tool: TOOL.task, run: (service, args, _exec, scope) => service.manageTask(args, scope) }),
+  watch: Object.freeze({ tool: TOOL.watch, run: (service, args, _exec, scope) => service.manageWatch(args, scope) }),
   procedure: Object.freeze({ tool: TOOL.procedure, run: (service, args, _exec, scope) => service.procedure(args, scope) }),
   step: Object.freeze({ tool: TOOL.step, run: (service, args, _exec, scope) => service.step(args, undefined, undefined, scope) }),
 })
@@ -92,12 +95,12 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
   const text = ownProjectText(taskSessions)
   const DESCRIPTION = Object.freeze({
     read: text.read, add: text.add, update: text.update, append: text.append,
-    attach: text.attach, detach: text.detach, task: text.taskTool, procedure: text.procedureTool, step: text.stepTool,
+    attach: text.attach, detach: text.detach, task: text.taskTool, watch: text.watchTool, procedure: text.procedureTool, step: text.stepTool,
   })
   const callerRefusal = scope.role === HOST.role.main ? CODE.notManager : CODE.projectNotOwned
   const keys = scope.role === HOST.role.main
-    ? ['add', 'update', 'append', 'task', 'attach', 'detach', 'procedure', 'step']
-    : ['read', 'add', 'update', 'append', 'task', 'attach', 'detach', 'procedure', 'step']
+    ? ['add', 'update', 'append', 'task', 'watch', 'attach', 'detach', 'procedure', 'step']
+    : ['read', 'add', 'update', 'append', 'task', 'watch', 'attach', 'detach', 'procedure', 'step']
   const tools = keys.map((key) => {
     const operation = OPERATION[key]
     const fields = FIELD_TEXT[key]
@@ -121,11 +124,10 @@ export function projectEntries({ service, agent, identity, ownerWords = () => []
       return run(service, args, scope)
     }, meta))
   }
-  const watchManagerTools = watchTools({ service, agent, identity, scope })
-  if (scope.role !== HOST.role.project) return [...tools, ...watchManagerTools]
+  if (scope.role !== HOST.role.project) return tools
   // Of the Project lifecycle a Project session may only reclaim its own children; the rest are explicit refusals.
   // A refusal calls no service, so a create is refused here before its arguments are read (project-service.js refuses it too).
-  return [...tools, ...watchManagerTools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (args, exec) => {
+  return [...tools, ...PROJECT_REFUSED_TOOLS.map((tool) => boardTool(tool.name, tool.description, fieldsOf(tool.fields), async (args, exec) => {
     if (exec?.agent !== agent) throw refusal(callerRefusal)
     // Anything but another known action is an attempt to create, however it is spelt, and gets the same explanation.
     if (args.action === PROJECT.action.archive) return service.project({ action: args.action, id: args.id }, { scope, sessionId: agent.session?.id })

@@ -3,7 +3,7 @@
  * (no parent or child), each in one Project. Pure: each takes the document and returns the next one
  * (the same object for a no-op) or throws a refusal; `at`, `newId` and `sessionsOf(taskId)` come from the caller.
  */
-import { NO_WATCH_SOURCE } from './constants/watch-sources.js'
+import { PROMPT_WATCH } from './constants/prompt-watch.js'
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { INITIAL_STATUSES_BY_KIND, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
@@ -13,7 +13,8 @@ import { checkFields, checkVersion, invalid, isRecord, nonblank, refusal, revise
 import { HOOK, normalizeBlock } from './blocks.js'
 import { transitionRefusal } from './rules.js'
 import { normalizeReview, reviewOf } from './reviews.js'
-import { armWatch, checkWatchAuthor, firedWatch } from './watches.js'
+import { definedWatch, movedWatch, titleOf } from './prompt-watch.js'
+import { armWatch, checkWatchAuthor, firedWatch, isPromptWatch } from './watches.js'
 import { checkNoRetiredWaiters } from './watch/retirement.js'
 import { claimOf, projectById, projection, resolveProject } from './projects.js'
 import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
@@ -21,15 +22,14 @@ import { rearmed, snapshotOf } from './procedures.js'
 import { DEFAULT_LIMITS } from './limits.js'
 import { NO_OWNER_WORDS } from './owner-words.js'
 import { hasTaskSession, withNotice, withTasks } from './tasks.js'
-import { validateWatchInput } from './watch/validation.js'
-import { isScheduledWatch } from './watch/classification.js'
-import { WATCH_LIFECYCLE, WATCH_SCHEMA_VERSION } from './watch/constants.js'
 
 const BRIEF_FIELDS = Object.freeze(['goal', 'criteria', 'background'])
 
 /** Every accepted key: anything else (a withdrawn `parentId` or `progress`) is refused by name before any value is read. */
 const FIELD = Object.freeze({
   addItem: Object.freeze(['title', ...BRIEF_FIELDS, 'note', 'status', 'block', 'procedure', 'kind', 'watch']),
+  /** A watching item is its watch: no brief, note, block or procedure. */
+  addWatch: Object.freeze(['title', 'status', 'kind', 'watch']),
   addArgs: Object.freeze(['project', 'tasks']),
   update: Object.freeze(['title', 'note', 'status', 'procedure']),
   updateArgs: Object.freeze(['id', 'title', 'note', 'status', 'expectedVersion', 'block', 'review', 'watch', 'project_id', 'procedure']),
@@ -119,10 +119,7 @@ function initialStatus(value, kind, field) {
   throw transitionError({ ok: false, code, field, from: null, to: value ?? null, allowed, hint: TRANSITION_HINT[code] })
 }
 
-/**
- * An add item's kind (omitted: work). A watching task is made here like work (split task A01, DESIGN §41.3 "External
- * monitoring": the watch and its Session exist before it is armed), unarmed: no subagent, saved hook or arm.
- */
+/** An add item's kind (omitted: work). A watching task is made with its watch, whose countdown starts at once. */
 function itemKind(value, field) {
   if (value === undefined) return TASK_KIND.work
   return Object.values(TASK_KIND).includes(value) ? value : invalid(field)
@@ -144,6 +141,13 @@ const opensNow = (task) => (isWatching(task) ? firedWatch(task) !== undefined : 
 
 const withRevised = (doc, index, previous, task) => (task === previous ? { doc, task } : { doc: { ...doc, tasks: doc.tasks.with(index, task) }, task })
 
+/** A task's watch set or changed (prompt-watch.js definedWatch). An old watching card is never turned into a new watch. */
+function setWatch(task, input, options) {
+  if (isClosed(task)) throw refusal(CODE.taskClosed, 'id')
+  if (isWatching(task) && task.watch !== undefined && !isPromptWatch(task)) throw refusal(CODE.watchStateConflict, 'watch', undefined, { hint: PROMPT_WATCH.hint.legacy })
+  return definedWatch(task, input, options)
+}
+
 // Work and watch cards start unbound. Only the host task port may supply a session.
 const newTask = (newId, at) => ({
   id: newId(ID.task), taskSessionId: null, version: LIMITS.firstVersion, createdAt: at, updatedAt: at,
@@ -153,10 +157,10 @@ const newTask = (newId, at) => ({
  * taskboard_add: `args.tasks` into one Project (an ID or exact path; omitted: Default). Any invalid
  * item refuses the whole batch. `maxOpen`: the open-task cap (config.js). `ownerWords`: the host's snapshot of the
  * owner's input in this call's turn (owner-words.js), stored on every task of the batch apart from the brief.
- * A watching item is stored with no `watch`: it is armed later, and its note is the reaction its brief carries.
+ * A watching item is `{watch, title?}`.
  * @returns {{doc, project: {id, project_path}, created: {id, title, project_id}[]}}
  */
-export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS, scope, watchOptions = {}) {
+export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTasks, ownerWords = NO_OWNER_WORDS, scope, { archivedOf } = {}) {
   checkFields(args, FIELD.addArgs)
   if (!Array.isArray(args.tasks) || args.tasks.length === 0) invalid('tasks')
   args.tasks.forEach((item, index) => checkFields(item, FIELD.addItem, itemPath('tasks', index)))
@@ -164,6 +168,8 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
   const project = scope === undefined
     ? (Object.hasOwn(args, 'project') ? resolveProject(doc, args.project, 'project', view) : view.byId.get(PROJECT.defaultId))
     : projectForScope(doc, Object.hasOwn(args, 'project') ? args.project : undefined, 'project', view, scope)
+  // Only main's watches reach another Project (service.js), and one that no manager can look after takes none.
+  if (scope === undefined && args.tasks.some((item) => item.kind === TASK_KIND.watching)) moveDestination(doc, projectById(doc, project.id, 'project'), 'project', archivedOf)
   const added = []
   // Each item's block is checked against the board with the earlier items of this call (a batch-local dependency).
   let working = doc
@@ -173,6 +179,15 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     const given = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined))
     const fields = { ...TASK_DEFAULTS, ...given }
     const kind = itemKind(given.kind, path + '.kind')
+    if (kind === TASK_KIND.watching) {
+      checkFields(given, FIELD.addWatch, path)
+      const status = initialStatus(given.status ?? STATUS.watching, kind, path + '.status')
+      const watch = setWatch({ kind, status }, given.watch, { at, newId, field: path + '.watch' })
+      const title = TASK_FIELD.title(given.title ?? titleOf(watch.prompt), path + '.title')
+      added.push({ ...newTask(newId, at), kind, project_id: project.id, status, title, note: '', watch })
+      working = { ...working, tasks: [...working.tasks, added.at(-1)] }
+      return
+    }
     const task = {
       ...newTask(newId, at), kind, project_id: project.id,
       title: TASK_FIELD.title(fields.title, path + '.title'), note: TASK_FIELD.note(fields.note, path + '.note'),
@@ -181,36 +196,15 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     // Preserve the existing structural refusal order: a block on a status that takes none is named before watch/brief fields.
     const blockField = path + '.block'
     if ((task.status === STATUS.blocked) !== (given.block !== undefined)) invalid(blockField)
-    const scheduledWatch = kind === TASK_KIND.watching
-    if (scheduledWatch) {
-      // A new scheduled Watch is a schedule, not a work card: full v2 input, no brief, no procedure, no task session.
-      if (!Object.hasOwn(given, 'watch')) {
-        throw refusal(CODE.invalidInput, path + '.watch', undefined, { hint: NO_WATCH_SOURCE.hint })
-      }
-      const watchId = newId(ID.watch)
-      const definition = validateWatchInput(given.watch, {
-        fieldPrefix: path + '.watch', task: { id: task.id, title: task.title, note: task.note }, doc: working,
-        now: at, mode: 'create', watchId, noteField: path + '.note', ...watchOptions,
-      })
-      if (Object.hasOwn(given, 'procedure')) invalid(path + '.procedure')
-      // A scheduled Watch is a schedule, not a work card: work brief fields are refused, never silently dropped.
-      for (const field of BRIEF_FIELDS) if (Object.hasOwn(given, field)) invalid(path + '.' + field)
-      task.watch = {
-        ...definition, id: watchId,
-        lifecycle: { state: WATCH_LIFECYCLE.states.starting, reason: WATCH_LIFECYCLE.reasons.created, changedAt: at },
-        runs: [], notified: [], pending: {},
-      }
-    } else {
-      if (Object.hasOwn(given, 'watch')) invalid(path + '.watch')
-      // A copy per card: the blocks are kept exactly as admitted (no trim, summary or cap), and no later edit
-      // of one card, update or reopen included, can reach another card's words.
-      task.ownerWords = structuredClone(ownerWords)
-      for (const field of BRIEF_FIELDS) {
-        if (!nonblank(given[field])) invalid(path + '.' + field)
-        task[field] = given[field]
-      }
-      if (given.procedure !== undefined) task.procedure = snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure', opensNow(task))
+    if (Object.hasOwn(given, 'watch')) invalid(path + '.watch')
+    // A copy per card: the blocks are kept exactly as admitted (no trim, summary or cap), and no later edit
+    // of one card, update or reopen included, can reach another card's words.
+    task.ownerWords = structuredClone(ownerWords)
+    for (const field of BRIEF_FIELDS) {
+      if (!nonblank(given[field])) invalid(path + '.' + field)
+      task[field] = given[field]
     }
+    if (given.procedure !== undefined) task.procedure = snapshotOf(doc, project.id, given.procedure, newId, path + '.procedure', opensNow(task))
     // Block presence was checked before the kind-specific fields; a present block is normalized against the board here.
     if (given.block !== undefined) task.block = normalizeBlock(working, task, batchBlock(given.block, added, blockField), at, newId, blockField)
     added.push(task)
@@ -248,8 +242,8 @@ function moveTask(doc, args, at, scope, archivedOf) {
   const destination = moveDestination(doc, projectById(doc, args.project_id, 'project_id'), 'project_id', archivedOf)
   const index = doc.tasks.indexOf(previous)
   // Only project_id (with version/updatedAt) changes: the task session, generation, brief, owner words, additions,
-  // note, review and work-session bindings stay exactly as they were; the new manager address follows project_id.
-  const task = revisedTask(previous, { project_id: destination.id }, at)
+  // note, review and work-session bindings stay exactly as they were, and a running watch is paused; the new manager address follows project_id.
+  const task = revisedTask(previous, { project_id: destination.id, ...movedWatch(previous) }, at)
   return withRevised(doc, index, previous, task)
 }
 
@@ -274,19 +268,21 @@ function replacedProcedure(doc, task, value, newId) {
 /**
  * One task's edits or move. `author`: the id of the Session making the call, from its execution (never an argument);
  * an arm (status watching) is refused unless it is the card's own task Session (watches.js checkWatchAuthor, A02).
+ * `ownWatch`: the watch in it is set by the task's own Session.
  * `feedback`: how a userFeedback block is taken (blocks.js normalizeBlock; main's projected question unless given, C04).
  */
-export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback, scope, archivedOf } = {}) {
+export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback, scope, archivedOf, ownWatch } = {}) {
   checkFields(args, FIELD.updateArgs)
   if (Object.hasOwn(args, 'project_id')) return moveTask(doc, args, at, scope, archivedOf)
   if (scope !== undefined) taskInScope(doc, args.id, 'id', scope)
   const names = FIELD.update.filter((name) => Object.hasOwn(args, name))
-  if (names.length === 0) invalid(FIELD.update.join('|'))
-  const changes = Object.fromEntries(names.filter((name) => name !== 'procedure').map((name) => [name, TASK_FIELD[name](args[name], name)]))
+  if (names.length === 0 && !Object.hasOwn(args, 'watch')) invalid(FIELD.update.join('|'))
   const index = taskIndex(doc, args)
   const previous = doc.tasks[index]
+  /** A watch with a prompt is a value of the card; `status` watching with a `watch` arms an old trigger. */
+  const sets = Object.hasOwn(args, 'watch') && (args.status === undefined || isPromptWatch(previous))
+  const changes = Object.fromEntries(names.filter((name) => name !== 'procedure').map((name) => [name, TASK_FIELD[name](args[name], name)]))
   checkVersion(previous, args.expectedVersion)
-  if (isScheduledWatch(previous) && Object.hasOwn(args, 'watch')) invalid('watch')
   if (Object.hasOwn(args, 'procedure')) changes.procedure = replacedProcedure(doc, previous, args.procedure, newId)
   if (changes.status !== undefined) {
     // A procedure set in the same call governs the status at once (its steps derive it): refused, never half applied.
@@ -298,7 +294,11 @@ export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback,
   else if (Object.hasOwn(args, 'block')) invalid('block')
   if (changes.status === STATUS.awaitingReview) changes.review = normalizeReview(args.review, at, newId)
   else if (Object.hasOwn(args, 'review')) invalid('review')
-  if (changes.status === STATUS.watching) {
+  if (sets) {
+    if (args.watch !== null) changes.watch = setWatch(previous, args.watch, { at, newId, own: ownWatch })
+    else if (isWatching(previous)) throw refusal(CODE.invalidInput, 'watch', undefined, { hint: PROMPT_WATCH.hint.remove })
+    else changes.watch = undefined
+  } else if (changes.status === STATUS.watching && !isPromptWatch(previous)) {
     // A re-arm (only a watching task reaches here): its reaction procedure, if finished, waits for the next fire.
     // Every arm passes here, so this is the one in-write check of its author against the card's latest binding.
     checkWatchAuthor(previous, author)
@@ -318,7 +318,7 @@ export function updateTask(doc, args, at, sessionsOf, { newId, author, feedback,
 export function checkUpdateArm(doc, args, author) {
   if (!isRecord(args) || args.status !== STATUS.watching) return
   const task = doc.tasks.find((item) => item.id === args.id)
-  if (task !== undefined && isWatching(task)) checkWatchAuthor(task, author)
+  if (task !== undefined && isWatching(task) && !isPromptWatch(task)) checkWatchAuthor(task, author)
 }
 
 /**

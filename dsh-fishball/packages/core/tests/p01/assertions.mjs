@@ -88,7 +88,7 @@ export const TASK_CALLABLE = Object.freeze(new Set([
 export const MAIN_ONLY_TASKBOARD = Object.freeze([
   'taskboard_read', 'taskboard_add', 'taskboard_update', 'taskboard_project', 'taskboard_procedure',
   'taskboard_memo', 'taskboard_attach', 'taskboard_detach', 'taskboard_append',
-  'taskboard_task', 'taskboard_project_message',
+  'taskboard_task', 'taskboard_project_message', 'taskboard_watch',
 ])
 
 export function assertNoMainOnlyTools(text, where) {
