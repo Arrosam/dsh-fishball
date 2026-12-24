@@ -89,7 +89,7 @@ caseTest('TBNS-V-UC-02', 'the read', 'main\'s empty Home reads the route with it
   assert.equal(query().lang, 'en')
 })
 
-caseTest('TBNS-V-DT-01', 'places', 'the section shows on main\'s Default Home only while all four numerals read 0 (archived Projects\' open tasks and closed tasks do not count): not beside one open task of any status, in a listed status, on a Project page, in a Project session or in another conversation, though the route would answer', async (c) => {
+caseTest('TBNS-V-DT-01', 'places', 'the section shows on main\'s Default Home only while all four numerals read 0 (archived Projects\' open tasks and closed tasks do not count): not beside one open task of any status, in a listed status, on a Project page or in another conversation, though the route would answer; and (PNS 1) on the root of a Project session\'s own board, not on a sub-Project\'s page browsed there', async (c) => {
   for (const status of HOME.pulse) assert.equal(section(await home(c, { frame: board([P(1, status)]) })), undefined, status)
   assert.ok(section(await home(c, { frame: board([P(1, 'done'), P(2, 'dropped')]) })), 'closed tasks only')
   const archived = tbuiProject('p_fbtest_archived', 'fbtest archived', { archived: true })
@@ -105,10 +105,14 @@ caseTest('TBNS-V-DT-01', 'places', 'the section shows on main\'s Default Home on
   await page.goHome()
   assert.ok(section(page), 'back on Home')
   const own = tbuiProject('p_fbtest_own', 'fbtest own')
-  for (const [label, sessionId] of [['a Project session', own.projectSessionId], ['another conversation', FIXTURE.otherSession]]) {
-    const tab = await home(c, { sessionId, frame: tbuiFrame([], [own]) })
-    assert.deepEqual([section(tab), reads(tab).length], [undefined, 0], label)
-  }
+  const kid = tbuiProject('p_fbtest_kid', 'fbtest kid', { parent: own })
+  const frame = tbuiFrame([], [own, kid])
+  const other = await home(c, { sessionId: FIXTURE.otherSession, frame })
+  assert.deepEqual([section(other), reads(other).length], [undefined, 0], 'another conversation')
+  const beside = await home(c, { sessionId: own.projectSessionId, frame })
+  assert.ok(section(beside), 'a Project session\'s own board')
+  await beside.press(beside.folder(kid.id), 'sub-Project')
+  assert.equal(section(beside), undefined, 'a sub-Project\'s page browsed there')
 })
 caseTest('TBNS-V-ST-01', 'work appears', 'a frame with an open task removes the section at once; the next emptied frame shows the new answer, never the old one while it is read', async (c) => {
   const tab = await home(c)

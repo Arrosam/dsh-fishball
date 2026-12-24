@@ -67,7 +67,7 @@ export const ROUTE = Object.freeze({
   models: '/api/fishball-taskboard/models',
   /** The owner page's report navigation lookup (split task U13): one card's current task-session binding. */
   taskSession: '/api/fishball-taskboard/task-session',
-  /** The emptied board's next steps, for main's own page only (its session id and the language it shows). */
+  /** An emptied board's or Project's next steps, for main's or that Project's own page only (its session id and the language it shows). */
   suggestions: '/api/fishball-taskboard/suggestions',
   /** One question between two Projects with its answer, for its row in both conversations. */
   projectExchange: '/api/fishball-taskboard/project-exchange',

@@ -62,7 +62,7 @@ const ownerOf = (doc, taskSessionId) => doc.tasks.find((task) => task.taskSessio
  * (`fishballInstance.taskCards`, split task C04), or undefined without them, read on use.
  * `taskSessions()`: whether each new work card gets its own task Session now;
  * on by default, read at each add/recovery so the owner's setting applies without remounting.
- * `suggestions`: the emptied board's next steps (suggestions.js); the owner's page reads them on their own route only.
+ * `suggestions`: the next steps of the emptied board or Project (suggestions.js); the owner's page reads them on their own route only.
  * `notify()`: publishes a fresh board frame (the row's one change fan-out to SSE and page topics).
  */
 export function createService({ store, sessions, stateOf, scheduler, instance, model, now, limits = defaultLimits, cards = () => undefined, taskSessions = () => TASK_SESSIONS_SETTING.defaultValue, notify, logger, suggestions }) {

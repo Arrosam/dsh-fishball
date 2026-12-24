@@ -85,13 +85,14 @@ window.__ModuleLoader__.load({
         const cleaned = text.replace(BOARD.quote.unseen, (_match, belongs) => belongs ?? '')
         return cleaned === text ? text : withoutUnseen(cleaned)
       }
+      const quoteLineOf = (line) => withoutUnseen(line.replace(BOARD.quote.lineBreaks, ' '))
       /**
        * What the board quotes into Fishball's composer, as DSH shows it once sent (the message's own text, never a summary):
        * `words` (a title or name) on the first line, on the second its source, the kind in the page's language and last the
        * id. One line each whatever they hold, without what nobody sees, so neither can add a line, hide words or pose as the source: the id that ends the quote is
        * the board's own (src/prompt.js tells main so).
        */
-      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)].map((line) => withoutUnseen(line.replace(BOARD.quote.lineBreaks, ' '))).join('\n')
+      const quoteTextOf = (words, ...source) => [words, BOARD.quote.sourceMark + joinText(...source)].map(quoteLineOf).join('\n')
       /**
        * DSH's user-text rule for a sent quote of quoteTextOf's form: DSH draws a quote as one cut line, so after a short name
        * the start of an id would show (2026-12-24). The message keeps its text; any other quote stays DSH's.
@@ -174,10 +175,11 @@ window.__ModuleLoader__.load({
           const label = t('quoteProjectLabel')
           insert(quoteTextOf(name, label, id), { label, title: name, detail: id }, event)
         }
-        /** A next step; `detail` names its source: a Project's name, or Memo. */
+        /** A next step; `detail` names its source: a Project's name, or Memo. Without it (a Project's own page) its words alone. */
         const quoteSuggestion = ({ title, source }, detail, event) => {
           const label = t('nextSteps')
-          insert(quoteTextOf(title, label, detail, source.id), { label, title, detail }, event)
+          if (detail === undefined) insert(quoteLineOf(title), { label, title }, event)
+          else insert(quoteTextOf(title, label, detail, source.id), { label, title, detail }, event)
         }
         // Keyed by its place, so a new quote's tip enters afresh.
         const tip = at ? h('div', {

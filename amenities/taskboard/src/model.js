@@ -56,7 +56,7 @@ function safeFailure(error, signal, fallback = WHY.modelFailed) {
 
 // Race the host as well as passing it the signal. A stalled SDK iterator's return()
 // can queue behind next(), so waiting for cleanup must not extend the deadline.
-async function untilAbort(signal, work) {
+export async function untilAbort(signal, work) {
   signal.throwIfAborted()
   let abort
   try {

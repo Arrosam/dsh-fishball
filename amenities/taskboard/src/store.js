@@ -91,7 +91,7 @@ const validConversionIntent = (watchId, intent) => WATCH_ID_PATTERN.test(watchId
   && typeof intent.at === 'number' && Number.isFinite(intent.at)
   && (intent.scheduleId === undefined || nonblank(intent.scheduleId))
 
-/** The next-step suggestions' record: its round, its phase and, once ready, the picks (src/suggestions.js). */
+/** One record of next-step suggestions, the board's or one Project's: its round, its phase and, once ready, the picks (src/suggestions.js). */
 const validSuggestions = (value) => isRecord(value) && Number.isSafeInteger(value.epoch) && SUGGESTION.phases.includes(value.phase)
   && (value.picks === undefined || (Array.isArray(value.picks) && value.picks.every((pick) => isRecord(pick) && nonblank(pick.title) && nonblank(pick.sourceId))))
 
@@ -158,6 +158,8 @@ function assertDoc(value) {
   if (value.closings !== undefined && !(Array.isArray(value.closings) && value.closings.every(validClosing))) broken()
   // Optional on boards saved before suggestions existed; a board without them never emptied under this version.
   if (value.suggestions !== undefined && !validSuggestions(value.suggestions)) broken()
+  // Each other Project's own record, by Project id; absent until one of them has had an open task or suggestions.
+  if (value.projectSuggestions !== undefined && !(isRecord(value.projectSuggestions) && Object.values(value.projectSuggestions).every(validSuggestions))) broken()
   assertForest(value)
   // A procedure belongs to the board (null) or to a live Project; a Project deletion removes its own.
   const projects = new Set(value.projects.map((project) => project.id))
@@ -202,7 +204,7 @@ export async function openStore(ctx, { defineDomain, limits = defaultLimits }) {
   }
 
   /**
-   * `track(doc)` keeps the record of the board emptying (src/suggestions.js) in the SAME commit as whatever emptied or
+   * `track(doc)` keeps the records of the board and its Projects emptying (src/suggestions.js) in the SAME commit as whatever emptied or
    * filled it, so no close, drop, move or deletion can pass it by. It holds no content: the revision stays.
    */
   function bindClearing(track) {

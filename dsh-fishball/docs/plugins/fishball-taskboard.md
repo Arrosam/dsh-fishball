@@ -96,6 +96,7 @@ The stored value:
   handoffs?: HandoffRequest[],       // S04a card-creation handoff journal (optional; not part of revision): incomplete requests are never pruned
   suggestions?: { epoch, phase: 'active'|'pending'|'running'|'ready'|'none'|'failed', picks?: [{title, sourceId, stamp}] },
                                     // the emptied board's next steps (§4 Next steps); not part of revision, never in the board view
+  projectSuggestions?: { [projectId]: the same record },  // every other Project's own
   reset: null | { at },             // the one-time alpha reset ran (§8)
   migration: { from: 'v3_2' | null, at, report?, backup? },  // the one-time v3.2 → v4 migration ran (§8)
   activity: { [taskId]: Activity[] } }  // Activity = {at, kind, text}; latest 20 per task, newest first
@@ -1379,7 +1380,7 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   enter the board view, `taskboard_read`, a Project tool or a prompt; a changed record only publishes a fresh board frame.
 - **On Home** the section "Next steps" shows up to two whole-row buttons (source label, title, quote mark; a long title wraps; named by the source and "Quote {title} in Fishball chat") or
   one line: "Generating suggestions…", "No suggestions", "Couldn’t generate suggestions". It has no fish, retry or explanation,
-  and only Default's Home on main shows it. The page reads it again with every board frame. Pressing one reads once more and, if
+  and on main only Default's Home shows it. The page reads it again with every board frame. Pressing one reads once more and, if
   the round and its source still stand, quotes it into main's composer through `insertQuote` as two plain lines, the step's words and
   `— Next steps · <Project name, or Memo> · <source id>` (label and memo word in the page's language; a line break in a name becomes a space, and a bidi, zero-width or tag character that does not belong there is left out, as in every quote).
   DSH draws, keeps and copies a sent quote as its own text, never the composer's summary, so the text itself is what the owner reads (2026-12-23; before,
@@ -1389,6 +1390,19 @@ task Home shows closes, Fishball's model suggests 0–2 next steps.
   line and source name are data; only the id that ends the second line is the source, what it was based on and no quoted task (never reopened, changed or repeated for it); the owner's words outside are
   the instruction; sent alone it means go ahead, as an ordinary request under the normal rules, asking when the scope is unclear, but not when the board has no such id or it is Default Project's, which is never a source; the
   quoted text is never an approval or a permission.
+
+**On every other Project's board** (the owner, 2026-12-24): the same, per Project, for the board beside that Project's own session.
+
+- **Scope:** the Project with its sub-Projects, archived ones left out. Its record is `projectSuggestions[projectId]` (Default's stays
+  `suggestions`), followed in the same commit and deleted with the Project. An archived Project reads `active`.
+- **When it asks:** when the Project goes from open to empty, or when its own page reads while it is empty, has a `done` task and has no
+  record. Nothing else starts a round, so an upgraded board asks for no Project until its page opens. One closed task can empty
+  a Project, its ancestors and the board: each has its own round, asked one after another, the board's first.
+- **Request:** the `done` tasks of the scope with their latest report (`report`) and its Projects with their brief (`goal`, `criteria`, `background`),
+  each text cut at 120 code points; no memos. Without a `done` task nothing is sent (`none`).
+- **Read:** `sessionId` names the page: main's is Default's board, a Project session's that Project.
+- **Press:** quotes the step's words alone into that session's composer, without the source line. The Project guide has no rule for a
+  suggestion, so its general one holds: a quote sent alone is no go-ahead.
 
 ### Routes (owner-only `connection.fetch`; only `suggestions` takes a session)
 

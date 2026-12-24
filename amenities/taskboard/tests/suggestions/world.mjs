@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { sleep, until } from 'fishball-test-helpers/wait'
-import { FAKE_CORE, FIXTURE, MODEL, STATUS, TOOL, WAIT } from '../system/constants.mjs'
+import { FAKE_CORE, FIXTURE, MODEL, PROJECT, STATUS, TOOL, WAIT } from '../system/constants.mjs'
 import { row } from '../system/cases.mjs'
 import { Taskboard, json, worldOptions } from '../system/world.mjs'
 import { SUG, SUG_WAIT } from './names.mjs'
@@ -66,6 +66,13 @@ export async function callsWhen(tb, from, count) {
   const calls = await callsFrom(tb, from)
   assert.equal(calls.length, count, count + ' request(s): ' + json(calls.map((c) => [c.at, c.user.slice(0, 120)])))
   return calls
+}
+/** The whole board's requests among `calls`: a Project's own request (PNS 2) never cites a done task of Default. */
+export const ofBoard = (calls) => calls.filter((call) => sourcesOf(call).some((s) => s.type === SUG.source.task && s.project === PROJECT.defaultName))
+/** Project `id`'s own round settled in the stored board: its request is over, so the next scripted answer is not its. */
+export async function projectSettled(tb, id) {
+  const phase = async () => (await tb.storedBoard())?.projectSuggestions?.[id]?.phase
+  assert.ok(await until(async () => SUG.stored.settled.includes(await phase()), WAIT.untilMs, WAIT.pollMs), 'Project ' + id + ' settled: ' + (await phase()))
 }
 /** Past the time any due request would have come, still `count` since `from`. */
 export async function stillCalls(tb, from, count, why) {

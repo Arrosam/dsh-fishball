@@ -683,6 +683,8 @@ asked once per emptying in its own request without a session or tools; main's Se
 billed per token (`anthropic`) is never called, and no other model stands in. The host checks every pick against its own records.
 Pressing one quotes it straight into main's composer beside the draft; nothing is sent or created. The contract is
 [§4 Next steps](<docs/plugins/fishball-taskboard.md#next-steps-the-emptied-board-the-owner-2026-12-22>).
+Since 2026-12-24 every other Project's own board has them too, from its own and its sub-Projects' briefs, finished tasks and reports,
+asked for one Project at a time.
 
 ## Task Board v4
 

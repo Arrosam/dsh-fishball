@@ -103,16 +103,17 @@ window.__ModuleLoader__.load({
         [PHASE.failed]: Object.freeze({ className: S.failedMark, Icon: IconWarningOutlineRegular }),
       })
       /**
-       * The emptied board's next steps, up to two (docs/design/empty-board-suggestions). The host decides and keeps them; the
-       * page reads again with every board frame. A press reads once more and quotes only what still stands into the
-       * composer, beside whatever draft is there; nothing is sent. A task that opens unmounts this, which ends the press.
+       * The next steps of the emptied board or Project whose page `sessionId` shows, up to two
+       * (docs/design/empty-board-suggestions). The host decides and keeps them; the page reads again with every board frame. A
+       * press reads once more and quotes only what still stands into that session's composer, beside whatever draft is there;
+       * nothing is sent. A task that opens unmounts this, which ends the press.
        */
-      function NextSteps({ view, view: { t, language }, board }) {
+      function NextSteps({ view, view: { t, language }, board, sessionId }) {
         const [answer, setAnswer] = React.useState(undefined)
         const mounted = React.useRef(null)
         const pressing = React.useRef(false)
         const read = async (signal) => {
-          const { status, body } = await request(BOARD.route.suggestions + BOARD.suggestions.query({ sessionId: board.managerSessionId, language }), undefined, signal)
+          const { status, body } = await request(BOARD.route.suggestions + BOARD.suggestions.query({ sessionId, language }), undefined, signal)
           return status === BOARD.http.ok && body?.ok === true ? body : undefined
         }
         React.useEffect(() => {
@@ -136,7 +137,7 @@ window.__ModuleLoader__.load({
           if (next) setAnswer(next)
           const standing = next?.epoch === answer.epoch ? list(next.items).find(({ index }) => index === item.index) : undefined
           // The event is over by now: the tip needs where it happened, copied above.
-          if (standing) view.quoteSuggestion(standing, labelOf(standing.source), { detail, clientX, clientY, currentTarget })
+          if (standing) view.quoteSuggestion(standing, sessionId === board.managerSessionId ? labelOf(standing.source) : undefined, { detail, clientX, clientY, currentTarget })
           else view.refuseQuote()
         }
         const phase = answer?.phase
@@ -176,7 +177,7 @@ window.__ModuleLoader__.load({
         if (status) return h(RowsZone, { view, zone: BOARD.zone.filter, status, title: statusText(t, status), rows: open.filter((task) => task.status === status).map((task) => row(task, live(task), actionsOf(task))), counts })
         const unassigned = list(board.unassigned)
         return [
-          open.length === 0 ? h(NextSteps, { key: BOARD.zone.next, view, board }) : null,
+          open.length === 0 ? h(NextSteps, { key: BOARD.zone.next, view, board, sessionId: board.managerSessionId }) : null,
           ...zones.filter((item) => item.rows.length > 0).map((item) => h(RowsZone, { key: item.zone, view, ...item })),
           unassigned.length > 0
             ? h(Zone, { key: BOARD.zone.unassigned, zone: BOARD.zone.unassigned, title: t('unassigned'), attrs: { [HOOK.unassigned]: true } }, h(SessionList, { t, sessions: unassigned, label: t('unassigned') }))
@@ -435,6 +436,10 @@ window.__ModuleLoader__.load({
         const project = forest.byId.get(here)
         // The root of a Project session's board is that session's own Project: its header offers no Open of itself.
         const own = here === places.root
+        // Only on that session's page, whose input takes the quote; not while a task is open here or in a sub-Project (archived ones left out).
+        const archivedIds = archivedIdsOf(list(board.projects), forest)
+        const emptied = own && !archivedIds.has(here)
+          && !board.tasks.some((task) => isOpen(task) && !archivedIds.has(task.project_id) && forest.path(task.project_id).some((level) => level.id === here))
         // A Project's title bar: Back to its parent level, its directory; its header strip owns lifecycle actions.
         // The root of a Project session's board has no level above it: no Back and no directory.
         const parentPlace = own ? null : {
@@ -454,6 +459,7 @@ window.__ModuleLoader__.load({
             h(Summary, { view, counts: project.subtree, direct })),
           corner: h(Corner, null, procedures),
         },
+        emptied ? h(NextSteps, { view, board, sessionId: project.projectSessionId }) : null,
         h(StatusSections, { view, tasks: direct }),
         direct.length === 0 ? h(Empty, { t }) : null,
         deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
