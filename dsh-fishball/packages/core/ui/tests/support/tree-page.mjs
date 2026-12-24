@@ -66,8 +66,8 @@ export const TREE = Object.freeze({
   waitingKey: Object.freeze({ approval: 'status.compact.approval', 'plan-review': 'status.compact.planReview', question: 'status.compact.answer' }),
   waitingNamespace: 'workspace', waitingPackage: 'dsh-client-ui-workspace',
   copy: Object.freeze({
-    en: Object.freeze({ list: 'Project sessions', main: 'Main session', starting: 'Starting', failed: 'Start failed' }),
-    zh: Object.freeze({ list: '项目会话', main: '主会话', starting: '启动中', failed: '启动失败' }),
+    en: Object.freeze({ list: 'Project sessions', main: 'Everything', starting: 'Starting', failed: 'Start failed' }),
+    zh: Object.freeze({ list: '项目会话', main: 'Everything', starting: '启动中', failed: '启动失败' }),
   }),
   defaultProject: 'p_default', activityKey: 'fishballLastMessageAt', failedKey: 'fishballReplyFailed', defaultTheme: '#EC0A6E',
   main: 'session-fishball-case',

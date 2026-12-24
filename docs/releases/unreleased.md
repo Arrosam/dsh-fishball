@@ -83,6 +83,7 @@ released, and update the links to this file.
   new Project gets a session that manages its tasks and reports; the main chat keeps the overview and manages only the
   tasks in the Default Project. Press a Project in the sidebar to open its session and talk to it directly. Project
   sessions use the main chat's model. Projects from 1.3.1 get a session only once they are started (see the upgrade notes).
+- **The main chat is called "Everything" in the sidebar** and stands above the Project sessions, always in view.
 - **Only the main chat can create Projects.** A Project session that needs a sub-Project tells you which one and why; ask the
   main chat to create it.
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and

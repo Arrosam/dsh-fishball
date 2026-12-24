@@ -86,8 +86,8 @@ const PROJECT_STATUS = Object.freeze({ active: 'active', starting: 'starting', f
 const ACTIVITY_KEY = 'fishballLastMessageAt'
 const DEFAULT_PROJECT = 'p_default'
 const COPY = Object.freeze({
-  en: Object.freeze({ list: 'Project sessions', main: 'Main session', starting: 'Starting', failed: 'Start failed', unavailable: 'Unavailable', empty: 'No Project sessions yet', yesterday: 'Yesterday', archived: 'Archived Projects', search: 'Search archived Projects', noArchived: 'No archived Projects found' }),
-  zh: Object.freeze({ list: '项目会话', main: '主会话', starting: '启动中', failed: '启动失败', unavailable: '不可用', empty: '暂无项目会话', yesterday: '昨天', archived: '已归档的项目', search: '搜索已归档的项目', noArchived: '没有找到已归档的项目' }),
+  en: Object.freeze({ list: 'Project sessions', main: 'Everything', starting: 'Starting', failed: 'Start failed', unavailable: 'Unavailable', empty: 'No Project sessions yet', yesterday: 'Yesterday', archived: 'Archived Projects', search: 'Search archived Projects', noArchived: 'No archived Projects found' }),
+  zh: Object.freeze({ list: '项目会话', main: 'Everything', starting: '启动中', failed: '启动失败', unavailable: '不可用', empty: '暂无项目会话', yesterday: '昨天', archived: '已归档的项目', search: '搜索已归档的项目', noArchived: '没有找到已归档的项目' }),
 })
 const LANGS = Object.freeze(['en', 'zh'])
 
