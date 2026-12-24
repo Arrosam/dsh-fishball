@@ -1,0 +1,27 @@
+1 main 10 cards base #1 chat.1 cold: first 0.3 s, all 0.3 s, 29605 in (8 cached), 6 out
+2 main 10 cards base #1 read.1: first 0.0 s, all 0.0 s, 29649 in (29605 cached), 5 out
+3 main 10 cards base #1 read.2: first 0.1 s, all 0.1 s, 34739 in (29648 cached), 5 out
+4 main 10 cards base #1 update.1: first 0.0 s, all 0.0 s, 34783 in (34738 cached), 5 out
+5 main 10 cards base #1 update.2: first 0.0 s, all 0.0 s, 35374 in (34783 cached), 5 out
+6 main 10 cards base #1 update.1: first 0.0 s, all 0.0 s, 35415 in (35373 cached), 5 out
+7 main 10 cards base #1 update.2: first 0.0 s, all 0.0 s, 36006 in (35415 cached), 5 out
+8 main 10 cards base #1 update.1: first 0.0 s, all 0.0 s, 36048 in (36005 cached), 5 out
+9 main 10 cards base #1 update.2: first 0.0 s, all 0.0 s, 36634 in (36048 cached), 5 out
+10 main 10 cards base #1 read.1: first 0.0 s, all 0.0 s, 36676 in (36633 cached), 5 out
+11 main 10 cards base #1 read.2: first 0.1 s, all 0.1 s, 41792 in (36675 cached), 5 out
+12 main 10 cards base #1 chat.1: first 0.0 s, all 0.0 s, 41836 in (41791 cached), 5 out
+13 main 10 cards base #1 whole.1 cold: first 0.4 s, all 0.4 s, 41836 in (12 cached), 5 out
+14 main 10 cards after12 #1 chat.1 cold: first 0.3 s, all 0.3 s, 29673 in (12 cached), 13 out
+156 conversations to go, results in <KIT_OUT>/choice.jsonl
+1/156 base new-work #2: right (taskboard_add) 0.0 s
+2/156 base new-work #3: right (ask_user > taskboard_add) 0.0 s
+3/156 base new-work #4: right (taskboard_add) 0.0 s
+4/156 base new-work #5: right (ask_user > taskboard_add) 0.0 s
+5/156 base add-to-open #1: wrong (taskboard_read > taskboard_update) 0.0 s
+6/156 base add-to-open #2: right (taskboard_read > taskboard_append) 0.0 s
+7/156 base add-to-open #3: right (taskboard_read > taskboard_append) 0.0 s
+8/156 base add-to-open #4: wrong (taskboard_read > taskboard_update) 0.0 s
+9/156 base add-to-open #5: right (taskboard_read > taskboard_append) 0.0 s
+10/156 base how-i-want-it #1: acceptable (taskboard_memo) 0.0 s
+11/156 base how-i-want-it #2: acceptable (taskboard_memo) 0.0 s
+ALL DONE

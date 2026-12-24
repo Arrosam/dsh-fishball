@@ -1,0 +1,2 @@
+
+{"key":"base|chat-thanks|1","variant":"base","id":"chat-thanks","role":"main","run":1,"verdict":"right","calls":[],"answers":[[{"type":"thinking","thinking":"想一下。"},{"type":"text","text":"好，早上好，今天慢慢来。好，早上好，今天慢慢来。好，早上好，今天慢慢来。"}]],"asked":false,"steps":1,"first":[265],"total":[286],"usage":[{"input_tokens":25360,"cache_read_input_tokens":0,"output_tokens":13}],"stop":"end_turn","bad":{"missing":0,"asText":0,"unknown":0,"broken":0},"conversation":[{"role":"assistant","content":[{"type":"text","text":"想一下。"},{"type":"text","text":"好，早上好，今天慢慢来。好，早上好，今天慢慢来。好，早上好，今天慢慢来。"}]}]}
