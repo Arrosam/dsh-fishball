@@ -9,7 +9,7 @@ import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
 import { sleep } from 'fishball-test-helpers/wait'
 import { HARNESS, HOOK, Q, V3, V4 } from './view/constants.mjs'
-import { PATTERN, activate, archivedDisclosure, dialogs, findControls, projectEntryNode } from './view/tbui-readers.mjs'
+import { PATTERN, activate, dialogs, findControls } from './view/tbui-readers.mjs'
 import { actionIn, id, norm, onBoard, openCompleted, ownBy, rowOf } from './view/board-readers.mjs'
 import { boardTab, project, task } from './view/page.mjs'
 import { installPageView, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
@@ -221,8 +221,7 @@ caseTest('SWU-READONLY-01', 'archived and closed', 'an archived Project shows it
   const old = tbuiProject('p_fbtest_old', 'Old lab', { archived: true })
   const tab = await boardTab(c, { open: null })
   await tab.deliver({ ...tbuiFrame([watching(1, stopped({ hold: 'archived' }), { project: old }), task(2, { watch: stopped({ hold: 'archived' }), project: old })], [old]), now: AT })
-  await tab.press(archivedDisclosure(tab, 1), 'Archived')
-  await tab.press(projectEntryNode(tab, old), old.name)
+  await tab.openProject(old.id)
   for (const n of [1, 2]) assert.ok(readable(rowOf(tab, n)).includes(PROMPT), 'drawn')
   assert.deepEqual([WU.action.create, ...CONTROLS].filter((name) => tab.action(name).length > 0), [])
   const closed = await boardOf(c, [task(3, { status: 'dropped', kind: 'watching', watch: stopped({ state: 'paused' }) })])
@@ -232,7 +231,7 @@ caseTest('SWU-READONLY-01', 'archived and closed', 'an archived Project shows it
 })
 
 for (const [lang, archive, words] of [['en', PATTERN.archive, /watches stop checking until you restore/i], ['zh', [/归档项目/], /观察也会停止检查，直到你取消归档/]]) {
-  caseTest('SWU-ARCHIVE-01', 'archive dialog ' + lang, '(' + lang + ') before a Project is archived its dialog says that the watches in it and below stop checking until it is restored', async (c) => {
+  caseTest('SWU-ARCHIVE-01', 'archive dialog ' + lang, '(' + lang + ') before a Project with a watch is archived its dialog says that its watches stop checking until it is restored; without one it says nothing', async (c) => {
     const alpha = tbuiProject('p_fbtest_alpha', 'Alpha lab')
     const tab = await boardTab(c, { open: null, lang })
     installPageView(tab)
@@ -240,6 +239,8 @@ for (const [lang, archive, words] of [['en', PATTERN.archive, /watches stop chec
     await tab.openProject(alpha.id)
     await activate(tab, findControls(tab, archive).find((node) => node.tag === 'button'), 'Archive project')
     assert.match(readable(dialogs(tab)[0]), words)
+    await tab.deliver({ ...tbuiFrame([], [tbuiProject(V3.defaultId, V3.defaultName, { isDefault: true }), alpha]), revision: 2 })
+    assert.doesNotMatch(readable(dialogs(tab)[0]), words)
   })
 }
 

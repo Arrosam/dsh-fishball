@@ -8,12 +8,12 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { deferred, until } from 'fishball-test-helpers/wait'
-import { DIR, V3 } from './view/constants.mjs'
+import { DIR, FIXTURE, V3 } from './view/constants.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { activeElementIs, cancelIn, dialogs } from './view/tbui-readers.mjs'
 import { openOverflowDelete, previewAnswer } from './view/project-cases.mjs'
 import { dshSidebar } from './view/dsh-sidebar.mjs'
-import { LIBRARY, browse, docs, frameOf, openLibrary, release, scene } from './view/project-sessions.mjs'
+import { LIBRARY, docs, frameOf, openLibrary, release, scene } from './view/project-sessions.mjs'
 
 /** Time for what the page does once the owner is back. */
 const BACK_MS = 50
@@ -36,12 +36,13 @@ function keyboardOf(tab) {
   own.comeBack = async () => { own.here = true; for (const fn of [...listeners]) { listeners.delete(fn); fn({ type: 'focus' }) } await until(() => own.opened.length > 0, BACK_MS); await tab.settle() }
   return own
 }
-/** `project`'s page on release's own board, displayed in its session's column, with Delete project pressed and its preview held. */
-async function asked(c, project = release) {
+/** `project`'s page, on release's own board or (`onMain`) main's, displayed in its session's column, with Delete project pressed and its preview held. */
+async function asked(c, { project = release, onMain = false } = {}) {
   const sidebar = dshSidebar()
-  const s = await scene(c, { onScreen: SID, kept: true, dom: true, sidebar, frame: frameOf(1, { procedures: [LIBRARY] }) })
-  assert.equal(sidebar.places(SID)[0]?.displayed, true, 'precondition: the board is displayed')
-  if (project !== release) await browse(s, project)
+  const sid = onMain ? FIXTURE.manager : SID
+  const s = await scene(c, { onScreen: sid, kept: true, dom: true, sidebar, frame: frameOf(1, { procedures: [LIBRARY] }) })
+  if (onMain) await s.tab.openProject(project.id)
+  assert.equal(sidebar.places(sid)[0]?.displayed, true, 'precondition: the board is displayed')
   const keyboard = keyboardOf(s.tab)
   let held
   const ask = async () => { held = deferred(); s.tab.answer(TBUI.route.delete, () => held.promise); await openOverflowDelete(s.tab) }
@@ -72,16 +73,16 @@ caseTest('DLT-ST-02', 'the owner is in the main DSH', 'ST: Delete project, then 
   assert.deepEqual([r.keyboard.opened, r.onCancel()], [[IN_VIEW], true], 'pressed again')
 })
 
-/** What the owner does next inside Fishball: [label, the move, the way back to release's page if there is one, the dialogs it opens]. */
+/** What the owner does next inside Fishball: [label, the move, the way back to release's page, the dialogs it opens, on main's board]. */
 const NEXT = Object.freeze([
-  ['another Project\'s page', (r) => browse(r, docs), (r) => r.tab.press(r.tab.action(DIR.action.back)[0], 'Back'), 0],
+  ['another Project\'s page', (r) => r.tab.openProject(docs.id), (r) => r.tab.openProject(release.id), 0, true],
   ['Procedures', (r) => openLibrary(r), (r) => r.tab.press(r.tab.action(DIR.action.back)[0], 'Back'), 0],
   ['the Archive dialog', (r) => r.tab.press(r.tab.action('archive-project')[0], 'Archive'), (r) => r.tab.press(cancelIn(r.tab, dialogs(r.tab)[0]), 'Cancel'), 1],
 ])
-for (const [label, move, back, own] of NEXT) {
+for (const [label, move, back, own, onMain] of NEXT) {
   for (const outside of [true, false]) {
     caseTest('DLT-ST-04', label + (outside ? ', by way of the main DSH' : ''), 'ST: Delete project, ' + (outside ? 'the preview arrives while the owner is in the main DSH, who comes back to ' : 'and before the preview arrives the owner goes to ') + label + ' → no Delete confirmation opens there, nor back on the Project\'s page', async (c) => {
-      const r = await asked(c)
+      const r = await asked(c, { onMain })
       if (outside) { r.keyboard.goOut(); await r.answer(); await r.keyboard.comeBack() }
       await move(r)
       if (!outside) await r.answer()
@@ -93,15 +94,15 @@ for (const [label, move, back, own] of NEXT) {
 }
 /** The Project's page goes by itself: its Project is deleted in another tab, and comes back (a frame of an older state). */
 for (const first of ['the answer', 'the deletion']) {
-  caseTest('DLT-ST-06', first + ' first', 'ST: Delete project on docs\' page, and docs is deleted elsewhere, ' + first + ' first → no confirmation is left on its parent\'s page, nor on docs\' own once it is there again', async (c) => {
-    const r = await asked(c, docs)
+  caseTest('DLT-ST-06', first + ' first', 'ST: Delete project on docs\' page, and docs is deleted elsewhere, ' + first + ' first → no confirmation is left where main\'s board goes, nor on docs\' own once it is there again', async (c) => {
+    const r = await asked(c, { project: docs, onMain: true })
     const full = frameOf(2, { procedures: [LIBRARY] })
     const gone = () => r.tab.deliver({ ...full, projects: full.projects.filter((p) => p.id !== docs.id && p.parent_project_id !== docs.id), tasks: full.tasks.filter((t) => t.project_id === release.id) })
     if (first === 'the answer') { await r.answer(); await gone() } else { await gone(); await r.answer() }
-    assert.equal(r.dialogs(), 0, 'on the parent\'s page')
+    assert.equal(r.dialogs(), 0, 'where the board went')
     assert.equal(r.keyboard.opened.length, first === 'the answer' ? 1 : 0, 'opened on docs\' page alone')
     await r.tab.deliver({ ...full, revision: 3 })
-    if (r.tab.folder(docs.id)) await browse(r, docs)
+    await r.tab.openProject(docs.id)
     assert.equal(r.dialogs(), 0, 'on docs\' page again')
   })
 }
