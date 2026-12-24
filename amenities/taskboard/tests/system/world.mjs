@@ -200,7 +200,8 @@ export class Taskboard {
     const fired = await this.taskWhen(made.id, (t) => t.watch?.state === WATCH.state.fired, 'the watch fired on its source\'s done')
     return { id: made.id, source, hook: made.hook, task: fired }
   }
-  async read(taskIds) { return this.ok(TOOL.read, opt('taskIds', taskIds)) }
+  /** Whole cards: a read without ids is only an index of the board, so its ids are read in turn. */
+  async read(taskIds) { return this.ok(TOOL.read, { taskIds: taskIds ?? (await this.ok(TOOL.read, {})).tasks.map(({ id }) => id) }) }
   async task(id) { return (await this.read([id])).tasks.find((t) => t.id === id) }
   async attach(taskId, sessionId, target) { return this.ok(TOOL.attach, { taskId, sessionId, ...opt('target', target) }) }
   project(args) { return this.tool(TOOL.project, args) }
