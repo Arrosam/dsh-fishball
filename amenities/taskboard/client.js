@@ -49,4 +49,4 @@ window.__ModuleLoader__.load({
     return { name: ENTRY.name, inject: ENTRY.inject, apply }
   },
 })
-/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): fa65d462135bc046 */
+/* Side-chunk stamp (DSH revisions client.*.js by client.js alone; scripts/client-stamps.mjs): 50c16343ed3fa82b */

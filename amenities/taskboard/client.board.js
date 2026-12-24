@@ -581,6 +581,9 @@ window.__ModuleLoader__.load({
             if (mounted.getSnapshot() !== sessionId || served === sessionId) return
             if (root === undefined) { awaiting ??= { sessionId, expanded: isExpanded(), held: Boolean(boardTabIn(ctx, sessionId)) }; return }
             served = sessionId
+            // The owner closed the board or collapsed the column while the data was on its way: that is their word on this entry alone.
+            const dismissed = awaiting?.closed === true || (awaiting?.held === true && !boardTabIn(ctx, sessionId)) || (awaiting?.expanded === true && !isExpanded())
+            awaiting = undefined
             const asked = expected?.sessionId === sessionId
             if (asked) {
               place = expected.at
@@ -589,9 +592,6 @@ window.__ModuleLoader__.load({
             if (root !== BOARD.home || asked) {
               counts.set(sessionId, countOf(sessionId) + 1)
               for (const listener of listeners) listener()
-              // The owner closed the board or collapsed the column while the data was on its way: that is their word on this entry.
-              const dismissed = awaiting?.closed === true || (awaiting?.held === true && !boardTabIn(ctx, sessionId)) || (awaiting?.expanded === true && !isExpanded())
-              awaiting = undefined
               if (dismissed || displayed.has(sessionId)) return
               // DSH's commands fail loudly for a session whose column is not minted yet; that entry then stays as it was
               // rather than taking the header (and its checklist) down from inside an effect.
