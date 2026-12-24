@@ -50,10 +50,17 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   a deeper `create` is refused `project-depth-limit` {maxDepth, attemptedDepth}. **Reclaim**
   (`src/project-reclaim.js`): archiving a Project gives it back to its direct parent, by the owner route or by
   `taskboard_project {action: "archive", id}` in the parent's own session (main for Home's Projects; any other
-  caller `project-not-owned`). It archives that Project's own session, then the parent's session is woken once
-  with its short final status (goal, task counts, done tasks with their latest reports). While the Project has
-  unarchived sub-Projects, open tasks or a running session it is refused `project-open-work` {reason, count}
-  and nothing changes. Unarchive (owner only) restores that one Project. Default refuses `default-project`.
+  caller `project-not-owned`). A Project can be archived whatever tasks it has (owner, 2026-12-24). Its active
+  sub-Projects are archived along with it, in one core call; then the parent's session is woken once
+  with its short final status (goal, task counts, done tasks with their latest reports). Its open tasks keep their status and
+  their cards, but they are at rest (`src/project-suspend.js`, read live from the archive): their sessions' turns and their work sessions
+  are stopped at once, and nothing wakes them, starts them or gives them a work session; what arrives waits, the owner's answers to
+  their cards too. When the parent's session asks and there are unfinished tasks (watching ones do not count), the answer is
+  `pending` and the owner decides on a card (Allow / Decline; `archiveRequest` on the Project record, so it survives a restart);
+  without unfinished tasks it archives at once, unless a Project session still runs: `project-open-work` {reason: "running", count}.
+  Unarchive (owner only) restores the Project and the sub-Projects that were archived along with it (`archivedWith`), not one archived
+  before; each task that has something to do is told once to go on, and so is a Project session whose turn the archive cut (`cut`).
+  A stop the owner or a manager had made stays. Default refuses `default-project`.
   **Between Projects** (`src/project-exchange.js`): main and every Project session have
   `taskboard_project_exchange` (`ask` a related Project, `answer` a received question once) and
   `taskboard_project_search` (`q`, `projectId`, `scope`). Related means an ancestor up to main or a descendant;
@@ -188,7 +195,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
   form for goal, criteria and background and POSTs the flat fields; both use the registered owner
-  start route. Archive/unarchive change no task/card/watch state and publish a fresh
+  start route. Archive/unarchive change no task's status, card or watch state and publish a fresh
   board frame so open pages update Archived/active without reload. A watching task's card shows its prompt, a countdown
   to the next check, how the last one went, and Edit, Pause or Resume. Screens, rows and sections move with shared CSS motions (off under reduced motion). A card quotes its task into the
   composer; a procedure task shows its current stage's steps and a link to its flow. **Procedures**
