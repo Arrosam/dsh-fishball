@@ -54,10 +54,18 @@ released, and update the links to this file.
 - **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
   grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
   never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
+- **Each Project has its own session.** In 1.3.1 a Project was only a folder for tasks, and the main chat managed them all. Now a
+  new Project gets a session that manages its tasks and reports; the main chat keeps the overview and manages only the
+  tasks in the Default Project. Press a Project's tile on the task board to open its session and talk to it directly. Project
+  sessions use the main chat's model. Projects from 1.3.1 get a session only once they are started (see the upgrade notes).
+- **Only the main chat can create Projects.** A Project session that needs a sub-Project tells you which one and why; ask the
+  main chat to create it.
 - **New tasks get their own task session at once** (`taskSessions` is now on by default). A stored `false` is kept, and
   existing tasks get no session.
 - **A task session that failed to start is not retried automatically**, not even by a restart. Its Project session (the
   main chat for a Default task) is told once and decides whether to start it again or ask you.
+- **A Project whose start failed is not retried automatically either.** The main chat is told. Press the Project's tile
+  on the task board to see the reason and **Retry start** (「重试启动」), or ask the main chat to start it again. A start that a restart only interrupted still goes on by itself.
 - **New approval cards.** The system writes the card from the real request: what runs, where, with which access, and why it is
   risky; the session adds only its reason. "Allow once" stands above "Reject", and text without a choice is a rejection.
 - **Plain tests, builds and local git commits do not ask you.** `npm test`, `make`, `git add` with
@@ -68,7 +76,13 @@ released, and update the links to this file.
   their own. Fishball's main chat and Project sessions can no longer start or direct work sessions. High-risk requests,
   `danger-full-access` always among them, still need your card.
 - **Task sessions have their own model and reasoning effort** in Fishball's settings; unset follows the main chat.
-- **Watchdog and the Consultant are removed.**
+- **An idle task session is reminded three times, then left alone.** If three reminders in a row change nothing, its manager
+  (the Project session, or the main chat for a Default task) is told once and decides what happens next. Progress on the task or
+  a new message to it starts the count again. Reminders whose turn failed or was cut by a restart do not count, so there can be more.
+- **Watchdog and the Consultant are removed.** Sessions are no longer checked on a timer or stopped automatically when they
+  drift from their purpose, and Fishball no longer asks a second model for advice. Instead, task sessions supervise their own work
+  sessions and answer their low-risk requests; business decisions and high-risk requests come to you. Saved settings of both
+  are ignored. If you installed either one separately, see the upgrade notes.
 
 ## Upgrade notes
 
@@ -104,6 +118,7 @@ released, and update the links to this file.
   and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
-- A `dsh-connector-watchdog` you added yourself still loads after the upgrade but does nothing: it has no tools and
-  supervises nothing, whatever its **superviseAllStarts** setting says, and it does not say so. Remove it with
-  `dsh plugin --profile <profile> remove dsh-connector-watchdog`.
+- **If you installed Watchdog or the Consultant separately, remove them:**
+  `dsh plugin --profile <profile> remove dsh-connector-watchdog` and
+  `dsh plugin --profile <profile> remove fishball-consultant`. A Watchdog left behind still loads but does nothing, whatever
+  its settings say, and does not tell you so. Copies that came with the connector or Fishball need no action.
