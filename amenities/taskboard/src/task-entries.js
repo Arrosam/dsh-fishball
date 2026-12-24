@@ -80,13 +80,13 @@ export const TASK_OPERATIONS = Object.freeze([
     run: (service, { taskId, review, expectedVersion }) => service.submitOwn({ taskId, review, expectedVersion }),
   }),
   /**
-   * The caller's own watch (prompt-watch.js): what it waits for outside is checked for it, and it is not reminded meanwhile.
+   * The caller's own watch (prompt-watch.js): what it waits for outside is checked for it, and it is not reminded while it waits for nothing else.
    * `hook` is the trigger of an old watching card (A02): the definition is submitted whole and saved with the arm in one write.
    * The author is the calling Session (`exec.agent.id`), re-checked against the card's binding in that write.
    */
   Object.freeze({
     name: TOOL.watchOwn,
-    description: `The watch of your own task, for when it waits for something outside: each time the countdown ends, a new session that knows only your prompt checks once. Exactly one of two uses. watch {prompt, everyMinutes?}: set it, or change what you name of it; null ends it. Each check is one model turn (every minute: up to 1,440 a day). While a watch you set runs you are not reminded of the task, so end your turn; when it has found something it stops, watch.found on your card says what, and you are woken to go on. hook: only for an old watching task with a timer or time trigger, to arm it again after it fired and you carried out the reaction in your note. You cannot drop your own watching task. A refusal changes nothing. It changes only your own task.`,
+    description: `The watch of your own task, for when it waits for something outside: each time the countdown ends, a new session that knows only your prompt checks once. Exactly one of two uses. watch {prompt, everyMinutes?}: set it, or change what you name of it; null ends it. Each check is one model turn (every minute: up to 1,440 a day). While a watch you set runs you are not reminded that the task stands still, so end your turn; what else needs you (a hook that resolved, a step that is due, a work session that stopped without a report) still wakes you, and setting the watch again ({} keeps it) says that you only wait for the watch; when it has found something it stops, watch.found on your card says what, and you are woken to go on. hook: only for an old watching task with a timer or time trigger, to arm it again after it fired and you carried out the reaction in your note. You cannot drop your own watching task. A refusal changes nothing. It changes only your own task.`,
     fields: Object.freeze({
       watch: `{prompt, everyMinutes?}. prompt: what to check, where and how, and what counts as found; the check knows nothing else, 1–${PROMPT_WATCH.promptChars.max} characters. everyMinutes: a whole number from 1 (default ${PROMPT_WATCH.defaultMinutes}).`,
       hook: `Old watching tasks only: {title, kind: "timer", delayMs} (fires delayMs milliseconds from now, a whole number above 0) or {title, kind: "time", at} (fires at a future instant: ISO with time zone, or epoch milliseconds). title: what it waits for, 1–${LIMITS.titleChars.max} characters.`,

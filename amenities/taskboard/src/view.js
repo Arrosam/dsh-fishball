@@ -15,7 +15,7 @@ import { codePoints } from './input.js'
 import { openHandoffOf } from './handoff.js'
 import { activeBindings, anyIn, sessionKey, sessionsOf, unitSessions, workersOf } from './tasks.js'
 import { projection } from './projects.js'
-import { waitsForWatch, watchView } from './prompt-watch.js'
+import { ownWatchRuns, waitsForWatch, watchView } from './prompt-watch.js'
 import { isPromptWatch, isScheduledWatch } from './watch/classification.js'
 
 const WAKE_STATE = Object.freeze({
@@ -38,14 +38,15 @@ function wakeOf(doc, task, sessions, step) {
   })
   const ownerWaits = ownerStands(doc, task, unit)
   // One that only waits for its own watch wakes nobody meanwhile; the watch's own lines say when it checks.
-  const due = waitsForWatch(task) ? [] : dueUnits({ task, sessions }).filter((item) => !step || item.id === step.id)
+  const due = dueUnits({ task, sessions }).filter((item) => (!step || item.id === step.id)
+    && !waitsForWatch(task, item, unitSessions(task, item, sessions), doc.wakes[item.id]?.ownWatch))
   if (anyIn(own, SESSION_STATE.waiting)) return at(WAKE_STATE.waitingForOwner)
   if (anyIn(own, SESSION_STATE.running)) return at(WAKE_STATE.running)
   if (anyIn(own, SESSION_STATE.unknown)) return at(WAKE_STATE.unknown)
   // The owner's Stop: main's pauses the whole board, a task's own (B05) only that task.
   if (doc.paused || isStopped(doc, task.id)) return at(WAKE_STATE.paused)
   if (ownerWaits || due.length > 0) return at(due.some((item) => isUnstaffed(task, item, sessions)) ? WAKE_STATE.nextStep : WAKE_STATE.due)
-  const watch = waitsForWatch(task) ? task.watch : armedWatch(task)
+  const watch = ownWatchRuns(task) ? task.watch : armedWatch(task)
   if (watch) return at(WAKE_STATE.waiting, watch.dueAt)
   const hook = pendingHook(unit)
   if (hook?.kind === HOOK.dependency && retiredWatch(doc.tasks.find((item) => item.id === hook.taskId))) return at(WAKE_STATE.watchRetired)

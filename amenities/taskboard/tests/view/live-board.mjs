@@ -6,16 +6,17 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { frontendStyles, startEnvironment, themeSheets } from 'fishball-test-helpers/browser'
+import { DSH_STYLES, frontendStyles, startEnvironment, themeSheets } from 'fishball-test-helpers/browser'
 import { dshPackageDir } from 'fishball-test-helpers/dsh'
 import { exportPath } from 'fishball-test-helpers/packages'
 import { until } from 'fishball-test-helpers/wait'
-import { TASKBOARD } from './constants.mjs'
+import { HOME, HOOK, TASKBOARD } from './constants.mjs'
 
 const SIZE = Object.freeze({ width: 600, height: 900, frameWidth: 460, frameHeight: 820, inputHeight: 40 })
 const BUDGET_MS = 5000
 const OUTER_INPUT = 'fbtest-outer-input'
 const CHILD = 'fbtest-hosted'
+const DARK = 'dark'
 /** DSH's composer in the hosted page, a contenteditable text box under the board. */
 const COMPOSER = 'fbtest-composer'
 const CLIENT = /^client(\.[\w-]+)?\.js$/
@@ -95,6 +96,7 @@ async function bootBoard({ sessionId, frame }, board) {
   createRoot(document.createElement('div')).render(React.createElement(Header, { sessionId }))
   await new Promise((resolve) => setTimeout(resolve, 50))
   for (const sink of sinks) sink.frame({ managerSessionId: frame.managerSessionId, board: frame })
+  const parts = () => ({ root: document.querySelector('#board [' + board.root + ']'), sticky: document.querySelector('#board [' + board.sticky + ']') })
   const waiting = (path) => calls.filter((call) => call.path === path && !call.done)
   window.hosted = {
     ready: () => Boolean(document.querySelector('#board h2')),
@@ -128,39 +130,60 @@ async function bootBoard({ sessionId, frame }, board) {
     dialogTitles: () => [...document.querySelectorAll('dialog[open] h3')].map((node) => node.textContent),
     /** The centre of the first drawn `selector`, scrolled into view. */
     centre(selector) { const el = [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] },
+    /** Where the board is: its scroll offset and end, and the visible part of its scroll area (`top`: the header's lower edge). */
+    pane() { const { root, sticky } = parts(); const box = root.getBoundingClientRect(); return { offset: root.scrollTop, end: root.scrollHeight - root.clientHeight, top: sticky.getBoundingClientRect().bottom, bottom: box.top + root.clientHeight } },
+    /** Every drawn element matching `selector`, where it is on screen now (nothing is scrolled); `name` is the first of the attributes `hooks` it has. */
+    boxes: (selector, ...hooks) => [...document.querySelectorAll('#board :is(' + selector + ')')].filter((node) => node.getClientRects().length).map((node) => { const { top, bottom } = node.getBoundingClientRect(); return { name: hooks.map((hook) => node.getAttribute(hook)).find((value) => value !== null) ?? null, top, bottom } }),
+    valueOf: (selector) => document.querySelector('#board ' + selector).value,
+    /** The middle of the first `selector` as it stands (nothing is scrolled), and whether that element is what is on top there. */
+    spot(selector) { const el = document.querySelector('#board ' + selector); const r = el.getBoundingClientRect(); const [x, y] = [r.x + r.width / 2, r.y + r.height / 2]; const at = document.elementFromPoint(x, y); return { x, y, onTop: at !== null && el.contains(at) } },
+    scrollTo(offset) { parts().root.scrollTop = offset; return true },
+    /** The owner makes the board's pane this many CSS px high. */
+    height(px) { document.getElementById('board').style.height = px + 'px'; return true },
+    /** Waits until no motion that ends still runs and the board has stopped scrolling. */
+    async still() {
+      const { root } = parts()
+      const running = () => document.getAnimations().filter((one) => one.playState === 'running' && one.effect.getComputedTiming().endTime !== Infinity)
+      for (let offset; running().length || offset !== root.scrollTop;) { offset = root.scrollTop; await Promise.allSettled(running().map((one) => one.finished)); for (let n = 0; n < 2; n++) await new Promise(requestAnimationFrame) }
+      return true
+    },
   }
   return true
 }
-const hostedPage = () => ['<!doctype html><html lang="en"><head><meta charset="utf-8"><base href="/">', ...[...frontendStyles().sheets, ...themeSheets()].map((css) => '<style>' + css + '</style>'),
-  '</head><body style="margin:0"><div id="board" style="height:' + (SIZE.frameHeight - SIZE.inputHeight) + 'px;display:flex;flex-direction:column;position:relative"></div><div id="' + COMPOSER + '" contenteditable role="textbox" style="height:' + SIZE.inputHeight + 'px;white-space:pre-wrap"></div><script>(' + installLoader + ')()</script>',
+/** `dark`: as DSH marks it, on the body (fishball-test-helpers/browser documentOf). */
+const hostedPage = (dark) => ['<!doctype html><html lang="en"><head><meta charset="utf-8"><base href="/">', ...[...frontendStyles().sheets, ...themeSheets()].map((css) => '<style>' + css + '</style>'),
+  '</head><body' + (dark ? ' ' + DSH_STYLES.darkAttribute : '') + ' style="margin:0"><div id="board" style="height:' + (SIZE.frameHeight - SIZE.inputHeight) + 'px;display:flex;flex-direction:column;position:relative"></div><div id="' + COMPOSER + '" contenteditable role="textbox" style="height:' + SIZE.inputHeight + 'px;white-space:pre-wrap"></div><script>(' + installLoader + ')()</script>',
   ...scripts().map((src) => '<script src="' + src + '"></script>'),
-  '<script>const boot = ' + bootBoard + '; addEventListener("message", async ({ data, source }) => { if (!data?.ask) return; const [name, args] = data.ask; const out = name === "loaded" ? true : name === "boot" ? await boot(...args) : hosted[name](...args); source.postMessage({ id: data.id, out }, "*") }); parent.postMessage({ loaded: true }, "*")</script></body></html>'].join('')
+  '<script>const boot = ' + bootBoard + '; addEventListener("message", async ({ data, source }) => { if (!data?.ask) return; const [name, args] = data.ask; const out = name === "loaded" ? true : name === "boot" ? await boot(...args) : await hosted[name](...args); source.postMessage({ id: data.id, out }, "*") }); parent.postMessage({ loaded: true }, "*")</script></body></html>'].join('')
 const outerPage = (child) => '<!doctype html><html><head><script>let loaded = false; addEventListener("message", ({ data }) => { if (data?.loaded) loaded = true }); window.ask = (name, args) => new Promise((resolve) => { const id = Math.random(); const on = ({ data }) => { if (data?.id !== id) return; removeEventListener("message", on); resolve(data.out) }; addEventListener("message", on); document.getElementById("' + CHILD + '").contentWindow.postMessage({ ask: [name, args], id }, "*") })</script></head>'
   + '<body style="margin:0"><input id="' + OUTER_INPUT + '" style="display:block;box-sizing:border-box;height:' + SIZE.inputHeight + 'px;width:300px"><iframe id="' + CHILD + '" style="display:block;border:0;width:' + SIZE.frameWidth + 'px;height:' + SIZE.frameHeight + 'px" src="' + child + '"></iframe></body></html>'
 function serve(url) {
   const [, kind, name] = url.pathname.split('/')
   if (DIRS[kind]) return { body: fs.readFileSync(path.join(DIRS[kind], path.basename(name))), type: 'text/javascript' }
   if (url.pathname === '/outer') return { body: outerPage(url.searchParams.get('child')), type: 'text/html' }
-  return url.pathname === '/' ? { body: hostedPage(), type: 'text/html' } : undefined
+  return url.pathname === '/' ? { body: hostedPage(url.searchParams.has(DARK)), type: 'text/html' } : undefined
 }
 
 let environment
 /** Stop the shared browser; for the file's after(). */
 export async function stopLiveBoard() { await (await environment)?.stop(); environment = undefined }
-/** The board of `sessionId` over `frame`, hosted; null when no Chromium exists. */
-export async function hostedBoard(c, { sessionId, frame }) {
+/** The board of `sessionId` over `frame`, hosted, in the light theme or the `dark` one; null when no Chromium exists. */
+export async function hostedBoard(c, { sessionId, frame, dark = false }) {
   environment ??= startEnvironment({ origins: { app: serve, outer: serve } })
   const env = await environment
   if (!env) return null
-  const tab = await env.open('outer', '/outer?child=' + encodeURIComponent(env.origin('app') + '/'), { configure: (t) => t.resize(SIZE.width, SIZE.height) })
+  const tab = await env.open('outer', '/outer?child=' + encodeURIComponent(env.origin('app') + '/' + (dark ? '?' + DARK : '')), { configure: (t) => t.resize(SIZE.width, SIZE.height) })
   c.after(() => tab.close?.())
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60))
-  const ask = async (name, ...args) => { const out = await tab.call('(name, args) => window.ask(name, args)', name, args); await settle(); return out }
+  const read = (name, ...args) => tab.call('(name, args) => window.ask(name, args)', name, args)
+  const ask = async (name, ...args) => { const out = await read(name, ...args); await settle(); return out }
   if (!await until(() => tab.evaluate('loaded'), BUDGET_MS)) throw new Error('the hosted page did not load')
-  await ask('boot', { sessionId, frame }, { module: TASKBOARD.moduleId, slot: TASKBOARD.bodySlot, header: TASKBOARD.headerSlot })
+  await ask('boot', { sessionId, frame }, { module: TASKBOARD.moduleId, slot: TASKBOARD.bodySlot, header: TASKBOARD.headerSlot, root: HOOK.root, sticky: HOME.hook.sticky })
   if (!await until(() => ask('ready'), BUDGET_MS)) throw new Error('the board was not drawn')
   return {
     ask,
+    /** `ask` with no pause after it, for what changes nothing. */
+    read,
     /** A trusted click on `selector` of the hosted board. */
     async click(selector) {
       const at = await ask('centre', selector)
@@ -168,6 +191,15 @@ export async function hostedBoard(c, { sessionId, frame }) {
       await tab.click(at[0], at[1] + SIZE.inputHeight)
       await settle()
     },
+    /** A trusted click on `selector` where it is now: nothing is scrolled for it, and it must be on top there. */
+    async press(selector) {
+      const at = await read('spot', selector)
+      if (!at.onTop) throw new Error('covered or out of view: ' + selector)
+      await tab.click(at.x, at.y + SIZE.inputHeight)
+      await settle()
+    },
+    /** A picture (PNG) of the whole outer page. */
+    picture: () => tab.screenshot(),
     /** The owner goes to another window and comes back: minimised, headless Chromium answers document.hasFocus() false in every page. */
     async away(gone) {
       const { windowId } = await env.devtools.send('Browser.getWindowForTarget', { targetId: tab.targetId })

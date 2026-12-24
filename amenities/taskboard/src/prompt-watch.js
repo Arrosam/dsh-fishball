@@ -3,21 +3,22 @@
  * When its countdown ends, its prompt runs once in a new Session of its own (core's check-session.js, run by check-runner.js), and a
  * full interval starts again. `running` is that check, at most one per watch: a round that comes due meanwhile is skipped. What the
  * next check knows of the earlier ones is `lastCheck`, `found` (the last report) and `note`. A watching task is nothing but its
- * watch; a work task may carry one too, and is not reminded while one its own Session set (`own`) runs (waitsForWatch).
+ * watch; a work task may carry one too, and is not reminded while it only waits for one its own Session set (`own`; waitsForWatch).
  * `id` names the arm: every change of the watch gives it a new one, and the check of the one before is cancelled.
  * Checks are the board's bookkeeping, not changes of the task: they raise no version, so a short interval never makes an edit or
  * an approval stale.
  */
 import { ID, LIMITS } from './constants/persistence.js'
 import { CHECK_STATUS, PROMPT_WATCH as WATCH, WATCH_HOLD } from './constants/prompt-watch.js'
-import { isClosed, isWatching, STATUS, WATCH_STATE } from './constants/statuses.js'
+import { isClosed, isWatching, SESSION_STATE, STATUS, WATCH_STATE } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { checkFields, codePoints, explicitInstant, extraKey, invalid, isRecord, nonblank, refusal, revisedTask, taskText } from './input.js'
+import { isComplete, runOf } from './procedures.js'
 import { projectSessionArchived } from './project-handoff.js'
 import { claimOf } from './projects.js'
 import { hasTaskSession, managerAddress, withNotice, withTasks } from './tasks.js'
 import { halted, isPromptWatch } from './watch/classification.js'
-import { isStopped } from './wake.js'
+import { isStopped, isUnlocked } from './wake.js'
 
 const stateRefusal = () => refusal(CODE.watchStateConflict, 'watch', undefined, { hint: WATCH.hint.state })
 const nextDue = (at, everyMinutes) => explicitInstant(at + everyMinutes * WATCH.minuteMs)
@@ -78,11 +79,57 @@ export function watchHold(doc, task) {
   return archivedProject(doc, task.project_id) ? WATCH_HOLD.archived : undefined
 }
 
+/** Whether `task`'s own Session has a watch on it. One somebody else set is none: the Session may not even know of it. */
+const hasOwnWatch = (task) => !isWatching(task) && isPromptWatch(task) && !isClosed(task) && task.watch.own === true
+export const ownWatchRuns = (task) => hasOwnWatch(task) && counting(task)
+
+const reportedAt = (session) => session.lastReport?.at ?? 0
+const atWork = (session) => session.state === SESSION_STATE.running || session.state === SESSION_STATE.waiting
+/** Whether a work session that was at work (`since`: its last report then) is gone, or stopped without a report its task's Session got. */
+const stoppedSilently = (session, since) => session === undefined || (session.state === SESSION_STATE.idle && reportedAt(session) <= since)
 /**
- * Whether `task` only waits for the watch its own Session set, so that Session is not reminded of it (the owner, 2026-12-24). A watch
- * somebody else set does not say so: the Session may not even know of it.
+ * What `unit` of `task` needs its Session for besides the watch, each named so that the same need later is another one: a hook that
+ * resolved, a step that became due, a procedure to hand in, a work session of `out` that stopped without a report. Work that merely
+ * stands still is none: that is what the watch is waited for.
  */
-export const waitsForWatch = (task) => !isWatching(task) && counting(task) && task.watch.own === true
+function needsOf(task, unit, own, out = {}) {
+  const due = isUnlocked(unit) ? unit.block.id
+    : unit.status !== STATUS.inProgress ? undefined
+      : unit !== task ? (own.length === 0 && unit.staffedRun !== runOf(unit) ? WATCH.need.step(runOf(unit)) : undefined)
+        : task.procedure !== undefined && isComplete(task.procedure) ? WATCH.need.review : undefined
+  const stopped = Object.entries(out).filter(([id, since]) => stoppedSilently(own.find(({ bindingId }) => bindingId === id), since))
+  return [...(due === undefined ? [] : [due]), ...stopped.map(([id, since]) => WATCH.need.worker(id, since))]
+}
+/**
+ * The wake record's `ownWatch` of `unit` (`wake`: that record, `own`: the unit's work sessions), or undefined for a task without a watch
+ * of its Session. `out`: the work sessions that were at work and whose report is still to come, with the time of the one before. `over`:
+ * the needs that stood when the Session set the watch, so it knew of them and chose to wait (ownWatchSet).
+ */
+export function ownWatchRecord(task, unit, own, wake) {
+  if (!hasOwnWatch(task)) return undefined
+  const { out: before = {}, over = [] } = wake.ownWatch ?? {}
+  // Told of one that stopped, the Session put another to work: that one's report is what it goes on with.
+  const replaced = wake.streak !== undefined && own.some(atWork)
+  const out = Object.fromEntries(own.filter(atWork).map((session) => [session.bindingId, reportedAt(session)]))
+  for (const [id, since] of Object.entries(before)) {
+    const session = own.find(({ bindingId }) => bindingId === id)
+    if ((session && atWork(session)) || (!replaced && !(session && reportedAt(session) > since))) out[id] = since
+  }
+  const needs = needsOf(task, unit, own, out)
+  const known = over.filter((need) => needs.includes(need))
+  return { ...(Object.keys(out).length === 0 ? {} : { out }), ...(known.length === 0 ? {} : { over: known }) }
+}
+/** The wake record's `ownWatch` of `unit` once the Session set its watch: what the unit needs at that moment is known to it. */
+export function ownWatchSet(task, unit, own, wake) {
+  const { over: _before, ...record } = ownWatchRecord(task, unit, own, wake) ?? {}
+  const over = needsOf(task, unit, own, record.out)
+  return over.length === 0 ? record : { ...record, over }
+}
+/**
+ * Whether `unit` of `task` only waits for the watch its own Session set, so that Session is not reminded of it (the owner, 2026-12-24).
+ * Whatever else it needs the Session for wakes it as without a watch; setting the watch again answers that too.
+ */
+export const waitsForWatch = (task, unit, own, record = {}) => ownWatchRuns(task) && needsOf(task, unit, own, record.out).every((need) => record.over?.includes(need))
 
 /**
  * The checks to start at `now`, the longest overdue first, as far as `PROMPT_WATCH.parallel` allows; each gets its next deadline.

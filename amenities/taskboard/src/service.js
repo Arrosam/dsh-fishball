@@ -20,7 +20,7 @@ import { checkNoOwnerQuestion, checkOwnBlock, linkedCard, linkedFeedback, openQu
 import { defaultLimits } from './limits.js'
 import { isOnlyWatch } from './watch/classification.js'
 import { actionArgs, checkFields, invalid, isRecord, isTimeZone, nonblank, refusal, refusalValue, revisedTask, checkVersion } from './input.js'
-import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, taskResumed, toldByAnswer, unpaused } from './board-context.js'
+import { boardStore, boundTask, newId, openTaskIn, sessionsOut, taskIn, taskResumed, toldByAnswer, unpaused, withOwnWatchSet } from './board-context.js'
 import { activeBindings, attach, closeBindings, hasTaskSession, isActive, sessionKey, sessionsOf, settleProcedure, unitsOf, withTask, withTasks, zoneOf } from './tasks.js'
 import { closeNotice, createCloseService } from './close.js'
 import { toolUpdateIntent } from './whole-close.js'
@@ -339,7 +339,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (uses[0] === OWN_WATCH.hook) return armOwn({ taskId, hook: args.hook, expectedVersion }, author)
     await board.write((doc, at) => {
       checkWatchAuthor(openTaskIn(doc, taskId, expectedVersion), author)
-      return { doc: updatedDoc(doc, { id: taskId, watch: args.watch }, at, { ownWatch: true }) }
+      return { doc: withOwnWatchSet(updatedDoc(doc, { id: taskId, watch: args.watch }, at, { ownWatch: true }), taskId, stateOf) }
     })
     return readOwn({ taskId })
   }
