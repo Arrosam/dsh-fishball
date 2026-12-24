@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button, Tooltip, StateDot, IconSettingsOutlineRegular, IconRefreshOutlineRegular, IconTriangleRightFillRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, Tooltip, StateDot, IconSettingsOutlineRegular, IconRefreshOutlineRegular, IconTriangleRightFillRegular, IconArchiveOutlineRegular, IconSearchOutlineRegular, MarkdownText, DisclosureRow } = require('@deepseek-ai/dsh-client-ui-primitives')
     const PAGE = Object.freeze({
       name: 'fishball-page', route: 'api/fishball/session', read: 'GET', ensure: 'POST',
       requestFailed: 'FISHBALL_SESSION_REQUEST_FAILED', invalidSession: 'FISHBALL_SESSION_INVALID',
@@ -222,6 +222,8 @@ window.__ModuleLoader__.load({
        * here, so the list never needs the board open.
        */
       pageStream: 'fishballPageStream', topic: 'fishball-taskboard', projects: 'projects',
+      /** The task board's client service that opens an archived Project's page (taskboard client.resources.js BOARD.service), restated. */
+      boardView: 'fishballTaskboardView',
       /**
        * Fishball's cards: core's topic on the same stream (fishball-shared SEAM_PAGE_STREAM.topic.asks) with every
        * issuer's open cards, each listing only its still pending questions (core src/asks/questions.js `list`,
@@ -267,7 +269,7 @@ window.__ModuleLoader__.load({
       css: Object.freeze({
         root: 'fishball-sessions', head: 'fishball-sessions-head', main: 'fishball-sessions-main', list: 'fishball-sessions-list',
         row: 'fishball-session', icon: 'fishball-session-icon', name: 'fishball-session-name', meta: 'fishball-session-meta',
-        empty: 'fishball-sessions-empty',
+        empty: 'fishball-sessions-empty', search: 'fishball-sessions-search',
         // The tree (TREE).
         treeRow: 'fishball-tree-row', lines: 'fishball-tree-lines', line: 'fishball-tree-line', hook: 'fishball-tree-hook',
         lane: 'fishball-tree-lane', twistie: 'fishball-tree-twistie', seat: 'fishball-tree-seat', face: 'fishball-tree-face',
@@ -1032,6 +1034,7 @@ window.__ModuleLoader__.load({
         // The Project sessions list (SIDEBAR); `intl` dates its rows in the copy's own language.
         asked: (from, to) => `${from} asked ${to}`,
         sessions: 'Project sessions', main: 'Main session', noSessions: 'No Project sessions yet', yesterday: 'Yesterday', intl: 'en',
+        archived: 'Archived Projects', searchArchived: 'Search archived Projects', noArchived: 'No archived Projects found',
         // What a screen reader hears for a folded row's marks (TREE): its hidden sessions that ask for the owner, or run.
         inside: n => `${n} to check in folded Projects`, insideRunning: 'A session is running in folded Projects',
         // The lights' names (TREE.light), in a row's tooltip and accessible name.
@@ -1045,6 +1048,7 @@ window.__ModuleLoader__.load({
         settings: '设置',
         asked: (from, to) => `${from}询问了${to}`,
         sessions: '项目会话', main: '主会话', noSessions: '暂无项目会话', yesterday: '昨天', intl: 'zh-CN',
+        archived: '已归档的项目', searchArchived: '搜索已归档的项目', noArchived: '没有找到已归档的项目',
         inside: n => `折叠的子项目中 ${n} 个待查看`, insideRunning: '折叠的子项目中有进行中的会话',
         lights: { running: '回复中', failed: '回复失败', waiting: '待答复', unread: '未读' },
         children: (names, more, light) => `子项目${names.map(name => `「${name}」`).join('、')}${more > 0 ? `等 ${names.length + more} 个` : ''}：${light}`,
@@ -1216,7 +1220,7 @@ window.__ModuleLoader__.load({
         // own rail rows. Restated, not shared, with fishball-ui's `fb-ui-icon-button` (client.js):
         // this page is its own package and loads no chunk of fishball-ui's client.
         `.${PAGE.css.iconButton}{width:28px;padding:0;color:var(--dsw-alias-label-secondary)}`,
-        `.${PAGE.css.iconButton}[aria-expanded="true"]{background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}`,
+        `.${PAGE.css.iconButton}:is([aria-expanded="true"],[aria-pressed="true"]){background:var(--dsw-alias-interactive-bg-active);color:var(--dsw-alias-label-primary)}`,
         // Every icon-only page control in the rail and the bar (Retry, the Settings launcher in
         // DSH's own settings seat) is 36px square, as DSH's own rail rows are.
         `.${PAGE.css.rail}{width:36px;height:36px;border-radius:var(--dsw-radius-md)}`,
@@ -3707,7 +3711,7 @@ window.__ModuleLoader__.load({
         `.${C.root}{${inks(L.ink)};${V.tint}:var(${AVATAR.hoverVar.light})}`,
         `${DRAWN_ICON.dark} .${C.root}{${inks(L.inkDark)};${V.tint}:var(${AVATAR.hoverVar.dark})}`,
         `${rail}{align-items:center;margin:0;padding-top:4px}`,
-        `.${C.head}{padding:12px 8px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
+        `.${C.head}{display:flex;align-items:center;justify-content:space-between;padding:6px 2px 2px 8px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
         // The main session stays in place; only the Project rows scroll.
         `.${C.main}{display:flex;flex-wrap:wrap;align-items:center;gap:2px;flex:none;min-width:0}`,
         `${rail} .${C.main}{flex-direction:column}`,
@@ -3735,6 +3739,11 @@ window.__ModuleLoader__.load({
         `.${C.meta}{flex:none;font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-tertiary)}`,
         `.${C.row}[${H.state}="${SIDEBAR.unavailable}"] .${C.meta}{color:var(--dsw-alias-state-error-primary)}`,
         `.${C.empty}{margin:0;padding:6px 8px 6px 32px;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-secondary)}`,
+        // The archived list's search box, as DSH's own workspace search draws its open one.
+        `.${C.search}{flex:none;display:flex;align-items:center;gap:6px;height:32px;margin:4px 4px 2px;padding:0 8px;box-sizing:border-box;border:.5px solid var(--dsw-alias-border-l4);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary);cursor:text}`,
+        `.${C.search} svg{flex:none}`,
+        `.${C.search} input{flex:1;min-width:0;padding:0;border:none;outline:none;background:transparent;font:var(--dsw-font-xs-13);color:var(--dsw-alias-label-primary)}`,
+        `.${C.search} input::placeholder{color:var(--dsw-alias-label-tertiary)}`,
         // Tree rows: [state lane][indent][triangle][gap][seat][name][time]; the start padding (set inline) is
         // the lane plus the level's indent.
         `.${C.list}[role="${TREE.role.tree}"]{container-type:inline-size}`,
@@ -3951,9 +3960,6 @@ window.__ModuleLoader__.load({
             const look = iconLookOf(session.boardRecord(id) ?? { icon }, seat, glyph)
             return h(DrawnIcon, { icon: look.icon, size: look.size })
           },
-          // A Project session's board returns to main through the main row's own explicit return (session.back),
-          // when its Project's parent is Default (docs/design/taskboard-child-persistence); never a direct openSession.
-          back: () => session.back(),
         })
         const provide = typeof ctx.provide === 'function' ? ctx.provide.bind(ctx)
           : typeof ctx.reflect?.provide === 'function' ? (name, value) => ctx.reflect.provide(name, value) : null
@@ -4409,8 +4415,34 @@ window.__ModuleLoader__.load({
           }))
         }
         /**
+         * Open an archived Project's page. DSH shows no archived session, so the page is a place on main's board: the board
+         * is asked first, then main comes on screen (a no-op while it is there).
+         */
+        function openArchived(record) {
+          const sessionId = manager.get()
+          if (sessionId === null) return
+          ctx.get?.(SIDEBAR.boardView)?.openProject({ sessionId, projectId: record.id })
+          session.back()
+        }
+        /** Every archived Project, at any level, in board order, under a box that filters them by name. */
+        function ArchivedList({ projects, text }) {
+          const { css, hook, kind } = SIDEBAR
+          const [query, setQuery] = React.useState('')
+          const wanted = query.trim().toLowerCase()
+          const shown = projects.filter(record => record.archived === true && nameOf(record).toLowerCase().includes(wanted))
+          return h(React.Fragment, null,
+            h('label', { className: css.search }, h(IconSearchOutlineRegular, { size: PAGE.icon.wide }),
+              h('input', { type: 'text', value: query, placeholder: text.searchArchived, 'aria-label': text.searchArchived, onChange: event => setQuery(event.target.value) })),
+            shown.length === 0 ? h('p', { className: css.empty, [hook.empty]: '' }, text.noArchived)
+              : h('ul', { className: css.list, 'aria-label': text.archived }, shown.map(record => h('li', { key: record.id }, h(SessionRow, {
+                wide: true, kind: kind.project, projectId: record.id, name: nameOf(record), label: pathOf(record),
+                icon: h(Face, { look: iconLookOf(record, TREE.seatPx, TREE.glyphPx) }), onClick: () => openArchived(record),
+              })))))
+        }
+        /**
          * The Project sessions list (SIDEBAR), in the sidebar's foot above Settings: main first, then the
-         * Project tree (TREE), or in the rail main and the first level.
+         * Project tree (TREE), or in the rail main and the first level. The heading's archive button shows the
+         * archived Projects (ArchivedList) in the tree's place.
          */
         function SessionList({ wide }) {
           const text = useText(locale)
@@ -4428,6 +4460,7 @@ window.__ModuleLoader__.load({
           // 24-hour activity, until the next one.
           const now = Date.now()
           const root = React.useRef(null)
+          const [archived, setArchived] = React.useState(false)
           useLanguageSwap(root)
           const shown = view === PAGE.view.main ? managerId : view === PAGE.view.project ? projectTarget?.sessionId ?? null : null
           const forest = projectForest(projects)
@@ -4469,12 +4502,15 @@ window.__ModuleLoader__.load({
           return h('section', {
             ref: root, className: SIDEBAR.css.root, [SIDEBAR.hook.root]: wide ? SIDEBAR.view.list : SIDEBAR.view.rail, 'aria-label': text.sessions,
           },
-          wide ? h('div', { className: SIDEBAR.css.head }, text.sessions) : null,
+          wide ? h('div', { className: SIDEBAR.css.head }, text.sessions,
+            h(Tooltip, { ...PAGE.tooltip.rail, label: text.archived }, h(Button, { ...PAGE.button, type: 'button', className: PAGE.css.iconButton, 'aria-label': text.archived, 'aria-pressed': archived, onClick: () => setArchived(!archived) },
+              h(IconArchiveOutlineRegular, { size: PAGE.icon.wide })))) : null,
           h(MainRow, { wide, text, current: view === PAGE.view.main, facts: sessionFacts(mainId, read), now }),
-          wide && projects !== null && top.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions) : null,
-          top.length === 0 ? null : wide
-            ? h(TreeList, { tree, text, live, now, failed })
-            : h(RailList, { tree, text, failed }))
+          !wide ? (top.length === 0 ? null : h(RailList, { tree, text, failed }))
+            : projects === null ? null
+              : archived ? h(ArchivedList, { projects, text })
+                : top.length === 0 ? h('p', { className: SIDEBAR.css.empty, [SIDEBAR.hook.empty]: '' }, text.noSessions)
+                  : h(TreeList, { tree, text, live, now, failed }))
         }
         // Consume the native launcher owner callback instead of inventing a global settings API: the
         // launcher draws in DSH's own settings seat in the sidebar's foot (wide row, rail, rc.1
