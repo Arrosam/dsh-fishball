@@ -97,6 +97,12 @@
 
 # DSH's Preview Notice, in a hosted child only (E-FIX-3 B7; the user: the framed window is "完全一样"
 # as the standalone page, where the user met the notice already). Not a guard row (it has a config).
+# Instance-run or standalone (DESIGN §28): the child is instance-run exactly while it was launched with the
+# instance's own launch file, <DSH home>/fishball/runtime/launches/<instance id>/launch.patch.yml. DSH's
+# profileContext names only the paths of the launch patches (`overlayPaths`, since 0.2.3-alpha.1), no longer
+# their rows. dsh-instance writes that file (src/native-runtime/index.js, files.js pathsFor and launchPath):
+# change the path there and here together. `[/]` stands for a slash, because this double-quoted YAML string
+# consumes a backslash.
 - id: ui-settings-general
   config:
     welcomeNoticeVersion: !!js "((profile = ctx.get('profileContext')) => profile?.overlayPaths?.some((file) => /[/]fishball[/]runtime[/]launches[/][0-9a-f-]{36}[/]launch[.]patch[.]yml$/.test(file)) === true ? '2026-09-28.1' : undefined)()"
@@ -234,28 +240,12 @@
     # Each Session's last message time, a DSH session projection the page's Project sessions list
     # orders by (src/session/activity.js; docs/design/sidebar-project-sessions).
     - { id: fishball-core-session-activity, name: fishball-core/session-activity }
-    # Fishball UI component (sub-package under ./ui/): Fishball page, Recommended tab (standalone
-    # only), the instance-run child's Plugins page changes, sidebar targets, ask cards and brand
-    # row. Toggleable independently as a component row.
+    # Fishball UI component (sub-package under ./ui/): Fishball page, Recommended tab,
+    # sidebar targets, ask cards and brand row. Toggleable independently as a component row.
     - { id: fishball-ui, name: ./ui/index.js }
     - { id: fishball-page, name: ./ui/fishball-page/index.js }
-    # Instance-run or standalone (DESIGN §28): the child is instance-run exactly while it was launched
-    # with the instance's own launch file, <DSH home>/fishball/runtime/launches/<instance id>/launch.patch.yml
-    # (the Preview Notice row's test above, spelled again: YAML cannot share one expression between two
-    # rows, and these two differ by their negation). DSH's profileContext names only the paths of the launch
-    # patches (`overlayPaths`, since 0.2.3-alpha.1), no longer their rows. dsh-instance writes that file
-    # (src/native-runtime/index.js, files.js pathsFor and launchPath): change the path there and here
-    # together. `[/]` stands for a slash, because these double-quoted YAML strings consume a backslash.
-    # Only the main DSH installs into an instance-run child, so there the Recommended tab is off (its
-    # list moves to the instance's UI in the main DSH) and
-    # fishball-child-plugins hides DSH's own install entries with its notice; a standalone Fishball
-    # keeps the tab and DSH's Plugins page unchanged.
-    - id: fishball-recommend-plugins
-      name: ./ui/fishball-recommend-plugins/index.js
-      disabled: !!js "((profile = ctx.get('profileContext')) => profile?.overlayPaths?.some((file) => /[/]fishball[/]runtime[/]launches[/][0-9a-f-]{36}[/]launch[.]patch[.]yml$/.test(file)) === true)()"
-    - id: fishball-child-plugins
-      name: ./ui/fishball-child-plugins/index.js
-      disabled: !!js "((profile = ctx.get('profileContext')) => profile?.overlayPaths?.some((file) => /[/]fishball[/]runtime[/]launches[/][0-9a-f-]{36}[/]launch[.]patch[.]yml$/.test(file)) !== true)()"
+    # The Fishball Recommended tab on DSH's Plugins page (DESIGN §28).
+    - { id: fishball-recommend-plugins, name: ./ui/fishball-recommend-plugins/index.js }
     # The plugins core depends on (package.json; docs/design/packaging-bundle), each its own package.
     # DSH makes only a profile's direct dependencies bundles, so core inserts their rows (as DSH's
     # dsh-cua-bundle does); each member installed alone uses its own patch instead. These rows repeat

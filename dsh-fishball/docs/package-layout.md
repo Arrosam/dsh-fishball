@@ -17,7 +17,7 @@ dsh-fishball/packages/
     src/                        main/ manager/ link/ targets/ events/ asks/ bridge/ guards/ identity/ session/ settings/ status/ page/
     ui/                         plugin fishball-ui, its own package shipped inside core's tarball: every UI change in a Fishball DSH
       client.js client.{asks,brand,entries,strip}.js   flat browser chunks
-      fishball-page/ fishball-recommend-plugins/ fishball-child-plugins/   its sub-packages
+      fishball-page/ fishball-recommend-plugins/   its sub-packages
       tests/                    fishball-ui's tests (not shipped)
     tests/                      fishball-core's tests (not shipped)
   shared/                       library fishball-shared (no dsh field): ui-seam, instance-follower

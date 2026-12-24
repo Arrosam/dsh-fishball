@@ -2,8 +2,7 @@
 
 Every change Fishball makes to DSH's own UI inside a Fishball DSH: the Fishball page, the sidebar's DSH
 targets with their pairing and running sessions, the permission and question cards, the sidebar brand row,
-the two settings entries, the Fishball Recommended tab (standalone) and the instance-run child's
-Plugins page notice. Version `1.0.0-alpha.1`, private.
+the two settings entries and the Fishball Recommended tab. Version `1.0.0-alpha.1`, private.
 
 fishball-ui is **its own package** (`packages/core/ui/package.json`, name `fishball-ui`) nested in
 fishball-core's folder. It is not published on its own: it ships inside fishball-core's tarball (core's
@@ -54,13 +53,11 @@ The guard override notice was removed by user decision. Other status and pairing
   refusal). Approved task views keep DSH's native conversation presentation and have no deck; the
   board tab/header entry remain main-only. Owner rows stay bubble-only in both main and Project
   conversations (W13 regression test `CUI2-OWNER-BUBBLE-ONLY-01`).
-- **`fishball-recommend-plugins/`** (standalone only): the **Fishball Recommended** tab on DSH's Plugins
+- **`fishball-recommend-plugins/`**: the **Fishball Recommended** tab on DSH's Plugins
   page and its `GET /api/fishball/recommended` (data: fishball-shared's `recommended`, which core's persona
   reads too).
-- **`fishball-child-plugins/`** (instance-run child only): hides DSH's own install entries on the child's
-  Plugins page and says plugins are installed from the main DSH (DESIGN §28).
 
-Which of the last two runs, and whether any of fishball-ui runs, is decided by core's patch.
+Whether any of fishball-ui runs is decided by core's patch.
 
 ## Structure
 
@@ -77,7 +74,7 @@ Which of the last two runs, and whether any of fishball-ui runs, is decided by c
 | `src/view-line.js` | `viewLine`: one immutable line of plain text in a view |
 | `src/core-missing.js` | a dormant row that would log `fishball-core-missing` (exported as `./core-missing`; no patch row inserts it, and fishball-ui never runs without core) |
 | `client.asks-{card,deck,model,motion,resources,style}.js` | the viewer-scoped deck parts (model `viewerOf`/`entriesOf`/`roundsOf`, per-conversation deck controller, card/row rendering) |
-| `fishball-page/`, `fishball-recommend-plugins/`, `fishball-child-plugins/` | sub-packages, each with `index.js` and `client.js`; `fishball-page/client.js` renders main and approved Project conversations, task-session views, and exposes `openTask`/`openProjectSession`/`syncProjects` |
+| `fishball-page/`, `fishball-recommend-plugins/` | sub-packages, each with `index.js` and `client.js`; `fishball-page/client.js` renders main and approved Project conversations, task-session views, and exposes `openTask`/`openProjectSession`/`syncProjects` |
 | `assets/` | the plugin icon |
 | `tests/` | fishball-ui's own tests (not shipped) |
 

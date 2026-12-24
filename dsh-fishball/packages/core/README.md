@@ -98,15 +98,9 @@ row; in a standalone DSH you install it yourself, last (see the [Fishball instal
   here too, and apply whenever core does: fishball-ui ships inside this package and its row is inserted
   by the same patch. Switching the `fishball-ui` row off leaves those DSH UI pieces hidden (DESIGN §25).
   The owner may override any guard; core does not change it back.
-- fishball-ui's rows (`./ui/`): `fishball-ui`, `fishball-page`, and one of two rows by mode (DESIGN
-  §28). The child is instance-run while it was launched with the instance's own launch
-  file, recognised by its path; only the main DSH installs plugins into it then. Standalone:
-  `fishball-recommend-plugins`, the **Fishball Recommended** tab on DSH's Plugins page. Instance-run:
-  `fishball-child-plugins`, which hides DSH's own install entries on the child's Plugins page with a
-  style rule (Add plugin and its menu, the Discover tab, every Uninstall and Update) and shows "Plugins
-  for this Fishball are installed from the main DSH: Plugins → Fishball tab." where Add plugin was.
-  Nothing is refused on the Host; the rule reads DSH's markup and words, so a later DSH can bring a
-  control back.
+- fishball-ui's rows (`./ui/`): `fishball-ui`, `fishball-page` and `fishball-recommend-plugins`, the
+  **Fishball Recommended** tab on DSH's Plugins page. DSH's own Plugins page is unchanged, also in an
+  instance-run child (DESIGN §28).
 - The amenities' rows: `fishball-heartbeat` and `fishball-taskboard`. Core depends on and bundles these packages (DSH makes only a
   profile's direct dependencies bundles, so core's patch inserts their rows); the ids are each
   member's own, so a member's saved settings carry over. Installing core installs and loads them; do
@@ -385,7 +379,7 @@ Entry files (the [test index](<tests/README.md>) has the case-id prefixes and co
 |---|---|
 | `asks.test.mjs` | ask cards: `ask_user` per target, the card store, answers, routes, failed writes |
 | `bridge.test.mjs` | the façade: offered tools and names, call gates, attention, `attachment_read` |
-| `child-plugins.test.mjs` | which of the two mode rows core's patch turns on (DESIGN §28) |
+| `child-plugins.test.mjs` | the Recommended tab in both modes, and the scheduler rows of a hosted child (DESIGN §28, §41) |
 | `contracts.test.mjs` | `contracts/` against the connector's published K1/K2 and DSH's grammars |
 | `events.test.mjs` | interception, ledger, connector wake intake and recovery |
 | `icons.test.mjs` | the package icons of core (the family reference) and the amenities it bundles |
