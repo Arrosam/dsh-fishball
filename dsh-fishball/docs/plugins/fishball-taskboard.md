@@ -833,7 +833,7 @@ The first bind over a board that still holds one (`src/watch/retirement.js`, aft
 
 A retired card never counts as fired, so what waits for it stays blocked. Until nothing waits for it, a new trigger or a conversion is refused `SCRIPT_WATCH_RETIRED`, since its fire would stand for the old condition; a new dependency on it is always refused so. Reopening one that was dropped keeps the mark and gives the owner's words as any reopen does (§5): until the card is dealt with, its session or manager is reminded of them within the usual limits. Scratch files under `.fishball-taskboard-watches/` in the old workspace are not read or removed.
 
-To hear of an outside change instead, use a scheduled Watch on a connected source, or let a plugin report it (`manager.enqueueWake({taskId, key})`, [fishball-core](<../../packages/core/README.md>)). Downgrading needs that backup and brings its scripts back; an older version opened on the upgraded board would let a new trigger on a retired card release what waits for it.
+No scheduled Watch can replace it now: no source ships, so every new watching task and every conversion is refused `watch-source-unavailable`. To hear of an outside change, block the task with a `time` hook and check then, or let a plugin report it (`manager.enqueueWake({taskId, key})`, [fishball-core](<../../packages/core/README.md>)). Downgrading needs that backup and brings its scripts back; an older version opened on the upgraded board would let a new trigger on a retired card release what waits for it.
 
 ### Authored blocks
 

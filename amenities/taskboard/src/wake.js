@@ -127,7 +127,7 @@ const OPTION = Object.freeze({
   attach: option(`Not finished → ${START.lead}: it plans the work and starts the work sessions.`),
   ask: option(`Needs the owner's decision → status "${STATUS.blocked}" with block {reason, hook: {kind: "${HOOK.feedback}", question}} (quiet until they answer).`, STATUS.blocked),
   wait: option(`Must wait for a time or another task → status "${STATUS.blocked}" with block {reason, hook} of kind "${HOOK.time}" {at} or "${HOOK.dependency}" {taskId} (quiet until it resolves).`, STATUS.blocked),
-  event: option(`Must wait for an outside event → ${TOOL.add} a watching task (kind and status "${STATUS.watching}"), then status "${STATUS.blocked}" with a "${HOOK.dependency}" hook on it (quiet until it fires).`, STATUS.blocked),
+  event: option(`Must wait for an outside event → status "${STATUS.blocked}" with a "${HOOK.time}" hook, then check it yourself (quiet until that time).`, STATUS.blocked),
   drop: option(`No longer wanted → status "${STATUS.dropped}".`, STATUS.dropped),
   resume: option(`Resume the work → ${START.lead} (the task returns to ${STATUS.inProgress} when one of its work sessions runs).`),
   // blocked → blocked is the same-status write rules.js accepts: the new block replaces the resolved one, so it stops waking.

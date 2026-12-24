@@ -234,7 +234,7 @@ export function registerWatchCSliceUiTests() {
     assert.match(legacyText, /timer/i, 'legacy card shows hook kind')
     assert.match(legacyText, /armed/i, 'legacy card shows hook state')
     assert.match(legacyText, /legacy/i, 'legacy card shows legacy explanation')
-    assert.match(legacyText, /convert/i, 'legacy explanation mentions conversion')
+    assert.match(legacyText, /keep their old trigger/i, 'legacy explanation: the old trigger stays')
     assert.doesNotMatch(legacyText, /\b(?:Active|Paused)\b/, 'legacy card is not Active or Paused')
   })
 
@@ -424,7 +424,7 @@ export function registerWatchCSliceUiTests() {
     assert.equal(tab.fetches().length, fetchesBefore, 'watch-edit sends no request')
   })
 
-  caseTest('WATCH-C-LEGACY-PANEL', 'legacy panel', 'the legacy panel shows Legacy explanation, old trigger hook title/kind/state/due time, why conversion is manual, what stays on conversion, watch-convert quote action and Drop confirmation, with no Pause/Resume and no inline editor', async (c) => {
+  caseTest('WATCH-C-LEGACY-PANEL', 'legacy panel', 'the legacy panel shows Legacy explanation, old trigger hook title/kind/state/due time, why it cannot be converted now (no watch source ships), what stays on conversion, watch-convert quote action and Drop confirmation, with no Pause/Resume and no inline editor', async (c) => {
     const legacy = legacyWatch({ legacy: { hookTitle: 'fbtest old dispatch hook', hookKind: 'timer', state: 'armed', dueAt: LEGACY_DUE, firedAt: null } })
     const title = 'fbtest dispatch notice'
     const t = watchTask(50, legacy, { title, version: 4 })
@@ -437,8 +437,8 @@ export function registerWatchCSliceUiTests() {
     assert.match(text, /timer/i, 'hook kind shown')
     assert.match(text, /armed/i, 'hook state shown')
     assertShowsTime(text, LEGACY_DUE, 'legacy due time')
-    assert.match(text, /manual/i, 'why conversion is manual explained')
-    assert.match(text, /missing|frequency|instruction|criteria|stop/i, 'manual conversion reason names missing scheduled fields')
+    assert.match(text, /this version has none/i, 'why it cannot be converted now: no watch source')
+    assert.match(text, /check again at a set time/i, 'what the owner can do instead')
     assert.match(text, /stay/i, 'what stays on conversion explained')
     assert.match(text, /project|note|title|dependenc/i, 'what stays names preserved task data')
     assert.equal(findAll([panel], (n) => [WA.pause, WA.resume].includes(n.props?.[WH.action])).length, 0, 'legacy panel has no Pause/Resume actions')

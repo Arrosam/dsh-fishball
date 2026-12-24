@@ -404,3 +404,18 @@ test('sources: validateFinishResultSources fails closed for any selected source 
   )
   assert.equal(onlyHealthySelected.ok, true, 'an unselected unhealthy source does not fail the run: ' + json(onlyHealthySelected))
 })
+
+// Live round, 2026-12-24: the words told owners and sessions to use a scheduled Watch although no source ships.
+test('while no watch source ships, no notice, guide, tool or wake option suggests a new watching task; each says what to do instead', async () => {
+  const { WATCH_SOURCE_MANIFESTS } = await import('../src/watch/sources/index.js')
+  assert.deepEqual(WATCH_SOURCE_MANIFESTS, [], 'a source ships now: change constants/watch-sources.js and this row with it')
+  const { NO_WATCH_SOURCE } = await import('../src/constants/watch-sources.js')
+  const { SCRIPT_WATCH } = await import('../src/constants/script-watch.js')
+  const { checkSource } = await import('../src/watch/validation.js')
+  const card = SCRIPT_WATCH.text.card({ id: 't_1', title: 'fbtest', project_id: 'p' }, { title: 'fbtest watch' }, [])
+  for (const [name, text] of Object.entries({ card, rule: SCRIPT_WATCH.rule })) assert.doesNotMatch(text, /scheduled watch|connected source|convert/i, name)
+  for (const text of [card, NO_WATCH_SOURCE.rule, NO_WATCH_SOURCE.hint]) assert.match(text, /"time" hook[\s\S]*plugin/, text)
+  assert.throws(() => checkSource('slack:workspace', 'watch.lookIn.sources'), (error) => error.code === 'watch-source-unavailable' && JSON.stringify({ ...error }).includes('ships no watch source'))
+  const read = async (file) => (await import('node:fs/promises')).readFile(new URL('../src/' + file, import.meta.url), 'utf8')
+  for (const file of ['prompt.js', 'project-prompt.js', 'project-tools.js', 'board.js', 'watch/watch-tools.js', 'constants/transitions.js']) assert.match(await read(file), /NO_WATCH_SOURCE\.(rule|hint)/, file)
+})

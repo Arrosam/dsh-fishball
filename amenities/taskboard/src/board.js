@@ -3,6 +3,7 @@
  * (no parent or child), each in one Project. Pure: each takes the document and returns the next one
  * (the same object for a no-op) or throws a refusal; `at`, `newId` and `sessionsOf(taskId)` come from the caller.
  */
+import { NO_WATCH_SOURCE } from './constants/watch-sources.js'
 import { ID, LIMITS } from './constants/persistence.js'
 import { PROJECT } from './constants/projects.js'
 import { INITIAL_STATUSES_BY_KIND, isClosed, isWatching, STATUS, STATUSES, TASK_DEFAULTS, TASK_KIND } from './constants/statuses.js'
@@ -184,7 +185,7 @@ export function addTasks(doc, args, at, newId, maxOpen = DEFAULT_LIMITS.openTask
     if (scheduledWatch) {
       // A new scheduled Watch is a schedule, not a work card: full v2 input, no brief, no procedure, no task session.
       if (!Object.hasOwn(given, 'watch')) {
-        throw refusal(CODE.invalidInput, path + '.watch', undefined, { hint: 'A new watching task requires a complete schema:2 watch {schedule, waitFor, lookIn, replyCriteria, stop}.' })
+        throw refusal(CODE.invalidInput, path + '.watch', undefined, { hint: NO_WATCH_SOURCE.hint })
       }
       const watchId = newId(ID.watch)
       const definition = validateWatchInput(given.watch, {

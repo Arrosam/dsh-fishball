@@ -35,10 +35,12 @@ released, and update the links to this file.
   `approval: {requestRef, reason}`. Approvals given or asked before the upgrade no longer count.
 
 - **The task board no longer runs saved Bash scripts to watch for something (script watches, `poll`).** The rest of a task
-  session's own command use is unchanged, and so are scheduled watches, timer, time and task-done triggers.
+  session's own command use is unchanged, and so are existing timer, time and task-done triggers.
   - **On upgrade** an unfinished script watch stops and its card says "Script watch retired — needs attention"
     (「脚本监视已停用，需处理」). It never counts as met: tasks that wait for it stay blocked, and the sessions responsible are told once.
-    Use a scheduled watch on a connected source, or a plugin (below), or change those tasks and drop the card.
+    This version has no other automatic check for something outside Fishball, and **no new watching task can be created**: a
+    scheduled watch needs a watch source, and none ships yet. Ask Fishball to check again at a set time, or let a plugin
+    you installed and allowed report it (below). Then drop the card. Existing timer, time and task-done triggers keep working.
   - **Copies of the board from before are kept**, with the scripts in them:
     `storages/fishball_task_scopes_v4.pre-script-watch-<time>.json.bak` and, after an upgrade from 1.3.1, also
     `storages/fishball_task_scopes_v4.pre-watch-v2-<time>.json.bak`. They and the old `.fishball-taskboard-watches` folders may
@@ -88,7 +90,7 @@ released, and update the links to this file.
   up the whole DSH profile and data folder before you upgrade, and restore all of it together to go back.
 - **Update the connector in each linked DSH too.** Until then Fishball can only reject or release that DSH's permission
   requests, because an older connector does not say what a request does.
-- **Before you upgrade a development or staging build, answer or skip every open approval card.** The upgrade ends such cards,
+- **Before you upgrade a staging or test installation (any development build), answer or skip every open approval card.** The upgrade ends such cards,
   and a task that is blocked on its own one can otherwise wait for ever. Published 1.3.1 has no such block.
 - Permission requests for computer use now show only in the session that asks, never in Fishball.
 
