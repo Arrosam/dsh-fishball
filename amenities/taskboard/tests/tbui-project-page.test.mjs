@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { caseTest } from 'fishball-test-helpers/cases'
 import { textOf } from 'fishball-test-helpers/react-shim'
-import { boardTab } from './view/page.mjs'
+import { SHARE } from './view/constants.mjs'
+import { boardTab, task } from './view/page.mjs'
 import { TBUI } from './view/tbui-constants.mjs'
 import { callShape, callsTo, installPageView, okJson, patchedFrame, refused, tbuiFrame, tbuiProject } from './view/tbui-page.mjs'
 import { PATTERN, accessibleName, activate, assertFailureShown, changeIconTextButtons, containsShape, emptyHeaderPlaceholders, ensurePicker, failureRetry, findControls, headerIconTrigger, headerScope, iconOptions, iconShapesFromPicker, isDisabled, norm, optionForIcon, overflowControl, pressedOptions, projectStateChip, renameProject, show, stateChips, visibleText } from './view/tbui-readers.mjs'
@@ -67,6 +68,21 @@ export function registerTbuiProjectPage() {
     assert.deepEqual(chip(), [TBUI.state.archived], 'archived wins over start-failed')
     await tab.deliver(patch(tab, alpha.id, { projectSessionStatus: 'active', running: false, archived: false }, 8))
     assert.deepEqual(chip(), [TBUI.state.idle], 'back to Idle live')
+  })
+
+  caseTest('TBUI-PAGE-EMPTY-DT-01', 'the empty line and sub-Project tasks', 'A Project whose tasks are all in its sub-Projects, open or all closed, does not show "' + SHARE.empty.en + '"; a Project with no task in its subtree shows it, also with tasks in another Project', async (c) => {
+    const rows = [
+      ['an open and a done task in a sub-Project', [task(1, { project: beta }), task(2, { project: beta, status: 'done' })], false],
+      ['only closed tasks in sub-Projects', [task(1, { project: beta, status: 'done' }), task(2, { project: gamma, status: 'dropped' })], false],
+      ['no task', [], true],
+      ['a task in Default only', [task(1)], true],
+    ]
+    // The page as opened from main's board, and as the Project's own session shows it.
+    for (const [where, sessionId] of [['from main', undefined], ['own session', alpha.projectSessionId]]) for (const [what, tasks, empty] of rows) {
+      const { tab } = await atPage(c, alpha.id, { frameValue: frame(PROJECTS, tasks), options: sessionId === undefined ? {} : { sessionId } })
+      assert.ok(headerScope(tab, alpha.name), where + ', ' + what + ': the Project page')
+      assert.equal(visibleText(tab).includes(SHARE.empty.en), empty, where + ', ' + what + ': the empty line')
+    }
   })
 
   caseTest('TBUI-PAGE-EP-DEFAULT', 'Default Project page', 'Default Project has no session strip/state chip, no Open Project session, no Archive/Unarchive/Delete, no Start with brief, no separate Change icon text button and no empty actions placeholder; its icon avatar trigger has an accessible name and toggles the picker; its icon picker saves project-icon for p_default and its name is editable, both updating live from frames and syncing fishballPageView.syncProjects(board.projects)', async (c) => {

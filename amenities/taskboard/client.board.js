@@ -461,7 +461,7 @@ window.__ModuleLoader__.load({
         },
         emptied ? h(NextSteps, { view, board, sessionId: project.projectSessionId }) : null,
         h(StatusSections, { view, tasks: direct }),
-        direct.length === 0 ? h(Empty, { t }) : null,
+        statuses.every((status) => !project.subtree?.[status]) ? h(Empty, { t }) : null,
         deletion.preview ? h(ProjectDeleteDialog, { view, deletion }) : null))
       }
 
