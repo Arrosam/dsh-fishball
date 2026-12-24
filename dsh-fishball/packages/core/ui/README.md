@@ -35,7 +35,7 @@ The guard override notice was removed by user decision. Other status and pairing
     descendants subtree from the frame's `viewers`/`projects`/`projectSessions` mapping, and task/
     unknown sessions to no deck; each entry is keyed to its issuer round and per-viewing-session state
     (drafts, pending post, closed decks, live frame) is kept apart;
-  - `client.strip.js`: each DSH target in the sidebar, collapsed until the owner expands it: its running
+  - `client.strip.js`: the DSH targets in the sidebar, one line until opened, then each target collapsed until the owner expands it: its running
     managed sessions, its inline details, Connect / Cancel / Retry and its pairing choices;
   - `client.brand.js`: Fishball's logo, wordmark and state in DSH's sidebar brand row; the wide brand
     button opens the one manager session (LOGO-BUTTON);
@@ -99,6 +99,7 @@ and counts):
 | `brand.test.mjs` | the sidebar brand row, its states, the manager-session button, the reply avatar |
 | `connections.test.mjs` | the page's one live connection, whatever readers are mounted |
 | `contrast.test.mjs` | WCAG contrast of the question deck's pile count; DSH tokens only |
+| `targets-one-line.test.mjs` | the DSH targets as one line: what it says, opening and folding, the rail, the room it leaves the Projects |
 | `model-dialog.test.mjs` | absence of the retired model dialog, the sidebar DSH targets, ask-card sources, running sessions |
 | `question-deck.test.mjs` | the question deck: pile, window, hit area, a send from DSH's own composer captured as the expanded card's answer and posted at once, option picks and the pick tooltip, images |
 | `package.test.mjs` | the manifests and shipped files, the part loader, fishball-page's navigation and narrow bar |

@@ -79,6 +79,8 @@ window.__ModuleLoader__.load({
         foot: ':has([data-slot="sidebar.settings"])', regions: ':has(>[data-slot="sidebar.footer.action"]),:has(>[data-slot="sidebar.settings"])',
         /** The foot's actions region (`sidebar.footer.action`), above its Settings seat. */
         footActions: ':has(>[data-slot="sidebar.footer.action"])',
+        /** DSH's scroll region above the foot: the panels and the section list (fishball-ui's DSH targets). */
+        upper: ':has([data-slot="sidebar.workspaces"])',
         handle: '[data-side="sidebar"]', mask: '[data-sidebar-mask]', instant: '[data-sidebar-instant]', windows: '[data-windows-titlebar]', centre: ':has([data-slot="main"])', rightbar: '[data-rightbar-col]',
       }),
       // Window focus re-reads the manager (GET only, never ensure); see refresh.
@@ -218,6 +220,11 @@ window.__ModuleLoader__.load({
        * the split at the half.
        */
       lowerShare: '50%',
+      /**
+       * On fishball-ui's DSH targets while they are one line (client.strip.js TARGETS_UI `folded`, restated): the half
+       * above then keeps only its content's height, at most its old share, and the foot takes the rest (owner, 2026-12-25).
+       */
+      targetsFolded: '[data-fishball-targets-folded]',
       /**
        * The Project records: fishball-taskboard's topic (src/constants/host.js NAMESPACE) on the one
        * page stream fishball-ui provides (client.js PAGE_STREAM.client), and the frame's `projects`
@@ -3717,9 +3724,15 @@ window.__ModuleLoader__.load({
     function sessionFootRules(root) {
       const { hook } = PAGE
       const foot = `${root} ${hook.sidebar}>${hook.foot}:has(.${SIDEBAR.css.root})`
+      const folded = `${root} ${hook.sidebar}:has(${SIDEBAR.targetsFolded}):has(.${SIDEBAR.css.root})`
       return [
         `${foot}{flex:0 0 ${SIDEBAR.lowerShare};min-height:0}`,
         `${foot}>${hook.footActions}{flex:1 1 0;min-height:0;flex-direction:column}`,
+        // One line of targets: DSH's scroll region is a size container, whose content would not count for its height.
+        `${folded}>${hook.foot}:has(.${SIDEBAR.css.root}){flex:1 0 ${SIDEBAR.lowerShare}}`,
+        `${folded}>${hook.upper}{flex:0 1 auto;min-height:0;container-type:normal}`,
+        // The region now ends at that line, which DSH's fade over its last 24px (an empty overlay) would wash out.
+        `${folded}>${hook.upper}>:empty{display:none}`,
       ]
     }
 

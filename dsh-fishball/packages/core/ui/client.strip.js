@@ -9,6 +9,11 @@
  * the sidebar keeps its native owner, shell, toggle, rail and drawer and only its content region is
  * Fishball's (PLAN-MULTI §6.1). There is no chat-top card any more (D03).
  *
+ * The whole list is one line until it is opened (the owner, 2026-12-25): a button with the title and the
+ * most urgent state among the targets (`summaryOf`), or, in the rail, one dot. Folded when the page loads,
+ * then as last left while the page lives, as the targets' own rows. fishball-page gives the height this frees
+ * to the Project sessions (`folded` below); opened, the two share the sidebar as before.
+ *
  * Every target is a row: its name as plain text (D06; never HTML), or Q01's placeholder, and its
  * state's dot and badge. Every row is collapsed when the page loads. Pressing one expands its running
  * sessions and its details inline in the sidebar, no modal (Q08), until it is pressed again; the other
@@ -79,7 +84,28 @@ window.__ModuleLoader__.load({
         line: 'fb-target-line', label: 'fb-target-label', url: 'fb-target-url', actions: 'fb-target-actions', link: 'fb-target-link',
         notice: 'fb-targets-notice', empty: 'fb-targets-empty', rail: 'fb-targets-rail', dot: 'fb-targets-dot', pairing: 'fb-target-pairing', error: 'fb-target-error',
         sessions: 'fb-target-sessions', session: 'fb-target-session', sessionTitle: 'fb-target-session-title', sessionDot: 'fb-target-session-dot',
-        look: 'fb-target-look',
+        look: 'fb-target-look', fold: 'fb-targets-fold', title: 'fb-targets-title', summary: 'fb-targets-summary', body: 'fb-targets-body',
+      }),
+      /** On the list's element while it is one line; fishball-page's sidebar split reads it (SIDEBAR `targetsFolded`, restated there). */
+      folded: 'data-fishball-targets-folded',
+      /**
+       * What the line says, the first that is true of some target: a warning waits for the owner, then the states
+       * (`SEAM_TARGETS.state`) from the most to the least urgent. `share`: how many of the targets it is true of.
+       */
+      summary: Object.freeze({
+        waiting: 'waiting', order: Object.freeze(['failed', 'connecting', 'not-set', 'connected']),
+        tone: Object.freeze({ tag: 'warning', dot: 'warning', ink: null }), attribute: 'data-fishball-targets-summary',
+        text: (word, count, total) => (total > 1 ? `${word} ${count}/${total}` : word),
+        label: (title, text) => (text === null ? title : `${title} · ${text}`),
+      }),
+      /**
+       * Opening and folding the list: the sidebar's two halves move to their new share on the live-change spring
+       * (DESIGN §41.4; fishball-page SURFACE, restated), the content fading in or out with them. `leaving` keeps the
+       * content drawn until it is gone.
+       */
+      foldMotion: Object.freeze({
+        ms: 420, zeta: 0.9, hz: 3.2, samples: 42, msPerSecond: 1000, dyPx: 8, leaving: 'data-fishball-targets-leaving',
+        sidebar: '[data-slot="sidebar"]>*', region: ':has([data-slot="sidebar.workspaces"])', foot: ':has([data-slot="sidebar.settings"])',
       }),
       /**
        * A listed session's StateDot by its state (`SEAM_TARGETS.sessionState`, restated), as DSH's own
@@ -115,7 +141,7 @@ window.__ModuleLoader__.load({
        */
       swap: Object.freeze({ attribute: 'data-fishball-target-swapping', motion: 'fishball-ui: targets: motion' }),
     })
-    const inkRule = (state, ink) => `.${TARGETS_UI.css.item}[data-fishball-target-state="${state}"] .${TARGETS_UI.css.badge}{color:${ink};box-shadow:inset 0 0 0 1px ${ink}}`
+    const inkRule = (state, ink) => `:is(.${TARGETS_UI.css.item}[data-fishball-target-state="${state}"],.${TARGETS_UI.css.summary}[${TARGETS_UI.summary.attribute}="${state}"]) .${TARGETS_UI.css.badge}{color:${ink};box-shadow:inset 0 0 0 1px ${ink}}`
     const C = TARGETS_UI.css
     // DSH's own sidebar geometry (dsh-client-ui-sidebar): 36px rows, md radius, the hover fill, the
     // tertiary section caption; DSH tokens only, so both themes follow.
@@ -124,7 +150,15 @@ window.__ModuleLoader__.load({
       // section: the region's grid row is sized by its content, so without a cap this list never overflows
       // itself. No overscroll containment: past the list's ends the panels above it scroll.
       `.${C.root}{display:flex;flex-direction:column;flex:none;max-height:100cqh;box-sizing:border-box;overflow-y:auto;padding:4px 0 8px}`,
-      `.${C.head}{display:flex;align-items:center;gap:8px;padding:8px 12px 6px;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary)}`,
+      `.${C.head}{display:flex;flex:none;padding:0 8px 0 4px}`,
+      `.${C.fold}{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:36px;box-sizing:border-box;padding:6px 8px;border:none;border-radius:var(--dsw-radius-md);background:none;font:var(--dsw-font-xxs-strong-12);color:var(--dsw-alias-label-tertiary);text-align:left;cursor:pointer}`,
+      `.${C.fold}:hover{background:var(--dsw-alias-interactive-bg-hover)}`,
+      `.${C.fold}:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}`,
+      `.${C.title}{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`,
+      `.${C.summary}{display:inline-flex;align-items:center;gap:8px;flex:none;font-variant-numeric:tabular-nums}`,
+      `.${C.root}[${TARGETS_UI.folded}]{padding-bottom:4px}`,
+      `.${C.body}{display:flex;flex-direction:column;flex:none;min-width:0}`,
+      `.${C.root}[${TARGETS_UI.folded}]:not([${TARGETS_UI.foldMotion.leaving}])>.${C.body}{display:none}`,
       `.${C.list}{display:flex;flex-direction:column;gap:2px;flex:none;padding:0 8px 0 4px;margin:0;list-style:none}`,
       `.${C.item}{border-radius:var(--dsw-radius-md);min-width:0}`,
       `.${C.item}[data-open]{background:var(--dsw-alias-interactive-bg-hover)}`,
@@ -155,7 +189,7 @@ window.__ModuleLoader__.load({
       `.${C.notice}>p{margin:0}`,
       `.${C.empty}{display:grid;justify-items:start;gap:8px;margin:2px 8px 0 4px;padding:10px 12px;border-radius:var(--dsw-radius-md);border:.5px dashed var(--dsw-alias-border-l3);font:var(--dsw-font-xxs-12);color:var(--dsw-alias-label-secondary)}`,
       `.${C.empty}>p{margin:0}`,
-      `.${C.root}>[data-fishball-stream-notice]{margin:0 8px 6px 4px;border-radius:var(--dsw-radius-md)}`,
+      `.${C.body}>[data-fishball-stream-notice]{margin:0 8px 6px 4px;border-radius:var(--dsw-radius-md)}`,
       // The rail: one 36px cell per target, as DSH's own rail rows.
       `.${C.rail}{display:flex;flex-direction:column;align-items:center;gap:12px;overflow-y:auto;min-height:0;padding:4px 0}`,
       `.${C.dot}{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:none;border-radius:var(--dsw-radius-md);background:none;cursor:pointer}`,
@@ -315,6 +349,89 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /** Whether the list is one line: page memory, held by the part for the same remounts as `selection`. */
+    function foldState() {
+      let folded = true
+      const listeners = new Set()
+      return Object.freeze({
+        get: () => folded,
+        set(next) { folded = next; for (const listener of [...listeners]) listener() },
+        subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+      })
+    }
+
+    /**
+     * What the folded list says of its targets (TARGETS_UI.summary): `{key, tone, text}`, `text` null when only the
+     * dot speaks; null when there is nothing to tell (no target and no notice, or no frame yet). A lost stream claims
+     * no state, only that it is lost.
+     */
+    function summaryOf(view, live, staleBadge) {
+      const S = TARGETS_UI.summary
+      const targets = view?.targets ?? []
+      if (!live) return { key: null, tone: TARGETS_UI.staleTone, text: staleBadge }
+      const said = (key, tone, word, count) => ({ key, tone, text: S.text(word, count, targets.length) })
+      const waiting = targets.filter((target) => target.pairing.lines.length > 0)
+      if (waiting.length > 0) return said(S.waiting, S.tone, view.words.waiting, waiting.length)
+      if (view?.notices.length > 0) return { key: S.waiting, tone: S.tone, text: null }
+      if (targets.length === 0) return null
+      const stateOf = (target) => (S.order.includes(target.state) ? target.state : TARGETS_UI.fallbackTone)
+      const state = S.order.find((candidate) => targets.some((target) => stateOf(target) === candidate))
+      const same = targets.filter((target) => stateOf(target) === state)
+      return said(state, TARGETS_UI.tone[state], same[0].badge, same.length)
+    }
+
+    /** The live-change spring as a CSS easing (fishball-page springEase). */
+    const foldEase = () => {
+      const { ms, zeta, hz, samples, msPerSecond } = TARGETS_UI.foldMotion
+      const w = 2 * Math.PI * hz
+      const wd = w * Math.sqrt(1 - zeta * zeta)
+      const at = (t) => 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + zeta * w / wd * Math.sin(wd * t))
+      return `linear(${Array.from({ length: samples + 1 }, (_, i) => (i === samples ? 1 : at(i / samples * ms / msPerSecond)).toFixed(4)).join(',')})`
+    }
+    /**
+     * Folds and opens the list in motion. `toggle` remembers the foot's height before the change; after the render
+     * the foot springs from there to its new one, the region above taking what is left, and the content fades. A
+     * newer press goes on from where the halves are. No motion under reduced motion, nor where DSH's sidebar is not
+     * found: the end state shows at once.
+     */
+    function useFoldMotion({ folded, allowed, root, body, change }) {
+      const from = React.useRef(null)
+      const playing = React.useRef([])
+      const halves = () => {
+        const M = TARGETS_UI.foldMotion
+        const sidebar = root.current?.closest?.(M.sidebar)
+        const [region, foot] = [M.region, M.foot].map((selector) => Array.from(sidebar?.children ?? []).find((child) => child.matches(selector)))
+        return region && foot ? { region, foot } : null
+      }
+      const halt = () => { for (const animation of playing.current.splice(0)) animation.cancel(); root.current?.removeAttribute(TARGETS_UI.foldMotion.leaving) }
+      React.useLayoutEffect(() => {
+        const start = from.current
+        from.current = null
+        if (start === null) return
+        halt()
+        const parts = allowed ? halves() : null
+        if (parts === null || typeof parts.foot.animate !== 'function') return
+        const M = TARGETS_UI.foldMotion
+        const end = parts.foot.getBoundingClientRect().height
+        if (folded) root.current.setAttribute(M.leaving, '')
+        const timing = { duration: M.ms, easing: foldEase() }
+        const basis = (px) => ({ flexGrow: 0, flexShrink: 0, flexBasis: px + 'px' })
+        const fill = { flexGrow: 1, flexShrink: 1, flexBasis: '0px' }
+        const away = { opacity: 0, transform: `translateY(${-M.dyPx}px)` }
+        const here = { opacity: 1, transform: 'none' }
+        const all = [
+          parts.foot.animate([basis(start), basis(end)], timing),
+          parts.region.animate([fill, fill], timing),
+          body.current.animate(folded ? [here, away] : [away, here], timing),
+        ]
+        playing.current = all
+        all[0].onfinish = () => { if (playing.current === all) halt() }
+      }, [folded])
+      React.useLayoutEffect(() => { if (!allowed) halt() }, [allowed])
+      React.useLayoutEffect(() => halt, [])
+      return () => { from.current = halves()?.foot.getBoundingClientRect().height ?? null; if (root.current) root.current.scrollTop = 0; change() }
+    }
+
     /**
      * One rail dot: the target's look under its name (`label`, the tooltip and accessible name), or,
      * with no `target`, the list's own dot. A target's dot replaces its look as its list row does.
@@ -332,7 +449,7 @@ window.__ModuleLoader__.load({
     const settingsButton = (ctx, kit, label, variant) => h(Button, { type: 'button', size: 'sm', variant, 'data-fishball-target-settings': true, onClick: () => kit.openCoreSettings(ctx) },
       h(IconSlidersTwoOutlineRegular, { size: TARGETS_UI.icon }), label)
 
-    function makeList(ctx, stream, kit, selected, presses, cardMotion) {
+    function makeList(ctx, stream, kit, selected, fold, presses, cardMotion) {
       return function FishballTargets({ wide, expandSidebar, useSectionScroller }) {
         // DSH's wheel hand-off between the panels above and this list (dsh-client-ui-sidebar SectionScroller).
         const scroller = useSectionScroller?.()
@@ -344,6 +461,27 @@ window.__ModuleLoader__.load({
         const live = health === kit.HEALTH.live
         const targets = view?.targets ?? []
         const staleBadge = kit.staleText(lang)
+        const folded = React.useSyncExternalStore(fold.subscribe, fold.get)
+        const title = view?.title ?? TARGETS_UI.title[lang] ?? TARGETS_UI.title.en
+        const summary = summaryOf(view, live, staleBadge)
+        const root = React.useRef(null)
+        // The list's element for the fold's motion and for DSH's wheel hand-off.
+        const bind = scroller?.bindScrollerRef
+        const bindRoot = React.useCallback((element) => { root.current = element; bind?.(element) }, [bind])
+        const body = React.useRef(null)
+        const look = React.useRef(null)
+        const bodyId = React.useId()
+        const label = TARGETS_UI.summary.label(title, summary?.text ?? null)
+        const toggle = useFoldMotion({ folded, allowed: labelMotion.allowed, root, body, change: () => fold.set(!fold.get()) })
+        // A change of what the line says replaces it once, as a target's own label (`useLabelSwap`).
+        kit.useStateSwap({ value: summary?.key ?? null, ready: live && folded && summary !== null, allowed: labelMotion.allowed, cardMotion, marker: root, moving: [look], attribute: TARGETS_UI.swap.attribute })
+        if (!wide && folded) {
+          // The folded list in the rail: one dot, which opens the list in the widened sidebar.
+          return h('div', { ref: root, className: C.rail, 'data-fishball-targets': 'rail', [TARGETS_UI.folded]: '' },
+            h(Tooltip, { ...TARGETS_UI.tooltip, label },
+              h('button', { type: 'button', className: C.dot, 'aria-label': label, [TARGETS_UI.summary.attribute]: summary?.key ?? '', onClick: () => { fold.set(false); expandSidebar() } },
+                h('span', { ref: look, className: C.look }, h(StateDot, { state: (summary?.tone ?? TARGETS_UI.tone['not-set']).dot })))))
+        }
         if (!wide) {
           // The rail: one dot per target; pressing one widens the sidebar onto that target. With no
           // target, one dot for the list itself, so the rail still says where targets are.
@@ -356,21 +494,26 @@ window.__ModuleLoader__.load({
               onClick: () => { selected.open(target.targetId); expandSidebar() },
             })))
         }
-        const title = view?.title ?? TARGETS_UI.title[lang] ?? TARGETS_UI.title.en
-        return h('section', { ref: scroller?.bindScrollerRef, className: C.root, 'data-fishball-targets': 'list', 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
-          h('div', { className: C.head }, h('span', null, title)),
-          h(kit.StreamNotice, { health, lang }),
-          view !== null && view.notices.length > 0 ? h('div', { className: C.notice, role: 'status', 'data-fishball-targets-notices': true },
-            view.notices.map((line) => h('p', { key: line.kind, 'data-fishball-targets-notice': line.kind }, line.text))) : null,
-          // No target yet (standalone first run): say so and lead to where targets are added.
-          view?.empty == null ? null : h('div', { className: C.empty, 'data-fishball-targets-empty': true },
-            h('p', null, view.empty),
-            settingsButton(ctx, kit, view.words.settings, 'outline')),
-          targets.length === 0 ? null : h('ul', { className: C.list },
-            targets.map((target) => h(Target, {
-              key: target.targetId, ctx, kit, lang, presses, target, words: view.words, live, staleBadge, labelMotion,
-              open: openIds.has(target.targetId), onToggle: () => selected.toggle(target.targetId),
-            }))))
+        return h('section', { ref: bindRoot, className: C.root, 'data-fishball-targets': 'list', [TARGETS_UI.folded]: folded ? '' : undefined, 'data-fishball-targets-stale': live ? undefined : health, 'aria-label': title },
+          h('div', { className: C.head }, h('button', { type: 'button', className: C.fold, 'data-fishball-targets-fold': '', 'aria-expanded': !folded, 'aria-controls': bodyId, 'aria-label': folded ? label : title, onClick: toggle },
+            h('span', { className: C.chevron, 'aria-hidden': 'true' }, h(folded ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: TARGETS_UI.icon })),
+            h('span', { className: C.title }, title),
+            !folded || summary === null ? null : h('span', { ref: look, className: C.summary, [TARGETS_UI.summary.attribute]: summary.key ?? '' },
+              h(StateDot, { state: summary.tone.dot }),
+              summary.text === null ? null : h(Tag, { tone: summary.tone.tag, className: C.badge }, summary.text)))),
+          h('div', { ref: body, id: bodyId, className: C.body },
+            h(kit.StreamNotice, { health, lang }),
+            view !== null && view.notices.length > 0 ? h('div', { className: C.notice, role: 'status', 'data-fishball-targets-notices': true },
+              view.notices.map((line) => h('p', { key: line.kind, 'data-fishball-targets-notice': line.kind }, line.text))) : null,
+            // No target yet (standalone first run): say so and lead to where targets are added.
+            view?.empty == null ? null : h('div', { className: C.empty, 'data-fishball-targets-empty': true },
+              h('p', null, view.empty),
+              settingsButton(ctx, kit, view.words.settings, 'outline')),
+            targets.length === 0 ? null : h('ul', { className: C.list },
+              targets.map((target) => h(Target, {
+                key: target.targetId, ctx, kit, lang, presses, target, words: view.words, live, staleBadge, labelMotion,
+                open: openIds.has(target.targetId), onToggle: () => selected.toggle(target.targetId),
+              })))))
       }
     }
 
@@ -379,12 +522,13 @@ window.__ModuleLoader__.load({
       function apply(ctx) {
         const stream = targetsStream(kit)
         const selected = selection()
+        const fold = foldState()
         // Press state per target, held by the part so a remount keeps it (kit `pressStore`).
         const presses = Object.freeze({ target: kit.pressStore(), pairing: kit.pressStore() })
         ctx.effect(() => kit.mountStyle(C.id, css), TARGETS_UI.name + ': styles')
         // The deck's motion for the labels' replacements (TARGETS_UI.swap), filled once its chunks load.
         const cardMotion = kit.cardMotion(ctx, TARGETS_UI.swap.motion)
-        const List = makeList(ctx, stream, kit, selected, presses, cardMotion)
+        const List = makeList(ctx, stream, kit, selected, fold, presses, cardMotion)
         ctx.effect(() => kit.whilePage(() => ctx.slots.inject(TARGETS_UI.slot, () => ctx.slots.register({ name: TARGETS_UI.slot, priority: TARGETS_UI.priority }, List))), TARGETS_UI.name + ': sidebar list')
       }
       return Object.freeze({ name: TARGETS_UI.name, inject: ['slots', 'layout', 'locale'], apply })

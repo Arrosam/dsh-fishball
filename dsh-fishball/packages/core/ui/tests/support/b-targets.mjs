@@ -96,6 +96,9 @@ export const SIDEBAR = Object.freeze({
   overlaySlot: 'shell.overlay',
   ownerProps: Object.freeze({ wide: true }),
   rowExpanded: 'aria-expanded',
+  /** The list's one-line head, which opens and folds it (owner, 2026-12-25). */
+  foldHook: 'data-fishball-targets-fold',
+  foldedHook: 'data-fishball-targets-folded',
 })
 
 /** Requirement E and the follow-up: the ask card. */
