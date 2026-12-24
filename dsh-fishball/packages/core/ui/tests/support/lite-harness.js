@@ -133,10 +133,10 @@
   }
   // UI-POLISH-F: the page also takes DSH's Tooltip, StateDot and icons. The stand-ins render what the
   // real ones render where a case looks: Tooltip its one child (the bubble is hover-only), StateDot an
-  // aria-hidden dot, an icon one aria-hidden <svg>.
+  // aria-hidden dot, an icon one aria-hidden <svg> of the size it is given (an unsized one lays out at 300 x 150).
   const PrimitiveTooltip = ({ children }) => (Array.isArray(children) ? children[0] : children) ?? null
   const PrimitiveStateDot = ({ state }) => createElement('span', { 'data-state': state, 'aria-hidden': 'true' })
-  const PrimitiveIcon = () => createElement('svg', { 'aria-hidden': 'true' })
+  const PrimitiveIcon = ({ size }) => createElement('svg', { width: size, height: size, 'aria-hidden': 'true' })
   const pagePrimitives = new Proxy({ Button: PrimitiveButton, Tooltip: PrimitiveTooltip, StateDot: PrimitiveStateDot, FISH_LOGO_PATH: 'M0 0h18v18H0z', FISH_LOGO_VIEWBOX: { width: 18, height: 18 }, modalSelector: '[role="dialog"][aria-modal="true"]' }, {
     get: (target, key) => (key in target ? target[key] : typeof key === 'string' && /^(Icon|FishLogo)/.test(key) ? PrimitiveIcon : undefined),
   })

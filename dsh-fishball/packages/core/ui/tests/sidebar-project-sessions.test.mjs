@@ -59,7 +59,7 @@ const H = Object.freeze({
   list: 'data-fishball-sessions', empty: 'data-fishball-sessions-empty', kind: 'data-fishball-session-kind',
   session: 'data-fishball-session', project: 'data-fishball-project', state: 'data-fishball-session-state',
   time: 'data-fishball-session-time', nav: 'data-fishball-nav', status: 'data-fishball-nav-status',
-  current: 'aria-current', label: 'aria-label', title: 'title',
+  current: 'aria-current', label: 'aria-label', title: 'title', pressed: 'aria-pressed',
   targets: 'data-fishball-targets', target: 'data-fishball-target',
 })
 const VIEW = Object.freeze({ list: 'list', rail: 'rail' })
@@ -74,15 +74,15 @@ const SLOT = Object.freeze({
   listId: 'fishball-page.sessions', retiredListPriority: -1.5, shadowPriority: -1, stripPriority: -2,
 })
 /** The fishballPageView members that stay (the list is no longer one of them). */
-const VIEW_MEMBERS = Object.freeze(['openTask', 'syncTasks', 'openProjectSession', 'syncProjects', 'onProjects', 'viewTarget', 'back'])
-const SERVICE = Object.freeze({ view: 'fishballPageView', stream: 'fishballPageStream', topic: 'fishball-taskboard', list: 'SessionList' })
+const VIEW_MEMBERS = Object.freeze(['openTask', 'syncTasks', 'openProjectSession', 'syncProjects', 'onProjects', 'viewTarget'])
+const SERVICE = Object.freeze({ view: 'fishballPageView', stream: 'fishballPageStream', topic: 'fishball-taskboard', list: 'SessionList', board: 'fishballTaskboardView' })
 const HEALTH = Object.freeze({ live: 'live', stale: 'stale', closed: 'closed' })
 const PROJECT_STATUS = Object.freeze({ active: 'active', starting: 'starting', failed: 'start-failed' })
 const ACTIVITY_KEY = 'fishballLastMessageAt'
 const DEFAULT_PROJECT = 'p_default'
 const COPY = Object.freeze({
-  en: Object.freeze({ list: 'Project sessions', main: 'Main session', starting: 'Starting', failed: 'Start failed', unavailable: 'Unavailable', empty: 'No Project sessions yet', yesterday: 'Yesterday' }),
-  zh: Object.freeze({ list: '项目会话', main: '主会话', starting: '启动中', failed: '启动失败', unavailable: '不可用', empty: '暂无项目会话', yesterday: '昨天' }),
+  en: Object.freeze({ list: 'Project sessions', main: 'Main session', starting: 'Starting', failed: 'Start failed', unavailable: 'Unavailable', empty: 'No Project sessions yet', yesterday: 'Yesterday', archived: 'Archived Projects', search: 'Search archived Projects', noArchived: 'No archived Projects found' }),
+  zh: Object.freeze({ list: '项目会话', main: '主会话', starting: '启动中', failed: '启动失败', unavailable: '不可用', empty: '暂无项目会话', yesterday: '昨天', archived: '已归档的项目', search: '搜索已归档的项目', noArchived: '没有找到已归档的项目' }),
 })
 const LANGS = Object.freeze(['en', 'zh'])
 
@@ -170,7 +170,7 @@ function clickTarget(row) {
 async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], activity = {}, openHandler, session, nav = {}, now = NOW } = {}) {
   const state = {
     opens: [], provided: new Map(), current: store({ key: null }), listed: [...listed], activity: { ...activity },
-    refreshes: [], subs: [], expands: 0, bindings: new Map(), lastFrame: {}, health: HEALTH.live, React: null, openHandler: openHandler ?? null,
+    refreshes: [], subs: [], expands: 0, boardOpens: [], bindings: new Map(), lastFrame: {}, health: HEALTH.live, React: null, openHandler: openHandler ?? null,
     /** DSH's Session status table (ctx.uiSession.sessionStatus): empty here. */
     status: store(new Map()),
   }
@@ -211,7 +211,7 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
         openSession(id) { state.opens.push(id); return (state.openHandler ?? defaultOpen)(id, state) },
         async archiveSession() {}, async startSession() {}, async forkSession() {},
       }
-      const services = { [SERVICE.stream]: stream }
+      const services = { [SERVICE.stream]: stream, [SERVICE.board]: { openProject(target) { state.boardOpens.push({ ...target }) } } }
       ctx.get = (name) => (Object.hasOwn(services, name) ? services[name] : ctx[name])
       nav.prepare?.(pageArg, ctx, state)
     },
@@ -237,6 +237,10 @@ async function sessionsPage(c, { lang = 'en', wide = true, listed = [MAIN], acti
     currentKeys: () => tp.rows().filter((r) => String(r.props[H.current]) === 'true').map(tp.keyOf),
     statusNodes: (all = page.nodes()) => all.filter((n) => n.props?.[H.status] !== undefined),
     retry: (all = page.nodes()) => all.find((n) => n.tag === 'button' && n.props?.[H.nav] === NAV_WORD.retry),
+    /** The archive toggle beside the heading, and the archived list's text box (undefined when not drawn). */
+    archiveToggle: () => below(tp.root()).find((n) => n.tag === 'button' && n.props?.[H.pressed] !== undefined),
+    search: () => below(tp.root()).find((n) => n.tag === 'input'),
+    async type(value) { tp.search().props.onChange({ target: { value } }); await page.settle() },
     empty: () => page.nodes().filter((n) => n.props?.[H.empty] !== undefined),
     async deliver(frame) {
       const subs = liveSubs()
@@ -667,6 +671,56 @@ for (const lang of LANGS) {
       assert.deepEqual(tp.page.log.errors, [])
     })
   }
+}
+
+// ------------------------------------------------------------------------------------------------ archived Projects (owner, 2026-12-24)
+/** Board order: an archived Project beside active ones, one under an active parent, one under an archived parent. */
+const ARCHIVE = Object.freeze([
+  project('a', 'Alpha'),
+  project('a1', 'Beta Notes', { parent_project_id: 'p_sps_a', project_path: 'Alpha/Beta Notes', archived: true }),
+  project('b', 'Gamma', { archived: true }),
+  project('b1', 'Old notes', { parent_project_id: 'p_sps_b', project_path: 'Gamma/Old notes', archived: true }),
+  project('c', 'Delta'),
+])
+const ACTIVE_ROWS = Object.freeze([KIND.main, 'p_sps_a', 'p_sps_c'])
+const ARCHIVED_ROWS = Object.freeze([KIND.main, 'p_sps_a1', 'p_sps_b', 'p_sps_b1'])
+for (const lang of LANGS) {
+  caseTest('SPS-ARCHIVE-ST-01', lang, '(' + lang + ') the archive toggle ' + show(COPY[lang].archived) + ' is off with the active tree; pressed, it is on and the archived Projects of every level take the tree\'s place in board order after main; ' + show(COPY[lang].search) + ' filters them by name in any case, with ' + show(COPY[lang].noArchived) + ' for no match; pressed again, the active tree is back', async (c) => {
+    // The last archived Project is the newest: the archived list keeps board order all the same.
+    const tp = await readyPage(c, ARCHIVE, { lang, activity: { [sid('b1')]: NOW - MINUTE } })
+    const toggle = () => [tp.archiveToggle()?.props[H.label], String(tp.archiveToggle()?.props[H.pressed])]
+    assert.deepEqual(toggle(), [COPY[lang].archived, 'false'])
+    assert.deepEqual(tp.order(), ACTIVE_ROWS)
+    assert.equal(tp.search(), undefined, 'no search over the active tree')
+    await tp.press(tp.archiveToggle())
+    assert.deepEqual(toggle(), [COPY[lang].archived, 'true'])
+    assert.deepEqual(tp.order(), ARCHIVED_ROWS)
+    assert.equal(tp.search()?.props[H.label], COPY[lang].search)
+    await tp.type('NOTES')
+    assert.deepEqual(tp.order(), [KIND.main, 'p_sps_a1', 'p_sps_b1'], 'filtered by name')
+    await tp.type('Alpha')
+    assert.deepEqual(tp.order(), [KIND.main], 'neither an active Project nor a path matches')
+    assert.deepEqual(tp.empty().map((n) => textOf(n).trim()), [COPY[lang].noArchived])
+    await tp.press(tp.archiveToggle())
+    assert.deepEqual(toggle(), [COPY[lang].archived, 'false'])
+    assert.deepEqual(tp.order(), ACTIVE_ROWS)
+    assert.equal(tp.search(), undefined, 'the search goes with the archived list')
+    assert.deepEqual(tp.page.log.errors, [])
+  })
+}
+for (const [from, opened] of [['main', []], ['a Project session', [MAIN]]]) {
+  caseTest('SPS-ARCHIVE-UC-01', 'from ' + from, 'with ' + from + ' shown, pressing an archived Project asks the board service to open it on main ({sessionId: <main id>, projectId}) once and shows main; its own session is never opened', async (c) => {
+    const tp = await readyPage(c, ARCHIVE)
+    if (opened.length > 0) await tp.press(tp.row('p_sps_a'))
+    await tp.press(tp.archiveToggle())
+    const before = tp.state.opens.length
+    await tp.press(tp.row('p_sps_b1'))
+    assert.deepEqual(tp.state.boardOpens, [{ sessionId: MAIN, projectId: 'p_sps_b1' }])
+    assert.equal(tp.current(), MAIN, 'main shown')
+    assert.deepEqual(tp.currentKeys(), [KIND.main])
+    assert.deepEqual(tp.state.opens.slice(before), opened, 'sessions opened by the press')
+    assert.deepEqual(tp.page.log.errors, [])
+  })
 }
 
 // ------------------------------------------------------------------------------------------------ B: loading, empty, stale
