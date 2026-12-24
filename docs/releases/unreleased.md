@@ -51,7 +51,7 @@ released, and update the links to this file.
 - **The scheduled watches of earlier builds stop.** They, their sources (Gmail was the last), the `fishball-watch` agent preset,
   `watch_finish` and the tools `taskboard_watch_pause`, `taskboard_watch_resume` and `taskboard_watch_convert` are gone, and so
   are the package entries `fishball-taskboard/watch`, `/watch-tool-root` and `/watch-finish`.
-  - **Before you upgrade, delete the old Fishball Watch schedules by hand** in DSH's **Automation** page. The upgrade does not touch
+  - **Before you upgrade, delete the old Fishball Watch schedules by hand** on DSH's **Automation tasks** page (「自动化任务」). The upgrade does not touch
     them; one that stays would go on starting sessions with a preset that no longer exists.
   - **Old watches are not converted.** Their cards stay as history and check nothing. Create a new watch with a prompt and an
     interval for each one you still need, change the tasks that wait for the old card to wait for the new one, then drop the old card.
