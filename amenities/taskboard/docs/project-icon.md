@@ -77,7 +77,7 @@ hover tint below (the board root's `--fb-tb-theme`), the brand tag's hard shadow
 
 ## The board's mark
 Main's board header (26px) and the way back to it in a directory (14px) show the main session's look, icon and colour (owner, 2026-12-23), not
-`p_default`'s icon, which stays on Default's tile. fishball-page publishes the finished tile on `<html>` (`--fishball-main-avatar-light` / `-dark`);
+`p_default`'s icon. fishball-page publishes the finished tile on `<html>` (`--fishball-main-avatar-light` / `-dark`);
 the board only paints it, so it follows a save, a drawing and the light or dark mode without a request or a rule of its own. While the page waits
 for the look the seat is empty at its size; the board's fish shows only where no fishball-page is there. The header of a Project's own board
 has that Project's icon in the same seat (with a colour its tile, else bare).
@@ -92,16 +92,11 @@ has that Project's icon in the same seat (with a colour its tile, else bare).
   versioned clear at c (only above c admitted, so a replay of the cleared icon is stale; a clear at or below the stored icon is stale);
   cleared by `null` (the removed icon's revision r stays admissible, below r stale), so a restart that republishes the same icon recovers.
 
-## Hover rule (Projects cards and the same family of buttons)
+## Hover rule (the Project page avatar and a next step)
 Hover draws no new element, pseudo-element, border, outline, ring, box-shadow or background-image. It mixes the theme colour at 30% into
 the button's own background colour: `color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <its own background>)` (the button keeps its
 radius and border, so the tint follows its exact shape). The Project page avatar's own background is its accent tint, or a coloured
 seat's surface (`--fb-tb-seat-surface`).
-
-A Home Project tile is one whole-card button (docs/design/taskboard-project-entry: no in-card change-icon control; the icon is
-changed only from the Project page avatar). Its hover face (owner decision, 2026-12-21) mixes the theme colour into its own
-background colour: `background: color-mix(in srgb, var(--fb-tb-theme, #EC0A6E) 30%, <tile background>)`, with no
-background-image, overlay or other change; the brand accent (`--fb-tb-accent`) is not used for it.
 
 ## Main identity to core and the connector
 - taskboard → core: `fishballInstance.mainIcon.set({drawnIcon, iconColor, iconRevision} | null)` whenever p_default's three fields change and on

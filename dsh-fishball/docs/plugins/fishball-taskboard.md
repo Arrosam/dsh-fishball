@@ -1194,10 +1194,10 @@ or its review ID, never the board revision. Edits to unrelated tasks do not inva
 
 The right-sidebar **Task board** tab and its header entry show a board rooted at the conversation's own
 Project (owner decisions 2026-12-20/22): on the Fishball manager's conversation (the page stream's frame
-names `managerSessionId`) Default Project with every top-level Project beneath it, and on a Project
-session (matched by the board's committed `projectSessionId`, never guessed) that Project's page with its
-sub-Projects beneath it, counts covering its subtree alone, the same owner actions, and above that root only
-"Back to" its parent Project's session (main's when the parent is Default; none for a top-level Project without a stored parent). Any other session's tab, a task session's included, says the task board belongs to Fishball and
+names `managerSessionId`) Default Project, and on a Project
+session (matched by the board's committed `projectSessionId`, never guessed) that Project's page, counts
+covering its subtree alone, with the same owner actions and no way above that root. **The board lists no
+Projects** (the owner, 2026-12-24): the Fishball page's sidebar list "Project sessions" is the only one. Any other session's tab, a task session's included, says the task board belongs to Fishball and
 shows no data. **The board has no task editing UI**: there is no task
 detail editor, no edit mode and no hard delete. Tasks, notes and statuses are set by Fishball with its
 tools; the owner tells Fishball in chat. The owner's writes are the task decision routes (Drop,
@@ -1220,23 +1220,6 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
     or an unanswered question hook.
   - **Running**.
   - **Blocked**: the rest of Blocked, such as "Needs a session".
-  - **Projects** as tiles: each tile draws the Project's current built-in SVG icon and name, open
-    counts as dots and numbers, child names and a badge counting what needs the owner inside. Tiles with
-    something that needs the owner come first, then by open count, then by name. A root whose whole
-    subtree is done or dropped is hidden behind "Show completed (N)". Each tile is one button (no
-    chevron shortcut or icon overlay; icons change from the Project page avatar): pressing an open
-    non-Default Project's tile anywhere opens its active bound Project session (verified Project-session
-    lookup then `fishballPageView.openProjectSession`), whose Task board tab shows the board rooted at
-    that Project (its top has only the way back to the parent's session, no directory above it); main is Default's session, so main's board is rooted at Default: its top is headed by Default's name (a deeper place's directory keeps the
-    Home mark) and draws the tiles as a tree, Default's tile the root node (always drawn) and every other top-level
-    Project's tile (stored parent null, or Default) beneath it. This is display only: `parent_project_id` and the
-    delete, archive and move rules are unchanged, and Default's tile counts its stored subtree alone. Default's
-    tile (named Open Project session like any openable tile) stays at that root, with no Home › Default
-    breadcrumb or Back. A
-    Starting, Start failed (with Retry start) or sessionless Project stays put with an inline reason
-    beside the tiles. Archived Projects (and their descendants) are excluded from Home's open tiles, status
-    counts, zones and numerals; topmost archived Projects are listed behind a collapsed **Archived (N)**
-    disclosure as icon/name-only tiles opening their read-only board place, never as open tiles.
   - **Unassigned sessions**, shown only when there are any.
   - **Memos**.
 
@@ -1244,15 +1227,18 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   of the zone) lists that zone alone as a numeral lists its status: one control, pressed while its group is
   listed, released by a second press or × (the owner, 2026-12-06). The global procedures open from the band's Procedures button.
   On Home a task is a two-line row, never a card: its title quotes it, and its Project path opens that
-  Project. With no open task (and no status listed), Home shows **Next steps** above the Projects.
+  Project. With no open task (and no status listed), Home shows **Next steps** first. Archived Projects (and
+  their descendants) are excluded from Home's status counts, zones and numerals.
+- **An archived Project's page** opens from the sidebar's archived list: DSH shows no archived session, so
+  fishball-page calls this tab's client service `fishballTaskboardView.openProject({sessionId, projectId})`
+  with main's session and returns to main, whose board opens at that Project's place.
 - **A Project page** keeps a sticky unit: the breadcrumb (Home, with the Fishball mark, / … /
   current; a path deeper than Home plus three levels folds its middle into "…") and the summary
   ("Project + subprojects", "<n> tasks · <m> unfinished", the stacked bar and the open counts; a
   segment or count toggles the section of its status when it has direct tasks). The bar has segments
   for `in_progress`, `blocked` and `awaiting_review` only: watching tasks are not in the bar and there
   is no hatched segment (the owner, 2026-12-09). The current
-  level's name quotes the Project into Fishball's chat. It lists all its child Projects (empty and
-  completed included) as rows hanging beneath it, then its **direct** tasks in status sections: In progress, Blocked,
+  level's name quotes the Project into Fishball's chat. It lists its **direct** tasks in status sections: In progress, Blocked,
   Awaiting review, **Watching** (watching tasks, fired first), Done, Dropped. There is no To do
   section. Open sections start expanded; closed ones start collapsed with condensed rows. A non-Default
   Project's header also carries the **Project session strip**: the Project's built-in icon avatar (opens
@@ -1278,13 +1264,11 @@ rename, archive, unarchive, start, delete; §3 Projects and Project sessions). T
   hide task owner write controls (Drop, Reopen, task Approve and step Approve) and the procedures entry
   is hidden (read-only cues). A
   failed Project write shows its failure/retry line with the lowercase canonical code; a start whose
-  answer is 200 with `handoff:{ok:false, code}` (Retry start, also from a Home tile, or Start with brief)
+  answer is 200 with `handoff:{ok:false, code}` (Retry start or Start with brief)
   is such a failure and shows `Not done: the Project session could not start (<code>). Try again.` (a
   value that is not a plain code token shows as `handoff-failed`), until a retry begins or the Project
-  becomes active. A shown failed write follows a language switch. Home's one line, under the tiles, is
-  headed by the failed Project's live name (one line, cut with an ellipsis, full in its `title`) unless
-  its sentence already names it. The page, Home
-  tile and open Project conversation repaint live name/icon/state from board frames; archive/unarchive
+  becomes active. A shown failed write follows a language switch. The page
+  and open Project conversation repaint live name/icon/state from board frames; archive/unarchive
   publish a fresh board frame (same revision) so an open page shows Archived/active without reload.
 - **A card**: title, status, and what keeps the task going: "1 session running" / "N sessions
   running" (running confirmed in this snapshot; idle and unknown never count), else the host's wake

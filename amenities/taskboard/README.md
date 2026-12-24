@@ -157,15 +157,10 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   `step_transition` call (done, redo or a handoff to Fishball). Task statuses stay host rules.
 - **Task board tab** on the Fishball page. **Home** is a cockpit: a dark band with four numerals
   (In progress, Blocked, Awaiting review and Watching; no bars), then **Needs you** (with Approve), Running and Blocked rows across Projects
-  (two rows, the third peeking; a zone has no click of its own: its heading or body presses its numeral — Needs you Awaiting review, Running In progress, Blocked Blocked — which is highlighted and lists that status), root Project tiles; the band's Procedures button
-  opens the global procedures. **Projects** tiles show the Project's current built-in SVG icon (six-icon
-  picker on a Project page header; saves through the owner `project-icon` route, available outside
-  deletion in every state); each tile is one button that opens its active bound Project session, whose
-  Task board tab shows the board rooted at that Project (main is Default's session, so main's board is rooted at Default: its top lists every Project tile
-  under the heading Default Project, and Default's tile stays there, with no breadcrumb or Back; Starting,
-  Start failed and sessionless Projects stay put with an inline reason);
-  archived Projects are excluded from open tiles/counts/zones and listed behind a collapsed
-  **Archived (N)** disclosure. A **Project** shows its child Projects and its own tasks in status sections
+  (two rows, the third peeking; a zone has no click of its own: its heading or body presses its numeral — Needs you Awaiting review, Running In progress, Blocked Blocked — which is highlighted and lists that status), next steps and memos; the band's Procedures button
+  opens the global procedures. The board lists no Projects: the page's sidebar list "Project sessions" is the only one, and it
+  opens an archived Project's page here through the client service `fishballTaskboardView.openProject`. Archived Projects are excluded from
+  Home's counts and zones. A **Project** shows its own tasks in status sections
   under a sticky breadcrumb (its name quotes the Project) and a summary with a stacked status bar (work
   statuses only; watching tasks are not in it) and counts. A non-Default Project page header carries
   the Project session strip: icon avatar, live inline-renamed Project name, state chip
@@ -178,11 +173,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   that Project once, whatever place in it was last browsed (coming back from DSH's Plugins or Scheduled tasks panel is
   an entry too; unsent text at the place left is lost, an open procedure draft stays, over that root), in the split or
   floating pane it already has, so a board the owner collapses or closes, also while its data loads, stays that way until the next entry; there the strip
-  shows no Open of itself but, for a Project with a parent, **‹ Back to <parent>** in its place (one fixed-width seat, long names
-  ellipsized with the whole in the title), which
-  opens the direct parent's session through the same lookup (a Default parent returns to main through
-  `fishballPageView.back`, with the board kept open there) one level per press, and a parent that cannot
-  be opened keeps the session with an inline reason. A choice there or on the board (a report, a tile, Open, Back, Archive, Delete,
+  shows no Open of itself. A choice there or on the board (a report, Open, Archive, Delete,
   another place) or leaving the session drops an earlier report, session or deletion-preview lookup still on its way. Default
   Project's header has only its editable icon/name metadata (no strip, Open, Archive or Delete).
   Retry start (start-failed) POSTs `project/start {projectId}` only; legacy Start with brief opens a
