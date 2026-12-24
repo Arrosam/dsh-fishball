@@ -562,9 +562,10 @@ create it; when the rule below calls for a sub-Project, or the owner asks for on
   session:{sessionId, status}, handoff:{ok:true, sessionId} | {ok:false, code}}`; the same host tool call
   id replays the committed Project and retries only its handoff (never a second Project, session id or
   brief).
-- **When a new Project is right (owner, 2026-12-24).** Only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on it.
+- **When a theme gets its own Project (owner, 2026-12-24).** When a series of tasks belongs to one theme and the owner is still raising tasks on it, checked before another
+  task is added on a theme that already has tasks. Main creates it and moves the theme's open tasks there; a Project session tells the owner which one is needed, keeps the tasks until it exists and then moves them there.
   Otherwise the task is created in the current Project; a single task, however long or large, is no reason for a Project. An explicit owner request for one is
-  followed. One wording (`PROJECT.whenRule`, core's `PROJECT_WHEN`), no host check. It replaces the 2026-12-21 rule (chores stay tasks, themed or long-running work gets a Project).
+  followed. One wording (`PROJECT.whenRule` and `PROJECT.createHint`, core's `PROJECT_WHEN`), no host check. It replaces the 2026-12-21 rule (chores stay tasks, themed or long-running work gets a Project).
 - **Look first.** The owner (2026-12-23): look for an existing Project first. As written in main's guide and this
   tool's text: read the board before `create` and use a Project with the same or a clearly matching purpose, under any parent; ask the owner
   about an archived one; create another only when the owner clearly wants a separate one. A Project session sees only its own subtree, so its guide limits it to its own

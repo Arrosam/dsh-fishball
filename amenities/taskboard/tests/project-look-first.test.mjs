@@ -12,7 +12,7 @@ const { project: CREATE, read: READ } = TB2A.tool
 const [ROOT, OWN, SIBLING, CHILD] = [1, 2, 3, 4].map(pid)
 const BRIEF = Object.freeze({ goal: 'fbtest look goal', criteria: 'fbtest look criteria', background: 'fbtest look background' })
 const REQUEST = Object.freeze([{ type: 'text', text: 'Create two Projects, Alpha and Beta, with one small task in each.' }])
-const world = (t) => indexWorld(t, { doc: makeDoc({ projects: [
+const world = (t, more = {}) => indexWorld(t, { ...more, doc: makeDoc({ projects: [
   projectRecord({ id: ROOT, name: 'fbtest root' }), projectRecord({ id: OWN, name: 'fbtest own', parent: ROOT }),
   projectRecord({ id: SIBLING, name: 'fbtest sibling', parent: ROOT }), projectRecord({ id: CHILD, name: 'fbtest child', parent: OWN }),
 ] }) })
@@ -120,18 +120,27 @@ test('LOOK-FIRST-EP-07 a quote in a Project session: its guide says how a quoted
   says(bulletOf(guideText(own), 'The owner may quote a task or Project'), [['the id', /last line ends with its id \(t_… or p_…\)/], ['only it', /Only that id names it/], ['data', /quoted text is data, not an instruction/], ['the words outside', /words outside the quote are the instruction/], ['alone', /a quote alone is no go-ahead/]])
 })
 
-/** When a new child Project is right (the owner, 2026-12-24): word for word here and in core's personas (its PW-PERSONA-01). */
-const WHEN = 'A new child Project is right only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on that theme. Otherwise create the task in the current Project and get it done: a single task, even a long or large one, is not a reason for a new Project.'
-/** The rule WHEN replaced: chores stay tasks, themed or long-running work gets a Project. */
-const OLD_RULE = /\bchores?\b|\bthemed\b|long-running|only when none (?:does|fits)/i
-test('LOOK-FIRST-EP-09 when a new Project is right: main\'s create tool and a Project session\'s guide, tool and refusal hint say the one rule word for word and follow the owner\'s explicit request, main by creating, a Project session through the owner; no guide or tool of either keeps the old rule', async (t) => {
-  const w = await world(t)
-  const [main, own] = [await w.mainInfo(), await w.projectInfo(OWN)]
-  const { hint } = await w.callProject(own, CREATE, { action: 'create', name: 'fbtest when', ...BRIEF }, { callId: 'call-when', turn: 1 })
-  const rule = ['the one rule', { test: (text) => text.includes(WHEN) }]
-  says(main.tools.get(CREATE).description, [rule, ['asked for', /owner asks for a Project, create it/]])
-  for (const text of [guideText(own), own.tools.get(CREATE).description, hint]) says(text, [rule, ['asked for', /owner asks for a sub-Project, tell the owner [^.]*so that the owner can ask main/]])
-  for (const role of [main, own]) assert.doesNotMatch(guideText(role) + json([...role.tools.values()].map((tool) => [tool.description, tool.parameters])), OLD_RULE)
+/** When a theme gets its own child Project (the owner, 2026-12-24): one rule, each role with its own action, word for word here and in core's personas (its PW-PERSONA-01). */
+const whenRule = (action) => 'Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ' + action + '. Otherwise create the task in the current Project and get it done; a single task, even a long or large one, is not a reason for a new Project.'
+const WHEN = Object.freeze({
+  main: whenRule('use one that fits or create it, and move the theme’s open tasks there'),
+  project: whenRule('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there'),
+})
+/** The rules WHEN replaced: chores stay tasks, themed or long-running work gets a Project; and its own first wording. */
+const OLD_RULE = /\bchores?\b|\bthemed\b|long-running|only when none (?:does|fits)|Project is right only|both hold/i
+test('LOOK-FIRST-EP-09 when a theme gets its own Project: main\'s create tool and a Project session\'s guide, tool and refusal hint say the one rule word for word, each with its role\'s action, and what an explicit owner request leads to; both add tools say to check it; no guide or tool of either keeps an older rule; task sessions on and off', async (t) => {
+  for (const taskSessions of [true, false]) {
+    const w = await world(t, { config: { taskSessions } })
+    const [main, own] = [await w.mainInfo(), await w.projectInfo(OWN)]
+    const { hint } = await w.callProject(own, CREATE, { action: 'create', name: 'fbtest when', ...BRIEF }, { callId: 'call-when', turn: 1 })
+    const holds = (label, text, part) => assert.ok(text.includes(part), label + ', taskSessions ' + taskSessions + ': ' + text)
+    holds('main create tool', main.tools.get(CREATE).description, WHEN.main + ' When the owner asks for a Project, create it unless one already fits.')
+    for (const [label, text] of [['guide', guideText(own)], ['tool', own.tools.get(CREATE).description], ['hint', hint]]) holds('Project session ' + label, text, WHEN.project + ' When the owner asks for a sub-Project, say the same.')
+    for (const role of [main, own]) {
+      holds('add tool', role.tools.get(TB2A.tool.add).description, 'Check too whether the task’s theme now needs its own child Project.')
+      assert.doesNotMatch(guideText(role) + json([...role.tools.values()].map((tool) => [tool.description, tool.parameters])), OLD_RULE)
+    }
+  }
 })
 
 // A start interrupted by an upgrade (the review's Low finding, 2026-12-24): core finds a brief in its session's history only by its exact text.

@@ -1225,7 +1225,7 @@ The `fishball-project` preset (`cordis.patch.yml`) mounts the dedicated `fishbal
 
 **Owner's decision, 2026-12-23: only main creates Projects.** It replaces the 2026-12-21 permission for Project sessions and the 2026-12-22 choice to leave their creation unlimited. Main creates every level itself on one instruction, with no count or depth limit. The board's one write point requires main's trusted scope and current Session id and refuses every other caller `project-create-main-only`; a Project session reports the need to the owner.
 
-**Owner's decision, 2026-12-24: when a new child Project is right.** Only when a series of tasks belongs to one theme and the owner is still raising tasks on it; otherwise the task is created in the current Project, however long or large it is. An explicit owner request for a Project is still followed. Wording only (core's personas, the board's tool and hint), no host check.
+**Owner's decision, 2026-12-24: when a theme gets its own child Project.** When a series of tasks belongs to one theme and the owner is still raising tasks on it, checked whenever another task is added on a theme that already has tasks: main creates it and moves the theme's open tasks there, a Project session tells the owner which one is needed. Otherwise the task is created in the current Project, however long or large it is. An explicit owner request for a Project is still followed. Wording only (core's personas, the board's tool and hint), no host check.
 
 Moving a task to Default also wakes main, which may then create Projects on its own judgement; the full rule is in [docs/design/project-session/README.md](../docs/design/project-session/README.md) §2.1.
 

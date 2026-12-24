@@ -37,8 +37,15 @@ const HOLD_OFF = `- When the owner says to wait or hold off on a task you manage
 /** Who makes and who moves the tasks of a new Project; the board's guide and tool for main say it word for word (its PROJECT.newRule). */
 const NEW_PROJECT = 'Put the whole request in its brief, new tasks included: its session starts on it at once, so add no task for it. Tasks that already exist are moved there after the create; name them in the brief as coming, not as work to create.'
 
-/** When a new child Project is right, for both managers (owner, 2026-12-24); the board's texts say it word for word (its PROJECT.whenRule). */
-const PROJECT_WHEN = 'A new child Project is right only when both hold: a series of tasks belongs to one theme, and the owner is still raising tasks on that theme. Otherwise create the task in the current Project and get it done: a single task, even a long or large one, is not a reason for a new Project.'
+/**
+ * When a theme gets its own child Project (owner, 2026-12-24): one rule for both managers, each with the action its tools allow.
+ * The board's texts say it word for word (its PROJECT.whenRule and PROJECT.createHint).
+ */
+const projectWhen = (action) => `Before you add another task on a theme that already has tasks, check this rule. When a series of tasks belongs to one theme and the owner is still raising tasks on it, give that theme its own child Project: ${action}. Otherwise create the task in the current Project and get it done; a single task, even a long or large one, is not a reason for a new Project.`
+const PROJECT_WHEN = Object.freeze({
+  main: projectWhen('use one that fits or create it, and move the theme’s open tasks there'),
+  project: projectWhen('tell the owner which one is needed and why, so that the owner can ask main; keep its tasks here until it exists, then move them there'),
+})
 
 /**
  * Root's judgement of where work belongs. Guidance only: no host code classifies work, so it never says a tool refuses
@@ -46,13 +53,13 @@ const PROJECT_WHEN = 'A new child Project is right only when both hold: a series
  * It names no board tool, as HOLD_OFF, because main's persona is also composed when the board plugin is absent; the
  * tools that create and move are named by the board's own guide and tool descriptions.
  */
-const WORK_PLACEMENT = `- ${PROJECT_WHEN} When both hold, use a Project that exists and fits before you create one. When the owner asks for a Project, create it unless one already fits. ${NEW_PROJECT} A new Project may hang under root (${PROJECT_SESSION.defaultProjectId}) or under any other Project.`
+const WORK_PLACEMENT = `- ${PROJECT_WHEN.main} When the owner asks for a Project, create it unless one already fits. ${NEW_PROJECT} A new Project may hang under root (${PROJECT_SESSION.defaultProjectId}) or under any other Project.`
 
 /**
  * A Project session's counterpart: only main creates Projects (owner, 2026-12-23; the board refuses anyone else), and the
  * need for one goes through the owner, since a request passed on to main would start the chain again.
  */
-const PROJECT_PLACEMENT = `- ${PROJECT_WHEN} Only main creates Projects: when both hold, or the owner asks for a sub-Project, tell the owner which one is needed and why, so that the owner can ask main. Do not ask main to create it.`
+const PROJECT_PLACEMENT = `- ${PROJECT_WHEN.project} When the owner asks for a sub-Project, say the same. Only main creates Projects; do not ask main to create it.`
 
 /** The shared permission-risk rubric both roles judge their own requests by. */
 const RISK_LOW = '- Low risk: read, search, list; reversible or regenerable work inside the session’s own workspace (build, test, format, install declared dependencies, edit, commit locally); workspace-write for that work.'
