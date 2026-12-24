@@ -1,7 +1,7 @@
 /**
  * Plugins for the embedded Fishball, managed from the main DSH (design §28, 2026-11-20). A chunk of
- * the instance's client.js. Only the main DSH runs pnpm on the child profile, through the
- * instance's routes (src/host/child-plugin-routes.js). It contributes to DSH's own Plugins page:
+ * the instance's client.js. Package operations go through the instance's routes
+ * (src/host/child-plugin-routes.js). It contributes to DSH's own Plugins page:
  * - a **Fishball** tab (`plugins.tab`): styled after DSH's own Plugins page (`PluginManagerPage`),
  *   listing the child's plugins as DSH plugin cards with the plugin's own icon (DSH's `meta.icon`,
  *   drawn as DSH's PackageArtwork draws it, else DSH's default artwork), version badge, description,

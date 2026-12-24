@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { RUNTIME, RUNTIME_LIMITS, READY_CAPABILITIES, LIFETIME, UNINSTALL, EXPOSURE, LIFECYCLE_CODE, NativeRuntimeError, fail, runtimeLimits, loopbackOrigin } from './constants.js'
 import { childPortOf, launchPort, originPort, readExposure, trustedAuthority, writeExposure } from './exposure.js'
 import { pathsFor, prepareLayout, existingLayout, removeRuntime, exists, jsonPrivate, writePrivate, privateDirectory, launchPath, removeLaunch, removeInterruptedLaunch, lifecycleLog, validId } from './files.js'
-import { resolveInstallation, isolatedEnvironment, childExecArgv, initializeProfile, copyChildCode, runProbe } from './installation.js'
+import { resolveInstallation, isolatedEnvironment, childExecArgv, initializeProfile, copyChildCode, mainPackageManager, runProbe } from './installation.js'
 import { connectWire, ChannelPublisher } from './wire.js'
 import { admissionKey, mintTicket } from './ticket.js'
 import { launchOverlay } from './overlay.js'
@@ -344,9 +344,10 @@ class NativeRuntime {
       const ports = await launchPort(requestedPort)
       const trusted = trustedAuthority(exposure.exposedUrl)
       // fishball-core tells an instance-run child from a standalone one by this file's path (its
-      // cordis.patch.yml, the three `overlayPaths` tests): change the path there and here together.
+      // cordis.patch.yml, the `overlayPaths` test): change the path there and here together.
       const overlay = path.join(directory, 'launch.patch.yml')
       await writePrivate(overlay, launchOverlay(this.paths, record, childModule, this.limits, this.options.control ?? {}, profile.entries, this.options.child?.() ?? undefined, profile.hmrRoots, { ...ports, trustedHost: trusted ?? null }), true)
+      await writePrivate(path.join(directory, RUNTIME.packageManager), await mainPackageManager(this.installation, env), true)
       const preload = pathToFileURL(path.join(path.dirname(childModule), 'src/native-runtime/parent-watch.js')).href
       const args = [...childExecArgv(this.host.execArgv), '--import', preload, this.installation.bin, '--profile', RUNTIME.profileName, '--patch', overlay, '--host', RUNTIME.host, '--port', String(ports.port), '--no-open', ...(trusted === undefined ? [] : ['--trusted-host', trusted])]
       if (signal?.aborted) fail('START_INTERRUPTED')

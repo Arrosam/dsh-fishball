@@ -5,7 +5,7 @@ import path from 'node:path'
 import { RUNTIME, PLACEMENT, HOST_LAUNCH, fail, NativeRuntimeError } from './constants.js'
 import { privateDirectory, writePrivate, exists, snapshotPath, writeProfileBundles, sameBundles } from './files.js'
 import { inside } from '../lib/files.js'
-import { folderGone, placeBundles, snapshotLifecycle } from './placement.js'
+import { folderGone, hostModule, placeBundles, snapshotLifecycle } from './placement.js'
 
 export async function resolveInstallation(installAnchor) {
   if (typeof installAnchor !== 'string' || !path.isAbsolute(installAnchor)) fail('INVALID_INSTALLATION')
@@ -72,6 +72,27 @@ export function isolatedEnvironment(paths, host) {
     DSH_TELEMETRY_DISABLED: '1',
   })
   return env
+}
+
+/**
+ * How the child's own plugin manager must run pnpm (DESIGN §28): with the main DSH's pnpm and in the
+ * environment the main DSH's plugin manager gives it, so both use one store, registry configuration
+ * and proxy on the one child profile. pnpm refuses a node_modules linked from another store
+ * (ERR_PNPM_UNEXPECTED_STORE), and the child's private home names another one.
+ * @param installation - resolveInstallation's result, with the host's `packageManager` when DSH
+ *   supplies one (the plugin manager's own rule: that invocation, else `pnpmCommand`).
+ * @param childEnv - isolatedEnvironment's result: each of its names that the main DSH's pnpm does not
+ *   get is null here, which the child reads as "unset" (child.js).
+ * @returns {Promise<{command: string, args: readonly string[], env: Record<string, string | null>}>}
+ *   DSH's `ProfilePnpmInvocation`, as JSON can carry it.
+ */
+export async function mainPackageManager(installation, childEnv) {
+  const { install } = PLACEMENT
+  const manager = createRequire(installation.installAnchor).resolve(install.manager)
+  const [{ PluginManager }, { scrubbedParentEnv }] = await Promise.all([hostModule(installation, install.manager), hostModule({ installAnchor: manager }, install.subprocess)])
+  const { command, args = [], env } = installation.packageManager ?? { command: PluginManager.Config({}).pnpmCommand }
+  const unset = Object.fromEntries(Object.keys(childEnv).map(name => [name, null]))
+  return { command, args, env: { ...unset, ...scrubbedParentEnv(), ...env } }
 }
 
 export async function runProbe(spawn, command, args, options, timeoutMs, maxBytes) {

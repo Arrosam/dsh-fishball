@@ -42,6 +42,9 @@ export const RUNTIME = Object.freeze({
   active: 'active.json',
   pid: 'pid.json',
   endpoint: 'endpoint.json',
+  // How the child's own plugin manager runs pnpm (installation.js mainPackageManager): private, in the
+  // launch directory, so it is gone when the child stops.
+  packageManager: 'package-manager.json',
   // The main process that wrote a launch record (index.js launch). A record whose child never
   // announced itself can only be retired once this process is provably gone, so an interrupted
   // launch no longer blocks every later start (files.js removeInterruptedLaunch, 2026-11-23).
@@ -259,6 +262,7 @@ export const PLACEMENT = Object.freeze({
     order: Object.freeze(['fishball-core']),
     operations: '@deepseek-ai/dsh-plugin-manager/operations',
     manager: '@deepseek-ai/dsh-plugin-manager',
+    subprocess: '@deepseek-ai/dsh-subprocess',
     command: 'add',
     execution: 'service',
     spec: (name, version) => name + '@' + version,

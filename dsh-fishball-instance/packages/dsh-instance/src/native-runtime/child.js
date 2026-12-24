@@ -40,6 +40,19 @@ export function childReadiness({ ctx, appReady, web, stopped }) {
   } catch { return null }
 }
 
+/**
+ * Give this child's DSH the main DSH's pnpm (installation.js mainPackageManager; DESIGN §28), as a
+ * packaged DSH gives its own: every package operation reads `profileContext.packageManager` when it
+ * runs. DSH takes it only from the launcher that calls its `runCli`; the child is started through
+ * DSH's own command, so it is set here, before the child is ready. The file has no size limit: it
+ * holds the main process's environment.
+ */
+async function usePackageManager(ctx, directory) {
+  const { command, args, env } = JSON.parse(await readPrivate(path.join(directory, RUNTIME.packageManager), Infinity))
+  // null: unset for pnpm, whatever this child's private environment holds.
+  ctx.profileContext.packageManager = { command, args, env: Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value ?? undefined])) }
+}
+
 /** Mounted only by the explicit private CLI overlay, not the legacy Fishball entrypoint. */
 export async function applyNativeChild(ctx, config) {
   // Imported here, not at the top: the module opens the parent pipe (fd 3) as it loads, so a static
@@ -78,6 +91,7 @@ export async function applyNativeChild(ctx, config) {
       core.set(entry.name, physical)
     } else if (core.has(entry.name) && core.get(entry.name) !== physical) fail('CHILD_RESOLUTION_MISMATCH')
   }
+  await usePackageManager(ctx, directory)
   const secret = await readPrivate(path.join(paths.root, RUNTIME.secret))
   // T16's provider-sync target, the hosted token's channel (credential.js), onboarding's
   // child-model channel (child-model.js) and the exposure channel (exposure.js), each on its own
