@@ -7,18 +7,16 @@
  * State: { registry, packages: {name: {versions: {v: {bundle, deprecated?, engines?}}, tags}},
  *   down: {listing: [key], all: [key]}  key 'own' = no --registry flag, else the registry URL;
  *   addMode: {name: 'clean' | 'dirty' | 'wrong' | 'other' | 'blocked'}, other: name, repairFails, hold: {key: file} }.
- * A lockfile is `pnpm-lock.yaml` holding one `# fbtest-lock <json>` line: name → resolved version;
- * `install` materializes node_modules from it, as a frozen-lockfile install does.
+ * The files it writes are profile-files.mjs's; `install` materializes node_modules from the lockfile,
+ * as a frozen-lockfile install does.
  */
 import fs from 'node:fs'
-import path from 'node:path'
+import { profileFiles } from './profile-files.mjs'
 
 const argv = process.argv.slice(2)
 const state = JSON.parse(fs.readFileSync(process.env.FBTEST_CPU_STATE, 'utf8'))
 fs.appendFileSync(process.env.FBTEST_CPU_LOG, JSON.stringify({ argv }) + '\n')
-const cwd = process.cwd()
-const LOCK = 'pnpm-lock.yaml'
-const MARK = '# fbtest-lock '
+const profile = profileFiles(process.cwd())
 const PATCH = 'cordis.patch.yml'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -33,28 +31,6 @@ const positional = () => argv.filter((a) => !a.startsWith('-'))
 function split(spec) {
   const at = spec.indexOf('@', spec.startsWith('@') ? 1 : 0)
   return at < 0 ? { name: spec } : { name: spec.slice(0, at), version: spec.slice(at + 1) }
-}
-const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
-const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2)) }
-function readLock() {
-  const file = path.join(cwd, LOCK)
-  if (!fs.existsSync(file)) return undefined
-  const line = fs.readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith(MARK))
-  return line ? JSON.parse(line.slice(MARK.length)) : {}
-}
-const writeLock = (map) => fs.writeFileSync(path.join(cwd, LOCK), "lockfileVersion: '9.0'\n" + MARK + JSON.stringify(map) + '\n')
-function placeModule(name, version) {
-  const dir = path.join(cwd, 'node_modules', name)
-  const previous = fs.existsSync(path.join(dir, 'package.json')) ? readJson(path.join(dir, 'package.json')) : {}
-  writeJson(path.join(dir, 'package.json'), { ...previous, name, version, dsh: { bundle: { patch: './' + PATCH } } })
-  fs.writeFileSync(path.join(dir, PATCH), '[]\n')
-}
-function installed(name, version, { lock = true } = {}) {
-  const manifest = readJson(path.join(cwd, 'package.json'))
-  manifest.dependencies = { ...manifest.dependencies, [name]: version }
-  writeJson(path.join(cwd, 'package.json'), manifest)
-  placeModule(name, version)
-  if (lock) writeLock({ ...(readLock() ?? {}), [name]: version })
 }
 
 const [command] = positional()
@@ -87,21 +63,17 @@ if (command === 'config') {
   const mode = state.addMode?.[name]
   if (mode === 'clean') fail('fbtest: the scripted installation failed')
   if (mode === 'blocked') fail('ERR_PNPM_IGNORED_BUILDS  Ignored build scripts: fbtest-native-dep')
-  if (mode === 'dirty') { installed(name, version); fail('fbtest: the scripted installation failed after writing') }
-  if (mode === 'wrong') installed(name, state.wrongVersion ?? version)
-  else installed(name, version)
-  if (mode === 'other') installed(state.other, state.otherVersion)
+  if (mode === 'dirty') { profile.installed(name, version); fail('fbtest: the scripted installation failed after writing') }
+  if (mode === 'wrong') profile.installed(name, state.wrongVersion ?? version)
+  else profile.installed(name, version)
+  if (mode === 'other') profile.installed(state.other, state.otherVersion)
 } else if (command === 'install') {
   await hold('install')
   if (state.repairFails) fail('fbtest: the scripted repair failed')
-  for (const [name, version] of Object.entries(readLock() ?? {})) placeModule(name, version)
+  for (const [name, version] of Object.entries(profile.lock() ?? {})) profile.placeModule(name, version)
 } else if (command === 'remove') {
   const name = positional()[1]
-  const manifest = readJson(path.join(cwd, 'package.json'))
-  delete manifest.dependencies?.[name]
-  writeJson(path.join(cwd, 'package.json'), manifest)
-  fs.rmSync(path.join(cwd, 'node_modules', name), { recursive: true, force: true })
-  const lock = readLock()
-  if (lock) { delete lock[name]; writeLock(lock) }
+  await hold('remove:' + name)
+  profile.removed(name)
 }
 process.exit(0)

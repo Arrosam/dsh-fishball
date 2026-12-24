@@ -21,8 +21,11 @@
  * version of every direct dependency and the bundle selection are recorded. DSH restores its files
  * on a failed install; this module then compares against that baseline and, only if it differs,
  * writes the two files back and reinstalls the frozen lockfile with DSH's runner, then compares
- * again. Only an equal comparison is reported as verified; otherwise recovery is required and
- * package changes are refused until a later check finds the tree equal to that baseline again.
+ * again. All of it runs under the one profile lock DSH takes for the update (child-plugins.js
+ * `within`), so a change made on Fishball's own Plugins page falls before the record or after the
+ * comparison and is never taken for the update's (design §28). Only an equal comparison is reported
+ * as verified; otherwise recovery is required and package changes are refused until a later check
+ * finds the tree equal to that baseline again, or repaired after Fishball's page changed the files.
  * The baseline is held in memory, not journalled to disk (a deviation from the design's journal):
  * after a reload of this row an unverified tree is no longer known.
  */
@@ -98,14 +101,16 @@ const publicCheck = ({ registry: _registry, ...check }) => check
  * @param options.profileReady - () => boolean.
  * @param options.enabled - () => boolean: the instance is switched on.
  * @param options.owned - (name) => boolean: instance-owned bundles are never checked or updated.
- * @param options.runPnpm - (args) => Promise: DSH's runner in the child profile; rejects on failure.
- * @param options.atomicWrite - () => Promise of dsh-atomic-write ({withFileLock, writeFileAtomic}).
+ * @param options.locked - (task) => Promise: runs `task` under DSH's profile lock.
+ * @param options.runPnpm - (args) => Promise: DSH's runner in the child profile, for a caller that
+ *   holds the profile lock; rejects on failure.
+ * @param options.atomicWrite - () => Promise of dsh-atomic-write ({writeFileAtomic}).
  * @param options.onUpdateState - (listener({requestId, step})) => off: DSH's plugin-manager/update-state events.
  * @param options.outcome - child-plugins.js's reading of DSH's answers and its refusal shape:
  *   {installed(result), code(result), refusal(code), codeOf(error)}.
  * @param options.warn - logger.
  */
-export function createChildPluginUpdates({ facts, manager, gate, profileReady, enabled, owned, runPnpm, atomicWrite, onUpdateState, outcome, warn }) {
+export function createChildPluginUpdates({ facts, manager, gate, profileReady, enabled, owned, locked, runPnpm, atomicWrite, onUpdateState, outcome, warn }) {
   /** Held checks by package name, from the last check. */
   let checks = new Map()
   let checkedAt = null
@@ -115,9 +120,10 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
   let staged = []
   /** Increases with every staged update; a settled start clears only what was staged before it began. */
   let marks = 0
-  /** Set when a failed item's files could not be verified; its baseline releases it once the tree equals it again. */
+  /** Set when a failed item's files could not be verified; a later check releases it (recover). */
   let recovery = null
-  let recoveryBase = null
+  /** What `recover` needs: {base: the recorded baseline, left: the files as the failed restore left them}. */
+  let unverified = null
 
   const { refusal } = outcome
   const file = (name) => path.join(facts.dir, name)
@@ -174,12 +180,8 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
   async function runCheck(live) {
     try {
       checks = new Map()
-      // An unverified tree is repaired toward its baseline first (the same restore a failed item
-      // runs), and released only when it then compares equal to that baseline.
-      if (recoveryBase !== null) {
-        const { verified } = await restore(recoveryBase, { name: recovery.name })
-        if (verified) { recovery = null; recoveryBase = null }
-      }
+      // An unverified tree is repaired first, and released only when verified.
+      if (unverified !== null && await recover()) { recovery = null; unverified = null }
       // Serial on purpose: DSH bounds each lookup, not a whole refresh, and a slow registry should
       // see one package's lookups at a time (DSH's own page checks serially too).
       for (const bundle of await eligible(live)) {
@@ -215,49 +217,96 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
   }
 
   /**
-   * Put the baseline back if the files differ from it, then verify.
-   * @returns {{verified: boolean, rewrote: boolean}} rewrote: the files had to be written back here.
+   * Put the baseline back if the files differ from it, then verify. The caller holds the profile lock.
+   * @returns {{verified: boolean, rewrote: boolean, left: object}} rewrote: the files had to be
+   *   written back here; left: the profile afterwards (snapshot).
    */
   async function restore(base, item) {
-    if (unchanged(await snapshot(), base)) return { verified: true, rewrote: false }
+    const now = await snapshot()
+    if (unchanged(now, base)) return { verified: true, rewrote: false, left: now }
     item.phase = U.phase.restoring
     try {
-      const { withFileLock, writeFileAtomic } = await atomicWrite()
-      const live = await manager()
+      const { writeFileAtomic } = await atomicWrite()
       const options = { mode: U.files.mode }
-      await withFileLock(file(U.files.manifest), async () => {
-        await writeFileAtomic(file(U.files.manifest), base.manifestText, options)
-        await writeFileAtomic(file(U.files.lockfile), base.lock, options)
-      }, { waitMs: live.lockWaitMs })
+      await writeFileAtomic(file(U.files.manifest), base.manifestText, options)
+      await writeFileAtomic(file(U.files.lockfile), base.lock, options)
       await runPnpm([...U.repair])
     } catch (error) { warn(U.log.restore, item.name, outcome.codeOf(error)) }
-    return { verified: unchanged(await snapshot(), base), rewrote: true }
+    const left = await snapshot()
+    return { verified: unchanged(left, base), rewrote: true, left }
+  }
+
+  /**
+   * Repair the tree a failed restore left unverified: toward its baseline, by the same restore; or, when
+   * Fishball's own Plugins page changed the files since, from the files as they are now, so that change
+   * stays. The second counts as verified once every declared package is installed.
+   * @returns {Promise<boolean>} verified
+   */
+  async function recover() {
+    const { base, left } = unverified
+    const { name } = recovery
+    try {
+      return await locked(async () => {
+        const now = await snapshot()
+        if (unchanged(now, base) || (now.manifestText === left.manifestText && now.lock === left.lock)) {
+          const restored = await restore(base, { name })
+          unverified = { base, left: restored.left }
+          return restored.verified
+        }
+        await runPnpm([...U.repair])
+        return Object.values((await snapshot()).resolved).every((own) => own !== null)
+      })
+    } catch (error) {
+      warn(U.log.restore, name, outcome.codeOf(error))
+      return false
+    }
   }
 
   /** One item: precheck, DSH's update, verification; a failure ends with a verified baseline or recovery. */
   async function updateOne(live, item, held) {
     item.state = U.item.running
     item.phase = U.phase.checking
-    let base
     try {
       const current = (await eligible(live)).find((bundle) => bundle.name === item.name)
       if (current === undefined || current.version !== item.from) return { code: U.code.stale }
       if (!existsSync(file(U.files.lockfile))) return { code: U.code.noLockfile }
-      base = await snapshot()
-      await removeLeftoverLinks(facts.dir)
     } catch (error) { return { code: outcome.codeOf(error) } }
     const requestId = randomUUID()
     // DSH's own steps name the phase the owner sees (checking, installing, restoring).
     const off = onUpdateState(({ requestId: id, step } = {}) => { if (id === requestId && Object.hasOwn(U.dshStep, step)) item.phase = U.dshStep[step] })
+    /** What became of the profile under the lock; undefined when DSH refused before it took the lock. */
+    let under
+    /** Record, install, compare and, on a failure, restore: DSH calls it holding the profile lock. */
+    const verified = async (operation) => {
+      const base = await snapshot()
+      // Changed on Fishball's own page while this update asked the registry or waited for the lock.
+      if (base.resolved[item.name]?.version !== item.from) {
+        under = { stale: true }
+        throw Object.assign(new Error(U.code.stale), { code: U.code.stale })
+      }
+      under = { verified: false, base, left: base }
+      await removeLeftoverLinks(facts.dir)
+      let done
+      let failure
+      try { done = await operation() } catch (error) { failure = { error } }
+      item.phase = U.phase.verifying
+      if (failure === undefined && installedExactly(await snapshot(), base, item.name, item.to)) under = { ok: true }
+      else under = { base, ...await restore(base, item) }
+      if (failure !== undefined) throw failure.error
+      return done
+    }
     let answer
-    try { answer = await live.updateBundle(item.name, item.to, { registry: held.registry, requestId }) } catch { answer = undefined } finally { off() }
-    item.phase = U.phase.verifying
+    try {
+      answer = await live.within(verified, () => live.updateBundle(item.name, item.to, { registry: held.registry, requestId }))
+    } catch { answer = undefined } finally { off() }
+    if (under?.ok) return { ok: true }
+    if (under?.stale) return { code: U.code.stale }
     const installed = answer !== undefined && outcome.installed(answer.result)
-    if (installed && installedExactly(await snapshot(), base, item.name, item.to)) return { ok: true }
     const code = installed ? U.code.verification : outcome.code(answer?.result)
-    const { verified, rewrote } = await restore(base, item)
+    // Refused before the lock: nothing was written. An install that never came through `verified` was not checked.
+    if (under === undefined) return { code, verified: !installed, wrote: false }
     // Written: pnpm ran (DSH's packageResult) or the files had to be put back here.
-    return { code, verified, wrote: answer?.result?.packageResult !== undefined || rewrote, base }
+    return { code, ...under, wrote: answer?.result?.packageResult !== undefined || under.rewrote }
   }
 
   /** The running job's end, awaited by a start so it never reads a tree pnpm is writing. */
@@ -284,7 +333,7 @@ export function createChildPluginUpdates({ facts, manager, gate, profileReady, e
         if (result.verified === false) {
           item.recovery = U.recovery.required
           recovery = { name: item.name, code: result.code }
-          recoveryBase = result.base ?? null
+          unverified = result.base === undefined ? null : { base: result.base, left: result.left }
           warn(U.log.recovery, item.name)
         } else if (result.wrote) {
           // Something was written and the baseline compared equal again: a verified rollback.

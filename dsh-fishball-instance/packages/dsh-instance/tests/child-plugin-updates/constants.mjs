@@ -79,6 +79,17 @@ export const WORDS = Object.freeze({
  */
 export const TAB_POLL = Object.freeze({ pollMs: 1000, quietMs: 3500, polls: Object.freeze([1, 3]), checkedAt: 1764450000000 })
 
+/**
+ * How the installation of `name` fails (fake-pnpm.mjs addMode): [part, scripted state]. In the last
+ * row the run itself also adds `other`.
+ */
+export const failuresOf = (name, other) => Object.freeze([
+  ['clean failure', { addMode: { [name]: 'clean' } }],
+  ['failure after writing', { addMode: { [name]: 'dirty' } }],
+  ['wrong version resolved', { addMode: { [name]: 'wrong' }, wrongVersion: '1.1.9' }],
+  ['another dependency changed', { addMode: { [name]: 'other' }, other, otherVersion: '2.0.0' }],
+])
+
 /** The fixture registry and packages. */
 export const FIX = Object.freeze({
   old: '1.0.0',
@@ -94,6 +105,8 @@ export const FIX = Object.freeze({
   pollMs: 10,
   /** How long a case lets a serial check go on before saying a second lookup has not started (not a deadline). */
   serialGraceMs: 400,
+  /** How long one side is left waiting for the lock the other holds, so that both really overlap (not a deadline). */
+  overlapMs: 800,
   tempPrefix: 'dshi-test-cpu-',
   shipped: '@deepseek-ai/dsh-experimental-session-search',
   newSpec: 'fbtest-cpu-new@1.0.0',

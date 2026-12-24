@@ -162,6 +162,22 @@ async function mountManager(ctx, facts) {
     async publishAndReload() {
       return { warnings: [] }
     }
+
+    /**
+     * Run `run`, one package change of this manager, with `around(operation)` called in place of DSH's
+     * operation once DSH holds the profile lock: what `around` does before and after `operation()`
+     * cannot interleave with a change made on the child's own Plugins page (design §28).
+     */
+    async within(around, run) {
+      this.around = around
+      try { return await run() } finally { this.around = undefined }
+    }
+
+    /** DSH's private step that takes the profile lock for every change and runs `operation` under it. */
+    change(operation, ...facts) {
+      const { around } = this
+      return super.change(around === undefined ? operation : (result) => around(() => operation(result)), ...facts)
+    }
   }
   // `connection` is isolated too: DSH's manager registers the exact Fetch route
   // /api/plugin-manager/detail-file in its constructor, which DSH's own manager already holds, and
@@ -253,19 +269,24 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
   }
 
   /**
-   * The child's bundle list with `change` applied, written with a backup; unchanged lists are not
-   * written. Under DSH's own profile lock (dsh-atomic-write `withFileLock` on the profile's
-   * package.json, the lock runPluginCommand and the manager's changes take), so it never
+   * Run `task` under DSH's own profile lock (dsh-atomic-write `withFileLock` on the profile's
+   * package.json, the lock runPluginCommand and both managers' changes take), so it never
    * interleaves with a pnpm run on the child profile; it waits as long as those do (lockWaitMs).
    */
+  async function locked(task) {
+    const [{ withFileLock }, live] = await Promise.all([hostModule(facts, C.module.atomicWrite), requireManager()])
+    return withFileLock(path.join(facts.dir, RUNTIME.profile.manifest), task, { waitMs: live.lockWaitMs })
+  }
+
+  /** The child's bundle list with `change` applied, written with a backup; unchanged lists are not written. */
   async function writeBundles(change) {
-    const [boot, { withFileLock }, live] = await Promise.all([hostModule(facts, C.module.boot), hostModule(facts, C.module.atomicWrite), requireManager()])
-    await withFileLock(path.join(facts.dir, RUNTIME.profile.manifest), async () => {
+    const boot = await hostModule(facts, C.module.boot)
+    await locked(async () => {
       const manifest = boot.readProfileManifest(RUNTIME.profileName, facts.dir)
       const current = manifest.dsh?.profile?.bundles ?? []
       const next = change(current)
       if (next.length !== current.length || next.some((name, index) => name !== current[index])) await writeProfileBundles(boot, facts.dir, manifest, next)
-    }, { waitMs: live.lockWaitMs })
+    })
   }
   // Appended: placement.js puts the Fishball set back last at the start the restart runs (R-FB-12).
   const addBundle = (name) => writeBundles((current) => (current.includes(name) ? current : [...current, name]))
@@ -297,12 +318,15 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
     live.installedFrom.delete(name)
   }
 
-  /** DSH's runner in the child profile with the main manager's bounds; rejects when pnpm fails. */
-  async function runChildPnpm(args, failure) {
+  /**
+   * DSH's runner in the child profile with the main manager's bounds; rejects when pnpm fails.
+   * It takes the profile lock itself, unless the caller holds it (`holdsLock`).
+   */
+  async function runChildPnpm(args, failure, { holdsLock = false } = {}) {
     const live = await requireManager()
-    const { runPluginCommand } = await hostModule(facts, C.module.operations)
+    const { runPluginCommand, runProfilePnpm } = await hostModule(facts, C.module.operations)
     const pnpm = facts.packageManager ?? { command: live.pnpmCommand }
-    const result = await runPluginCommand(
+    const result = await (holdsLock ? runProfilePnpm : runPluginCommand)(
       { profile: facts.name, dir: facts.dir, installAnchor: facts.installAnchor, cwd: facts.cwd, home: facts.home },
       args,
       {
@@ -333,10 +357,10 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
   })
 
   const updates = createChildPluginUpdates({
-    facts, gate, profileReady, enabled, warn, outcome,
+    facts, gate, profileReady, enabled, warn, outcome, locked,
     manager: requireManager,
     owned: (name) => OWN.has(name),
-    runPnpm: (args) => runChildPnpm(args, C.code.operation),
+    runPnpm: (args) => runChildPnpm(args, C.code.operation, { holdsLock: true }),
     atomicWrite: () => hostModule(facts, C.module.atomicWrite),
     // DSH emits its update steps on the row's context (the manager's ownerContext is a child of it).
     onUpdateState: (listener) => ctx.on(C.updateState, listener),
@@ -407,8 +431,8 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
           dropped = cancelled.delete(requestId)
         }
         if (dropped) return refusal(C.cancelled)
-        await removeLeftoverLinks(facts.dir)
-        const result = await live.installBundle(spec, { enabled: false, requestId, ...(approvedBuilds === undefined ? {} : { approvedBuilds }) })
+        const unlinked = async (operation) => { await removeLeftoverLinks(facts.dir); return operation() }
+        const result = await live.within(unlinked, () => live.installBundle(spec, { enabled: false, requestId, ...(approvedBuilds === undefined ? {} : { approvedBuilds }) }))
         if (result.application === C.cancelled) return refusal(C.cancelled)
         if (!outcome.installed(result)) {
           // Only a run pnpm stopped for scripts is build-blocked; DSH lists every undecided build in the profile.
@@ -475,7 +499,7 @@ export function createChildPlugins({ ctx, restart, enabled, warn }) {
         // pnpm first: a failed removal answers remove-failed and leaves the list as it was. An
         // installation-owned copy is never removed by pnpm; dropping it from the list is all.
         if (bundle.installed && bundle.availability !== C.shipped) await removeUnlinked(facts.dir, name, () => removePackage(name))
-        await removeLeftoverLinks(facts.dir)
+        await locked(() => removeLeftoverLinks(facts.dir))
         await dropBundle(name)
         return { ok: true, name, applied: applyChange() }
       })

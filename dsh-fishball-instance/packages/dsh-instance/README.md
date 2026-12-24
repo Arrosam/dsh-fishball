@@ -291,7 +291,10 @@ compared with its baseline and, if needed, put back and reinstalled from the fro
 DSH's runner; only an equal comparison after a write is reported as rolled back (a refusal before
 pnpm ran says "not updated"). Otherwise every package change is refused (`recovery-required`) until
 a **Check for updates** restores the files toward that baseline (the same restore and frozen-lockfile
-reinstall) and finds them equal again; the instance's Restart and Retry wait meanwhile. The baseline is held in
+reinstall) and finds them equal again; the instance's Restart and Retry wait meanwhile. If Fishball's own page
+changed the files meanwhile, that check keeps the change and only repairs the installed files. Each item, from the
+record to the comparison and restore, runs under DSH's profile lock, so a change on that page comes before or after it
+and is kept; a plugin changed there while its update waited is not updated (`stale-check`). The baseline is held in
 memory only (not journalled): after a reload of the instance row an unverified tree is not known. An
 item without a lockfile is refused before anything is written; a run DSH stopped for build scripts
 fails as `build-blocked` (no script approval is offered for an update). Any successful install,
