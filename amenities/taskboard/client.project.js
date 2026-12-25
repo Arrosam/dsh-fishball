@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
   chunk: 'client.project.js',
   factory() {
     function part({
-      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, button, iconButton, native, Notice, marked, moveFocus, useDialogFocus,
+      React, h, ui, BOARD, S, HOOK, request, classes, sendable, overChars, pressed, button, iconButton, native, Notice, marked, moveFocus, useDialogFocus,
       ProjectIcon, projectIconKey, projectIconLabel, seatAttrs, projectStateOf, canOpenProjectSession, projectOpenLine,
     }) {
       const { IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconTrashOutlineRegular, IconUnarchiveOutlineRegular } = ui
@@ -302,7 +302,7 @@ window.__ModuleLoader__.load({
         const askDelete = () => { setMenuOpen(false); supersede(dropLookup); write.clear(); void deletion?.ask?.() }
         const closeMenu = () => { setMenuOpen(false); menuRef.current?.querySelector?.('button')?.focus?.({ preventScroll: true }) }
         const onKeyDown = (event) => {
-          if (event.key !== BOARD.key.escape) return
+          if (!pressed(event, BOARD.key.escape)) return
           if (editingName) { event.preventDefault(); event.stopPropagation(); cancelEditName() }
           else if (briefOpen) { event.preventDefault(); event.stopPropagation(); setBriefOpen(false); rootRef?.current?.querySelector?.(`[${HOOK.action}="${BOARD.action.startWithBrief}"]`)?.focus?.({ preventScroll: true }) }
           else if (menuOpen) { event.preventDefault(); event.stopPropagation(); closeMenu() }
@@ -321,8 +321,8 @@ window.__ModuleLoader__.load({
               'aria-label': t('projectName'), 'aria-invalid': over || undefined, [HOOK.projectNameInput]: true, disabled: write.busy,
               onChange: (event) => setNameDraft(event.target.value),
               onKeyDown: (event) => {
-                if (event.key === BOARD.key.escape) { event.preventDefault(); event.stopPropagation(); cancelEditName() }
-                else if (event.key === BOARD.key.enter) { event.preventDefault(); event.stopPropagation(); void submitName(event) }
+                if (pressed(event, BOARD.key.escape)) { event.preventDefault(); event.stopPropagation(); cancelEditName() }
+                else if (pressed(event, BOARD.key.enter)) { event.preventDefault(); event.stopPropagation(); void submitName(event) }
               },
             }),
             button(t('save'), (event) => { event.preventDefault(); void submitName(event) }, { variant: BOARD.variant.primary, disabled: write.busy || !nameReady, [HOOK.action]: BOARD.action.saveProjectName }),
@@ -372,7 +372,7 @@ window.__ModuleLoader__.load({
                   ref: index === 0 ? briefFirstRef : undefined, type: BOARD.native.text, className: S.input, value: brief[field.key], disabled: write.busy,
                   'aria-label': t(field.label),
                   onChange: (event) => setBrief((current) => ({ ...current, [field.key]: event.target.value })),
-                  onKeyDown: (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); void submitBrief(event) } },
+                  onKeyDown: (event) => { if (pressed(event, BOARD.key.enter)) { event.preventDefault(); void submitBrief(event) } },
                 }))),
             h('div', { className: S.projectActions },
               button(t('start'), (event) => { event.preventDefault(); void submitBrief(event) }, { variant: BOARD.variant.primary, disabled: write.busy || !briefReady, [HOOK.action]: BOARD.action.confirmStartBrief })))

@@ -41,7 +41,7 @@ const FIELD = Object.freeze({
   reportOwnArgs: Object.freeze(['taskId', 'text', 'expectedVersion']),
   /** A move is its own shape: only these may travel with `project_id`. */
   moveArgs: Object.freeze(['id', 'project_id', 'expectedVersion']),
-  readArgs: Object.freeze(['taskIds', 'project']),
+  readArgs: Object.freeze(['taskIds', 'project', 'archived']),
   memoArgs: Object.freeze(['id', 'text', 'delete']),
 })
 
@@ -78,7 +78,8 @@ export function taskInScope(doc, taskId, field, scope) {
 export function projectForScope(doc, value, field, view, scope) {
   const own = doc.projects.find((item) => item.id === scope.projectId)
   if (!own) throw refusal(CODE.projectNotOwned, field)
-  if (value === undefined) return own
+  // Its own path first: an archived Project beside it may have had the same.
+  if (value === undefined || value === own.id || (typeof value === 'string' && value.normalize(PROJECT.normalForm) === view.path(own.id))) return own
   let project
   try { project = resolveProject(doc, value, field, view) } catch (error) {
     if (error?.code === CODE.projectNotFound) throw refusal(CODE.projectNotOwned, field)

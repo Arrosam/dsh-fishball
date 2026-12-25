@@ -110,11 +110,13 @@ export function taskView(doc, task, { stateOf, projects = projection(doc) } = {}
 /**
  * The whole board. `taskIds` narrows the tasks; `project` narrows them to that folder's direct tasks
  * and adds its `scope`. `listed`: the listed sessions, so unattached ones show as unassigned.
+ * `shows(projectId)`: the Projects it holds, with their tasks, procedures and counts; every one unless given (the page).
  */
-export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, project }) {
-  const projects = projection(doc)
+export function boardView(doc, { stateOf, now, timeZone, targets, listed, managerSessionId, taskIds, project, shows = () => true }) {
+  const projects = projection(doc, shows)
   const attached = new Set(activeBindings(doc).map(sessionKey))
-  const wanted = doc.tasks.filter((task) => (taskIds === undefined || taskIds.includes(task.id)) && (project === undefined || task.project_id === project.id))
+  const shown = doc.tasks.filter((task) => shows(task.project_id))
+  const wanted = shown.filter((task) => (taskIds === undefined || taskIds.includes(task.id)) && (project === undefined || task.project_id === project.id))
   const scope = project && projects.entry(project)
   return {
     ok: true, revision: doc.revision, managerSessionId: managerSessionId ?? null, timeZone, now, paused: doc.paused,
@@ -122,11 +124,11 @@ export function boardView(doc, { stateOf, now, timeZone, targets, listed, manage
     targets: targets.map(({ targetId, name, state }) => ({ targetId, name: name ?? null, state })),
     unassigned: listed.filter((session) => !attached.has(sessionKey(session)))
       .map(({ targetId, sessionId, title, state }) => ({ targetId, sessionId, title, state })),
-    unfinished: unfinishedCount(doc),
+    unfinished: unfinishedCount({ tasks: shown }),
     memos: doc.memos, watchHooks: savedWatches(doc),
     defaultProjectId: PROJECT.defaultId,
-    projects: projects.entries(),
-    procedures: doc.procedures.map((item) => libraryEntry(doc, projects, item)),
+    projects: projects.entries().filter(({ id }) => shows(id)),
+    procedures: doc.procedures.filter((item) => item.project_id === null || shows(item.project_id)).map((item) => libraryEntry(doc, projects, item)),
     home: projects.home,
     ...(scope ? { scope: { project: projects.ref(scope.id), direct: scope.direct, subtree: scope.subtree } } : {}),
     tasks: wanted.map((task) => taskView(doc, task, { stateOf, projects })),

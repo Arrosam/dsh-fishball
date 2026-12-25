@@ -104,6 +104,8 @@ window.__ModuleLoader__.load({
         /** The Reopen line's bound, restated from the host (OWNER.instructionChars), in its unit: code points of the trimmed line. */
         instructionChars: 500,
         key: Object.freeze({ enter: 'Enter', escape: 'Escape' }),
+        /** The keyCode of a key an input method took. */
+        imeKeyCode: 229,
         pathSeparator: '/',
         classSeparator: ' ',
         textSeparator: ' · ',

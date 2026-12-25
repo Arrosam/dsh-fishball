@@ -247,11 +247,12 @@ export async function boardTab(t, { sessionId = FIXTURE.manager, quotes = quoteS
       await page.settled()
     },
     async hover(node) { node.props.onMouseEnter?.({ currentTarget: node, target: node }); await page.settled() },
-    async keyBubbling(node, key) {
+    /** `more`: what else the event carries (an input method's `keyCode`, `nativeEvent`). */
+    async keyBubbling(node, key, more = {}) {
       if (!node) throw new Error('no node for key ' + key)
       const parents = new Map(tab.walk().map(({ node: n, parent }) => [n, parent]))
       let stopped = false
-      const event = { key, code: key, preventDefault() {}, stopPropagation() { stopped = true }, target: node, nativeEvent: { isComposing: false } }
+      const event = { key, code: key, preventDefault() {}, stopPropagation() { stopped = true }, target: node, nativeEvent: { isComposing: false }, ...more }
       for (let at = node; at && !stopped; at = parents.get(at)) at.props.onKeyDown?.({ ...event, currentTarget: at })
       await page.settled()
     },

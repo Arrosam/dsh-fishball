@@ -415,12 +415,12 @@ test('TB2A-MESSAGE-EP/BVA/DT: taskboard_project_message validates args (exact te
     assertUnchanged(w, before, label)
     assert.equal(w.projectCalls.message.length, messageBefore, label + ': core message not called')
   }
-  // Archived Project session refuses project-archived before delegation (by ID and by exact path).
+  // An archived Project is not there for main (2026-12-25): project-not-found before delegation (by ID and by exact path).
   w.archiveProject(archivedId)
   for (const project of [archivedId, 'fbtest Archived']) {
     const before = snapshot(w)
     const messageBefore = w.projectCalls.message.length
-    refusal(await w.callMain(T.projectMessage, { project, text: 'fbtest archived text' }, { callId: 'call-msg-archived' }), C.projectArchived)
+    refusal(await w.callMain(T.projectMessage, { project, text: 'fbtest archived text' }, { callId: 'call-msg-archived' }), C.projectNotFound)
     assertUnchanged(w, before, 'archived Project')
     assert.equal(w.projectCalls.message.length, messageBefore, 'archived: core message not called')
   }

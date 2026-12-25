@@ -433,10 +433,11 @@ function derive(doc, { stateOf, held, newId, restart, taskRecovery, warn, now, l
         } else if (ownTurn !== undefined || (!toTask && !wake.pendingKey) || inherited) {
           // A quiet or resumed stalled unit never starts its task's restart recovery: it would wake its siblings off a turn end.
           if (!toTask && !quiet && !resume && wake.admission && restart.get(id) === wake.admission && !doc.paused) recovery ??= newId(SCHEDULE.notice.wake)
-          if (inherited) {
+          // While the owner's Stop of main stands nothing is told; the admission is kept, as main's own is, and decided once that ends.
+          if (inherited && !doc.paused) {
             restart.delete(id)
             // A Session whose last turn failed waits for its manager, who was told: a restart is no new try.
-            if (!doc.paused && !isAtRest(doc, task.id) && doc.wakes[task.id]?.failed === undefined && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
+            if (!isAtRest(doc, task.id) && doc.wakes[task.id]?.failed === undefined && recoverTask(task)) recovery ??= newId(SCHEDULE.notice.wake)
           }
           if (resume) resumed.push({ id, edge: wake.edge })
           else if (!quiet && !waiting && (ownTurn !== undefined || !toTask || recovery !== undefined)) {

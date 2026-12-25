@@ -53,7 +53,7 @@ function moveFixture() {
   }
 }
 
-test('TB2A-MOVE-DT: only the source manager can move its own task; destination must exist, be an ID, active (bound non-archived session) and not deleting; archived -> project-archived, legacy/starting/start-failed -> project-session-unavailable; active destination and Default moves succeed', async (t) => {
+test('TB2A-MOVE-DT: only the source manager can move its own task; destination must exist, be an ID, active (bound non-archived session) and not deleting; archived -> project-not-found, legacy/starting/start-failed -> project-session-unavailable; active destination and Default moves succeed', async (t) => {
   const { ids, doc } = moveFixture()
   const w = await indexWorld(t, { doc })
   // Startup recovery continued the seeded interrupted start with the fake core's default success (a failed start is left
@@ -85,7 +85,7 @@ test('TB2A-MOVE-DT: only the source manager can move its own task; destination m
   const rows = [
     ['missing id', tid(10), pid(999), C.projectNotFound],
     ['path not id', tid(11), 'fbtest Move Dest', undefined],
-    ['archived destination', tid(12), ids.archived, C.projectArchived],
+    ['archived destination', tid(12), ids.archived, C.projectNotFound],
     ['legacy destination', tid(13), ids.legacy, C.projectSessionUnavailable],
     ['starting destination', tid(14), ids.starting, C.projectSessionUnavailable],
     ['start-failed destination', tid(15), ids.failed, C.projectSessionUnavailable],

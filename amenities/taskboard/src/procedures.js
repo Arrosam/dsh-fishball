@@ -8,6 +8,7 @@ import { PROCEDURE } from './constants/procedures.js'
 import { STATUS } from './constants/statuses.js'
 import { CODE } from './constants/transitions.js'
 import { actionArgs, checkFields, checkVersion, invalid, refusal, revisedTask, taskText } from './input.js'
+import { isHidden } from './project-handoff.js'
 import { projectById, projectName } from './projects.js'
 
 const { pending: PENDING, skipped: SKIPPED } = PROCEDURE.status
@@ -101,11 +102,11 @@ export function deleteProcedure(doc, args) {
   return { doc: { ...doc, procedures: doc.procedures.toSpliced(index, 1) }, deleted: args.id, tasks_using: tasksUsing(doc, args.id) }
 }
 
-/** The procedures a task in `projectId` may use (the owner, Q2: subprojects inherit): its Project's, each ancestor's nearest first, the global ones. */
+/** The procedures a task in `projectId` may use (the owner, Q2: subprojects inherit): its Project's, each ancestor's nearest first but an archived one's, the global ones. */
 export function availableTo(doc, projectId) {
   const byId = new Map(doc.projects.map((project) => [project.id, project]))
   const scopes = []
-  for (let project = byId.get(projectId); project; project = byId.get(project.parent_project_id)) scopes.push(project.id)
+  for (let project = byId.get(projectId); project; project = byId.get(project.parent_project_id)) if (!isHidden(doc, project, projectId)) scopes.push(project.id)
   scopes.push(null)
   return scopes.flatMap((scope) => doc.procedures.filter((item) => item.project_id === scope))
 }

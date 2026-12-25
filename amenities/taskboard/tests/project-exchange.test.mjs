@@ -9,7 +9,7 @@ import { P, T1, accepted, clone, fixture, json, refused, withWords, world } from
 import { project } from './ps1-worker/unstarted.mjs'
 
 const { projectExchange: EXCHANGE, projectSearch: SEARCH, append: APPEND } = TB2A.tool
-const CODE = Object.freeze({ notRelated: 'project-not-related', archived: 'project-archived' })
+const CODE = Object.freeze({ notRelated: 'project-not-related', archived: 'project-not-found' })
 const ROUTE = '/api/fishball-taskboard/project-exchange'
 const ARCHIVED = 'archived-descendants'
 const MAX = Object.freeze({ excerpts: 5, codePoints: 240 })
