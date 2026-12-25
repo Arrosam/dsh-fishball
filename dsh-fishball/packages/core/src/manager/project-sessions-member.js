@@ -135,6 +135,11 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
     try { return ctx.get(services.workspaceRegistry) } catch { return undefined }
   }
 
+  /** Whether DSH runs an Agent of this session now. */
+  function liveNow(sessionId) {
+    try { return ctx.get(PROJECT_SESSION.services.agents)?.get?.(sessionId) !== undefined } catch { return false }
+  }
+
   /** Error code of a handoff refusal, or the resume-failed fallback. */
   const reopenCodeOf = (error) => (typeof error?.code === 'string' && error.code !== ''
     ? error.code : PROJECT_SESSION.reopenError.resumeFailed)
@@ -305,7 +310,9 @@ export function createProjectSessionsMember(ctx, { handoff, port, mainSessionId,
           return failure(PROJECT_SESSIONS_MEMBER.archiveError.failed, projectId)
         }
         let resumeCode
-        if (resumes) {
+        // Resuming disposes a live Agent, which ends its turn: asked again of a Project that is already back, this
+        // leaves the Agent alone.
+        if (resumes && (transition || !liveNow(primary.record.sessionId))) {
           try { await handoff.resumeReopen({ projectId, sessionId: primary.record.sessionId }) }
           catch (error) { resumeCode = reopenCodeOf(error) }
         }

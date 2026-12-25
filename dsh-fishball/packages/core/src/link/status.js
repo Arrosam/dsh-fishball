@@ -18,6 +18,9 @@
  * always names its own origin's K1 issuer and honours the events subscription (the user's
  * decisions, 2026-11-14). Rule 4 is decided from what the SDK threw, never from an earlier 401
  * alone: a 401 challenge precedes every first token request, so it says nothing about the outcome.
+ * A 403 is a refusal only with the `insufficient_scope` challenge. A bare one comes from what stands
+ * before the credential check (the connector's Host and Origin gate, its tunnel while it restarts, a
+ * proxy), so it is rule 2: the credential is kept and tried again.
  */
 import { LINK } from '../../contracts/constants.js'
 import { REFUSED_OAUTH_ERRORS } from './constants.js'
@@ -39,8 +42,6 @@ export const STATUS = Object.freeze({
 
 /** `target-unset` with core's own refusal code for the target URL (rule 1a). */
 export const refusedTarget = (code) => status(LINK.state.unset, code)
-
-const REFUSED_HTTP = Object.freeze([LINK.httpStatus.unauthorized, LINK.httpStatus.forbidden])
 
 /** The error and every `cause` below it (the SDK wraps transport and auth errors); a cycle ends the walk. */
 function* causes(error) {
@@ -66,6 +67,6 @@ export function failureStatus(sdk, error, mcpStatus) {
   if (any((e) => e instanceof OffTargetRequest || is(sdk.AuthorizationServerMismatchError, e) || is(sdk.IssuerMismatchError, e))) return STATUS.incompatible
   if (any((e) => is(sdk.OAuthError, e) && REFUSED_OAUTH_ERRORS.includes(e.code))) return STATUS.refused
   if (any((e) => is(sdk.InsufficientScopeError, e) || is(sdk.UnauthorizedError, e))) return STATUS.refused
-  if (any((e) => is(sdk.SdkHttpError, e) && REFUSED_HTTP.includes(e.status))) return STATUS.refused
+  if (any((e) => is(sdk.SdkHttpError, e) && e.status === LINK.httpStatus.unauthorized)) return STATUS.refused
   return STATUS.unreachable
 }

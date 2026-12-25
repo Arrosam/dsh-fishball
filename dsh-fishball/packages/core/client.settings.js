@@ -1172,11 +1172,11 @@ window.__ModuleLoader__.load({
         await refresh()
         return result
       }
-      /** A change that may need confirmation (Q07): asked, then sent again confirmed. */
+      /** A change that may need confirmation (Q07): asked, then sent again confirmed. A Cancel answers `cancelled`. */
       const confirmed = async (path, body, dialogWords) => {
         let result = await call(path, body)
         if (result?.code === SHARED.targets.refusal.confirmationRequired && mounted.current && await ask(dialogWords)) result = await call(path, { ...body, [SHARED.targets.fields.confirmed]: true })
-        return result?.code === SHARED.targets.refusal.confirmationRequired ? { ok: true } : result
+        return result?.code === SHARED.targets.refusal.confirmationRequired ? { ok: true, cancelled: true } : result
       }
       const urlWords = { title: t('urlTitle', { name }), text: t('urlText'), confirmLabel: t('confirmUrl') }
       const removeWords = { title: t('removeTitle', { name }), text: t('removeText'), confirmLabel: t('confirmRemove') }
@@ -1186,13 +1186,20 @@ window.__ModuleLoader__.load({
         rules: parent ? {} : { url: kit.rules.mcpUrl },
         writeOnly: ['token'],
         save: async (draft) => {
-          if (draft.token !== '' && !await token.write(ref, draft.token)) return { token: t('saveFailed') }
+          // The address first: changing it retires this epoch's token reference, so a new token goes under the new one.
+          let tokenRef = ref
           if (!parent && draft.url !== target.url) {
             const result = await confirmed(SHARED.targets.url, { [SHARED.targets.fields.url]: draft.url }, urlWords)
+            if (result?.cancelled) return false
             const refusal = refusalText(t, result)
             if (refusal) return { url: refusal }
+            if (draft.token !== '') {
+              const next = (await request(SHARED.targets.list))?.targets?.find(({ targetId }) => targetId === target.targetId)
+              if (next === undefined) return { token: t('saveFailed') }
+              tokenRef = tokenRefOf(next)
+            }
           }
-          return true
+          return draft.token === '' || await token.write(tokenRef, draft.token) || { token: t('saveFailed') }
         },
       })
       const begin = async () => {
