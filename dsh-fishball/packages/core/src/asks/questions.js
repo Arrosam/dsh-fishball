@@ -13,7 +13,7 @@ import { emitIsolated, subscribe } from '../link/listeners.js'
 import { NO_COMMIT_GATE } from '../manager/commit-gate.js'
 import { renderJson } from '../tool-output.js'
 import { HIGH_RISK } from './high-risk.js'
-import { APPROVAL_CARD, ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
+import { APPROVAL_CARD, ASK_LOG, ASK_ROUTE, ASK_TOOL, ASK_TOOL_DEFINITION, CARD_STATE, OWN_PERMISSION, QUESTION_CARD as Q, QUESTION_IMAGE } from './constants.js'
 import { createImageStore, readImages } from './images.js'
 import { attachmentPartsOf, hasUploads } from './attachments.js'
 import { answerLine, answersOf, approvalAskOf, approvalQuestionOf, approvesUnclicked, approvingOptionOf, askProblems, isOutdatedApproval, isRecord, nonBlank, isSkip, offerProblems, refusal, questionsOf, questionSchema, QUESTION_PARAMETERS, WITHDRAW_PARAMETERS, viewerScopeIncludes, viewerScopeOf, withdrawalOf } from './question-shape.js'
@@ -95,6 +95,7 @@ const persistedQuestion = (question) => {
 /** Whether a projected card can be stored as it is (questionSchema) and offered (offerProblems). */
 function offerable(card) {
   try { questionSchema.parse(card) } catch { return false }
+  if (card.source === OWN_PERMISSION.source) return true
   return offerProblems(card.questions).length === 0
 }
 
@@ -336,7 +337,7 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       throw error
     }
     const listed = registry?.questions() ?? []
-    return listed.flatMap(({ cardId, question, askedAt, source, projectId, direct }) => {
+    return listed.flatMap(({ cardId, question, askedAt, source, projectId, direct, approval }) => {
       let sessionId = mainSessionId
       if (projectId === undefined) {
         if (!mainOwned) return []
@@ -348,7 +349,9 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
         sessionId = projectSessionOfId(projectId)
         if (!nonBlank(sessionId)) return []
       }
-      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }), ...(direct === true ? { direct } : {}) }
+      const card = { cardId, sessionId, questions: [persistedQuestion(question)], askedAt, source, ...(projectId === undefined ? {} : { projectId }), ...(direct === true ? { direct } : {}),
+        // Core's own source alone: no other provider can register that name (own-permissions.js), so none can offer an approval.
+        ...(source === OWN_PERMISSION.source ? { [APPROVAL_CARD.field]: approval } : {}) }
       if (offerable(card)) return [{ card, shown: question }]
       // Read on every frame: each card is reported once, not on every read.
       const reported = keyOf(source, cardId)
@@ -571,11 +574,15 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
 
   /** Why the approval card `record` can no longer allow its request, by core's own records, or undefined. */
   const unavailableOf = (record) => (record.undelivered === true ? APPROVAL_CARD.unavailable.undelivered : record.declined === true || record.over === true ? APPROVAL_CARD.unavailable.ended
-    : approvals === undefined ? APPROVAL_CARD.unavailable.ended : approvals.stateOf(record.approval, issuerOf(record)))
+    
+    // A task session's own request is listed only while it waits (own-permissions.js).
+    : record.source === OWN_PERMISSION.source ? undefined
+      : approvals === undefined ? APPROVAL_CARD.unavailable.ended : approvals.stateOf(record.approval, issuerOf(record)))
   /** The decisions a send makes on approval cards: `{record, allows}` each; a skip is none. */
   const decisionsIn = (cards) => cards.flatMap(({ cardId, answers }) => {
     const record = table.get(cardId)
-    return record?.approval === undefined || record.settled || !Array.isArray(answers) ? []
+    // A task session's own request (own-permissions.js) has no DSH to read: `answer` decides it.
+    return record?.approval === undefined || record.source || record.settled || !Array.isArray(answers) ? []
       : answers.filter((answer) => isRecord(answer) && Array.isArray(answer.selected) && !isSkip(answer)).map((answer) => ({ record, allows: answer[Q.clickedFlag] === true }))
   })
   /**
@@ -894,6 +901,8 @@ export function createQuestionCards({ table, resolveAgent, ownsSession, queue, l
       }
       // What the live read found, and what core has learned since.
       const reason = unread ?? decisionsIn(cards).map(heldNow).find((held) => held !== undefined)
+        // An own request's call that cannot be shown whole is allowed by nobody, as any other.
+        ?? checked.members.filter(({ record, [Q.clickedFlag]: allows }) => record.source && allows).map(({ record }) => APPROVAL_CARD.blocked[record.approval?.assessment.blocked]).find((held) => held !== undefined)
       if (reason !== undefined) return refusal(REFUSAL.expired, reason)
       const forProvider = checked.members.filter(({ record }) => record.direct === true)
       if (forProvider.length > 0) {

@@ -172,7 +172,7 @@ function resumeRefusal(request, standing, agent) {
 }
 const isDeck = ({ origin }) => origin === WAKE_ORIGIN.cardAnswer || origin === WAKE_ORIGIN.deckClose
 /** A work session's open request (its reference names the offer, events/wake.js `referenceOf`) or an owner's card answer: someone waits on it. */
-const isAwaited = (record) => isDeck(record) || (record.origin === WAKE_ORIGIN.connector && typeof record.payloadRef?.offerId === 'string')
+const isAwaited = (record) => isDeck(record) || record.origin === WAKE_ORIGIN.taskPermission || (record.origin === WAKE_ORIGIN.connector && typeof record.payloadRef?.offerId === 'string')
 const hasInput = (message) => message.source?.kind !== WAKE_DRIVER.runtimeContext
 export const restoredMessages = (agent) => [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
 

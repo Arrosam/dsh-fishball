@@ -50,8 +50,9 @@ import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-sto
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { SEAM_BRAND, SEAM_PAGE_STREAM, SEAM_TARGETS, UI_SEAM } from 'fishball-shared/ui-seam'
 import { decodeWakeSource, WAKE_ORIGIN, WAKE_REFUSAL, WAKE_SOURCE } from 'fishball-shared/wake-source'
-import { ASK_FRAME, QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
+import { ASK_FRAME, OWN_PERMISSION, QUESTION_CARD, QUESTION_IMAGE } from '../asks/constants.js'
 import { createApprovalRequests } from '../asks/approval-requests.js'
+import { createOwnPermissions } from '../asks/own-permissions.js'
 import { createQuestionCards, digest, openQuestionCards } from '../asks/questions.js'
 import { isRecord, nonBlank } from '../asks/question-shape.js'
 import { createAnswerCopies } from '../asks/answer-copies.js'
@@ -1044,6 +1045,16 @@ export async function apply(ctx, config) {
   })
   ctx.effect(() => () => notices.close())
   const waiting = createWaitingRows(notices)
+  // A task session's own permission requests: its managing session first, then the owner (asks/own-permissions.js).
+  const ownPermissions = createOwnPermissions({
+    mode: TASK_SESSION.sandbox, isBound: (taskId, sessionId) => taskTools.taskOf(sessionId) === taskId, projectOf: taskProjectOfBoard, sessionOf: projectSessionOf,
+    titleOf: (taskId) => taskPorts.port()?.taskTitle?.(taskId) ?? taskId,
+    reachable: (projectId) => recipients.standing(recipients.targetOfProject(projectId)).state === WAKE_DRIVER.standing.current,
+    enqueueForProject: recipients.enqueueForProject, enqueueForTask: recipients.enqueueForTask, logger,
+  })
+  ctx.effect(() => ownPermissions.close)
+  // Before any plugin can register: only this source may offer approval cards (asks/questions.js liveCards).
+  ctx.effect(() => waiting.register(OWN_PERMISSION.source, ownPermissions.cards))
   ctx.effect(() => waiting.onChange(questions.providerChanged))
   /**
    * W03: a connector record queued on `taskId`'s lane. A record queued on main's lane before owners were decided (an
@@ -1148,7 +1159,15 @@ export async function apply(ctx, config) {
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectWork, (agentCtx, live, identity) => {
     const projectOf = (exec) => (exec?.agent === live && projectOfSession(live.id) === identity.projectId ? identity.projectId : undefined)
     agentCtx.effect(() => targets.mountProject(agentCtx.tools, projectOf))
+    // Its tasks' own permission requests, as main's for Default Project below.
+    agentCtx.tools.register(ownPermissions.toolFor(projectOf))
+    agentCtx.effect(() => driver.onTurnEnd(ownPermissions.turnEnded, projectTarget(live.id)))
   }))
+  ctx.effect(() => service.coreSetup.registerSetup(OWN_PERMISSION.setupId, (agentCtx, live) => {
+    agentCtx.tools.register(ownPermissions.toolFor((exec) => (exec?.agent === live ? PROJECT_SESSION.defaultProjectId : undefined)))
+    agentCtx.effect(() => driver.onTurnEnd(ownPermissions.turnEnded))
+  }))
+  ctx.effect(() => service.coreSetup.registerTaskSetup(OWN_PERMISSION.setupId, (agentCtx, _live, identity) => ownPermissions.hold(agentCtx, identity)))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectMessage, (agentCtx) => { registerMessageTools(agentCtx.tools) }))
   ctx.effect(() => service.coreSetup.registerProjectSetup(MAIN.setupId.projectQuestions, (agentCtx, live, identity) => {
     for (const definition of questions.projectToolDefinitions(identity)) agentCtx.tools.register(definition)
@@ -1302,6 +1321,7 @@ export async function apply(ctx, config) {
   driver.registerSource(pluginNotices(ctx, () => published))
   driver.registerSource(connectorSourceView(events.wakeSource))
   for (const source of questions.wakeSources) driver.registerSource(source)
+  driver.registerSource(ownPermissions.wakeSource)
   driver.registerSource({
     origin: WAKE_ORIGIN.pendingRequest,
     // Main's reminders are current for the recorded manager session. A task's (W04) lane is its Session's, the one its key
