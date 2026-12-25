@@ -843,6 +843,12 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
 
   // ------------------------------------------------------------------ the direct step
 
+  /** Whether a task lane has something someone waits on (`isAwaited`) that it may take now; an unreadable queue holds nothing. */
+  function holdsAwaited(lane, include) {
+    if (lane.target.kind !== WAKE_TARGET_KIND.task) return false
+    try { return lane.queue.pending().some((record) => isAwaited(record) && include(record)) } catch { return false }
+  }
+
   /**
    * `agent/pre-step`: after the downstream decision, a step carrying a direct input gets every
    * eligible member in one message in front of it, synchronously; a step already carrying our
@@ -876,8 +882,7 @@ export function createWakeDriver({ queue, activate, now, timers = globalThis, lo
     const standing = standingOf(lane)
     if (standing.state !== STANDING.current) return decision
     const include = deliverable(standing)
-    const awaited = () => lane.target.kind === WAKE_TARGET_KIND.task && lane.queue.pending().some((record) => isAwaited(record) && include(record))
-    if (!decision.messages.some(isDirectInput) && !awaited()) return decision
+    if (!decision.messages.some(isDirectInput) && !holdsAwaited(lane, include)) return decision
     const carried = decision.messages.find((message) => lane.frozen.has(message.id))
     // Never turn a foreign or edited same-id input back into the frozen message.
     if (carried && !ownedItems(lane, carried)) return decision
