@@ -2,8 +2,8 @@
  * S04 fake core row: the system rows' fake core (../system/fake-core.mjs), unchanged, whose published fishballInstance
  * additionally offers `taskSessions` (core contracts FishballInstance.taskSessions.create({taskId, brief})), so the board
  * hands each created card off as it does with the real core. Which member is offered is a boot switch
- * (S04_CORE.env: create, a member without create, create not a function). The stand-in create records each request by
- * value and answers by the case's script, keyed by a marker found in the request's brief: resolve {sessionId, handle},
+ * (S04_CORE.env: create, a member without create, create not a function, or also reserve/ensure, which the board journals).
+ * The stand-in create records each request by value and answers by the case's script, keyed by a marker found in the request's brief: resolve {sessionId, handle},
  * reject (with or without a code), throw synchronously, reject with a non-Error value, and optionally hold first until
  * ./ext.mjs releases it. It never starts a model turn. Test data and harness switches only.
  *
@@ -14,12 +14,13 @@
  * restore flag, argument count, bridge call count, the bound Session and standing at the call) for close-ordering
  * rows; both answer a number (0) and change no other state.
  */
+import { createHash } from 'node:crypto'
 import * as base from '../system/fake-core.mjs'
 import { FAKE_CORE } from '../system/constants.mjs'
 
 export const S04_CORE = Object.freeze({
   env: 'FBTEST_S04_TASK_SESSIONS',
-  member: Object.freeze({ create: 'create', noCreate: 'no-create', notFunction: 'not-function' }),
+  member: Object.freeze({ create: 'create', noCreate: 'no-create', notFunction: 'not-function', journal: 'journal' }),
   answer: Object.freeze({ ok: 'ok', reject: 'reject', throw: 'throw', rejectValue: 'reject-value' }),
   sessionPrefix: 'session-fbtest-s04-', rejected: 'fbtest s04 create refused', rejectedValue: 'fbtest s04 plain rejection',
 })
@@ -55,6 +56,13 @@ function create(request) {
   return held.then(() => answer(spec, call, request)).finally(() => { call.settled = true })
 }
 
+/** The journaled handoff (S04a): the Session id follows from the request identity alone; ensure binds the card and admits. */
+const reserve = ({ requestId, position }) => ({ sessionId: S04_CORE.sessionPrefix + createHash('sha256').update(requestId + ':' + position).digest('hex').slice(0, 32) })
+async function ensure({ taskId, sessionId }) {
+  await s04State().port.bindTaskSession({ taskId, taskSessionId: sessionId })
+  return { sessionId, admitted: true, state: 'admitted' }
+}
+
 const clone = (value) => (value === undefined || value === null ? null : JSON.parse(JSON.stringify(value)))
 function recordInput(op, taskId, argCount, extra) {
   const s = s04State()
@@ -87,6 +95,7 @@ export function apply(ctx) {
   const kind = process.env[S04_CORE.env] ?? S04_CORE.member.create
   const taskSessions = Object.freeze({
     ...(kind === S04_CORE.member.noCreate ? {} : { create: kind === S04_CORE.member.notFunction ? S04_CORE.member.create : create }),
+    ...(kind === S04_CORE.member.journal ? { reserve, ensure } : {}),
     withdrawInput, restoreInput, archive,
   })
   // Only the provide of fishballInstance changes; every other member of the row context is the real one.

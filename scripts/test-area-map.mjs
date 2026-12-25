@@ -50,7 +50,7 @@ export const TEST_AREAS = Object.freeze({
   },
   'fishball-core': {
     tests: {
-      cards: 'approval-* asks* c0* dsh-escalation-reason native-ask-* question-* status-lights-system u13* project/card* project/ps1-asks-*',
+      cards: 'approval-* asks* c0* dsh-escalation-reason mask native-ask-* question-* status-lights-system u13* project/card* project/ps1-asks-*',
       project: 'project/*',
       tasks: 'a03* b05* l0* l13* main-task-* restart-* s0* t06* targets-runtime-* task* work-tools',
       wake: 'events* journal-* legacy-* notify-* p01-pending-* pending-* plugin-task-wake* q0* request-in-running-turn* retire-* w0* wake-*',

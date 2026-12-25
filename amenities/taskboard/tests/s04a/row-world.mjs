@@ -18,12 +18,15 @@ export const MAIN = 'session-fbtest-s04a-main'
 export const addTool = 'taskboard_add'
 const clone = (value) => JSON.parse(JSON.stringify(value))
 
-/** The board's storage domain, kept across mounts (a host stop keeps it). */
+/** The board's storage domain and main's session log (`toolCalls`, see logCall), kept across mounts (a host stop keeps them). */
 export function boardDomain() {
-  const value = { doc: { ...emptyDoc(), reset: STAMP, migration: { from: null, ...STAMP } } }
+  const value = { toolCalls: [], doc: { ...emptyDoc(), reset: STAMP, migration: { from: null, ...STAMP } } }
   value.domain = { global: { get: () => value.doc, set: async (next) => { value.doc = next } }, close: () => {} }
   return value
 }
+
+/** DSH logs each call the model asks for, before it runs, under the model server's own id. */
+export const logCall = (domain, callId) => { domain.toolCalls.push({ type: 'tool/call', seq: domain.toolCalls.length, data: { turn: 1, step: 1, callId } }) }
 
 /** One core instance for a mounted board row: the boundary taskSessions double plus the members attach reads. */
 export function rowCore() {
@@ -74,7 +77,7 @@ export async function mountRow(t, domain, core, config = {}) {
   await row.apply(ctx, config)
   await until(() => core.state.mainSetups.length > 0, 5_000, 10)
   const tools = new Map()
-  const agent = { id: MAIN, session: { id: MAIN, inheritedEventCount: 0, readEvents: async () => [], snapshotEvents: () => [] } }
+  const agent = { id: MAIN, session: { id: MAIN, inheritedEventCount: 0, readEvents: async () => domain.toolCalls, snapshotEvents: () => [] } }
   const agentCtx = {
     tools: { register(definition) { tools.set(definition.name, definition); return () => tools.delete(definition.name) } },
     on: () => () => {},

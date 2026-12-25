@@ -59,6 +59,7 @@ const ORIGIN_RULES = Object.freeze({
     'card-answer': [undefined, 'context', 'always', 'on-deck-close', true, false],
     'deck-close': ['immediate', undefined, 'never', 'with-next', false, false],
     'project-message': ['immediate', undefined, 'never', 'with-next', true, false],
+    'task-permission': ['immediate', undefined, 'never', 'with-next', true, false],
   }),
   producers: Object.freeze({
     'fishball-taskboard': 'board', 'fishball-heartbeat': 'heartbeat', 'fishball-core-pending-requests': 'pending-request',
