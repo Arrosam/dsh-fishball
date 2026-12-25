@@ -37,14 +37,14 @@ Fishball is a personal agent for DeepSeek Harness (DSH). It looks after your oth
 - **Fewer interruptions.** Hand a session to Fishball and it settles routine permission requests, questions and plan reviews within what you asked for.
 - **One place to answer.** Whatever needs you arrives as question cards above the composer of Fishball's chat: questions are yellow, notices blue, approvals red. Pick an option or type your answer.
 - **A Task Board.** Fishball keeps work and watching tasks in Projects, together with the sessions working on them, so you see what is running, blocked or waiting for you.
-- **A Watchdog.** The bundled Watchdog checks supervised sessions against their goal with its own model and approves permission requests that fall within scope.
+- **Project sessions (1.4.0).** Every Project has a session of its own that you can talk to, and each task is led by its own session.
 - **Reach it from other agents and your phone.** Claude Code, your own scripts or another DSH connect over MCP with OAuth 2.1, and a phone pairs by scanning a QR code.
 
 **Install in three steps**
 
 1. Quit DSH, then add the bundle version for your DSH release:
    - **DSH 0.2.2 line (from `0.2.2-rc.3`):** `dsh plugin --profile web add dsh-fishball-bundle@1.3.0`
-   - **DSH 0.3.0 line (from `0.3.0-rc.2`):** `dsh plugin --profile web add dsh-fishball-bundle@1.3.1`
+   - **DSH 0.3.0 line (from `0.3.0-rc.2`):** `dsh plugin --profile web add dsh-fishball-bundle@1.4.0`
 
    In **Plugins → Add plugin**, enter the same `package@version` from the matching row.
 2. Start DSH and click **Fishball** in the sidebar.
@@ -105,10 +105,10 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 | --- | --- |
 | **Hand over / Take back** | Hand any DSH session to Fishball from the session menu, and take it back whenever you want. |
 | **Approvals and questions** | Permission requests, questions and plan reviews go from the session to Fishball, and on to you only when they need you. |
-| **Watchdog** | `dsh-connector-watchdog` checks a managed session against its goal with its own model, and approves permission requests that fall within the allowed scope. |
+| **Watchdog (1.3.0 only)** | `dsh-connector-watchdog` checks a managed session against its goal with its own model, and approves permission requests that fall within the allowed scope. |
 | **Progress updates** | Fishball’s final replies and useful worker updates appear directly in chat. The sidebar calls attention to key task changes and new Fishball cards. |
 | **Task board and memo pad** | `fishball-taskboard` keeps Fishball's tasks in Projects (folders), with the sessions working on them, in a sidebar tab. You approve, send back, drop or reopen tasks there; Fishball edits the rest. |
-| **Second opinions** | `fishball-consultant` gives Fishball advice only (no actions) when a decision needs a second look. |
+| **Second opinions (1.3.0 only)** | `fishball-consultant` gives Fishball advice only (no actions) when a decision needs a second look. |
 | **Always warm** | `fishball-heartbeat` keeps Fishball's prompt cache warm with useful turns while it is idle. |
 | **Persona, reminders, private Skills** | Shape how your assistant behaves and what it remembers. |
 | **Many DSH instances** | Manage several DSH targets, on this computer or on remote servers. |
@@ -139,7 +139,9 @@ Fishball is a highly extensible personal agent that **stays on your machine**. Y
 | DSH release line | Supported `engines.dsh` range | Fishball version |
 | --- | --- | --- |
 | 0.2.2 | `>=0.2.2-rc.3 <0.2.3-0` | `1.3.0` |
-| 0.3.0 | `>=0.3.0-rc.2 <0.3.1-0` | `1.3.1` |
+| 0.3.0 | `>=0.3.0-rc.2 <0.3.1-0` | `1.4.0` |
+
+**Upgrading from 1.3.1?** Back up the whole DSH profile and data folder and read the [1.4.0 upgrade notes](https://github.com/Arrosam/dsh-fishball/blob/v1.4.0/docs/releases/1.4.0.md#upgrade-notes) first: without a full backup there is no way back.
 
 ### 1. Install
 
@@ -149,7 +151,7 @@ Quit DSH first. Choose one command for your DSH release (replace `web` with your
 # DSH 0.2.2 line, from 0.2.2-rc.3
 dsh plugin --profile web add dsh-fishball-bundle@1.3.0
 # DSH 0.3.0 line, from 0.3.0-rc.2
-dsh plugin --profile web add dsh-fishball-bundle@1.3.1
+dsh plugin --profile web add dsh-fishball-bundle@1.4.0
 ```
 
 *(pnpm may print missing-peer warnings for `@deepseek-ai/*` packages. DSH provides those at runtime, so the warnings are expected.)*
@@ -161,13 +163,13 @@ dsh plugin --profile web add dsh-fishball-bundle@1.3.1
 1. Start DSH and open it at `http://127.0.0.1:<port>` or `http://localhost:<port>` (non-loopback hostnames are restricted for local security).
 2. Click the **Fishball** icon in the sidebar (or **Plugins → Fishball → Open Fishball**).
 3. Follow the first-run wizard:
-   - **Fishball model:** your API-key model providers are synced once and you pick Fishball's model. OAuth/login providers and non-HTTPS endpoints (such as a local model server) are not copied automatically. Add them inside Fishball.
-   - **Watchdog model:** optionally pick a dedicated model for the Watchdog. It stays off until configured.
+   - **Fishball model:** your API-key model providers are synced once and you pick Fishball's model. In 1.4.0 this is the default model of Fishball's own DSH, which Fishball always follows. OAuth/login providers and non-HTTPS endpoints (such as a local model server) are not copied automatically. Add them inside Fishball.
+   - **Watchdog model (1.3.0 only):** optionally pick a dedicated model for the Watchdog. It stays off until configured.
    - **Recommended plugins:** optionally install recommended plugins into Fishball.
 4. Manage everything later from **Plugins → Fishball**:
    - **Fishball** tab: runtime status, **Open Fishball**, **Reconnect**, model sync and auto-launch.
    - **Connector** tab: MCP tokens (`dsht_...`), approval page port (default `47615`), display name and safety limits.
-   - **Components:** settings for `dsh-connector-adapter` (cross-DSH servers) and `dsh-connector-watchdog` (model and patrol limits).
+   - **Components:** settings for `dsh-connector-adapter` (cross-DSH servers) and, in 1.3.0, `dsh-connector-watchdog` (model and patrol limits).
 
 <details>
 <summary><b>Uninstall</b></summary>
@@ -199,10 +201,10 @@ Run Fishball in its own DSH and point it at one or more DSH instances you want i
 # DSH 0.2.2 line, from 0.2.2-rc.3
 dsh plugin --profile web add dsh-agent-connector@1.3.0
 # DSH 0.3.0 line, from 0.3.0-rc.2
-dsh plugin --profile web add dsh-agent-connector@1.3.1
+dsh plugin --profile web add dsh-agent-connector@1.4.0
 ```
 
-The connector brings and loads `dsh-connector-adapter` and `dsh-connector-watchdog`; their settings are on its plugin page.
+The connector brings and loads `dsh-connector-adapter` and, in 1.3.0, `dsh-connector-watchdog`; their settings are on its plugin page. If you added `dsh-connector-watchdog` on its own, remove it before you upgrade to 1.4.0.
 
 Start it, open **Plugins → Fishball connector**, and click **New token** under **Tokens**. Enter a label and click **Save**. Copy the `dsht_...` token now, because it is shown only once.
 
@@ -212,10 +214,10 @@ Start it, open **Plugins → Fishball connector**, and click **New token** under
 # DSH 0.2.2 line, from 0.2.2-rc.3
 dsh plugin --profile fishball add fishball-core@1.3.0
 # DSH 0.3.0 line, from 0.3.0-rc.2
-dsh plugin --profile fishball add fishball-core@1.3.1
+dsh plugin --profile fishball add fishball-core@1.4.0
 ```
 
-`fishball-core` brings and loads `fishball-heartbeat`, `fishball-taskboard` and `fishball-consultant`.
+`fishball-core` brings and loads `fishball-heartbeat`, `fishball-taskboard` and, in 1.3.0, `fishball-consultant`. If you added `fishball-consultant` on its own, remove it before you upgrade to 1.4.0.
 
 > **Upgrading?** If you installed `dsh-connector-amenities` or `fishball-amenities`, remove them **before** upgrading (`dsh plugin --profile <profile> remove dsh-connector-amenities` / `fishball-amenities`). The connector and `fishball-core` now insert the same plugin rows, so DSH would not start with both. Saved settings carry over.
 
@@ -237,7 +239,7 @@ Main DSH (your workspace & sessions)
   │
   ├── dsh-agent-connector        MCP (/api/agent/mcp) + OAuth 2.1 (/api/agent/oauth)
   │     ├── dsh-connector-ui     Sidebar Fishball entry, portal window, Hand over / Take back
-  │     ├── dsh-connector-watchdog  Supervises managed sessions (dedicated model + preset-watchdog)
+  │     ├── dsh-connector-watchdog  Supervises managed sessions (1.3.0 only)
   │     └── dsh-connector-adapter   Signs this DSH in to other DSH connectors (OAuth PKCE + CIMD)
   └── dsh-instance               Launches & bridges the isolated child DSH
         │
@@ -245,7 +247,7 @@ Main DSH (your workspace & sessions)
               └── fishball-core        Assistant runtime, persona, reminders, private Skills
                     ├── fishball-heartbeat    Keeps the prompt cache warm while idle
                     ├── fishball-taskboard    Task board tab
-                    └── fishball-consultant   Advice-only second opinions
+                    └── fishball-consultant   Advice-only second opinions (1.3.0 only)
 ```
 
 Requests flow **session → its managing agent → you**. Fishball never imports the connector's code. It talks to your DSH only through the public MCP surface, which is the same one any other agent uses.
@@ -255,9 +257,9 @@ Requests flow **session → its managing agent → you**. Fishball never imports
 | `dsh-instance` | Runs Fishball in its own private DSH profile attached to the main DSH, syncs API-key model providers, and sets up the hosted token. |
 | `dsh-agent-connector` | Exposes this DSH's sessions over MCP with OAuth, and renders the Fishball portal and **Hand over / Take back** controls. |
 | `dsh-connector-adapter` | Lets this DSH sign in to other DSH connectors through DSH's stock MCP client. Installed with the connector. |
-| `dsh-connector-watchdog` | Supervises a managed session and answers permission requests within the allowed scope. Installed with the connector. |
+| `dsh-connector-watchdog` | Supervises a managed session and answers permission requests within the allowed scope. Installed with the connector in 1.3.0; removed in 1.4.0. |
 | `fishball-core` | The Fishball manager session: preset, persona, reminders, private Skills, linking and the ask cards. |
-| `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` | Fishball's amenities, each its own package, installed with `fishball-core`. |
+| `fishball-heartbeat`, `fishball-taskboard`, `fishball-consultant` | Fishball's amenities, each its own package, installed with `fishball-core`. 1.4.0 has no `fishball-consultant`. |
 
 ---
 
