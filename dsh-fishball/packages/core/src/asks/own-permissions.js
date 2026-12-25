@@ -157,7 +157,7 @@ export function createOwnPermissions({ mode, isBound, projectOf, sessionOf, titl
     const request = open.get(requestId)
     if (request?.waits !== WAITS.manager) return refusal(APPROVAL_CARD.unavailable.ended)
     if (projectId === undefined || projectOf(request.taskId) !== projectId) return refusal(MCP.refusal.forbidden)
-    if (action === P.action.escalate) sendUp(requestId)
+    if (action === P.action.askOwner) sendUp(requestId)
     else if (nonBlank(reason)) await reject(request, P.text.refusedBy.manager, reason.trim())
     else return refusal(NO_REASON)
     return { ok: true }
