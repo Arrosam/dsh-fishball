@@ -169,6 +169,25 @@ export const JWKS_REFUSAL = Object.freeze({
 })
 
 /**
+ * The agents that may sign in at the token endpoint with `private_key_jwt` (the user, 2026-12-25).
+ * Verifying an assertion fetches the caller's own client document and key set before anything is
+ * proved, so a client that is not listed is refused with nothing fetched. The approval page's
+ * documents are not limited by this list.
+ * - clientIds: the exact addresses of the agent's own client documents (`client_id`)
+ * - keyOrigins: where that document's `jwks_uri` may point
+ * - source: the agent's own documentation the entry was taken from (read 2026-12-25)
+ */
+export const SIGNED_CLIENTS = Object.freeze([
+  // ChatGPT: one stable document, or one per connection (`/oauth/{callback_id}/client.json`). "The
+  // JWKS is served from `/oauth/jwks.json` on the metadata origin."
+  Object.freeze({
+    clientIds: Object.freeze([/^https:\/\/chatgpt\.com\/oauth\/(?:[A-Za-z0-9_-]+\/)?client\.json$/]),
+    keyOrigins: Object.freeze(['https://chatgpt.com']),
+    source: 'https://developers.openai.com/plugins/build/auth.md',
+  }),
+])
+
+/**
  * `private_key_jwt` client assertions (RFC 7523 §2.2, §3; OIDC Core §9; RFC 7515/7517/7519).
  * Only asymmetric JWS algorithms tied to a JWK key type are accepted: `none` and HMAC are refused
  * so a published public key can never be used as a shared verification secret.

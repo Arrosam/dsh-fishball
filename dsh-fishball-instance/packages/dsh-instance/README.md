@@ -269,8 +269,10 @@ uninstall, before an install or update and at every start, never what they point
 makes a file the plugin names under `bin` executable, with Unix line endings in its first line. Before
 you install a tarball or Git copy of the same name, uninstall the folder plugin, or pnpm removes the
 `node_modules` in your folder; after an uninstall on Fishball's own page, also restart Fishball
-first, because DSH's own uninstall leaves the link until the next start. The start does not inspect the folder's contents. The start refuses a link out of the runtime in place of a folder pnpm manages itself
-(`node_modules/@scope`, `.bin`, `.pnpm`) with `PREFLIGHT_LINK`, because pnpm would write and delete through it.
+first, because DSH's own uninstall leaves the link until the next start. The start does
+not inspect installed plugins, their number or their size, as DSH doesn't. If you make
+`node_modules/@scope` itself a link to a folder of yours, pnpm works through it, in Fishball as in DSH:
+uninstalling a plugin of that scope then deletes that plugin's folder there.
 
 ### Updates
 

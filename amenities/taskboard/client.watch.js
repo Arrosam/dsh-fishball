@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
   id: 'fishball-taskboard',
   chunk: 'client.watch.js',
   factory() {
-    function part({ React, h, ui, BOARD, S, HOOK, classes, joinText, button, vocabText, plural, overChars, sendable }) {
+    function part({ React, h, ui, BOARD, S, HOOK, classes, joinText, button, vocabText, plural, overChars, sendable, pressed }) {
       const { IconEyeOutlineRegular } = ui
       const W = BOARD.watch
 
@@ -31,7 +31,7 @@ window.__ModuleLoader__.load({
         }
         return h('form', {
           className: classes(S.watchForm, S.enter), [HOOK.watchForm]: task?.id ?? 'new', 'aria-labelledby': id, onSubmit: submit,
-          onKeyDown: (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); close() } },
+          onKeyDown: (event) => { if (pressed(event, BOARD.key.escape)) { event.preventDefault(); close() } },
         },
           h('h3', { id }, t(task ? 'watchChange' : 'watchNew')),
           h('label', { className: S.watchLabel }, t('watchPrompt'),

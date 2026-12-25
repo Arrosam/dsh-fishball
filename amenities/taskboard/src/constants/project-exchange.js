@@ -49,7 +49,7 @@ export const SEARCH = Object.freeze({
 /** The two tools, the same for main and a Project session. */
 export const EXCHANGE_TOOLS = Object.freeze({
   exchange: Object.freeze({
-    description: `Ask another Project a question, or answer one you received. action "ask" {projectId, text}: any ancestor Project (up to main, ${PROJECT.defaultId}) or any active descendant Project of yours; ${TOOL.projectSearch} lists them. It returns at once; the answer wakes you later, so do not poll. action "answer" {exchangeId, text}: answer a question once. Refusals: project-not-related (yourself, a sibling, another branch), project-archived, project-not-found, project-session-unavailable; not-found for a question that is not open to you.`,
+    description: `Ask another Project a question, or answer one you received. action "ask" {projectId, text}: any ancestor Project (up to main, ${PROJECT.defaultId}) or any active descendant Project of yours; ${TOOL.projectSearch} lists them. It returns at once; the answer wakes you later, so do not poll. action "answer" {exchangeId, text}: answer a question once. Refusals: project-not-related (yourself, a sibling, another branch), project-not-found (an archived one too), project-session-unavailable; not-found for a question that is not open to you.`,
     fields: Object.freeze({
       action: Object.values(EXCHANGE.action).join(' | ') + '.', projectId: 'With ask: the Project ID (p_…).',
       exchangeId: 'With answer: the question’s id (px_…).', text: 'Your question or your answer, in full: the other session sees nothing else of yours.',

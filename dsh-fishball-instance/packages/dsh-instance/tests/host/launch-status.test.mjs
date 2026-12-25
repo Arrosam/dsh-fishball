@@ -3,19 +3,17 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caseTest, eachSdk } from '@dsh-instance/test-helpers/cases'
-import { SDK } from '@dsh-instance/test-helpers/constants'
 import { json, wordsOf } from '@dsh-instance/test-helpers/page'
 import { findAll } from '@dsh-instance/test-helpers/react-shim'
 import { gate } from '@dsh-instance/test-helpers/wait'
 import { HOOK } from '../pages/constants.mjs'
 import { openSettings } from '../pages/open.mjs'
-import { MANIFEST } from '../placement/constants.mjs'
-import { childProfile, fakeFishball, useFishballRepo, writeFile } from '../placement/subject.mjs'
+import { fakeFishball, useFishballRepo } from '../placement/subject.mjs'
 import { ROW as SUPPORT_ROW } from '../support/constants.mjs'
 import { K3, RECORD, ROUTE, ROW } from './constants.mjs'
 import { LAUNCH, lifecycle, nativeLaunchWorld, startOnReady, startWarns, statusRoutes } from './launch-world.mjs'
 import { rowWorld } from './row-world.mjs'
-import { homeOf, load, scopeOf } from './worlds.mjs'
+import { homeOf, scopeOf } from './worlds.mjs'
 
 const DETAIL = Object.freeze({
   limit: 2000,
@@ -29,8 +27,7 @@ const DETAIL = Object.freeze({
   wide: '🟢',
 })
 const FIXTURE = Object.freeze({
-  dependency: 'fbtest-malformed-dependency',
-  brokenJson: '{',
+  git: '.git',
   childTransitions: Object.freeze(['START', 'READY', 'CHILD_BOOT', 'CHILD_LISTEN', 'CHILD_READY']),
   copy: Object.freeze({ en: /canonical real path.*symlink.*\/private\/tmp/i, zh: /真实路径.*符号链接.*\/private\/tmp/ }),
 })
@@ -108,31 +105,28 @@ eachSdk((sdk) => {
     assert.equal(canonical.spawns.length, 1, 'the real path reached the child spawn boundary')
   })
 
-  caseTest(sdk, 'R2-UC-01', 'bad dependency manifest', 'real preflight reports its specific startup cause through status and Retry and logs only the failure identifier', async (t) => {
+  caseTest(sdk, 'R2-UC-01', 'Git ancestor', 'real preflight reports its specific startup cause through status and Retry and logs only the failure identifier', async (t) => {
     const { home } = homeOf(t, 'canonical')
-    // Seed an owned layout first; creating the profile via mkdir -p would itself be refused.
-    const { prepareLayout } = await load(sdk, 'files')
-    await prepareLayout(home)
-    writeFile(path.join(childProfile(home), SDK.nodeModules, FIXTURE.dependency, MANIFEST), FIXTURE.brokenJson)
+    fs.mkdirSync(path.join(home, FIXTURE.git))
     const world = await nativeLaunchWorld(t, sdk, home)
     const failed = await world.start()
     assert.equal(failed.state, K3.state.failed)
     assert.equal(failed.code, LAUNCH.startFailed)
-    assert.ok(failed.detail.startsWith(LAUNCH.preflightManifest + DETAIL.separator))
-    assert.ok(failed.detail.length > (LAUNCH.preflightManifest + DETAIL.separator).length)
+    assert.ok(failed.detail.startsWith(LAUNCH.preflightGit + DETAIL.separator))
+    assert.ok(failed.detail.length > (LAUNCH.preflightGit + DETAIL.separator).length)
     assert.deepEqual(await world.retry(), failed, 'Retry while the same fault persists has the same public answer')
     assert.deepEqual(await world.status(), failed)
     assert.deepEqual(world.spawns, [])
     assert.deepEqual(lifecycle(home).filter(({ code }) => FIXTURE.childTransitions.includes(code)), [])
-    assertFailureLog(home, LAUNCH.preflightManifest, LAUNCH.preflightManifest)
-    assertWarns(world, LAUNCH.preflightManifest, LAUNCH.preflightManifest)
+    assertFailureLog(home, LAUNCH.preflightGit, LAUNCH.preflightGit)
+    assertWarns(world, LAUNCH.preflightGit, LAUNCH.preflightGit)
   })
 
   caseTest(sdk, 'R2-BVA-01', 'bounded private detail', 'status and Retry publish one sanitized line of at most 2000 code points; successful Retry clears it', async (t) => {
     const { home } = homeOf(t, 'canonical')
     const world = await rowWorld(t, sdk, { home })
     const routes = statusRoutes(world.call)
-    const reason = LAUNCH.preflightManifest
+    const reason = LAUNCH.preflightGit
     const prefix = reason + DETAIL.separator + DETAIL.publicText
     const safePrefix = [prefix, ...DETAIL.homes.map(() => DETAIL.redacted), DETAIL.redacted + DETAIL.publicUrlTail].join(' ') + ' '
     const wideCount = DETAIL.limit - [...safePrefix].length

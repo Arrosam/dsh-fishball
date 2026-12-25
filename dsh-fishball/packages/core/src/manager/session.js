@@ -1005,7 +1005,7 @@ export function createManagerSession(ctx, options) {
       if (closed || signal?.aborted) return
       if (compositions.has(live)) return
       await composeOwn(live.ctx, live)
-      void live.whenIdle().then(() => { if (!closed && ctx.get(services.agents)?.get(live.id) === live) return prepare() })
+      void live.whenIdle().then(() => { if (!closed && ctx.get(services.agents)?.get(live.id) === live) return activate() })
         .catch((error) => logger?.warn(MANAGER_SESSION.log.resumeFailed, live.id, String(error?.code ?? error?.name ?? error)))
     })
     started = true

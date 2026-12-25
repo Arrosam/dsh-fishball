@@ -40,6 +40,15 @@ async function heldInDiscovery(w) {
   assert.ok(await untilTrue(() => w.f.stepRequests(REDIRECT.step.protectedResource).length > 0), 'harness: begin() never reached discovery')
   return { begun, release: () => { w.f.script.discoveryHold = undefined; release.resolve() } }
 }
+/** Every request to the target's origin answers a 403 without a challenge until `stop()`. */
+function forbidAll(t, w) {
+  const real = globalThis.fetch
+  const { origin } = new URL(w.settings.get('target'))
+  const stop = () => { globalThis.fetch = real }
+  t.after(stop)
+  globalThis.fetch = async (input, init) => (new URL(String(input?.url ?? input)).origin === origin ? new Response(null, { status: K1.HTTP_STATUS.forbidden }) : real(input, init))
+  return { stop }
+}
 /** F16: the three settings whose change fences an attempt, each to a valid other value. */
 const CHANGES = [
   { label: 'target', change: (w) => w.settings.set('target', w.f.url(FIXTURE.host.other)) },
@@ -208,6 +217,22 @@ export function registerConnectCases() {
     { label: 'REM-ST-01 19: the access token dies', skewMs: 0 },
     { label: 'FLS-BVA-03 1: a grant ten years old (no chain-age cap)', skewMs: FIXTURE.farFutureMs },
   ]
+  caseTest('REM-DT-01', 'rules 2, 4 with a Connect grant', `every answer is a bare 403 (a gate or a proxy, no challenge) → ${S.unreachable}, the grant keeps its tokens, and the link comes back by itself without a new approval; on the open link a bare 403 fails only the call`, async (t) => {
+    const { w } = await connected(t)
+    const before = payloads(await liveGrants(w))
+    assert.equal(before.length, 1, 'harness: one live grant')
+    const answerBare403 = forbidAll(t, w)
+    await assert.rejects(w.link.callTool(K1.TOOL.approvalAnswer, {}))
+    await sleep(HARNESS.quietMs)
+    assert.equal(w.status()?.state, S.connected, 'a bare 403 to one call ended the link')
+    w.link.reconnect()
+    await w.untilStatus(S.unreachable)
+    await sleep(HARNESS.quietMs)
+    assert.deepEqual(payloads(await liveGrants(w)), before, 'the grant lost its tokens')
+    assert.equal(w.connectStatus()?.state, C.authorized)
+    answerBare403.stop()
+    await w.untilStatus(S.connected)
+  })
   caseTest('REM-ST-01', '19 / FLS-BVA-03 1 / FLS-EP-03 2', `Connect ${C.authorized} → the access token dies (also for a grant ten years old: no chain-age cap) → single-flight refresh rotates the grant in place; still ${C.authorized}; no code, verifier, access or refresh token outside the credential store and the typed connector token nowhere`, (t) => sideBySide(REFRESHES, async ({ skewMs }) => {
     const { w, e } = await connected(t)
     w.skew(skewMs)

@@ -15,7 +15,7 @@ import { EXCHANGE_LIMIT } from './constants/exchanges.js'
 import { FACT_RECIPIENT } from './constants/scheduling.js'
 import { PROJECT } from './constants/projects.js'
 import { claimOf } from './projects.js'
-import { isLegacyProject, projectSessionArchived, withProjectHandoff } from './project-handoff.js'
+import { isHidden, isLegacyProject, projectSessionArchived, withProjectHandoff } from './project-handoff.js'
 import { withNotice } from './tasks.js'
 
 const { status: STATUS } = PROJECT.session
@@ -23,10 +23,10 @@ const { firstTurn: FIRST_TURN, start: START } = PROJECT
 const projectIn = (doc, id) => doc.projects.find((item) => item.id === id)
 const withProject = (doc, project, next) => ({ ...doc, projects: doc.projects.with(doc.projects.indexOf(project), next) })
 
-/** Whether only a start by main or the owner lets `project`'s session run. One that is starting, archived or being deleted is not such. */
+/** Whether only a start by main or the owner lets `project`'s session run. One that is starting, archived (or below an archived one) or being deleted is not such. */
 export const needsStart = (doc, project) => project !== undefined && project.id !== PROJECT.defaultId
   && (isLegacyProject(project) || project.projectSessionStatus === STATUS.startFailed)
-  && !claimOf(doc)?.projects.has(project.id) && !projectSessionArchived(project)
+  && !claimOf(doc)?.projects.has(project.id) && !isHidden(doc, project)
 
 /** Whether `project`'s session cannot take anything yet: it was never started, failed to start or is starting; archived or not. */
 export const notStarted = (project) => project !== undefined && project.id !== PROJECT.defaultId
@@ -79,7 +79,7 @@ export const deletionReleased = (doc) => [...claimOf(doc)?.projects ?? []].reduc
 export function startUnread(doc, projectId, key) {
   const project = projectIn(doc, projectId)
   // Withdrawn since the Project was archived meanwhile: nobody was told, so whatever waits once it is back tells it.
-  if (project?.startNotice?.noticeId === key && projectSessionArchived(project)) {
+  if (project?.startNotice?.noticeId === key && isHidden(doc, project)) {
     const { startNotice: _untold, startTold = 1, ...rest } = project
     return withProject(doc, project, { ...rest, startTold: startTold - 1 })
   }

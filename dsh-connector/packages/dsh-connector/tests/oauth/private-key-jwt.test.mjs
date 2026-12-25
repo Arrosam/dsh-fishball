@@ -11,7 +11,8 @@ import { caseTest, forEachVersion } from 'dsh-connector-test-helpers/cases'
 import { importBound } from 'dsh-connector-test-helpers/sdk'
 import { CLIENT_AUTH, FAILURE_LIMIT, FIXTURE, GRANT, HTTP_WIRE, OAUTH_ERROR, OAUTH_ERROR_STATUS, PATHS, oauthUrls } from './constants.mjs'
 import {
-  ASSERTION_TYPE, AUTH_METHODS_FIELD, CLIENT_ID, RSA, RSA_OTHER, basePayload, chatgptDoc, cimdDoc, fakeCimd, fakeJwks, jwkOf, makeJwt, rawToken,
+  ASSERTION_TYPE, AUTH_METHODS_FIELD, CLIENT_ID, JWKS_URI, OTHER_CLIENT_ID, RSA, RSA_OTHER, UNLISTED_CLIENT_ID, basePayload, chatgptDoc, cimdDoc, fakeCimd,
+  fakeJwks, jwkOf, makeJwt, rawToken,
 } from '../support/private-key-jwt-fixtures.mjs'
 import { oauthWorld } from './subject.mjs'
 
@@ -110,7 +111,7 @@ export function registerPrivateKeyJwtEndpointCases(version) {
     assert.equal(w.store.getRefresh(digest(first.refresh_token)).clientId, CLIENT_ID)
     assert.equal(w.store.getRefresh(digest(first.refresh_token)).authMethod, CLIENT_AUTH.privateKeyJwt)
     assert.ok(s.cimd.calls.some((c) => c.clientId === CLIENT_ID), 'the CIMD document was not fetched')
-    assert.ok(s.jwks.calls.some((c) => c.uri === 'https://agent.example/jwks.json'), 'the JWKS was not fetched')
+    assert.ok(s.jwks.calls.some((c) => c.uri === JWKS_URI), 'the JWKS was not fetched')
 
     const secondRes = await postToken(w, clean(refreshRequest(w, first.refresh_token, assertionFor(w))))
     const second = assertTokenResponse(secondRes)
@@ -127,7 +128,7 @@ export function registerPrivateKeyJwtEndpointCases(version) {
   row('client_id mismatch', 'a form client_id differing from the assertion iss/sub is 401 invalid_client and leaves the code unconsumed', async (w, mod) => {
     setup(w, mod)
     const seed = seedCode(w, CLIENT_ID, FIXTURE.cimdRedirect, CLIENT_AUTH.privateKeyJwt)
-    assertOAuthError(await postToken(w, clean(codeRequest(w, seed, assertionFor(w), { client_id: 'https://other.example/cimd.json' }))), OAUTH_ERROR.invalidClient)
+    assertOAuthError(await postToken(w, clean(codeRequest(w, seed, assertionFor(w), { client_id: OTHER_CLIENT_ID }))), OAUTH_ERROR.invalidClient)
     assertTokenResponse(await postToken(w, clean(codeRequest(w, seed, assertionFor(w)))))
   })
 
@@ -252,7 +253,7 @@ export function registerPrivateKeyJwtEndpointCases(version) {
     setup(w, mod)
     const seed = seedCode(w, CLIENT_ID, FIXTURE.cimdRedirect, CLIENT_AUTH.privateKeyJwt)
     const auth = 'Basic ' + Buffer.from(CLIENT_ID + ':fbtest-secret').toString('base64')
-    const form = clean(refreshRequest(w, 'fbtest-unspent', undefined, { client_id: 'https://other.example/cimd.json' }))
+    const form = clean(refreshRequest(w, 'fbtest-unspent', undefined, { client_id: OTHER_CLIENT_ID }))
     assertOAuthError(await postToken(w, form, { authorization: auth }), OAUTH_ERROR.invalidRequest)
     // No refresh token was consumed/rotated: a valid private_key_jwt code request still redeems the seeded code.
     assertTokenResponse(await postToken(w, clean(codeRequest(w, seed, assertionFor(w)))))
@@ -298,6 +299,29 @@ export function registerPrivateKeyJwtEndpointCases(version) {
     const limited = await postToken(w, clean(codeRequest(w, seed, 'not-a-jwt')))
     assert.equal(limited.status, 429, 'expected 429 after counted failures, got ' + limited.status + ' ' + limited.text)
     assert.equal(limited.body?.error, OAUTH_ERROR.temporarilyUnavailable)
+  })
+
+  // ---- The fixed official client list ----
+  row('unlisted client (assertion)', 'a valid assertion of an unlisted client id is 401 invalid_client on both grants with zero fetches, leaves the code unconsumed, and is counted', async (w, mod) => {
+    const s = setup(w, mod, { clientDoc: chatgptDoc() })
+    const seed = seedCode(w, UNLISTED_CLIENT_ID)
+    const unlisted = () => assertionFor(w, { iss: UNLISTED_CLIENT_ID, sub: UNLISTED_CLIENT_ID })
+    assertOAuthError(await postToken(w, clean(codeRequest(w, seed, unlisted()))), OAUTH_ERROR.invalidClient, 'code')
+    const first = assertTokenResponse(await postToken(w, { ...noneCodeRequest(w, seed), client_id: UNLISTED_CLIENT_ID }))
+    assertOAuthError(await postToken(w, clean(refreshRequest(w, first.refresh_token, unlisted()))), OAUTH_ERROR.invalidClient, 'refresh')
+    for (let i = 2; i < FAILURE_LIMIT.perKeyPerWindow; i += 1) {
+      assertOAuthError(await postToken(w, clean(codeRequest(w, seed, unlisted()))), OAUTH_ERROR.invalidClient, 'attempt ' + (i + 1))
+    }
+    const limited = await postToken(w, clean(codeRequest(w, seed, unlisted())))
+    assert.equal(limited.status, 429, 'expected 429 after counted failures, got ' + limited.status + ' ' + limited.text)
+    assert.deepEqual([s.cimd.calls.length, s.jwks.calls.length], [0, 0], 'an unlisted client id was fetched')
+  })
+  row('unlisted client (public none)', 'a public none client with an unlisted CIMD id still redeems its code and refreshes with the verifier wired', async (w, mod) => {
+    setup(w, mod)
+    const seed = seedCode(w, UNLISTED_CLIENT_ID)
+    const first = assertTokenResponse(await postToken(w, { ...noneCodeRequest(w, seed), client_id: UNLISTED_CLIENT_ID }))
+    const second = assertTokenResponse(await postToken(w, { ...noneRefreshRequest(w, first.refresh_token), client_id: UNLISTED_CLIENT_ID }))
+    assert.notEqual(second.refresh_token, first.refresh_token)
   })
 
   // ---- Public none+PKCE path unchanged through the endpoint ----

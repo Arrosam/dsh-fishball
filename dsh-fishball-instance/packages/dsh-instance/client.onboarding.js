@@ -480,7 +480,7 @@ window.__ModuleLoader__.load({
       const sessionState = localState ?? { completedLocally: false }
 
       /** Page 1: Sync models from DSH + choose Fishball's DSH default model and reasoning effort via side-by-side dropdowns. */
-      function FishballModelStep({ childReady, canRefresh, model, catalog, onRefreshState, onModelSaved }) {
+      function FishballModelStep({ childReady, childBlocked, canRefresh, model, catalog, onRefreshState, onModelSaved }) {
         const [syncView, setSyncView] = React.useState({ phase: SYNC.idle })
         const [selectedModelKey, setSelectedModelKey] = React.useState(null)
         const [savingKey, setSavingKey] = React.useState(null)
@@ -616,7 +616,7 @@ window.__ModuleLoader__.load({
                 'data-onboarding-sync-button': true,
                 onClick: () => void handleSync(),
               }, syncing ? t('model.syncing') : t('model.syncButton'))),
-            !childReady ? h('p', { className: CLS.status, role: 'status' }, h(StateDot, { state: STATE_DOT.ongoing, size: ICON_PX.dot }), t('model.syncNotReady')) : null,
+            !childReady && !childBlocked ? h('p', { className: CLS.status, role: 'status' }, h(StateDot, { state: STATE_DOT.ongoing, size: ICON_PX.dot }), t('model.syncNotReady')) : null,
             syncView.phase === SYNC.error ? h('p', { className: CLS.error, role: 'alert' }, h(StateDot, { state: STATE_DOT.error, size: ICON_PX.dot }), syncErrorText(syncView.code)) : null,
             syncView.phase === SYNC.done ? h('div', { className: CLS.callout, role: 'status' },
               allFailed
@@ -765,7 +765,7 @@ window.__ModuleLoader__.load({
        */
       function OnboardingFlow({ title, renderFrame, onDone }) {
         useExternalStore(ctx.locale)
-        const [instanceStatus] = shared.useInstanceStatus()
+        const [instanceStatus, setInstanceStatus] = shared.useInstanceStatus()
         const [gate, setGate] = React.useState({ status: GATE.loading, model: null, catalog: null, childReady: false })
         const childPlugins = fishballKit.useStore(inventory.child)
         const activeRef = React.useRef(false)
@@ -808,7 +808,8 @@ window.__ModuleLoader__.load({
         }, [onDone])
 
         // Serialized, abortable polling while probing initial onboarding state (paused if the child is blocked).
-        const blockedBeforeStart = gate.status !== GATE.active && BLOCKED_CHILD_STATES.includes(instanceStatus?.state)
+        const childBlocked = BLOCKED_CHILD_STATES.includes(instanceStatus?.state)
+        const blockedBeforeStart = gate.status !== GATE.active && childBlocked
         const probing = (gate.status === GATE.loading || gate.status === GATE.waiting) && !blockedBeforeStart
         React.useEffect(() => {
           if (!probing) return undefined
@@ -880,6 +881,7 @@ window.__ModuleLoader__.load({
         const pageBody = currentStep === STEP.fishballModel
           ? h(FishballModelStep, {
             childReady,
+            childBlocked,
             canRefresh,
             model: gate.model,
             catalog: gate.catalog,
@@ -910,6 +912,8 @@ window.__ModuleLoader__.load({
                     h('span', { className: CLS.stepLabel }, t('step.' + step)))
                 })),
               h('div', { className: CLS.card },
+                // Fishball stopped while the wizard is open: its state, the reason and Retry, as on its own page.
+                childBlocked ? h(shared.InstanceStatus, { t: statusT, status: instanceStatus, setStatus: setInstanceStatus }) : null,
                 pageBody,
                 h('footer', { className: CLS.footer },
                   stepIndex > 0

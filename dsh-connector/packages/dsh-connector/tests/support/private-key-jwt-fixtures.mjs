@@ -5,9 +5,12 @@
 import { constants as cryptoConstants, generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
 import { CLIENT_AUTH, oauthUrls } from '../../mcp-schema/index.js'
 
-export const CLIENT_ID = 'https://agent.example/cimd.json'
-export const OTHER_CLIENT_ID = 'https://other.example/cimd.json'
-export const JWKS_URI = 'https://agent.example/jwks.json'
+/** The two official client id shapes: ChatGPT's stable document and one per-connection document. */
+export const CLIENT_ID = 'https://chatgpt.com/oauth/client.json'
+export const OTHER_CLIENT_ID = 'https://chatgpt.com/oauth/fbtest-Conn_01/client.json'
+/** A usable CIMD client id that is not on the official list. */
+export const UNLISTED_CLIENT_ID = 'https://agent.example/cimd.json'
+export const JWKS_URI = 'https://chatgpt.com/oauth/jwks.json'
 export const ORIGIN = 'https://dsh.example'
 export const OTHER_ORIGIN = 'https://other-dsh.example'
 export const AUDIENCE = oauthUrls(ORIGIN).tokenEndpoint
@@ -21,6 +24,7 @@ export const REFUSAL = Object.freeze({
   expired: 'expired', jtiInvalid: 'jti-invalid', replayed: 'replayed', clientMetadataInvalid: 'client-metadata-invalid',
   methodNotPrivateKeyJwt: 'method-not-private-key-jwt', jwksUnavailable: 'jwks-unavailable', keyNotFound: 'key-not-found',
   signatureInvalid: 'signature-invalid',
+  clientNotListed: 'client-not-listed', jwksNotListed: 'jwks-not-listed',
 })
 
 const keyPair = (type, options) => generateKeyPairSync(type, options)

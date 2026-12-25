@@ -121,6 +121,20 @@ export function registerModelCases() {
     assert.ok(selectedText(page, model).includes(BETA.name), 'the stored DSH default is selected')
   })
 
+  caseTest('SET4-MOD-EP-05', 'nothing chosen', 'with a blank DSH default the picker says so instead of showing the first model as chosen, and a model can be chosen', async (t) => {
+    // fishball-desktop ships the default blank. A browser draws a select's first option when no option has its value.
+    const page = await settingsPage(t, { dshDefault: { provider: '', model: '' } }, TAB.general)
+    const model = modelSelect(page)
+    const [first, ...models] = options(page, model)
+    assert.equal(first.props.value, model.props.value, 'the shown option is not the select\'s value: ' + textOf(first))
+    assert.equal(first.props.disabled, true, '"nothing chosen" can be chosen')
+    assert.match(textOf(first), /not set/i)
+    assert.equal(models.length, GROUP.models.length, 'every catalog model is still offered')
+    await pickModel(page, ALPHA)
+    assert.ok(await page.until(() => page.defaultModel()?.model === ALPHA.model), 'DSH default model did not become ' + ALPHA.model + ': ' + JSON.stringify(page.defaultModel()))
+    assert.equal(options(page, modelSelect(page)).length, GROUP.models.length, 'the entry stays after a choice')
+  })
+
   caseTest('SET4-MOD-EP-03', 'catalog refused', 'a failed model catalog read leaves DSH\'s default selection intact and writes nothing', async (t) => {
     let requested = false
     const remoteModels = { async catalog() {

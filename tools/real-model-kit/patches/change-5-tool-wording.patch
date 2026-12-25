@@ -1,0 +1,157 @@
+diff --git a/amenities/taskboard/src/project-tools.js b/amenities/taskboard/src/project-tools.js
+index 6d30d820..86fa3792 100644
+--- a/amenities/taskboard/src/project-tools.js
++++ b/amenities/taskboard/src/project-tools.js
+@@ -31,15 +31,15 @@ export const PROJECT_MESSAGE_TOOL = Object.freeze({
+ 
+ /** Descriptions of the own-Project manager tools (same names in a Project session and main's Default surface). */
+ export const OWN_PROJECT_TEXT = Object.freeze({
+-  read: `Read the index of your Project board: every task as id, title, status and project_id (with leadFailure when its own session stopped or did not start). For a task’s details, pass its id in taskIds: brief, note, version, attached sessions, wake state, allowed status changes, latest report and recent activity. A Project session sees only its own Project: its direct tasks, a read-only subtree summary, the procedures available to it and connected targets; it never sees another Project's tasks, main-only memos or unassigned sessions. taskIds takes only your own direct tasks; pass project with your own Project ID or exact path (any other Project is refused project-not-owned). A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript.`,
++  read: `Use this when the owner asks how things stand or what is left, and before you add a task or change one you have not read. It answers the index of your Project board: every task as id, title, status and project_id (with leadFailure when its own session stopped or did not start). For a task’s details, pass its id in taskIds: brief, note, version, attached sessions, wake state, allowed status changes, latest report and recent activity. A Project session sees only its own Project: its direct tasks, a read-only subtree summary, the procedures available to it and connected targets; it never sees another Project's tasks, main-only memos or unassigned sessions. taskIds takes only your own direct tasks; pass project with your own Project ID or exact path (any other Project is refused project-not-owned). A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript.`,
+   taskIds: 'Optional: a JSON array of task ids (t_…) to read in full, direct tasks of your own Project (any other is refused task-not-in-project); omit for the index.',
+   project: 'Optional: your own Project ID (p_…) or exact path; any other Project is refused project-not-owned.',
+-  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). ${ADD_SCOPE} First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Check too whether the task’s theme now needs its own child Project. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} (kind "watching") for a watching task, which is only {kind, watch, title?}. Work items require nonblank goal, acceptance criteria and background. Each new work task gets its own task session at once, briefed with its goal, acceptance criteria, background and the owner's words; a watching task has none. One invalid item refuses the whole call. ${PROMPT_WATCH.rule}`,
++  add: `Use this as soon as the owner asks for something to be made, changed, fixed or found out that one chat answer cannot settle, and when they want to hear once something outside Fishball changes (a watching item). Not for small talk, an opinion, a question you can answer here, or a thought the owner is still turning over. A new requirement of an open task goes to that task with ${TOOL.append}; a reminder at a set time is a schedule. First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Check too whether the task’s theme now needs its own child Project. Status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, ${STATUS.watching} for a watching task. Each new work task gets its own task session at once, briefed with its goal, acceptance criteria, background and the owner's words; a watching task has none. ${PROMPT_WATCH.rule} One invalid item refuses the whole call.`,
+   addProject: `Optional: the Project ID or exact path for every task in this call; omit for your own Project. ${ADD_SCOPE}`,
+   tasks: `A JSON array of 1 or more items {title, goal, criteria, background, note?, status, kind?, block?, procedure?, watch?}: title 1–${LIMITS.titleChars.max} characters, note optional. Work items require nonblank goal, criteria, background. status: ${INITIAL_STATUSES_BY_KIND[TASK_KIND.work].join(' | ')} for work, ${INITIAL_STATUSES_BY_KIND[TASK_KIND.watching].join(' | ')} for a watching item. kind: "${TASK_KIND.work}" (default) or "${TASK_KIND.watching}". A watching item takes only kind, watch, title (else the prompt's first line) and status. block: required with blocked, refused otherwise; same shape as ${TOOL.update}. procedure: a procedure ID available to your Project, or a temporary {name, stages}. The host records the owner's own words from this turn by itself.`,
+-  update: `Update one direct task of your own Project, or move it out to another active Project (send only id, project_id and optionally expectedVersion). Foreign tasks are refused task-not-in-project before any change. Marking a task done or dropped closes it and stops/releases/detaches its attached sessions. {id, watch} sets or changes a task's watch. Main may do that, and drop a watching task with {id, status: "dropped"}, in every Project; any other change of another Project's task is refused. Status rules are enforced by the host: in_progress is host-driven; blocked needs a hook; awaiting_review needs a review; done/dropped are manager moves under the board rules. A move changes only project_id and pauses a running watch (the task session, brief, generation and bindings stay unchanged); the destination must be active/not deleting/unarchived (archived -> project-archived; legacy/starting/start-failed -> project-session-unavailable). You cannot approve a pending review or reopen a closed task; those stay owner routes.`,
++  update: `Use this when the owner puts a task off, drops it or changes its order, and when you learn something its card should keep ({id, note}). To put it off: {id, status: "${STATUS.blocked}", block}. A new requirement goes with ${TOOL.append}. To move a task to another active Project send only id, project_id and optionally expectedVersion. It works on direct tasks of your own Project; others are refused task-not-in-project. Marking a task done or dropped closes it and stops/releases/detaches its attached sessions. {id, watch} sets or changes a task's watch. Main may do that, and drop a watching task with {id, status: "dropped"}, in every Project; any other change of another Project's task is refused. in_progress is host-driven. A move changes only project_id and pauses a running watch; the destination must be active and not archived. You cannot approve a pending review or reopen a closed task; those stay owner routes.`,
+   id: 'The task id (t_…) of a direct task of your own Project.',
+-  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and are delivered to that task's own session only; a foreign task is refused task-not-in-project. Memos stay main-only.`,
++  append: `Use this as soon as the owner adds or changes a requirement of a task that is already open, instead of making a new task or only noting it. The text goes to that task's own session at once; its brief, the owner's words and its note stay as they are. Only for direct tasks of your own Project (else task-not-in-project).`,
+   text: 'The requirement addition to append (a nonblank string, exact text kept).',
+   procedure: `Optional, only on a task that never had a session: a procedure ID available to your Project, a temporary {name, stages}, or null to remove it (else PROCEDURE_STARTED; use ${TOOL.step} revise).`,
+   title: `1–${LIMITS.titleChars.max} characters.`,
+@@ -57,7 +57,7 @@ export const OWN_PROJECT_TEXT = Object.freeze({
+   target: 'Optional: the DSH target id or name; may be omitted when exactly one DSH is connected.',
+   taskId: 'The task id (t_…) of a direct task of your own Project.',
+   stepId: `The procedure step id (ps_…). Attach: required while the task's procedure is incomplete (a current unstaffed working step, or a first-stage step of an unopened procedure: STEP_REQUIRED, STEP_NOT_OPEN, STEP_ALREADY_STAFFED); omit otherwise.`,
+-  procedureTool: `Your procedure library: reusable ordered stages, each of 1–${PROCEDURE.steps.max} parallel steps {name, instruction?, review?, autoJudge?}. action "list" {project?} lists procedures available to your own Project (its own, its ancestors', the global ones); a foreign project selector is refused project-not-owned. "create" {name, stages, project_id?} creates a procedure owned by your own Project only (project_id omitted or your own id; global/other refused project-not-owned). "update" {id, expectedVersion, name?, stages?} and "delete" {id} may change only your own Project's procedures; global/ancestor/other procedures are refused project-not-owned. Tasks keep their own copies. At most ${PROCEDURE.perBoard} procedures.`,
++  procedureTool: `Use this when the owner wants the same steps followed every time ("create"), and before a task of a kind that may have one ("list"). A procedure is reusable ordered stages, each of 1–${PROCEDURE.steps.max} parallel steps {name, instruction?, review?, autoJudge?}. action "list" {project?} lists those available to your own Project (its own, its ancestors', the global ones). "create" {name, stages, project_id?} creates one of your own Project. "update" {id, expectedVersion, name?, stages?} and "delete" {id} change only your own Project's; any other is refused project-not-owned. Tasks keep their own copies. At most ${PROCEDURE.perBoard} procedures.`,
+   procedureAction: 'list | create | update | delete.',
+   procedureName: `The procedure name: 1–${LIMITS.titleChars.max} characters, no "/".`,
+   procedureScope: 'Create only: your own Project ID (p_…), or omit to pin it to your own Project; any other scope is refused project-not-owned.',
+@@ -90,8 +90,8 @@ export const SET_ICON_TEXT = Object.freeze({
+ 
+ /** The own-Project tools' copy while automatic task sessions are switched off. */
+ const TASK_SESSIONS_OFF_TEXT = Object.freeze({
+-  add: `Add work tasks and watching tasks to your own Project only (main: ${PROJECT.defaultName}; a Project session: its own Project). ${ADD_SCOPE} First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Check too whether the task’s theme now needs its own child Project. Every task needs a status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, or ${STATUS.watching} (kind "watching") for a watching task, which is only {kind, watch, title?}. Work items require nonblank goal, acceptance criteria and background. A new task is a board card without a task session; start one with ${TOOL.task} when its engineering work should begin. Watching tasks need none. One invalid item refuses the whole call. ${PROMPT_WATCH.rule}`,
+-  append: `Append one supplementary requirement to an open direct task of your own Project without replacing its brief, the owner's words or its note. Additions keep commit order and stable ids and stay on the card; a task session receives them there at once, and one started later is briefed from the card. A foreign task is refused task-not-in-project. Memos stay main-only.`,
++  add: `Use this as soon as the owner asks for something to be made, changed, fixed or found out that one chat answer cannot settle, and when they want to hear once something outside Fishball changes (a watching item). Not for small talk, an opinion, a question you can answer here, or a thought the owner is still turning over. A new requirement of an open task goes to that task with ${TOOL.append}; a reminder at a set time is a schedule. First check that no task there, open or finished, already covers the request, unless the owner wants it done again; then say so plainly in the task. Check too whether the task’s theme now needs its own child Project. Status: ${STATUS.inProgress} for work that should start now, ${STATUS.blocked} with block {reason, hook} for work that waits, ${STATUS.watching} for a watching task. A new task is a board card without a task session; start one with ${TOOL.task} when its engineering work should begin. Watching tasks need none. ${PROMPT_WATCH.rule} One invalid item refuses the whole call.`,
++  append: `Use this as soon as the owner adds or changes a requirement of a task that is already open, instead of making a new task or only noting it. It is added to the card, whose brief, owner's words and note stay as they are; a task session receives it at once, and one started later is briefed from the card. Only for direct tasks of your own Project (else task-not-in-project).`,
+ })
+ 
+ /** The own-Project tool copy for the current taskSessions switch. */
+diff --git a/amenities/taskboard/src/task-entries.js b/amenities/taskboard/src/task-entries.js
+index a66adbf5..8d7d5890 100644
+--- a/amenities/taskboard/src/task-entries.js
++++ b/amenities/taskboard/src/task-entries.js
+@@ -101,7 +101,7 @@ export const TASK_OPERATIONS = Object.freeze([
+    */
+   Object.freeze({
+     name: TOOL.appendOwn,
+-    description: 'Append one supplementary requirement to your own task card without replacing its original brief (goal, criteria, background), the owner\'s words or its note. Additions stay in commit order with stable ids and are listed after the original requirements. It changes only your own task; a refusal changes nothing.',
++    description: 'Use this when words of the owner or your manager change what you must deliver: it adds one requirement to your own card without replacing its original brief (goal, criteria, background), the owner\'s words or its note. Additions stay in commit order with stable ids and are listed after the original requirements. It changes only your own task; a refusal changes nothing.',
+     fields: Object.freeze({
+       text: 'Required: the requirement addition to append (a nonblank string, exact text kept).',
+       expectedVersion: OWN_FIELD.expectedVersion,
+@@ -127,7 +127,7 @@ export const TASK_OPERATIONS = Object.freeze([
+    */
+   Object.freeze({
+     name: TOOL.reportOwn,
+-    description: 'Publish the latest report on your own task card. The report text replaces only your card\'s previous latest report; ordinary progress, notes, reviews or process details are never reports and never replace it. Only your own task can receive it; a refusal changes nothing.',
++    description: 'Use this whenever a part is finished, the plan changes, or your manager or the owner asks how far you are: a final chat text does not reach your manager. The report text replaces only your card\'s previous latest report; ordinary progress, notes, reviews or process details are never reports and never replace it. Only your own task can receive it; a refusal changes nothing.',
+     fields: Object.freeze({
+       text: 'Required: the report text to show on your card (a nonblank string, exact text kept).',
+       expectedVersion: OWN_FIELD.expectedVersion,
+diff --git a/amenities/taskboard/src/tools.js b/amenities/taskboard/src/tools.js
+index 3bf84b4b..9de6bae4 100644
+--- a/amenities/taskboard/src/tools.js
++++ b/amenities/taskboard/src/tools.js
+@@ -14,7 +14,7 @@ import { isRecord, refusal, refusalValue } from './input.js'
+ import { PROJECT_MESSAGE_TOOL, RECLAIM_TEXT } from './project-tools.js'
+ 
+ const TEXT = Object.freeze({
+-  read: `Read the read-only all-Project index of your task board: every task as id, title, status and project_id (with leadFailure when its own session stopped or did not start); Projects with their goals (shortened), paths, icons, Project session ids/status/archive/running state and task counts; your memos; the procedures; connected DSH targets; and unassigned managed sessions. For a task’s details, pass its id in taskIds: brief, note, version, attached sessions, wake state, allowed status changes, latest report and recent activity. Pass project (an ID or exact path) for the index of the tasks directly in that Project, with its counts. A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript. Answer questions about completed or dropped work from this record alone; never unarchive, resume, reopen or message a task session to find out. Main cannot write tasks in a non-Default Project: use taskboard_project_message to steer that Project's Project session.`,
++  read: `Use this when the owner asks how things stand or what is left, before you add a task or create a Project, and before you change a task you have not read. It returns the read-only all-Project index: every task as id, title, status and project_id (with leadFailure when its own session stopped or did not start); Projects with their goals (shortened), paths, icons, Project session ids/status/archive/running state and task counts; your memos; the procedures; connected DSH targets; and unassigned managed sessions. For a task’s details, pass its id in taskIds: brief, note, version, attached sessions, wake state, allowed status changes, latest report and recent activity. Pass project (an ID or exact path) for the index of the tasks directly in that Project, with its counts. A closed task record keeps its brief, note, latest report, activity and approved review, never the task session transcript. Answer questions about completed or dropped work from this record alone; never unarchive, resume, reopen or message a task session to find out. Main cannot write tasks in a non-Default Project: use taskboard_project_message to steer that Project's Project session.`,
+   taskIds: 'Optional: a JSON array of task ids (t_…) to read in full; omit for the index.',
+   project: 'Optional: a Project ID (p_…) or exact path such as "Work/Fishball".',
+   projectTool: `Manage Projects from main: action "create" {name, parent_project_id?, icon?, goal, criteria, background} creates one Project with a reserved Project session and one immutable brief, starts its Project session and returns its path and session. ${PROJECT.whenRule} When the owner asks for a Project, create it unless one already fits. ${PROJECT.newRule} Do not message its session the same request, unless the owner wants it done again; then say so plainly. Only main creates Projects, so create every level the owner asked for yourself: the outer Project first, then pass its ID as parent_project_id. Main replies to the owner with the Project/path and tells them to open its Project session from the Project page or Home. Before "create", read the board (${TOOL.read}): use a Project that already has the same or a clearly matching purpose, under any parent; ask the owner about an archived one; create another only when the owner clearly wants a separate one. action "start" {id, icon?, goal?, criteria?, background?} retries an existing Project's reserved handoff, or migrates a legacy non-Default Project by supplying a complete brief (never silently minting a session). ${PROJECT.defaultName} has no separate Project session and refuses create/start. action "archive" {id}: ${RECLAIM_TEXT} Listing Projects is part of ${TOOL.read}; rename, icon, unarchive and delete are owner routes on the Project page/UI, not main tools.`,
+@@ -26,7 +26,7 @@ const TEXT = Object.freeze({
+   criteria: 'Required for create (and legacy start): checkable acceptance criteria.',
+   background: 'Required for create (and legacy start): relevant context for the Project manager.',
+   projectId: 'The existing Project ID (p_…) for start or archive.',
+-  memo: `Your memo pad (main-only; no Project session has memos): without id, add a memo (text); with id and text, replace it; with id and delete: true, delete it. Text 1–${LIMITS.memoChars.max} characters.`,
++  memo: `Use this when the owner tells you a fact, a date or a promise to keep in mind that is no task. How they want things done from now on belongs in a private skill instead. Your memo pad (main-only): without id, add a memo (text); with id and text, replace it; with id and delete: true, delete it. Text 1–${LIMITS.memoChars.max} characters.`,
+   memoId: 'The memo id (m_…); omit to add a memo.',
+   memoText: 'The memo text.',
+   memoDelete: 'true: delete the memo with this id.',
+diff --git a/amenities/taskboard/tests/p01-tool-when.test.mjs b/amenities/taskboard/tests/p01-tool-when.test.mjs
+new file mode 100644
+index 00000000..b536f3ea
+--- /dev/null
++++ b/amenities/taskboard/tests/p01-tool-when.test.mjs
+@@ -0,0 +1,37 @@
++// The first words of a board tool say when to use it: the model chooses by them, and before (measured 2026-12-25) most began
++// with their scope and refusals. Black box, from the requirement only: the descriptions a role's model request gets; world:
++// ./ps1-worker/world.mjs. Technique: EP (each role; each tool an ordinary owner line should lead to).
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { P, world } from './ps1-worker/world.mjs'
++import { importBound } from 'fishball-test-helpers/bind'
++import path from 'node:path'
++
++const WHEN = /^Use this (?:when|whenever|as soon as) /
++const OWN = Object.freeze({ taskboard_read: /how things stand/, taskboard_add: /asks for something to be made/, taskboard_update: /puts a task off/, taskboard_append: /adds or changes a requirement/, taskboard_procedure: /same steps/ })
++
++for (const [label, manager, tools] of [['main', P.default, { ...OWN, taskboard_memo: /fact, a date or a promise/ }], ['a Project session', P.own, OWN]]) {
++  test('WHEN-EP-01 ' + label + ': the board tools an owner\'s line should lead to begin with when to use them', async (t) => {
++    const { tools: registered } = await (await world(t)).infoOf(manager)
++    for (const [name, occasion] of Object.entries(tools)) {
++      const [first] = registered.get(name).description.split(/(?<=\.) /)
++      assert.match(first, WHEN, name)
++      assert.match(first, occasion, name)
++    }
++  })
++}
++
++test('WHEN-EP-02 taskboard_add names what is no task, so small talk makes none, and sends an open task\'s new requirement to taskboard_append', async (t) => {
++  for (const manager of [P.default, P.own]) {
++    const { description } = (await (await world(t)).infoOf(manager)).tools.get('taskboard_add')
++    assert.match(description, /Not for small talk/)
++    assert.match(description, /new requirement of an open task[^.]*taskboard_append/)
++  }
++})
++
++test('WHEN-EP-03 a task session\'s report and addition begin with when to use them; the report says that a final chat text does not reach the manager', async () => {
++  const { TASK_OPERATIONS } = await importBound(path.join(import.meta.dirname, '../src/task-entries.js'))
++  const text = (name) => TASK_OPERATIONS.find((operation) => operation.name === name).description
++  for (const name of ['taskboard_report_own', 'taskboard_append_own']) assert.match(text(name), WHEN, name)
++  assert.match(text('taskboard_report_own'), /final chat text does not reach your manager/)
++})
+diff --git a/dsh-fishball/packages/core/src/manager/skills.js b/dsh-fishball/packages/core/src/manager/skills.js
+index 39350e69..baaf84bf 100644
+--- a/dsh-fishball/packages/core/src/manager/skills.js
++++ b/dsh-fishball/packages/core/src/manager/skills.js
+@@ -85,7 +85,7 @@ const ARG = Object.freeze({ name: 'name', document: 'document' })
+ const TEXT = Object.freeze({
+   listDescription: 'List your own private skills: the lessons you keep about the user\'s preferences and ways of working. You can read and change them; task sessions can only list and read them.',
+   readDescription: 'Read one of your private skills: its name, description and instruction body. To pass the experience to a task session, put the relevant text in its brief or instruction; never send only the skill name.',
+-  createDescription: 'Save a new private skill when you judge a pattern worth keeping, on your own or when the user asks. No approval is needed. The document is a complete SKILL.md: YAML front matter between --- lines with name (the same as the name argument) and a nonempty description, then a nonempty instruction body. An existing name is a conflict, never overwritten.',
++  createDescription: 'Use this when the user says how they want things done from now on, or corrects the same thing again, and when you judge a pattern worth keeping. No approval is needed. A single fact or date is a memo instead. The document is a complete SKILL.md: YAML front matter between --- lines with name (the same as the name argument) and a nonempty description, then a nonempty instruction body. An existing name is a conflict, never overwritten.',
+   updateDescription: 'Replace one of your private skills with a complete new SKILL.md (same rules as create). Text you already sent or loaded is not changed; the next load returns the new version.',
+   removeDescription: 'Remove one of your private skills so later loads no longer find it. Text already in a conversation stays there.',
+   reloadDescription: 'Refresh your private skill catalog and read it back. Use it after a refresh-failed result, or whenever you need to confirm what is saved.',
+diff --git a/dsh-fishball/packages/core/src/schedule/tools.js b/dsh-fishball/packages/core/src/schedule/tools.js
+index 64aca356..68c77666 100644
+--- a/dsh-fishball/packages/core/src/schedule/tools.js
++++ b/dsh-fishball/packages/core/src/schedule/tools.js
+@@ -26,7 +26,7 @@ const { tool: TOOL, refusal: REFUSAL, native: NATIVE } = OWN_SCHEDULE
+ 
+ /** Model-facing texts. */
+ const TEXT = Object.freeze({
+-  create: 'Create a schedule for this session: at each occurrence of rrule, prompt is delivered to this same session as a scheduled message. '
++  create: 'Use this when the owner wants a reminder or a routine at a set time, such as every morning at nine. To hear when something outside changes, set a watch instead. At each occurrence of rrule, prompt is delivered to this same session as a scheduled message. '
+     + 'It always delivers here; no other or new session can be chosen. Returns the schedule with its id and next occurrence.',
+   list: 'List the schedules this session created with own_schedule_create. Schedules of other sessions are never shown or counted.',
+   view: 'View one schedule this session created, by id.',

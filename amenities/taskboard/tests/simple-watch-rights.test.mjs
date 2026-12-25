@@ -75,13 +75,13 @@ test('SW-RGT-04 a Project that is not active takes no watch from main or the own
   const status = { [pid(77)]: 'legacy', [pid(78)]: 'starting', [pid(79)]: 'start-failed' }
   const more = Object.entries(status).map(([id, state]) => ({ ...projectRecord({ id, name: 'fbtest ' + state, status: state }), ...(state === 'start-failed' ? { firstTurn: 'failed' } : {}) }))
   const w = await watchWorld(t, { doc: { ...doc, projects: [...doc.projects, ...more] }, member: starting })
-  const both = async (project, code, label) => {
-    await nothing(w, () => w.manage(P.default, TOOL.add, { project, tasks: [WATCHING] }), code, label)
+  const both = async (project, code, label, forMain = code) => {
+    await nothing(w, () => w.manage(P.default, TOOL.add, { project, tasks: [WATCHING] }), forMain, label)
     await nothing(w, () => w.ownerPost(ROUTE.save, { project, prompt: PROMPT, everyMinutes: 60 }), code, label + ', the owner')
   }
   for (const [id, state] of Object.entries(status)) await both(id, CODE.unavailable, state)
   w.archiveProject(P.child)
-  await both(P.child, CODE.archived, 'archived')
+  await both(P.child, CODE.archived, 'archived', 'project-not-found')
   const held = await heldDeletion(w, P.sib)
   await both(P.sib, CODE.deleting, 'being deleted')
   await held.fail()

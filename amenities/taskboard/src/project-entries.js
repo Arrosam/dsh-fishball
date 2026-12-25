@@ -14,7 +14,7 @@ import { boardIndex, boardTool, fieldsOf, hostRequestId } from './tools.js'
 import { OWN_PROJECT_TEXT, PROJECT_REFUSED_TOOLS, SET_ICON_TEXT, ownProjectText } from './project-tools.js'
 
 const FIELD_TEXT = Object.freeze({
-  read: Object.freeze({ taskIds: OWN_PROJECT_TEXT.taskIds, project: OWN_PROJECT_TEXT.project }),
+  read: Object.freeze({ taskIds: OWN_PROJECT_TEXT.taskIds, project: OWN_PROJECT_TEXT.project, archived: OWN_PROJECT_TEXT.archived }),
   add: Object.freeze({ project: OWN_PROJECT_TEXT.addProject, tasks: OWN_PROJECT_TEXT.tasks }),
   update: Object.freeze({
     id: OWN_PROJECT_TEXT.id, title: OWN_PROJECT_TEXT.title, note: OWN_PROJECT_TEXT.note, status: OWN_PROJECT_TEXT.status,

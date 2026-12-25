@@ -17,7 +17,7 @@ export const LAUNCH = Object.freeze({
   row: 'dsh-instance',
   startWarn: 'start failed (%s)',
   startFailed: 'NATIVE_START_FAILED',
-  preflightManifest: 'PREFLIGHT_MANIFEST',
+  preflightGit: 'PREFLIGHT_GIT_ANCESTOR',
   childExited: 'CHILD_EXITED',
   lifecycleDir: 'runtime',
   lifecycleLog: 'lifecycle.log',

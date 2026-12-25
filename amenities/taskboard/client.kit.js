@@ -266,6 +266,8 @@ window.__ModuleLoader__.load({
        * Past the host's bound for an owner's required text, counted as the host counts it: trimmed, in code
        * points. Never HTML maxlength: it counts UTF-16 units, so a line the host accepts could not be typed whole.
        */
+      /** Whether `event` presses `key` itself: the Enter or Escape an input method takes for its candidate is not the field's (Safari tells only by keyCode). */
+      const pressed = (event, key) => event.key === key && !event.nativeEvent?.isComposing && event.keyCode !== BOARD.imeKeyCode
       const overChars = (text, maxChars) => codePoints(text.trim()) > maxChars
       /** An owner's required text the host takes: not blank and within its bound. */
       const sendable = (text, maxChars) => text.trim() !== '' && !overChars(text, maxChars)
@@ -464,7 +466,7 @@ window.__ModuleLoader__.load({
         statusText, plural, reducedMotion, classes, joinText, projectIconOf, ProjectIcon, projectStateOf,
         projectIconKey, projectIconLabel, seatAttrs,
         canOpenProjectSession, openProjectSessionOf, projectOpenError, projectOpenLine, button, iconButton, native, chevron, disclosure,
-        Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, MainMark, ProjectMark, codePoints, overChars, sendable,
+        Chip, QuoteGlyph, PRESENCE, usePresence, presenceClass, Collapse, Notice, Empty, Section, MainMark, ProjectMark, codePoints, overChars, sendable, pressed,
         SessionList, wakeText, runningOf, liveState, countText, tallyText, Glyph, glyphIcon, DeleteDialog, pageFocused, moveFocus, ANY_CONTROL, useDialogFocus, marked, attr, Root,
         FolderIcon, FolderSection, FolderRow, createFeed, useFeed,
       }
