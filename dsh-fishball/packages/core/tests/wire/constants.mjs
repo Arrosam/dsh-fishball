@@ -20,7 +20,7 @@ export const C = Object.freeze({
   // rule is fishball-shared's own test; fishball-ui under ui/ is its own package.
   // The bare ask_user, ask_user_withdraw and message_user belong to the manager; target asks remain qualified.
   // F06 (DESIGN §41.3): core's creator-only schedule tools, registered in the manager Agent's own scope only.
-  coreTools: ['ask_user', 'ask_user_withdraw', 'message_user', 'own_schedule_create', 'own_schedule_list', 'own_schedule_view', 'own_schedule_edit'],
+  coreTools: ['ask_user', 'ask_user_withdraw', 'message_user', 'own_schedule_create', 'own_schedule_list', 'own_schedule_view', 'own_schedule_edit', 'task_permission_answer'],
   privateSkill: /^private_skill_/,
   baseTools: ['read', 'read_image'],
   /** DSH's native ask_user_question from the Fishball preset's tool-ask-user row: main keeps it (F04a, DESIGN §41.2 Q1). */
