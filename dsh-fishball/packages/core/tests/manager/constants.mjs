@@ -60,7 +60,7 @@ export const TOOLS = Object.freeze({
   retiredReminders: Object.freeze(['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']),
   ask: 'ask_user',
   /** The manager's own withdraw beside ask_user (the user, 2026-11-28), registered with it. */
-  withdraw: 'ask_user_withdraw',
+  withdraw: 'ask_user_withdraw', taskPermission: 'task_permission_answer',
   message: 'message_user',
   /** F06 (DESIGN §41.3): core's creator-only schedule tools, in the manager Agent's own scope only. */
   ownSchedules: Object.freeze(['own_schedule_create', 'own_schedule_list', 'own_schedule_view', 'own_schedule_edit']),
