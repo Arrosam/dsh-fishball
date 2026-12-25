@@ -61,7 +61,7 @@ const OPERATION = Object.freeze({
   read: Object.freeze({ tool: TOOL.read, run: (service, args, _exec, scope) => boardIndex(args, service.read(args, scope)) }),
   add: Object.freeze({
     tool: TOOL.add,
-    run: async (service, args, exec, scope, ownerWords) => service.add(args, await ownerWords(exec), { scope, requestId: hostRequestId(exec) }),
+    run: async (service, args, exec, scope, ownerWords) => service.add(args, await ownerWords(exec), { scope, requestId: await hostRequestId(exec) }),
   }),
   update: Object.freeze({ tool: TOOL.update, run: (service, args, exec, scope) => service.update(args, exec, scope) }),
   append: Object.freeze({ tool: TOOL.append, run: (service, args, _exec, scope) => service.append(args, scope) }),

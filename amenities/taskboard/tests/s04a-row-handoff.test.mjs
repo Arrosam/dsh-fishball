@@ -1,6 +1,8 @@
 /**
- * S04a taskboard row tests: taskboard_add passes the host-stable requestId (exec.rootCallId ?? exec.callId) into the
+ * S04a taskboard row tests: taskboard_add passes the host-stable requestId (tools.js hostRequestId) into the
  * board's add, and the row runs the handoff journal's recovery when it attaches on a cold start.
+ * Final review of 1.4.0, Medium 5 (S04a-ROW-4..): a model server may repeat its call ids, so the identity of a call DSH logged
+ * is its place in the session log; a call DSH logged nothing for keeps the id alone, as above.
  * Level: the real row (index.js apply) over a fake Cordis context and core boundary double (./s04a/row-world.mjs)
  * with the board's real store and tools. Written from the requirement and the lead's planned public contract only.
  */
@@ -8,7 +10,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { until } from 'fishball-test-helpers/wait'
 import { S04A, cutBatch, expectedBrief, handoffOf, item, json } from './s04a/world.mjs'
-import { boardDomain, mountRow, rowCore } from './s04a/row-world.mjs'
+import { boardDomain, logCall, mountRow, rowCore } from './s04a/row-world.mjs'
 
 const BUDGET = Object.freeze({ untilMs: 5_000, pollMs: 10 })
 const R = Object.freeze({ root: 'fbtest-s04a-root', other: 'fbtest-s04a-root-other', call: 'fbtest-s04a-call' })
@@ -162,3 +164,35 @@ test('S04a-ROW-3 cold-start attach recovers a batch stopped after its cards were
   assert.equal(domain.doc.handoffs.length, 1, 'one record')
   assert.equal(core2.ensureCalls.length, 2, 'one brief request per item in the journal')
 })
+
+/** A mounted row whose handoffs are all admitted. */
+async function admittingRow(t, domain) {
+  const core = rowCore()
+  core.setPlan(() => ({ admitted: true, briefAdmitted: true }))
+  return mountRow(t, domain, core, { taskSessions: true })
+}
+/** [calls, the first call's ids, the second's, whether the model asked again (a second log entry), cards in all]. */
+const LOGGED = Object.freeze([
+  ['the server repeats its id in a later call', { callId: 'call_0' }, { callId: 'call_0' }, true, 2],
+  ['the same logged call runs again', { callId: 'call_0' }, { callId: 'call_0' }, false, 1],
+  ['two programs with the same repeated id, their first nested calls', { callId: 'call_0:ptc:1', rootCallId: 'call_0' }, { callId: 'call_0:ptc:1', rootCallId: 'call_0' }, true, 2],
+  ['two nested calls of one program', { callId: 'call_0:ptc:1', rootCallId: 'call_0' }, { callId: 'call_0:ptc:2', rootCallId: 'call_0' }, false, 2],
+])
+for (const [label, one, two, askedAgain, cards] of LOGGED) {
+  for (const restarted of [false, true]) {
+    test('S04a-ROW-4 ' + label + (restarted ? ', the host restarted in between' : '') + ': ' + cards + ' card(s) in all', async (t) => {
+      const domain = boardDomain()
+      const args = ['first', 'second'].map((name) => ({ tasks: [item('row logged ' + name).task] }))
+      let mounted = await admittingRow(t, domain)
+      logCall(domain, one.rootCallId ?? one.callId)
+      const first = await mounted.tool('taskboard_add', args[0], one)
+      if (restarted) { mounted.dispose(); mounted = await admittingRow(t, domain) }
+      if (askedAgain) logCall(domain, two.rootCallId ?? two.callId)
+      const second = await mounted.tool('taskboard_add', args[cards - 1], two)
+      assert.deepEqual([first.ok, second.ok], [true, true], json([first, second]))
+      assert.equal(domain.doc.tasks.length, cards)
+      assert.equal(new Set([...idOf(first), ...idOf(second)]).size, cards, 'the second answer names ' + (cards === 1 ? 'the first card' : 'its own card'))
+      assert.equal(second.created[0].title, args[cards - 1].tasks[0].title)
+    })
+  }
+}

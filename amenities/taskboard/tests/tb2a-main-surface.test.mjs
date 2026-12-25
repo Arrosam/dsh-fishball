@@ -107,7 +107,6 @@ test('TB2A-MAIN-CREATE-ST: main Project create validates goal/criteria/backgroun
   assert.equal(out.project.name, baseArgs.name)
   assert.equal(out.project.project_path, baseArgs.name)
   assert.equal(out.project.icon, 'rocket')
-  assert.equal(out.project.projectSessionId, reservedId(TB2A.projectSessionPrefix, 'call-create-ok', 0))
   assert.deepEqual(out.session, { sessionId: out.project.projectSessionId, status: 'active' })
   assert.deepEqual(out.handoff, { ok: true, sessionId: out.project.projectSessionId })
   assert.ok(w.revision() > before.revision)
@@ -117,11 +116,13 @@ test('TB2A-MAIN-CREATE-ST: main Project create validates goal/criteria/backgroun
   assert.equal(stored.brief.goal, BRIEF.goal)
   assert.equal(stored.brief.criteria, BRIEF.criteria)
   assert.equal(stored.brief.background, BRIEF.background)
-  assert.equal(stored.projectHandoff.requestId, 'call-create-ok', 'host call id is the handoff request id')
+  const { requestId } = stored.projectHandoff
+  assert.ok(requestId.includes('call-create-ok'), 'the handoff request id is the host call\'s identity: ' + requestId)
+  assert.equal(out.project.projectSessionId, reservedId(TB2A.projectSessionPrefix, requestId, 0))
   assert.equal(w.projectCalls.ensure.length, 1, 'one ensure call')
   const ensure = w.projectCalls.ensure[0]
   assert.deepEqual(Object.keys(ensure.request).sort(), ['brief', 'position', 'projectId', 'requestId', 'sessionId'])
-  assert.deepEqual([ensure.request.projectId, ensure.request.sessionId, ensure.request.requestId, ensure.request.position], [out.project.id, out.project.projectSessionId, 'call-create-ok', 0])
+  assert.deepEqual([ensure.request.projectId, ensure.request.sessionId, ensure.request.requestId, ensure.request.position], [out.project.id, out.project.projectSessionId, requestId, 0])
   const briefJson = json(ensure.request.brief)
   assert.ok(briefJson.includes(BRIEF.goal) && briefJson.includes(BRIEF.criteria) && briefJson.includes(BRIEF.background), 'ensure brief carries the stored brief fields')
   assert.ok(briefJson.includes('fbtest owner words for main project'), 'ensure brief carries ownerWords')
@@ -146,9 +147,10 @@ test('TB2A-MAIN-CREATE-START-ST: failed create leaves start-failed with the rese
   assert.equal(failed?.ok, true, 'create answers with the committed Project and failed handoff: ' + json(failed))
   assert.equal(failed.project.projectSessionStatus, 'start-failed')
   assert.deepEqual(failed.handoff, { ok: false, code: 'project-session-unavailable' })
-  const reserved = reservedId(TB2A.projectSessionPrefix, 'call-create-fail', 0)
-  assert.equal(failed.project.projectSessionId, reserved)
   const storedBefore = w.doc().projects.find((project) => project.id === failed.project.id)
+  const { requestId } = storedBefore.projectHandoff
+  const reserved = reservedId(TB2A.projectSessionPrefix, requestId, 0)
+  assert.equal(failed.project.projectSessionId, reserved)
   assert.equal(storedBefore.projectSessionStatus, 'start-failed')
   assert.equal(storedBefore.projectHandoff.state, 'failed')
   assert.equal(storedBefore.projectHandoff.lastError, 'project-session-unavailable')
@@ -173,7 +175,7 @@ test('TB2A-MAIN-CREATE-START-ST: failed create leaves start-failed with the rese
   const ensured = w.projectCalls.ensure.at(-1)
   assert.equal(ensured.request.projectId, failed.project.id)
   assert.equal(ensured.request.sessionId, reserved)
-  assert.equal(ensured.request.requestId, 'call-create-fail', 'retry uses the committed handoff request id')
+  assert.equal(ensured.request.requestId, requestId, 'retry uses the committed handoff request id')
   assert.deepEqual(ensured.request.brief, w.projectCalls.ensure[0].request.brief, 'retry sends the same brief blocks')
 
   // Default Project has no separate Project session and cannot be started.
@@ -201,7 +203,6 @@ test('TB2A-MAIN-CREATE-START-ST: failed create leaves start-failed with the rese
   assert.equal(migrated?.ok, true, 'legacy migration succeeds: ' + json(migrated))
   assert.equal(migrated.project.id, legacyId)
   assert.equal(migrated.project.icon, 'flag')
-  assert.equal(migrated.project.projectSessionId, reservedId(TB2A.projectSessionPrefix, 'call-legacy-migrate', 0))
   assert.equal(migrated.project.projectSessionStatus, 'active')
   assert.deepEqual(migrated.handoff, { ok: true, sessionId: migrated.project.projectSessionId })
   const legacyStored = w.doc().projects.find((project) => project.id === legacyId)
@@ -210,7 +211,8 @@ test('TB2A-MAIN-CREATE-START-ST: failed create leaves start-failed with the rese
   const lastEnsure = w.projectCalls.ensure.at(-1)
   assert.equal(lastEnsure.request.projectId, legacyId)
   assert.equal(lastEnsure.request.sessionId, migrated.project.projectSessionId)
-  assert.equal(lastEnsure.request.requestId, 'call-legacy-migrate')
+  assert.ok(lastEnsure.request.requestId.includes('call-legacy-migrate'), 'the host call\'s identity')
+  assert.equal(migrated.project.projectSessionId, reservedId(TB2A.projectSessionPrefix, lastEnsure.request.requestId, 0))
   assert.ok(json(lastEnsure.request.brief).includes('fbtest legacy goal'))
 })
 
@@ -482,4 +484,34 @@ test('TB2A-MESSAGE-EP/BVA/DT: taskboard_project_message validates args (exact te
     refusal(await w.callMain(T.projectMessage, { project: childId, text: 'fbtest no capability' }, { callId: 'call-msg-no-cap' }), C.projectSessionUnavailable)
     assertUnchanged(w, missingBefore, 'missing core capability')
   } finally { w.instance.projectSessions = capability }
+})
+
+// Final review of 1.4.0, Medium 5: a model server may give every call the same id, and DSH passes it on. The model's next call
+// is a new request; the same logged call run again is not (state transitions of one id: called -> run again -> asked again).
+const REPEATED = 'call_0'
+test('TB2A-REPEATED-CALL-ID: under one repeated call id, Project messages (even with the same text), Project creates and two Projects\' own adds are each a request of their own; the same logged call run again changes nothing', async (t) => {
+  const w = await indexWorld(t, { doc: makeDoc({ projects: [1, 2].map((n) => projectRecord({ id: pid(n), name: 'fbtest repeated ' + n })) }) })
+  const call = (askedAgain) => ({ callId: REPEATED, turn: 1, askedAgain })
+
+  const message = (askedAgain) => w.callMain(T.projectMessage, { project: pid(1), text: 'fbtest same words' }, call(askedAgain))
+  for (const askedAgain of [true, false, true]) assert.equal((await message(askedAgain))?.ok, true)
+  const [first, again, next] = w.projectCalls.message.map(({ request }) => request.messageId)
+  assert.equal(again, first, 'the same logged call keeps its message id')
+  assert.notEqual(next, first, 'the next call is another message')
+
+  const create = (name, askedAgain) => w.callMain(T.project, { action: 'create', name, ...BRIEF }, call(askedAgain))
+  const one = await create('fbtest repeated one', true)
+  const oneAgain = await create('fbtest repeated one', false)
+  const two = await create('fbtest repeated two', true)
+  assert.deepEqual([one.ok, oneAgain.ok, two.ok], [true, true, true], json([one, oneAgain, two]))
+  assert.equal(oneAgain.project.id, one.project.id, 'the same logged call answers its Project')
+  assert.deepEqual([two.project.name, two.project.id === one.project.id], ['fbtest repeated two', false])
+
+  // The first call of each Project session: the same id at the same place of two logs.
+  for (const n of [1, 2]) {
+    const title = 'fbtest repeated add ' + n
+    const added = await w.callProject(await w.projectInfo(pid(n)), T.add, { tasks: [{ title, ...TASK_BRIEF, status: S.inProgress }] }, call(true))
+    assert.equal(added?.ok, true, json(added))
+    assert.deepEqual(added.created.map((card) => [card.title, card.project_id]), [[title, pid(n)]])
+  }
 })

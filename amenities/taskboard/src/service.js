@@ -709,7 +709,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * false) that is all: no reserve/ensure, journal, handoff or tasks folder, and each created
    * card answers `handoff: {ok: false, code: 'task-sessions-disabled'}`. With the setting on (the default), each created
    * card is handed off to its own Session (handoff.js, split tasks S04/S04a). `options.requestId` is the
-   * host-stable identity of this request (the tool's call id): replaying the same request finds the journaled
+   * host-stable identity of this request (tools.js hostRequestId): replaying the same request finds the journaled
    * cards, creates none, and retries only the items whose handoff is not yet admitted. Without core's
    * `reserve`/`ensure` members it falls back to S04's one-shot `create` handoff. `ownerWords`: the host's
    * snapshot for this call (owner-words.js).
@@ -806,7 +806,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   /**
    * Main's guarded coordinator message to a non-Default Project's Project session (design §3.2, Q4).
    * Resolves the Project selector on the committed board, refuses Default/unknown/unavailable/archived,
-   * then delegates the durable queue write to core's projectSessions.message with the host tool call id
+   * then delegates the durable queue write to core's projectSessions.message with the call's host identity
    * as its deterministic messageId (one idempotent occurrence per call). Commits no board change.
    */
   async function projectMessage(args, options = {}) {

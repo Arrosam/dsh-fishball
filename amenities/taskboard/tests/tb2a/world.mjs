@@ -158,7 +158,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     writes: [], warnings: [], logs: [], callSeq: 0,
     mainSessionId,
     mainSetups: [], taskSetups: [], projectSetups: [],
-    routes: new Map(), registeredPorts: [], intercepts: [], mainWakes: [], bridgeCalls: [], toolEvents: [], ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
+    routes: new Map(), registeredPorts: [], intercepts: [], mainWakes: [], bridgeCalls: [], toolEvents: new Map(), ownerWordsByTurn: clone(ownerWordsByTurn), ownerInputCalls: [],
     targets: clone(targets), listed: new Map(),
     projectCalls: { reserve: [], ensure: [], archive: [], unarchive: [], standing: [], archived: [], message: [] },
     taskCalls: { reserve: [], ensure: [], create: [], archive: [], reopen: [], withdrawInput: [], restoreInput: [] },
@@ -167,6 +167,8 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     ensurePlan: null, taskEnsurePlan: null, messagePlan: null,
     archivedProjects: new Set(archived), runningProjects: new Set(), runningSessions: new Set(), page: undefined,
   }
+  /** The tool/call events of one session's log. */
+  const logOf = (sessionId) => { if (!state.toolEvents.has(sessionId)) state.toolEvents.set(sessionId, []); return state.toolEvents.get(sessionId) }
   const domain = {
     global: { get: () => state.doc, set: async (next) => { disk?.write(next); state.doc = next; state.writes.push(next) } },
     close() {},
@@ -177,7 +179,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       id: mainSessionId,
       inheritedEventCount: 0,
       snapshotEvents: () => [],
-      readEvents: async () => state.toolEvents,
+      readEvents: async () => logOf(mainSessionId),
     },
   }
   const core = { state, mainAgent }
@@ -391,11 +393,17 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     /** Core's connected-targets change notification (the board refreshes its targets on it). */
     refreshTargets() { for (const fn of state.listeners.targetsChange) fn(); return state.listeners.targetsChange.length },
     listSession(targetId, session) { state.listed.set(targetId, [...(state.listed.get(targetId) ?? []), clone(session)]); return session },
-    makeExec(agent, { callId, rootCallId, turn, ownerWords, signal = new AbortController().signal } = {}) {
+    /**
+     * With `turn`, the call is in its session's log, as DSH logs a model's call: once for one call id, however often it runs,
+     * unless the model `askedAgain` under the same id (a model server may repeat its ids).
+     */
+    makeExec(agent, { callId, rootCallId, turn, ownerWords, askedAgain = false, signal = new AbortController().signal } = {}) {
       const omitCallId = callId === null
       const id = omitCallId ? undefined : (callId ?? ('call-tb2a-' + (++state.callSeq)))
       if (turn !== undefined) {
-        state.toolEvents.push({ type: 'tool/call', data: { callId: rootCallId ?? id, turn } })
+        const log = logOf(agent.session.id)
+        const logged = rootCallId ?? id
+        if (askedAgain || !log.some((event) => event.data.callId === logged)) log.push({ type: 'tool/call', seq: log.length, data: { callId: logged, turn } })
         if (ownerWords !== undefined) state.ownerWordsByTurn[turn] = clone(ownerWords)
       }
       return { ...(id === undefined ? {} : { callId: id }), ...(rootCallId === undefined ? {} : { rootCallId }), agent, signal }
@@ -415,7 +423,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
     },
     /** The own tools of `taskId`'s task Session, as every registered task setup mounts them. */
     async taskInfo(taskId, sessionId) {
-      const agent = { id: sessionId, session: { id: sessionId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => state.toolEvents } }
+      const agent = { id: sessionId, session: { id: sessionId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => logOf(sessionId) } }
       const identity = { role: 'task', sessionId, taskId }
       const info = fakeScope(agent)
       for (const setup of state.taskSetups) await setup.fn(info.scope, agent, identity)
@@ -426,7 +434,7 @@ export async function indexWorld(t, { doc: initialDoc = makeDoc(), mainSessionId
       const agentId = agent?.id ?? project?.projectSessionId ?? ('session-fishball-project-agent-' + projectId)
       const projectAgent = agent ?? {
         id: agentId,
-        session: { id: agentId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => state.toolEvents },
+        session: { id: agentId, inheritedEventCount: 0, snapshotEvents: () => [], readEvents: async () => logOf(agentId) },
       }
       const base = fakeScope(projectAgent)
       let error

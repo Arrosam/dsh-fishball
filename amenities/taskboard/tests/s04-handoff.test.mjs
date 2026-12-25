@@ -29,6 +29,8 @@
  * so its fishballInstance offers the stand-in taskSessions (scripted answers, held answers; no model turn ever) and,
  * as core does, taskPort.register: for an answer that resolves, the stand-in first binds the card through the board's
  * registered port (bindTaskSession), so the board writes each binding as with the real core.
+ * Final review of 1.4.0, Medium 5 (S04-TB-8): DSH passes a model server's tool-call ids on as they are, and a server may use
+ * one id for every call. Each logged call is its own request, so every taskboard_add makes its own cards.
  * Techniques: decision table (create's answer → handoff), EP/BVA (owner words: none, one block, whitespace-only,
  * mixed text/image/file blocks; the code: string, empty, absent, non-string, non-Error), state transitions (committed →
  * handoffs in flight → each settles → the tool answers), concurrency (two creates in flight at once).
@@ -293,3 +295,18 @@ for (const [label, w] of NO_CREATE) {
     }
   })
 }
+
+// ================================================================= a model server that repeats its tool-call ids
+const REPEATED = 'call_0'
+row(s04World('tb-s04-journal', S04_CORE.member.journal), 'S04-TB-8', 'repeated call id', 'with a journaling core, one tool-call id for every call (two steps of one turn, then the next turn): three batches, each answered with its own card and Session', async (tb) => {
+  const items = [item('repeat step 1'), item('repeat step 2'), item('repeat next turn')]
+  const step = (i) => [{ tool: TOOL.add, id: REPEATED, args: { tasks: [items[i].task] } }]
+  const turn = async (...scripts) => (await tb.call('scriptedTurn', { sessionId: tb.manager, content: [text(marker('turn'))], scripts })).results
+  const results = [...await turn(step(0), step(1)), ...await turn(step(2))]
+  assert.deepEqual(results.map((r) => r.callId), [REPEATED, REPEATED, REPEATED], 'harness: DSH logged each call under the server\'s id')
+  const created = results.map((r) => assertShape(parse(r.text), 1)[0])
+  assert.deepEqual(created.map((c) => c.title), items.map((i) => i.task.title), 'each answer names its own card')
+  assert.deepEqual(created.map((c) => c.handoff.ok), [true, true, true])
+  assert.equal(new Set(created.map((c) => c.handoff.taskSessionId)).size, 3, 'each card its own Session')
+  await assertBound(tb, created)
+})

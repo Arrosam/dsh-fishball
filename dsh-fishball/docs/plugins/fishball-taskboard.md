@@ -284,7 +284,8 @@ attached to no task (shown, never turned into tasks). `unfinished` counts tasks 
     Automatic task sessions) none of this journal/handoff runs and each created card answers `handoff:
     {ok: false, code: 'task-sessions-disabled'}`. When the setting is on, the batch commit also writes one
     `handoffs` request keyed by the
-    host-stable request identity (the tool call's own `exec.callId`, never content), with each created card's
+    host-stable request identity (the tool call's own `exec.callId` with its Session id and its `tool/call` place in that
+    Session's log, since a model server may repeat its call ids; never content), with each created card's
     batch position, reserved Session id (core's `taskSessions.reserve({requestId, position})`, a pure
     function of request id and position), message id `fb_brief_<taskId>` and frozen brief snapshot in state
     `reserved`; `bindTaskSession` marks it `bound` in the card's own binding write. Each incomplete item is
@@ -649,8 +650,8 @@ is not `queued`/`admitted` (legacy/starting/start-failed included); an archived 
 `project-archived`; missing core capability is `project-session-unavailable`. Core then queues one
 durable occurrence on that Project's lane: origin `project-message`, target `{kind:'project',
 sessionId}`, source `{kind:'fishball-project-message', projectId, fromSessionId}`, key = the host tool
-call id (or a digest fallback), exact text, wake true, payload `{projectId, fromSessionId}`, delivery
-stamp `{projectId, taskId:null}`. Same tool call id + same text is idempotent; same id with another
+call's identity as in `handoffs` (or a digest fallback), exact text, wake true, payload `{projectId, fromSessionId}`, delivery
+stamp `{projectId, taskId:null}`. Same tool call + same text is idempotent; same call with another
 message is `invalid-input` field `messageId`. It commits no board change, bumps no revision and
 touches no task; idle Project resumes/wakes, busy queues for its next turn. The message is coordinator
 input, never owner input: owner-word extraction, direct replies and reportable-work checks exclude
