@@ -122,6 +122,42 @@ export function registerTargetCases() {
     })
   }
 
+  // A URL change retires the target's epoch and its token reference: the new token belongs to the new address alone.
+  const moved = () => viewOf(TARGET.idA, { endpointEpoch: B().endpointEpoch, url: FIXTURE.newRemoteUrl })
+  for (const [part, url, outcome] of [
+    ['confirmed', 'confirm', 'the token is written once, under the new endpoint\'s reference, after the change'],
+    ['cancelled', 'cancel', 'no token is written, nothing reads as saved and both fields keep their text'],
+    ['refused', 'refuse', 'no token is written; the refusal shows at the URL'],
+  ]) {
+    caseTest('SET4-TGT-DT-03', part, 'a new MCP URL and a new token in one Save, the change ' + part + ' → ' + outcome, async (t) => {
+      let p
+      const written = () => p.page.world.credentialSets.map((c) => [c.ref, c.value])
+      const early = []
+      const answer = (body) => {
+        early.push(...written())
+        if (url === 'refuse') return { status: TARGET.http.conflict, json: { ok: false, code: TARGET.refusal.targetDuplicate } }
+        const result = confirming(body)
+        if (result.json.ok) p.page.world.targets = [moved()]
+        return result
+      }
+      assert.notEqual(credentialNamesOf(A()).tokenRef, credentialNamesOf(moved()).tokenRef, 'harness: two references')
+      p = await targetsPage(t, [A()], { [ROUTE.targets.url]: answer })
+      await p.fold(TARGET.idA)
+      const value = freshToken()
+      await p.page.type(p.inCard(TARGET.idA, MARK.targetUrl), FIXTURE.newRemoteUrl)
+      await p.page.type(p.inCard(TARGET.idA, MARK.targetToken), value)
+      await p.page.press(p.page.control(p.card(TARGET.idA), MARK.save))
+      if (url !== 'refuse') await p.answerDialog(url === 'confirm')
+      await p.page.settled()
+      assert.deepEqual(early, [], 'the token was written while the old address was in force')
+      assert.deepEqual(written(), url === 'confirm' ? [[credentialNamesOf(moved()).tokenRef, value]] : [])
+      if (url === 'confirm') return
+      assert.equal(p.inCard(TARGET.idA, MARK.targetUrl).props.value, FIXTURE.newRemoteUrl)
+      assert.equal(p.inCard(TARGET.idA, MARK.targetToken).props.value, value)
+      assert.ok(p.page.shown(p.page.control(p.card(TARGET.idA), MARK.save)), 'Save went away as if it were saved')
+    })
+  }
+
   for (const [part, mark, route, view] of [
     ['connect', MARK.begin, ROUTE.targets.connect, B],
     ['retry', MARK.retry, ROUTE.targets.retry, B],
