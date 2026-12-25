@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/fishball-icon.svg" alt="Fishball for DeepSeek Harness" width="88">
+<img src="assets/fishball-icon.svg" alt="Fishball for DSH" width="88">
 
-<h1>Fishball for DeepSeek Harness</h1>
+<h1>Fishball for DSH</h1>
 
 <p>面向 <b>DeepSeek Harness (DSH)</b> 的常驻个人助手与 MCP/OAuth 控制面。</p>
 

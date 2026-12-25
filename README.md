@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/fishball-icon.svg" alt="Fishball for DeepSeek Harness" width="88">
+<img src="assets/fishball-icon.svg" alt="Fishball for DSH" width="88">
 
-<h1>Fishball for DeepSeek Harness</h1>
+<h1>Fishball for DSH</h1>
 
 <p><b>A highly extensible personal agent that stays local, keeps your data private, and runs your other AI sessions for you.</b></p>
 
