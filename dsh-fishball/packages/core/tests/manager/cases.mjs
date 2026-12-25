@@ -21,7 +21,7 @@ import { BUDGET, CONNECT_INPUT, GENERATED, HTTP, IDENTITY, MCP, MODEL, OP, PERSO
 import { personaText } from './persona.mjs'
 
 const SYS = Object.freeze({ timeout: 900000 })
-const isCoreTool = (name) => [TOOLS.ask, TOOLS.withdraw, TOOLS.message, ...TOOLS.ownSchedules].includes(name) || TOOLS.privateSkill.test(name)
+const isCoreTool = (name) => [TOOLS.ask, TOOLS.withdraw, TOOLS.message, TOOLS.taskPermission, ...TOOLS.ownSchedules].includes(name) || TOOLS.privateSkill.test(name)
 const set = (path, value) => ({ op: OP.set, path: [...path], value })
 const unset = (path) => ({ op: OP.unset, path: [...path] })
 /** Core's own settings namespace through DSH's settings service (the base world ops). */

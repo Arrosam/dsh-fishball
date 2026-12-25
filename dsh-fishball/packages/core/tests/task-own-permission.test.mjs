@@ -94,7 +94,7 @@ for (const [who, managerOf] of Object.entries(MANAGERS)) test('TP-DT-01 a task o
   for (const other of others) assert.equal(await wakesOf(request, other), 0, other.name + ' hears nothing')
   assert.deepEqual(await turns(), before, 'no turn of another manager')
 })
-test('TP-EP-01 the answer tool is offered to main and Project Sessions with the actions refuse and escalate only, and not to a task Session (P2)', TIMED, async () => {
+test('TP-EP-01 the answer tool is offered to main and Project Sessions with the actions refuse and ask_owner only, and not to a task Session (P2)', TIMED, async () => {
   const task = await w.task('tools', w.P)
   const have = async ({ sessionId }) => (await w.h.call('w03ToolNames', { sessionId })).includes(OWN.tool)
   assert.deepEqual([await have(w.main), await have(w.P), await have(w.Q), await have(task)], [true, true, true, false])
