@@ -43,6 +43,7 @@ export const ONBOARDING_ROUTES = Object.freeze({
 
 export const INSTANCE_ROUTES = Object.freeze({
   status: '/api/dsh-instance/status',
+  retry: '/api/dsh-instance/retry',
   modelsCheck: '/api/dsh-instance/models/check',
   modelsAdd: '/api/dsh-instance/models/add',
   pluginsList: '/api/dsh-instance/plugins',
@@ -112,6 +113,15 @@ export const UI_STEP = Object.freeze({
 })
 
 export const TERMINAL_INSTANCE_STATES = Object.freeze(['failed', 'disabled', 'stopped'])
+
+/** The shared instance status element (README "Instance"), its Retry, and what the wizard says beside it. */
+export const INSTANCE_STATUS = Object.freeze({
+  attr: Object.freeze({ state: 'data-fishball-instance-state', retry: 'data-fishball-instance-retry' }),
+  ready: 'ready', starting: 'starting', failed: 'failed',
+  code: 'CHILD_PORT_BUSY',
+  reason: /The saved Fishball port is in use by another program/,
+  waiting: /Waiting for Fishball to finish starting/,
+})
 
 export const LANGS = Object.freeze(['en', 'zh'])
 
