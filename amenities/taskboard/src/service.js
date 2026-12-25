@@ -354,8 +354,8 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   async function manageWatch(args, scope) {
     const { action, id, expectedVersion } = actionArgs(args, WATCH_FIELDS)
     const done = await board.write((doc, at) => {
-      if (scope !== undefined) requireSeenTask(doc, id, 'id', scope.projectId, projectArchived)
       const task = taskInScope(doc, id, 'id', watchScope(scope, true))
+      if (scope !== undefined) requireSeenTask(doc, id, 'id', scope.projectId, projectArchived)
       checkVersion(task, expectedVersion)
       return { doc: handled(withTask(doc, task, revisedTask(task, { watch: RUN_WATCH[action](task, { at, newId }) }, at)), id) }
     })
