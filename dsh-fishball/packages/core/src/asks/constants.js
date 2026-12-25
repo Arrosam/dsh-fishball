@@ -91,6 +91,8 @@ export const OWN_PERMISSION = Object.freeze({
   label: Object.freeze({ full: 'full-access', unknown: 'unknown' }),
   fullAccess: 'danger-full-access',
   /** What a card can show of a call in all, and of the reason; what a wake quotes of a call. */
+  /** The name the session's reason is masked under, beside the call's arguments. */
+  why: 'reason',
   callChars: 200_000, whyChars: 500, wakeChars: 4_000,
   /** How a wake and the task are told a masked part. */
   masked: '[credential masked]',

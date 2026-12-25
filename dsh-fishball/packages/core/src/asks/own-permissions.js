@@ -21,7 +21,7 @@ import { codeOf } from '../events/diagnostics.js'
 import { renderJson } from '../tool-output.js'
 import { WAKE_STORE } from '../wake-queue/store.js'
 import { APPROVAL_CARD, ASK_LOG, OWN_PERMISSION as P } from './constants.js'
-import { maskedParts } from './mask.js'
+import { maskedTexts } from './mask.js'
 import { approvalQuestionOf, isRecord, nonBlank } from './question-shape.js'
 
 /** Who a request waits for. */
@@ -51,14 +51,14 @@ function argumentsOf(session, callId, toolName) {
 function factsOf(req, mode) {
   const { mode: requestedMode, place = '', why = req.reason ?? '' } = P.escalation.exec(req.reason ?? '')?.groups ?? {}
   const args = argumentsOf(req.agent.session, req.callId, req.toolName)
-  const fields = Object.entries(args ?? {}).filter(([name]) => !P.said.includes(name)).map(([name, value]) => ({
-    name, parts: maskedParts(typeof value === 'string' ? value : JSON.stringify(value)).map((part) => (part.masked ? { mark: APPROVAL_CARD.masked } : part)),
-  }))
+  const given = Object.entries(args ?? {}).filter(([name]) => !P.said.includes(name)).map(([name, value]) => ({ name, text: typeof value === 'string' ? value : JSON.stringify(value) }))
+  const [told, ...shown] = maskedTexts(req.toolName, [{ name: P.why, text: why }, ...given])
+  const fields = shown.map(({ name, parts }) => ({ name, parts: parts.map((part) => (part.masked ? { mark: APPROVAL_CARD.masked } : part)) }))
   const hides = fields.some(({ parts }) => parts.some(({ mark }) => mark === APPROVAL_CARD.masked))
   const blocked = args === undefined ? 'incomplete' : hides ? 'hidden' : undefined
   const cwd = req.agent.session.header?.cwd
   return {
-    why: plain(maskedParts(why)).slice(0, P.whyChars),
+    why: plain(told.parts).slice(0, P.whyChars),
     assessment: {
       risk: APPROVAL.risk.high, labels: [requestedMode === P.fullAccess ? P.label.full : P.label.unknown], mode,
       ...(requestedMode === undefined ? {} : { requestedMode }), ...(nonBlank(cwd) ? { workdir: cwd + place } : {}), fields,
