@@ -29,12 +29,12 @@ test('LOOK-FIRST-EP-01 sight: main\'s board read names every Project with its pa
   assert.equal(json(own).includes(SIBLING), false, 'the sibling is not visible: ' + json(own))
 })
 
-test('LOOK-FIRST-EP-02 main: the guide has one rule and the create tool the same in short: look first, any parent, archived ones too; use what fits; an archived match goes to the owner; create another only when the owner clearly wants a separate one', async (t) => {
+test('LOOK-FIRST-EP-02 main: the guide has one rule and the create tool the same in short: look first, any parent; use what fits; archived ones do not count (2026-12-25); create another only when the owner clearly wants a separate one', async (t) => {
   const main = await (await world(t)).mainInfo()
   const both = [['reads the board first', new RegExp('before.*' + READ, 'i')], ['by purpose', /same or a clearly matching purpose/], ['any parent', /under (every|any) parent/],
-    ['archived: ask the owner', /ask the owner[^.;]*(archived|first)|archived[^.;]*ask the owner/], ['a separate one wins', /create another only when the owner clearly wants a separate one/]]
+    ['a separate one wins', /create another only when the owner clearly wants a separate one/]]
   const rule = bulletOf(guideText(main), 'Before you create a Project')
-  says(rule, [...both, ['among archived ones', /among archived ones/], ['use it', /If one fits, use it/], ['"create X" is not "separate"', /"create X" while X exists, use X/]])
+  says(rule, [...both, ['archived ones do not count', /Archived Projects do not count[^.]*\. Look at them \(\{archived: true\}\) only when the owner asks/], ['use it', /If one fits, use it/], ['"create X" is not "separate"', /"create X" while X exists, use X/]])
   says(main.tools.get(CREATE).description, both)
   assert.ok(rule.length < 620, 'short: ' + rule.length)
 })

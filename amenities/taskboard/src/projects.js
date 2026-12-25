@@ -15,7 +15,7 @@ import { VISIBLE, looksLike, withoutUnseen } from './constants/unseen.js'
 import { activeBindings, sessionKey } from './tasks.js'
 import { actionArgs, invalid, isRecord, nonblank, refusal, taskText } from './input.js'
 import {
-  boundProjectSessionId, buildProjectBrief, projectIconId, projectIconOf, projectSessionArchived,
+  boundProjectSessionId, buildProjectBrief, isHidden, projectIconId, projectIconOf, projectSessionArchived,
   projectSessionRunning, validProjectBrief, validProjectHandoff, validSessionStatus,
 } from './project-handoff.js'
 import { drawnFieldsOf, validDrawnFields, withoutDrawnIcon } from './project-icon.js'
@@ -24,8 +24,11 @@ const zero = () => Object.fromEntries(STATUSES.map((status) => [status, 0]))
 const add = (into, counts) => { for (const status of STATUSES) into[status] += counts[status] }
 const corrupt = () => { throw refusal(CODE.unavailable) }
 
-/** The snapshot's forest (null = Home), built once; counts fold up in reversed preorder, so no recursion or depth limit. */
-export function projection(doc) {
+/**
+ * The snapshot's forest (null = Home), built once; counts fold up in reversed preorder, so no recursion or depth limit.
+ * `counted(projectId)`: whose tasks the counts hold; all unless given.
+ */
+export function projection(doc, counted = () => true) {
   const byId = new Map(doc.projects.map((project) => [project.id, project]))
   const children = new Map([[null, []]])
   for (const project of doc.projects) {
@@ -35,7 +38,7 @@ export function projection(doc) {
     siblings.push(project)
   }
   const direct = new Map(doc.projects.map((project) => [project.id, zero()]))
-  for (const task of doc.tasks) direct.get(task.project_id)[task.status] += 1
+  for (const task of doc.tasks) if (counted(task.project_id)) direct.get(task.project_id)[task.status] += 1
   const order = []
   const paths = new Map()
   for (const stack = [...children.get(null)].reverse(); stack.length > 0;) {
@@ -164,6 +167,30 @@ export function resolveProject(doc, value, field, view = projection(doc)) {
     parent = next.id
   }
   return view.byId.get(parent)
+}
+
+/** `project` as one a tool of `own`'s session sees (isHidden); an archived one is not found, with a hint that says why. */
+export function requireSeen(doc, project, field, own, archived) {
+  if (isHidden(doc, project, own, archived)) throw notFound(field, { hint: PROJECT.archivedHint })
+  return project
+}
+/** The Project such a tool names by ID or exact path; an archived one of the same path never stands in the way. `inArchive`: only an archived one is meant. */
+export function seenProject(doc, value, field, own, archived, inArchive = false) {
+  const view = projection(doc)
+  const meant = (project) => isHidden(doc, project, own, archived) === inArchive
+  const named = typeof value === 'string' ? value.normalize(PROJECT.normalForm) : undefined
+  const found = view.order.find((project) => project.id === value && meant(project)) ?? view.order.find((project) => view.path(project.id) === named && meant(project))
+  if (found !== undefined) return found
+  const children = (id) => view.children(id).filter(meant)
+  const project = view.order.find((item) => item.id === value || view.path(item.id) === named)
+  if (project !== undefined && !inArchive) requireSeen(doc, project, field, own, archived)
+  if (project !== undefined) throw notFound(field)
+  return resolveProject(doc, value, field, { ...view, children })
+}
+/** `task` as one a tool of `own`'s session sees: a task of an archived Project is not found either. */
+export function requireSeenTask(doc, taskId, field, own, archived) {
+  const task = doc.tasks.find(({ id }) => id === taskId)
+  if (task !== undefined && isHidden(doc, doc.projects.find(({ id }) => id === task.project_id), own, archived)) throw refusal(CODE.notFound, field, undefined, { hint: PROJECT.archivedHint })
 }
 
 const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && looksLike(project.name) === looksLike(name) && project.id !== except)

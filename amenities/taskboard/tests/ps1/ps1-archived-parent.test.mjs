@@ -10,6 +10,8 @@ import { until } from 'fishball-test-helpers/wait'
 import { PS1_DEFAULTS, domainWithProjects, json, openPs1, refused, standingRecord } from './world.mjs'
 
 const ARCHIVED = 'project-archived'
+/** What main's create is told: an archived Project is not there for its tools (the owner, 2026-12-25). */
+const UNSEEN = 'project-not-found'
 const { status: STATUS, handoff: HANDOFF } = PS1_DEFAULTS
 const record = (name, status, state, parent = null) => standingRecord({ id: 'p_fbtest_under_' + name, status, state, parent })
 const PARENT = record('parent', STATUS.active, HANDOFF.admitted)
@@ -20,10 +22,10 @@ const open = (t, projects = [PARENT, FAILED]) => openPs1(t, { domain: domainWith
 const ok = (out, label) => { assert.equal(out?.ok, true, label + ': ' + json(out)); return out }
 const ensured = (w) => w.calls().ensure.length
 const waitHeld = async (w) => assert.ok(await until(() => w.core.held.length === 1, 5_000, 2), 'precondition: core holds the call')
-/** `attempt` is refused as archived: no core call, no write. */
-async function refusedQuietly(w, attempt, label) {
+/** `attempt` is refused: no core call, no write. */
+async function refusedQuietly(w, attempt, label, code = ARCHIVED) {
   const before = [w.domain.doc(), ensured(w)]
-  refused(await attempt(), ARCHIVED)
+  refused(await attempt(), code)
   assert.deepEqual([w.domain.doc() === before[0], ensured(w)], [true, before[1]], label + ': nothing written or started')
 }
 const TRIES = Object.freeze({
@@ -32,10 +34,10 @@ const TRIES = Object.freeze({
   'the owner\'s Retry start of it': (w) => w.startRoute({ projectId: FAILED.id }),
 })
 for (const [how, attempt] of Object.entries(TRIES)) {
-  test('PS1-UNDER-DT-01 ' + how + ' is refused project-archived while the Project above is archived, and works once that is restored', async (t) => {
+  test('PS1-UNDER-DT-01 ' + how + ' is refused while the Project above is archived, and works once that is restored', async (t) => {
     const w = await open(t)
     ok(await w.archive(PARENT.id), 'archive')
-    await refusedQuietly(w, () => attempt(w), how)
+    await refusedQuietly(w, () => attempt(w), how, how.startsWith('main creates') ? UNSEEN : ARCHIVED)
     ok(await w.unarchive(PARENT.id), 'restore')
     ok(await attempt(w), how)
     assert.equal(ensured(w), 1)
@@ -50,19 +52,19 @@ for (const [how, attempt] of Object.entries(TRIES)) {
     ok(await archiving, 'archive')
   })
 }
-test('PS1-UNDER-EP-01 a sub-Project restored alone counts by itself: its failed session is started, and a sub-Project is created in it', async (t) => {
+test('PS1-UNDER-EP-01 a sub-Project restored alone counts by itself: its failed session is started; for main it stays as unseen as the Project above', async (t) => {
   const w = await open(t, [PARENT, BOUND, CHILD])
   ok(await w.archive(PARENT.id), 'archive')
   for (const { id } of [BOUND, CHILD]) ok(await w.unarchive(id), 'restore ' + id)
   ok(await w.start({ id: BOUND.id }), 'start')
-  ok(await w.create('fbtest below', { parent_project_id: CHILD.id }), 'create')
+  await refusedQuietly(w, () => w.create('fbtest below', { parent_project_id: CHILD.id }), 'create', UNSEEN)
 })
 test('PS1-UNDER-EP-02 a sub-Project below one that never started rests with the archived Project above both', async (t) => {
   const below = record('below', STATUS.startFailed, HANDOFF.failed, FAILED.id)
   const w = await open(t, [PARENT, FAILED, below])
   ok(await w.archive(PARENT.id), 'archive')
   await refusedQuietly(w, () => w.start({ id: below.id }), 'start')
-  await refusedQuietly(w, () => w.create('fbtest lower', { parent_project_id: FAILED.id }), 'create')
+  await refusedQuietly(w, () => w.create('fbtest lower', { parent_project_id: FAILED.id }), 'create', UNSEEN)
 })
 test('PS1-UNDER-ST-01 a start an interruption left before the session was there is passed by while the Project above is archived, and goes on after the restore', async (t) => {
   const starting = record('starting', STATUS.starting, HANDOFF.reserved, PARENT.id)

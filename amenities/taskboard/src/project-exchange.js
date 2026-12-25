@@ -17,7 +17,8 @@ import { newId } from './board-context.js'
 import { actionArgs, checkFields, invalid, nonblank, refusal } from './input.js'
 import { parentIdOf } from './project-reclaim.js'
 import { notStarted } from './project-start.js'
-import { projectById } from './projects.js'
+import { isHidden } from './project-handoff.js'
+import { projectById, requireSeen } from './projects.js'
 import { withNotice } from './tasks.js'
 
 /** A board without a question yet has no list. */
@@ -72,19 +73,16 @@ function boardRecords(doc, { id, brief }) {
 
 /**
  * @param {{board: object, instance: () => object|undefined, archived: (project: object) => boolean}} options
- *   `archived`: a Project's live archive state.
+ *   `archived`: a Project's live archive state. An archived one, and all below it, is not there for its relatives.
  */
 export function createProjectExchange({ board, instance, archived }) {
   const endOf = ({ id, name }) => ({ id, name })
 
-  /** `project` as one that can be asked or searched as active. */
-  function requireActive(project) {
-    if (archived(project)) throw refusal(CODE.projectArchived, 'projectId')
-    return project
-  }
+  /** The related Project `id` as one that can be asked or searched as active. */
+  const activeProject = (doc, own, id) => requireSeen(doc, relatedProject(doc, own, id), 'projectId', own, archived)
 
   const ask = ({ projectId, text }, own) => board.write((doc, at) => {
-    const to = requireActive(relatedProject(doc, own, projectId))
+    const to = activeProject(doc, own, projectId)
     if (notStarted(to)) throw refusal(CODE.projectSessionUnavailable, 'projectId')
     const exchange = { id: newId(ID.projectExchange), from: endOf(projectById(doc, own)), to: endOf(to), question: text, askedAt: at }
     const { id, from } = exchange
@@ -133,14 +131,11 @@ export function createProjectExchange({ board, instance, archived }) {
       const doc = board.read()
       const own = scope.projectId
       const active = wanted === SEARCH.scope.active
-      if (projectId !== undefined) {
-        const project = relatedProject(doc, own, projectId)
-        if (active) requireActive(project)
-      }
+      if (projectId !== undefined) (active ? activeProject : relatedProject)(doc, own, projectId)
       const found = doc.projects.filter((project) => {
         const relation = relationOf(doc, own, project.id)
         return (projectId === undefined || project.id === projectId)
-          && (active ? relation !== undefined && !archived(project) : relation === SEARCH.relation.descendant && archived(project))
+          && (active ? relation !== undefined && !isHidden(doc, project, own, archived) : relation === SEARCH.relation.descendant && isHidden(doc, project, own, archived))
       })
       const projects = found.map((project) => ({ ...endOf(project), relation: relationOf(doc, own, project.id) }))
       if (q === undefined) return { ok: true, projects }

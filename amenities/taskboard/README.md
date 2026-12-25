@@ -63,8 +63,13 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   before; each task that has something to do is told once to go on, and so is a Project session whose turn the archive cut (`cut`).
   A task that only waits for its own watch is told nothing, unless the archive cut its turn (`cutTasks`).
   A stop the owner or a manager had made stays. A Project session archived or restored in DSH itself does the same to its own Project
-  alone. Default refuses `default-project`. No sub-Project is created or started under a Project that is archived (`project-archived`); one
-  that never had a session rests with its parent, one restored alone counts by itself.
+  alone. Default refuses `default-project`. No sub-Project is created or started under a Project that is archived; one that never had a
+  session rests with its parent, one restored alone counts by itself.
+  **For the board tools an archived Project is not there** (the owner, 2026-12-25), nor is anything below it (`isHidden`): the reads,
+  counts, near matches, searches and live snapshots leave it out, and as a target it is `project-not-found` (a task in it `not-found`,
+  or not in the answer) with a hint. Only `taskboard_read {archived: true}` shows the archived ones, and those alone. A task that waits
+  for one in an archived Project shows its status as `archived`. A sub-Project restored alone works with itself and what is below it;
+  main sees it again once the Projects above are restored. The owner's page and its routes see every Project (`project-archived`).
   **Between Projects** (`src/project-exchange.js`): main and every Project session have
   `taskboard_project_exchange` (`ask` a related Project, `answer` a received question once) and
   `taskboard_project_search` (`q`, `projectId`, `scope`). Related means an ancestor up to main or a descendant;
@@ -73,7 +78,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   no task changes. The search reads task and Project briefs, additions, latest reports and the visible conversation
   (core `projectSessions.conversation`, from the log alone) and returns the newest five excerpts with their source;
   texts that look like they hold a secret are left out. Archived descendants only with `scope: "archived-descendants"`;
-  asking one is refused `project-archived`. Both conversations show one collapsed row, "A asked B".
+  asking one is refused `project-not-found`. Both conversations show one collapsed row, "A asked B".
   After the core archive/unarchive call the route publishes a fresh board frame (even on core failure/refusal), so
   an open Project page updates Archived/active without reload; archive state is still read live from
   DSH. Unarchive on a real archived → unarchived transition queues one durable record on the Project

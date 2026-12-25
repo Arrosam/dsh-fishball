@@ -88,6 +88,15 @@ export function projectSessionArchived(project) {
 }
 
 /**
+ * Whether a tool of `own`'s session takes `project` for not there (the owner, 2026-12-25): it is archived, or one above it is. Seen from
+ * `own`, only what is archived between the two counts: a sub-Project restored alone still works with itself and what is below it.
+ */
+export function isHidden(doc, project, own = DEFAULT_PROJECT, archived = projectSessionArchived) {
+  for (let at = project; at !== undefined && at.id !== own; at = doc.projects.find(({ id }) => id === at.parent_project_id)) if (archived(at)) return true
+  return false
+}
+
+/**
  * Whether DSH's archive can be read now. Until its registry is up projectSessionArchived answers false for every
  * Project, which reads as "not archived"; a caller that must not act on that guess asks here first.
  */

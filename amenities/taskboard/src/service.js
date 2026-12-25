@@ -26,9 +26,9 @@ import { closeNotice, createCloseService } from './close.js'
 import { toolUpdateIntent } from './whole-close.js'
 import { boardView, taskView } from './view.js'
 import { workersRefusal } from './reviews.js'
-import { claimOf, projection, resolveProject } from './projects.js'
+import { claimOf, projection, requireSeen, requireSeenTask, seenProject } from './projects.js'
 import { availableTo } from './procedures.js'
-import { boundProjectSessionId, projectSessionArchived } from './project-handoff.js'
+import { boundProjectSessionId, isHidden, projectSessionArchived } from './project-handoff.js'
 import { createOwnerService } from './owner.js'
 import { createTaskLead } from './task-lead.js'
 import { FAILURE } from './constants/failures.js'
@@ -95,11 +95,11 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     return projectSessionArchived(project)
   }
 
-  function view({ taskIds, project } = {}) {
+  function view({ taskIds, project, shows } = {}) {
     const doc = store.read()
     return boardView(doc, {
       stateOf, now: now(), timeZone: zoneOf(doc), targets: sessions.targets(), listed: sessions.listed(),
-      managerSessionId: instance()?.manager?.sessionId?.(), taskIds, project,
+      managerSessionId: instance()?.manager?.sessionId?.(), taskIds, project, shows,
     })
   }
   const taskOut = (taskId) => view({ taskIds: [taskId] }).tasks[0]
@@ -121,22 +121,28 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
    * taskboard_read. Main reads the all-Project index (`scope` absent). A Project role reads only its own
    * direct tasks plus a read-only subtree summary and available procedures, with no memos, unassigned
    * sessions or other Projects' tasks; foreign/missing selectors refuse project-not-owned/task-not-in-project.
+   * Archived Projects, and what is below them, are left out for both; `archived: true` reads them alone (the owner, 2026-12-25).
    */
   function read(args, scope) {
     readArgs(args)
-    const { taskIds, project } = args
+    const { taskIds, project, archived: inArchive = false } = args
     if (taskIds !== undefined && !(Array.isArray(taskIds) && taskIds.every((id) => typeof id === 'string'))) invalid('taskIds')
+    if (typeof inArchive !== 'boolean') invalid('archived')
     const doc = store.read()
+    const hidden = new Set(doc.projects.filter((item) => isHidden(doc, item, scope?.projectId, projectArchived)).map((item) => item.id))
+    const shows = (projectId) => hidden.has(projectId) === inArchive
     if (scope === undefined) {
-      return withGoals(doc, view({ taskIds, project: project === undefined ? undefined : resolveProject(doc, project, 'project') }))
+      const board = withGoals(doc, view({ taskIds, shows, project: project === undefined ? undefined : seenProject(doc, project, 'project', undefined, projectArchived, inArchive) }))
+      const missed = !inArchive && taskIds?.some((id) => hidden.has(doc.tasks.find((task) => task.id === id)?.project_id))
+      return missed ? { ...board, hint: PROJECT.archivedHint } : board
     }
-    const projects = projection(doc)
+    const projects = projection(doc, shows)
     const own = projectForScope(doc, project, 'project', projects, scope)
     if (taskIds !== undefined) {
       const direct = new Set(doc.tasks.filter((task) => task.project_id === own.id).map((task) => task.id))
       if (taskIds.some((id) => !direct.has(id))) throw refusal(CODE.taskNotInProject, 'taskIds')
     }
-    const raw = view({ taskIds, project: own })
+    const raw = view({ taskIds, project: own, shows })
     const subtree = new Set(projects.descendants(own.id))
     const available = new Set(availableTo(doc, own.id).map((item) => item.id))
     const entry = projects.entry(own)
@@ -348,6 +354,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
   async function manageWatch(args, scope) {
     const { action, id, expectedVersion } = actionArgs(args, WATCH_FIELDS)
     const done = await board.write((doc, at) => {
+      if (scope !== undefined) requireSeenTask(doc, id, 'id', scope.projectId, projectArchived)
       const task = taskInScope(doc, id, 'id', watchScope(scope, true))
       checkVersion(task, expectedVersion)
       return { doc: handled(withTask(doc, task, revisedTask(task, { watch: RUN_WATCH[action](task, { at, newId }) }, at)), id) }
@@ -637,6 +644,14 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     })
   }
 
+  /** What a manager's tool names is there for it: neither the task nor the Project it moves to is in an archived one. */
+  function requireSeenTargets(doc, args, scope) {
+    if (scope === undefined || !isRecord(args)) return
+    requireSeenTask(doc, args.id, 'id', scope.projectId, projectArchived)
+    const destination = doc.projects.find((item) => item.id === args.project_id)
+    if (destination !== undefined) requireSeen(doc, destination, 'project_id', scope.projectId, projectArchived)
+  }
+
   /**
    * Fishball's taskboard_update: a change to done or dropped is a close (closeApplying); filing a review needs every
    * worker verified idle; an arm is the watching card's own Session's (A02), so main's is refused before the write.
@@ -647,11 +662,15 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const scope = watchScope(ownScope, target !== undefined && isWatchWrite(target, args))
     // Refuse a foreign/missing task before any arm check or close preparation; the scope is checked again in the write.
     if (scope !== undefined && isRecord(args) && typeof args.id === 'string') taskInScope(store.read(), args.id, 'id', scope)
+    requireSeenTargets(store.read(), args, ownScope)
     // Likewise the task itself is handed to another manager only after its present manager's stop has landed.
     const stopping = isRecord(args) && Object.hasOwn(args, 'project_id') ? lead.settled(args.id) : undefined
     if (stopping !== undefined) await stopping
     checkUpdateArm(store.read(), args, author)
-    const apply = (doc, at) => ({ doc: filedDoc(doc, args, at, author, scope) })
+    const apply = (doc, at) => {
+      requireSeenTargets(doc, args, ownScope)
+      return { doc: filedDoc(doc, args, at, author, scope) }
+    }
     const closing = isRecord(args) && CLOSED_STATUSES.includes(args.status) && typeof args.id === 'string'
       && store.read().tasks.some((task) => task.id === args.id && task.status !== args.status)
     if (!closing) {
@@ -702,7 +721,10 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     const scope = watchScope(options?.scope, watching)
     // A replayed request is answered from its receipt before anything is validated again or the setting is read.
     const replayed = nonblank(options?.requestId) && handoffRecordOf(store.read(), options.requestId) !== undefined
-    const addCards = (doc, at) => addTasks(doc, args, at, newId, limits().openTasks, ownerWords, scope, { archivedOf: projectArchived })
+    /** Main's watches may name another Project; the owner's page names it by ID. */
+    const named = (doc) => (scope === undefined && options?.scope !== undefined && isRecord(args) && Object.hasOwn(args, 'project')
+      ? { ...args, project: seenProject(doc, args.project, 'project', options.scope.projectId, projectArchived).id } : args)
+    const addCards = (doc, at) => addTasks(doc, named(doc), at, newId, limits().openTasks, ownerWords, scope, { archivedOf: projectArchived })
     const watchesIn = (doc, created) => new Set(created.filter((card) => isWatching(doc.tasks.find((task) => task.id === card.id))).map((card) => card.id))
     /** The batch's answer: a watching card its watch, with the turns it can use; every other card its own handoff. */
     const answer = (done, handoffOf) => {
@@ -793,7 +815,7 @@ export function createService({ store, sessions, stateOf, scheduler, instance, m
     if (!nonblank(args.project)) invalid('project')
     if (!nonblank(args.text)) invalid('text')
     const doc = store.read()
-    const project = resolveProject(doc, args.project, 'project', projection(doc))
+    const project = seenProject(doc, args.project, 'project', undefined, projectArchived)
     if (project.id === PROJECT.defaultId) throw refusal(CODE.defaultProject, 'project')
     const sessionId = boundProjectSessionId(project)
     const delivered = PROJECT_MESSAGE.delivered.includes(project.projectHandoff?.state)

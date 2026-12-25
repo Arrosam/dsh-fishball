@@ -146,7 +146,9 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
   const p = await makeSubtree(tb, 'partial')
   const partialPreview = await previewViaRoute(tb, p.root.id)
   const partialIds = sorted([p.root, p.child, p.grand].map((project) => project.projectSessionId))
-  const partialBefore = { read: await tb.read(), task: await tb.task(p.task), stored: await storedProjects(tb), receipts: ((await tb.storedBoard()).deletions ?? []).length, archive: (await ps1Calls(tb)).archive.length }
+  // From the stored board: the tool shows no task of an archived Project, which the partial archive leaves behind.
+  const storedTask = async () => (await tb.storedBoard()).tasks.find((task) => task.id === p.task)
+  const partialBefore = { read: await tb.read(), task: await storedTask(), stored: await storedProjects(tb), receipts: ((await tb.storedBoard()).deletions ?? []).length, archive: (await ps1Calls(tb)).archive.length }
   try {
     await setPs1(tb, { ...UNBOUND, archive: [{ action: 'partial', archiveCount: 1, code: 'fbtest-del-partial' }] })
     const failed = await tb.post(PROJECT.route, { id: p.root.id, confirm_token: partialPreview.confirm_token })
@@ -155,7 +157,7 @@ row(world, 'PS1-DEL-FAIL-01', 'archive refusal releases claim and retry', 'when 
     assert.equal(boardDoc.deletion ?? null, null, 'claim released after partial archive')
     assert.equal((boardDoc.deletions ?? []).length, partialBefore.receipts, 'no receipt for partial failure')
     assert.deepEqual(await storedProjects(tb), partialBefore.stored)
-    assert.deepEqual(await tb.task(p.task), partialBefore.task)
+    assert.deepEqual(await storedTask(), partialBefore.task)
     const archivedIdsAfterPartial = await tb.call('corePs1ArchivedIds')
     assert.equal(partialIds.filter((id) => archivedIdsAfterPartial.includes(id)).length, 1, 'one session archived before failure')
     await setPs1(tb, UNBOUND)

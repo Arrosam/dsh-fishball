@@ -97,7 +97,7 @@ taskboard_project { action: "create", name, parent_project_id?, icon?, goal, cri
   -> { ok, revision, project: <Project view entry>, session: {sessionId, status}, handoff: {ok: true, sessionId} | {ok: false, code} }
 taskboard_project { action: "start", id, icon?, goal?, criteria?, background? }
   // retries the reserved handoff; for a legacy Project without a session group the three brief fields are required;
-  // archived -> project-archived (shared preconditions with the owner start route)
+  // archived -> project-not-found with a hint (2026-12-25: for the tools an archived Project is not there); the owner start route -> project-archived
 ```
 
 1. One board commit validates the forest rules (unique sibling name, existing parent, no cycle — existing `projects.js`), validates the brief atomically (all three fields), stores the Project with its reserved session id and brief, and records the handoff request in the same commit (the Project equivalent of `handoff.js`). A creation that fails validation creates no Project, no session, no wake.
