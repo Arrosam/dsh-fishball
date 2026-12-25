@@ -124,6 +124,8 @@ released, and update the links to this file.
   install, not even after an uninstall. Fishball loads the plugin's code directly from that folder: an edit applies at the next
   restart, and if the folder is moved or deleted, Fishball starts without the plugin. Before you install a tarball or Git copy
   of the same plugin, uninstall it and restart Fishball, or pnpm removes the `node_modules` in your folder.
+- **Fishball no longer checks installed plugins before it starts.** Plugins with many files, and plugin folders that lead
+  outside Fishball, start as in DSH.
 - **You can install, update and uninstall plugins on Fishball's own Plugins page.** In a Fishball that runs inside your DSH
   this failed in 1.3.1. It now uses your DSH's package manager and its registry and proxy settings, and a change applies at
   once. Installing from your DSH's Plugins page still works. Fishball itself is updated, uninstalled and switched off

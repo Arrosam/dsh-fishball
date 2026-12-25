@@ -13,7 +13,7 @@
 import { constants as cryptoConstants, createPublicKey, verify as verifySignature } from 'node:crypto'
 import { CLIENT_AUTH, TIME_UNIT, oauthUrls } from '../../../mcp-schema/index.js'
 import { isClientIdUrl, isJwksUri, supportsPrivateKeyJwt } from './client-rules.js'
-import { ASSERTION_RULES, CIMD_HTTP, LOG } from './constants.js'
+import { ASSERTION_RULES, CIMD_HTTP, LOG, SIGNED_CLIENTS } from './constants.js'
 import { SILENT_LOGGER } from './io.js'
 
 /** Why a private_key_jwt verification was refused (internal diagnostics, never sent to a client). */
@@ -23,6 +23,8 @@ export const CLIENT_ASSERTION_REFUSAL = Object.freeze({
   malformed: 'malformed-assertion',
   algorithmUnsupported: 'algorithm-unsupported',
   clientIdMismatch: 'client-id-mismatch',
+  clientNotListed: 'client-not-listed',
+  jwksNotListed: 'jwks-not-listed',
   audienceInvalid: 'audience-invalid',
   expired: 'expired',
   jtiInvalid: 'jti-invalid',
@@ -154,6 +156,8 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       }
       if (client.clientId !== undefined && client.clientId !== issuer) return refuse(CLIENT_ASSERTION_REFUSAL.clientIdMismatch)
       if (!isClientIdUrl(issuer)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
+      const agent = SIGNED_CLIENTS.find(({ clientIds }) => clientIds.some((pattern) => pattern.test(issuer)))
+      if (agent === undefined) return refuse(CLIENT_ASSERTION_REFUSAL.clientNotListed)
       if (!audienceMatches(payload[claims.audience], oauthUrls(origin).tokenEndpoint)) return refuse(CLIENT_ASSERTION_REFUSAL.audienceInvalid)
       const expires = payload[claims.expires]
       const expiresMs = typeof expires === 'number' ? expires * TIME_UNIT.msPerSecond : NaN
@@ -174,6 +178,7 @@ export function createClientAssertionVerifier({ cimd, jwks, logger = SILENT_LOGG
       if (!supportsPrivateKeyJwt(doc)) return refuse(CLIENT_ASSERTION_REFUSAL.methodNotPrivateKeyJwt)
       const jwksUri = doc[CIMD_HTTP.jwksUriField]
       if (!isJwksUri(jwksUri)) return refuse(CLIENT_ASSERTION_REFUSAL.clientMetadataInvalid)
+      if (!agent.keyOrigins.includes(new URL(jwksUri).origin)) return refuse(CLIENT_ASSERTION_REFUSAL.jwksNotListed)
 
       let keySet = await jwks.fetch(jwksUri)
       if (!keySet.ok) return refuse(CLIENT_ASSERTION_REFUSAL.jwksUnavailable, keySet.reason)

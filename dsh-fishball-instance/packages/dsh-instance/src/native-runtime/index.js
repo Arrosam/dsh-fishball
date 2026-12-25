@@ -13,6 +13,13 @@ import { launchOverlay } from './overlay.js'
 import { captureChildStderr } from './stderr-log.js'
 import { preflight as defaultPreflight } from '../native-preflight.js'
 
+/** The `ps` question: the number and, unabridged (`-ww`), the command line of one process. */
+const PROCESS_PROBE = Object.freeze({
+  args: (pid) => ['-ww', '-p', String(pid), '-o', 'pid=', '-o', 'args='],
+  /** Splits the answer after its first column only. */
+  columns: /\s+(.*)/s,
+})
+
 // launchOverlay is public so a reader can compute a start's overlay operations from the same
 // arguments the start uses (paths, record, childModule, limits, control, composed entries, the
 // child-side row's `{targetUrl}` from `options.child()` at each start, and the start's port, from
@@ -176,7 +183,7 @@ class NativeRuntime {
     if (record) {
       const pid = await this.pid(record)
       if (pid === undefined) fail(UNINSTALL.childStateUnknown, UNINSTALL.stateUnknownCause.noPidRecord)
-      const alive = await this.alive(pid)
+      const alive = await this.alive(pid, record.instanceId)
       if (alive === true) fail(UNINSTALL.childRunning)
       if (alive !== false) fail(UNINSTALL.childStateUnknown, UNINSTALL.stateUnknownCause.probeFailed)
     }
@@ -205,11 +212,19 @@ class NativeRuntime {
   }
   /** The main process that writes this record: the injected host when it names one, else this process. */
   writerPid() { return Number.isSafeInteger(this.host.pid) ? this.host.pid : process.pid }
-  async alive(pid) {
+  /**
+   * Whether the process is alive; undefined when that is unknown.
+   * @param instanceId - given for a recorded child. The system hands a dead child's number to
+   *   another program after a crash or restart, so a process whose command line does not name this
+   *   launch counts as that child being dead: every child is started with `--patch <launch
+   *   directory>/launch.patch.yml`. A line without a command proves nothing, so it stays alive.
+   */
+  async alive(pid, instanceId) {
     if (!pid) return undefined
     try {
-      const result = await runProbe(this.spawn, '/bin/ps', ['-p', String(pid), '-o', 'pid='], { env: {}, cwd: this.paths.workspace }, this.limits.requestTimeoutMs, this.limits.maxMetadataBytes)
-      if (result.code === 0 && result.output.trim() === String(pid)) return true
+      const result = await runProbe(this.spawn, '/bin/ps', PROCESS_PROBE.args(pid), { env: {}, cwd: this.paths.workspace }, this.limits.requestTimeoutMs, this.limits.maxMetadataBytes)
+      const [listed, command] = result.output.trim().split(PROCESS_PROBE.columns)
+      if (result.code === 0 && listed === String(pid)) return instanceId === undefined || !command || command.includes(instanceId)
       if (result.code === 1 && !result.output.trim()) return false
     } catch { /* Unknown is not dead. */ }
     return undefined
@@ -421,7 +436,7 @@ class NativeRuntime {
       }
       fail('OWNERSHIP_UNCERTAIN', 'An interrupted launch has no process identity; refusing automatic takeover.')
     }
-    if (await this.alive(pid) !== false) {
+    if (await this.alive(pid, record.instanceId) !== false) {
       try { await this.query(record, RUNTIME.operation.stop) } catch { /* already closing its endpoint: wait below */ }
       try { await this.waitDead(record, Math.max(this.limits.stopTimeoutMs, LIFETIME.childExitTimeoutMs)) } catch {
         fail('CHILD_UNREACHABLE', 'An existing instance did not exit; refusing a duplicate writer.')
@@ -449,7 +464,7 @@ class NativeRuntime {
     do {
       if (this.owns(record, pid)) {
         if (this.child.exitCode !== null || this.child.signalCode !== null) return
-      } else if (await this.alive(pid) === false) return
+      } else if (await this.alive(pid, record.instanceId) === false) return
       await delay(this.limits.pollIntervalMs)
     } while (Date.now() < deadline)
     fail('STOP_TIMEOUT', 'Private process exit is not confirmed; its ownership record is retained.')
@@ -493,7 +508,7 @@ class NativeRuntime {
         await this.log('STOP')
         return this.stopped()
       }
-      if (await this.alive(await this.pid(record)) !== false) fail('CHILD_UNREACHABLE', 'No authenticated stop endpoint or owned ChildProcess; refusing PID-only signals.')
+      if (await this.alive(await this.pid(record), record.instanceId) !== false) fail('CHILD_UNREACHABLE', 'No authenticated stop endpoint or owned ChildProcess; refusing PID-only signals.')
     }
     try { await this.waitDead(record) } catch (error) {
       if (!this.owns(record, this.childIdentity?.pid)) throw error

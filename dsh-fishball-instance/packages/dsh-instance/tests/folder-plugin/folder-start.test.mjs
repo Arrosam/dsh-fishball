@@ -1,6 +1,6 @@
 /**
  * What a start does with links in the child profile (composedProfile, no pnpm and no child): which it
- * keeps, removes or refuses, and which enabled bundles still block it.
+ * keeps or removes, and which enabled bundles still block it.
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -10,10 +10,9 @@ import { rowOf, writeFolderPlugin } from '@dsh-instance/test-helpers/folder-plug
 import { TOGGLE } from '../host/constants.mjs'
 import { pluginWorld, scratch } from '../host/worlds.mjs'
 import { CHILD, CODE, FAKE_REPO, MANIFEST } from '../placement/constants.mjs'
-import { childProfile, writeFile } from '../placement/subject.mjs'
-import { FOLDER, folderWorld, guard, linkAt, moveAway, plantLink } from './world.mjs'
+import { writeFile } from '../placement/subject.mjs'
+import { FOLDER, absent, folderWorld, guard, linkAt, moveAway, plantLink } from './world.mjs'
 
-const LINK = 'PREFLIGHT_LINK'
 const FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
 const SCOPE = path.posix.dirname(FOLDER.scoped)
 /** The folders pnpm manages as a whole in the profile's node_modules. */
@@ -32,8 +31,6 @@ const DAMAGE = [
   ['no patch file', (folder) => fs.rmSync(path.join(folder, FOLDER.patch))],
   ['wrong DSH version', (folder) => editManifest(folder, (manifest) => { manifest.engines = { dsh: FAKE_REPO.impossibleEngine } })],
 ]
-/** The rows that also hold for a private copy; an invalid manifest there is PREFLIGHT_MANIFEST. */
-const COPY_DAMAGE = DAMAGE.slice(1)
 const blocked = (name) => (error) => {
   assert.deepEqual([error.code, error.plugin], [CODE.incompatible, name], error.message)
   return true
@@ -83,7 +80,7 @@ eachSdk((sdk) => {
       await assert.rejects(w.start(), blocked(FOLDER.name))
     })
   }
-  for (const [part, damage] of COPY_DAMAGE) {
+  for (const [part, damage] of DAMAGE) {
     caseTest(sdk, 'FP-DT-04', 'private copy, ' + part, 'EP an enabled private copy that cannot load blocks the start, named', async (t) => {
       const w = await folderWorld(t, sdk)
       damage(writeFolderPlugin(w.slot(FOLDER.copy), FOLDER.copy))
@@ -106,18 +103,34 @@ eachSdk((sdk) => {
   })
 
   for (const entry of MANAGED) for (const dangling of [false, true]) {
-    caseTest(sdk, 'FP-DT-05', entry + (dangling ? ', dangling' : ', existing target'), 'DT a hand-made link out of the runtime in place of node_modules/' + entry + ' → ' + LINK + '; the link and what it leads to stay', async (t) => {
+    caseTest(sdk, 'FP-DT-05', entry + (dangling ? ', dangling' : ', existing target'), 'DT a hand-made link out of the runtime in place of node_modules/' + entry + ' does not block the start; the link and what it leads to stay', async (t) => {
       const w = await folderWorld(t, sdk)
       const outside = handMade(w.root)
       const unchanged = guard(outside)
-      const { link, to } = replaceManaged(path.join(childProfile(w.mainHome), CHILD.copyDirs[1]), entry, outside)
+      const { link, to } = replaceManaged(w.modules, entry, outside)
       const back = dangling ? moveAway(outside) : () => {}
-      await assert.rejects(w.start(), { code: LINK })
+      for (const step of ['start', 'restart']) {
+        await w.start()
+        assert.equal(linkAt(link), to, step)
+        assert.equal(absent(outside), dangling, step + ': nothing is created where the link leads')
+      }
       back()
-      assert.equal(linkAt(link), to)
-      unchanged('refused start')
+      unchanged('restart')
     })
   }
+  caseTest(sdk, 'FP-DT-05', SCOPE + ', enabled plugin behind it', 'an enabled scoped plugin behind a hand-made @scope link out of the runtime loads at every start; the link and the folder stay', async (t) => {
+    const w = await folderWorld(t, sdk)
+    const outside = path.join(w.root, FOLDER.owner)
+    writeFolderPlugin(path.join(outside, path.posix.basename(FOLDER.scoped)), FOLDER.scoped)
+    const unchanged = guard(outside)
+    const { link, to } = replaceManaged(w.modules, SCOPE, outside)
+    w.enable(FOLDER.scoped)
+    for (const step of ['start', 'restart']) {
+      assert.ok((await w.start()).includes(rowOf(FOLDER.scoped)), step)
+      assert.equal(linkAt(link), to, step)
+      unchanged(step)
+    }
+  })
 
   for (const [part, run] of [
     ['install', (plugins, root) => plugins.install({ spec: writeFolderPlugin(path.join(root, FOLDER.packed), FOLDER.name), requestId: FOLDER.name })],
@@ -142,5 +155,13 @@ eachSdk((sdk) => {
     writeFile(path.join(folder, CHILD.copyDirs[1], FOLDER.dependency.name, CHILD.copyDirs[1], FOLDER.other, MANIFEST), '{')
     w.plant(folder, FOLDER.name, { field: 'dependencies', enabled: true })
     assert.ok((await w.start()).includes(rowOf(FOLDER.name)))
+  })
+  caseTest(sdk, 'FP-EP-02', 'private copies', 'an invalid package.json of a copy that is not enabled, or deep in an enabled one, does not matter: the enabled one loads', async (t) => {
+    const w = await folderWorld(t, sdk)
+    const copy = writeFolderPlugin(w.slot(FOLDER.copy), FOLDER.copy)
+    writeFile(path.join(copy, CHILD.copyDirs[1], FOLDER.dependency.name, CHILD.copyDirs[1], FOLDER.other, MANIFEST), '{')
+    writeFile(path.join(w.slot(FOLDER.other), MANIFEST), '{')
+    w.enable(FOLDER.copy)
+    assert.ok((await w.start()).includes(rowOf(FOLDER.copy)))
   })
 })

@@ -22,8 +22,8 @@ export const OWNED = Object.freeze({
   /** A pid no real process has (above every platform's pid range): only the fakes ever see it. */
   pid: 0x7ffffff0,
   ps: '/bin/ps',
-  /** What /bin/ps -p <pid> -o pid= answers for a listed (alive) and an absent (dead) process. */
-  psAlive: Object.freeze({ code: 0, output: (pid) => '  ' + pid + '\n' }),
+  /** What /bin/ps -ww -p <pid> -o pid= -o args= answers for a listed (alive) and an absent (dead) process. */
+  psAlive: Object.freeze({ code: 0, output: (child) => '  ' + [child.pid, ...child.args].join(' ') + '\n' }),
   psDead: Object.freeze({ code: 1, output: () => '' }),
   /** lifecycle.log and the line the launch writes once the child is spawned. */
   log: Object.freeze({ file: 'lifecycle.log', started: 'START', dirs: Object.freeze(['fishball', 'runtime']) }),
@@ -56,6 +56,8 @@ export class ScriptedChild extends EventEmitter {
   exitCode = null
   signalCode = null
   kills = []
+  /** The launch's arguments, as ps lists them. */
+  args = []
   stderr = new PassThrough()
   pipe = new LifetimePipe()
   constructor(exitOn, parentFd) {
@@ -90,7 +92,7 @@ export function psRun(child, args) {
   run.kill = () => true
   const answer = child?.alive && args.includes(String(child.pid)) ? OWNED.psAlive : OWNED.psDead
   setImmediate(() => {
-    const output = answer.output(child?.pid)
+    const output = answer.output(child)
     if (output) run.stdout.emit('data', Buffer.from(output))
     run.emit('close', answer.code)
   })
@@ -100,23 +102,26 @@ export function psRun(child, args) {
 /**
  * One runtime with a pending start whose owned child is spawned (START logged). `exitOn(LIFETIME)`
  * scripts the child: what ends it, named from the package's own LIFETIME signals. Returns the runtime, the child and the pending start (already caught: a stopped start
- * rejects by design).
+ * rejects by design). Options: `before(mainHome)` runs ahead of the start, `limits` adds to
+ * OWNED.limits, and `ps` runs /bin/ps in place of the scripted answer.
  */
-export async function ownedChildWorld(t, sdk, exitOn) {
+export async function ownedChildWorld(t, sdk, exitOn, { before = async () => {}, limits = {}, ps } = {}) {
   const scope = cleanups(t)
   const root = tempRoot(scope, OWNED.tempPrefix)
   useFishballRepo(scope, fakeFishball(root).repo)
   const mainHome = path.join(root, OWNED.homeDir)
   fs.mkdirSync(mainHome)
+  await before(mainHome)
   const { createNativeRuntime } = await importInstance(sdk, MODULE.runtime)
   const { LIFETIME, RUNTIME_LIMITS } = await importInstance(sdk, MODULE.constants)
   let child
-  const spawn = (command, args) => {
-    if (command === OWNED.ps) return psRun(child, args)
+  const spawn = (command, args, options) => {
+    if (command === OWNED.ps) return ps ? ps(command, args, options) : psRun(child, args)
     child = new ScriptedChild(exitOn(LIFETIME), LIFETIME.parentFd)
+    child.args = args
     return child
   }
-  const runtime = createNativeRuntime({ mainHome, installAnchor: installAnchor(sdk), limits: { ...RUNTIME_LIMITS, ...OWNED.limits } }, { spawn })
+  const runtime = createNativeRuntime({ mainHome, installAnchor: installAnchor(sdk), limits: { ...RUNTIME_LIMITS, ...OWNED.limits, ...limits } }, { spawn })
   const start = runtime.start().then((value) => ({ value }), (error) => ({ error }))
   // Whatever a case leaves running is forced down, so no poll outlives the case.
   scope.defer(async () => { if (child?.alive) child.exit(LIFETIME.forceSignal); await start })
