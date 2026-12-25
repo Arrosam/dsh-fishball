@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
     function part({
       React, h, ui, BOARD, S, HOOK, statuses, list, request, outcomeOf, useLanguage, useWrite, isOpen, openStatusesOf,
       vocabText, statusText, plural, reducedMotion, classes, joinText, button, iconButton, native, chevron, disclosure, Chip, Notice,
-      codePoints, overChars, sendable, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, pageFocused, marked,
+      codePoints, overChars, sendable, pressed, SessionList, wakeText, runningOf, countText, tallyText, DeleteDialog, pageFocused, marked,
       StepBadge, LoopMark, ProcHead, sessionsOfStep, isStepReview, stageNumbers, stageLabel, currentStepsOf, stepReviewsOf, QuoteGlyph, Collapse,
       WatchCard, WatchBox,
     }) {
@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
       }
 
       /** Escape closes an open confirmation, as its Cancel does. */
-      const closeOnEscape = (view) => (event) => { if (event.key === BOARD.key.escape) { event.preventDefault(); view.setPending(undefined) } }
+      const closeOnEscape = (view) => (event) => { if (pressed(event, BOARD.key.escape)) { event.preventDefault(); view.setPending(undefined) } }
       /** Drop's short confirmation under the card's facts; its button takes the focus. */
       function DropConfirm({ task, view }) {
         return h('div', { className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.drop.name, onKeyDown: closeOnEscape(view) },
@@ -219,7 +219,7 @@ window.__ModuleLoader__.load({
         const ready = sendable(text, BOARD.instructionChars)
         const over = overChars(text, BOARD.instructionChars)
         const confirm = () => { if (ready) view.act(BOARD.owner.reopen, task, { instruction: text }) }
-        const onKeyDown = (event) => { if (event.key === BOARD.key.enter) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
+        const onKeyDown = (event) => { if (pressed(event, BOARD.key.enter)) { event.preventDefault(); confirm() } else closeOnEscape(view)(event) }
         return h('div', { className: classes(S.confirm, S.enter), [HOOK.confirm]: BOARD.owner.reopen.name },
           h('input', {
             type: BOARD.native.text, className: classes(S.input, over && S.invalid), 'aria-invalid': over || undefined, [HOOK.reopenInput]: true, value: text,
