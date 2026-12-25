@@ -70,6 +70,7 @@ This board is first published in `1.1.0-alpha.1` ([recovered releases](<../../do
   or not in the answer) with a hint. Only `taskboard_read {archived: true}` shows the archived ones, and those alone. A task that waits
   for one in an archived Project shows its status as `archived`. A sub-Project restored alone works with itself and what is below it;
   main sees it again once the Projects above are restored. The owner's page and its routes see every Project (`project-archived`).
+  An archived Project's name is free for a new one beside it; the restored one then gets a number, "Name (2)" (`withFreeNames`).
   **Between Projects** (`src/project-exchange.js`): main and every Project session have
   `taskboard_project_exchange` (`ask` a related Project, `answer` a received question once) and
   `taskboard_project_search` (`q`, `projectId`, `scope`). Related means an ancestor up to main or a descendant;

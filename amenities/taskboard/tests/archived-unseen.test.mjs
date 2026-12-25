@@ -1,13 +1,13 @@
 // For every board tool an archived Project, and all below it, is not there, unless the read asks for archived ones (the owner, 2026-12-25;
-// requirement only). The board stays whole for the owner's page and for the restore.
-// Level: the real board row over ./project-archive/world.mjs (ROOT > OWN > CHILD, SIB beside OWN).
-// Techniques: decision table (each tool x target), state transition (archived -> restored), EP (who asks).
+// requirement only). The board stays whole for the owner's page and for the restore. A name is free again once its Project is archived, and
+// the restored one gives way. Level: the real board row over ./project-archive/world.mjs (ROOT > OWN > CHILD, SIB beside OWN).
+// Techniques: decision table (each tool x target), state transition (archived -> restored, by the page and by DSH itself), EP (who asks).
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { TB2A, evaluateContexts, projectRecord, taskRecord, tid } from './tb2a/world.mjs'
 import { P, T1, accepted, fixture, json, refused, work } from './ps1-worker/world.mjs'
 import { project } from './ps1-worker/unstarted.mjs'
-import { LED, archive, archiveWorld } from './project-archive/world.mjs'
+import { LED, archive, archiveWorld, natively } from './project-archive/world.mjs'
 
 const { read: READ, add: ADD, update: UPDATE, projectMessage: MESSAGE, project: PROJECT, projectExchange: ASK, projectSearch: SEARCH } = TB2A.tool
 const WATCH = 'taskboard_watch'
@@ -20,6 +20,7 @@ const main = (w, tool, args) => w.manage(P.default, tool, args)
 const ids = (rows) => rows.map(({ id }) => id).sort()
 const read = async (w, args = {}, from = P.default) => accepted(await w.manage(from, READ, args), 'read ' + json(args))
 const contexts = async (w, from) => evaluateContexts(await w.infoOf(from)).map(({ text }) => text).join('\n')
+const create = (w, args) => w.manage(P.default, PROJECT, { action: 'create', ...BRIEF, ...args }, { callId: 'call-fbtest-' + json(args) })
 /** OWN, with CHILD, is in the archive; `before` runs first. */
 async function gone(t, before = async () => {}, options) {
   const w = await archiveWorld(t, options)
@@ -134,6 +135,44 @@ test('ARCHIVED-UNSEEN-EP-06 the owner\'s page keeps it: the board frame holds th
   const route = '/api/fishball-taskboard/board'
   const page = await (await w.state.routes.get('GET ' + route)(new Request('http://localhost' + route))).json()
   assert.deepEqual([page.projects.find(({ id }) => id === P.own).archived, page.projects.length, page.tasks.some(({ id }) => id === T1.own)], [true, 5, true])
+})
+
+const NAME = 'fbtest ps1w Own'
+const pathOf = async (w, id) => (await read(w)).projects.find((item) => item.id === id)?.project_path
+for (const [how, restore] of Object.entries({ 'the page': async (w) => accepted(await w.restore(P.own)), 'DSH\'s own sidebar': (w) => natively(w, P.own, false) })) {
+  test('ARCHIVED-NAME-ST-01 its name is free: a new Project beside it takes it and is the one the path means; restored by ' + how + ' the old one gets a number, and both are told apart', async (t) => {
+    const w = await gone(t)
+    const made = accepted(await create(w, { name: NAME, parent_project_id: P.root })).project
+    assert.equal((await read(w, { project: OWN_PATH })).scope.project.id, made.id)
+    await restore(w)
+    // DSH only announces its restore, so the board looks a moment later.
+    for (let i = 0; i < 100 && project(w, P.own).name === NAME; i += 1) await w.settle(2)
+    assert.deepEqual([project(w, P.own).name, project(w, made.id).name], [NAME + ' (2)', NAME])
+    assert.deepEqual([await pathOf(w, P.own), await pathOf(w, made.id)], [OWN_PATH + ' (2)', OWN_PATH])
+  })
+}
+test('ARCHIVED-NAME-BVA-01 the number is the next free one, and a name at its longest is cut to fit; an untaken name comes back as it was', async (t) => {
+  const LONG = 'fbtest ' + '长'.repeat(200 - 7)
+  const LONE = 'p_10000000-0000-4000-8000-000000000071'
+  const doc = fixture({ led: LED })
+  const w = await archiveWorld(t, { doc: { ...doc, projects: [...doc.projects, projectRecord({ id: LONE, name: LONG })], tasks: [...doc.tasks, taskRecord({ id: tid(71), projectId: LONE })] } })
+  const max = [...LONG].length
+  await archive(w, LONE)
+  accepted(await w.restore(LONE))
+  assert.equal(project(w, LONE).name, LONG, 'untaken')
+  await archive(w, LONE)
+  accepted(await create(w, { name: LONG }))
+  accepted(await create(w, { name: [...LONG].slice(0, max - 4).join('') + ' (2)' }))
+  accepted(await w.restore(LONE))
+  const { name } = project(w, LONE)
+  assert.deepEqual([name.endsWith('长 (3)'), [...name].length], [true, max], name)
+})
+test('ARCHIVED-NAME-EP-01 a name an open Project has is still refused, for a create and for the owner\'s rename; the owner may give an open one an archived one\'s name', async (t) => {
+  const w = await gone(t)
+  refused(await create(w, { name: 'fbtest ps1w Sibling', parent_project_id: P.root }), 'project-name-taken')
+  const rename = (projectId, name) => w.ownerPost('/api/fishball-taskboard/project/rename', { projectId, name })
+  refused(await rename(P.own, 'fbtest ps1w Sibling'), 'project-name-taken')
+  accepted(await rename(P.sib, NAME))
 })
 test('ARCHIVED-START-EP-01 main is not told that a sub-Project below an archived one needs a start; restored, it is', async (t) => {
   const LOST = 'p_10000000-0000-4000-8000-000000000072'

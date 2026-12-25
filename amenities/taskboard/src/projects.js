@@ -193,7 +193,21 @@ export function requireSeenTask(doc, taskId, field, own, archived) {
   if (task !== undefined && isHidden(doc, doc.projects.find(({ id }) => id === task.project_id), own, archived)) throw refusal(CODE.notFound, field, undefined, { hint: PROJECT.archivedHint })
 }
 
-const takenUnder = (doc, parent, name, except) => doc.projects.some((project) => project.parent_project_id === parent && looksLike(project.name) === looksLike(name) && project.id !== except)
+/** The name is taken by a sibling that is not archived: an archived one keeps its name and gives way when it is restored (withFreeNames). */
+const takenUnder = (doc, parent, name, except, archived = projectSessionArchived) => doc.projects
+  .some((project) => project.parent_project_id === parent && looksLike(project.name) === looksLike(name) && project.id !== except && !archived(project))
+/** `doc` with each of `restored`, coming out of the archive, under another name where a Project beside it took its own meanwhile. */
+export const withFreeNames = (doc, restored, archived) => restored.reduce((next, { id }) => {
+  const project = next.projects.find((item) => item.id === id)
+  if (project === undefined || !takenUnder(next, project.parent_project_id, project.name, id, archived)) return next
+  const named = (count) => {
+    const tail = [...PROJECT.restoredName('', count)]
+    return [...project.name].slice(0, LIMITS.titleChars.max - tail.length).join('').trimEnd() + tail.join('')
+  }
+  let count = 2
+  while (takenUnder(next, project.parent_project_id, named(count), id, archived)) count += 1
+  return { ...next, projects: next.projects.with(next.projects.indexOf(project), { ...project, name: named(count) }) }
+}, doc)
 const ARGS = Object.freeze({
   [PROJECT.action.create]: Object.freeze(['action', 'name', 'parent_project_id', 'icon', 'goal', 'criteria', 'background']),
   [PROJECT.action.start]: Object.freeze(['action', 'id', 'icon', 'goal', 'criteria', 'background']),
@@ -226,7 +240,7 @@ export function createProject(doc, args, newId, options = {}) {
   const parent = args.parent_project_id ?? null
   if (parent !== null) projectById(doc, parent, PROJECT.parentField)
   checkDepth(doc, parent)
-  if (takenUnder(doc, parent, name)) throw refusal(CODE.projectNameTaken, 'name')
+  if (takenUnder(doc, parent, name, undefined, options.archived)) throw refusal(CODE.projectNameTaken, 'name')
   const icon = args.icon === undefined ? PROJECT.defaultIcon : projectIconId(args.icon, 'icon')
   const id = newId(ID.project)
   // Validates all three brief fields atomically before any reservation or write.
@@ -250,12 +264,12 @@ export function createProject(doc, args, newId, options = {}) {
   return { doc: { ...doc, projects: [...doc.projects, project] }, id: project.id, project }
 }
 
-export function renameProject(doc, args, field = 'id') {
+export function renameProject(doc, args, field = 'id', archived = undefined) {
   const project = projectById(doc, args.id, field)
   const name = projectName(args.name, 'name')
   if (project.name === name) return { doc, id: project.id }
   newName(name)
-  if (takenUnder(doc, project.parent_project_id, name, project.id)) throw refusal(CODE.projectNameTaken, 'name')
+  if (takenUnder(doc, project.parent_project_id, name, project.id, archived)) throw refusal(CODE.projectNameTaken, 'name')
   return { doc: { ...doc, projects: doc.projects.with(doc.projects.indexOf(project), { ...project, name }) }, id: project.id }
 }
 

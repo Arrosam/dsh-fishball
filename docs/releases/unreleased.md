@@ -81,7 +81,8 @@ released, and update the links to this file.
   before stays archived. If the main chat or a Project session wants to archive a Project with unfinished tasks, you are asked first
   on a card. Questions its tasks had asked you stay open, and your answers reach them after the restore.
 - **An archived Project is out of sight for Fishball.** The main chat and the Project sessions no longer see it, its sub-Projects or
-  their tasks, and look at archived ones only when you ask for them. Your page shows archived Projects as before.
+  their tasks, and look at archived ones only when you ask for them. A new Project may take its name; when you restore the old one,
+  it comes back as "Name (2)". Your page shows archived Projects as before.
 - **A plugin can tell one task that something changed**: `fishballInstance.manager.enqueueWake({taskId, key})`. The operator
   grants it per plugin, Project and task in core's `pluginWakes` setting; nothing is granted by default. It is a notice only,
   never your words or an approval. See [fishball-core's README](<../../dsh-fishball/packages/core/README.md>).
